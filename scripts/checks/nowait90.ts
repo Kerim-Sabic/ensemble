@@ -8,6 +8,7 @@ import { Hub } from '../../src/main/hub'
 import type { AgentSession, RunSpec } from '../../src/main/session'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
+import { boxEnd, dueMark, marksOf, shareOf } from '../../src/shared/timebox'
 import type { Account, Chat, Item, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -157,6 +158,7 @@ async function parts(c: Ctx): Promise<void> {
   if (!only || only === '1') { await joining(c); await claudeWords(c) }
   if (!only || only === '2') await waking(c)
   if (!only || only === '3') { await ownWork(c); await claudeAlone(c) }
+  if (!only || only === '4') { timeRules(c); await timeLimit(c) }
 }
 
 // ───────────── 1. reports and notes join the turn under way ─────────────
@@ -606,4 +608,193 @@ async function claudeAlone(c: Ctx): Promise<void> {
   a.onMessage(result('Now this.'))
   same('nowait claude: which comes after', kinds(a).at(-1)?.endsWith('Now this.'), true)
   a.dispose()
+}
+
+// ───────────── 4. the time the person gave ─────────────
+
+/** The app closed in the middle of it: opened again with time left, and once more when it is over. */
+async function restarted(c: Ctx, e: Bench): Promise<void> {
+  await c.pause(300)
+  for (const over of [false, true]) {
+    const copy = path.join(os.tmpdir(), 'ensemble-auto-nowait90-time-copy')
+    fs.rmSync(copy, { recursive: true, force: true })
+    fs.cpSync(e.dataDir, copy, { recursive: true })
+    if (over) {
+      const file = path.join(copy, 'chats.json')
+      const all = JSON.parse(fs.readFileSync(file, 'utf8'))
+      for (const chat of Array.isArray(all) ? all : all.chats) if (chat.timeBox) chat.timeBox = { ...chat.timeBox, from: Date.now() - 20 * MIN, at: Date.now() - MIN }
+      fs.writeFileSync(file, JSON.stringify(all))
+    }
+    const again = new Hub({ dataDir: copy, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
+    try {
+      await again.start()
+      await again.accounts.refresh()
+      read.clear()
+      const f = on(c, again, copy, again['need'](e.chat.id))
+      again.openChat(f.chat.id)
+      if (over) c.same('time: over by the time the app is opened again, it ends and wakes nobody', [f.chat.timeBox?.ended, f.s(f.lead).busy], ['cleared', false])
+      else {
+        ask(f, 'Go on with testing the bolts of the Northwind bridge.')
+        c.same('time: after a restart it still runs, and the lead hears of it with the next message', [f.chat.timeBox?.ended, f.times(f.lead, 'wants this ready by')], [undefined, 1])
+        f.run(f.lead).finish('It holds.')
+        c.same('time: and can still be met', f.chat.timeBox?.ended, 'met')
+      }
+    } finally {
+      await again.dispose()
+      fs.rmSync(copy, { recursive: true, force: true })
+    }
+  }
+}
+
+const MIN = 60_000
+function timeRules(c: Ctx): void {
+  const { same, check } = c
+  const box = { from: 0, at: 20 * MIN }
+  same('time: twenty minutes are told at half, at four fifths and at the end', marksOf(box).map((m) => [m.mark, m.at / MIN]), [['half', 10], ['most', 16], ['over', 20]])
+  same('time: a short time has fewer words about it', [marksOf({ from: 0, at: 8 * MIN }).map((m) => m.mark), marksOf({ from: 0, at: 3 * MIN }).map((m) => m.mark)], [['most', 'over'], ['over']])
+  same('time: each is told once, and one that was missed is not made up for', [
+    dueMark(marksOf(box), new Set(), 9 * MIN), dueMark(marksOf(box), new Set(), 10 * MIN), dueMark(marksOf(box), new Set(['half'] as const), 12 * MIN), dueMark(marksOf(box), new Set(), 17 * MIN), dueMark(marksOf(box), new Set(['over'] as const), 99 * MIN),
+  ], [null, 'half', null, 'most', null])
+  same('time: a teammate reports before the end, and one further down before that', [shareOf(box, 0).at / MIN, shareOf(box, 0, 2).at / MIN], [17, 14])
+  same('time: handed out late, most of what is left is still theirs', shareOf(box, 18 * MIN).at / MIN, 19.2)
+  check('time: a share never goes past the end while there is time', [0, 5, 12, 19, 19.9].every((m) => [1, 2, 3, 5].every((d) => { const s = shareOf(box, m * MIN, d); return s.at <= box.at && s.at >= s.from })))
+  same('time: it ends when the lead has delivered and nothing is out', [
+    boxEnd(box, { delivered: true, out: false }, 15 * MIN), boxEnd(box, { delivered: true, out: true }, 15 * MIN), boxEnd(box, { delivered: false, out: false }, 15 * MIN),
+    boxEnd(box, { delivered: true, out: false }, 20.9 * MIN), boxEnd(box, { delivered: true, out: false }, 21.1 * MIN), boxEnd({ ...box, ended: 'met' }, { delivered: true, out: false }, 15 * MIN),
+  ], ['met', null, null, 'met', 'late', null])
+}
+
+async function timeLimit(c: Ctx): Promise<void> {
+  const { check, same } = c
+  opts.atStep = true
+  const real = Date.now
+  let ahead = 0
+  // Only the clock moves: the time the person gave is looked at as if so many minutes had gone by.
+  const timed = async (name: string): Promise<Bench & { box(): Chat['timeBox']; pass(min: number): void; notes(a: Account): string[] }> => {
+    const b = await bench(c, name)
+    ahead = 0
+    const clock = b.hub['clockwork']
+    clock.now = () => real() + ahead
+    return { ...b, box: () => b.hub['need'](b.chat.id).timeBox, pass: (min) => { ahead += min * MIN; clock.look(b.hub['need'](b.chat.id)) },
+      notes: (a) => (read.get(`${b.chat.id}:${a.id}`) || []).flatMap((t) => [...t.matchAll(/<time-limit>\n([\s\S]*?)\n<\/time-limit>/g)].map((m) => m[1])) }
+  }
+  const send = (b: Bench, text: string, readyIn?: number, to = b.lead): string => {
+    b.hub.send({ chatId: b.chat.id, to: to.id, text, readyIn })
+    return b.s(to).items.filter((i) => i.kind === 'user').at(-1)!.id
+  }
+
+  const b = await timed('time')
+  const { lead, mates: [x, y, z] } = b
+  const first = send(b, 'Build the Northwind fair page and check it.', 20)
+  same('time: a message with a time starts it, under that message', [b.box()?.itemId, Math.round((b.box()!.at - b.box()!.from) / MIN), b.box()?.ended], [first, 20, undefined])
+  same('time: the lead reads the clock time and the minutes, once', [b.notes(lead).length, /ready by .+, in 20 minutes/.test(b.notes(lead)[0])], [1, true])
+  check('time: the row shows the words as they were written', (b.s(lead).items.find((i) => i.id === first) as { text: string }).text === 'Build the Northwind fair page and check it.')
+  const t = b.give(lead, x, 'Write the words')
+  same('time: a task handed out says how long it has', b.times(x, 'in 17 minutes'), 1)
+  b.run(lead).begin()
+  b.pass(11)
+  same('time: half time is given while a step runs, and nothing is cut short', [b.run(lead).given.length, b.s(lead).busy, b.run(lead).step !== null], [1, true, true])
+  b.run(lead).end()
+  same('time: and names what is still out', [b.notes(lead).length, b.notes(lead)[1].includes('9 minutes left'), b.notes(lead)[1].includes('Write the words')], [2, true, true])
+  b.pass(0.1)
+  b.run(lead).take()
+  same('time: once', b.notes(lead).length, 2)
+  b.run(lead).finish('Waiting for the words.')
+  b.pass(3)
+  b.run(x).take()
+  same('time: a teammate hears it when its share is nearly over', [b.notes(x).length, b.notes(x)[0].includes('your part should be reported by')], [1, true])
+  b.pass(2)
+  same('time: an idle lead is not woken for a mark', [b.s(lead).busy, b.notes(lead).length], [false, 2])
+  b.pass(1.5)
+  b.run(x).take()
+  same('time: a share that is over is said, and nothing is stopped', [b.notes(x).length, b.notes(x)[1].includes('Report what works now'), b.s(x).busy, b.hub.tasksOf(b.chat.id).find((q) => q.id === t.id)?.status], [2, true, true, 'running'])
+  b.pass(3)
+  same('time: at the end the lead is woken to deliver, as work is still out', [b.s(lead).busy, b.notes(lead).length, b.notes(lead)[2].includes('Deliver what works now'), b.notes(lead)[2].includes('Write the words')], [true, 3, true, true])
+  b.run(lead).finish('Here is the page. The words are not in yet.')
+  same('time: with something still out it goes on', b.box()?.ended, undefined)
+  b.pass(1)
+  same('time: and nobody is woken twice', b.s(lead).busy, false)
+  b.run(x).finish('Outcome: done. WORDS-1.')
+  same('time: the report wakes the lead', b.s(lead).busy, true)
+  b.run(lead).finish('All of it is in.')
+  same('time: delivered after it', [b.box()?.ended, !!b.box()?.endedAt], ['late', true])
+
+  // A new time, met; changed on the way; taken off.
+  const second = send(b, 'Now the Northwind map page, please, with all the roads.', 30)
+  same('time: a new message starts a new one', [b.box()?.itemId, b.box()?.ended], [second, undefined])
+  const u = b.give(lead, y, 'Draw the roads')
+  b.run(lead).begin()
+  b.hub.setTimeBox(b.chat.id, 60)
+  b.run(lead).end()
+  b.run(y).take()
+  same('time: more time is told to the lead once, and to who was given less', [b.notes(lead).length, b.notes(lead).at(-1)?.includes('changed the time'), b.box()?.itemId, b.notes(y).length], [5, true, second, 1])
+  b.hub.setTimeBox(b.chat.id, null)
+  b.run(lead).take()
+  b.run(y).take()
+  same('time: no limit any more is told once as well', [b.box()?.ended, b.notes(lead).length, b.notes(lead).at(-1)?.includes('took the time limit off'), b.notes(y).at(-1)?.includes('no time limit')], ['cleared', 6, true, true])
+  b.pass(100)
+  b.run(lead).take()
+  same('time: and nothing more is said', b.notes(lead).length, 6)
+  b.run(y).finish('Outcome: done. ROADS-1.')
+  b.run(lead).finish('Done.')
+  same('time: it stays as the person left it', [b.box()?.ended, b.hub.tasksOf(b.chat.id).find((q) => q.id === u.id)?.status], ['cleared', 'done'])
+  send(b, 'And the Northwind price page, with every price checked.', 15)
+  b.run(lead).finish('Here it is.')
+  same('time: delivered in time', b.box()?.ended, 'met')
+
+  // Set by itself while the work goes on.
+  send(b, 'Now the Northwind contact page with a form that works.')
+  const v = b.give(lead, z, 'Build the form')
+  b.hub.setTimeBox(b.chat.id, 20)
+  b.run(lead).take()
+  same('time: set while the work runs, the lead hears it', [b.notes(lead).length, b.notes(lead).at(-1)?.includes('in 20 minutes')], [8, true])
+  b.run(lead).finish('The form is out.')
+  b.pass(16.2)
+  b.run(z).take()
+  check('time: and a teammate already at work, when its share is nearly over', b.notes(z).length === 1)
+  b.run(z).finish('Outcome: done. FORM-1.')
+  same('time: a mark that came while the lead was idle goes with what wakes it', [b.s(lead).busy, b.notes(lead).at(-1)?.includes('Start nothing new'), b.times(lead, 'FORM-1')], [true, true, 1])
+  await b.hub.stop(b.chat.id)
+  same('time: Stop all ends it, and it was neither met nor late', [b.box()?.ended, b.hub.tasksOf(b.chat.id).find((q) => q.id === v.id)?.status], ['cleared', 'done'])
+
+  // The message waits behind another reply, and the lead changes.
+  const d = await timed('time-line')
+  send(d, 'Build the Northwind stall and check that it stands.')
+  const late = send(d, 'And the Northwind tent, with all its poles.', 20)
+  d.pass(11)
+  same('time: a reply about something else hears nothing of it', [d.run(d.lead).given.length, d.notes(d.lead).length], [0, 0])
+  d.run(d.lead).finish('The stall stands.')
+  same('time: and its end is not the end of the time', [d.box()?.ended, d.box()?.itemId, d.s(d.lead).busy], [undefined, late, true])
+  same('time: the message comes with the time as it is by then', [d.notes(d.lead).length, d.notes(d.lead)[0].includes('9 minutes left')], [2, true])
+  d.run(d.lead).fail('other', 'The network went away.')
+  send(d, 'Go on with it please, as before.')
+  same('time: words lost with a reply that failed are said again', d.notes(d.lead).filter((n) => n.includes('9 minutes left')).length, 2)
+  const next = d.mates[0]
+  await d.hub.stop(d.chat.id, d.lead.id)
+  await d.hub.setChatLead(d.chat.id, next.id)
+  send(d, 'Please carry on with the poles of the tent.', undefined, next)
+  same('time: a new lead hears of it', d.notes(next).some((n) => n.includes('wants this ready by')), true)
+  d.run(next).finish('It stands.')
+  same('time: and delivers', d.box()?.ended, 'met')
+
+  // Nothing under way when the time is over; a restart; a program that takes no words while it works.
+  send(d, 'And the Northwind flag, in the right blue.', 10, next)
+  await d.hub.stop(d.chat.id, next.id)
+  same('time: stopping one reply leaves the time as it is', d.box()?.ended, undefined)
+  d.pass(12)
+  same('time: with nobody at work it ends quietly', [d.box()?.ended, d.s(next).busy], ['cleared', false])
+  opts.atStep = false
+  const e = await timed('time-steps')
+  send(e, 'Build the Northwind bridge and test every bolt.', 20)
+  e.run(e.lead).begin()
+  e.pass(11)
+  same('time: where words would cut a step short they wait for its end', e.run(e.lead).given.length, 0)
+  e.run(e.lead).end()
+  e.run(e.lead).begin()
+  e.run(e.lead).end()
+  same('time: and go in then', e.notes(e.lead).length, 2)
+  opts.atStep = true
+  await restarted(c, e)
+  send(e, 'And quickly: what colour is it?', undefined, e.mates[1])
+  same('time: a teammate asked directly is not told of the lead\'s time', e.notes(e.mates[1]).length, 0)
 }

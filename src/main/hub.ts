@@ -104,6 +104,8 @@ import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { OwnWork } from './own-work'
+import { Clock } from './timebox'
+import { boxLine } from '@shared/timebox'
 import { jobWords } from '@shared/own-work'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
@@ -888,6 +890,7 @@ export class Hub implements SessionHost {
       console.error('[recover]', (e as Error).message)
     }
     this.finishMoves()
+    this.clockwork.resume(this.chats.values())
     this.auto.start()
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
@@ -1558,6 +1561,7 @@ export class Hub implements SessionHost {
       this.own.forget(s.key)
     }
     this.quiet.delete(id)
+    this.clockwork.forget(id)
     this.colabOk.delete(id)
     this.dryOffer.delete(id)
     clearTimeout(this.sweeps.get(id))
@@ -2333,6 +2337,7 @@ export class Hub implements SessionHost {
    * at the start of its next turn, whichever comes first.
    */
   nearLimit(session: AgentSession, pending: Pending): void {
+    this.clockwork.step(session)
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
@@ -4002,7 +4007,7 @@ ${task.brief}`.slice(0, 3000)
     // A greeting, a short general question or a small follow-up in Auto needs no long thinking
     // (src/shared/simple.ts). It takes the short briefing, or stays with the program that is already
     // there, only lighter. Anything chosen by hand (a way of working, a model, an effort, Max) stays.
-    const ease = !scope && !req.thorough && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
+    const ease = !scope && !req.thorough && !req.readyIn && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
       !this.ultraOf(chat) && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram)) : null
     const automatic = ease === 'brief'
     const followUp = ease === 'follow'
@@ -4028,7 +4033,7 @@ ${task.brief}`.slice(0, 3000)
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel, scopeFilm(scope))
-    let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + text + files
+    let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + this.timeFor(chat, account, control ? undefined : req.readyIn, item.id) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -4555,6 +4560,7 @@ ${task.brief}`.slice(0, 3000)
       await Promise.all(targets.map((s) => s.stop()))
     } finally {
       this.studies.stopped(chatId)
+      if (!accountId) this.clockwork.stopped(chatId)
       // Late reports from the stopped work stay muted a little longer; a later Stop all keeps its own time.
       if (!accountId) setTimeout(() => {
         if (this.quiet.get(chatId) === quiet) this.quiet.delete(chatId)
@@ -5292,7 +5298,7 @@ ${task.brief}`.slice(0, 3000)
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
+      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
@@ -5633,6 +5639,33 @@ ${task.brief}`.slice(0, 3000)
     },
   })
 
+  /** Keeps work to the time the person gave it (Chat.timeBox). */
+  private readonly clockwork = new Clock({
+    lead: (chat) => this.lead(chat),
+    session: (chat, id) => this.sessions.get(`${chat.id}:${id}`),
+    tasks: (id) => this.tasksOf(id),
+    name: (id) => this.accounts.get(id)?.name || 'a teammate',
+    out: (chat, lead) => {
+      const { tasks, agents } = this.underWay(chat, lead)
+      const key = `${chat.id}:${lead.id}`
+      return tasks + agents > 0 || !!this.sessions.get(key)?.state.queued || !!this.waiting.get(key)?.length || chat.goal?.status === 'active'
+    },
+    mute: (chat, lead) => this.quiet.has(chat.id) || !!this.unavailable(lead),
+    wake: (chat, lead, text) => this.session(chat, lead).enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: this.session(chat, lead).lastCause }),
+    changed: (chat) => {
+      this.saveChats()
+      this.emit({ type: 'chat', chat })
+    },
+  })
+
+  /** "Ready in 20 minutes" with a message: the line that goes ahead of its words. The clock is the lead's; a teammate asked directly only gets the line. */
+  private timeFor(chat: Chat, account: Account, minutes: number | undefined, itemId: string): string {
+    if (!minutes || !Number.isFinite(minutes) || minutes <= 0) return ''
+    const now = this.clockwork.now()
+    const box = this.lead(chat)?.id === account.id ? this.setTimeBox(chat.id, minutes, itemId).timeBox! : { from: now, at: now + minutes * 60_000 }
+    return `${boxLine(box, now)}\n\n`
+  }
+
   /** The turn an agent's program began by itself, when something of its own ended: it belongs to the task that waited for that. */
   ownTurn(session: AgentSession, taskId?: string): Pending | null {
     const task = taskId ? this.findTask(session.chat.id, taskId) : undefined
@@ -5675,6 +5708,7 @@ ${task.brief}`.slice(0, 3000)
 
   onTurnStart(session: AgentSession, pending: Pending): false | void {
     const goes = this.beginTurn(session, pending)
+    if (goes !== false) this.clockwork.turnStart(session, pending)
     if (goes !== false) this.studies.turnStart(session.key, this.studyFacts(session, pending), pending)
     return goes
   }
@@ -5816,6 +5850,7 @@ ${task.brief}`.slice(0, 3000)
 
   private settleTurn(session: AgentSession, pending: Pending, ev: TurnEnd): void {
     const chat = session.chat
+    this.clockwork.turnOver(session, ev.status === 'done')
     const assignment = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (assignment?.handoff && (assignment.to !== session.account.id || assignment.handoff.attempt !== pending.handoffAttempt)) return
     this.hands.release(session)
@@ -6002,6 +6037,7 @@ ${task.brief}`.slice(0, 3000)
     if (session.account.id === lead?.id && ev.status === 'done' && this.ultraRun.has(chat.id) && !goesOn && !session.busy && !session.state.queued && !this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')) this.markUltra(chat, null)
     // A goal in play, or a loop's run, brings its own news: the check's verdict, the loop ending.
     const ownNews = this.auto.afterTurn(session, pending, ev) || pending.auto?.of === 'loop'
+    this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(
@@ -6138,7 +6174,7 @@ ${task.brief}`.slice(0, 3000)
     target.add(item)
     target.enqueue({
       kind: 'task',
-      text: `<task id="${task.id}" from="${esc(assigner.name)}" title="${esc(task.title)}">\n${task.brief}\n\nNote from the app: ${from.name} started this task and ran out of usage allowance partway. Some of it may already be done on disk. Check what exists before redoing anything.${memory.replace('What you had done so far', `What ${from.name} had done so far`)}\n</task>`,
+      text: `<task id="${task.id}" from="${esc(assigner.name)}" title="${esc(task.title)}">\n${task.brief}\n\nNote from the app: ${from.name} started this task and ran out of usage allowance partway. Some of it may already be done on disk. Check what exists before redoing anything.${memory.replace('What you had done so far', `What ${from.name} had done so far`)}${this.clockwork.forTask(task)}\n</task>`,
       origin: { kind: 'peer', name: assigner.name },
       itemIds: [item.id],
       taskId: task.id,
@@ -7323,6 +7359,8 @@ ${task.brief}`.slice(0, 3000)
       this.auto.leadChanged(chat, next, auto ? prev : undefined)
       const old = this.sessions.get(`${id}:${prev.id}`)
       if (old?.busy) await old.stop()
+      // A command it still waited for is no reason to start it again: the work is the new lead's.
+      this.own.forget(`${id}:${prev.id}`)
       moved = this.takeEntries(chat, prev)
       for (const w of moved) for (const itemId of w.itemIds) old?.patch(itemId, { queued: false })
       // Offers to switch that were on screen have been taken.
@@ -8146,7 +8184,7 @@ ${task.brief}`.slice(0, 3000)
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
     const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
       const out = await tool.run(...args)
-      return typeof out === 'string' ? out + this.lateNote(session) : out
+      return typeof out === 'string' ? out + this.lateNote(session) + this.clockwork.late(session) : out
     } })
     return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
@@ -8338,9 +8376,13 @@ ${task.brief}`.slice(0, 3000)
   /** The time the person gives the work in hand, counted from now; null takes the limit off. */
   setTimeBox(chatId: string, minutes: number | null, itemId?: string): Chat {
     const chat = this.need(chatId)
-    const now = Date.now()
-    if (minutes && Number.isFinite(minutes) && minutes > 0) chat.timeBox = { from: now, at: now + Math.min(minutes, 24 * 60) * 60_000, itemId }
-    else if (chat.timeBox && !chat.timeBox.ended) chat.timeBox = { ...chat.timeBox, ended: 'cleared', endedAt: now }
+    const now = this.clockwork.now()
+    const running = chat.timeBox && !chat.timeBox.ended ? chat.timeBox : undefined
+    if (minutes && Number.isFinite(minutes) && minutes > 0) chat.timeBox = { from: now, at: now + Math.min(minutes, 24 * 60) * 60_000, itemId: itemId ?? running?.itemId }
+    else if (running) chat.timeBox = { ...running, ended: 'cleared', endedAt: now }
+    else return chat
+    // With a message it is said there. Changed by itself, the lead is told once.
+    this.clockwork.set(chat, !!itemId)
     this.saveChats()
     this.emit({ type: 'chat', chat })
     return chat
@@ -8871,6 +8913,7 @@ ${task.brief}`.slice(0, 3000)
     this.reviewer.dispose()
     this.watches.dispose()
     this.own.dispose()
+    this.clockwork.dispose()
     this.resources.dispose()
     this.failover.dispose()
     if (this.renewTimer) clearInterval(this.renewTimer)
