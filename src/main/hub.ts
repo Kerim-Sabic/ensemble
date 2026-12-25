@@ -174,6 +174,7 @@ import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Ci
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
+import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
 import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
@@ -746,6 +747,7 @@ export class Hub implements SessionHost {
         const wt = this.tasksOf(id).map((t) => t.worktree).find((w) => !!w && w.state !== 'active' && !path.relative(w.path, file).startsWith('..') && !path.isAbsolute(path.relative(w.path, file)))
         return wt ? path.join(wt.repo, path.relative(wt.path, file)) : null
       },
+      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy),
       rows: (id) => { this.openChat(id); return this.sessionsOf(id).flatMap((s) => s.items) },
       folders: (id) => {
         const chat = this.chats.get(id)
@@ -3900,7 +3902,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const spots = this.results.noteOf(req.marks)
     const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
-    const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? req.marks!.marks.flatMap((m) => m.shot || []) : [])]
+    const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? markPictures(req.marks!) : [])]
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
@@ -4396,7 +4398,10 @@ ${task.brief}`.slice(0, 3000)
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel, scopeFilm(scope))
     let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + this.timeFor(chat, account, control ? undefined : req.readyIn, item) + text + files
-    const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? req.marks!.marks.flatMap((m) => m.shot || []) : [])]
+    const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? markPictures(req.marks!) : [])]
+    // An older version the person brought back since this agent was last spoken to.
+    const back = control ? '' : this.results.backNote(chat.id, session.items.findLast((i) => i.kind === 'user')?.ts || 0)
+    if (back) body += `\n\n${back}`
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
     // Signal the accepted explicit send before recovery or provider startup.

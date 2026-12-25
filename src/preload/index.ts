@@ -20,6 +20,7 @@ const METHODS = [
   'sideTold',
   'result',
   'previewOpen',
+  'previewBack',
   'previewClose',
   'previewOnline',
   'previewPoint',

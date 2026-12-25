@@ -27,6 +27,28 @@ export interface ShownVersion {
   looked?: number
   /** What is certainly wrong with it. Empty: it opened cleanly and fits a phone. Absent: not looked at, or not sure. */
   found?: Finding[]
+  /** Copies of the files it was made of, as they were: it can be opened again and put back. Absent: only its picture was kept. */
+  files?: KeptFile[]
+  /** Files it used that were too large to keep. */
+  left?: number
+  /** The person brought this version back: it is the one with that number again. */
+  back?: number
+}
+
+/** `p`: where the file belongs, from the folder of its page. `h`: the name of its copy. */
+export interface KeptFile { p: string; h: string }
+
+/** What bringing a version back would do, or did. */
+export interface BackResult {
+  ok: boolean
+  /** 'busy': somebody is at work in this chat. 'same': it is how the files are already. 'gone': nothing to put back. */
+  why?: 'busy' | 'same' | 'gone' | 'failed'
+  /** The files that are written, as a person knows them. */
+  files: string[]
+  /** Other things on show that use one of these files, by title. */
+  also?: string[]
+  /** The number it has now. */
+  version?: number
 }
 
 /** One thing the person can look at. */
@@ -68,6 +90,8 @@ export interface OpenPreview {
   /** A page is kept offline until the person allows it to load things from the web. The hosts it asked for so far. */
   asked: string[]
   online: boolean
+  /** An older version, opened from its kept files. */
+  v?: number
 }
 
 /** A program of the project that the person started from the stage ("pnpm dev"). */
@@ -91,6 +115,8 @@ export interface ResultState {
   /** Scripts that would start the project ("dev", "start"), when it has any. */
   scripts: { name: string; command: string }[]
   run?: DevRun
+  /** The folder with the kept copies (ShownVersion.files). */
+  kept?: string
 }
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -128,6 +154,10 @@ export interface PageMark {
   tried?: TriedStyle[]
   /** New words they typed in place of the old ones. */
   words?: { from: string; to: string }
+  /** A picture of the person's that should stand here instead. */
+  swap?: { name: string; path: string }
+  /** The part of the picture that should stay, in percent of it. */
+  crop?: Box
   /** A picture of the spot, saved for this message. */
   shot?: string
 }
@@ -142,6 +172,9 @@ export interface PageMarks {
   view: { w: number; h: number }
   marks: PageMark[]
 }
+
+/** A picture file a page can show. */
+export const PICTURE = /\.(png|jpe?g|webp|gif|avif|svg)$/i
 
 export const MARK_LIMITS = { marks: 20, text: 2_000, words: 400, html: 300, selector: 300, trail: 160, styles: 12, value: 80 } as const
 

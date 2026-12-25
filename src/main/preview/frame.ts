@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { BrowserWindow, WebContents, WebFrameMain } from 'electron'
-import { cleanBox, cleanPoint, type Box, type PointedAt } from '@shared/preview'
+import { PICTURE, cleanBox, cleanPoint, type Box, type PointedAt } from '@shared/preview'
 import { alike, type FrameSide, type Results } from './results'
 import { SITE_SCHEME } from './site'
 import { KEEP_SCROLL, LINKS, POINT, RESTYLE, SCROLL, TELL, TRY, WHERE } from './point'
@@ -37,6 +37,15 @@ function elsewhere(url: string): string | null {
 async function prune(dir: string): Promise<void> {
   const all = (await fs.promises.readdir(dir).catch(() => [])).filter((f) => /^spot-[a-z0-9]+-[a-z0-9]+\.png$/.test(f)).sort()
   for (const f of all.slice(0, Math.max(0, all.length - 300))) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined)
+}
+
+/** A picture file as an address that holds it, or null when it is none or too large to try. */
+async function asData(file: string): Promise<string | null> {
+  const kind = PICTURE.exec(file)?.[1].toLowerCase()
+  const st = kind && path.isAbsolute(file) ? await fs.promises.stat(file).catch(() => null) : null
+  if (!kind || !st?.isFile() || st.size > 15 * 1024 * 1024) return null
+  const bytes = await fs.promises.readFile(file).catch(() => null)
+  return bytes && `data:image/${kind === 'svg' ? 'svg+xml' : kind === 'jpg' ? 'jpeg' : kind};base64,${bytes.toString('base64')}`
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-100_000, Math.min(100_000, v)) : 0)
@@ -120,7 +129,7 @@ export class PreviewFrames implements FrameSide {
     await this.run(this.frame(id), `(${SCROLL})(${num(by?.x)},${num(by?.y)})`)
   }
 
-  async attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null): Promise<void> {
+  async attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string; picture?: string } | null): Promise<void> {
     if (!selector || selector.length > 300) return
     const styles: Record<string, string> = {}
     for (const [k, v] of Object.entries(change?.styles || {}).slice(0, 12)) {
@@ -128,7 +137,9 @@ export class PreviewFrames implements FrameSide {
       if (/^-{0,2}[a-z][a-z-]{1,40}$/.test(k) && typeof v === 'string' && v.length <= 120 && !/url\s*\(|image-set|[;{}<>\\]/i.test(v)) styles[k] = v
     }
     const words = typeof change?.words === 'string' ? change.words.slice(0, 2_000) : null
-    await this.run(this.frame(id), `(${TRY})(${JSON.stringify(selector)},${change ? JSON.stringify({ styles, words }) : 'null'})`)
+    // A picture of the person's own goes into the page as what it is, never as a way to its folder.
+    const picture = change?.picture ? await asData(change.picture) : null
+    await this.run(this.frame(id), `(${TRY})(${JSON.stringify(selector)},${change ? JSON.stringify({ styles, words, picture }) : 'null'})`, picture ? 2_000 : ANSWER)
   }
 
   async shot(id: string, box?: Box): Promise<string | null> {

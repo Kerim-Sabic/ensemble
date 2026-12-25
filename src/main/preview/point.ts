@@ -37,6 +37,8 @@ const N={a:'link',button:'button',img:'picture',picture:'picture',svg:'icon',vid
 const s=cs(e),r=e.getBoundingClientRect();
 let name=/^h[1-6]$/.test(t)?'heading':t==='input'?(/^(button|submit|reset)$/.test(ty)?'button':/^(checkbox|radio)$/.test(ty)?'tick box':ty==='range'?'slider':'text box'):role==='button'?'button':role==='link'?'link':N[t]||'';
 if(t==='a'&&seen(s)&&!big(e))name='button';
+if(t==='svg'&&r.width>72&&r.height>72)name='picture';
+if((!name||/^(section|figure)$/.test(name))&&r.width<innerWidth*.98&&/url\(/.test(s.backgroundImage)&&!T(e,3)&&!e.querySelector('img,video,button,input'))name='picture';
 if(!name)name=e.childElementCount===0||/^(span|strong|em|b|i|small|code)$/.test(t)?(T(e,3)?(seen(s)?'badge':'text'):'box'):/card|tile|plan|panel/i.test(e.className&&e.className.baseVal===undefined?e.className:'')||(seen(s)&&r.width<innerWidth*.7)?'card':'section';
 const text=A(e,'alt')||(/^(input|textarea)$/.test(t)?A(e,'placeholder')||(name==='button'?A(e,'value'):''):'')||T(e,400)||A(e,'aria-label')||A(e,'title');
 const trail=[];let n=e.parentElement,k=0;while(n&&n!==D.documentElement&&k++<40&&trail.length<4){const g=n.tagName.toLowerCase();let w='';
@@ -69,9 +71,11 @@ if(n)n.scrollBy({left:x,top:y,behavior:'instant'})}`
 /** Styles and words tried on the page only. Each call starts from how the element was; null leaves it that way. */
 export const TRY = String.raw`function(q,c){const K=Symbol.for('ensemble.tried');let m=window[K];if(!m){m=new Map();Object.defineProperty(window,K,{value:m,configurable:true})}
 let e;try{e=document.querySelector(q)}catch(x){return false}
-const back=k=>{const o=m.get(k);if(!o)return;if(o.style===null){k.getAttribute('style');k.removeAttribute('style')}else k.setAttribute('style',o.style);if(o.node&&o.node.data!==undefined)o.node.data=o.text;else if(o.text!==undefined&&o.attr)k.setAttribute(o.attr,o.text);m.delete(k)};
+const back=k=>{const o=m.get(k);if(!o)return;if(o.style===null){k.getAttribute('style');k.removeAttribute('style')}else k.setAttribute('style',o.style);if(o.node&&o.node.data!==undefined)o.node.data=o.text;else if(o.text!==undefined&&o.attr)k.setAttribute(o.attr,o.text);if(o.src!==undefined){o.src===null?k.removeAttribute('src'):k.setAttribute('src',o.src);if(o.srcset)k.setAttribute('srcset',o.srcset)}m.delete(k)};
 if(!e){for(const k of[...m.keys()])if(!k.isConnected)m.delete(k);return false}
 back(e);if(!c)return true;const o={style:e.getAttribute('style')};m.set(e,o);
+if(c.picture&&e.tagName==='IMG'){o.src=e.getAttribute('src');o.srcset=e.getAttribute('srcset');e.removeAttribute('srcset');
+e.addEventListener('error',()=>{if(m.get(e)===o){o.src===null?e.removeAttribute('src'):e.setAttribute('src',o.src);o.src=undefined}},{once:true});e.src=c.picture}
 for(const[p,v]of Object.entries(c.styles||{}))e.style.setProperty(p,v,'important');
 if(c.words!==null&&c.words!==undefined){if(/^(INPUT|TEXTAREA)$/.test(e.tagName)){o.attr=/^(button|submit|reset)$/.test(e.type)?'value':'placeholder';o.text=e.getAttribute(o.attr)||'';e.setAttribute(o.attr,c.words)}
 else{const w=document.createTreeWalker(e,4);let b=null,n;while(n=w.nextNode()){if(/^(SCRIPT|STYLE)$/.test(n.parentElement.tagName))continue;if(!b||n.data.trim().length>b.data.trim().length)b=n}
