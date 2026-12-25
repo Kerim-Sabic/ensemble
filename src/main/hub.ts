@@ -162,6 +162,7 @@ import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
 import { asideWords, reviewsIn } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
+import { CommandTimes, DemoTimes } from './command-times'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { paidBy, paidWords, usedLine } from '@shared/billing'
@@ -558,6 +559,8 @@ export class Hub implements SessionHost {
   readonly results: Results
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
+  /** How long commands take in each project (src/main/command-times.ts). */
+  private times: CommandTimes
   /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
   readonly next: NextSteps
   private vault: Vault | null = null
@@ -860,6 +863,7 @@ export class Hub implements SessionHost {
       state: (map) => this.emit({ type: 'project-map', map }),
       log: (line) => console.error(line),
     })
+    this.times = host.demo ? new DemoTimes(this.dataDir) : new CommandTimes(this.dataDir)
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
       demo: host.demo,
@@ -1156,7 +1160,7 @@ export class Hub implements SessionHost {
       this.copies.show(true)
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
-    if (before.projectMap !== false && this.settings.projectMap === false) this.map.forget()
+    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.times.forget() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
     }
@@ -2277,6 +2281,11 @@ export class Hub implements SessionHost {
   briefingText(chatId: string, accountId: string): string {
     const account = this.accounts.get(accountId)
     return account ? this.brief(this.need(chatId), account, true) : ''
+  }
+
+  /** Part of "Know my projects". */
+  commandTimes(): CommandTimes | null {
+    return (this.host.projectMap || this.host.demo) && this.settings.projectMap !== false ? this.times : null
   }
 
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime {
@@ -9362,6 +9371,7 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
+    this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()
     void this.connectors.colab.close()
