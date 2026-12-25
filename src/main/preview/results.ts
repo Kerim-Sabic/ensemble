@@ -37,6 +37,9 @@ export interface FrameSide {
   closed(id: string): void
 }
 
+/** A file an agent made. `row`: a picture or sound with a row of its own in the chat, wherever it is kept. */
+interface Made { by: string; at: number; row?: boolean }
+
 export interface Open extends OpenPreview {
   /** The program's origin, for a running program. */
   origin?: string
@@ -57,7 +60,7 @@ export class Results {
   private notes = new WeakMap<object, string>()
   private secret = randomBytes(16).toString('hex')
   private closing = new Map<string, NodeJS.Timeout>()
-  private queued = new Map<string, Map<string, { by: string; at: number }>>()
+  private queued = new Map<string, Map<string, Made>>()
   private timers = new Map<string, NodeJS.Timeout>()
   private telling = new Map<string, NodeJS.Timeout>()
   private asking = new Map<string, number>()
@@ -101,9 +104,9 @@ export class Results {
     let going = this.first.get(chatId)
     if (!going) {
       going = (async () => {
-        const files = new Map<string, { by: string; at: number }>()
+        const files = new Map<string, Made>()
         for (const it of this.host.rows(chatId)) {
-          if (it.kind === 'image') files.set(it.path, { by: '', at: it.ts })
+          if (it.kind === 'image') files.set(it.path, { by: '', at: it.ts, row: true })
           if (it.kind !== 'tool' || it.status !== 'done') continue
           for (const f of filesWritten(it.name, it.input)) files.set(f, { by: '', at: it.ts })
         }
@@ -130,7 +133,7 @@ export class Results {
     if (this.over) return
     if (ev.type === 'item') {
       const it = ev.item
-      if (it.kind === 'image') return this.queue(ev.chatId, [it.path], ev.accountId, it.ts)
+      if (it.kind === 'image') return this.queue(ev.chatId, [it.path], ev.accountId, it.ts, true)
       if (it.kind === 'screen' && it.status === 'done' && it.surface === 'browser' && it.action === 'open' && it.url) return void this.opened(ev.chatId, it.url, ev.accountId)
       if (it.kind === 'turn') return void this.madeByCommands(ev.chatId, ev.accountId)
       if (it.kind !== 'tool') return
@@ -191,11 +194,11 @@ export class Results {
     this.asking.delete(key)
   }
 
-  private queue(chatId: string, files: string[], accountId: string, at: number): void {
+  private queue(chatId: string, files: string[], accountId: string, at: number, row = false): void {
     let q = this.queued.get(chatId)
     if (!q) this.queued.set(chatId, (q = new Map()))
     const by = this.host.name(accountId)
-    for (const f of files) q.set(f, { by, at })
+    for (const f of files) q.set(f, { by, at, row })
     if (this.timers.has(chatId)) return
     this.timers.set(chatId, setTimeout(() => {
       this.timers.delete(chatId)
@@ -206,16 +209,15 @@ export class Results {
   }
 
   /** The files agents wrote: the ones worth looking at go on the list. True when that changed anything. */
-  private async take(chatId: string, files: Map<string, { by: string; at: number }>): Promise<boolean> {
+  private async take(chatId: string, files: Map<string, Made>): Promise<boolean> {
     const folders = this.host.folders(chatId)
     if (!folders) return false
     let news = false
-    for (const [name, { by, at }] of [...files].slice(-400)) {
+    for (const [name, { by, at, row }] of [...files].slice(-400)) {
       const full = path.resolve(folders[0], name)
       const base = holder(folders, full)
-      if (!base) continue
-      const rel = path.relative(base, full)
-      if (!worthShowing(rel)) {
+      if (!base && !row) continue
+      if (base && !worthShowing(path.relative(base, full))) {
         // Part of a page on show: that page is newer now.
         if (/\.(css|m?js|json|svg|png|jpe?g|webp|avif|gif|woff2?)$/i.test(full)) {
           for (const s of this.store.list(chatId)) {
@@ -228,9 +230,21 @@ export class Results {
       }
       const st = await fs.promises.stat(full).catch(() => null)
       if (!st?.isFile() || !st.size) continue
-      const kind = shownKind(full)!
+      const kind = shownKind(full)
+      if (!kind) continue
       const head = kind === 'page' ? await start(full) : ''
       if (kind === 'page' && (!head.trim() || needsBuilding(head))) continue
+      const list = this.store.list(chatId)
+      if (kind === 'picture' && !row) {
+        // A picture that stands in a page on show is seen there: the page is newer, and the list stays short.
+        const page = (await Promise.all(list.filter((s) => s.kind === 'page' && s.full && within(path.dirname(s.full), full)).map(async (s) => ((await start(s.full!)).includes(path.basename(full)) ? s : null)))).find(Boolean)
+        if (page) {
+          this.store.bump(chatId, page.id, at)
+          news = true
+          continue
+        }
+      }
+      if (kind === 'page') this.store.drop(chatId, new Set(list.filter((s) => s.kind === 'picture' && s.from === 'found' && s.full && within(path.dirname(full), s.full) && head.includes(path.basename(s.full))).map((s) => s.id)))
       this.store.put(chatId, { kind, title: titleOf(full, head), full, path: within(folders[0], full) ? path.relative(folders[0], full) : undefined, by, at, from: 'found' })
       news = true
     }

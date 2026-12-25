@@ -174,7 +174,10 @@ annual?.addEventListener('click', () => show(true))
 
 export interface SiteFile { file: string; content: string }
 
-/** The files of one version, written to disk. The first is the page itself. */
+/** Words the person changed by pointing, by site: a newer version of the page keeps them. */
+const reworded = new Map<string, [string, string][]>()
+
+/** The files of one version, written to disk. The first is the page itself. What the person asked for in between stays. */
 export function writeDemoSite(cwd: string, version: 1 | 2): SiteFile[] {
   const dir = demoSiteDir(cwd)
   const files: SiteFile[] = [
@@ -184,6 +187,12 @@ export function writeDemoSite(cwd: string, version: 1 | 2): SiteFile[] {
     ...(version > 1 ? [{ file: path.join(dir, 'hero.svg'), content: HERO }] : []),
   ]
   fs.mkdirSync(dir, { recursive: true })
+  if (version > 1) {
+    const old = fs.existsSync(files[1].file) ? fs.readFileSync(files[1].file, 'utf8') : ''
+    const asked = old.indexOf(ASKED)
+    if (asked >= 0) files[1].content = `${files[1].content.trimEnd()}\n\n${old.slice(asked)}`
+    for (const [was, now] of reworded.get(dir) || []) files[0].content = files[0].content.replace(was, () => now)
+  } else reworded.delete(dir)
   // The page last: what it links to is there when it is read again.
   for (const f of [...files].reverse()) fs.writeFileSync(f.file, f.content, 'utf8')
   return files
@@ -270,6 +279,7 @@ export function planMarks(cwd: string, text: string): SitePlan | null {
         const row = html.split('\n').find((l) => l.includes(`>${old}<`)) || html.split('\n').find((l) => l.includes(old))!
         const next = row.replace(old, () => escape(want.to!))
         html = html.replace(row, () => next)
+        reworded.set(path.dirname(file), [...(reworded.get(path.dirname(file)) || []), [`>${old}<`, `>${escape(want.to)}<`]])
         edits.push({ file, old: row.trim(), new: next.trim(), said: `${name} now reads “${want.to}”` })
         did = true
       }

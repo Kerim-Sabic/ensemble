@@ -130,6 +130,24 @@ export default async (c: Ctx): Promise<void> => {
     fs.rmdirSync(path.join(work, 'way-out'))
   }
 
+  // ----- a page's own pictures, and pictures with a row of their own -----
+  put('shop/pic.png', 'x')
+  r.observe(step('Write', { file_path: path.join(work, 'shop/pic.png') }))
+  await until('preview90: a picture is found', () => !!latest()?.shown.some((s) => s.path === 'shop/pic.png'))
+  put('shop/shop.html', '<title>Shop</title><img src="pic.png">')
+  r.observe(step('Write', { file_path: path.join(work, 'shop/shop.html') }))
+  await until('preview90: its page is found', () => !!latest()?.shown.some((s) => s.path === 'shop/shop.html'))
+  put('shop/two.png', 'x')
+  put('shop/shop.html', '<title>Shop</title><img src="pic.png"><img src="two.png">')
+  r.observe(step('Write', { file_path: path.join(work, 'shop/two.png') }))
+  await c.pause(700)
+  check('preview90: a picture that stands in a page is seen there, not twice', !(await r.state('c1')).shown.some((s) => s.kind === 'picture'))
+  const made = path.join(base, 'made.png')
+  fs.writeFileSync(made, 'x')
+  r.observe({ type: 'item', chatId: 'c1', accountId: 'a1', item: { id: 'i', kind: 'image', ts: Date.now(), path: made } as Item })
+  await until('preview90: a generated picture is found', () => !!latest()?.shown.some((s) => s.full === made))
+  r.store.drop('c1', new Set((await r.state('c1')).shown.filter((s) => s.id !== found.id).map((s) => s.id)))
+
   // ----- files that commands make, and a work copy that was merged -----
   r.observe(step('Bash', { command: 'python make.py' }, { status: 'running', ts: Date.now() - 50 }))
   put('charts/sales.png', Buffer.from('x'))
@@ -305,7 +323,9 @@ export default async (c: Ctx): Promise<void> => {
     const kept = path.join(dataDir, 'chats', chat.id, 'result', 'shown.json')
     check('preview90: the list is kept with the chat', fs.existsSync(kept))
     await hub.deleteChat(chat.id)
-    check('preview90: and goes with it', !fs.existsSync(path.dirname(kept)))
+    hub.results.store.put(chat.id, { kind: 'picture', title: 'Late', full: path.join(home, 'late.png'), from: 'found' })
+    hub.results.store.flush()
+    check('preview90: and goes with it, for good', !fs.existsSync(path.dirname(kept)))
   } finally {
     await hub.dispose()
     fs.rmSync(base, { recursive: true, force: true })

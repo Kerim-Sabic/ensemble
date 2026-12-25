@@ -8991,11 +8991,11 @@ ${task.brief}`.slice(0, 3000)
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
     this.away.dispose()
-    await this.results.dispose()
     this.spare.drop()
     for (const s of this.sessions.values()) s.closeForApp()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
+    await this.results.dispose()
     await this.copies.dispose()
     await this.operator.dispose()
     this.auto.dispose()

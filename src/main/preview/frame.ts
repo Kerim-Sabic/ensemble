@@ -33,6 +33,12 @@ function elsewhere(url: string): string | null {
   }
 }
 
+/** Spots pointed at long ago: the newest few hundred stay with the chat. */
+async function prune(dir: string): Promise<void> {
+  const all = (await fs.promises.readdir(dir).catch(() => [])).filter((f) => /^spot-[a-z0-9]+-[a-z0-9]+\.png$/.test(f)).sort()
+  for (const f of all.slice(0, Math.max(0, all.length - 300))) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined)
+}
+
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-100_000, Math.min(100_000, v)) : 0)
 
 export class PreviewFrames implements FrameSide {
@@ -136,6 +142,7 @@ export class PreviewFrames implements FrameSide {
     await fs.promises.mkdir(dir, { recursive: true })
     const file = path.join(dir, `spot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.png`)
     await fs.promises.writeFile(file, img.toPNG())
+    void prune(dir)
     return file
   }
 

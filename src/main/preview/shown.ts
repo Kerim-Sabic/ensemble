@@ -112,6 +112,8 @@ export function order(list: Shown[]): Shown[] {
 export class ShownStore {
   private lists = new Map<string, Shown[]>()
   private due = new Map<string, NodeJS.Timeout>()
+  /** Deleted chats: something still being looked at when its chat went must not bring its folder back. */
+  private gone = new Set<string>()
 
   constructor(private dir: (chatId: string) => string) {}
 
@@ -186,7 +188,7 @@ export class ShownStore {
   }
 
   save(chatId: string): void {
-    if (this.due.has(chatId)) return
+    if (this.due.has(chatId) || this.gone.has(chatId)) return
     const t = setTimeout(() => this.write(chatId), 400)
     t.unref?.()
     this.due.set(chatId, t)
@@ -212,6 +214,7 @@ export class ShownStore {
   }
 
   forget(chatId: string): void {
+    this.gone.add(chatId)
     clearTimeout(this.due.get(chatId))
     this.due.delete(chatId)
     this.lists.delete(chatId)
