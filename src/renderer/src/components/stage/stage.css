@@ -1,0 +1,89 @@
+/* The chat and the stage beside it: two sheets on the window, with an edge that can be dragged. */
+.ws {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  margin: 0 6px 6px 0;
+}
+.ws-panel {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  flex: 1 1 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--panel-shadow);
+}
+.ws-edge {
+  position: relative;
+  flex: 0 0 6px;
+  cursor: col-resize;
+  outline: none;
+  touch-action: none;
+}
+/* Wider to catch than it looks. */
+.ws-edge::before {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
+  z-index: 20;
+}
+.ws-edge::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 1.5px;
+  width: 3px;
+  height: 34px;
+  border-radius: 3px;
+  background: var(--ink-4);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.15s;
+}
+.ws-edge:hover::after,
+.ws-edge:focus-visible::after,
+.ws-dragging .ws-edge::after {
+  opacity: 0.75;
+}
+.ws-dragging,
+.ws-dragging * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+/* What is drawn inside goes by the room it has, not by the window's. */
+.ws-chat,
+.ws-stage {
+  container: panel / inline-size;
+}
+@container panel (max-width: 700px) {
+  .composer-hints {
+    display: none;
+  }
+}
+@container panel (max-width: 540px) {
+  .ws-side {
+    padding-inline: 20px;
+  }
+}
+/* A page in a frame would swallow the drag. */
+.ws-dragging iframe {
+  pointer-events: none;
+}
+.ws[data-both] .ws-stage {
+  animation: ws-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes ws-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws[data-both] .ws-stage {
+    animation: none;
+  }
+}

@@ -226,6 +226,8 @@ export interface Settings {
   inspector: boolean
   /** Closing the window keeps the team running in the tray. */
   keepRunning: boolean
+  /** Work and its result open beside the chat by themselves when there is room. Absent is on. */
+  autoStage?: boolean
   /** Ctrl+Shift+Space brings the window up from anywhere. */
   globalHotkey: boolean
   launchAtLogin: boolean

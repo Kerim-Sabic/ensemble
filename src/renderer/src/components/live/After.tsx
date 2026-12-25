@@ -15,6 +15,7 @@ import { Since } from '../team/parts'
 import { Counts } from './AgentWindow'
 import { KindMark } from './Ribbon'
 import type { Work } from './useWork'
+import { useStage } from '../stage/state'
 
 // When the work is over: what came out of it, and where the time went. The two things people look for first, and
 // the two that take longest to piece together from a log.
@@ -72,6 +73,8 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
   const out = useMemo(() => outcomeOf(rows, from, to + 1500, leadId), [rows, from, to, leadId])
   const spent = useMemo(() => spentOn(Object.fromEntries(lanes.map((l) => [l.account.id, l.lane])), from, to), [lanes, from, to])
   const dark = useStore((s) => s.dark)
+  // Beside the chat the answer is already on screen, a hand's width away.
+  const beside = useStage((s) => s.both)
   if (!run) return null
   const files = out.files.slice(0, 8)
   const plus = out.files.reduce((n, f) => n + f.plus, 0)
@@ -94,7 +97,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
           <Play className="size-3 fill-current" strokeWidth={0} />
           {run.live ? 'Watch from the start' : 'Watch it again'}
         </Button>
-        {out.answer && !run.live && (
+        {out.answer && !run.live && !beside && (
           <Button size="sm" onClick={() => onAnswer(out.answer!.id)}>
             <MessageSquareText className="size-3.5" />
             Go to the answer
@@ -143,7 +146,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
             </p>
           )}
           {!run.live && leadId && <Unsure chatId={chatId} leadId={leadId} from={from} to={to} />}
-          {out.answer && !run.live && (
+          {out.answer && !run.live && (!beside || nothing) && (
             <button type="button" className="la-answer" data-alone={nothing || undefined} onClick={() => onAnswer(out.answer!.id)} aria-label="Go to the answer">
               <Markdown text={out.answer.text.length > 1400 ? `${out.answer.text.slice(0, 1400)}…` : out.answer.text} compact />
             </button>

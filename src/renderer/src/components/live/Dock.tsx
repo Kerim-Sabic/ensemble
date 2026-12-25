@@ -275,8 +275,8 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
   )
 }
 
-/** `slim`: the line alone, while something else on the page already draws the agents. */
-export const LiveDock = memo(function LiveDock({ chatId, slim }: { chatId: string; slim?: boolean }) {
+/** `slim`: the line alone, while something else on the page already draws the agents. `seen`: the stage beside the chat shows the work, so this speaks up only for what needs the person. */
+export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId: string; slim?: boolean; seen?: boolean }) {
   const states = useChatAgents(chatId)
   const focus = useStore(focusOf)
   const now = useMemo(() => activeRuns(states, focus), [states, focus])
@@ -284,7 +284,8 @@ export const LiveDock = memo(function LiveDock({ chatId, slim }: { chatId: strin
   const out = useStore((s) => !!s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued'))
   const last = useRef(now)
   if (now.length) last.current = now
-  const on = now.length > 0 || rests.length > 0 || out
+  const asks = now.some((r) => r.phase === 'waiting' || r.queued)
+  const on = (now.length > 0 || rests.length > 0 || out) && (!seen || asks)
   const held = useHeld(on, 700)
   return (
     <AnimatePresence initial={false}>
@@ -295,9 +296,9 @@ export const LiveDock = memo(function LiveDock({ chatId, slim }: { chatId: strin
           animate={{ height: 'auto', opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="mx-auto w-full max-w-[820px] shrink-0 overflow-hidden px-7"
+          className="ws-side mx-auto w-full max-w-[820px] shrink-0 overflow-hidden px-7"
         >
-          <Dock chatId={chatId} runs={now.length || rests.length || out ? now : last.current} rests={rests} slim={slim} />
+          <Dock chatId={chatId} runs={now.length || rests.length || out ? now : last.current} rests={rests} slim={slim || seen} />
         </motion.div>
       )}
     </AnimatePresence>

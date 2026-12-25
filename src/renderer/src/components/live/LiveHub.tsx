@@ -7,6 +7,7 @@ import { LiveView } from '../screen/LiveView'
 import { useOperatorErrand } from '../operator/state'
 import { WatchView } from './WatchView'
 import { useLiveUi, type LiveTab } from './ui'
+import { useStage } from '../stage/state'
 import './live.css'
 
 // "Live": the work as it happens, what came of it, the screens agents use, and their transcripts side by side. One
@@ -33,6 +34,8 @@ export function LiveHub() {
         className="shrink-0"
         onChange={(t) => {
           if (t !== 'transcripts') set({ tab: t, ...(t === 'summary' ? { at: null, playing: false } : {}) })
+          // Everyone's transcript, the lead's among them, needs the whole window.
+          if ((t === 'transcripts') !== (now === 'transcripts')) useStage.getState().set({ full: t === 'transcripts' })
           setView(t === 'transcripts' ? 'team' : 'live')
         }}
         options={[

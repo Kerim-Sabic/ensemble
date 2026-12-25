@@ -621,6 +621,9 @@ export function SettingsDialog() {
           <SRow label="Name chats automatically" keywords="titles rename naming" hint="A quick, tiny request to the lead account writes a short title.">
             <Toggle checked={settings.smartTitles} onChange={(smartTitles) => set({ smartTitles })} label="Name chats automatically" />
           </SRow>
+          <SRow label="Open the work beside the chat" keywords="live result preview split side by side panel stage automatic open by itself" hint="When there is something to watch or a result to see, it opens next to the chat by itself. Off, you open it.">
+            <Toggle checked={settings.autoStage !== false} onChange={(autoStage) => set({ autoStage })} label="Open the work beside the chat" />
+          </SRow>
           <SRow label="Suggest my next message" keywords="suggestions autocomplete follow-up predict prompt completion" hint="After a reply, the lead offers a likely follow-up. Press Tab to take it.">
             <Toggle checked={settings.suggestions} onChange={(suggestions) => set({ suggestions })} label="Suggest my next message" />
           </SRow>

@@ -19,6 +19,7 @@ import { After } from './After'
 import { Steps } from './Steps'
 import { Ribbon, takesKeys, usePlay } from './Ribbon'
 import { freshLook, useLiveUi } from './ui'
+import { useStage } from '../stage/state'
 import { useWork } from './useWork'
 
 /** The work itself: everyone's windows, now or at any moment since it began. */
@@ -30,7 +31,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const facts = useFacts(chatId, team, leadId)
   const cwd = useStore((s) => s.chats.find((c) => c.id === chatId)?.cwd)
   const setFocus = useStore((s) => s.setFocus)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
   const [measure, width] = useMeasured<HTMLDivElement>()
   const narrow = width > 0 && width < 860
 
@@ -70,11 +71,13 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const begin = run?.from || 0
   const end = run ? (run.live ? now : run.to) : 0
   const live = !!run?.live && at === null
-  // Someone who watched it to the end keeps the last window: the answer may be in it, and they may be reading.
+  // Someone who watched it to the end keeps the last window: the answer may be in it, and they may be reading. Beside
+  // the chat the answer is there already, so this turns to what came out.
   const runId = run?.id
+  const beside = useStage((s) => s.both)
   useEffect(() => {
-    if (live && runId) set({ watched: runId })
-  }, [live, runId, set])
+    if (live && runId) set({ watched: beside ? null : runId })
+  }, [live, runId, beside, set])
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
   const gaps = useMemo(() => restsOf(lanes.map((l) => l.lane), begin, end), [lanes, begin, end])
@@ -184,7 +187,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           onAnswer={(id) => {
             if (!leadId) return
             setFocus(leadId)
-            setView('chat')
+            showChat()
             revealItem(chatId, leadId, id)
           }}
         />
@@ -248,6 +251,7 @@ function Grid({ count, children }: { count: number; children: ReactNode }) {
 /** Nothing has been done in this chat yet. */
 function Quiet() {
   const setView = useStore((s) => s.setView)
+  const beside = useStage((s) => s.both)
   return (
     <div className="lv-quiet">
       <div className="lv-ghosts" aria-hidden>
@@ -257,7 +261,7 @@ function Quiet() {
       </div>
       <h2>Watch the work here</h2>
       <p>Send a message, and this shows what each agent does as it happens: the code while it is written, the commands while they run, the pages it reads. Afterwards you can go back to any moment.</p>
-      <Button onClick={() => setView('chat')}>Go to the chat</Button>
+      {!beside && <Button onClick={() => setView('chat')}>Go to the chat</Button>}
     </div>
   )
 }

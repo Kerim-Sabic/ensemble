@@ -266,7 +266,7 @@ const isWork = (b: Beat): boolean => b.kind === 'task' || b.kind === 'report' ||
 function Feed({ beats, tasks, accounts, lit, replaying, onHide, over }: { beats: Beat[]; tasks: Task[]; accounts: Account[]; lit: string | null; replaying: boolean; onHide(): void; over?: boolean }) {
   const [filter, setFilter] = useState<Filter>('all')
   const setFocus = useStore((s) => s.setFocus)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
   const list = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const shown = useMemo(() => (filter === 'all' ? beats : beats.filter((b) => isWork(b) === (filter === 'work'))), [beats, filter])
@@ -283,9 +283,9 @@ function Feed({ beats, tasks, accounts, lit, replaying, onHide, over }: { beats:
   const open = useCallback(
     (home: string) => {
       setFocus(home)
-      setView('chat')
+      showChat()
     },
-    [setFocus, setView],
+    [setFocus, showChat],
   )
   const work = beats.filter(isWork).length
 
@@ -421,13 +421,13 @@ export function TeamFlow() {
   const narrow = frameW > 0 && frameW < 1060
   const [overlay, setOverlay] = useState(false)
   const setFocus = useStore((s) => s.setFocus)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
   const openAgent = useCallback(
     (id: string) => {
       setFocus(id)
-      setView('chat')
+      showChat()
     },
-    [setFocus, setView],
+    [setFocus, showChat],
   )
 
   const launch = useCallback((b: Beat) => {

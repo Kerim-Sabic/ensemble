@@ -106,7 +106,7 @@ export function SentTo({ to, name }: { to?: string; name?: string }): ReactNode 
   const open = (): void => {
     const s = useStore.getState()
     s.setModal(null)
-    s.setView('chat')
+    s.showChat()
     s.setFocus(to!)
   }
   return (

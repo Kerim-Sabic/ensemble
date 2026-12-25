@@ -36,6 +36,7 @@ import type {
 import type { SkillInfo } from '@shared/skills'
 import type { LiveStudy, LiveSummary } from '@shared/live-study'
 import type { GeminiReview } from '@shared/gemini-review'
+import type { PageMarks, ResultState } from '@shared/preview'
 import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
 import { drafts, newSlot } from './components/chat/drafts'
@@ -44,6 +45,8 @@ import { beatNow } from './lib/beat'
 import { appendStream, takeStream, tell } from './lib/streams'
 import { stir, takeLive } from './components/live/feed'
 import { useLiveUi } from './components/live/ui'
+import { useStage } from './components/stage/state'
+import { onStage } from './lib/stage'
 
 /**
  * 'flow' is the Team view (who is talking to whom); 'team' is everyone's chat side by side;
@@ -53,6 +56,12 @@ export type View = 'chat' | 'flow' | 'team' | 'live' | 'result' | 'sources' | 's
 
 /** Views that are not about one chat, and so stay up whichever chat is open. */
 export const isGlobalView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox' || v === 'away'
+/** The open chat's own words are on screen: alone, or with the work beside them. */
+export const chatShown = (s: { view: View }): boolean => s.view === 'chat' || (onStage(s.view) && useStage.getState().both)
+/** What stands beside a chat is kept for when it is opened again. */
+const leaving = (s: { chatId: string | null; view: View }): void => {
+  if (s.chatId && !isGlobalView(s.view)) useStage.getState().set({ last: { ...useStage.getState().last, [s.chatId]: s.view } })
+}
 
 /** One thing an agent was seen doing, for the trail of its recent steps. */
 export interface Step {
@@ -123,6 +132,8 @@ export interface State {
   changes: Record<string, FolderChanges>
   /** Browsers agents have open, and the computer's screen while one controls it. Keyed by screenKey. */
   screens: Record<string, ScreenState>
+  /** What each chat has to show beside the conversation (src/shared/preview.ts). */
+  results: Record<string, ResultState>
   /** Which screen the Live view is showing, and which step of its replay (null means live). */
   live: { key: string | null; step: string | null; control?: boolean }
   vault: VaultInfo | null
@@ -163,6 +174,8 @@ export interface State {
   /** `folderId` starts the new chat inside a folder. */
   newChat(folderId?: string | null): void
   setView(v: View): void
+  /** Brings the open chat into view. Beside the stage it already is, and the stage stays as it is. */
+  showChat(): void
   /** Opens the Live view on a screen, optionally at one step of what was done there. */
   /** `control` hands you the mouse straight away, for signing in. */
   watch(key: string, step?: string | null, control?: boolean): void
@@ -205,6 +218,8 @@ export interface SendOptions {
   pace?: Pace
   /** Ready in about so many minutes (SendRequest.readyIn). */
   readyIn?: number
+  /** What the person pointed at in a page of this chat (SendRequest.marks). */
+  marks?: PageMarks
   /** A Live answers control sent this (a choice, a form, a mini app's offer), not the person typing. */
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
@@ -428,6 +443,8 @@ export const useStore = create<State>((set, get) => {
         return null
       case 'screen':
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }
+      case 'result':
+        return { results: { ...s.results, [ev.result.chatId]: ev.result } }
       case 'screen-closed': {
         const k = screenKey(ev.chatId, ev.accountId, ev.kind)
         forgetFrames(k)
@@ -462,7 +479,7 @@ export const useStore = create<State>((set, get) => {
       case 'summon':
         later.push(() => {
           if (ev.fresh) get().newChat()
-          else if (get().view !== 'chat') get().setView('chat')
+          else get().showChat()
           uiBus.dispatchEvent(new Event('focus-composer'))
         })
         return null
@@ -485,7 +502,7 @@ export const useStore = create<State>((set, get) => {
         if (!list.some((i) => i.id === ev.item.id)) patch.items = { ...s.items, [k]: [...list, ev.item] }
       }
       // A finished turn somewhere you are not looking is worth a dot.
-      const watching = s.chatId === ev.chatId && s.view === 'chat' && focusOf(s) === ev.accountId
+      const watching = s.chatId === ev.chatId && chatShown(s) && focusOf(s) === ev.accountId
       if (ev.item.kind === 'turn' && !watching) patch.unread = { ...s.unread, [k]: (s.unread[k] || 0) + 1 }
       // A reply just ended: the files on disk may have changed.
       if (ev.item.kind === 'turn') later.push(() => get().chatId === ev.chatId && get().refreshChanges(ev.chatId))
@@ -540,7 +557,7 @@ export const useStore = create<State>((set, get) => {
    *  days otherwise ends up holding every chat it ever showed. Chats with somebody at work in them stay. */
   const forgetOthers = (id: string): void => {
     const s = get()
-    if (s.chatId !== id || s.view !== 'chat' || s.modal) return
+    if (s.chatId !== id || isGlobalView(s.view) || s.modal) return
     const stay = new Set([id, ...looked.slice(-1 - CHATS_KEPT), ...Object.values(s.agents).filter(isBusy).map((a) => a.chatId)])
     const go = Object.keys(s.loaded).filter((x) => s.loaded[x] && !stay.has(x) && !loading.has(x))
     if (!go.length) return
@@ -614,6 +631,7 @@ export const useStore = create<State>((set, get) => {
     items: {},
     tasks: {},
     changes: {},
+    results: {},
     screens: {},
     live: { key: null, step: null },
     vault: null,
@@ -752,9 +770,13 @@ export const useStore = create<State>((set, get) => {
       const s = get()
       looked = [...looked.filter((x) => x !== id), id]
       setTimeout(() => forgetOthers(id), 5000)
+      // With room for both, each chat has beside it what stood there last. Without, the view stays, as it always did.
+      if (s.chatId !== id) leaving(s)
+      const stage = useStage.getState()
+      const kept = stage.room && (s.chatId !== id || isGlobalView(s.view)) ? (stage.last[id] ?? 'chat') : s.view
       set({
         chatId: id,
-        view: isGlobalView(s.view) ? 'chat' : s.view,
+        view: isGlobalView(kept) ? 'chat' : kept,
         focus: accountId ? { ...s.focus, [id]: accountId } : s.focus,
       })
       try {
@@ -766,10 +788,16 @@ export const useStore = create<State>((set, get) => {
       const f = focusOf(get())
       if (f) set((st) => ({ unread: { ...st.unread, [key(id, f)]: 0 } }))
       get().refreshChanges(id)
+      if (!get().results[id])
+        void api.result(id).then(
+          (r) => set((st) => (st.results[id] || !r ? {} : { results: { ...st.results, [id]: r } })),
+          () => undefined,
+        )
     },
 
     newChat(folderId = null) {
       const s = get()
+      leaving(s)
       const current = s.chats.find((c) => c.id === s.chatId)
       // A chat started from inside a folder begins where that folder's last chat was working.
       const sibling = folderId ? s.chats.find((c) => c.folderId === folderId) : undefined
@@ -786,10 +814,18 @@ export const useStore = create<State>((set, get) => {
     },
 
     setView(view) {
+      if (isGlobalView(view)) leaving(get())
       set({ view })
       const s = get()
       const f = focusOf(s)
-      if (view === 'chat' && s.chatId && f) set({ unread: { ...s.unread, [key(s.chatId, f)]: 0 } })
+      if (chatShown(s) && s.chatId && f) set({ unread: { ...s.unread, [key(s.chatId, f)]: 0 } })
+    },
+
+    showChat() {
+      const s = get()
+      if (!chatShown(s)) return s.setView('chat')
+      const f = focusOf(s)
+      if (s.chatId && f) set({ unread: { ...s.unread, [key(s.chatId, f)]: 0 } })
     },
 
     setFocus(accountId) {
@@ -863,11 +899,15 @@ export const useStore = create<State>((set, get) => {
         } else if (to && !opts?.fromControl && s.focus[chatId] !== to) {
           set((st) => ({ focus: { ...st.focus, [chatId as string]: to } }))
         }
+        // A new request: the stage may choose again what it shows. Closed, it stays closed in this chat.
+        const stage = useStage.getState()
+        if (stage.held[chatId] === 'picked') stage.set({ held: Object.fromEntries(Object.entries(stage.held).filter(([id]) => id !== chatId)) })
         const req: SendRequest = { chatId, to: target, text, attachments }
         if (opts?.moves?.length) req.moves = opts.moves
         if (opts?.mode && opts.mode !== 'chat') req.mode = opts.mode
         if (opts?.goal) req.goal = opts.goal
         else if (opts?.loop) req.loop = opts.loop
+        if (opts?.marks?.marks.length) req.marks = opts.marks
         if (opts?.fromControl) req.fromControl = true
         if (opts?.thorough) req.thorough = true
         if (opts?.readyIn && !req.fromControl) req.readyIn = opts.readyIn
@@ -981,7 +1021,7 @@ function recall(): { chatId: string; view: View; at: number } | null {
   try {
     const p = JSON.parse(localStorage.getItem(PLACE) || 'null') as { chatId?: unknown; view?: unknown; at?: unknown } | null
     if (!p || typeof p.chatId !== 'string' || typeof p.at !== 'number') return null
-    const view = (['chat', 'flow', 'team', 'live', 'now'] as const).find((v) => v === p.view) || 'chat'
+    const view = (['chat', 'flow', 'team', 'live', 'result', 'now'] as const).find((v) => v === p.view) || 'chat'
     return { chatId: p.chatId, view, at: p.at }
   } catch {
     return null

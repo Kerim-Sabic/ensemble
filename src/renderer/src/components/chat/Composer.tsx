@@ -10,7 +10,7 @@ import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { soundFile, type SoundReach } from '@shared/media'
-import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
+import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { localStatusQuestion } from '@shared/conversation'
 import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
 import { LeadHint } from './composer/LeadHint'
@@ -844,7 +844,9 @@ export function Composer() {
       // another text field, which uses Esc for itself.
       if (e.key === 'Escape') {
         if (e.isComposing || e.keyCode === 229 || !keys.current.working) return
-        if (s.view !== 'chat' && s.view !== 'flow' && s.view !== 'team') return
+        if (!chatShown(s) && s.view !== 'flow' && s.view !== 'team') return
+        // Esc in the work beside the chat is about what is being looked at there.
+        if ((e.target as HTMLElement | null)?.closest?.('.ws-stage')) return
         const t = e.target as HTMLElement | null
         if (t && t !== ref.current && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
         if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return
@@ -986,7 +988,7 @@ export function Composer() {
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
 
   return (
-    <div className="prompt-wrap mx-auto w-full max-w-[820px] px-7 pb-5">
+    <div className="ws-side prompt-wrap mx-auto w-full max-w-[820px] px-7 pb-5">
       {/* Right after a failed reply the transcript already offers the way out. */}
       {limited && target && !errored && (
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-warn-soft py-2 pr-2 pl-3.5 text-[12.5px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
