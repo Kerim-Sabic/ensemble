@@ -235,6 +235,12 @@ export interface AgentRuntime {
    * running, so the caller can line the message up for the next turn instead.
    */
   steer?(input: TurnInput): boolean
+  /**
+   * True where words given to `steer` while a step runs wait for that step to end and cut nothing short (Claude Code,
+   * and ChatGPT over its live connection). Absent where the running step is stopped to take them in (one ChatGPT program
+   * per reply): there the app's own words wait until no step is running.
+   */
+  readonly steersAtStep?: boolean
   interrupt(): Promise<void>
   /**
    * The person asked for offline work while this turn runs: native media (video review, sound) ends for the rest of

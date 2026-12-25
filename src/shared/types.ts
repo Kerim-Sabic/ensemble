@@ -402,11 +402,33 @@ export interface Chat {
   ultra?: boolean
   /** False: tasks in this chat work in the project folder, without worktrees of their own. */
   worktrees?: boolean
+  /** How quickly the team's models answer in this chat. Absent: the providers' standard speed. */
+  pace?: Pace
+  /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
+  timeBox?: TimeBox
   /**
    * True while the lead works in Go crazy: a Go crazy run under way, or a goal set in Go crazy that
    * is not over yet. Set by the app; arrives with the usual `chat` event.
    */
   crazy?: boolean
+}
+
+/**
+ * 'fast': every agent whose model has a faster speed inside its plan uses the first step up. 'fastest': the quickest one
+ * its plan includes. A speed paid for with money beyond the plan (SpeedOption.extra) is never chosen by this.
+ */
+export type Pace = 'fast' | 'fastest'
+
+/** "Ready in about 20 minutes": the time the person gave for a piece of work. The app keeps an eye on it with the team. */
+export interface TimeBox {
+  /** When the time started, and when the work should be ready. */
+  from: number
+  at: number
+  /** The message it came with (its row in the lead's transcript), when it came with one. */
+  itemId?: string
+  /** How it ended: the lead delivered in time ('met') or after it ('late'), or the person took the limit off ('cleared'). */
+  ended?: 'met' | 'late' | 'cleared'
+  endedAt?: number
 }
 
 // ───────────── goals, loops and ways of working ─────────────
@@ -1366,6 +1388,8 @@ export interface SendRequest {
   fromControl?: boolean
   /** "Think longer" on a quick reply: the same words again, never run light. */
   thorough?: boolean
+  /** The person wants this ready in about so many minutes (Chat.timeBox). */
+  readyIn?: number
 }
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
@@ -1718,6 +1742,10 @@ export interface EnsembleApi extends OperatorBridge {
   setUltra(chatId: string, on: boolean): Promise<Chat>
   /** Task worktrees on or off for one chat. */
   setChatWorktrees(chatId: string, on: boolean): Promise<Chat>
+  /** How quickly the team's models answer in this chat; null is the standard speed. Agents at work change with their next reply. */
+  setPace(chatId: string, pace: Pace | null): Promise<Chat>
+  /** Gives the work in hand so many minutes from now, or takes the limit off (null). */
+  setTimeBox(chatId: string, minutes: number | null): Promise<Chat>
   worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null>
   worktreeDiff(chatId: string, taskId: string, path: string, stamp?: string): Promise<string>
   /** Merge a task's branch into its base. Nothing changes when it would conflict. */

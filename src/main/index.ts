@@ -844,6 +844,8 @@ function registerIpc(): void {
     setUltra: (chatId: string, on: boolean) => hub.setUltra(chatId, !!on),
     // Task worktrees: each coding task's own checkout, reviewed and merged from the window (src/main/worktrees.ts).
     setChatWorktrees: (chatId: string, on: boolean) => hub.setChatWorktrees(String(chatId), !!on),
+    setPace: (chatId: string, pace: 'fast' | 'fastest' | null) => hub.setPace(String(chatId), pace),
+    setTimeBox: (chatId: string, minutes: number | null) => hub.setTimeBox(String(chatId), minutes === null ? null : Number(minutes)),
     worktreeReview: (chatId: string, taskId: string) => hub.worktreeReview(String(chatId), String(taskId)),
     worktreeDiff: (chatId: string, taskId: string, rel: string, stamp?: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || ''), stamp),
     worktreeMerge: (chatId: string, taskId: string, stamp?: string) => hub.worktreeMerge(String(chatId), String(taskId), stamp),

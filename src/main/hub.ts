@@ -30,6 +30,7 @@ import {
   type Item,
   type LibraryImage,
   type ModelOption,
+  type Pace,
   type PermissionDecision,
   type RewindPreview,
   type ScreenFrame,
@@ -127,6 +128,7 @@ import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
+import { speedFor } from '@shared/speed'
 import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, nativeClip, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
 import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
@@ -2181,6 +2183,7 @@ export class Hub implements SessionHost {
       requestedModel: model || effective?.value,
       requestedEffort: unsupported ? undefined : requested,
     })
+    const speed = speedFor(effective, chat.pace)
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
@@ -2206,6 +2209,7 @@ export class Hub implements SessionHost {
       permission: chat.permission,
       model,
       effort: unsupported ? undefined : requested,
+      speed,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
       extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
@@ -8244,6 +8248,29 @@ ${task.brief}`.slice(0, 3000)
     task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
     // The scripted team edits nothing: in the demo, its work is written into the worktree here, so the review has something real to show.
     if (this.host.demo && !task.parallel) void demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
+  }
+
+  /** The team's speed in this chat. An agent in the middle of a reply changes with its next one. */
+  setPace(chatId: string, pace: Pace | null): Chat {
+    const chat = this.need(chatId)
+    const before = chat.pace
+    if (pace === 'fast' || pace === 'fastest') chat.pace = pace
+    else delete chat.pace
+    if (before !== chat.pace) for (const s of this.sessions.values()) if (s.chat.id === chat.id) s.recycle()
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
+    return chat
+  }
+
+  /** The time the person gives the work in hand, counted from now; null takes the limit off. */
+  setTimeBox(chatId: string, minutes: number | null, itemId?: string): Chat {
+    const chat = this.need(chatId)
+    const now = Date.now()
+    if (minutes && Number.isFinite(minutes) && minutes > 0) chat.timeBox = { from: now, at: now + Math.min(minutes, 24 * 60) * 60_000, itemId }
+    else if (chat.timeBox && !chat.timeBox.ended) chat.timeBox = { ...chat.timeBox, ended: 'cleared', endedAt: now }
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
+    return chat
   }
 
   setChatWorktrees(chatId: string, on: boolean): Chat {

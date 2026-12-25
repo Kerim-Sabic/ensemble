@@ -678,6 +678,8 @@ export class ClaudeRuntime implements AgentRuntime {
       .then(go)
   }
 
+  readonly steersAtStep = true
+
   steer(input: TurnInput): boolean {
     if (this.disposed || !this.q || !this.inTurn || this.interrupted || this.held) return false
     const content: unknown[] = []

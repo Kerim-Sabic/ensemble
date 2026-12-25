@@ -169,6 +169,8 @@ const METHODS = [
   'enhance',
   'setUltra',
   'setChatWorktrees',
+  'setPace',
+  'setTimeBox',
   'worktreeReview',
   'worktreeDiff',
   'worktreeMerge',
