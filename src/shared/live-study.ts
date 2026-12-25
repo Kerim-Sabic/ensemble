@@ -292,17 +292,24 @@ export function searchPage(url: string): string | null {
 /** Titles by address from a search answer ("Links: [{"title":…,"url":…}]"). They name a page once it is opened, nothing more. */
 export function resultTitles(output: string): Map<string, string> {
   const found = new Map<string, string>()
-  for (const m of output.slice(0, 60_000).matchAll(/"title"\s*:\s*"((?:[^"\\]|\\.){1,400})"\s*,\s*"url"\s*:\s*"((?:[^"\\]|\\.){1,2000})"/g)) {
-    try {
-      const at = pageAt(JSON.parse(`"${m[2]}"`))
-      const title = plain(JSON.parse(`"${m[1]}"`), 140)
-      if (at && title) found.set(at.url + (at.mark || ''), title)
-    } catch {
-      /* cut in the middle: that result has no name here */
-    }
+  for (const r of resultPairs(output)) {
+    const at = pageAt(r.url)
+    const title = plain(r.title, 140)
+    if (at && title) found.set(at.url + (at.mark || ''), title)
     if (found.size >= 60) break
   }
   return found
+}
+
+/** The same results as they were written, address and name both still raw: for a reader that cleans them itself. */
+export function* resultPairs(output: string): Generator<{ url: string; title: string }> {
+  for (const m of output.slice(0, 60_000).matchAll(/"title"\s*:\s*"((?:[^"\\]|\\.){1,400})"\s*,\s*"url"\s*:\s*"((?:[^"\\]|\\.){1,2000})"/g)) {
+    try {
+      yield { url: JSON.parse(`"${m[2]}"`) as string, title: JSON.parse(`"${m[1]}"`) as string }
+    } catch {
+      /* cut in the middle: that result has no name here */
+    }
+  }
 }
 
 /**
