@@ -206,7 +206,7 @@ function Whole({ request, working }: { request: UndoRequest; working: boolean })
           {preview?.files.map(f => (
             <li key={f.path} className="flex gap-2 py-2 text-[12px] leading-5 text-ink">
               <FileText className="mt-0.5 size-4 shrink-0 text-ink-3" />
-              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.path}<span className="block text-ink-3">{f.by.length ? f.by.join(', ') : f.doubt ? 'May be yours' : 'A command, or you'}{f.by.length > 0 && f.doubt && ' · may be yours'}{f.kind !== 'changed' && ` · ${f.kind}`}{f.state === 'changed-since' && ' · changed since'}</span></span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.path}<span className="block text-ink-3">{f.by.length ? f.by.join(', ') : f.doubt ? 'May be yours' : 'Not sure who changed it'}{f.by.length > 0 && f.doubt && ' · may be yours'}{f.kind !== 'changed' && ` · ${f.kind}`}{f.state === 'changed-since' && ' · changed since'}</span></span>
             </li>
           ))}
         </ul>

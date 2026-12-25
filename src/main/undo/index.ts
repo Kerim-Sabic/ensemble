@@ -3,8 +3,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, type UndoResult } from '@shared/undo'
-import { type Closing, Engine, forgotten, type Opening } from './engine'
+import { GONE, undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, type UndoResult } from '@shared/undo'
+import { type Closing, Engine, type Listed, type Opening } from './engine'
 import { type Evidence, Steps } from './steps'
 import type { FromUndo, ToUndo } from './worker'
 
@@ -27,6 +27,8 @@ export interface UndoHost {
   workerFile: string | null
   enabled(): boolean
   changed(chatId: string, requests: UndoRequest[]): void
+  /** The first line of what this row of the chat asked for; '' once it is gone. */
+  titleOf(chatId: string, row: string): string
   log?(line: string): void
   /** Only for checks. */
   quietMs?: number
@@ -36,7 +38,7 @@ export interface UndoHost {
 export type Gather = (since: number) => Omit<Closing, 'chatId'>
 
 interface Track { reqId: string; root: string; startedAt: number; closed: boolean; timer?: ReturnType<typeof setTimeout>; gather?: Gather }
-interface Note { text: string; left: string[] | null }
+interface Note { row?: string; files: string[]; back: boolean; left: string[] | null }
 
 export class Undo {
   private tracked = new Map<string, Track>()
@@ -145,7 +147,7 @@ export class Undo {
   }
 
   /** A turn is about to start. `fresh`: it starts a new request; else it carries on the last one. Never waited for. */
-  starting(chat: { id: string; cwd: string }, about: { title: string; fresh: boolean; gather: Gather }): void {
+  starting(chat: { id: string; cwd: string }, about: { row?: string; fresh: boolean; gather: Gather }): void {
     if (!this.host.enabled()) return
     let t = this.tracked.get(chat.id)
     if (t) clearTimeout(t.timer)
@@ -159,7 +161,7 @@ export class Undo {
       t = { reqId: `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, root: chat.cwd, startedAt: Date.now(), closed: false, gather: about.gather }
       this.tracked.set(chat.id, t)
     }
-    const opening: Opening = { chatId: chat.id, reqId: t.reqId, root: chat.cwd, title: about.title, at: t.startedAt, carry: !about.fresh }
+    const opening: Opening = { chatId: chat.id, reqId: t.reqId, root: chat.cwd, row: about.row, at: t.startedAt, carry: !about.fresh }
     void this.call('open', opening).catch(() => {})
   }
 
@@ -178,7 +180,7 @@ export class Undo {
     clearTimeout(t.timer)
     t.closed = true
     const closing: Closing = { chatId, ...t.gather!(t.startedAt) }
-    void this.call<UndoRequest[]>('close', closing).then((list) => this.host.changed(chatId, list), () => {})
+    void this.call<UndoRequest[]>('close', closing).then((list) => this.host.changed(chatId, this.named(list)), () => {})
   }
 
   /** Whether something is still being worked out for this chat. */
@@ -186,12 +188,23 @@ export class Undo {
     return this.chain
   }
 
-  list(chatId: string): Promise<UndoRequest[]> {
-    return this.call('list', chatId)
+  /** Requests under the words that asked for them, read from the chat: no copy of them is kept with the files. */
+  private named(list: Listed[]): UndoRequest[] {
+    return list.map(({ row, ...r }) => ({ ...r, title: (row && this.host.titleOf(r.chatId, row)) || GONE }))
   }
 
-  preview(chatId: string, reqId: string): Promise<UndoPreview> {
-    return this.call('preview', chatId, reqId)
+  async list(chatId: string): Promise<UndoRequest[]> {
+    return this.named(await this.call<Listed[]>('list', chatId))
+  }
+
+  /** Words of this chat changed: its requests are named anew where they are shown. */
+  renamed(chatId: string): void {
+    if (fs.existsSync(this.dir)) void this.list(chatId).then((list) => this.host.changed(chatId, list), () => {})
+  }
+
+  async preview(chatId: string, reqId: string): Promise<UndoPreview> {
+    const p = await this.call<UndoPreview>('preview', chatId, reqId)
+    return p.request ? { ...p, request: this.named([p.request])[0] } : p
   }
 
   diff(chatId: string, reqId: string, file: string): Promise<UndoDiff> {
@@ -210,18 +223,17 @@ export class Undo {
       if (t) clearTimeout(t.timer)
       this.tracked.delete(chatId)
       this.saw.delete(chatId)
-      const list = await this.list(chatId)
-      const title = list.find((r) => r.id === reqId)?.title || 'an earlier request'
-      this.tell(chatId, undoneNote(title, result.done, kind === 'redo'), agents)
-      this.host.changed(chatId, list)
+      const list = await this.call<Listed[]>('list', chatId)
+      this.tell(chatId, { row: list.find((r) => r.id === reqId)?.row, files: result.done, back: kind === 'redo' }, agents)
+      this.host.changed(chatId, this.named(list))
     }
     return result
   }
 
   private async finish(): Promise<void> {
-    const done = await this.call<{ chatId: string; note: string } | null>('finish').catch(() => null)
+    const done = await this.call<{ chatId: string; row?: string; files: string[]; back: boolean } | null>('finish').catch(() => null)
     if (!done) return
-    this.tell(done.chatId, done.note, null)
+    this.tell(done.chatId, { row: done.row, files: done.files, back: done.back }, null)
     this.host.changed(done.chatId, await this.list(done.chatId))
   }
 
@@ -233,9 +245,9 @@ export class Undo {
     try { fs.writeFileSync(path.join(this.host.dataDir, 'undo-notes.json'), JSON.stringify(this.notes)) } catch { /* said again is better than not at all */ }
   }
 
-  private tell(chatId: string, text: string, agents: string[] | null): void {
+  private tell(chatId: string, what: Omit<Note, 'left'>, agents: string[] | null): void {
     if (agents && !agents.length) return
-    ;(this.notes[chatId] ||= []).push({ text, left: agents })
+    ;(this.notes[chatId] ||= []).push({ ...what, left: agents })
     this.saveNotes()
   }
 
@@ -246,7 +258,7 @@ export class Undo {
     const said: string[] = []
     const rest = list.filter((n) => {
       if (n.left && !n.left.includes(agentId)) return true
-      said.push(n.text)
+      said.push(undoneNote((n.row && this.host.titleOf(chatId, n.row)) || '', n.files, n.back))
       if (!n.left) return false
       n.left = n.left.filter((a) => a !== agentId)
       return n.left.length > 0
@@ -256,15 +268,6 @@ export class Undo {
     else delete this.notes[chatId]
     this.saveNotes()
     return said.join('\n')
-  }
-
-  /** Words the person had forgotten leave the titles and the notes kept here. */
-  scrub(gone: string[]): void {
-    const notes = Object.values(this.notes).flat().filter((n) => forgotten(n.text, gone) !== n.text)
-    for (const n of notes) n.text = forgotten(n.text, gone)
-    if (notes.length) this.saveNotes()
-    if (!fs.existsSync(this.dir)) return
-    void this.call<string[]>('scrub', gone).then(async (chats) => { for (const id of chats) this.host.changed(id, await this.list(id)) }).catch(() => {})
   }
 
   forget(chatId: string): void {

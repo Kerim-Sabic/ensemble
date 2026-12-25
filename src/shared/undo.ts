@@ -5,6 +5,9 @@
 /** A request named inside a sentence of the app's: that sentence ends it, so its own last full stop or question mark goes. */
 export const unended = (title: string): string => title.trim().replace(/[\s.,;:!?]+$/, '')
 
+/** What a request is called once the words that asked for it are gone from the chat. */
+export const GONE = 'An earlier request'
+
 /** Why a file cannot simply be put back. `ready` can. */
 export type UndoState =
   | 'ready'
@@ -94,8 +97,8 @@ export interface UndoDiff {
 /** The words the next message to an agent starts with, so its picture of the files is not stale. */
 export function undoneNote(title: string, files: string[], back: boolean): string {
   const list = files.slice(0, 40).join(', ') + (files.length > 40 ? ` and ${files.length - 40} more` : '')
-  const said = title.length > 120 ? `${title.slice(0, 119).trimEnd()}…` : title
+  const said = title ? `"${title.length > 120 ? `${title.slice(0, 119).trimEnd()}…` : title}"` : 'an earlier request'
   return back
-    ? `(From Ensemble, not from the person.) The person brought back the file changes of "${said}": ${list}. They are as that request left them. Read a file again before you edit it.`
-    : `(From Ensemble, not from the person.) The person took back the file changes of "${said}": ${list}. They are as they were before it. Read a file again before you edit it.`
+    ? `(From Ensemble, not from the person.) The person brought back the file changes of ${said}: ${list}. They are as that request left them. Read a file again before you edit it.`
+    : `(From Ensemble, not from the person.) The person took back the file changes of ${said}: ${list}. They are as they were before it. Read a file again before you edit it.`
 }

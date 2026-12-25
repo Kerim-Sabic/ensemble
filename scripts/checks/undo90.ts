@@ -89,7 +89,7 @@ export default async function (c: Ctx): Promise<void> {
   const request = async (engine: Engine, chatId: string, root: string, during: () => Work[] | Promise<Work[]>, more: { others?: string[]; shared?: boolean } = {}): Promise<string> => {
     const reqId = `req${++n}`
     await later()
-    await engine.open({ chatId, reqId, root, title: `Request ${n}`, at: Date.now(), carry: false })
+    await engine.open({ chatId, reqId, root, row: `row${n}`, at: Date.now(), carry: false })
     lookAt(root)
     await later()
     const work = await during()
@@ -287,7 +287,7 @@ export default async function (c: Ctx): Promise<void> {
       } })
       const at = Date.now()
       lookAt(root)
-      await engine.open({ chatId: 'r', reqId: 'race', root, title: 'Race', at, carry: false })
+      await engine.open({ chatId: 'r', reqId: 'race', root, row: 'Race', at, carry: false })
       put(root, 'f01.txt', 'f01.txt after\n')
       await engine.close({ chatId: 'r', work: [edit('Ana', 'f01.txt', 'f29.txt', 'f28.txt', 'born.txt')], others: [], shared: false, turnIds: [] })
       const got = by(engine.preview('r', 'race').files)
@@ -302,7 +302,7 @@ export default async function (c: Ctx): Promise<void> {
       let late = false
       const quick = new Engine({ dir: path.join(kept, 'undo'), data: kept, hook: (step) => { if (step === 'listed' && !late) { late = true; put(second, 'f29.txt', 'f29.txt after\n') } } })
       lookAt(second)
-      await quick.open({ chatId: 'r2', reqId: 'race2', root: second, title: 'Race', at: Date.now(), carry: false })
+      await quick.open({ chatId: 'r2', reqId: 'race2', root: second, row: 'Race', at: Date.now(), carry: false })
       await quick.close({ chatId: 'r2', work: [edit('Ana', 'f29.txt')], others: [], shared: false, turnIds: [] })
       same('race: with a copy already kept, it is put back to exactly what it was', [by(quick.preview('r2', 'race2').files)['f29.txt'], quick.apply('r2', 'race2', ['f29.txt'], 'undo').done, fs.readFileSync(path.join(second, 'f29.txt'), 'utf8')], ['changed/ready/ticked/Ana', ['f29.txt'], 'f29.txt before\n'])
     }
@@ -363,11 +363,11 @@ export default async function (c: Ctx): Promise<void> {
       const cut = repo('cut', { 'a.txt': 'a\n' })
       const data = temp('data-cut')
       await later()
-      await new Engine({ dir: path.join(data, 'undo'), data }).open({ chatId: 'c', reqId: 'lost', root: cut, title: 'Cut off', at: Date.now(), carry: false })
+      await new Engine({ dir: path.join(data, 'undo'), data }).open({ chatId: 'c', reqId: 'lost', root: cut, row: 'Cut off', at: Date.now(), carry: false })
       put(cut, 'a.txt', 'changed, then the app closed\n')
       const next = new Engine({ dir: path.join(data, 'undo'), data })
       await request(next, 'c', cut, () => [])
-      same('closed halfway: the next request lists what the cut-off one changed, with nobody named and nothing ticked', [next.list('c').map((x) => x.title), by(next.preview('c', 'lost').files)['a.txt'], next.apply('c', 'lost', ['a.txt'], 'undo').done], [['Cut off'], 'changed/ready/unticked/-', ['a.txt']])
+      same('closed halfway: the next request lists what the cut-off one changed, with nobody named and nothing ticked', [next.list('c').map((x) => (x as { row?: string }).row), by(next.preview('c', 'lost').files)['a.txt'], next.apply('c', 'lost', ['a.txt'], 'undo').done], [['Cut off'], 'changed/ready/unticked/-', ['a.txt']])
     }
 
     // ───────────── stopped at every step ─────────────
@@ -432,10 +432,10 @@ export default async function (c: Ctx): Promise<void> {
           const engine = new Engine({ dir: path.join(data, 'undo'), data, hook: (s) => { if (armed && s === where) { armed = false; throw new Stop() } } })
           await later()
           armed = phase === 'open'
-          try { await engine.open({ chatId: 'y', reqId: 'take', root, title: 'T', at: Date.now(), carry: false }) } catch (e) { if (!(e instanceof Stop)) throw e }
+          try { await engine.open({ chatId: 'y', reqId: 'take', root, row: 'T', at: Date.now(), carry: false }) } catch (e) { if (!(e instanceof Stop)) throw e }
           // A stop while opening leaves no way back for that request; the next one has it whole.
           lookAt(root)
-          if (phase === 'open') { await later(); await engine.open({ chatId: 'y', reqId: 'take', root, title: 'T', at: Date.now(), carry: false }) }
+          if (phase === 'open') { await later(); await engine.open({ chatId: 'y', reqId: 'take', root, row: 'T', at: Date.now(), carry: false }) }
           await later()
           const work = change(root)
           armed = phase === 'close'
@@ -457,7 +457,7 @@ export default async function (c: Ctx): Promise<void> {
       const reqId = await request(engine, 'c', root, () => { put(root, 'a.txt', 'a2\n'); return [edit('Ana', 'a.txt')] })
       await later()
       put(root, 'a.txt', 'a, then the person\n')
-      await engine.open({ chatId: 'c', reqId: 'other', root, title: 'ignored', at: Date.now(), carry: true })
+      await engine.open({ chatId: 'c', reqId: 'other', root, row: 'ignored', at: Date.now(), carry: true })
       lookAt(root)
       put(root, 'b.txt', 'b2\n')
       await engine.close({ chatId: 'c', work: [edit('Ana', 'a.txt'), edit('Bo', 'b.txt')], others: [], shared: false, turnIds: [] })
@@ -571,10 +571,10 @@ export default async function (c: Ctx): Promise<void> {
       await part('carried on', async () => {
         const root = repo('hours', { 'first.ts': 'a\n', 'z.ts': 'z\n', 'agent.ts': 'x\n' })
         const data = temp('data-hours')
-        const undo = new Undo({ dataDir: data, workerFile: null, enabled: () => true, changed: () => {}, quietMs: 100 })
+        const undo = new Undo({ titleOf: (_: string, row: string) => row, dataDir: data, workerFile: null, enabled: () => true, changed: () => {}, quietMs: 100 })
         const work: Work[] = []
         const round = async (fresh: boolean, run: () => Promise<Work[]>): Promise<void> => {
-          undo.starting({ id: 'c', cwd: root }, { fresh, title: 'Ship it', gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
+          undo.starting({ id: 'c', cwd: root }, { fresh, row: 'Ship it', gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
           await undo.settled()
           here = root
           await later()
@@ -599,11 +599,11 @@ export default async function (c: Ctx): Promise<void> {
         // The same when the app was closed in the middle.
         const cut = engineIn('cutoff')
         const other = repo('cutoff', { 'z.ts': 'z\n' })
-        await cut.open({ chatId: 'x', reqId: 'x1', root: other, title: 'Cut', at: Date.now(), carry: false })
+        await cut.open({ chatId: 'x', reqId: 'x1', root: other, row: 'Cut', at: Date.now(), carry: false })
         await later()
         put(other, 'z.ts', 'the person\n')
         await later()
-        await cut.open({ chatId: 'x', reqId: 'x2', root: other, title: 'Goal', at: Date.now(), carry: true })
+        await cut.open({ chatId: 'x', reqId: 'x2', root: other, row: 'Goal', at: Date.now(), carry: true })
         here = other
         await later()
         const went = await step('Ana', 'Edit', { file_path: 'z.ts', old_string: 'the', new_string: 'agent, the' }, () => put(other, 'z.ts', 'agent, the person\n'))
@@ -770,10 +770,10 @@ export default async function (c: Ctx): Promise<void> {
 
       await part('right after a reply', async () => {
         const root = repo('soon', { 'a.ts': 'a\n', 'b.ts': 'b\n' })
-        const undo = new Undo({ dataDir: temp('data-soon'), workerFile: null, enabled: () => true, changed: () => {}, quietMs: 400 })
+        const undo = new Undo({ titleOf: (_: string, row: string) => row, dataDir: temp('data-soon'), workerFile: null, enabled: () => true, changed: () => {}, quietMs: 400 })
         const turn = async (title: string, file: string): Promise<void> => {
           const work: Work[] = []
-          undo.starting({ id: 'c', cwd: root }, { fresh: true, title, gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
+          undo.starting({ id: 'c', cwd: root }, { fresh: true, row: title, gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
           await undo.settled()
           lookAt(root)
           await later()
@@ -796,11 +796,14 @@ export default async function (c: Ctx): Promise<void> {
       await part('forgotten words', async () => {
         const root = repo('words', { 'a.ts': 'a\n' })
         const data = temp('data-words')
-        const undo = new Undo({ dataDir: data, workerFile: null, enabled: () => true, changed: () => {}, quietMs: 100 })
+        const chat = new Map<string, string>()
+        const undo = new Undo({ titleOf: (_: string, row: string) => chat.get(row) || '', dataDir: data, workerFile: null, enabled: () => true, changed: () => {}, quietMs: 100 })
         const secret = 'the staging key is zebra-quartz-17'
-        const turn = async (title: string): Promise<void> => {
+        const turn = async (row: string, title: string): Promise<void> => {
           const work: Work[] = []
-          undo.starting({ id: 'w', cwd: root }, { fresh: true, title, gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
+          chat.set(row, title)
+          const about = { fresh: true, row, title, gather: () => ({ work, others: [], shared: false, turnIds: [] }) }
+          undo.starting({ id: 'w', cwd: root }, about)
           await undo.settled()
           lookAt(root)
           await later()
@@ -810,15 +813,19 @@ export default async function (c: Ctx): Promise<void> {
           await c.pause(160)
           await undo.settled()
         }
-        await turn(`Remember: ${secret}.`)
+        await turn('u1', `Remember: ${secret}.`)
         await undo.apply('w', (await undo.list('w'))[0].id, ['a.ts'], 'undo', ['x'])
-        await turn('Use this: the staging key is zebra-q…')
-        const holding = (): string[] => (fs.readdirSync(data, { recursive: true }) as string[]).filter((f) => f.endsWith('.json') && /zebra/.test(fs.readFileSync(path.join(data, f), 'utf8')))
-        const before = holding().length
-        undo.scrub([secret])
-        await undo.settled()
         await later()
-        same('forgotten words: they leave the titles and the notes kept for the way back, cut off or whole', [before, holding(), (await undo.list('w')).map((r) => [r.title, r.files])], [3, [], [['Use this: (forgotten)…', 1], ['Remember: (forgotten).', 1]]])
+        await turn('u2', 'Use this: the staging key is zebra-q…')
+        const holding = (): string[] => (fs.readdirSync(data, { recursive: true }) as string[]).filter((f) => f.endsWith('.json') && /zebra/.test(fs.readFileSync(path.join(data, f), 'utf8')))
+        same('forgotten words: no file kept for the way back holds what the person wrote, only which row it was', holding(), [])
+        const told = undo.note('w', 'x')
+        same('forgotten words: the name is read from the chat, where the list and the agents see it', [(await undo.list('w')).map((r) => r.title), told.includes(`took back the file changes of "Remember: ${secret}.": a.ts`)], [['Use this: the staging key is zebra-q…', `Remember: ${secret}.`], true])
+        const latest = (await undo.list('w'))[0].id
+        await undo.apply('w', latest, ['a.ts'], 'undo', ['x'])
+        chat.clear()
+        const after = undo.note('w', 'x')
+        same('forgotten words: once the row is gone it is an earlier request', [(await undo.list('w')).map((r) => [r.title, r.files]), after.includes('the file changes of an earlier request: a.ts'), (await undo.preview('w', latest)).request?.title], [[['An earlier request', 1], ['An earlier request', 1]], true, 'An earlier request'])
         undo.dispose()
       })
 
@@ -846,7 +853,7 @@ export default async function (c: Ctx): Promise<void> {
         const budget = (engine as unknown as { opts: { budget?: number } }).opts
         budget.budget = 60
         const at = Date.now()
-        await engine.run('open', [{ chatId: 'l', reqId: 'l1', root: large, title: 'Big', at, carry: false }])
+        await engine.run('open', [{ chatId: 'l', reqId: 'l1', root: large, row: 'Big', at, carry: false }])
         budget.budget = undefined
         const reading = (engine as unknown as { warming: Map<string, unknown> }).warming.size
         const res = (await engine.run('apply', ['s', req, ['a.ts'], 'undo'])) as ReturnType<Engine['apply']>
@@ -880,7 +887,7 @@ export default async function (c: Ctx): Promise<void> {
         const real = fs.promises.open
         const box = fs.promises as { open: unknown }
         box.open = (p: fs.PathLike, ...rest: []) => (String(p).endsWith('sheet.xlsx') ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : real(p, ...rest))
-        await engine.open({ chatId: 'x', reqId: 'x1', root, title: 'T', at: Date.now(), carry: false })
+        await engine.open({ chatId: 'x', reqId: 'x1', root, row: 'T', at: Date.now(), carry: false })
         box.open = real
         lookAt(root)
         await later()
@@ -913,7 +920,8 @@ export default async function (c: Ctx): Promise<void> {
         type S = { items: Item[]; add(i: Item): void; account: Account }
         const inner = hub as unknown as { session(c: Chat, a: Account): S; undoTurn(s: S, p: unknown): void; settleTurnForCheck?: unknown; chats: Map<string, Chat> }
         const sessions = team.map((a) => inner.session(inner.chats.get(chat.id)!, a))
-        const turn = { kind: 'user', text: 'Change the three files', itemIds: [] as string[], origin: { kind: 'human' } }
+        sessions[0].add({ id: 'u90-ask', kind: 'user', ts: Date.now(), text: 'Change the three files' } as unknown as Item)
+        const turn = { kind: 'user', text: 'Change the three files', itemIds: ['u90-ask'], origin: { kind: 'human' } }
         inner.undoTurn(sessions[0], turn)
         await hub.undo.settled()
         await later()
@@ -975,7 +983,8 @@ export default async function (c: Ctx): Promise<void> {
           await c.until('the round to close', () => said.length > 0, 20_000)
           return (await hub.undo.list(chat.id)).length
         }
-        const n0 = await counted({ kind: 'user', text: 'Ship it', itemIds: [], origin: { kind: 'human' } }, 'g1.txt')
+        sessions[0].add({ id: 'u90-ship', kind: 'user', ts: Date.now(), text: 'Ship it' } as unknown as Item)
+        const n0 = await counted({ kind: 'user', text: 'Ship it', itemIds: ['u90-ship'], origin: { kind: 'human' } }, 'g1.txt')
         const n1 = await counted({ kind: 'auto', text: '<goal-check>', itemIds: [], origin: { kind: 'human' } }, 'g2.txt')
         const n2 = await counted({ kind: 'auto', auto: { of: 'loop', ref: 'l' }, text: 'run', itemIds: [], origin: { kind: 'human' } }, 'g3.txt')
         same('hub: a goal’s next round stays in its request, a loop’s run is a new one', [n1 - n0, n2 - n1, (await hub.undo.list(chat.id)).find((r) => r.title === 'Ship it')?.files], [0, 1, 2])
