@@ -145,6 +145,8 @@ export function previewOf(cmd: AppCommand | null, ultra = false): Preview | null
         : { tone: 'stop', label: 'Not a GitHub address', hint: 'Use a repository, issue, pull request or Actions run link' }
     case 'watch':
       return { tone: 'mode', label: 'New watch', hint: cmd.text ? 'Opens a new watch with this filled in' : 'Opens a new watch' }
+    case 'side':
+      return { tone: 'mode', label: 'On the side', hint: cmd.text ? 'Asked beside the work, which goes on and never sees it' : 'Opens your questions on the side' }
     case 'ultra': {
       const on = cmd.on ?? !ultra
       if (on === ultra) return { tone: 'stop', label: on ? 'Max is already pinned' : 'Max is not pinned', hint: 'Sending this changes nothing', mode: 'ultra' }

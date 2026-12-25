@@ -4068,6 +4068,14 @@ ${task.brief}`.slice(0, 3000)
       this.emit({ type: 'toast', level: 'info', text: 'A watch is made on the computer: type /watch in the message box, or open Inbox, Watches.' })
       return
     }
+    // "/side" that came some other way than through the window's own box (a phone, a schedule): asked beside the work, never in it.
+    const aside = words ? null : /^\/side(?:\s+([\s\S]*))?$/i.exec(text)
+    if (aside && !attachments.length) {
+      const question = (aside[1] || '').trim()
+      if (question) this.side.ask(chat.id, question)
+      this.emit({ type: 'toast', level: 'info', text: question ? 'Asked on the side. The answer waits in the chat, under On the side.' : 'Type /side and your question.' })
+      return
+    }
     // The app's own commands, typed like any other message.
     const cmd = words ? null : parseCommand(text)
     if (cmd?.kind === 'goal-action') {

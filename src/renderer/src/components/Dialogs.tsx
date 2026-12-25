@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Command } from 'cmdk'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
+import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
@@ -27,6 +27,7 @@ import { PlacementPreview } from './settings/PlacementPreview'
 import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
+import { openSide } from './side/thread'
 import { plain } from './auto/plain'
 import { UltraGlyph } from './ultra/Ultra'
 import { RemoteSection } from './remote/RemoteSection'
@@ -1245,6 +1246,9 @@ export function Palette() {
             </Command.Item>
             <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
               <History /> Time machine
+            </Command.Item>
+            <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
+              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['/side']} />
             </Command.Item>
             <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
               <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />

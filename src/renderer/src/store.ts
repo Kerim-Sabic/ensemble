@@ -43,6 +43,7 @@ import { settleMoves } from './components/chat/moves'
 import { beatNow } from './lib/beat'
 import { appendStream, takeStream, tell } from './lib/streams'
 import { stir, takeLive } from './components/live/feed'
+import { takeSide } from './components/side/thread'
 import { useLiveUi } from './components/live/ui'
 
 /**
@@ -425,6 +426,11 @@ export const useStore = create<State>((set, get) => {
       }
       case 'step-live':
         takeLive(ev)
+        return null
+      case 'side':
+      case 'side-text':
+      case 'side-cleared':
+        takeSide(ev)
         return null
       case 'screen':
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }

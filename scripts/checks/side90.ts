@@ -10,7 +10,8 @@ import { CodexLiveRuntime } from '../../src/main/providers/codex-live'
 import { CodexWire } from '../../src/main/providers/codex-wire'
 import { Side, SIDE_TOOLS } from '../../src/main/side'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
-import { factsText, lastCheck, openTurn, recordOf, sideCommand, sideMessage, suggestionsFor, tellText, type SideEvent, type SideFacts, type SideTurn } from '../../src/shared/side'
+import { factsText, lastCheck, openTurn, recordOf, sideMessage, suggestionsFor, tellText, type SideEvent, type SideFacts, type SideTurn } from '../../src/shared/side'
+import { APP_COMMANDS, parseCommand } from '../../src/shared/auto'
 import type { Account, Chat, HubEvent, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -136,8 +137,9 @@ function words({ check, same }: Ctx): void {
   const asRecord = sideMessage({ lead: 'Main', question: 'Why?', facts: none, earlier: [], record: 'The person: hello' })
   check('side90: a copy is told what it is, one with only the record is given it', /copy of Main's conversation/.test(asCopy) && !/record-of-the-chat/.test(asCopy) && /Before\?/.test(asCopy) && /<record-of-the-chat>\nThe person: hello/.test(asRecord) && /You were not in the conversation/.test(asRecord) && [asCopy, asRecord].every((t) => /Only answer\. Do not carry on with the work/.test(t) && t.endsWith('<question>\nWhy?\n</question>')))
   const tell = tellText({ question: 'Why this?', answer: 'It is small.\n\nAnd quick.' }, ' Keep it that way. ')
-  check('side90: what is told to the lead starts with the person\'s own words and quotes the answer', tell.startsWith('Keep it that way.\n') && tell.includes('“Why this?”') && tell.includes('> It is small.\n>\n> And quick.') && tellText({ question: 'q', answer: 'a' }).startsWith('Take this into account.'), tell)
-  same('side90: /side is read as a command, with or without words', ['/side what is left?', '/side', ' /SIDE a\nb', '/sidebar', 'aside'].map(sideCommand), ['what is left?', '', 'a\nb', null, null])
+  check('side90: what is told to the lead starts with the person\'s own words and quotes the answer', tell.startsWith('Keep it that way.\n') && tell.includes('“Why this?”') && tell.endsWith('The answer was:\n\nIt is small.\n\nAnd quick.') && tellText({ question: 'q', answer: 'a' }).startsWith('Take this into account.'), tell)
+  check('side90: /side is offered when "/" is typed', APP_COMMANDS.some((x) => x.name === 'side'))
+  same('side90: /side is read as a command, with or without words', ['/side what is left?', '/side', ' /SIDE a\nb', '/sidebar', 'aside'].map((t) => parseCommand(t)), [{ kind: 'side', text: 'what is left?' }, { kind: 'side', text: '' }, { kind: 'side', text: 'a\nb' }, null, null])
   check('side90: three questions are offered, and they fit the moment', [[true, true, false, false], [false, true, false, false], [false, false, false, false], [true, true, true, false], [true, true, false, true]].map(([working, begun, waits, failed]) => suggestionsFor({ working, begun, waits, failed })).every((l, i, all) => l.length === 3 && all.findIndex((x) => x[0] === l[0]) === i))
 }
 

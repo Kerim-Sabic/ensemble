@@ -38,7 +38,7 @@ function answerTo(message: string): string {
   if (/change/i.test(question)) return 'The pricing page now has three plans and a switch between monthly and yearly. The checkout knows about both.\n\nNothing else in the shop was touched.'
   if (/why/i.test(question)) return 'Because the shop already keeps its plans in one place, `usePlan()`. With the switch wired to that, the page, the checkout and the receipt always show the same price.\n\nThe other way was a separate price list for the page. It is quicker to build, and the two lists would drift apart the first time a price changes.'
   if (earlier && /\bthat\b|\bit\b|before/i.test(question)) return `You mean what I said a moment ago: ${plain(earlier.split('Answer: ').pop()!.split('\n')[0]).slice(0, 160)} That still holds.`
-  if (/You were not in the conversation/.test(message)) return `From the app's record of this chat: ${facts.split('\n')[0]}`
+  if (/You were not in the conversation/.test(message)) return `From the app's record of this chat: ${facts.split('\n').slice(0, 4).map((l) => l.replace(/^- /, '')).join(' ')}`
   return `Short answer: yes, that is possible. ${facts.split('\n').length > 3 ? 'The work under way does not need to change for it.' : 'Nothing has started yet, so it is a good moment to decide.'}`
 }
 

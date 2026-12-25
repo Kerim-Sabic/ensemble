@@ -241,12 +241,5 @@ export function sideMessage(o: { lead: string; question: string; facts: SideFact
 export function tellText(t: Pick<SideTurn, 'question' | 'answer'>, words = ''): string {
   const own = words.trim()
   const answer = t.answer.trim()
-  const quoted = (answer.length > 2400 ? `${answer.slice(0, 2400).trimEnd()}…` : answer).split('\n').map((l) => `> ${l}`.trimEnd()).join('\n')
-  return `${own || 'Take this into account.'}\n\nI asked on the side: “${cut(t.question, 400)}” The answer was:\n\n${quoted}`
-}
-
-/** "/side what is left?" or "/side" alone: the question, or null when it is not that command. */
-export function sideCommand(text: string): string | null {
-  const m = /^\s*\/side(?:\s+([\s\S]*))?$/i.exec(text)
-  return m ? (m[1] || '').trim() : null
+  return `${own || 'Take this into account.'}\n\nI asked on the side: “${cut(t.question, 400)}” The answer was:\n\n${answer.length > 2400 ? `${answer.slice(0, 2400).trimEnd()}…` : answer}`
 }
