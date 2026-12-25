@@ -11,6 +11,8 @@ import { GrokRuntime, grokTool } from '../../src/main/providers/grok'
 import { grokModels, grokUsage, probeGrok } from '../../src/main/providers/grok-acp'
 import { canDownloadGrok, downloadGrok, findGrok, grokDir, grokEnv, readGrokCode } from '../../src/main/providers/grok-cli'
 import type { PermissionAsk, RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
+import { GrokBot } from '../../src/main/grok-bot'
+import { botLink } from '../../src/shared/grok-bot'
 import { here } from '../../src/main/platform'
 import { supplyOf } from '../../src/shared/failover'
 import type { HubEvent, LoginProgress } from '../../src/shared/types'
@@ -260,6 +262,28 @@ const checkGrok: Checks = async (c) => {
   same('A removed account is gone from its file too', JSON.parse(fs.readFileSync(path.join(store, 'grok-accounts.json'), 'utf8')), [])
   again.dispose()
 
+  // ───────────── Grok Bot ─────────────
+  const file = path.join(root, 'grok-bot.json')
+  const seal = { seal: (s: string) => 'sealed:' + Buffer.from(s).toString('base64'), open: (s: string) => Buffer.from(s.slice(7), 'base64').toString() }
+  const calls: { url: string; init: RequestInit }[] = []
+  let answer: () => Response = () => new Response('private words with the address', { status: 200 })
+  const bot = new GrokBot(file, seal, false, (async (url: string, init: RequestInit) => { calls.push({ url, init }); return answer() }) as unknown as typeof fetch)
+  const refused = (fn: () => unknown): string => { try { fn(); return '' } catch (e) { return (e as Error).message } }
+  same('Without a routine nothing is sent', [bot.status(), (await bot.send('Hello')).ok, calls.length], [{ ready: false }, false, 0])
+  check('Only a real https address and a key are kept', ['http://hooks.example.com/a', 'https://127.0.0.1/a', 'https://localhost/a', 'https://me:pw@example.com/', 'nonsense'].every((url) => /webhook address/.test(refused(() => bot.save({ url, key: 'private-bot-key' })))) && /webhook key/.test(refused(() => bot.save({ url: 'https://hooks.example.com/a', key: 'two words' }))))
+  const kept = bot.save({ url: ' https://hooks.example.com/r/private-path ', key: 'Authorization: Bearer private-bot-key' })
+  check('The window learns only where it leads, and the file holds nothing readable', kept.ready && kept.host === 'hooks.example.com' && !secret(kept) && !/private|hooks/.test(fs.readFileSync(file, 'utf8')))
+  same('Without safe storage the key is not kept at all', [/no safe place/.test(refused(() => new GrokBot(file + '2', undefined).save({ url: 'https://hooks.example.com/a', key: 'private-bot-key' }))), fs.existsSync(file + '2')], [true, false])
+  same('One press sends one message, with the key in its header', [(await bot.send(' Check the prices ')).ok, calls.length, calls[0].url, calls[0].init.method, (calls[0].init.headers as Record<string, string>).Authorization, calls[0].init.body, calls[0].init.redirect],
+    [true, 1, 'https://hooks.example.com/r/private-path', 'POST', 'Bearer private-bot-key', '{"message":"Check the prices"}', 'error'])
+  const how = async (r: () => Response) => { answer = r; return bot.send('Again') }
+  const replies = [await how(() => new Response('private', { status: 401 })), await how(() => new Response('private', { status: 404 })), await how(() => new Response('private', { status: 429 })), await how(() => new Response('private', { status: 202 }))]
+  check('Any answer but 200 is said as not started, in plain words only', replies.every((r) => !r.ok && !secret(r)) && new Set(replies.map((r) => (r.ok ? '' : r.message))).size === 4)
+  const cut = await how(() => { throw new Error('private address') })
+  check('No answer at all is said as not known, and nothing is sent twice', !cut.ok && cut.unsure === true && !secret(cut) && calls.length === 6)
+  same('Another copy of the app reads it; forgetting removes it', [new GrokBot(file, seal).status().ready, bot.forget(), fs.existsSync(file)], [true, { ready: false }, false])
+  same('The link fills in the words and nothing else', botLink('a b & c#d'), 'grokbot://app/v1/prompt?text=a%20b%20%26%20c%23d')
+
   // ───────────── in the team ─────────────
   const { hub } = await c.freshHub('grok91')
   try {
@@ -277,6 +301,8 @@ const checkGrok: Checks = async (c) => {
     session.enqueue({ kind: 'user', origin: { kind: 'human' }, text: 'Hello!', itemIds: [] })
     await until('the demo Grok answers', () => session.items.some((it) => it.kind === 'turn') && !session.busy, 30000)
     check('A chat with Grok as lead runs', session.items.some((it) => it.kind === 'assistant' && it.text.length > 0))
+    const teamTools = hub['toolsFor'](session).map((t) => t.name)
+    check('No agent has a tool that reaches Grok Bot', teamTools.length > 0 && !teamTools.some((t) => /grok|bot/i.test(t)))
     check('Grok is never given work nobody watches', ![...hub['watchAccounts'](), ...hub['guardAccounts']()].some((x) => x.id === acc.id))
   } finally { await hub.dispose() }
 }

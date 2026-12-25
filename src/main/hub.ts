@@ -157,6 +157,7 @@ import { geminiAlone, GeminiRuntime } from './providers/gemini'
 import { findGemini } from './providers/gemini-cli'
 import { GrokRuntime } from './providers/grok'
 import { findGrok } from './providers/grok-cli'
+import { GrokBot } from './grok-bot'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
@@ -449,6 +450,7 @@ export class Hub implements SessionHost {
   /** The caps for unattended runs until guard.ts offers its own (as `guard`). */
   private watchGate!: UnattendedGate
   connectors: ConnectorStore
+  grokBot: GrokBot
   private social: SocialBroker
   chats = new Map<string, Chat>()
   private sessions = new Map<string, AgentSession>()
@@ -852,6 +854,7 @@ export class Hub implements SessionHost {
       ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
     })
     this.connectors = new ConnectorStore(this.dataDir, host.sealer, !!host.demo)
+    this.grokBot = new GrokBot(path.join(this.dataDir, 'grok-bot.json'), host.sealer, !!host.demo)
     this.social = new SocialBroker(this.connectors)
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and
     // notifications wait while the window is in front (the person is at the computer).

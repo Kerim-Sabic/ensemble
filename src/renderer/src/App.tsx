@@ -18,6 +18,7 @@ import { WatchEditor } from './components/watches/WatchEditor'
 import { DiffDialog, TaskDialog } from './components/Inspector'
 import { ReviewDialog } from './components/ReviewDialog'
 import { AccountSheet, AddAccountDialog } from './components/Accounts'
+import { GrokBotDialog } from './components/GrokBotDialog'
 import { MoveDialog } from './components/chat/MoveMessage'
 import { AwayOffer } from './components/away/AwayOffer'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
@@ -151,6 +152,7 @@ export function App() {
       {!onboarded && <Onboarding />}
       <AddAccountDialog />
       <AccountSheet />
+      <GrokBotDialog />
       <SettingsDialog />
       <ShortcutsDialog />
       <WhatsNewDialog />

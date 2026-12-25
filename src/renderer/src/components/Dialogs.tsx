@@ -1290,6 +1290,9 @@ export function Palette() {
           <Command.Item className={itemClass} value="add account sign in" onSelect={() => setModal({ kind: 'add-account' })}>
             <UserPlus /> Add an account
           </Command.Item>
+          <Command.Item className={itemClass} value="grok bot send work cloud routine webhook" onSelect={() => setModal({ kind: 'grok-bot' })}>
+            <Bot /> Send work to Grok Bot
+          </Command.Item>
           <Command.Item className={itemClass} value="settings preferences" onSelect={() => setModal({ kind: 'settings' })}>
             <Settings2 /> <span className="flex-1">Settings</span> <Hint keys={['Ctrl', ',']} />
           </Command.Item>

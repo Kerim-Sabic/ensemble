@@ -14,6 +14,7 @@ import { agentKey, useStore } from '@/store'
 import { accentVars, api, baseName, cn, duration, runLabel } from '@/lib/util'
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
+import { BotButton } from '../GrokBotDialog'
 import { CopyButton, EditButton } from './MessageActions'
 import { MoveButton, MoveHint, MovedRow, useCanMove } from './MoveMessage'
 import { reuseFiles, seedComposer, seedReview } from './Composer'
@@ -133,6 +134,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
         <div className="group/u relative max-w-[82%]">
           {/* Beside the bubble, on hover: they take no room, so nothing moves. */}
           <div className="pointer-events-none absolute right-full bottom-0.5 flex gap-0.5 pr-1 opacity-0 transition-opacity duration-150 group-hover/u:pointer-events-auto group-hover/u:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+            <BotButton text={item.text} />
             <CopyButton text={item.text} />
             {/* A queued message is changed with "Edit" under it, which also takes it out of the queue. */}
             {!item.queued && !item.unsent && <EditButton text={item.text} />}

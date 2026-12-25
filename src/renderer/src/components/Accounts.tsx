@@ -467,6 +467,7 @@ export function AddAccountDialog() {
                   <div className="min-w-0 flex-1 basis-[200px]">
                     <span className="text-[14px] font-semibold">Grok</span>
                     <div className="mt-0.5 text-[12px] leading-snug text-ink-3">{PROVIDER.grok.blurb}</div>
+                    <button onClick={() => setModal({ kind: 'grok-bot' })} className="mt-1 rounded-[6px] text-[12px] font-medium text-link hover:underline focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">Send work to Grok Bot instead</button>
                   </div>
                   {grok !== 'unsupported' && (
                     <Button variant="secondary" disabled={busy} onClick={() => setStep({ kind: 'name', provider: 'grok' })}>
@@ -769,6 +770,15 @@ export function AccountSheet() {
                 <p className="rounded-[12px] px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
                   Ensemble uses your active Antigravity CLI sign-in. Google manages your limits and any extra usage. Check your plan and credits in Google before starting a long task.
                 </p>
+              </Section>
+            )}
+
+            {account.provider === 'grok' && (
+              <Section title="Grok Bot">
+                <div className="flex items-center gap-3 rounded-[12px] px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
+                  <span className="min-w-0 flex-1">Your Bot is not part of the team: you can send it work from here, and its answer comes in Grok Bot.</span>
+                  <Button size="sm" onClick={() => setModal({ kind: 'grok-bot' })}>Send work</Button>
+                </div>
               </Section>
             )}
 

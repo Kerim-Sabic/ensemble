@@ -9,6 +9,7 @@ import originalFs from 'original-fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
 import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import { Hub } from './hub'
@@ -726,6 +727,18 @@ function registerIpc(): void {
     refreshAccounts: (id?: string) => hub.accounts.refresh(id),
     refreshModels: (id: string) => hub.accounts.refreshModels(id),
     geminiAllowance: (id: string, again?: boolean) => hub.accounts.geminiAllowance(String(id), again === true),
+    grokBot: () => hub.grokBot.status(),
+    grokBotSave: (input: { url: string; key: string }) => hub.grokBot.save(input),
+    grokBotForget: () => hub.grokBot.forget(),
+    grokBotSend: (text: string) => hub.grokBot.send(text),
+    grokBotOpen: async (text: string) => {
+      const said = String(text || '').trim().slice(0, BOT_LINK_MAX)
+      // The demo opens nothing outside itself.
+      if (DEMO) return null
+      if (!app.getApplicationNameForProtocol('grokbot://')) return { ok: false as const, message: 'Grok Bot is not installed on this computer.' }
+      await shell.openExternal(botLink(said))
+      return null
+    },
     login: (id: string) => hub.accounts.login(id),
     submitLoginCode: (id: string, code: string) => hub.accounts.submitLoginCode(id, code),
     cancelLogin: (id: string) => hub.accounts.cancelLogin(id),

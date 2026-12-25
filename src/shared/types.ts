@@ -1547,6 +1547,13 @@ export interface EnsembleApi extends OperatorBridge {
   refreshModels(id: string): Promise<boolean>
   /** Asks Google's CLI for the Gemini allowance. `again`: the person pressed Refresh. */
   geminiAllowance(id: string, again?: boolean): Promise<GeminiAllowance>
+  /** Work for the person's Grok Bot (src/shared/grok-bot.ts), on their press only. The key never comes back to the window. */
+  grokBot(): Promise<import('./grok-bot').GrokBotStatus>
+  grokBotSave(input: { url: string; key: string }): Promise<import('./grok-bot').GrokBotStatus>
+  grokBotForget(): Promise<import('./grok-bot').GrokBotStatus>
+  grokBotSend(text: string): Promise<import('./grok-bot').GrokBotSent>
+  /** Null when Grok Bot was opened. */
+  grokBotOpen(text: string): Promise<import('./grok-bot').GrokBotSent | null>
   login(id: string): Promise<void>
   submitLoginCode(id: string, code: string): Promise<void>
   cancelLogin(id: string): Promise<void>

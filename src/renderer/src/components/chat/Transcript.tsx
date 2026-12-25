@@ -11,6 +11,7 @@ import { Markdown } from '../Markdown'
 import { useMessage } from '../iui/kit'
 import { ActivityGroup } from './ToolRows'
 import { ScreenCard } from '../screen/ScreenCard'
+import { BotButton } from '../GrokBotDialog'
 import { CopyButton } from './MessageActions'
 import { CutAskCard } from './CutAsk'
 import { AutoRow, AskCard, DelegateCard, DelegateGroup, SpawnGroup, ImageCard, NoticeRow, OutgoingRow, PeerCard, PermissionCard, QuestionCard, SignInCard, SpawnCard, UserBubble, WorkingLine } from './Cards'
@@ -44,10 +45,11 @@ const AssistantText = memo(function AssistantText({ item, compact, shown, replyT
       {!item.streaming && item.text.trim() && (
         <div
           className={cn(
-            'pointer-events-none absolute bottom-1 opacity-0 transition-opacity duration-150 group-hover/a:pointer-events-auto group-hover/a:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
-            compact ? 'right-0 rounded-[8px] bg-surface shadow-card' : '-right-7',
+            'pointer-events-none absolute bottom-1 flex opacity-0 transition-opacity duration-150 group-hover/a:pointer-events-auto group-hover/a:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+            compact ? 'right-0 rounded-[8px] bg-surface shadow-card' : '-right-7 flex-col',
           )}
         >
+          <BotButton text={item.text} />
           <CopyButton text={item.text} side="left" />
         </div>
       )}
