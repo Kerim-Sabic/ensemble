@@ -41,7 +41,7 @@ export function UsualTime({ guess, readyIn }: { guess: Guess | null; readyIn: nu
   if (!guess || isTight(guess, readyIn)) return null
   return (
     <Tip label={usualTip(guess)} side="top">
-      <span tabIndex={0} role="status" className="ml-1.5 min-w-0 shrink animate-fade-in truncate rounded-[4px] text-[12px] text-ink-3 tabular">{usualWords(guess)}</span>
+      <span tabIndex={0} role="status" className="ml-1.5 min-w-0 shrink animate-fade-in truncate rounded-[4px] text-[12px] text-ink-3 tabular @max-[500px]:hidden">{usualWords(guess)}</span>
     </Tip>
   )
 }

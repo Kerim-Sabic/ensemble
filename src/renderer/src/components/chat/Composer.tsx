@@ -1363,7 +1363,7 @@ export function Composer() {
           )}
         </div>
         <TightLine guess={usual} readyIn={extras.readyIn} />
-        <div className="flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
+        <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
           <AddMenu
             onFiles={() => void api.pickFiles().then(attach)}
             onImprove={() => void enhance()}
