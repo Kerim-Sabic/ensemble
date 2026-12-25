@@ -3,6 +3,8 @@
 
 .home-parts { display: flex; flex-direction: column; gap: clamp(14px, 2.4vh, 24px); margin: clamp(12px, 2.4vh, 24px) 0 0; padding-bottom: 8px; font-size: 13px; color: var(--ink-3); }
 .home-part { min-width: 0; }
+/* A part's name. Not the class of the one label that folds (.continue-label): older scripts look for that one alone. */
+.home-label { display: flex; align-items: center; gap: 6px; margin: 0 0 6px 8px; height: 27px; font-size: 12px; font-weight: 550; cursor: default; }
 .home-part > .continue-label { margin-bottom: 6px; }
 .home-parts .continue-work { margin: 0; }
 .home-parts .continue-needs { margin: 0; }
