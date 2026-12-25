@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { isBusy, leadOf, agentKey, useChatAgents, useStore } from '@/store'
 import { nextStage, ROOM_FOR_BOTH, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
+import { citesOf, webCount } from '../sources/cites'
 import { useStage } from './state'
 
 /** Steps after which work is worth watching even when nothing was written or handed out. */
@@ -30,6 +31,25 @@ function useWorthWatching(chatId: string | null): boolean {
   })
 }
 
+/** Whether the answer the lead has just finished cites at least two pages that somebody opened. Asked only once the work is over. */
+function useSourced(chatId: string | null, over: boolean): boolean {
+  const version = useStore((s) => (over && chatId ? webCount(s, chatId) : 0))
+  return useMemo(() => {
+    if (!over || !chatId) return false
+    const s = useStore.getState()
+    const lead = leadOf(s, chatId)
+    const rows = (lead && s.items[agentKey(chatId, lead.id)]) || []
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const it = rows[i]
+      if (it.kind === 'user' && !it.steered && !it.queued) return false
+      if (it.kind !== 'assistant' || !it.text) continue
+      if (it.ts < START || !it.text.includes('http')) return false
+      return (citesOf(chatId, it.id, it.text)?.list || []).filter((c) => c.source?.visits.length).length >= 2
+    }
+    return false
+  }, [over, chatId, version])
+}
+
 /** Opens the stage when there is work to watch, and turns it to the result when there is one. Never over what the person is doing. */
 export function useOpensItself(chatId: string | null, area: number): void {
   const on = useStore((s) => s.settings.autoStage !== false)
@@ -48,6 +68,7 @@ export function useOpensItself(chatId: string | null, area: number): void {
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
   const shown = worthShowing(result, since)
+  const sourced = useSourced(chatId, on && !busy && !shown && view === 'live')
 
   // Looking at the result is seeing it.
   useEffect(() => {
@@ -66,11 +87,12 @@ export function useOpensItself(chatId: string | null, area: number): void {
       working: busy && worth,
       result: shown && shown.at > START ? shown : undefined,
       seen,
+      sourced,
       touching: touching(),
     })
     if (next) return setView(next)
-    if (!busy || !touching()) return
+    if ((!busy && !sourced) || !touching()) return
     const t = setTimeout(() => setFree((n) => n + 1), 2500)
     return () => clearTimeout(t)
-  }, [on, chatId, view, area, full, held, busy, worth, since, shown, seen, setView, free])
+  }, [on, chatId, view, area, full, held, busy, worth, since, shown, seen, sourced, setView, free])
 }

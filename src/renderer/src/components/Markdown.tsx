@@ -141,7 +141,11 @@ function Link({ href, children, onNote }: { href?: string; children?: ReactNode;
   return (
     <>
       {link}
-      <SourceMark cite={cite} cites={cites} />
+      {/* Joined to the link's last word, so that a narrow column never leaves the mark alone on a line. */}
+      <span className="whitespace-nowrap">
+        <span className="select-none" aria-hidden>{'\u2060'}</span>
+        <SourceMark cite={cite} cites={cites} />
+      </span>
     </>
   )
 }

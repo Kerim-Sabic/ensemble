@@ -26,10 +26,12 @@ export default function checks(c: Ctx): void {
   c.same('stage: the newest one that is worth it, and nothing from before', [worthShowing(state(thing('new', { kind: 'document', at: at + 2 }), thing('page', { at: at + 1 })))?.id, worthShowing(state(thing('old')), at + 1), worthShowing(undefined)], ['page', undefined, undefined])
 
   // ---- when it opens ----
-  const f = (more: Partial<StageFacts> = {}): StageFacts => ({ view: 'chat', both: true, held: null, working: false, result: undefined, seen: 0, touching: false, ...more })
+  const f = (more: Partial<StageFacts> = {}): StageFacts => ({ view: 'chat', both: true, held: null, working: false, result: undefined, seen: 0, sourced: false, touching: false, ...more })
   c.same('stage: a quick answer leaves the chat alone, work opens beside it, a result takes its place', [nextStage(f()), nextStage(f({ working: true })), nextStage(f({ view: 'live', working: true, result: thing('a') })), nextStage(f({ result: thing('a') }))], [null, 'live', 'result', 'result'])
   c.same('stage: once seen, the same result does not come back', nextStage(f({ view: 'live', result: thing('a'), seen: at })), null)
   c.same('stage: closed or chosen by the person, it stays as they left it', [nextStage(f({ held: 'closed', working: true, result: thing('a') })), nextStage(f({ view: 'live', held: 'picked', result: thing('a') }))], [null, null])
   c.same('stage: nothing moves under a mouse or a caret, or where there is no room', [nextStage(f({ touching: true, working: true })), nextStage(f({ both: false, working: true, result: thing('a') }))], [null, null])
-  c.same('stage: from the team, the sources or a question on the side it never turns by itself', (['flow', 'team', 'sources', 'side', 'result', 'now', 'memory'] as const).map((view) => nextStage(f({ view, working: true, result: thing('a') }))), [null, null, null, null, null, null, null])
+  c.same('stage: research ends on the pages its answer stands on, unless something was made or the person chose', [nextStage(f({ view: 'live', sourced: true })), nextStage(f({ view: 'live', sourced: true, result: thing('a') })), nextStage(f({ sourced: true })), nextStage(f({ view: 'live', sourced: true, held: 'picked' })), nextStage(f({ view: 'live', sourced: true, touching: true }))], ['sources', 'result', null, null, null])
+  c.same('stage: the next request takes the place of the sources, and only then', [nextStage(f({ view: 'sources' })), nextStage(f({ view: 'sources', working: true })), nextStage(f({ view: 'sources', working: true, result: thing('a') })), nextStage(f({ view: 'sources', working: true, held: 'picked' }))], [null, 'live', 'result', null])
+  c.same('stage: from the team or a question on the side it never turns by itself', (['flow', 'team', 'side', 'result', 'now', 'memory'] as const).map((view) => nextStage(f({ view, working: true, result: thing('a') }))), [null, null, null, null, null, null])
 }

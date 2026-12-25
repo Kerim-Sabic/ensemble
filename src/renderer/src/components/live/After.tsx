@@ -84,6 +84,8 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
   const yours = rests.reduce((ms, r) => ms + (/ for you$/.test(r.why || '') ? r.to - r.from : 0), 0)
   const most = Math.max(1, ...spent.people.map((p) => p.ms))
   const nothing = !out.files.length && !out.pictures.length && !out.checks.length
+  // Only the answer came out, and it is being read right beside this: it is not said twice.
+  const said = nothing && beside && !run.live && !!out.answer
   return (
     <div className="la" data-dark={dark || undefined}>
       <header className="la-top">
@@ -105,7 +107,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
         )}
       </header>
       <div className="la-cols">
-        <section aria-labelledby="la-out">
+        {!said && <section aria-labelledby="la-out">
           <h3 id="la-out">{run.live ? 'What has come out so far' : 'What came out'}</h3>
           {out.pictures.length > 0 && (
             <div className="la-pics" data-view-scope>
@@ -146,13 +148,13 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
             </p>
           )}
           {!run.live && leadId && <Unsure chatId={chatId} leadId={leadId} from={from} to={to} />}
-          {out.answer && !run.live && (!beside || nothing) && (
+          {out.answer && !run.live && !beside && (
             <button type="button" className="la-answer" data-alone={nothing || undefined} onClick={() => onAnswer(out.answer!.id)} aria-label="Go to the answer">
               <Markdown text={out.answer.text.length > 1400 ? `${out.answer.text.slice(0, 1400)}…` : out.answer.text} compact />
             </button>
           )}
           {nothing && (run.live || !out.answer) && <p className="la-sum">{run.live ? 'No files, pictures or checks yet.' : 'No files, pictures or checks are on record for this work.'}</p>}
-        </section>
+        </section>}
         <section aria-labelledby="la-time">
           <h3 id="la-time">
             {run.live ? 'Where the time has gone' : 'Where the time went'}

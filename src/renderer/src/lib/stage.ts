@@ -39,15 +39,22 @@ export interface StageFacts {
   result: Shown | undefined
   /** What the person has already seen of it. */
   seen: number
+  /** The work is over, nothing came on show, and its answer stands on pages the team opened. */
+  sourced: boolean
   /** They are using the stage at this moment. */
   touching: boolean
 }
 
-/** Where the stage goes by itself, or null to leave it. It opens when there is work to watch, and turns to the result when there is one. */
+/**
+ * Where the stage goes by itself, or null to leave it. It opens when there is work to watch, and turns to the result
+ * when there is one: what was made, or the pages an answer stands on.
+ */
 export function nextStage(f: StageFacts): View | null {
   if (!f.both || f.touching || f.held) return null
   const fresh = !!f.result && f.result.at > f.seen
-  if (fresh && (f.view === 'chat' || f.view === 'live')) return 'result'
-  if (f.view === 'chat' && f.working) return 'live'
+  // The sources stand there by themselves only once work is over, so new work takes their place.
+  if (fresh && (f.view === 'chat' || f.view === 'live' || f.view === 'sources')) return 'result'
+  if ((f.view === 'chat' || f.view === 'sources') && f.working) return 'live'
+  if (f.view === 'live' && f.sourced) return 'sources'
   return null
 }

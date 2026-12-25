@@ -5,6 +5,7 @@ import { address, checkRequest, cited, collect, isWebStep, type AgentRows, type 
 import type { Account, Item } from '@shared/types'
 import { drafts } from '@/components/chat/drafts'
 import { NO_EXTRAS } from '@/components/chat/composer/extras'
+import { useStage } from '@/components/stage/state'
 import { agentKey, leadOf, useStore, type State } from '@/store'
 
 const counts = new WeakMap<readonly Item[], number>()
@@ -116,6 +117,9 @@ export const takeWanted = (chatId: string): string | null => {
 }
 export function showSources(chatId: string, text: string): void {
   wanted = { chatId, text }
+  // Asked for by the person: the stage stays here until their next request.
+  const stage = useStage.getState()
+  stage.set({ held: { ...stage.held, [chatId]: 'picked' } })
   uiEvents.dispatchEvent(new Event('show'))
   useStore.getState().setView('sources')
 }
