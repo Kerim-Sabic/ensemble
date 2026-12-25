@@ -7898,7 +7898,19 @@ ${task.brief}`.slice(0, 3000)
       workerFile: undoWorkerFile(),
       enabled: () => this.settings.keepUndo !== false,
       changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
+      titleOf: (chatId, row) => this.undoTitle(chatId, row),
     }))
+  }
+
+  /** What a request is called: the first line of the row that asked for it, as the chat has it now. */
+  private undoTitle(chatId: string, id: string): string {
+    const chat = this.chats.get(chatId)
+    if (!chat) return ''
+    this.openChat(chatId)
+    const row = this.sessionsOf(chatId).flatMap((s) => s.items.find((i) => i.id === id) || [])[0]
+    if (!row) return ''
+    const said = (row.kind === 'user' && row.text) || (row.kind === 'peer' && (row.title || row.text)) || chat.title
+    return truncate(said.trim().split('\n')[0].replace(/[*`#]/g, ''), 90)
   }
 
   /** A turn starts: a request begins or goes on, and an agent hears once that files were taken back. */
@@ -7909,9 +7921,7 @@ ${task.brief}`.slice(0, 3000)
     // A person's message and a loop's run start a request; a goal's next round, a report coming in and the app's
     // own nudges carry on the one there is.
     const fresh = !others && (pending.kind === 'user' || pending.auto?.of === 'loop')
-    const row = session.items.find((i) => pending.itemIds.includes(i.id))
-    const said = (row?.kind === 'user' && row.text) || (row?.kind === 'peer' && (row.title || row.text)) || (pending.kind === 'user' ? pending.text : '') || chat.title
-    this.undo.starting(chat, { fresh, title: truncate(said.trim().split('\n')[0].replace(/[*`#]/g, ''), 90), gather: (since) => this.undoRecord(chat.id, since) })
+    this.undo.starting(chat, { fresh, row: session.items.find((i) => pending.itemIds.includes(i.id))?.id, gather: (since) => this.undoRecord(chat.id, since) })
     const note = this.undo.note(chat.id, session.account.id)
     if (note && !pending.text.startsWith('/')) pending.text = `${note}\n\n${pending.text}`
   }
@@ -9322,14 +9332,15 @@ ${task.brief}`.slice(0, 3000)
   forgetMemory(id: string): void {
     const gone = this.memory.forget(id)
     if (!gone.length) return
-    for (const s of this.sessions.values()) if (scrubItems(s.items, gone)) s.flush(true)
+    const said = new Set<string>()
+    for (const s of this.sessions.values()) if (scrubItems(s.items, gone)) { s.flush(true); said.add(s.chat.id) }
     // The chat list's snippets are held in memory too: scrubbed there and saved, or the next save would write the words back.
     if (scrubItems([...this.chats.values()], gone)) {
       this.saveChats()
       this.saveChats.flush()
     }
     scrubFiles(this.dataDir, gone)
-    this.undo.scrub(gone)
+    for (const id of said) this.undo.renamed(id)
     this.writeTeamMemory()
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.

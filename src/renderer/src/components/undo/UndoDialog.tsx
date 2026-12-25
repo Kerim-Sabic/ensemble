@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { ChevronRight, Redo2, Undo2 } from 'lucide-react'
-import { unended, type UndoDiff, type UndoDoubt, type UndoFile, type UndoPreview, type UndoRequest } from '@shared/undo'
+import { GONE, unended, type UndoDiff, type UndoDoubt, type UndoFile, type UndoPreview, type UndoRequest } from '@shared/undo'
+import { awaitsReview, reviewWords } from '@shared/work-copies'
 import { useStore, workingIn } from '@/store'
 import { api, cn, errorText } from '@/lib/util'
 import { splitPath } from '@/lib/derive'
@@ -74,10 +75,10 @@ const DOUBT: Record<UndoDoubt, string> = {
   command: 'Changed while a command ran',
   mixed: 'Not only the team wrote to it',
   between: 'Changed while nobody was at work',
-  other: 'Nothing the team did names it',
+  other: 'Not sure who changed it',
 }
 
-const who = (f: UndoFile): string => (f.doubt ? [f.by.join(', '), DOUBT[f.doubt]].filter(Boolean).join(' · ') : f.via === 'command' ? `${f.by.join(', ')}, by a command` : f.via === 'edit' ? f.by.join(', ') : f.by.join(', ') || 'A command, or you')
+const who = (f: UndoFile): string => (f.doubt ? [f.by.join(', '), DOUBT[f.doubt]].filter(Boolean).join(' · ') : f.via === 'command' ? `${f.by.join(', ')}, by a command` : f.via === 'edit' ? f.by.join(', ') : f.by.join(', ') || 'Not sure who changed it')
 
 function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
   const close = useStore((s) => s.setModal)
@@ -126,7 +127,9 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
 
   const list = preview?.files || []
   const allOpen = list.length > 0 && list.every((f) => open.has(f.path))
-  const title = preview?.request?.title
+  const title = preview?.request?.title === GONE ? undefined : preview?.request?.title
+  // Finished work of this request that is still in a copy of its own: not in the project, so nothing here touches it.
+  const waiting = useStore((s) => (preview?.request ? (s.tasks[chatId] || []).filter((t) => awaitsReview(t) && t.createdAt >= preview.request!.startedAt && t.createdAt <= preview.request!.endedAt).length : 0))
   const can = list.filter((f) => f.state === 'ready')
   const allTicked = can.length > 0 && can.every((f) => chosen.has(f.path))
   const sure = list.filter((f) => !f.doubt)
@@ -146,7 +149,7 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
         ) : (
           <>
             <div className="flex items-center justify-between border-t border-line px-6 py-2 text-[12px] text-ink-3">
-              <span>{files(list.length)} changed</span>
+              <span>{files(list.length)} changed in your project{waiting > 0 && ` · ${reviewWords(waiting)}, not touched by this`}</span>
               <span className="flex items-center gap-4">
               {can.length > 0 && <button type="button" className="undo-link" disabled={busy} onClick={() => setChosen(allTicked ? new Set() : new Set(can.map((f) => f.path)))}>{allTicked ? 'Untick all' : 'Tick all'}</button>}
               <button type="button" className="undo-link" onClick={() => setOpen(allOpen ? new Set() : new Set(list.map((f) => f.path)))}>{allOpen ? 'Hide what changed' : 'What changed'}</button>
@@ -190,7 +193,7 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
                 </Fragment>
               ))}
             </ul>
-            <p className="border-t border-line px-6 py-2 text-[12px] leading-relaxed text-ink-3">Not covered: files your .gitignore leaves out, projects inside this one, commits.</p>
+            <p className="border-t border-line px-6 py-2 text-[12px] leading-relaxed text-ink-3">Not covered: files this project keeps out of its history, projects inside this one, commits.</p>
           </>
         )}
         <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-3">

@@ -2,7 +2,7 @@
 // put files back, bring them back again, and forget. Runs in its own thread (worker.ts); the checks run it in place.
 import fs from 'node:fs'
 import path from 'node:path'
-import { undoneNote, type UndoDiff, type UndoFile, type UndoPreview, type UndoRequest, type UndoResult, type UndoState } from '@shared/undo'
+import { type UndoDiff, type UndoFile, type UndoPreview, type UndoRequest, type UndoResult, type UndoState } from '@shared/undo'
 import { apply, type Applied, type Journal, JOURNAL, now, type Step } from './apply'
 import { changes, type RecFile, type Work } from './record'
 import { Store, type Hook } from './store'
@@ -19,7 +19,8 @@ interface Rec {
   id: string
   chatId: string
   root: string
-  title: string
+  /** The row that asked for it. Its words stay in the chat and are never kept here, so forgetting them there is enough. */
+  row?: string
   startedAt: number
   endedAt: number
   turnId?: string
@@ -35,10 +36,10 @@ interface Rec {
 }
 
 /** A request under way, or the last one closed: how the folder was before it. */
-interface Open { reqId: string; root: string; title: string; startedAt: number; picture?: Picture; why?: string; between: string[]; closed?: boolean; blind?: boolean; left?: Record<string, string> }
+interface Open { reqId: string; root: string; row?: string; startedAt: number; picture?: Picture; why?: string; between: string[]; closed?: boolean; blind?: boolean; left?: Record<string, string> }
 /** `left` of Open: how it left each file it changed, by its bytes' name ('' for none), so that what changes before it is carried on is known. */
 
-export interface Opening { chatId: string; reqId: string; root: string; title: string; at: number; carry: boolean }
+export interface Opening { chatId: string; reqId: string; root: string; row?: string; at: number; carry: boolean }
 export interface Closing { chatId: string; work: Work[]; others: string[]; shared: boolean; turnId?: string; turnIds: string[] }
 
 export interface EngineOptions { dir: string; data: string; home?: string; budget?: number; cap?: number; hook?: Hook }
@@ -56,8 +57,10 @@ function stands(rec: Rec, f: RecFile, side: 'a' | 'b'): boolean {
   return at.kind === 'absent' || at.kind === 'case'
 }
 
-const summary = (r: Rec): UndoRequest => ({
-  id: r.id, chatId: r.chatId, title: r.title, startedAt: r.startedAt, endedAt: r.endedAt, turnId: r.turnId, turnIds: r.turnIds,
+/** As the engine lists a request: which row asked for it, and its name still to be looked up. */
+export type Listed = UndoRequest & { row?: string }
+const summary = (r: Rec): Listed => ({
+  id: r.id, chatId: r.chatId, title: '', row: r.row, startedAt: r.startedAt, endedAt: r.endedAt, turnId: r.turnId, turnIds: r.turnIds,
   ...(r.why ? { why: r.why } : {}), files: r.files.length, names: r.files.slice(0, 200).map((f) => f.path), state: r.undone?.paths.length ? 'undone' : 'done', ...(r.undone?.paths.length ? { undone: r.undone.paths.length } : {}),
   rest: r.files.filter((f) => !f.unsure && !f.notKept && !r.undone?.paths.includes(f.path)).length,
 })
@@ -69,19 +72,6 @@ const isFull = (e: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((e as Node
 const marks = (p: Picture): Record<string, string> => ({
   ...Object.fromEntries(Object.entries(p.files).map(([f, e]) => [f, e.id])), ...Object.fromEntries(Object.entries(p.skipped).map(([f, s]) => [f, `${s.size}:${s.mtime}`])),
 })
-
-/** Takes forgotten words out of a title or a note, also where a long title was cut off in the middle of them. */
-export function forgotten(text: string, gone: string[]): string {
-  let out = text
-  // A title is kept without the marks of its Markdown.
-  for (const g of new Set(gone.flatMap((w) => [w, w.replace(/[*`#]/g, '')]).filter((w) => w.length >= 6))) {
-    out = out.split(g).join('(forgotten)')
-    if (!out.endsWith('…')) continue
-    const end = out.slice(0, -1).trimEnd()
-    for (let n = Math.min(g.length, end.length); n >= 6; n--) if (end.endsWith(g.slice(0, n).trimEnd()) && g.slice(0, n).trimEnd().length >= 6) { out = `${end.slice(0, -g.slice(0, n).trimEnd().length)}(forgotten)…`; break }
-  }
-  return out
-}
 
 export class Engine {
   readonly store: Store
@@ -177,7 +167,7 @@ export class Engine {
     if (prior?.picture && !prior.closed && !this.recs(o.chatId).some((r) => r.id === prior.reqId)) {
       await this.close({ chatId: o.chatId, work: [], others: [], shared: false, turnIds: [] })
     }
-    const open: Open = { reqId: o.reqId, root: o.root, title: o.title, startedAt: o.at, between: [] }
+    const open: Open = { reqId: o.reqId, root: o.root, row: o.row, startedAt: o.at, between: [] }
     try {
       open.picture = await this.picture(o.root, o.at)
     } catch (e) {
@@ -195,7 +185,7 @@ export class Engine {
     if (!open) return this.list(c.chatId)
     const recs = this.recs(c.chatId)
     const at = recs.findIndex((r) => r.id === open.reqId)
-    const rec: Rec = { id: open.reqId, chatId: c.chatId, root: open.root, title: open.title, startedAt: open.startedAt, endedAt: Date.now(), turnId: c.turnId, turnIds: c.turnIds, files: [] }
+    const rec: Rec = { id: open.reqId, chatId: c.chatId, root: open.root, row: open.row, startedAt: open.startedAt, endedAt: Date.now(), turnId: c.turnId, turnIds: c.turnIds, files: [] }
     if (open.picture) {
       try {
         const after = await this.afterwards(open)
@@ -306,7 +296,7 @@ export class Engine {
   }
 
   /** Finishes a put-back the app did not live to finish. Says which chat's, and what was done. */
-  finish(): { chatId: string; note: string } | null {
+  finish(): { chatId: string; row?: string; files: string[]; back: boolean } | null {
     const strays = this.store.read<string[]>(STRAYS, [])
     if (strays.length) {
       const rest = strays.filter((f) => { try { fs.rmSync(f, { force: true }); return false } catch { return true } })
@@ -314,10 +304,10 @@ export class Engine {
     }
     const journal = this.store.read<Journal | null>(JOURNAL, null)
     if (!journal) return null
-    const title = this.find(journal.chatId, journal.reqId)?.rec.title || 'an earlier request'
+    const row = this.find(journal.chatId, journal.reqId)?.rec.row
     const result = apply(this.store, journal)
     this.settle(journal, result)
-    return result.done.length ? { chatId: journal.chatId, note: undoneNote(title, result.done, journal.kind === 'redo') } : null
+    return result.done.length ? { chatId: journal.chatId, row, files: result.done, back: journal.kind === 'redo' } : null
   }
 
   diff(chatId: string, reqId: string, file: string): UndoDiff {
@@ -333,21 +323,6 @@ export class Engine {
   }
 
   /** A deleted chat: its records go, and the folder's copies too when no other chat has any of it. */
-  /** The person had some words forgotten: they leave the titles kept here too. Says which chats' lists changed. */
-  scrub(gone: string[]): string[] {
-    const changed: string[] = []
-    for (const name of this.store.names('chats').filter((n) => n.endsWith('.json'))) {
-      const kept = this.store.read<Rec[] | Open | null>(`chats/${name}`, null)
-      const all = Array.isArray(kept) ? kept : kept ? [kept] : []
-      const held = all.filter((r) => forgotten(r.title, gone) !== r.title)
-      if (!held.length) continue
-      for (const r of held) r.title = forgotten(r.title, gone)
-      this.store.write(`chats/${name}`, kept, true)
-      if (Array.isArray(kept)) changed.push(kept[0].chatId)
-    }
-    return changed
-  }
-
   forget(chatId: string): void {
     const roots = new Set([...this.recs(chatId).map((r) => r.root), this.store.read<Open | null>(openName(chatId), null)?.root].filter((r): r is string => !!r))
     this.store.drop(recName(chatId))
