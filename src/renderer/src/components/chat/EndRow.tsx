@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, Play, ShieldCheck, Undo2 } from 'lucide-react'
 import type { Item } from '@shared/types'
@@ -18,6 +18,7 @@ import { runAt } from '../live/useWork'
 import { useMade } from '../result/MadeCards'
 import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
+import { COPIES, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
 import { UndoUnder } from '../undo/UndoDialog'
 import './rows.css'
@@ -77,7 +78,7 @@ const CHECK =
   'Have your last answer checked by someone who has not seen your reasoning: start a fresh agent (or give it to a free teammate) to verify its claims against their sources, run whatever can be run, and look for what is missing or wrong. Then tell me what holds up and what does not, and fix what is wrong.'
 
 /** Offers an independent check of the lead's latest answer, the thing a single chat with one model cannot give you. */
-function CheckButton({ accountId, className }: { accountId: string; className: string }) {
+function CheckButton({ accountId, className, again }: { accountId: string; className: string; again?: boolean }) {
   const send = useStore((s) => s.send)
   const [sent, setSent] = useState(false)
   return (
@@ -91,12 +92,10 @@ function CheckButton({ accountId, className }: { accountId: string; className: s
       title="A fresh agent checks the answer, without seeing how it was reached"
       className={className}
     >
-      <ShieldCheck aria-hidden /> {sent ? 'Checking…' : 'Have it checked'}
+      <ShieldCheck aria-hidden /> {sent ? 'Checking…' : again ? 'Have it checked again' : 'Have it checked'}
     </button>
   )
 }
-
-const COPIES = 'Finished in copies of their own. Your project has them once you merge them.'
 
 /** Finished work that is still in copies of its own: "Done" would sound as if it were in. The way to look at it is right there. */
 function Reviews({ chatId, n }: { chatId: string; n: number }) {
@@ -165,6 +164,9 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const facts = shown ? factsOf(ev) : []
   const things = useMade(chatId, interim || compact ? 0 : from || item.ts - item.durationMs, item.ts, by)
   const waiting = useStore((s) => (latest && !newer && isLead && !interim ? s.tasks[chatId]?.filter(awaitsReview).length || 0 : 0))
+  // The copies those changes are in, for saying where the changed files are.
+  const copies = useStore((s) => (waiting > 0 ? JSON.stringify(s.tasks[chatId]?.filter(awaitsReview).map((t) => ({ path: t.worktree?.path || '', by: s.members[t.to]?.name || '' }))) : ''))
+  const cwd = useStore((s) => (waiting > 0 ? s.chats.find((c) => c.id === chatId)?.cwd || '' : ''))
   const [fresh] = useState(() => latest && Date.now() - item.ts < JUST_NOW)
   const [late, setLate] = useState(!fresh)
   useEffect(() => {
@@ -189,6 +191,8 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   // With no copy kept, Claude's own undo of a reply still stands. That there is no way back is said only of files that did change.
   const undoable = !!closing && closing.files > 0
   const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
+  const place = useMemo(() => (ev && copies && request?.state === 'done' ? placeFiles(ev.changed, request, JSON.parse(copies), cwd) : null), [ev, copies, request, cwd])
+  const offers = offersOf({ waiting, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length })
   // Plain talk needs no line of its own; what it took is there when pointed at.
   const talk = status === 'done' && !item.steps && !canUndo && !undoable && took < 20_000 && took < item.durationMs + 3000
   const quiet = !undoable && (interim || (talk && !item.eased))
@@ -213,23 +217,25 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
       <button type="button" className={className} onClick={show}>{said}</button>
     </Tip>
   )
+  const now = latest && !newer
   const detail = (
     <AnimatePresence initial={false}>
       {open && shown && (
         <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
           <div className={card ? 'fin-detail' : 'end-card'}>
+            {card && place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Undo changes takes back what is in your project.'}</p>}
             <EvidenceDetail chatId={chatId} ev={ev} />
             {latest && isLead && !interim && <WorkMoves chatId={chatId} />}
+            {now && offers.check === 'details' && <div className="fin-more-acts"><CheckButton accountId={accountId} again className="fin-act" /></div>}
           </div>
         </motion.div>
       )}
     </AnimatePresence>
   )
-  const now = latest && !newer
   if (card) {
     return (
       <FinishCard
-        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
+        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
         move={!now || asked?.kind !== 'user' ? undefined : (d) => {
           const m = moveFor(d, onlyLooking([asked.text]))
           return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }
@@ -237,8 +243,8 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
         open={open && shown} onOpen={wanted ? () => setOpen(!open) : undefined} fresh={fresh} old={!now}
         actions={now ? (
           <>
-            {waiting > 0 && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> Review {waiting === 1 ? 'the change' : `${waiting} changes`}</button>}
-            {canCheck && <CheckButton accountId={accountId} className="fin-act" />}
+            {waiting > 0 && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>}
+            {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
             {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
             {request && <UndoUnder request={request} className="fin-act fin-act-quiet" />}
@@ -280,7 +286,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
         )}
         {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" />}
         {request && <UndoUnder request={request} className="end-act" />}
-        {canCheck && !talk && <CheckButton accountId={accountId} className="end-act" />}
+        {offers.check === 'card' && !talk && <CheckButton accountId={accountId} className="end-act" />}
       </div>
       {detail}
     </div>

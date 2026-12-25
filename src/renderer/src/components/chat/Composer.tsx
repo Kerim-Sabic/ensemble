@@ -19,7 +19,8 @@ import { ModelPill } from './composer/ModelPill'
 import { AddMenu, SendTo } from './composer/Add'
 import { LeadHint } from './composer/LeadHint'
 import { HowPill, ReadyChip, useSpeeds } from './composer/How'
-import { WhenMenu } from './composer/When'
+import { AskAside, WhenMenu } from './composer/When'
+import { offersSide, workGoesOn } from './composer/side'
 import { WhereLine } from './composer/Where'
 import { TightLine, UsualTime, useUsual } from './composer/Usual'
 import { GoalOptions, LoopOptions } from './composer/Options'
@@ -1055,6 +1056,7 @@ export function Composer() {
   const canSend = (!!text.trim() || attachments.length > 0 || !!taken) && !!target && !signedOut && !gone && !enhancing && !preview?.incomplete
   // Plain words, or none yet, can also be a question on the side.
   const canAside = !!chatId && !!target && !gone && !signedOut && !enhancing && !attachments.length && !extras.kind && !activity && !taken && !text.trimStart().startsWith('/')
+  const goesOn = useStore((s) => workGoesOn(s, chatId))
   const askAside = (): void => {
     if (onTheSide(text.trim())) setText('')
   }
@@ -1605,7 +1607,6 @@ export function Composer() {
                 setTiming({ key: timingKey, after })
                 focusEnd()
               }}
-              onSide={canAside ? askAside : undefined}
             />
           )}
           {busy && canSend && !status && !activity && (!steerable || reviewWaits) && (
@@ -1613,6 +1614,7 @@ export function Composer() {
               <span className="ml-1.5 shrink-0 text-[12px] text-ink-4">After the reply</span>
             </Tip>
           )}
+          {!status && offersSide({ working: goesOn, words: text, can: canAside }) && <AskAside onAsk={askAside} />}
           <VoiceButton quiet={!voiceUsed} onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
 
           {/* One Stop on the screen: here while no team is out, else in the title bar (composer/stop.ts). */}

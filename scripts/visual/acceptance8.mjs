@@ -35,10 +35,10 @@ async function open({id,stage}) {
   await st().openChat(id)
   await sl(400)
   st().setModal({kind:'review',chatId:id,taskId:'t1'})
-  window.action=stage==='normal'?'Merge into proof':stage==='git'?'Record existing merge':'Check Git again'
+  window.action=stage==='normal'?'Add to your project':stage==='git'?'Record existing merge':'Check Git again'
   await ensure(()=>button(action)&&!document.body.innerText.includes('Reading the changes'),'Check the review action')
   if(stage==='intent') {
-    if(button('Ask for changes') || button('Merge into proof') || button('Record existing merge'))throw Error('Ambiguous operation allowed')
+    if(button('Ask for changes') || button('Add to your project') || button('Record existing merge'))throw Error('Ambiguous operation allowed')
     await ensure(()=>!button(action).disabled,'Cannot recheck')
     button(action).click()
     await sl(300)

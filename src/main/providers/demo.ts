@@ -1606,7 +1606,7 @@ export class DemoRuntime implements AgentRuntime {
       await this.tool('Grep', { pattern: 'createCheckout' }, 'src/api/checkout.ts\nsrc/pages/Pricing.tsx', 400)
       await this.tool('Bash', { command: 'npx vitest run src/api --coverage', description: 'Run the API tests with coverage' }, testRun('src/api', 'Test Files  3 passed (3)\n     Tests  14 passed (14)\n  Coverage  91.4% lines'), 1100)
       const text =
-        'Reviewed, and I found nothing that should block it.\n\n- `src/api/checkout.ts:18` the webhook checks the event type before it activates a plan, and ignores everything else\n- `src/pages/Pricing.tsx:42` passes the selected plan through unchanged; amounts are never computed in the page\n- One gap: no test covers a webhook that arrives twice. It is harmless today because activation is idempotent, but worth a test\n\nChecked with `npx vitest run src/api --coverage`: 14 tests pass, 91% of lines covered.'
+        'Reviewed, and I found nothing that should block it.\n\n- `src/api/checkout.ts:18` the webhook checks the event type before it activates a plan, and ignores everything else\n- `src/pages/Pricing.tsx:42` passes the selected plan through unchanged; amounts are never computed in the page\n- One gap: nobody tested what happens when a payment arrives twice. It does no harm today, because a plan that is active simply stays active, but it is worth a test\n\nChecked with `npx vitest run src/api --coverage`: 14 tests pass, 91% of lines covered.'
       await this.say(text)
       return text
     }

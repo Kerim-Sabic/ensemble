@@ -140,8 +140,8 @@ async function inspect(){
   window.showReview = () => st().setModal({kind:'review',chatId:ch.id,taskId:tasks()[0].id})
   window.choice = text => all('button').find(b=>b.innerText.trim()===text)
   showReview()
-  await until(()=>choice('Set aside') && document.body.innerText.includes('Merge paused'),'Cannot inspect the stopped work')
-  check(!choice('Discard') && all('button').some(b=>b.innerText.startsWith('Merge into')&&b.disabled),'Unverified merge offered')
+  await until(()=>choice('Set aside') && document.body.innerText.includes('Cannot be added yet'),'Cannot inspect the stopped work')
+  check(!choice('Discard') && all('button').some(b=>b.innerText.startsWith('Add to your project')&&b.disabled),'Unverified merge offered')
   return 'PASS inspect'
 }
 async function keep(){
@@ -155,7 +155,7 @@ async function inspectAgain(){
   choice('Close review').click()
   await until(()=>tasks()[0].worktree.state==='kept' && !st().modal,'Did not save the decision')
   showReview()
-  await until(()=>document.body.innerText.includes('branch and files kept for manual review') && !document.body.innerText.includes('Reading the worktree'),'Kept work missing')
+  await until(()=>document.body.innerText.includes('branch and files kept for manual review') && !document.body.innerText.includes('Reading the changes'),'Kept work missing')
   check(!choice('Set aside') && tasks()[1].worktree.state==='active','Other checkout affected')
   return 'PASS branch preserved'
 }

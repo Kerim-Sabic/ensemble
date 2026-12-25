@@ -6,14 +6,24 @@ import { useStore } from '@/store'
 import { accentVars, api, cn, errorText, relative } from '@/lib/util'
 import { Button, IconButton, Modal, Segmented, Spinner, Tip, inputClass } from './ui'
 import { Orb } from './Orb'
+import { plain } from './auto/plain'
 import { DiffTable, FileRow, parseDiff } from './Inspector'
 import { EvidenceBlock } from './evidence/Evidence'
 
 // The review of one task's worktree: what changed, what was checked, the commits, and the three
 // ways out (merge, send back with changes, discard). Opened from the task, in the same look as
-// the file diff it extends (src/main/worktrees.ts does the git).
+// the file diff it extends (src/main/worktrees.ts does the git). It speaks of the project and of
+// who made what; the names of the branches are one press away.
 
 type Tab = 'changes' | 'checks' | 'commits'
+
+/** What a piece of work is for: the first sentence of its brief, unless that is its title again. */
+export function purposeOf(task: { title: string; brief: string }): string {
+  const text = plain(task.brief.slice(0, 400)).replace(/\s+/g, ' ').replace(/^(?:goal|aim|task)\s*:\s*/i, '').trim()
+  const first = /^(.+?[.!?])(?:\s|$)/.exec(text)?.[1] || text
+  const words = first.replace(/[.\s]+$/, '')
+  return words.toLowerCase() === task.title.trim().toLowerCase() ? '' : words.charAt(0).toUpperCase() + words.slice(1)
+}
 
 export function ReviewDialog() {
   const target = useStore((s) => (s.modal?.kind === 'review' ? s.modal : null))
@@ -29,6 +39,7 @@ export function ReviewDialog() {
   const [shown, show] = useState<{ view: WorktreeReview; file:string; text:string } | null>(null)
   const raw = shown && shown.view === review && shown.file === file ? shown.text : null
   const generation = useRef(0)
+  const [names, setNames] = useState(false)
   const [asking, setAsking] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [discarding, setDiscarding] = useState(false)
@@ -87,6 +98,7 @@ export function ReviewDialog() {
   const open = wt.state === 'active'
   const working = task.status === 'running' || task.status === 'queued'
   const conflicts = review?.conflicts || []
+  const purpose = purposeOf(task)
   const ids = line.split('|')
   const place = ids.indexOf(target.taskId)
   const turn = (by: 1 | -1): void => setModal({ kind: 'review', chatId: target.chatId, taskId: ids[(place + by + ids.length) % ids.length] })
@@ -117,7 +129,7 @@ export function ReviewDialog() {
         return
       }
       const next = ids.find((id, i) => i > place) || ids.find((id) => id !== target.taskId)
-      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Merged into ${wt.base}.${r.kept ? ` Its folder stays: ${r.kept}` : r.aside ? ` ${r.aside}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : `Discarded. ${r.aside || 'It can be brought back for 30 days, in Settings, Work copies.'}`)
+      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Added to your project.${r.kept ? ` Its copy stays: ${r.kept}` : r.aside ? ` ${r.aside}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : `Discarded. ${r.aside || 'It can be brought back for 30 days, in Settings, Work copies.'}`)
       if (next) setModal({ kind: 'review', chatId: target.chatId, taskId: next })
       else close()
     } catch (e) {
@@ -137,14 +149,14 @@ export function ReviewDialog() {
       for (const t of all) {
         const r = await api.worktreeMerge(target.chatId, t.id)
         if (!r.ok) {
-          toast(`${n ? `Merged ${n} of ${all.length}. ` : ''}“${t.title}” could not go in: ${r.error || 'it needs a look.'}`, 'warn')
+          toast(`${n ? `Added ${n} of ${all.length}. ` : ''}“${t.title}” could not go in: ${r.error || 'it needs a look.'}`, 'warn')
           if (t.id === target.taskId) load()
           else setModal({ kind: 'review', chatId: target.chatId, taskId: t.id })
           return
         }
         n++
       }
-      toast(`Merged all ${n} into ${wt.base}.`)
+      toast(`All ${n} are in your project now.`)
       close()
     } catch (e) {
       setProblem({ text: errorText(e) })
@@ -160,12 +172,20 @@ export function ReviewDialog() {
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13.5px] font-semibold">{task.title}</div>
           <div className="flex items-center gap-1.5 truncate text-[11.5px] text-ink-3">
-            <span className="font-mono">{wt.branch}</span>
-            <ArrowRight className="size-3 shrink-0" />
-            <span className="font-mono">{wt.base}</span>
-            <span className="mx-1 text-ink-4">·</span>
-            <Orb account={to} size={12} live={task.status === 'running'} />
-            <span>{to?.name || 'Teammate'}</span>
+            {names ? (
+              <>
+                <span className="truncate font-mono">{wt.branch}</span>
+                <ArrowRight aria-label="goes into" className="size-3 shrink-0" />
+                <span className="shrink-0 font-mono">{wt.base}</span>
+              </>
+            ) : (
+              <>
+                <Orb account={to} size={12} live={task.status === 'running'} />
+                <span className="shrink-0">{working ? `${to?.name || 'A teammate'} is making this` : `Made by ${to?.name || 'a teammate'}`}</span>
+                {purpose && <span className="truncate" title={purpose}>· {purpose}</span>}
+              </>
+            )}
+            <button type="button" aria-pressed={names} onClick={() => setNames(!names)} className="ml-1 shrink-0 rounded-[5px] px-1 text-ink-4 transition-colors hover:bg-hover hover:text-ink">{names ? 'Hide branch names' : 'Branch names'}</button>
           </div>
         </div>
         {review && (added > 0 || removed > 0) && (
@@ -197,12 +217,12 @@ export function ReviewDialog() {
           options={[
             { value: 'changes', label: 'Changes', badge: review?.files.length || undefined },
             { value: 'checks', label: 'Checks' },
-            { value: 'commits', label: 'Commits', badge: review?.commits.length || undefined },
+            { value: 'commits', label: 'History', badge: review?.commits.length || undefined },
           ]}
         />
         <div className="min-w-0 flex-1" />
         {review?.lowDisk && (
-          <Tip label={task.parallel ? 'Setting this work aside keeps the branch and its folder on disk.' : 'Worktrees are full copies of the project. Merge or discard the ones you are done with, or clean up stale ones in Settings.'}>
+          <Tip label={task.parallel ? 'Setting this work aside keeps the branch and its folder on disk.' : 'Each piece of work is made in a full copy of the project. Add or discard the ones you are done with, or clean up old ones in Settings.'}>
             <span className="flex items-center gap-1.5 text-[12px] text-warn">
               <HardDrive className="size-3.5" /> {review.freeGb} GB free on this drive
             </span>
@@ -215,19 +235,19 @@ export function ReviewDialog() {
                 <Spinner className="size-3" /> {to?.name || 'The teammate'} is working on it
               </>
             ) : review.parallel?.reason ? (
-              <><CircleAlert className="size-3.5 text-bad" /> Merge paused</>
+              <><CircleAlert className="size-3.5 text-bad" /> Cannot be added yet</>
             ) : found ? (
-              <><Check className="size-3.5 text-ok" /> Merged on {wt.base}</>
+              <><Check className="size-3.5 text-ok" /> Already in your project</>
             ) : conflicts.length ? (
               <>
-                <CircleAlert className="size-3.5" /> Conflicts with {wt.base} in {conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}
+                <CircleAlert className="size-3.5" /> Clashes with your project in {conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}
               </>
             ) : review.conflicts === null ? (
-              'Could not check for conflicts'
+              'Could not check whether it fits your project'
             ) : (
               <>
-                <Check className="size-3.5 text-ok" strokeWidth={2.75} /> Merges cleanly into {wt.base}
-                {review.behind > 0 && <span className="text-ink-4">· {review.behind} new on {wt.base} since</span>}
+                <Check className="size-3.5 text-ok" strokeWidth={2.75} /> Fits your project as it is now
+                {review.behind > 0 && <span className="text-ink-4">· {review.behind === 1 ? '1 newer change' : `${review.behind} newer changes`} there since</span>}
               </>
             )}
           </span>
@@ -260,10 +280,10 @@ export function ReviewDialog() {
       <div className={cn('flex flex-1 overflow-hidden', task.parallel ? 'min-h-[300px]' : 'min-h-[360px]')}>
         {review === undefined ? (
           <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-ink-3">
-            <Spinner /> Reading the worktree…
+            <Spinner /> Reading the changes…
           </div>
         ) : review === null ? (
-          <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">This worktree could not be read.</div>
+          <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">These changes could not be read.</div>
         ) : tab === 'changes' ? (
           wt.accepting && !found && open ? (
             <div className="flex-1 select-text overflow-auto px-6 py-5 text-[13px] leading-relaxed">
@@ -286,7 +306,7 @@ export function ReviewDialog() {
             </div>
           ) : !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {wt.state === 'kept' && wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This work was discarded. For 30 days it can be brought back in Settings, Work copies.'}
+              {wt.state === 'kept' && wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? 'Nothing has changed yet.' : wt.state === 'merged' ? `Added to your project ${relative(wt.closedAt || Date.now())}.` : 'This work was discarded. For 30 days it can be brought back in Settings, Work copies.'}
             </div>
           ) : (
             <>
@@ -296,7 +316,7 @@ export function ReviewDialog() {
                 ))}
                 {review.uncommitted > 0 && open && !task.parallel && (
                   <p className="px-2 pt-3 text-[11.5px] leading-relaxed text-ink-3">
-                    {review.uncommitted === 1 ? '1 file is' : `${review.uncommitted} files are`} not committed yet. Merging commits {review.uncommitted === 1 ? 'it' : 'them'} first.
+                    {review.uncommitted === 1 ? '1 file is' : `${review.uncommitted} files are`} not in its history yet. Adding this saves {review.uncommitted === 1 ? 'it' : 'them'} there first.
                   </p>
                 )}
               </div>
@@ -326,7 +346,7 @@ export function ReviewDialog() {
         ) : (
           <div className="flex-1 overflow-y-auto px-3 py-2">
             {!review.commits.length ? (
-              <p className="px-3 py-3 text-[13px] text-ink-3">No commits on {wt.branch} yet{review.uncommitted ? '; the changes are not committed' : ''}.</p>
+              <p className="px-3 py-3 text-[13px] text-ink-3">Nothing in the history yet{review.uncommitted ? '. The changes are there, but not saved as a step' : ''}.</p>
             ) : (
               review.commits.map((c) => (
                 <div key={c.sha} className="flex items-center gap-3 rounded-[9px] px-3 py-2 hover:bg-hover">
@@ -348,7 +368,7 @@ export function ReviewDialog() {
             <div className="mb-3 rounded-[10px] bg-bad-soft px-3 py-2 text-[12.5px] text-bad">
               {problem.text}
               {!!problem.files?.length && <span className="ml-1 text-ink-2">({problem.files.slice(0, 4).join(', ')}{problem.files.length > 4 ? ` and ${problem.files.length - 4} more` : ''})</span>}
-              {!!problem.files?.length && <span className="ml-1 text-ink-2">Ask {to?.name || 'the teammate'} to bring the branch up to date with {wt.base} first.</span>}
+              {!!problem.files?.length && <span className="ml-1 text-ink-2">Ask {to?.name || 'the teammate'} to bring it up to date with your project first.</span>}
             </div>
           )}
           {asking ? (
@@ -358,7 +378,7 @@ export function ReviewDialog() {
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
                 rows={3}
-                placeholder={`What should ${to?.name || 'the teammate'} change? They keep working in the same worktree.`}
+                placeholder={`What should ${to?.name || 'the teammate'} change? They carry on from where this is now.`}
                 className={cn(inputClass, 'h-auto py-2 leading-relaxed')}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && feedback.trim()) void act('changes')
@@ -400,14 +420,14 @@ export function ReviewDialog() {
                   </Button>}
                   {all.length > 1 && !all.some((t) => t.parallel) && !working && (
                     <Button variant="secondary" disabled={!!busy} onClick={() => void mergeAll()} title={`${all.map((t) => t.title).join('\n')}\n\nOne after the other. It stops at the first that does not go in cleanly.`}>
-                      {busy === 'all' ? <Spinner className="size-3.5" /> : null} Merge all {all.length}
+                      {busy === 'all' ? <Spinner className="size-3.5" /> : null} Add all {all.length}
                     </Button>
                   )}
                   {wt.accepting && !found ? (
                     <Button variant="secondary" disabled={!!busy || review === undefined} onClick={() => { setProblem(null); load() }}>Check Git again</Button>
                   ) : (
-                    <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && (!review.parallel?.stamp || !raw))} onClick={() => void act('merge')}>
-                      {busy === 'merge' ? <Spinner className="size-3.5" /> : null} {found ? 'Record existing merge' : 'Merge into '+wt.base}
+                    <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && (!review.parallel?.stamp || !raw))} onClick={() => void act('merge')} title={found ? undefined : `Merges ${wt.branch} into ${wt.base}`}>
+                      {busy === 'merge' ? <Spinner className="size-3.5" /> : null} {found ? 'Record existing merge' : 'Add to your project'}
                     </Button>
                   )}
                 </>

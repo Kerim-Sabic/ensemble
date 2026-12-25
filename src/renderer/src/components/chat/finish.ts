@@ -1,0 +1,59 @@
+// What the card at the end of a piece of work offers, and what its number of files is made of. No drawing here.
+
+export interface FinishState {
+  /** Finished changes that wait for a look. */
+  waiting: number
+  /** Someone is there who could check it. */
+  canCheck: boolean
+  /** The record of the work was read, or there is none. */
+  known: boolean
+  /** Somebody other than its author looked at it already. */
+  reviewed: boolean
+}
+
+/**
+ * What the card offers, the first step first. A check by someone else stands on the card only while nobody has made
+ * one; after that it moves to the details, for whoever wants another. Until the record is read, nothing is said.
+ */
+export function offersOf(s: FinishState): { first: 'review' | 'check' | null; check: 'card' | 'details' | null } {
+  const check = !s.canCheck || !s.known ? null : s.reviewed ? 'details' : 'card'
+  return { first: s.waiting > 0 ? 'review' : check === 'card' ? 'check' : null, check }
+}
+
+export const reviewLabel = (n: number): string => (n === 1 ? 'Review the change' : `Review ${n} changes`)
+
+/** Said when "Review 3 changes" is pointed at. */
+export const COPIES = 'Made in copies of your project. They go into your project once you have looked at them and added them.'
+
+const flat = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
+const low = (p: string): string => flat(p).toLowerCase()
+const under = (p: string, dir: string): string | null => (dir && low(p).startsWith(`${low(dir)}/`) ? low(p).slice(low(dir).length + 1) : null)
+
+export interface FilesPlace { total: number; project: number; waiting: number }
+
+/**
+ * Where the changed files are: in the project already, which is what an undo takes back, or in the copies that wait for
+ * the person. Null when that cannot be said of every one of them, or when none waits: the plain number stands then.
+ * `copies`: the waiting pieces of work, each with its folder and who made it.
+ */
+export function placeFiles(changed: { path: string; by: string[] }[], undo: { files: number; names: string[] } | undefined, copies: { path: string; by: string }[], cwd: string): FilesPlace | null {
+  if (!undo || !copies.length || undo.names.length < undo.files) return null
+  const mine = new Set(undo.names.map(low))
+  const waits = new Set<string>()
+  for (const f of changed) {
+    const copy = copies.find((c) => under(f.path, c.path) !== null)
+    if (copy) {
+      waits.add(low(f.path))
+      continue
+    }
+    const rel = /^([a-z]:|[\\/])/i.test(f.path) ? under(f.path, cwd) : low(f.path)
+    if (rel === null) return null
+    if (mine.has(rel)) continue
+    // Not in the project after all: it is in the copy of whoever made it, or it was changed back.
+    if (f.by.some((n) => copies.some((c) => c.by === n))) waits.add(rel)
+  }
+  return waits.size ? { total: undo.files + waits.size, project: undo.files, waiting: waits.size } : null
+}
+
+/** "4 in your project, 2 waiting for your review". */
+export const placeWords = (p: FilesPlace): string => [p.project ? `${p.project} in your project` : '', `${p.waiting} waiting for your review`].filter(Boolean).join(', ')

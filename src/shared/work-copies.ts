@@ -241,4 +241,4 @@ export function lossWords(l: Loss): string {
 }
 
 /** What Merge does to the folder, for the person to read before it. */
-export const MERGE_WORDS = `Merging also removes this task’s folder. Files that are only in it, such as .env, are kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.`
+export const MERGE_WORDS = `Adding this removes the copy it was made in. Files that are only there, such as private settings, are kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.`

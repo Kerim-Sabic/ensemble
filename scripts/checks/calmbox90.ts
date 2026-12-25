@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileNames, saveText } from '../../src/main/box-files'
 import { addRecentCommand, askedFor, commandRows, findFiles, fuzzy, placeList, readRecentCommands, readyNames, thingsFor, thingText, type Thing } from '../../src/renderer/src/components/chat/composer/commands'
+import { offersSide, workGoesOn } from '../../src/renderer/src/components/chat/composer/side'
 import { pasteOffer, pasteWords, stillFits } from '../../src/renderer/src/components/chat/composer/paste'
 import { APP_COMMANDS } from '../../src/shared/auto'
 import type { Account } from '../../src/shared/types'
@@ -58,6 +59,14 @@ export default async function calmbox90(c: Ctx): Promise<void> {
   const offer = pasteOffer(error, error)!
   same('paste: the offer goes once something else is typed', [stillFits(offer, error), stillFits(offer, `${error} why?`)], [true, false])
   check('paste: nothing of an error is lost, and its own fences cannot end the block', pasteWords({ kind: 'error', text: 'Error: x ``` y' }).includes('````\nError: x ``` y\n````'))
+
+  // ───────────── a question on the side ─────────────
+  const side = (o: Partial<Parameters<typeof offersSide>[0]>): boolean => offersSide({ working: true, words: 'In euros?', can: true, ...o })
+  same('aside: offered in the box while somebody works and there are words, and never otherwise', [side({}), side({ working: false }), side({ words: '  \n' }), side({ can: false })], [true, false, false, false])
+  const on = (phase: string, task = 'done', chatId = 'c'): boolean => workGoesOn({ agents: { 'c:a': { chatId: 'c', accountId: 'a', phase: 'idle', queued: 0 }, 'c:b': { chatId: 'c', accountId: 'b', phase, queued: 0 } }, tasks: { c: [{ status: task }] } } as unknown as Parameters<typeof workGoesOn>[0], chatId)
+  same('aside: the lead may rest while another is at it, or a task is out; another chat’s work is not this one’s', [on('tool'), on('idle', 'running'), on('idle'), on('tool', 'running', 'other')], [true, true, false, false])
+  const box = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/chat/Composer.tsx'), 'utf8')
+  check('aside: the box shows it by that rule, with its key on it', /offersSide\(\{ working: goesOn, words: text, can: canAside \}\) && <AskAside/.test(box) && /<Kbd[^>]*>Alt\+Enter<\/Kbd>/.test(fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/chat/composer/When.tsx'), 'utf8')))
 
   // ───────────── files on this computer ─────────────
   const root = path.join(c.work, 'calmbox')

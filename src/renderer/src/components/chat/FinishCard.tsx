@@ -19,14 +19,19 @@ const LABEL: Partial<Record<Doubt['kind'], string>> = { unfinished: 'Not finishe
 /** Facts the doubts say in words. */
 const IN_WORDS = / not (?:verified|finished|run again after changes)$| failed$|^not tested$/
 
+/** The fact that says how many files changed: pressed, it shows which. */
+const FILES = /^\d+ files? changed$/
+
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
-export function FinishCard({ chatId, things, status, time, facts, doubts, move, open, onOpen, actions, extra, fresh, old, children }: {
+export function FinishCard({ chatId, things, status, time, facts, files, doubts, move, open, onOpen, actions, extra, fresh, old, children }: {
   chatId: string
   things: MadeThing[]
   status: 'done' | 'interrupted' | 'error'
   time: ReactNode
   facts: Fact[]
+  /** How many files changed and where they are, when some are not in the project yet. */
+  files?: { text: string; where: string }
   doubts: Doubt[]
   /** What can be asked for about a doubt, in a word or two. */
   move?(d: Doubt): { label: string; run(): void } | null
@@ -56,7 +61,11 @@ export function FinishCard({ chatId, things, status, time, facts, doubts, move, 
           {time}
           {line.length > 0 && (
             <span className="fin-facts">
-              {line.map((f) => <span key={f.text} className={cn('fin-fact', FACT_TONE[f.tone])}>{upper(f.text)}</span>)}
+              {line.map((f) => onOpen && FILES.test(f.text) ? (
+                <span key="files" className={cn('fin-fact', FACT_TONE[f.tone])}>
+                  <button type="button" className="fin-files" aria-expanded={open} title={files ? `${files.where}. Press to see which` : 'See which files'} onClick={onOpen}>{files?.text || f.text}</button>
+                </span>
+              ) : <span key={f.text} className={cn('fin-fact', FACT_TONE[f.tone])}>{upper(f.text)}</span>)}
             </span>
           )}
           {extra}
