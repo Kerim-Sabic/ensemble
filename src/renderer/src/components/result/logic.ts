@@ -1,7 +1,7 @@
 // The parts of the result view that are plain arithmetic and words: how a page sits in the stage, where an outline,
 // a pin and a bubble go, which version is on show and what is said about it, and what a set of pins becomes when it
 // is sent. Nothing here touches the window, so all of it is checked in scripts/checks/result90.ts.
-import { MARK_LIMITS, type Box, type DevRun, type PageMark, type PageMarks, type PointedAt, type Shown, type TriedStyle } from '@shared/preview'
+import { MARK_LIMITS, type Box, type DevRun, type PageMark, type PageMarks, type PointedAt, type Shown, type ShownVersion, type TriedStyle } from '@shared/preview'
 
 // ───────────── how a page sits in the stage ─────────────
 
@@ -165,11 +165,19 @@ export interface Pin {
   tried: Record<string, string>
   /** Words typed in place of the element's own. */
   words?: string
+  /** A picture of the person's in place of this one. */
+  swap?: { name: string; path: string }
+  /** The part of the picture that stays, in percent of it. */
+  crop?: Box
   /** Where the element is now, in the page's visible part. Null when it is gone. */
   box: Box | null
   state: 'draft' | 'sent' | 'done'
   /** The version that was on show when it was sent. */
   sentVersion?: number
+  /** The size the page had when it was sent: a width is only held against a width at the same size. */
+  view?: Area
+  /** What is different at the spot in the newer version, in plain words. Absent until it was looked at; empty when nothing is. */
+  changed?: string[]
   /** Where the click fell inside the element, from 0 to 1: the small picture is taken around it. */
   hit?: { x: number; y: number }
   shot?: string
@@ -180,7 +188,7 @@ export const areaNow = (p: Pin): Box | null => (p.area && p.box ? { x: p.box.x +
 /** What the pin's outline goes around: its area when it has one, else its element. */
 export const outlineOf = (p: Pin): Box | null => areaNow(p) || p.box
 
-export const empty = (p: Pin): boolean => !p.text.trim() && !Object.keys(p.tried).length && (p.words === undefined || p.words === (p.at?.text || ''))
+export const empty = (p: Pin): boolean => !p.text.trim() && !p.swap && !cropped(p.crop) && !Object.keys(p.tried).length && (p.words === undefined || p.words === (p.at?.text || ''))
 
 /** Draft pins are numbered 1, 2, 3 in the order they were placed. */
 export function renumber(pins: Pin[]): Pin[] {
@@ -192,13 +200,14 @@ export function renumber(pins: Pin[]): Pin[] {
 export function triedOf(p: Pin): TriedStyle[] {
   const out: TriedStyle[] = []
   for (const [prop, to] of Object.entries(p.tried)) {
-    const from = p.at?.styles[prop] || ''
+    const side = prop === 'width' ? p.at?.box.w : prop === 'height' ? p.at?.box.h : undefined
+    const from = p.at?.styles[prop] || (side ? `${Math.round(side)}px` : '')
     if (to && to !== from) out.push({ prop, from, to })
   }
   return out
 }
 
-const EVERYDAY: Record<string, string> = { 'font-size': 'size', 'font-weight': 'weight', color: 'colour', 'background-color': 'background', padding: 'spacing', 'border-radius': 'corners', gap: 'gap' }
+const EVERYDAY: Record<string, string> = { 'font-size': 'size', 'font-weight': 'weight', color: 'colour', 'background-color': 'background', padding: 'spacing', 'border-radius': 'corners', gap: 'gap', width: 'width', height: 'height' }
 const cut = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 export const cap = (s: string): string => (s ? s[0].toUpperCase() + s.slice(1) : s)
 
@@ -214,15 +223,16 @@ export function triedLine(tried: TriedStyle[], words?: { from: string; to: strin
   return parts.join(', ')
 }
 
+interface Asked { text: string; tried?: TriedStyle[]; words?: { from: string; to: string }; swap?: { name: string }; crop?: Box }
+/** What was done with it, without the person's own words. */
+export const doneLine = (m: Asked): string => [m.swap && `swap for ${cut(m.swap.name, 32)}`, m.crop && 'crop', triedLine(m.tried || [], m.words)].filter(Boolean).join(', ')
 /** One line for a pin or a sent mark: what the person said, or what they tried when they said nothing. */
-export function lineOf(m: { text: string; tried?: TriedStyle[]; words?: { from: string; to: string } }): string {
-  return m.text.trim() || triedLine(m.tried || [], m.words) || 'Look at this'
-}
+export const lineOf = (m: Asked): string => m.text.trim() || cap(doneLine(m)) || 'Look at this'
 
 const wordsChange = (p: Pin): { from: string; to: string } | undefined =>
   p.words !== undefined && p.at && p.words !== p.at.text ? { from: cut(p.at.text, MARK_LIMITS.words), to: cut(p.words, MARK_LIMITS.words) } : undefined
 
-export const pinLine = (p: Pin): string => lineOf({ text: p.text, tried: triedOf(p), words: wordsChange(p) })
+export const pinLine = (p: Pin): string => lineOf({ text: p.text, tried: triedOf(p), words: wordsChange(p), swap: p.swap, crop: cropped(p.crop) ? p.crop : undefined })
 
 /** The pins of one page, as they go with a message. */
 export function toMarks(shown: Pick<Shown, 'id' | 'title' | 'path' | 'url' | 'full'>, view: Area, pins: Pin[]): PageMarks {
@@ -239,6 +249,8 @@ export function toMarks(shown: Pick<Shown, 'id' | 'title' | 'path' | 'url' | 'fu
       ...(area ? { area: round(area) } : {}),
       ...(tried.length ? { tried } : {}),
       ...(words ? { words } : {}),
+      ...(p.swap ? { swap: p.swap } : {}),
+      ...(cropped(p.crop) ? { crop: round(p.crop!) } : {}),
       ...(p.shot ? { shot: p.shot } : {}),
     })
   }
@@ -257,12 +269,104 @@ export function settle(pins: Pin[], shownId: string, version: number): Pin[] {
   const next = pins.map((p) => {
     if (p.state !== 'sent' || p.shownId !== shownId || (p.sentVersion ?? version) >= version) return p
     any = true
-    return { ...p, state: 'done' as const }
+    return { ...p, state: 'done' as const, changed: undefined }
   })
   return any ? next : pins
 }
 
+/**
+ * What is different at a spot now, in plain words. `now` is null when the element is gone. Only what the page itself
+ * says is compared: the same picture file with new content in it is known by its kept copies (`picture`).
+ */
+export function whatChanged(was: PointedAt, now: PointedAt | null, how: { sameSize: boolean; picture?: boolean }): string[] {
+  if (!now) return ['it is gone']
+  const out: string[] = []
+  const word = (w: string): void => { if (!out.includes(w)) out.push(w) }
+  const src = (h: string): string => /\bsrc\s*=\s*"([^"]*)"/.exec(h)?.[1]?.replace(/[?#].*$/, '') || ''
+  if (how.picture || src(was.html) !== src(now.html)) word('picture')
+  if (was.text !== now.text) word('words')
+  for (const [prop, name] of Object.entries(EVERYDAY)) if (was.styles[prop] !== undefined && now.styles[prop] !== undefined && was.styles[prop] !== now.styles[prop]) word(name)
+  if (how.sameSize && !out.includes('size') && (Math.abs(was.box.w - now.box.w) > 3 || Math.abs(was.box.h - now.box.h) > 3) && !out.includes('words')) word('size')
+  return out
+}
+
+/** What stands beside a number after sending: what was asked, then what became of it. */
+export const noteOf = (p: Pin): string =>
+  p.state === 'draft' ? '' : p.state === 'sent' ? pinLine(p) : !p.changed ? 'Newer version' : p.changed.length ? (p.changed[0] === 'it is gone' ? 'Gone from the page' : `Changed: ${p.changed.join(', ')}`) : 'No change found here'
+
+// ───────────── what makes sense for a thing ─────────────
+
+export interface Offers { picture: boolean; size: boolean; weight: boolean; words: boolean; text: boolean; fill: boolean; spacing: boolean; corners: boolean }
+const PICTURES = /^(picture|drawing|video)$/
+const WORDY = /^(link|heading|text|label|list item|cell|caption|quote)$/
+const PRESSED = /^(button|badge|text box|choice)$/
+
+/** Which quick controls a thing gets: a picture is swapped, cropped and sized, words are worded, a box is filled and spaced. */
+export function offers(at: PointedAt | null): Offers {
+  const no: Offers = { picture: false, size: false, weight: false, words: false, text: false, fill: false, spacing: false, corners: false }
+  if (!at) return no
+  if (PICTURES.test(at.name)) return { ...no, picture: true, corners: true }
+  if (at.name === 'icon') return { ...no, text: true }
+  if (at.name === 'line') return { ...no, fill: true }
+  const words = !!at.text
+  if (PRESSED.test(at.name)) return { ...no, size: words, weight: words, words, text: words, fill: true, spacing: true, corners: true }
+  if (WORDY.test(at.name) && words) {
+    const boxed = !!at.styles['background-color'] && at.styles['background-color'] !== 'transparent'
+    return { ...no, size: true, weight: true, words: true, text: true, fill: boxed, spacing: boxed, corners: boxed }
+  }
+  return { ...no, fill: true, spacing: true, corners: true }
+}
+
+/** A picture one step larger or smaller, in its own shape. */
+export function resized(at: PointedAt, tried: Record<string, string>, dir: 1 | -1): { width: string | null; height: string | null } {
+  const now = px(tried.width) ?? at.box.w
+  const k = Math.round((now / (at.box.w || 1)) * 10 + dir) / 10
+  if (k < 0.2 || k > 3) return { width: tried.width ?? null, height: tried.height ?? null }
+  return k === 1 ? { width: null, height: null } : { width: `${Math.round(at.box.w * k)}px`, height: `${Math.round(at.box.h * k)}px` }
+}
+
+// ───────────── cropping a picture ─────────────
+
+export const WHOLE: Box = { x: 0, y: 0, w: 100, h: 100 }
+/** A crop that really leaves something out. */
+export const cropped = (c: Box | undefined): boolean => !!c && (c.w < 99.5 || c.h < 99.5)
+export type Grip = 'move' | 'n' | 's' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se'
+
+/** The kept part after one of its edges, a corner or all of it was moved, in percent. It never leaves the picture nor gets too small to hold. */
+export function dragCrop(c: Box, grip: Grip, dx: number, dy: number, least = 8): Box {
+  const hold = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v))
+  if (grip === 'move') return { ...c, x: hold(c.x + dx, 0, 100 - c.w), y: hold(c.y + dy, 0, 100 - c.h) }
+  let l = c.x
+  let t = c.y
+  let r = c.x + c.w
+  let b = c.y + c.h
+  if (grip.includes('w')) l = hold(l + dx, 0, r - least)
+  if (grip.includes('e')) r = hold(r + dx, l + least, 100)
+  if (grip.includes('n')) t = hold(t + dy, 0, b - least)
+  if (grip.includes('s')) b = hold(b + dy, t + least, 100)
+  return { x: l, y: t, w: r - l, h: b - t }
+}
+
+/** The style that shows only the kept part, in the place of the whole picture. */
+export function cropStyle(c: Box, tag: string): Record<string, string> {
+  const p = (v: number): string => `${Math.round(v * 10) / 10}%`
+  const inset = `inset(${p(c.y)} ${p(100 - c.x - c.w)} ${p(100 - c.y - c.h)} ${p(c.x)})`
+  return tag === 'img' ? { 'object-view-box': inset } : { 'clip-path': inset }
+}
+
 // ───────────── versions ─────────────
+
+/** The versions there are, newest first. A thing from before versions were kept has its one. */
+export const versionsOf = (s: Shown): ShownVersion[] => (s.versions?.length ? [...s.versions].reverse() : [{ v: s.version, at: s.at, by: s.by, note: s.note }])
+/** "Main, 4 min ago". */
+export const whoWhen = (v: Pick<ShownVersion, 'by' | 'at'>, now: number): string => cap(`${v.by ? `${v.by}, ` : ''}${ago(v.at, now)}`)
+
+/** The request that asks for an older version, for when its files were not kept or somebody is at work on them. */
+export function askForVersion(s: Shown, v: ShownVersion): string {
+  const d = new Date(v.at)
+  const at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return `Please bring back version ${v.v} of "${s.title}" (${s.path || s.url || s.title}), ${v.by ? `the one by ${v.by} ` : ''}from ${at}.${v.look ? ` This is how it looked: ${v.look}` : ''}`
+}
 
 /** The one on show: the one the person chose while it is still there, else the newest. */
 export const pick = (shown: Shown[], wanted: string | null): Shown | null => shown.find((s) => s.id === wanted) || shown[0] || null

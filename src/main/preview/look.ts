@@ -429,6 +429,8 @@ async function running(url: string): Promise<Look | null> {
 }
 
 async function picture(file: string): Promise<Look | null> {
+  // Drawings and newer kinds of picture get no small one from the system. The file itself is kept all the same.
+  if (/\.(svg|avif)$/i.test(file)) return { jpg: null, used: [file] }
   const size = (await fs.promises.stat(file).catch(() => null))?.size || 0
   if (!size || size > 60 * 1024 * 1024 || !/\.(png|jpe?g|webp|bmp|gif)$/i.test(file)) return null
   // The system makes it, away from this process, where it can.

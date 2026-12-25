@@ -36,7 +36,7 @@ export function previewHandlers(results: () => Results): Record<string, (...args
     previewBack: (chatId: string, shownId: string, v: number, go: boolean) => results().bringBack(String(chatId), String(shownId), Number(v), go === true),
     previewClose: (id: string) => results().closePreview(String(id)),
     previewOnline: (id: string, on: boolean) => results().online(String(id), on === true),
-    previewPoint: (id: string, at: { x: number; y: number; up?: number }) => frame().point(String(id), at),
+    previewPoint: (id: string, at: { x: number; y: number; up?: number; selector?: string }) => frame().point(String(id), at),
     previewWhere: (id: string, selectors: string[]) => frame().where(String(id), selectors),
     previewScroll: (id: string, by: { x: number; y: number }) => frame().scroll(String(id), by),
     previewTry: (id: string, selector: string, change: { styles?: Record<string, string>; words?: string; picture?: string } | null) => frame().attempt(String(id), String(selector), change),

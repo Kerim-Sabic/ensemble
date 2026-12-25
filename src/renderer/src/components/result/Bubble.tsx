@@ -1,27 +1,31 @@
 // The small bubble at a pin: what should change, in words, and a few controls that change the page at once so the
 // person sees it before asking for it. It holds no state of its own: every keystroke goes to the pins it is about.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Minus, Plus, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, Crop, Minus, Plus, Trash2, X } from 'lucide-react'
 import type { Box } from '@shared/preview'
 import { cn } from '@/lib/util'
 import { Kbd, Tip } from '../ui'
-import { empty, isLight, kindOf, parseColor, placeBubble, shortValue, step, toHex, wordsOf, type Area, type Pin, type Quick } from './logic'
+import { cropped, empty, isLight, kindOf, offers, parseColor, placeBubble, resized, shortValue, step, toHex, wordsOf, type Area, type Pin, type Quick } from './logic'
+import { SwapPanel, type Swap } from './SwapPanel'
 
-const TEXTY = /^(button|link|heading|text|label|badge|list item|cell|caption|quote|text box)$/
 const WIDTH = 304
 
 export function Bubble({
-  pins, anchor, stage, keepBottom, colors, onChange, onKeep, onSend, onRemove, onClose,
+  chatId, pins, cropping, anchor, stage, keepBottom, colors, onChange, onCrop, onKeep, onSend, onRemove, onClose,
 }: {
+  chatId: string
   /** The pins it is about: one, or several picked with Shift. */
   pins: Pin[]
+  /** The part of the picture that stays is being drawn. */
+  cropping: boolean
   /** Where they are, in the stage. */
   anchor: Box
   stage: Area
   keepBottom: number
   /** The page's own colours. */
   colors: string[]
-  onChange(patch: { text?: string; tried?: Record<string, string | null>; words?: string }): void
+  onChange(patch: { text?: string; tried?: Record<string, string | null>; words?: string; swap?: Swap | null; crop?: Box | null }): void
+  onCrop(): void
   onKeep(): void
   onSend(): void
   onRemove(): void
@@ -29,7 +33,8 @@ export function Bubble({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [h, setH] = useState(236)
-  const [target, setTarget] = useState<'color' | 'background-color'>('color')
+  const [picked, setTarget] = useState<'color' | 'background-color'>('color')
+  const [swapping, setSwapping] = useState(false)
   const first = pins[0]
   const at = first.at
   const w = Math.min(WIDTH, stage.w - 16)
@@ -45,7 +50,9 @@ export function Bubble({
   const spot = placeBubble(anchor, { w, h }, stage, { top: 8, bottom: keepBottom })
   const many = pins.length > 1
   const element = !!at && !first.area
-  const texty = element && TEXTY.test(at.name) && !!at.text
+  const can = offers(element ? at : null)
+  const colour = can.text || can.fill
+  const target = can.text && can.fill ? picked : can.fill ? 'background-color' : 'color'
   const now = (prop: string): string | undefined => first.tried[prop] ?? at?.styles[prop]
   const changed = (prop: string): boolean => first.tried[prop] !== undefined && first.tried[prop] !== at?.styles[prop]
   const nudge = (prop: Quick, dir: 1 | -1): void => {
@@ -55,7 +62,7 @@ export function Bubble({
   const current = parseColor(now(target))
   const swatches = [...new Set([...colors, '#ffffff', '#111111'])].slice(0, 9)
   const words = first.words ?? at?.text ?? ''
-  const anyTried = Object.keys(first.tried).length > 0 || (first.words !== undefined && first.words !== at?.text)
+  const anyTried = Object.keys(first.tried).length > 0 || (first.words !== undefined && first.words !== at?.text) || !!first.swap || cropped(first.crop)
   // Opened again to change what it says, not to add it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const again = useMemo(() => !empty(first), [first.id])
@@ -95,7 +102,7 @@ export function Bubble({
         <textarea
           autoFocus
           aria-label="What should change?"
-          placeholder="What should change?"
+          placeholder={can.picture ? 'What should change in this picture?' : 'What should change?'}
           value={first.text}
           maxLength={2000}
           rows={2}
@@ -113,20 +120,32 @@ export function Bubble({
 
       {element && (
         <div className="flex flex-col gap-1.5 px-2.5 pt-2" data-rv-quick>
-          <div className="grid grid-cols-2 gap-1.5">
-            {texty && <Stepper label="Size" value={shortValue('font-size', now('font-size'))} on={changed('font-size')} onStep={(d) => nudge('font-size', d)} />}
-            {texty && <Stepper label="Weight" value={shortValue('font-weight', now('font-weight'))} on={changed('font-weight')} onStep={(d) => nudge('font-weight', d)} />}
-            <Stepper label="Spacing" value={shortValue('padding', now('padding'))} on={changed('padding')} onStep={(d) => nudge('padding', d)} />
-            <Stepper label="Corners" value={shortValue('border-radius', now('border-radius'))} on={changed('border-radius')} onStep={(d) => nudge('border-radius', d)} />
+          {can.picture && !many && (
+            <>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Act icon={<ArrowLeftRight className="size-3.5" />} on={swapping || !!first.swap} open={swapping} onClick={() => setSwapping(!swapping)}>Swap</Act>
+                <Act icon={cropping ? <Check className="size-3.5" /> : <Crop className="size-3.5" />} on={cropping || cropped(first.crop)} open={cropping} onClick={onCrop}>{cropping ? 'Crop is right' : 'Crop'}</Act>
+              </div>
+              {swapping && <SwapPanel chatId={chatId} value={first.swap} not={/\bsrc\s*=\s*"([^"?#]*)/.exec(at.html)?.[1]?.split('/').pop() || ''} onPick={(x) => onChange({ swap: x })} />}
+            </>
+          )}
+          <div className="grid grid-cols-2 gap-1.5 empty:hidden">
+            {can.picture && <Stepper label="Size" value={`${Math.round(((parseFloat(first.tried.width || '') || at.box.w) / (at.box.w || 1)) * 100)}%`} on={!!first.tried.width} onStep={(d) => onChange({ tried: resized(at, first.tried, d) })} />}
+            {can.size && <Stepper label="Size" value={shortValue('font-size', now('font-size'))} on={changed('font-size')} onStep={(d) => nudge('font-size', d)} />}
+            {can.weight && <Stepper label="Weight" value={shortValue('font-weight', now('font-weight'))} on={changed('font-weight')} onStep={(d) => nudge('font-weight', d)} />}
+            {can.spacing && <Stepper label="Spacing" value={shortValue('padding', now('padding'))} on={changed('padding')} onStep={(d) => nudge('padding', d)} />}
+            {can.corners && <Stepper label="Corners" value={shortValue('border-radius', now('border-radius'))} on={changed('border-radius')} onStep={(d) => nudge('border-radius', d)} />}
           </div>
-          <div className="flex h-7 items-center gap-2">
-            <div className="flex h-6 shrink-0 items-center rounded-[7px] bg-hover p-0.5 text-[11.5px] font-medium" role="group" aria-label="Which colour">
-              {(['color', 'background-color'] as const).map((t) => (
-                <button key={t} aria-pressed={target === t} onClick={() => setTarget(t)} className={cn('rv-focus h-5 rounded-[5px] px-1.5', target === t ? 'bg-surface text-ink shadow-[0_0_0_0.5px_var(--line-2)]' : 'text-ink-3 hover:text-ink')}>
-                  {t === 'color' ? 'Text' : 'Fill'}
-                </button>
-              ))}
-            </div>
+          {colour && <div className="flex h-7 items-center gap-2">
+            {can.text && can.fill ? (
+              <div className="flex h-6 shrink-0 items-center rounded-[7px] bg-hover p-0.5 text-[11.5px] font-medium" role="group" aria-label="Which colour">
+                {(['color', 'background-color'] as const).map((t) => (
+                  <button key={t} aria-pressed={target === t} onClick={() => setTarget(t)} className={cn('rv-focus h-5 rounded-[5px] px-1.5', target === t ? 'bg-surface text-ink shadow-[0_0_0_0.5px_var(--line-2)]' : 'text-ink-3 hover:text-ink')}>
+                    {t === 'color' ? 'Text' : 'Fill'}
+                  </button>
+                ))}
+              </div>
+            ) : <span className="shrink-0 pl-1 text-[11.5px] text-ink-3">{can.fill ? 'Fill' : 'Colour'}</span>}
             <div className="flex min-w-0 flex-1 items-center gap-[5px] overflow-hidden py-1 pl-0.5" role="group" aria-label={target === 'color' ? 'Text colour' : 'Fill colour'}>
               {swatches.map((c) => {
                 const rgb = parseColor(c)
@@ -142,8 +161,8 @@ export function Bubble({
                 <input type="color" aria-label="Another colour" value={current ? toHex(current) : '#000000'} onChange={(e) => onChange({ tried: { [target]: e.target.value } })} className="absolute inset-0 cursor-pointer opacity-0" />
               </label>
             </div>
-          </div>
-          {texty && at.text.length <= 160 && (
+          </div>}
+          {can.words && at.text.length <= 160 && (
             <label className="flex h-7 items-center gap-2 rounded-[8px] bg-surface-2 pr-1 pl-2 shadow-[inset_0_0_0_1px_var(--line)] focus-within:shadow-[inset_0_0_0_1.5px_var(--action)]">
               <span className="shrink-0 text-[11.5px] text-ink-3">Words</span>
               <input
@@ -161,7 +180,7 @@ export function Bubble({
       <div className="flex h-10 items-center gap-2 pr-2 pl-3">
         <span className="min-w-0 flex-1 truncate text-[11px] text-ink-3">
           {anyTried ? (
-            <button onClick={() => onChange({ tried: Object.fromEntries(Object.keys(first.tried).map((k) => [k, null])), words: at?.text ?? '' })} className="rv-focus rounded font-medium text-ink-2 hover:text-ink">
+            <button onClick={() => onChange({ tried: Object.fromEntries(Object.keys(first.tried).map((k) => [k, null])), words: at?.text ?? '', swap: null, crop: null })} className="rv-focus rounded font-medium text-ink-2 hover:text-ink">
               Put it back
             </button>
           ) : (
@@ -173,6 +192,14 @@ export function Bubble({
         </button>
       </div>
     </div>
+  )
+}
+
+function Act({ icon, on, open, onClick, children }: { icon: React.ReactNode; on: boolean; open: boolean; onClick(): void; children: string }) {
+  return (
+    <button aria-expanded={open} onClick={onClick} className={cn('rv-focus flex h-8 items-center justify-center gap-1.5 rounded-[8px] text-[12.5px] font-medium shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover', on ? 'bg-hover text-ink' : 'text-ink-2')}>
+      {icon}{children}
+    </button>
   )
 }
 

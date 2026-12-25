@@ -113,8 +113,9 @@ export class PreviewFrames implements FrameSide {
 
   // ----- what the window asks -----
 
-  async point(id: string, at: { x: number; y: number; up?: number }): Promise<PointedAt | null> {
-    return cleanPoint(await this.run(this.frame(id), `(${POINT})(${num(at?.x)},${num(at?.y)},${Math.min(40, Math.max(0, num(at?.up)))})`))
+  async point(id: string, at: { x: number; y: number; up?: number; selector?: string }): Promise<PointedAt | null> {
+    const one = typeof at?.selector === 'string' && at.selector.length <= 300 ? at.selector : ''
+    return cleanPoint(await this.run(this.frame(id), `(${POINT})(${num(at?.x)},${num(at?.y)},${Math.min(40, Math.max(0, num(at?.up)))},${JSON.stringify(one)})`))
   }
 
   /** Where these elements are now. Null when the page did not answer. */

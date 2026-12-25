@@ -1,16 +1,16 @@
 // The short scripts that run inside the page beside the chat. Each is written out as text and handed to the frame from
 // the main process, so the page gets nothing it could call. What they return is the page's word: cleanPoint() cuts it.
 
-/** The element a person means at a spot: the button and not the span inside it, the card when its padding was hit. `up` goes to what it sits in, that many times. */
-export const POINT = String.raw`function(px,py,up){
+/** The element a person means at a spot: the button and not the span inside it, the card when its padding was hit. `up` goes to what it sits in, that many times. `q`: the element with this selector instead, just as it is. */
+export const POINT = String.raw`function(px,py,up,q){
 const D=document,W=window,cs=e=>W.getComputedStyle(e);
-let e=D.elementFromPoint(px,py);if(!e)return null;
-const svg=e.closest('svg');if(svg&&svg!==e)e=svg;
-const act=e.closest('button,a[href],input,select,textarea,summary,label,option,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox],[contenteditable=true]');
+let e=null;try{e=q?D.querySelector(q):D.elementFromPoint(px,py)}catch(x){}if(!e)return null;
+const svg=!q&&e.closest('svg');if(svg&&svg!==e)e=svg;
+const act=!q&&e.closest('button,a[href],input,select,textarea,summary,label,option,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox],[contenteditable=true]');
 const seen=s=>{const b=s.backgroundColor;return (b&&b!=='transparent'&&!/,\s*0\)$/.test(b))||s.backgroundImage!=='none'||parseFloat(s.borderTopWidth)>0||s.boxShadow!=='none'};
 const big=n=>n&&n.querySelector('h1,h2,h3,h4,p,ul,table,img,video');
 if(act&&act!==e&&!(act.tagName==='A'&&big(act)&&e!==act&&/^(H[1-6]|P|IMG|VIDEO|LI)$/.test(e.tagName)))e=act;
-else{let n=0;while(e.parentElement&&n++<6&&/^(SPAN|B|STRONG|EM|I|U|S|SMALL|CODE|SUP|SUB|MARK|FONT|BR|WBR|TSPAN|TIME|ABBR)$/.test(e.tagName)){
+else if(!q){let n=0;while(e.parentElement&&n++<6&&/^(SPAN|B|STRONG|EM|I|U|S|SMALL|CODE|SUP|SUB|MARK|FONT|BR|WBR|TSPAN|TIME|ABBR)$/.test(e.tagName)){
 const p=e.parentElement;if(p===D.body||p===D.documentElement)break;const s=cs(e);if(seen(s))break;
 if(!/^(SPAN|B|STRONG|EM|I|U|S|SMALL|CODE|SUP|SUB|MARK|A|P|H[1-6]|LI|TD|TH|DT|DD|BLOCKQUOTE|FIGCAPTION|CAPTION|LEGEND|LABEL)$/.test(p.tagName)&&s.display!=='inline')break;
 let words=0;for(const c of p.childNodes)if(c.nodeType===3&&c.data.trim())words=1;

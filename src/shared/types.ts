@@ -1503,8 +1503,8 @@ export interface EnsembleApi extends OperatorBridge {
   previewClose(id: string): Promise<void>
   /** Lets an open page load things from the web, or keeps it offline again. Reloads it. */
   previewOnline(id: string, on: boolean): Promise<import('./preview').OpenPreview>
-  /** The element at a spot in the open page, in the page's own pixels. */
-  previewPoint(id: string, at: { x: number; y: number; up?: number }): Promise<import('./preview').PointedAt | null>
+  /** The element at a spot in the open page, in the page's own pixels; with `selector` that one, wherever it is. */
+  previewPoint(id: string, at: { x: number; y: number; up?: number; selector?: string }): Promise<import('./preview').PointedAt | null>
   /** Where these elements are now, in the page's own pixels, so pins stay on them. Null for one that is gone. */
   previewWhere(id: string, selectors: string[]): Promise<(import('./preview').Box | null)[] | null>
   previewScroll(id: string, by: { x: number; y: number }): Promise<void>

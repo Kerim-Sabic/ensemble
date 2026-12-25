@@ -1,8 +1,9 @@
 // The result beside the chat: the parts that are arithmetic and words (src/renderer/src/components/result/logic.ts).
 import type { PointedAt, Shown } from '../../src/shared/preview'
 import {
-  CROP, ago, areaNow, arrival, boxOf, changes, cropOf, dragged, gathered, empty, fit, fixRequest, labelSpot, lineOf, onlyMarks, palette, parseColor, parseTable, pick, pinLine, pinSpot,
-  placeBubble, px, renumber, sayMarks, seen, settle, shortValue, step, toHex, toMarks, toPage, toStage, triedLine, triedOf, versionLine, whyFailed, type Pin,
+  CROP, WHOLE, ago, areaNow, arrival, askForVersion, boxOf, changes, cropOf, cropStyle, cropped, dragCrop, dragged, gathered, empty, fit, fixRequest, labelSpot, lineOf, noteOf, offers, onlyMarks, palette, parseColor, parseTable, pick, pinLine, pinSpot,
+  placeBubble, px, renumber, resized, sayMarks, seen, settle, shortValue, step, toHex, toMarks, toPage, toStage, triedLine, triedOf, versionLine, versionsOf, whatChanged, whoWhen, whyFailed,
+  type Offers, type Pin,
 } from '../../src/renderer/src/components/result/logic'
 import type { Ctx } from './ctx'
 
@@ -89,7 +90,7 @@ export default async function result90({ check, same }: Ctx) {
   same('result90: only looks that are really different count as tried', triedOf(pin({ tried: { 'font-size': '20px', 'font-weight': '600' } })), [{ prop: 'font-size', from: '16px', to: '20px' }])
   same('result90: what was tried, in plain words', triedLine([{ prop: 'font-size', from: '16px', to: '20px' }, { prop: 'background-color', from: 'rgb(37, 99, 235)', to: '#111111' }], { from: 'Start free trial', to: 'Try it free' }), 'size 16px → 20px, background #111111, words “Try it free”')
   same('result90: the line of a pin is what the person said', pinLine(pin({ text: '  Make it stand out ', tried: { 'font-size': '20px' } })), 'Make it stand out')
-  same('result90: or what they tried when they said nothing', pinLine(pin({ tried: { 'font-size': '20px' } })), 'size 16px → 20px')
+  same('result90: or what they tried when they said nothing', pinLine(pin({ tried: { 'font-size': '20px' } })), 'Size 16px → 20px')
   same('result90: or a plain request to look', lineOf({ text: '' }), 'Look at this')
   const three = renumber([pin({ id: 'a', n: 4 }), pin({ id: 'b', n: 9, state: 'sent' }), pin({ id: 'c', n: 2 })])
   same('result90: drafts are numbered in the order they were placed, sent ones keep theirs', three.map((p) => p.n), [1, 9, 2])
@@ -141,6 +142,51 @@ export default async function result90({ check, same }: Ctx) {
   same('result90: and written back plainly', toHex({ r: 37, g: 99, b: 235, a: 1 }), '#2563eb')
   same("result90: the page's own colours: most used first, no near twins, nothing see-through", palette(['rgb(17, 24, 39)', 'rgb(37, 99, 235)', 'rgb(17, 24, 39)', 'rgb(18, 25, 40)', 'transparent', 'rgba(0,0,0,0.05)', '#ffffff', 'rgb(37, 99, 235)', 'rgb(17, 24, 39)']), ['#111827', '#2563eb', '#ffffff'])
   same('result90: never more colours than asked for', palette(Array.from({ length: 40 }, (_, i) => `rgb(${i * 6}, ${255 - i * 6}, ${(i * 37) % 255})`), 8).length, 8)
+
+  // ───────────── what makes sense for a thing ─────────────
+  const has = (o: Offers): string => Object.entries(o).filter(([, v]) => v).map(([k]) => k).join(' ')
+  const pic = at({ tag: 'img', name: 'picture', text: '', html: '<img src="hero.svg">', box: { x: 0, y: 0, w: 600, h: 200 }, styles: {} })
+  same('result90: a picture offers picture things and nothing about letters', has(offers(pic)), 'picture corners')
+  same('result90: a heading offers its words, size, weight and colour', has(offers(at({ tag: 'h1', name: 'heading', text: 'Pricing', styles: { color: 'rgb(0, 0, 0)', 'font-size': '34px' } }))), 'size weight words text')
+  same('result90: a button offers all of what a button has', has(offers(at())), 'size weight words text fill spacing corners')
+  same('result90: a line offers its colour', has(offers(at({ tag: 'hr', name: 'line', text: '' }))), 'fill')
+  same('result90: a part of the page offers its background, spacing and corners', has(offers(at({ tag: 'section', name: 'section', text: '' }))), 'fill spacing corners')
+  same('result90: a spot with no element offers nothing', has(offers(null)), '')
+  same('result90: a picture grows in its own shape', resized(pic, {}, 1), { width: '660px', height: '220px' })
+  same('result90: and back to its own size nothing is left of the try', resized(pic, { width: '660px', height: '220px' }, -1), { width: null, height: null })
+  same('result90: never to nothing', resized(pic, { width: '120px', height: '40px' }, -1), { width: '120px', height: '40px' })
+
+  // ───────────── cropping ─────────────
+  same('result90: an edge of the crop follows the hand', dragCrop(WHOLE, 'e', -25, 0), { x: 0, y: 0, w: 75, h: 100 })
+  same('result90: a corner moves both its edges', dragCrop(WHOLE, 'nw', 10, 20), { x: 10, y: 20, w: 90, h: 80 })
+  same('result90: moved whole, it stays inside the picture', dragCrop({ x: 10, y: 10, w: 50, h: 50 }, 'move', 90, -90), { x: 50, y: 0, w: 50, h: 50 })
+  same('result90: an edge never passes the other one', dragCrop(WHOLE, 'w', 400, 0), { x: 92, y: 0, w: 8, h: 100 })
+  same('result90: the kept part as the page can show it', [cropStyle({ x: 10, y: 20, w: 60, h: 50 }, 'img'), cropStyle({ x: 10, y: 20, w: 60, h: 50 }, 'svg')], [{ 'object-view-box': 'inset(20% 30% 30% 10%)' }, { 'clip-path': 'inset(20% 30% 30% 10%)' }])
+  same('result90: the whole picture is no crop', [cropped(WHOLE), cropped(undefined), cropped({ x: 0, y: 0, w: 80, h: 100 })], [false, false, true])
+  const both = toMarks(shown(), { w: 800, h: 600 }, [pin({ at: pic, box: pic.box, swap: { name: 'boat.png', path: 'C:/x/boat.png' }, crop: { x: 10, y: 0, w: 60, h: 100 } })])
+  same('result90: the picture and the crop go along with the message', [both.marks[0].swap, both.marks[0].crop], [{ name: 'boat.png', path: 'C:/x/boat.png' }, { x: 10, y: 0, w: 60, h: 100 }])
+  same('result90: and read as one line', lineOf(both.marks[0]), 'Swap for boat.png, crop')
+  check('result90: a swap alone is something to send', !empty(pin({ swap: { name: 'a', path: 'a' } })) && empty(pin({ crop: WHOLE })))
+
+  // ───────────── what was asked, and what became of it ─────────────
+  same('result90: beside a sent number stands what was asked', noteOf(pin({ state: 'sent', text: 'Make it warmer' })), 'Make it warmer')
+  same('result90: a draft says nothing there', noteOf(pin({ text: 'Make it warmer' })), '')
+  same('result90: then what became of it', [noteOf(pin({ state: 'done', changed: ['words', 'colour'] })), noteOf(pin({ state: 'done', changed: ['it is gone'] })), noteOf(pin({ state: 'done', changed: [] })), noteOf(pin({ state: 'done' }))], ['Changed: words, colour', 'Gone from the page', 'No change found here', 'Newer version'])
+  same('result90: what is different is read off the page itself', whatChanged(at(), at({ text: 'Try it free', styles: { ...at().styles, 'background-color': 'rgb(0, 0, 0)' } }), { sameSize: true }).includes('words'), true)
+  same('result90: the same thing is no change', whatChanged(at(), at(), { sameSize: true }), [])
+  same('result90: another file behind a picture is a changed picture', whatChanged(pic, { ...pic, html: '<img src="boat.png">' }, { sameSize: true }), ['picture'])
+  same('result90: and so is new content in the same file', whatChanged(pic, pic, { sameSize: true, picture: true }), ['picture'])
+  same('result90: a file asked for again under a new address is the same one', whatChanged(pic, { ...pic, html: '<img src="hero.svg?2">' }, { sameSize: true }), [])
+  same('result90: an element that went is said so', whatChanged(at(), null, { sameSize: true }), ['it is gone'])
+
+  // ───────────── every version ─────────────
+  const kept = shown({ version: 3, versions: [{ v: 1, at: now - 3_600_000, by: 'Main' }, { v: 2, at: now - 240_000, by: 'Ada' }, { v: 3, at: now, by: 'Main' }] })
+  same('result90: the versions are listed newest first', versionsOf(kept).map((v) => v.v), [3, 2, 1])
+  same('result90: a thing from before versions were kept has its one', versionsOf(shown({ version: 4 })).map((v) => v.v), [4])
+  same('result90: who changed it and when, in one line', versionsOf(kept).map((v) => whoWhen(v, now)), ['Main, just now', 'Ada, 4 min ago', 'Main, 1 h ago'])
+  same('result90: without a name only the time', whoWhen({ at: now }, now), 'Just now')
+  const wish = askForVersion(kept, { ...kept.versions![0], look: 'C:/looks/1.jpg' })
+  check('result90: asking for a version names it, its file and how it looked', /^Please bring back version 1 of "Pricing page" \(site\/pricing\.html\), the one by Main from \d\d:\d\d\. This is how it looked: C:\/looks\/1\.jpg$/.test(wish), wish)
 
   // ───────────── tables, and a project that does not start ─────────────
   same('result90: a table with commas, quotes and a line break in a cell', parseTable('Plan,Price,Note\nTeam,"1,200","two\nlines"\n"Say ""hi""",5,\n').rows, [['Plan', 'Price', 'Note'], ['Team', '1,200', 'two\nlines'], ['Say "hi"', '5', '']])
