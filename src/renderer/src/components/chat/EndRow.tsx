@@ -183,9 +183,11 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const status = cut ? 'interrupted' : item.status
   const took = (from ? Math.max(item.durationMs, item.ts - from) : item.durationMs) + (cut ? cut - item.ts : 0)
   // One undo for the whole request, under its closing row; the per-reply one stays for requests from before.
-  const request = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && (r.files > 0 || !!r.why)))
-  const covered = useStore((s) => !!s.undos[chatId]?.some((r) => r.turnIds.includes(item.id)))
+  const closing = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && (r.files > 0 || !!r.why)))
+  const covered = useStore((s) => !!s.undos[chatId]?.some((r) => r.files > 0 && r.turnIds.includes(item.id)))
   const canUndo = !covered && !!item.checkpoint && !item.undone
+  // With no copy kept, Claude's own undo of a reply still stands; the note is only for where there is neither.
+  const request = closing && (closing.files > 0 || !canUndo) ? closing : undefined
   // Plain talk needs no line of its own; what it took is there when pointed at.
   const talk = status === 'done' && !item.steps && !canUndo && !request && took < 20_000 && took < item.durationMs + 3000
   const quiet = !request && (interim || (talk && !item.eased))

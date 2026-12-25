@@ -14,7 +14,7 @@ import { bringBack } from '../undo/UndoDialog'
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const statusOf = ({ turn, canRestore }: Change) => turn.undone ? 'Restored' : turn.status === 'error' ? 'Failed'
   : turn.status === 'interrupted' ? 'Interrupted' : canRestore ? 'Can undo' : 'Recorded changes'
-const requestState = (r: UndoRequest): string => (r.files ? `${r.files === 1 ? '1 file' : `${r.files} files`} · ${r.state === 'undone' ? 'taken back' : 'can undo'}` : 'No way back')
+const requestState = (r: UndoRequest): string => (r.files ? `${r.files === 1 ? '1 file' : `${r.files} files`} · ${r.state === 'undone' ? 'taken back' : 'can undo'}` : 'No copy kept')
 
 export function HistoryDialog() {
   const modal = useStore(s => s.modal)
@@ -39,7 +39,7 @@ function HistoryBody({ chatId }: { chatId: string }) {
   // Whole requests come first; replies from before them keep an entry of their own.
   const requests = useStore(s => s.undos[chatId])
   const single = useMemo(() => {
-    const covered = new Set((requests || []).flatMap(r => r.turnIds))
+    const covered = new Set((requests || []).filter(r => r.files > 0).flatMap(r => r.turnIds))
     return all.filter(c => !covered.has(c.turn.id))
   }, [all, requests])
   const rows = useMemo(() => filterHistory(single, query, filter), [single, query, filter])
