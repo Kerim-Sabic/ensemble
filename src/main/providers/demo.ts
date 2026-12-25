@@ -17,7 +17,13 @@ import { ACCOUNT, CHECKOUT, CHECKOUT_TEST, design, found, numbered, PRICING, PRI
 // approvals) so the interface can be exercised without using anyone's allowance.
 // Only used when the app is started with ENSEMBLE_DEMO=1.
 
-export const SPEED = demoSpeed()
+export let SPEED = demoSpeed()
+/** For the checks: plays the demo faster for a while. Returns the speed it had. */
+export function playAt(speed: number): number {
+  const was = SPEED
+  SPEED = speed
+  return was
+}
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms / SPEED))
 
 /** The first line of a message, short enough to quote. */

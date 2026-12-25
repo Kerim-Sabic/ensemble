@@ -5,6 +5,7 @@ import type { Hub } from '../../src/main/hub'
 import type { AgentSession, RunSpec } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
 import { askerNote, circleLine, circleNote, circlesIn, CIRCLES, onlyLooks, secondLookNote, waitsOutside, type Circle } from '../../src/shared/circles'
+import { playAt } from '../../src/main/providers/demo'
 import { LoopWatch } from '../../src/shared/runaway'
 import type { Account, Chat, Item, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -20,7 +21,15 @@ export default async function circles90(c: Ctx): Promise<void> {
     words(c)
   }
   if (!part || part === '2') await told(c)
-  if (!part || part === '3') await demo(c)
+  if (!part || part === '3') {
+    // What they do is the same at any speed, and that is all that is looked at.
+    const was = playAt(20)
+    try {
+      await demo(c)
+    } finally {
+      playAt(was)
+    }
+  }
 }
 
 // ───────────── rows ─────────────
@@ -299,6 +308,7 @@ async function demo(c: Ctx): Promise<void> {
       found.push(...circlesIn(s.items).map((x) => `${s.account.name}: ${circleLine(x, s.account.name)}`), ...notices(s))
     }
   }))
+  console.log(`     the demo team: ${all.agents} agents, ${all.steps} steps, ${found.length} circles`)
   check(`circles90: the demo team's own work sets off nothing (${all.agents} agents, ${all.steps} steps)`, all.steps > 60 && !found.length, found.join('\n') || JSON.stringify(all))
 
   const chat = hub.createChat({ cwd: c.work, title: 'Circles' }) as Chat
