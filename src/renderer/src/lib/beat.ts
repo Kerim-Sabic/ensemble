@@ -13,24 +13,30 @@ export const BEAT_MS = 1000 / 12
 const held = new Map<Animation, number>()
 let timer: number | undefined
 let looking = false
+let last = 0
 
 function tick(): void {
   const now = performance.now()
+  last = now
   for (const [loop, since] of held) {
     // Its element went away or stopped being busy: the browser already dropped the animation.
     if (loop.playState === 'idle' || loop.playState === 'finished') held.delete(loop)
     else loop.currentTime = now - since
   }
-  if (!held.size) stop()
 }
 
 function stop(): void {
-  window.clearInterval(timer)
+  window.clearTimeout(timer)
   timer = undefined
 }
 
-function run(): void {
-  if (timer === undefined && held.size && !document.hidden) timer = window.setInterval(tick, BEAT_MS)
+function run(wait = BEAT_MS): void {
+  if (timer !== undefined || !held.size || document.hidden) return
+  timer = window.setTimeout(() => {
+    timer = undefined
+    tick()
+    run()
+  }, wait)
 }
 
 function look(): void {
@@ -42,6 +48,18 @@ function look(): void {
     loop.pause()
   }
   run()
+}
+
+/**
+ * The window is about to draw anyway (more words arrived): the beat falls in with it, so that text and movement
+ * share one picture instead of taking turns.
+ */
+export function beatNow(): void {
+  if (timer === undefined || performance.now() - last < BEAT_MS * 0.6) return
+  stop()
+  tick()
+  // Words come about as often as the beat: a little patience, and the next beat rides along with them too.
+  run(BEAT_MS * 1.6)
 }
 
 /** Called once, when the window starts. */

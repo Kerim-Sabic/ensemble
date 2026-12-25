@@ -39,7 +39,8 @@ import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
 import { drafts, newSlot } from './components/chat/drafts'
 import { settleMoves } from './components/chat/moves'
-import { appendStream, takeStream } from './lib/streams'
+import { beatNow } from './lib/beat'
+import { appendStream, takeStream, tell } from './lib/streams'
 import { takeLive } from './components/live/feed'
 
 /**
@@ -524,6 +525,9 @@ export const useStore = create<State>((set, get) => {
       out = out ? Object.assign(out, p) : { ...p }
     }
     if (out) set(out)
+    // Changes, words and movement go into one picture. Nothing is drawn for a window nobody can see.
+    if (!document.hidden) tell()
+    if (out) beatNow()
     for (const f of later) f()
   }
   /** Rows of chats left some time ago go, as they are read again when such a chat is opened. A window that stays open for

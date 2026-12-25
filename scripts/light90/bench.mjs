@@ -103,6 +103,17 @@ async function run({ name, dir }, n) {
     if (want('stream')) {
       await door('start', { ada: 'talk', helper0: 'step' }); await wait(2500)
       out.stream = await over('stream', SECS)
+      // What the window draws, by name and how long it took on every thread.
+      if (args.includes('--trace')) {
+        const got = []
+        ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.method === 'Tracing.dataCollected') got.push(...m.params.value); if (m.method === 'Tracing.tracingComplete') asked.get('trace')?.() })
+        await cdp('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['cc', 'viz', 'gpu', 'blink', 'devtools.timeline', 'toplevel'] } })
+        await wait(3000)
+        await Promise.all([new Promise((r) => asked.set('trace', r)), cdp('Tracing.end')])
+        const by = {}
+        for (const e of got) if (e.ph === 'X' || e.ph === 'I') { const k = `${e.pid}/${e.tid} ${e.name}`; (by[k] ??= [0, 0]); by[k][0]++; by[k][1] += (e.tdur ?? e.dur ?? 0) / 1000 }
+        fs.writeFileSync(path.join(OUT, `${name}-trace.json`), JSON.stringify(Object.entries(by).map(([k, [n, ms]]) => [k, +(n / 3).toFixed(1), +(ms / 30).toFixed(2)]).sort((x, y) => y[2] - x[2]).slice(0, 80), null, 0).replaceAll('],', '],\n'))
+      }
       await door('stop'); await wait(1200)
     }
     if (want('work')) {
