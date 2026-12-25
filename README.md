@@ -23,7 +23,7 @@
 
 Ensemble is a free, open-source desktop app. Start with one account or bring several. One agent can trace a bug while another writes a test. A third can check whether the fix actually works. You can open any teammate’s conversation as it happens.
 
-[Watch your agents work](#follow-the-work) · [Connect Vercel, YouTube and more](#connect-a-service-in-ensemble-7) · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
+[Watch your agents work](#follow-the-work) · [New in 9](#new-in-9) · [Connect Vercel, YouTube and more](#connect-a-service-in-ensemble-7) · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
 
 ## Try the film’s demo
 
@@ -86,14 +86,28 @@ Try asking, “Open example.com in a new tab in my browser, read the heading, th
 
 ## Follow the work
 
-Open **Live** to watch each agent as it works: the file it is writing, the command it runs, the page it reads. Drag the timeline back to any earlier moment. When the work ends, **Summary** shows what changed, what passed and where the time went.
+The work opens beside your chat. **Live** shows each agent as it goes: the file it is writing, the command it runs, the page it reads. Drag the timeline back to any earlier moment. When the work ends, **Summary** shows what changed, what passed and where the time went.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/live-view-dark.png" />
-  <img width="100%" src="docs/screenshots/live-view.png" alt="The Live tab with the demo team: one agent changes a file in the large window, the others work beside it, and a timeline below shows who did what" />
+  <img width="100%" src="docs/screenshots/live-view.png" alt="The Live view with the demo team: one agent changes a file in the large window, the others work beside it, and a timeline below shows who did what" />
 </picture>
 
 *Windows demo with example project activity. [How to watch the work](docs/GUIDE.md#watch-it-work)*
+
+## New in 9
+
+**Point at what should change.** A page the team made opens beside the chat. Click a spot, say what should be different, and send several marks at once. [Change a result](docs/GUIDE.md#change-the-result-by-pointing)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/result-beside-dark.png" />
+  <img width="100%" src="docs/screenshots/result-beside.png" alt="The demo team's landing page beside the chat, with two numbered pins on it and a box asking what should change" />
+</picture>
+
+- **Start where you left off.** A new chat shows what needs you, what is at work and sensible next steps for your folder. [The start page](docs/GUIDE.md#the-start-page)
+- **Check the sources.** Links the team opened are numbered. Links nobody opened say so. [Sources](docs/GUIDE.md#check-the-sources)
+- **Ask without stopping anyone.** Ask on the side while the team works, or press <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> over any program. [Ask anytime](docs/GUIDE.md#ask-without-stopping-anyone)
+- **Less waiting.** Agents start with the files your request is likely about, and reports reach whoever asked at once.
 
 ## Bring a real project
 
