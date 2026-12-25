@@ -66,6 +66,8 @@ export class Results {
   private timers = new Map<string, NodeJS.Timeout>()
   private telling = new Map<string, NodeJS.Timeout>()
   private asking = new Map<string, number>()
+  /** Programs on the list that are known to be up, by chat and address: hearing of one again is not news. */
+  private up = new Set<string>()
   private first = new Map<string, Promise<void>>()
   /** Chats in which a command ran in the turn under way, since when: commands make files without saying which. */
   private ran = new Map<string, number>()
@@ -80,7 +82,11 @@ export class Results {
   constructor(private host: ResultsHost) {
     this.store = new ShownStore((id) => path.join(host.dataDir, 'chats', id, 'result'))
     this.dev = new DevRuns({
-      changed: (chatId) => this.tell(chatId),
+      changed: (chatId) => {
+        const run = this.dev.get(chatId)
+        if (run?.url && (run.state === 'stopped' || run.state === 'failed')) this.down(chatId, run.url)
+        this.tell(chatId)
+      },
       answers: (chatId, url, script) => void this.found(chatId, url, '', script),
     })
   }
@@ -225,8 +231,8 @@ export class Results {
     this.ran.delete(chatId)
     const files: string[] = []
     for (const f of folders) files.push(...(await freshFiles(f, since)))
-    const known = new Set(this.store.list(chatId).map((s) => s.full))
-    if (!this.over) this.queue(chatId, files.filter((f) => !known.has(f)).slice(0, 30), accountId, Date.now())
+    // What an agent wrote itself is among them and on the list already: take() leaves it as it is.
+    if (!this.over) this.queue(chatId, files.slice(0, 60), accountId, Date.now())
   }
 
   /** The run is over. What it wrote last may still be on its way to the list, so that goes first. */
@@ -256,7 +262,10 @@ export class Results {
   /** A program named an address. It is put on show once it answers with a page. */
   private async found(chatId: string, url: string, by: string, script?: string): Promise<void> {
     if (own(url)) return
-    const key = `${chatId}|${new URL(url).host}`
+    const key = programKey(chatId, url)
+    const old = this.store.list(chatId).find((s) => s.url && programKey(chatId, s.url) === key)
+    // It is up and on the list: its output only named it once more, or an agent opened it. That changes nothing.
+    if (old && !script && this.up.has(key)) return
     // One address is tried once in a while, however often a program prints it.
     if ((this.asking.get(key) || 0) > Date.now()) return
     this.asking.set(key, Date.now() + 15_000)
@@ -266,11 +275,17 @@ export class Results {
       const page = await answers(url)
       if (!page) continue
       if (!page.html) return
-      const old = this.store.list(chatId).find((s) => s.url && new URL(s.url).host === new URL(url).host)
       this.store.put(chatId, { kind: 'app', url: old?.url || url, title: titleOf(script || 'Running program', page.html), by, from: 'found' })
+      this.up.add(key)
       return this.tell(chatId)
     }
     this.asking.delete(key)
+  }
+
+  /** A program was found ended: started again, it is news again. */
+  private down(chatId: string, url: string): void {
+    this.up.delete(programKey(chatId, url))
+    this.asking.delete(programKey(chatId, url))
   }
 
   private queue(chatId: string, files: string[], accountId: string, at: number, row = false): void {
@@ -297,7 +312,7 @@ export class Results {
       const base = holder(folders, full)
       if (!base && !row) continue
       // Told of again, but written before the thing was put on show: not news.
-      const since = await fs.promises.stat(full).then((s) => s.mtimeMs, () => 0)
+      const since = await fs.promises.stat(full).then((s) => Math.floor(s.mtimeMs), () => 0)
       if (base && !worthShowing(path.relative(base, full))) {
         // Part of a page on show: that page is newer now.
         if (/\.(css|m?js|json|svg|png|jpe?g|webp|avif|gif|woff2?)$/i.test(full)) {
@@ -313,6 +328,8 @@ export class Results {
       if (!st?.isFile() || !st.size) continue
       const kind = shownKind(full)
       if (!kind) continue
+      // On the list and not written since, an agent only opened it, say: it stays as it is.
+      if ((this.store.of(chatId, { full })?.at ?? -1) >= since) continue
       const head = kind === 'page' ? await start(full) : ''
       if (kind === 'page' && (!head.trim() || needsBuilding(head))) continue
       const list = this.store.list(chatId)
@@ -361,6 +378,7 @@ export class Results {
       const page = await answers(url)
       if (!page) return `Not shown. Nothing answers at ${url}. Start the program first, wait until it says it is ready, then call this again.`
       shown = this.store.put(chatId, { kind: 'app', url, title: a.title || titleOf('Running program', page.html), note: a.note, by, from: 'shown' })
+      this.up.add(programKey(chatId, url))
     } else {
       const full = path.resolve(folders[0], String(a.path).replace(/^file:\/\/\/?/i, ''))
       const base = holder(folders, full)
@@ -412,7 +430,10 @@ export class Results {
     this.closing.delete(id)
     const now = this.open.get(id)
     if (shown.kind === 'app' && shown.url && !own(shown.url)) {
-      if (!(await answers(shown.url))) return { error: 'The program is not running any more. Start it again, or ask the team to.' }
+      if (!(await answers(shown.url))) {
+        this.down(chatId, shown.url)
+        return { error: 'The program is not running any more. Start it again, or ask the team to.' }
+      }
       const o: Open = now || { id, chatId, shownId, src: shown.url, kind: 'app', asked: [], online: true, origin: new URL(shown.url).origin }
       this.open.set(id, o)
       return pub(o)
@@ -488,6 +509,7 @@ export class Results {
     }
     this.queued.delete(chatId)
     this.ran.delete(chatId)
+    for (const k of this.up) if (k.startsWith(`${chatId}|`)) this.up.delete(k)
     for (const o of [...this.open.values()]) if (o.chatId === chatId) this.end(o.id)
     this.store.forget(chatId)
     await this.dev.stop(chatId, true)
@@ -501,6 +523,9 @@ export class Results {
     await this.dev.dispose()
   }
 }
+
+/** One program of a chat, whichever of its pages an address names. */
+const programKey = (chatId: string, url: string): string => `${chatId}|${new URL(url).host.replace('127.0.0.1', 'localhost')}`
 
 const pub = ({ id, chatId, shownId, src, kind, online, site }: Open): OpenPreview => ({ id, chatId, shownId, src, kind, online, asked: site ? [...site.asked] : [] })
 

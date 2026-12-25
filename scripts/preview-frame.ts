@@ -137,6 +137,11 @@ async function main(): Promise<void> {
   const drawn = await inPage<boolean>('new Promise(r=>{requestAnimationFrame(()=>r(true));setTimeout(()=>r(false),1000)})')
   check(drawn ? 'the window hears that the page moved, and the pin moves with it' : 'the pin moves with the page (not drawn here, so the page tells nothing)', (!drawn || (await until(async () => (await inApp<{ kind: string; scroll: { y: number } }[]>('told')).some((m) => m.kind === 'moved' && m.scroll.y === 120)))) && Math.abs((await frames.where(o.id, [p!.selector]))![0]!.y - (p!.box.y - 120)) < 1, JSON.stringify(await inApp('told')))
   await frames.scroll(o.id, { x: 0, y: -120 })
+  await pause(250)
+  await inApp('told.length=0;1')
+  await inPage("document.querySelector('.card').style.order='9';1")
+  check('and that something on it changed place without a scroll', !drawn || (await until(async () => (await inApp<unknown[]>('told')).length > 0, 2000)))
+  await inPage("document.querySelector('.card').removeAttribute('style');1")
   const times: number[] = []
   for (let i = 0; i < 200; i++) { t = performance.now(); await frames.point(o.id, { x: 20 + (i * 3) % 700, y: 20 + (i * 7) % 500 }); times.push(performance.now() - t) }
   times.sort((a, b) => a - b)

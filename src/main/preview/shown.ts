@@ -148,6 +148,12 @@ export class ShownStore {
     return list
   }
 
+  /** What is on the list for this file or address. */
+  of(chatId: string, t: { full?: string; url?: string }): Shown | undefined {
+    const key = keyOf(t)
+    return this.list(chatId).find((s) => keyOf(s) === key)
+  }
+
   put(chatId: string, t: Target): Shown {
     const list = this.list(chatId)
     const key = keyOf(t)
