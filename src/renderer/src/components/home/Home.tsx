@@ -4,7 +4,7 @@ import type { Account, Chat, Item } from '@shared/types'
 import { finishedLine, type Finished, type NextKind, type NextStep } from '@shared/next-steps'
 import { agentKey, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, folderLabel, relative, tildify } from '@/lib/util'
-import { openReviews, openWaiting, useWants, type Want } from '@/lib/goto'
+import { openReviews, openWaiting, type Want } from '@/lib/goto'
 import { planFrom } from '@/lib/derive'
 import { useLazyStore } from '@/lib/lazy'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
@@ -24,6 +24,7 @@ import { DraftFolder, FolderPicker } from './FolderPicker'
 import { FIRST, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
 import { firstTime, pageOf, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
+import { useNeeds } from './needs'
 import './home.css'
 
 // The start page (9.0): the page of a new chat. The message box stays the centre. Under it, only what is true and
@@ -98,7 +99,7 @@ function NeedsPart({ wants, show }: { wants: Want[]; show: number }) {
           </li>
         ))}
       </ul>
-      {wants.length > show && <button type="button" className="home-more" onClick={openWaiting}>Show all {wants.length}</button>}
+      {wants.length > show && <button type="button" className="home-more" onClick={openWaiting}>See all {wants.length} in Mission control</button>}
     </section>
   )
 }
@@ -168,7 +169,7 @@ function WorkPart({ chats, live, show }: { chats: Chat[]; live: Map<string, { li
       <div className="home-works" data-n={Math.min(show, chats.length)}>
         {chats.slice(0, show).map((c) => <WorkCard key={c.id} chat={c} live={live.get(c.id)!.live} />)}
       </div>
-      {chats.length > show && <button type="button" className="home-more" onClick={() => setView('now')}>Show all {chats.length}</button>}
+      {chats.length > show && <button type="button" className="home-more" onClick={() => setView('now')}>See all {chats.length} in Mission control</button>}
     </section>
   )
 }
@@ -282,13 +283,14 @@ function Parts() {
   const openDraft = useStore((s) => s.openDraft)
   const sidebar = useStore((s) => !s.settings.sidebarCollapsed)
   const live = useLiveByChat()
-  const wants = useWants()
+  const wants = useNeeds()
   // Which chats and projects hold an unsent draft; changes only when that set does, not with each key typed.
   const draftSig = useSyncExternalStore(drafts.subscribe, drafts.signature)
   const windows = env.platform === 'win32'
   const wanted = useMemo(() => new Set(wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : []))), [wants])
-  const working = useMemo(() => chats.filter((c) => (live.get(c.id)?.live.length || 0) > 0), [chats, live])
-  const busy = useMemo(() => new Set(working.map((c) => c.id)), [working])
+  const busy = useMemo(() => new Set(chats.filter((c) => (live.get(c.id)?.live.length || 0) > 0).map((c) => c.id)), [chats, live])
+  // A chat that waits for the person is said under "Needs you", and not again as a chat at work.
+  const working = useMemo(() => chats.filter((c) => busy.has(c.id) && !wanted.has(c.id)), [chats, busy, wanted])
   const { chatDrafts, elsewhere } = useMemo(() => {
     void draftSig
     const here = newSlot(cwd, windows)
@@ -302,10 +304,14 @@ function Parts() {
   }, [draftSig, cwd, windows])
 
   // The chats at rest that the engine is asked about: what each left behind when it last finished.
-  const rested = useMemo(() => chats.filter((c) => !busy.has(c.id) && !wanted.has(c.id) && !c.watchId && (!folder || c.folderId === folder)).slice(0, 6).map((c) => c.id), [chats, busy, wanted, folder])
+  // Those in which something was said come first: a chat nobody has written in has nothing to show.
+  const rested = useMemo(() => {
+    const list = chats.filter((c) => !busy.has(c.id) && !wanted.has(c.id) && !c.watchId && (!folder || c.folderId === folder))
+    return [...list.filter((c) => !!c.snippet), ...list.filter((c) => !c.snippet)].slice(0, 6).map((c) => c.id)
+  }, [chats, busy, wanted, folder])
   // Whether steps that come in late may still be added: only while nothing is drawn under them.
   const grow = useRef(true)
-  const { facts, settled } = useHomeFacts(cwd, rested, `${chats.length}:${working.length}`, grow)
+  const { facts, settled } = useHomeFacts(cwd, rested, `${chats.length}:${busy.size}`, grow)
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set())
   // A step for a chat that already waits for the person, or is at work, is said above: never twice.
   const steps = useMemo(() => (facts?.steps || []).filter((s) => !gone.has(s.id) && !(s.chatId && (wanted.has(s.chatId) || busy.has(s.chatId)))), [facts, gone, wanted, busy])
@@ -315,9 +321,9 @@ function Parts() {
     () => (facts?.done || []).filter((d) => byId.has(d.chatId) && !wanted.has(d.chatId) && !busy.has(d.chatId) && !stepChats.has(d.chatId) && (!!d.picture || !!finishedLine(d))),
     [facts, byId, wanted, busy, stepChats],
   )
-  // Without anything to show for them, the recent chats as plain rows, and only where the sidebar does not list them already.
+  // Without anything to show for them, the recent chats as plain rows, and only while the sidebar that lists them is folded away.
   const recent = useMemo(() => recentWork(chats.filter((c) => !wanted.has(c.id) && !busy.has(c.id)), cwd, folder, windows).slice(0, 3), [chats, wanted, busy, cwd, folder, windows])
-  const rows = done.length ? [] : recent.length > 0 && !(sidebar && chats.length <= 3 && !folder) ? recent : []
+  const rows = done.length || sidebar ? [] : recent
   grow.current = !(done.length || rows.length || elsewhere.length)
 
   const [collapsed, setCollapsed] = useState(readCollapsed)

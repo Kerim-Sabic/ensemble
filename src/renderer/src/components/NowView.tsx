@@ -1,37 +1,49 @@
-import { PROVIDER_NAMES } from '@shared/types'
-import { ActivityLabel } from './ActivityLabel'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, MoonStar, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, GitMerge, ListChecks, Maximize2, MessageSquareText, Pause, Play, Repeat, RotateCcw, Search, ShieldQuestion, Sparkles, Square, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
+import { Activity, MoonStar, ArrowUpRight, CheckCheck, ChevronRight, FolderOpen, Pause, Play, Plus, Repeat, Search, ShieldQuestion, Square, SquarePen, Target, X } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
 import type { Account, AgentState, Chat, Item, Task } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, modelForTier, type WindowBudget } from '@shared/budget'
-import { agentKey, isBusy, leadOf, teamOf, useAccounts, useStore, type Step } from '@/store'
-import { accentVars, api, cn, duration, folderLabel, prettyModel, relative } from '@/lib/util'
-import { compactNumber, planFrom } from '@/lib/derive'
+import { agentKey, isBusy, leadOf, teamOf, useAccounts, useStore } from '@/store'
+import { accentVars, api, cn, duration, folderLabel, relative } from '@/lib/util'
+import { planFrom } from '@/lib/derive'
+import { ActivityLabel } from './ActivityLabel'
 import { Button, IconButton, Kbd, Segmented, Tip } from './ui'
 import { UsageView } from './UsageView'
-import { Orb, OrbStack, PaceChip } from './Orb'
+import { Orb, PaceChip } from './Orb'
 import { useElapsed } from './chat/Cards'
 import { useNow } from './auto/shared'
 import { plain } from './auto/plain'
-import { NeuralNetwork, cardHeight, useNeural } from './ultra/neural/Neural'
-import { Bench, NeuralNumbers, openNetwork } from './ultra/neural/NetworkView'
 import { UltraGlyph, UltraWord } from './ultra/Ultra'
-import { groupAgents, type AgentGroup } from './ultra/groups'
 import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
 import { NeedsYouList } from './NeedsYou'
+import { TimeLeft } from './live/TimeLeft'
 import { openAway } from './away/state'
-import { goWant, onWaitingAsk, takeWaitingAsk, useWants } from '@/lib/goto'
+import { InboxList, markAllDone } from './watches/InboxList'
+import { WatchList } from './watches/WatchList'
+import { ApprovedForYou } from './watches/ApprovedForYou'
+import { groupInbox, inboxCount } from './watches/words'
+import { openWatchEditor, startWatches, useWatches } from './watches/state'
+import { useRepo } from './watches/WatchEditor'
+import { goWant, onWaitingAsk, takeWaitingAsk } from '@/lib/goto'
+import { useNeeds } from './home/needs'
 import { blocking, wantDetail, type Want } from '@/lib/travel'
 import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
 
+// Mission control (9.0): the one place for everything going on. Four tabs: Now (what waits for you, each chat at
+// work, the accounts), Inbox and Watches (what the watches found, and the watches themselves), Usage. "While you
+// were away" opens from here. The views 'now' and 'inbox' are both this page, on the tab the address names.
+//
+// Nothing is said twice on Now: what waits for you is in one list at the top and not again in a chat's card; a chat
+// at work has one card (who does what, how far the plan is, how much time is left); a chat that went quiet is one
+// row; an account is one line with the allowance that is closest to running out, and its details open on a click.
+// The drawing of the network lives in the Team view.
+
 const EMPTY: Item[] = []
 const NO_TASKS: Task[] = []
-const NO_STEPS: Step[] = []
 
-/** How one account's allowance stands, and what the app is running on it because of that. */
-function AllowanceCard({ account, lead }: { account: Account; lead: boolean }) {
+/** One account in a line: who, the allowance closest to running out, and whether anything runs on it. Details on a click. */
+function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
   const usage = useStore((s) => s.usage[account.id])
   const status = useStore((s) => s.statuses[account.id])
   const smart = useStore((s) => s.settings.smartModels)
@@ -41,203 +53,96 @@ function AllowanceCard({ account, lead }: { account: Account; lead: boolean }) {
   const budget = useMemo(() => budgetOf(usage), [usage])
   const advice = smart && account.provider === 'claude' && !account.model ? adviseModel(budget, lead ? 'lead' : 'worker') : null
   const out = status?.state === 'signed-out'
-  const bar = (label: string, w: WindowBudget | undefined, resets = true) => (
-    <div>
-      <div className="flex items-baseline justify-between gap-2 text-[11px]">
-        <span className="min-w-0 truncate text-ink-3">
-          {label}
-          {w && w.hours !== null && resets && <span className="text-ink-4"> · refills in {hoursLabel(w.hours)}</span>}
-        </span>
-        <span className="tabular shrink-0 text-ink-2">{w ? `${Math.round(w.left * 100)}% left` : 'Not known'}</span>
-      </div>
-      <div className="mt-1 h-[4px] overflow-hidden rounded-full bg-line">
-        {w && (
-          <div
-            className={cn('h-full rounded-full transition-[width] duration-700 ease-out', w.pace === 'spend' ? 'bg-ok' : w.pace === 'save' ? 'bg-warn' : w.pace === 'out' ? 'bg-bad' : 'bg-ink-3')}
-            style={{ width: `${Math.max(w.left * 100, 2)}%` }}
-          />
-        )}
-      </div>
-    </div>
-  )
-  // The model that advice comes to on this account, by name.
+  // The allowance that matters: the one with the least left.
+  const tight = useMemo(() => {
+    const list: { label: string; w: WindowBudget }[] = []
+    if (budget.session) list.push({ label: 'of this session', w: budget.session })
+    if (budget.weekly) list.push({ label: 'of this week', w: budget.weekly })
+    if (budget.top) list.push({ label: `of ${budget.top.label} this week`, w: budget.top })
+    return list.sort((a, b) => a.w.left - b.w.left)[0]
+  }, [budget])
   const tier = advice ? modelForTier(status?.models || [], advice.tier)?.label || (advice.tier === 'top' ? budget.top?.label || 'its strongest model' : advice.tier === 'strong' ? 'the next model down' : 'its everyday model') : null
+  const runs = tier ? `Runs ${tier}${advice?.effort ? ', high effort' : ''}: ${advice?.why}.` : account.model ? `Set to ${status?.models?.find((m) => m.value === account.model)?.label || account.model}.` : ''
+  const pct = tight ? Math.round(tight.w.left * 100) : 0
   return (
     <button
+      type="button"
+      data-account={account.id}
       onClick={() => setModal({ kind: 'account', id: account.id })}
       style={accentVars(account.accent)}
-      className="flex min-w-0 flex-col rounded-[14px] bg-surface px-3.5 py-3 text-left shadow-card transition-shadow hover:shadow-float"
+      title={runs || undefined}
+      aria-label={`${account.name}${lead ? ', lead' : ''}. ${out ? 'Signed out' : tight ? `${pct}% left ${tight.label}` : 'Allowance not known'}. Open its details`}
+      className="group/acc grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)] sm:grid-cols-[minmax(0,210px)_minmax(0,1fr)_auto]"
     >
-      <div className="flex items-center gap-2">
-        <Orb account={account} size={20} live={working > 0} off={out} />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{account.name}</span>
-        {lead && <span className="text-[10.5px] text-ink-3">Lead</span>}
-        {working > 0 && <span className="tabular rounded-full bg-[var(--a-soft)] px-1.5 py-px text-[10.5px] font-medium text-[var(--a2)]">{working} working</span>}
-      </div>
-      {out ? (
-        <div className="mt-3 text-[12px] text-warn">Signed out</div>
-      ) : (
-        <>
-          <div className="mt-2.5 space-y-2">
-            {bar('This session', budget.session)}
-            {bar('This week', budget.weekly)}
-            {/* It comes back with the week, whose time is on the line above. */}
-            {budget.top && bar(`${budget.top.label} this week`, budget.top, budget.top.hours !== budget.weekly?.hours)}
-          </div>
-          <div className="mt-2.5 flex min-h-[18px] items-center gap-1.5 text-[11px]">
-            {budget.weekly && <PaceChip pace={budget.top && budget.top.pace !== 'steady' ? budget.top.pace : budget.weekly.pace} />}
-            {tier ? (
-              <Tip side="bottom" label={`${advice?.why}.`}>
-                <span className="flex min-w-0 items-center gap-1 text-ink-3">
-                  <Sparkles className="size-3 shrink-0" strokeWidth={1.9} />
-                  <span className="truncate">
-                    Runs {tier}
-                    {advice?.effort ? ', high effort' : ''}
-                  </span>
-                </span>
-              </Tip>
-            ) : account.model ? (
-              <span className="truncate text-ink-3">Set to {status?.models?.find((m) => m.value === account.model)?.label || account.model}</span>
-            ) : null}
-          </div>
-        </>
-      )}
+      <span className="flex min-w-0 items-center gap-2.5">
+        <Orb account={account} size={18} live={working > 0} off={out} />
+        <span className="min-w-0 truncate text-[13px] font-medium text-ink">{account.name}</span>
+        {lead && <span className="shrink-0 text-[11px] text-ink-3">Lead</span>}
+      </span>
+      <span className="hidden min-w-0 items-center gap-3 sm:flex">
+        {out ? (
+          <span className="text-[12px] text-warn">Signed out</span>
+        ) : tight ? (
+          <>
+            <span className="block h-[4px] w-[96px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
+              <span className={cn('block h-full rounded-full', tight.w.pace === 'save' ? 'bg-warn' : tight.w.pace === 'out' ? 'bg-bad' : 'bg-ink-3')} style={{ width: `${Math.max(pct, 2)}%` }} />
+            </span>
+            <span className="min-w-0 truncate text-[12px] text-ink-3">
+              <span className="tabular font-medium text-ink-2">{pct}% left</span> {tight.label}
+              {tight.w.hours !== null && <span className="text-ink-4"> · refills in {hoursLabel(tight.w.hours)}</span>}
+            </span>
+          </>
+        ) : (
+          <span className="text-[12px] text-ink-4">Allowance not known yet</span>
+        )}
+      </span>
+      <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-3">
+        {working > 0 && <span className="tabular">{working} working</span>}
+        {!out && tight && (tight.w.pace === 'save' || tight.w.pace === 'out') && <PaceChip pace={tight.w.pace} />}
+        <ChevronRight aria-hidden className="size-3.5 text-ink-4 opacity-0 transition-opacity group-hover/acc:opacity-100 group-focus-visible/acc:opacity-100" />
+      </span>
     </button>
   )
 }
 
-/** One agent at work: what it is doing now, the last few things it did, and what it was asked. */
-const AgentCard = memo(function AgentCard({ chatId, account, lead, by, onOpen }: { chatId: string; account: Account; lead: boolean; by?: Account; onOpen(accountId: string): void }) {
+/** One agent at work, in a line: who, on what, and what it is doing this moment. */
+const AgentLine = memo(function AgentLine({ chatId, account, lead, onOpen }: { chatId: string; account: Account; lead: boolean; onOpen(accountId: string): void }) {
   const k = agentKey(chatId, account.id)
   const st = useStore((s): AgentState | undefined => s.agents[k])
-  const trail = useStore((s) => s.trail[k] ?? NO_STEPS)
   const task = useStore((s) => (st?.taskId ? (s.tasks[chatId] ?? NO_TASKS).find((t) => t.id === st.taskId) : undefined))
-  const busy = isBusy(st)
   const waiting = st?.phase === 'waiting'
-  const elapsed = useElapsed(busy ? st?.turnStartedAt : undefined)
-  const earlier = trail.slice(0, -1).slice(-3)
+  const elapsed = useElapsed(isBusy(st) ? st?.turnStartedAt : undefined)
   return (
     <button
+      type="button"
       onClick={() => onOpen(account.id)}
       style={accentVars(account.accent)}
-      className={cn(
-        'group/a flex min-w-0 flex-col rounded-[13px] bg-surface-2 px-3 py-2.5 text-left transition-shadow',
-        busy ? 'shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--a2)_38%,var(--line))]' : 'shadow-[inset_0_0_0_1px_var(--line)]',
-        waiting && 'bg-warn-soft shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_35%,transparent)]',
-      )}
+      className="grid w-full grid-cols-[minmax(0,150px)_minmax(0,1fr)_auto] items-center gap-x-3 rounded-[9px] px-2 py-1.5 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]"
     >
-      <div className="flex w-full items-center gap-2">
-        <Orb account={account} size={account.spawned ? 18 : 22} phase={st?.phase} />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-1.5">
-            <span className="truncate text-[12.5px] font-semibold">{account.name}</span>
-            {lead && <span className="text-[10.5px] text-ink-3">Lead</span>}
-            {by && (
-              <span className="flex min-w-0 items-center gap-0.5 text-[10.5px] text-ink-4">
-                <CornerDownRight className="size-2.5 shrink-0" />
-                <span className="truncate">{by.name}</span>
-              </span>
-            )}
-          </span>
-        </span>
-        {busy && !waiting && elapsed >= 1000 && <span className="tabular shrink-0 text-[10.5px] text-ink-4">{duration(elapsed)}</span>}
-        <ArrowUpRight className="size-3 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover/a:opacity-100" />
-      </div>
-      {(task || account.spawned) && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-ink-2">
-          <ListChecks className="size-3 shrink-0 text-ink-4" strokeWidth={1.9} />
-          <span className="truncate">{task ? task.title : account.role}</span>
-        </div>
-      )}
-      <div className="mt-1.5 min-h-[17px] text-[12px] leading-[17px]">
+      <span className="flex min-w-0 items-center gap-2">
+        <Orb account={account} size={account.spawned ? 16 : 18} phase={st?.phase} />
+        <span className="min-w-0 truncate text-[12.5px] font-medium text-ink">{account.name}</span>
+        {lead && <span className="shrink-0 text-[10.5px] text-ink-3">Lead</span>}
+      </span>
+      <span className="flex min-w-0 items-baseline gap-2 text-[12px]">
+        {(task || account.spawned) && <span className="max-w-[46%] shrink-0 truncate text-ink-2">{task ? task.title : account.role}</span>}
         {waiting ? (
-          <span className="flex items-center gap-1 font-medium text-warn">
-            <ShieldQuestion className="size-3.5" /> {st?.activity || 'Needs your OK'}
+          <span className="flex min-w-0 items-center gap-1 font-medium text-warn">
+            <ShieldQuestion className="size-3.5 shrink-0" /> <span className="truncate">{st?.activity || 'Needs your OK'}</span>
           </span>
-        ) : busy ? (
-          <ActivityLabel state={st} className="block truncate" />
-        ) : st?.phase === 'error' ? (
-          <span className="text-bad">Stopped with a problem</span>
         ) : (
-          <span className="text-ink-4">Idle</span>
+          <ActivityLabel state={st} className="block min-w-0 truncate text-ink-3" />
         )}
-      </div>
-      {busy && earlier.length > 0 && (
-        <ol className="mt-1 space-y-px border-l border-line-2 pl-2">
-          {earlier.map((s, i) => (
-            <li key={`${s.ts}-${i}`} className="flex items-center gap-1.5 text-[11px] leading-[16px] text-ink-3">
-              <Check className="size-2.5 shrink-0 text-ink-4" strokeWidth={3} />
-              <span className="truncate">{s.text}</span>
-            </li>
-          ))}
-        </ol>
-      )}
-      {busy && (
-        <div className="mt-2 flex items-center gap-2 text-[10.5px] text-ink-4">
-          <span className="min-w-0 flex-1 truncate">{prettyModel(st?.model) || PROVIDER_NAMES[account.provider]}</span>
-          {!!st?.steps && (
-            <span className="tabular shrink-0">
-              {st.steps} {st.steps === 1 ? 'step' : 'steps'}
-            </span>
-          )}
-          {st?.context && <span className="tabular shrink-0">{compactNumber(st.context.used)} in memory</span>}
-        </div>
-      )}
+      </span>
+      <span className="tabular shrink-0 text-[11px] text-ink-4">{!waiting && elapsed >= 1000 ? duration(elapsed) : ''}</span>
     </button>
   )
 })
 
-const MAX_CARDS = 8
+/** Past this many agents in one chat, the rest wait behind a button. */
+const MAX_LINES = 6
 
-/** Several agents of one kind at work, as one card: their faces, how many, and what each is doing. */
-function GroupCard({ chatId, group, onOpen }: { chatId: string; group: AgentGroup; onOpen(accountId: string): void }) {
-  const lines = useStore((s) => group.members.map((a) => s.agents[agentKey(chatId, a.id)]?.activity || 'Working').join('\n'))
-  const acts = lines.split('\n')
-  const shown = group.members.slice(0, 4)
-  return (
-    <div className="flex min-w-0 flex-col rounded-[13px] bg-surface-2 px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
-      <div className="flex w-full items-center gap-2">
-        <OrbStack accounts={group.members.map((a) => ({ ...a, live: false }))} size={18} max={4} />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold">{group.label}</span>
-        <span className="tabular shrink-0 text-[11px] text-ink-3">{group.members.length} working</span>
-      </div>
-      <ul className="mt-1.5 space-y-px">
-        {shown.map((a, i) => (
-          <li key={a.id}>
-            <button onClick={() => onOpen(a.id)} className="flex w-full items-center gap-1.5 rounded-[6px] text-left text-[11.5px] leading-[18px] hover:bg-hover">
-              <Orb account={a} size={11} />
-              <span className="w-[60px] shrink-0 truncate font-medium text-ink-2">{a.name}</span>
-              <span className="shimmer-text min-w-0 flex-1 truncate">{acts[i]}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {group.members.length > shown.length && <div className="mt-1 text-[11px] text-ink-4">and {group.members.length - shown.length} more</div>}
-    </div>
-  )
-}
-
-/** The team of one chat as a small network, with its numbers and a way into the full view. */
-function NetworkCard({ chatId, ultra, onOpen }: { chatId: string; ultra: boolean; onOpen(id: string): void }) {
-  const { net } = useNeural(chatId)
-  return (
-    <div className={cn('group/net relative mt-3 overflow-hidden rounded-[13px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]', ultra && 'ux-ultra-frame')}>
-      <div className="flex items-center gap-2 px-3 pt-2.5">
-        <NeuralNumbers chatId={chatId} className="flex-1 text-[11.5px]" />
-        <button
-          onClick={() => openNetwork(chatId)}
-          className="flex h-6 shrink-0 items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-        >
-          <Maximize2 className="size-3" /> See the whole team
-        </button>
-      </div>
-      <NeuralNetwork chatId={chatId} variant="card" height={cardHeight(net)} bg={ultra ? 'var(--surface)' : 'var(--surface-2)'} onOpen={onOpen} />
-      <Bench chatId={chatId} onOpen={onOpen} className="px-3 pb-2" />
-    </div>
-  )
-}
-
-/** A chat the team is working in: its plan, and everyone who is busy there. */
+/** One chat at work, said once: who does what, how far the plan is, and how much time is left. */
 function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Account[]; leadId: string | undefined; want?: Want }) {
   const openChat = useStore((s) => s.openChat)
   const setView = useStore((s) => s.setView)
@@ -273,24 +178,11 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
   const plan = useMemo(() => planFrom(leadItems), [leadItems])
   const done = plan.filter((p) => p.status === 'completed').length
   const current = plan.find((p) => p.status === 'in_progress')
-  const open = tasks.filter((t) => t.status === 'running' || t.status === 'queued')
+  const open = tasks.filter((t) => t.status === 'running' || t.status === 'queued').length
   const finished = tasks.filter((t) => t.status === 'done').length
-  const byId = useMemo(() => new Map(team.map((a) => [a.id, a])), [team])
-  // Three or more of a kind at work share one card; past eight cards the rest wait behind a button.
   const [all, setAll] = useState(false)
-  const cards = useMemo(() => {
-    const { groups } = groupAgents(working, new Set(lead ? [lead] : []))
-    const big = groups.filter((g) => g.members.length >= 3)
-    const firstOf = new Map(big.map((g) => [g.members[0].id, g]))
-    const inBig = new Set(big.flatMap((g) => g.members.map((a) => a.id)))
-    const out: { a: Account; group?: AgentGroup }[] = []
-    for (const a of working) {
-      const g = firstOf.get(a.id)
-      if (g) out.push({ a, group: g })
-      else if (!inBig.has(a.id)) out.push({ a })
-    }
-    return out
-  }, [working, lead])
+  // How far: the plan's steps when there is a plan, otherwise the tasks handed out.
+  const far = plan.length ? { done, of: plan.length, what: 'steps' } : tasks.length ? { done: finished, of: tasks.length, what: 'tasks' } : null
 
   const go = (accountId?: string, view: 'chat' | 'flow' = 'chat'): void => {
     // The teammate who waits for an OK opens with that very question in view.
@@ -299,11 +191,11 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
   }
 
   return (
-    <section className="flex min-w-0 flex-col rounded-[18px] bg-surface p-3.5 shadow-card">
+    <section data-chat-card={chat.id} className="flex min-w-0 flex-col rounded-[16px] bg-surface px-3.5 pt-3 pb-2.5 shadow-card">
       <header className="flex items-start gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <button onClick={() => go()} className="block min-w-0 truncate text-left text-[14px] font-semibold tracking-[-0.01em] hover:underline">
+            <button onClick={() => go()} className="block min-w-0 truncate rounded-[4px] text-left text-[14px] font-semibold tracking-[-0.01em] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--link)]">
               {chat.title}
             </button>
             {chat.ultra && (
@@ -322,7 +214,8 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
             {working.length > 0 && started > 0 && elapsed >= 1000 && <span className="tabular shrink-0 text-ink-4">· {duration(elapsed)}</span>}
           </div>
         </div>
-        <Tip label="Who is doing what in this chat" side="top">
+        <TimeLeft chatId={chat.id} />
+        <Tip label="Who is doing what in this chat, as a drawing" side="top">
           <button onClick={() => go(undefined, 'flow')} className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
             Team
           </button>
@@ -336,95 +229,40 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         )}
       </header>
 
-      {want && !(want.kind === 'chat' && want.why === 'ok' && working.some((a) => a.id === want.accountId)) && <NextStep want={want} />}
-
-      {(chat.ultra || tasks.length > 0 || (chat.agents?.length ?? 0) > 0) && (
-        // The team as a network: who works with whom, and the work under way between them.
-        <NetworkCard chatId={chat.id} ultra={!!chat.ultra} onOpen={(id) => go(id)} />
-      )}
-
-      {plan.length > 0 && (
-        <div className="mt-3">
-          <div className="flex items-baseline justify-between gap-3 text-[11.5px]">
-            <span className={cn('min-w-0 truncate', current ? 'text-ink-2' : 'text-ink-3')}>{current ? current.active || current.text : done === plan.length ? 'Plan finished' : 'Plan'}</span>
-            <span className="tabular shrink-0 text-ink-3">
-              {done} of {plan.length} steps
-            </span>
-          </div>
-          <div className="mt-1.5 flex gap-[3px]">
-            {plan.map((p, i) => (
-              <span key={i} className={cn('h-[5px] flex-1 rounded-full', p.status === 'completed' ? 'bg-ok' : p.status === 'in_progress' ? 'animate-pulse-soft bg-ink-2' : 'bg-line-2')} />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tasks.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-3">
-          {open.length > 0 && (
-            <span className="flex items-center gap-1">
-              <CircleDashed className="size-3" /> {open.length} {open.length === 1 ? 'task' : 'tasks'} out
-            </span>
-          )}
-          {finished > 0 && (
-            <span className="flex items-center gap-1">
-              <Check className="size-3 text-ok" strokeWidth={2.75} /> {finished} done
+      {far && (
+        <div className="mt-2.5 flex items-center gap-3 text-[12px]" data-far>
+          <span className="block h-[4px] w-[88px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
+            <span className="block h-full rounded-full bg-ok transition-[width] duration-500 ease-out" style={{ width: `${(100 * far.done) / Math.max(1, far.of)}%` }} />
+          </span>
+          <span className="tabular shrink-0 text-ink-2">
+            {far.done} of {far.of} {far.what}
+          </span>
+          {current && <span className="min-w-0 truncate text-ink-3">{current.active || current.text}</span>}
+          {plan.length > 0 && open > 0 && (
+            <span className="tabular ml-auto shrink-0 text-ink-4">
+              {open} {open === 1 ? 'task' : 'tasks'} out
             </span>
           )}
         </div>
       )}
 
-      <div className={cn('mt-3 grid gap-2', working.length > 1 ? 'grid-cols-[repeat(auto-fill,minmax(210px,1fr))]' : 'grid-cols-1')}>
-        {cards.slice(0, all ? cards.length : MAX_CARDS).map((c) =>
-          c.group ? (
-            <GroupCard key={c.group.key} chatId={chat.id} group={c.group} onOpen={(id) => go(id)} />
-          ) : (
-            <AgentCard key={c.a.id} chatId={chat.id} account={c.a} lead={c.a.id === lead} by={c.a.spawned ? byId.get(c.a.spawned.by) : undefined} onOpen={(id) => go(id)} />
-          ),
-        )}
-        {cards.length > MAX_CARDS && (
-          <button
-            onClick={() => setAll((x) => !x)}
-            className="flex min-h-[44px] items-center justify-center rounded-[13px] text-[12px] font-medium text-ink-3 shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:bg-hover hover:text-ink"
-          >
-            {all ? 'Show fewer' : `${cards.length - MAX_CARDS} more at work`}
+      <div className="-mx-1.5 mt-2">
+        {working.slice(0, all ? working.length : MAX_LINES).map((a) => (
+          <AgentLine key={a.id} chatId={chat.id} account={a} lead={a.id === lead} onOpen={(id) => go(id)} />
+        ))}
+        {working.length > MAX_LINES && (
+          <button onClick={() => setAll((x) => !x)} className="ml-2 h-7 rounded-[7px] px-1.5 text-[12px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
+            {all ? 'Show fewer' : `${working.length - MAX_LINES} more at work`}
           </button>
         )}
         {!working.length && (
-          <button onClick={() => go()} className="flex items-center gap-2 rounded-[11px] px-2.5 py-2 text-left text-[12px] text-ink-3 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
+          <button onClick={() => go()} className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] text-ink-3 hover:bg-hover hover:text-ink">
             <span className="min-w-0 flex-1 truncate">{chat.snippet ? plain(chat.snippet) : 'Nobody is working here right now.'}</span>
             <span className="tabular shrink-0 text-[11px] text-ink-4">{relative(chat.updatedAt)}</span>
           </button>
         )}
       </div>
     </section>
-  )
-}
-
-const WHY_ICON = { ok: ShieldQuestion, asked: ShieldQuestion, goal: Target, resume: RotateCcw, failed: TriangleAlert, review: GitMerge, reply: MessageSquareText }
-
-/** What this chat waits on from the user, as the first thing in its card: one click opens it at the very row. */
-function NextStep({ want }: { want: Want }) {
-  const who = useStore((s) => (want.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
-  if (want.kind !== 'chat') return null
-  const d = wantDetail(want, who)
-  const Icon = WHY_ICON[want.why]
-  return (
-    <button
-      type="button"
-      onClick={() => goWant(want)}
-      className={cn(
-        'mt-2.5 flex w-full items-center gap-2 rounded-[11px] px-2.5 py-2 text-left text-[12px] transition-colors',
-        d.tone === 'warn' ? 'bg-warn-soft text-warn hover:brightness-[0.98]' : d.tone === 'bad' ? 'bg-bad-soft text-bad hover:brightness-[0.98]' : 'text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover',
-      )}
-    >
-      <Icon aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />
-      <span className="min-w-0 flex-1 truncate font-medium">{d.reason}</span>
-      <span className="flex shrink-0 items-center gap-1 font-semibold">
-        {d.action}
-        <ArrowUpRight aria-hidden className="size-3" />
-      </span>
-    </button>
   )
 }
 
@@ -468,18 +306,24 @@ function useMinute(): number {
   return now
 }
 
-/** The tab Mission control was left on, for this window. Storage that cannot be used simply forgets it. */
+/** Mission control's tabs. Now and Usage live at the address 'now', Inbox and Watches at 'inbox'. */
+type Tab = 'now' | 'inbox' | 'watches' | 'usage'
+type Here = 'now' | 'inbox'
+/** The tab each address was left on, for this window. Storage that cannot be used simply forgets it. */
 const TAB_KEY = 'ensemble.now.tab'
-function readTab(): 'now' | 'usage' {
+const INBOX_KEY = 'ensemble.inbox.tab'
+function readTab(at: Here): Tab {
   try {
+    if (at === 'inbox') return sessionStorage.getItem(INBOX_KEY) === 'watches' ? 'watches' : 'inbox'
     return sessionStorage.getItem(TAB_KEY) === 'usage' ? 'usage' : 'now'
   } catch {
-    return 'now'
+    return at
   }
 }
-function writeTab(tab: 'now' | 'usage'): void {
+function writeTab(tab: Tab): void {
   try {
-    sessionStorage.setItem(TAB_KEY, tab)
+    if (tab === 'inbox' || tab === 'watches') sessionStorage.setItem(INBOX_KEY, tab)
+    else sessionStorage.setItem(TAB_KEY, tab)
   } catch {
     /* Remembered only while the page is open. */
   }
@@ -584,18 +428,51 @@ function Autopilot({ chats }: { chats: Chat[] }) {
   )
 }
 
-/** Mission control: what waits for you, every chat the team is working in right now, and how each account's allowance stands. */
-export function NowView() {
+/** Whether the inbox holds anything that can be marked done. */
+function useInboxOpen(): boolean {
+  const items = useWatches((s) => s.inbox)
+  return useMemo(() => {
+    if (!items) return false
+    const g = groupInbox(items)
+    return g.found.length + g.failed.length + g.needsYou.filter((i) => !i.approval && !i.confirmWatch).length > 0
+  }, [items])
+}
+
+/** The Inbox and the Watches, as tabs of Mission control. They read their own small store. */
+function InboxTab({ tab }: { tab: 'inbox' | 'watches' }) {
+  const now = useMinute()
+  const watches = useWatches((s) => s.watches)
+  const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || s.settings.defaultCwd)
+  const repo = useRepo(cwd, tab === 'watches' && !!watches && !watches.length)
+  return (
+    <div className="mx-auto mt-5 w-full max-w-[760px]" data-inbox-tab={tab}>
+      {tab === 'inbox' ? (
+        <>
+          <InboxList now={now} />
+          <ApprovedForYou />
+        </>
+      ) : (
+        <WatchList now={now} cwd={cwd} repo={repo} />
+      )}
+    </div>
+  )
+}
+
+/** Mission control: what waits for you, every chat the team is working in right now, the watches, and how each account's allowance stands. */
+export function MissionControl({ at }: { at: Here }) {
+  useEffect(startWatches, [])
   const chats = useStore((s) => s.chats)
   const folders = useStore((s) => s.folders)
   const accounts = useStore((s) => s.accounts)
   const team = useAccounts()
   const leadId = useStore((s) => leadOf(s, null, true)?.id)
   const newChat = useStore((s) => s.newChat)
+  const setView = useStore((s) => s.setView)
   // Who is at work in which chat, as a string: the page redraws when that changes, not with each word written.
+  // A chat in which everyone waits for an answer is not at work: it is in the list of what waits for you, and only there.
   const workSig = useStore((s) => {
     const by: Record<string, number> = {}
-    for (const a of Object.values(s.agents)) if (isBusy(a)) by[a.chatId] = (by[a.chatId] || 0) + 1
+    for (const a of Object.values(s.agents)) if (isBusy(a) && a.phase !== 'waiting') by[a.chatId] = (by[a.chatId] || 0) + 1
     return Object.keys(by)
       .sort()
       .map((id) => `${id}\u0001${by[id]}`)
@@ -604,10 +481,14 @@ export function NowView() {
   const workingIn = useMemo(() => new Map(workSig ? workSig.split('\u0002').map((row) => [row.split('\u0001')[0], Number(row.split('\u0001')[1])] as const) : []), [workSig])
   const liveIds = useMemo(() => new Set(workingIn.keys()), [workingIn])
   const working = useMemo(() => [...workingIn.values()].reduce((a, b) => a + b, 0), [workingIn])
-  const wants = useWants()
+  const wants = useNeeds()
+  const inboxOpen = useInboxOpen()
+  const inboxItems = useWatches((s) => s.inbox)
   const waiting = blocking(wants)
   const wanted = useMemo(() => wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])), [wants])
   const wantOf = useMemo(() => new Map(wants.flatMap((w) => (w.kind === 'chat' ? [[w.chatId, w] as const] : []))), [wants])
+  const inboxNeeds = useWatches((s) => (s.inbox ? inboxCount(s.inbox).needs : 0))
+  const activeWatches = useWatches((s) => s.watches?.filter((w) => w.status === 'active').length || 0)
 
   // A chat stays on the board for a while after it goes quiet, so a finished one does not vanish from under you:
   // remembered from the moment it stops, and judged against a clock that moves on.
@@ -622,14 +503,20 @@ export function NowView() {
     setQuietAt((q) => pruneQuiet({ ...q, ...Object.fromEntries(stopped.map((id) => [id, at])) }, at))
   }, [liveIds])
   const { live, recent } = useMemo(() => boardOf({ chats, live: liveIds, quietAt, now: Math.max(now, Date.now() - RECENT_MS / 2) }, wanted), [chats, liveIds, quietAt, now, wanted])
+  // A chat that waits for you is in the list at the top: not again among the ones that went quiet.
+  // And one nobody has written in never went quiet.
+  const quiet = useMemo(() => recent.filter((c) => !wantOf.has(c.id) && (!!c.snippet || !!quietAt[c.id])), [recent, wantOf, quietAt])
 
   // "See all in Mission control" opens Now with everything waiting shown, whatever tab was left open; the tab the
   // person picks themselves is the only one remembered.
-  const asked = useRef(takeWaitingAsk())
-  const [tab, setTabState] = useState<'now' | 'usage'>(() => (asked.current ? 'now' : readTab()))
-  const setTab = (t: 'now' | 'usage'): void => {
-    setTabState(t)
+  const asked = useRef(at === 'now' && takeWaitingAsk())
+  const [tab, setTabState] = useState<Tab>(() => (asked.current ? 'now' : readTab(at)))
+  const setTab = (t: Tab): void => {
     writeTab(t)
+    const to: Here = t === 'inbox' || t === 'watches' ? 'inbox' : 'now'
+    // The other address is this same page on that tab.
+    if (to !== at) return setView(to)
+    setTabState(t)
   }
   const [allWants, setAllWants] = useState(asked.current)
   const wantsRef = useRef<HTMLElement>(null)
@@ -637,13 +524,13 @@ export function NowView() {
   useEffect(
     () =>
       onWaitingAsk(() => {
-        if (!takeWaitingAsk()) return
+        if (at !== 'now' || !takeWaitingAsk()) return
         setTabState('now')
         setAllWants(true)
         setQuery('')
         setScrollTo((n) => n + 1)
       }),
-    [],
+    [at],
   )
   useEffect(() => {
     if (!scrollTo) return
@@ -654,38 +541,68 @@ export function NowView() {
   const [query, setQuery] = useState('')
   const searching = query.trim().length > 0
   const found = useMemo(() => (searching ? findChats(chats, query, { folders, wanted, live: liveIds }) : []), [searching, chats, query, folders, wanted, liveIds])
+  const operators = team.filter(isOperator)
+  const people = team.filter((a) => !isOperator(a))
+
+  const title =
+    tab === 'usage' ? 'What the team has used' : tab === 'inbox' ? 'Inbox' : tab === 'watches' ? 'Watches' : working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'
+  const says =
+    tab === 'usage'
+      ? 'Cost and tokens by day, teammate, model and task, with where the month is heading.'
+      : tab === 'inbox'
+        ? 'What the watches found, and what needs a word from you.'
+        : tab === 'watches'
+          ? 'What the team keeps an eye on for you, and tells you about when it changes.'
+          : working
+            ? `In ${live.length} ${live.length === 1 ? 'chat' : 'chats'}${waiting ? `. ${waiting} ${waiting === 1 ? 'thing is' : 'things are'} held up until you decide` : '. Each runs on its own, so you can start another'}.`
+            : waiting
+              ? `${waiting} ${waiting === 1 ? 'thing is' : 'things are'} held up until you decide.`
+              : 'Start a chat and it shows up here. Several can run at the same time.'
 
   return (
-    <div className="page-ground h-full overflow-y-auto bg-surface-2">
-      <div className="mx-auto w-full max-w-[1240px] px-4 pt-6 pb-10 sm:px-6">
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-          <div className="min-w-[340px] flex-1">
-            <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">
-              {tab === 'usage' ? 'What the team has used' : working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'}
-            </h1>
-            <p className="mt-1 text-[13px] text-ink-2">
-              {tab === 'usage'
-                ? 'Cost and tokens by day, teammate, model and task, with where the month is heading.'
-                : working
-                  ? `Across ${live.length} ${live.length === 1 ? 'chat' : 'chats'}${waiting ? `. ${waiting} ${waiting === 1 ? 'is' : 'are'} held up until you decide` : ''}. Every chat runs on its own, so you can start another while these carry on.`
-                  : waiting
-                    ? `${waiting} ${waiting === 1 ? 'chat is' : 'chats are'} held up until you decide.`
-                    : 'Start a chat and it shows up here. Several chats can run at the same time, each with its own team.'}
-            </p>
+    <div className="page-ground h-full overflow-y-auto bg-surface-2" data-mission={tab}>
+      {/* One width for every tab, so the tabs stay where they are when you move between them. */}
+      <div className="mx-auto w-full max-w-[1080px] px-4 pt-5 pb-10 sm:px-6">
+        <header className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <Segmented<Tab>
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'now', label: 'Now' },
+              { value: 'inbox', label: 'Inbox', badge: inboxNeeds || undefined },
+              { value: 'watches', label: 'Watches', badge: activeWatches || undefined },
+              { value: 'usage', label: 'Usage' },
+            ]}
+          />
+          <span className="flex-1" />
+          <Button variant="ghost" onClick={openAway} data-open-away>
+            <MoonStar className="size-3.5" /> While you were away
+          </Button>
+          <Button variant="primary" onClick={() => newChat()}>
+            <SquarePen className="size-3.5" /> New chat
+          </Button>
+        </header>
+        <div className="mt-6 flex min-h-[50px] items-end gap-4">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[22px] leading-tight font-semibold tracking-[-0.025em]">{title}</h1>
+            <p className="mt-1 truncate text-[13px] text-ink-2">{says}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" onClick={openAway} data-open-away>
-              <MoonStar className="size-3.5" /> While you were away
+          {tab === 'inbox' && inboxOpen && (
+            <Button size="sm" variant="ghost" onClick={() => inboxItems && void markAllDone(inboxItems)}>
+              <CheckCheck className="size-3.5" /> Mark all done
             </Button>
-            <Segmented<'now' | 'usage'> value={tab} onChange={setTab} options={[{ value: 'now', label: 'Now' }, { value: 'usage', label: 'Usage' }]} />
-            <Button variant="primary" onClick={() => newChat()}>
-              <SquarePen className="size-3.5" /> New chat
+          )}
+          {tab === 'watches' && (
+            <Button size="sm" variant="secondary" onClick={() => openWatchEditor()}>
+              <Plus className="size-3.5" /> New watch
             </Button>
-          </div>
+          )}
         </div>
 
         {tab === 'usage' ? (
           <UsageView />
+        ) : tab === 'inbox' || tab === 'watches' ? (
+          <InboxTab tab={tab} />
         ) : (
           <>
             {chats.length > 3 && (
@@ -716,7 +633,7 @@ export function NowView() {
                   )}
                 </label>
                 <span className="tabular text-[12px] text-ink-3" aria-live="polite">
-                  {searching ? `${found.length} of ${chats.length} chats · Esc clears` : `${live.length} at work · ${recent.length} recent · ${chats.length} in all`}
+                  {searching ? `${found.length} of ${chats.length} chats · Esc clears` : `${live.length} at work · ${quiet.length} recent · ${chats.length} in all`}
                 </span>
               </div>
             )}
@@ -760,31 +677,52 @@ export function NowView() {
                   </section>
                 )}
 
-                <div className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-2.5">
-                  {team.map((a) => (isOperator(a) ? <OperatorCard key={a.id} account={a} /> : <AllowanceCard key={a.id} account={a} lead={a.id === leadId} />))}
-                </div>
-
-                <Autopilot chats={chats} />
-
                 {live.length > 0 && (
-                  <div className={cn('mt-6 grid gap-3', live.length > 1 ? 'xl:grid-cols-2' : 'grid-cols-1')}>
-                    {live.map((c) => (
-                      <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} />
-                    ))}
-                  </div>
-                )}
-
-                {recent.length > 0 && (
-                  <>
-                    <div className="mt-7 mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
-                      <Activity className="size-3.5" strokeWidth={1.9} /> Recently
-                    </div>
-                    <div className="grid gap-3 xl:grid-cols-2">
-                      {recent.map((c) => (
+                  <section aria-labelledby="now-live" className="mt-6">
+                    <h2 id="now-live" className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
+                      <Activity aria-hidden className="size-3.5" strokeWidth={1.9} /> At work <span className="tabular font-normal text-ink-4">{live.length}</span>
+                    </h2>
+                    <div className="grid gap-2.5">
+                      {live.map((c) => (
                         <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} />
                       ))}
                     </div>
-                  </>
+                  </section>
+                )}
+
+                <Autopilot chats={chats} />
+
+                {quiet.length > 0 && (
+                  <section aria-labelledby="now-quiet" className="mt-6">
+                    <h2 id="now-quiet" className="mb-2 text-[12px] font-medium text-ink-3">Went quiet lately</h2>
+                    <ul className="rounded-[14px] bg-surface p-1.5 shadow-card">
+                      {quiet.map((c) => (
+                        <li key={c.id}>
+                          <ChatRow chat={c} working={0} />
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {team.length > 0 && (
+                  <section aria-labelledby="now-accounts" className="mt-6" data-accounts>
+                    <h2 id="now-accounts" className="mb-2 text-[12px] font-medium text-ink-3">Accounts</h2>
+                    {people.length > 0 && (
+                      <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
+                        {people.map((a) => (
+                          <AccountLine key={a.id} account={a} lead={a.id === leadId} />
+                        ))}
+                      </div>
+                    )}
+                    {operators.length > 0 && (
+                      <div className="mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-2.5">
+                        {operators.map((a) => (
+                          <OperatorCard key={a.id} account={a} />
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 )}
               </>
             )}
@@ -793,4 +731,9 @@ export function NowView() {
       </div>
     </div>
   )
+}
+
+/** The address 'now': Mission control on Now or Usage. */
+export function NowView() {
+  return <MissionControl at="now" />
 }

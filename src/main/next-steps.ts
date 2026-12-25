@@ -40,6 +40,8 @@ export interface NextHost {
   git?: (cwd: string, args: string[]) => Promise<string | null>
   /** How long an answer waits for git before it goes without (ms). */
   patience?: number
+  /** How long what git said is kept before it is asked again (ms). Shortened in checks. */
+  gitKeep?: number
 }
 
 /** How many chats of a folder are looked at, the newest first. */
@@ -50,6 +52,8 @@ const ROWS_MAX = 512 * 1024
 const RECORD_BYTES = 256 * 1024
 const GIT_MS = 4000
 const GIT_KEEP = 20_000
+/** After git did not answer: how soon it is asked again. */
+const GIT_AGAIN = 5000
 const BRANCHES = 12
 const STAT_MAX = 60
 const TODO_FILES = 12
@@ -250,10 +254,14 @@ export class NextSteps {
     const key = norm(cwd)
     const had = this.gitCache.get(key)
     const now = Date.now()
+    const keep = this.host.gitKeep ?? GIT_KEEP
     if (had?.run) return had.run
-    if (had && now - had.at < GIT_KEEP) return Promise.resolve(had.facts)
-    const run = this.readGit(cwd, cost).catch(() => null).then((facts) => {
-      this.gitCache.set(key, { at: Date.now(), facts })
+    if (had && now - had.at < keep) return Promise.resolve(had.facts)
+    const run = this.readGit(cwd, cost).catch(() => undefined).then((read) => {
+      // Git that did not answer (a timeout on a busy computer) says nothing new: what was known stands, and it is
+      // asked again in a few seconds rather than with every look at the page.
+      const facts = read === undefined ? had?.facts || null : read
+      this.gitCache.set(key, { at: read === undefined ? Date.now() - keep + GIT_AGAIN : Date.now(), facts })
       if (this.gitCache.size > 40) this.gitCache.delete(this.gitCache.keys().next().value as string)
       return facts
     })
@@ -261,7 +269,8 @@ export class NextSteps {
     return run
   }
 
-  private async readGit(cwd: string, cost: Record<string, number>): Promise<GitFacts | null> {
+  /** What git says about the folder; null when it is no git project, undefined when git did not answer. */
+  private async readGit(cwd: string, cost: Record<string, number>): Promise<GitFacts | null | undefined> {
     const t0 = performance.now()
     if (!(await inGit(cwd))) return null
     const git = this.host.git || runGit
@@ -281,7 +290,7 @@ export class NextSteps {
       timed('git diff', ['diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-G(TODO|FIXME)']),
       timed('git root', ['rev-parse', '--show-toplevel']),
     ])
-    if (status === null && refs === null) return null
+    if (status === null && refs === null) return undefined
     const root = top?.trim() || cwd
     const facts: GitFacts = {}
 

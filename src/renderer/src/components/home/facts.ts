@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { HomeFacts } from '@shared/next-steps'
+import { NEXT_MAX, type HomeFacts } from '@shared/next-steps'
 import { api } from '@/lib/util'
 
 // What the engine knows about the chosen folder (src/main/next-steps.ts), asked once when the page opens, when the
@@ -31,7 +31,10 @@ export function useHomeFacts(cwd: string | null, recent: string[], stamp: string
       const call = (api as Partial<typeof api>).homeFacts
       if (!call) return
       void call(key, ids ? ids.split('|') : []).then(
-        (f) => {
+        (got) => {
+          // Git had not answered in time: what it said about this folder before stands until it has.
+          const before = kept.get(key)
+          const f = got.late && before ? { ...got, steps: [...got.steps, ...before.steps.filter((s) => !s.chatId && !got.steps.some((x) => x.id === s.id))].sort((a, b) => b.score - a.score).slice(0, NEXT_MAX) } : got
           kept.set(key, f)
           if (!live) return
           setState((s) => (s.key === key && s.settled && s.facts && asked > 1 && f.steps.length > s.facts.steps.length && !grow.current ? s : { key, facts: f, settled: true }))

@@ -12,7 +12,7 @@ import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '
 import { BudgetMeter, Orb, OrbStack } from './Orb'
 import { resetsTip } from './Resets'
 import { UltraGlyph } from './ultra/Ultra'
-import { InboxButton } from './watches/InboxView'
+import { useNeeds } from './home/needs'
 import { rendered } from '@/lib/perf'
 import { isOperator } from '@shared/operator-ui'
 import { operatorLine } from './operator/OperatorParts'
@@ -166,21 +166,28 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
         <span className="min-w-0 flex-1 truncate">{folderLabel(chat.cwd, home)}</span>
         {!renaming && (
           <span className="flex shrink-0 items-center gap-1.5">
-            <AutoMarks chat={chat} />
-            {waiting && <span className="font-medium text-warn">Needs your OK</span>}
-            {!waiting && !live.length && reviews > 0 && <span className="tabular font-medium text-warn" title={reviewWords(reviews)}>{reviews} to review</span>}
-            {unread && !waiting && (
-              <Tip label="New reply" side="right">
-                <span className="size-[7px] rounded-full bg-link" aria-label="New reply" />
-              </Tip>
-            )}
-            {live.length > 0 ? (
-              <span className="flex items-center gap-1.5" aria-label={live.map(a => a.name).join(', ') + ' working'}>
-                {!waiting && <span className="text-ink-2">{live.length} working</span>}
+            {/* One thing, the one most worth knowing: it needs you, who is working, a new result, what runs by itself, or when. Never two. */}
+            {live.length > 0 && !waiting ? (
+              <span className="flex items-center gap-1.5" data-says="working" aria-label={live.map((a) => a.name).join(', ') + ' working'}>
+                <span className="text-ink-2">{live.length} working</span>
                 <OrbStack accounts={live.map((a) => ({ ...a, live: true }))} size={12} max={3} />
               </span>
             ) : (
-              <span className="tabular text-[11px] text-ink-3 transition-opacity group-focus-within/chat:opacity-0 group-hover/chat:opacity-0 group-has-[[data-state=open]]/chat:opacity-0">{relative(chat.updatedAt)}</span>
+              <span className={cn('flex items-center', live.length === 0 && 'transition-opacity group-focus-within/chat:opacity-0 group-hover/chat:opacity-0 group-has-[[data-state=open]]/chat:opacity-0')}>
+                {waiting ? (
+                  <span data-says="needs" className="font-medium text-warn">Needs your OK</span>
+                ) : reviews > 0 ? (
+                  <span data-says="needs" className="tabular font-medium text-warn" title={reviewWords(reviews)}>{reviews} to review</span>
+                ) : chat.recovery ? (
+                  <span data-says="needs" className="font-medium text-warn" title="Ensemble closed while the team was at work here">Cut short</span>
+                ) : unread ? (
+                  <span data-says="new" className="font-medium text-link">New reply</span>
+                ) : goalOpen(chat.goal) || liveLoops(chat.loops).length > 0 || chat.ultra ? (
+                  <span data-says="auto" title={`Last change ${relative(chat.updatedAt)} ago`}><AutoMarks chat={chat} /></span>
+                ) : (
+                  <span data-says="when" className="tabular text-[11px] text-ink-3">{relative(chat.updatedAt)}</span>
+                )}
+              </span>
             )}
             {/* In the place of the time, so that a row at rest ends in a straight edge. Beside the marks of a chat at work. */}
             <span className={cn(live.length === 0 && 'absolute right-3 bottom-[7px]', live.length > 0 && 'hidden group-focus-within/chat:inline group-hover/chat:inline has-[[data-state=open]]:inline', "opacity-0 transition-opacity group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 has-[[data-state=open]]:opacity-100")} onClick={(e) => e.stopPropagation()}>
@@ -546,27 +553,29 @@ function VersionMenu() {
   )
 }
 
-/** Opens mission control, and says at a glance how much is going on across every chat. */
+/** The one row for everything going on: it opens Mission control and says the one thing that matters most right now. */
 function NowButton() {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
-  const { working, chats, waiting } = useWorkSummary()
-  const all = useStore((s) => s.chats)
-  const reviews = useMemo(() => all.reduce((n, c) => n + reviewsDue(c), 0), [all])
-  const on = view === 'now'
+  const { working, chats } = useWorkSummary()
+  // The same list the start page and Mission control show: questions, approvals, changes to review, replies not read, the inbox.
+  const needs = useNeeds().length
+  const on = view === 'now' || view === 'inbox' || view === 'away'
+  const says = needs ? `${needs} ${needs === 1 ? 'needs' : 'need'} you` : working ? `${working} working` : 'All quiet'
   return (
     <button
       onClick={() => setView(on ? 'chat' : 'now')}
+      data-mission-row
+      aria-label={`Mission control. ${says}`}
       className={cn('no-drag mt-1.5 flex h-8 w-full items-center gap-2.5 rounded-[10px] px-3 text-[12.5px] transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}
     >
       <Activity className={cn('size-[15px] shrink-0', working > 0 && 'text-ok')} strokeWidth={1.9} />
       <span className="min-w-0 flex-1 truncate text-left font-medium whitespace-nowrap">Mission control</span>
-      {waiting > 0 && <span aria-hidden className="size-[7px] animate-pulse-soft rounded-full bg-warn" />}
       <span
-        title={[working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : '', waiting ? `${waiting} of them ${waiting === 1 ? 'waits' : 'wait'} for your answer` : '', reviews ? reviewWords(reviews) : ''].filter(Boolean).join(' · ') || undefined}
-        className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', waiting || (reviews && !working) ? 'font-medium text-warn' : working ? 'text-ink-2' : 'text-ink-3')}
+        title={[needs ? `${needs} ${needs === 1 ? 'thing waits' : 'things wait'} for you` : '', working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : ''].filter(Boolean).join(' · ') || 'Nobody is working and nothing waits for you'}
+        className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', needs ? 'font-medium text-warn' : working ? 'text-ink-2' : 'text-ink-3')}
       >
-        {waiting ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} you` : working ? `${working} working` : reviews ? `${reviews} to review` : 'All quiet'}
+        {says}
       </span>
     </button>
   )
@@ -788,7 +797,6 @@ export function Sidebar() {
             <Kbd className="bg-transparent">Ctrl N</Kbd>
           </button>
           <NowButton />
-          <InboxButton />
           <UpdateCard />
           <UpdatedNotice />
           <CopiesNotice />
