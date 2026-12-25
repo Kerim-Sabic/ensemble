@@ -30,6 +30,7 @@ import { DropFiles } from './components/DropFiles'
 import { rendered } from '@/lib/perf'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { LaunchScene } from './components/ultra/LaunchScene'
+import { SideSheet } from './components/side/SideSheet'
 
 export function App() {
   rendered('App')
@@ -172,6 +173,7 @@ export function App() {
       <AwayOffer />
       <Toasts />
       <LaunchScene />
+      <SideSheet />
     </Tooltip.Provider>
   )
 }

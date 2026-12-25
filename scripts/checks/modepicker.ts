@@ -3,15 +3,15 @@ import { WORK_MODES, type WorkMode } from '../../src/shared/types'
 import { effectiveMode } from '../../src/shared/auto'
 import { PRIMARY_MODES, SPECIALIST_MODES, activeMode, modeHint, pickMode, pillLabel, runsMax, showsModelPicker, type ModeChoice, type ModeState } from '../../src/renderer/src/components/chat/composer/modes'
 
-// The way of working picker (src/renderer/src/components/chat/composer/modes.ts): Auto, Direct and Max
-// first, the older ways one level down, and Max pinned for the chat. These hold what each choice does.
+// The way of working picker (src/renderer/src/components/chat/composer/modes.ts): Auto, Quick and Max
+// first, the other ways one level down, and Max pinned for the chat. These hold what each choice does.
 export default async function modePickerChecks(c: Ctx): Promise<void> {
   const { check, same } = c
   const S = (mode: WorkMode, pinned = false): ModeState => ({ mode, pinned })
   const after = (choices: ModeChoice[], from: ModeState = S('chat')): ModeState => choices.reduce((s, x) => pickMode(x, s), from)
 
-  same('mode picker: Quick is visible next to Auto', PRIMARY_MODES, ['chat', 'quick', 'direct', 'ultra'])
-  same('mode picker: the specialised modes are one level down', [...SPECIALIST_MODES].sort(), ['council', 'plan', 'research', 'thorough'])
+  same('mode picker: three ways to choose from: Auto, Quick, Max', PRIMARY_MODES, ['chat', 'quick', 'ultra'])
+  same('mode picker: the specialised modes are one level down', [...SPECIALIST_MODES].sort(), ['council', 'direct', 'plan', 'research', 'thorough'])
   check('mode picker: every way of working is reachable', WORK_MODES.every((m) => PRIMARY_MODES.includes(m) || SPECIALIST_MODES.includes(m) || m === 'gocrazy'))
 
   same('mode picker: the pill names the way', [pillLabel(S('chat')), pillLabel(S('direct')), pillLabel(S('ultra')), pillLabel(S('plan')), pillLabel(S('chat', true)), pillLabel(S('direct', true))], ['Auto', 'Direct', 'Max', 'Plan first', 'Max · pinned', 'Direct'])
@@ -43,5 +43,6 @@ export default async function modePickerChecks(c: Ctx): Promise<void> {
 
   // A round trip ends where it started.
   same('mode picker: pin, Direct, Max, unpin, Auto ends at Auto unpinned', after(['pin', 'direct', 'ultra', 'pin', 'chat']), S('chat'))
+  check('mode picker: each choice says in one line when to take it', (['chat', 'quick', 'ultra', ...SPECIALIST_MODES] as ModeChoice[]).every((x) => /^(For|When) /.test(modeHint(x, S('chat'))) && modeHint(x, S('chat')).length <= 48))
   check('mode picker: every hint is a sentence of its own', (['pin', 'chat', 'direct', 'ultra', 'gocrazy', ...SPECIALIST_MODES] as ModeChoice[]).every((x) => [false, true].every((p) => modeHint(x, S('chat', p)).length > 8)))
 }

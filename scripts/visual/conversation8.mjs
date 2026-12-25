@@ -77,7 +77,7 @@ async function running() {
   window.previous = st().agents[key]
   window.__ensemble.setState({ agents: { ...st().agents, [key]: { ...previous, accountId:owner, chatId:st().chatId, phase:'thinking', queued:0 } } })
   await edit('What’s the progress?')
-  if (!by('[aria-label="Check activity locally"]') || by('button[aria-label^="Steer:"]')) throw Error('Wrong busy action')
+  if (!by('[aria-label="Check activity locally"]') || by('.send-task[data-steers]')) throw Error('Wrong busy action')
   return 'PASS active'
 }
 async function sendStatus() {

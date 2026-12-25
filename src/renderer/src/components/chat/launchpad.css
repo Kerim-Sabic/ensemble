@@ -69,7 +69,6 @@
   background: #121419;
   box-shadow: 0 0 0 1px var(--line-2), 0 22px 60px -26px rgba(0, 0, 0, 0.8);
 }
-.launchpad.calm .composer-hints { display: none; }
 
 /* Under the box: where the work happens, and the ways to start, in one quiet row. */
 .launchpad.calm .shortcuts { padding: 10px 22px 0; }
@@ -87,7 +86,6 @@
   transition: color 0.15s, background 0.15s;
 }
 .lp-quiet:hover, .lp-quiet[aria-expanded='true'], .lp-quiet[data-state='open'] { color: var(--ink); background: var(--hover); }
-.lp-quiet:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
 .lp-quiet b { font-weight: 550; color: var(--ink-2); }
 .lp-quiet svg { flex: none; }
 .lp-quiet[aria-expanded='true'] .lp-chev { transform: rotate(180deg); }
@@ -104,7 +102,6 @@
 .continue-row svg:last-child { opacity: 0 }
 .continue-row:is(:hover,:focus-visible) { background: var(--hover); color: var(--ink-2) }
 .continue-row:is(:hover,:focus-visible) svg:last-child { opacity: 1 }
-.continue-work button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px }
 @media (max-height: 680px) {
   .continue-work { margin-top: 8px }
   .continue-row { height: 32px }
@@ -132,7 +129,6 @@
   transition: background 0.15s;
 }
 .lp-starters > button:hover { background: var(--hover); }
-.lp-starters > button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
 .lp-starters svg { margin-top: 2px; flex: none; color: var(--ink-3); }
 .lp-starters > button:hover svg { color: var(--action); }
 .lp-starters .t { display: block; font-size: 13px; font-weight: 520; color: var(--ink); }

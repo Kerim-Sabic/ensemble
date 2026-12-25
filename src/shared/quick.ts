@@ -1,6 +1,8 @@
 // The quick ask bar: the small window that opens over whatever the person is doing. Its rules live here, apart from
 // the window (src/main/quick.ts) and the page (src/renderer/src/quick), so they can be checked by themselves.
 import { localSourcesOnly } from './astra'
+import { readsAsWork } from './pace'
+import { taskProfile } from './taskfit'
 import type { Chat, HubEvent, Task } from './types'
 
 export const BAR_WIDTH = 680
@@ -13,8 +15,6 @@ export const RECENT_MAX = 5
 export interface QuickShow {
   /** Counts openings: the page answers with it once it has drawn, so the time to open can be measured. */
   seq: number
-  /** The copied words, if there are any worth offering. Read when the bar opened; sent only if the person asks. */
-  clip: string
   /** How long the bar was away, in ms. -1: it has never been open. */
   away: number
   /** The most the bar may grow to on the screen it opened on. */
@@ -69,10 +69,24 @@ export function screenAllowed(chat: Pick<Chat, 'videoOffline'> | null | undefine
   return !chat?.videoOffline && !localSourcesOnly(text)
 }
 
-/** The first words of what was copied, for the chip. Empty: nothing to offer. */
-export function clipPreview(text: string, max = 34): string {
-  const line = text.replace(/\s+/g, ' ').trim()
-  return line.length > max ? `${line.slice(0, max).trimEnd()}…` : line
+/** Copied words short enough to go straight into the box, where they are read and changed like typed ones. */
+export const CLIP_INLINE = 280
+export const clipInline = (clip: string): boolean => clip.trim().length <= CLIP_INLINE && clip.trim().split('\n').length <= 4
+
+/** What a longer copied text is called in the bar. Never its words: someone may be looking over the shoulder. */
+export function clipName(clip: string): string {
+  const words = (clip.match(/\S+/g) || []).length
+  return `What you copied, ${words.toLocaleString('en-US')} ${words === 1 ? 'word' : 'words'}`
+}
+
+/**
+ * The bar is for quick answers: a question goes the Quick way, and only words that ask for a piece of work go the
+ * usual one. Files, a screen picture or a command decide for themselves.
+ */
+export function quickWay(text: string, files: number): 'quick' | undefined {
+  const words = text.trim()
+  if (!words || files || words.startsWith('/') || words.startsWith('@')) return undefined
+  return readsAsWork(taskProfile(words.slice(0, 20_000)).kind, words) ? undefined : 'quick'
 }
 
 /** The message sent when the person asked for the copied words to go along. */
