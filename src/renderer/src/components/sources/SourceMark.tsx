@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import { Popover } from 'radix-ui'
 import { ExternalLink, ListTree } from 'lucide-react'
-import { siteLetter, sourcesLine, standingText, type Standing, type WebSource } from '@shared/sources'
+import { requestedNote, siteLetter, sourcesLine, standingText, type Standing, type WebSource } from '@shared/sources'
 import { api, cn } from '@/lib/util'
 import { haveChecked, showSources, type Cites, type Numbered } from './cites'
 
@@ -18,7 +18,7 @@ export function SiteLetter({ site, className }: { site: string; className?: stri
 
 /** Words that are read, not watched: what else is known about a source, in one sentence each. */
 export function about(source: WebSource | undefined, standing: Standing, unnamed: boolean, name: (id: string) => string): string | null {
-  if (standing === 'requested') return 'ChatGPT does not say whether the page came back, or what was on it.'
+  if (standing === 'requested') return requestedNote(source)
   if (standing === 'listed') return `It came up in a search by ${name(source!.listed[0].by)}. Nobody opened it, so what is said about it is not checked.`
   if (standing === 'never') return unnamed ? 'A ChatGPT agent read pages without saying which, so this may be one of them.' : 'No agent searched for it or opened it, so what is said about it is not checked.'
   return null
