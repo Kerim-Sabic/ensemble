@@ -54,6 +54,8 @@ const METHODS = [
   'connectorSignOut',
   'browserForget',
   'resetLearning',
+  'paceFor',
+  'paceKnown',
   'openChat',
   'openChatPart',
   'checkActivity',

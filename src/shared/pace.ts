@@ -48,6 +48,15 @@ export interface PaceFeatures {
   place: string
 }
 
+/** A message that is being written, as the window reads it. */
+export interface PaceAsk extends Pick<PaceFeatures, 'kind' | 'size' | 'parts' | 'way' | 'words' | 'files' | 'pictures' | 'box'> {
+  chatId?: string | null
+  /** Who it goes to. */
+  to?: string | null
+  /** The folder of a chat that does not exist yet. */
+  cwd?: string | null
+}
+
 export interface PaceLine extends PaceFeatures {
   of: 'request' | 'task'
   /** When it ended. */
@@ -122,7 +131,7 @@ const apart = (a: number, b: number, each: number): number => each ** Math.abs(a
 /** 1 for a job just like this one, towards 0 the less it has in common. The kind is the same already. */
 function alike(q: PaceFeatures, l: PaceLine): number {
   const size = Math.abs(PACE_SIZES.indexOf(q.size) - PACE_SIZES.indexOf(l.size))
-  return [1, 0.4, 0.12][size] *
+  return [1, 0.25, 0.05][size] *
     (q.way === l.way ? 1 : WAY_GROUP[q.way] === WAY_GROUP[l.way] ? 0.8 : 0.2) *
     apart(q.words, l.words, 0.82) *
     apart(q.files, l.files, 0.88) *
@@ -292,7 +301,7 @@ export function remaining(g: Guess, at: number, p: Progress = {}): number | 'lon
   const known: Spread = handed && g.shared ? g.shared : g
   // Tasks are out and no earlier job like it had any: how long those took does not bound this one.
   if (at > Math.max(known.top, g.top, g.shared?.top || 0)) return 'long'
-  const seen: { mu: number; s: number }[] = [{ mu: Math.log(known.mid), s: Math.max(0.25, Math.log(known.hi / known.lo) / 1.51) }]
+  const seen: { mu: number; s: number }[] = [{ mu: Math.log(known.mid), s: Math.max(0.35, Math.log(known.hi / known.lo) / 1.51) }]
   const steps = p.steps && p.steps.total >= 3 ? p.steps : undefined
   const open = t ? t.running.length + t.queued : 0
   if (steps && steps.done > 0 && at > 0) {
@@ -402,6 +411,10 @@ export function rangeWords(lo: number, hi: number, long = false): string {
   if (a >= 60) return `${hours(a)} to ${hours(b)}${hour(b)}`
   return `${one(a)} to ${one(b)}`
 }
+
+/** Words that ask for something to be done, not a greeting or a quick question. */
+export const readsAsWork = (kind: TaskKind, text: string): boolean =>
+  !['talk', 'question', 'resume'].includes(kind) && (kind !== 'other' || (text.match(/\S+/g) || []).length >= 6)
 
 /** What takes no time worth naming is not named. */
 export const worthSaying = (g: Guess): boolean => g.hi >= 2 * MIN

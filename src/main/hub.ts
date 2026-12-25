@@ -54,7 +54,7 @@ import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
-import { taskProfile, taskRoute } from '@shared/taskfit'
+import { taskProfile, taskRoute, type TaskProfile } from '@shared/taskfit'
 import { requestScope, scopeFilm, scopeNote } from '@shared/request-scope'
 import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
@@ -105,6 +105,8 @@ import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { OwnWork } from './own-work'
 import { Clock } from './timebox'
+import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
+import { cleanFeatures, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
 import { boxLine } from '@shared/timebox'
 import { jobWords } from '@shared/own-work'
 import { sameRequest } from '@shared/join'
@@ -682,6 +684,21 @@ export class Hub implements SessionHost {
       },
     })
     this.learning = new Learning(this.dataDir)
+    this.pace = new PaceWatch(new PaceLog(this.dataDir, host.demo ? demoPace : undefined), {
+      tasks: (id) => this.tasksOf(id),
+      states: (id) => this.sessionsOf(id).map((s) => s.state),
+      leads: (chat, id) => this.lead(chat)?.id === id,
+      out: (chat, id) => this.stillOut(chat, id),
+      waits: (chat, id, item) => {
+        const row = this.sessions.get(`${chat.id}:${id}`)?.items.findLast((i) => i.id === item)
+        return row?.kind === 'user' && !!row.queued
+      },
+      changed: (chat) => {
+        if (!this.chats.has(chat.id)) return
+        this.saveChats()
+        this.emit({ type: 'chat', chat })
+      },
+    })
     // The scripted demo team starts no agent programs, so what this computer could carry says nothing
     // about it: a 4-core laptop or a CI runner would otherwise cut the scripted Go crazy run short at
     // 24 agents (cores x 6) where the script has about 29. It gets the room of a large computer.
@@ -895,6 +912,7 @@ export class Hub implements SessionHost {
     }
     this.finishMoves()
     this.clockwork.resume(this.chats.values())
+    this.pace.resume(this.chats.values())
     this.auto.start()
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
@@ -996,6 +1014,7 @@ export class Hub implements SessionHost {
     this.tracer?.hubEvent(ev)
     if (ev.type === 'item' && ev.item.kind === 'tool' && ev.item.status === 'running') this.guard?.observe(ev.chatId, ev.accountId, ev.item.name, ev.item.input)
     this.host.emit(ev)
+    if (ev.type === 'agent') this.pace?.state(ev.state)
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
@@ -1589,6 +1608,7 @@ export class Hub implements SessionHost {
     }
     this.quiet.delete(id)
     this.clockwork.forget(id)
+    this.pace.forget(id)
     this.colabOk.delete(id)
     this.dryOffer.delete(id)
     clearTimeout(this.sweeps.get(id))
@@ -4119,6 +4139,9 @@ ${task.brief}`.slice(0, 3000)
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
     const fit = !scope && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    if (!control && !scope && !goalIn && !studying && !chat.watchId && !cmd && !text.startsWith('/') && chat.goal?.status !== 'active') {
+      this.pace.sent(chat, account.id, item.id, this.paceFeatures(chat, account, { text, fit, way: mode, files: attachments, box: !!req.readyIn }))
+    }
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
@@ -4598,6 +4621,7 @@ ${task.brief}`.slice(0, 3000)
     } finally {
       this.studies.stopped(chatId)
       if (!accountId) this.clockwork.stopped(chatId)
+      if (!accountId) this.pace.stopped(chatId)
       // Late reports from the stopped work stay muted a little longer; a later Stop all keeps its own time.
       if (!accountId) setTimeout(() => {
         if (this.quiet.get(chatId) === quiet) this.quiet.delete(chatId)
@@ -5223,10 +5247,17 @@ ${task.brief}`.slice(0, 3000)
       // Called off: the command it was waiting for goes too, with the program it runs in.
       if (s && ran && status === 'cancelled' && !s.busy && !s.state.queued && !this.own.waits(s.key)) s.recycle(true)
     }
-    if (status === 'running') task.startedAt = Date.now()
+    if (status === 'running') {
+      task.startedAt = Date.now()
+      const chat = this.chats.get(task.chatId)
+      const to = this.accounts.get(task.to)
+      // A long brief is read by its beginning: what kind of work it is stands there.
+      if (chat && to) this.pace.taskStart(task, this.paceFeatures(chat, to, { text: `${task.title}\n${task.brief.slice(0, 4000)}`, model: task.model, effort: task.effort, box: !!chat.timeBox && !chat.timeBox.ended }))
+    }
     if (status === 'done' || status === 'failed' || status === 'cancelled') task.finishedAt = Date.now()
     // How long work of this kind takes, for the record of what agents cost (resources.ts).
     if (status === 'done' && task.startedAt) this.resources.task(task.kind || 'other', (task.finishedAt || Date.now()) - task.startedAt)
+    if (status !== 'running' && status !== 'queued') this.pace.taskEnd(task)
     if (result !== undefined) task.result = boundedReport(result, 20000)
     if (task.handoff && (status === 'done' || status === 'failed') && task.result && !this.quiet.has(task.chatId) &&
       !this.takenBack.has(`${task.chatId}:${task.id}`) && task.from !== task.to) {
@@ -5696,14 +5727,7 @@ ${task.brief}`.slice(0, 3000)
     session: (chat, id) => this.sessions.get(`${chat.id}:${id}`),
     tasks: (id) => this.tasksOf(id),
     name: (id) => this.accounts.get(id)?.name || 'a teammate',
-    out: (chat, lead) => {
-      const { tasks, agents } = this.underWay(chat, lead)
-      const key = `${chat.id}:${lead.id}`
-      const s = this.sessions.get(key)
-      // A report it has not read is work still out. The person's next message is not: it has a time of its own, or none.
-      return tasks + agents > 0 || !!s?.linedUp((p) => this.reportsIn(s, p.itemIds).length > 0) ||
-        !!this.waiting.get(key)?.some((w) => this.reportsIn(s, w.itemIds).length > 0) || chat.goal?.status === 'active'
-    },
+    out: (chat, lead) => this.stillOut(chat, lead.id) || chat.goal?.status === 'active',
     mute: (chat, lead) => this.quiet.has(chat.id) || !!this.unavailable(lead),
     wake: (chat, lead, text) => this.session(chat, lead).enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: chat.timeBox?.itemId ? [chat.timeBox.itemId] : this.session(chat, lead).lastCause }),
     changed: (chat) => {
@@ -5711,6 +5735,45 @@ ${task.brief}`.slice(0, 3000)
       this.emit({ type: 'chat', chat })
     },
   })
+
+  /** Anything a request set off that still runs or waits to be read, besides a reply of this agent's own. */
+  private stillOut(chat: Chat, accountId: string): boolean {
+    const { tasks, agents } = this.underWay(chat, { id: accountId })
+    const key = `${chat.id}:${accountId}`
+    const s = this.sessions.get(key)
+    // A report it has not read is work still out. The person's next message is not: it has a time of its own, or none.
+    return tasks + agents > 0 || !!s?.linedUp((p) => this.reportsIn(s, p.itemIds).length > 0) || !!this.waiting.get(key)?.some((w) => this.reportsIn(s, w.itemIds).length > 0)
+  }
+
+  /** How long requests and tasks take, and what that says of the next one (src/main/pace-log.ts). */
+  readonly pace: PaceWatch
+
+  private paceFeatures(chat: Chat | null, account: Account, a: { text: string; fit?: TaskProfile; way?: PaceAsk['way']; files?: Attachment[]; model?: string | null; effort?: string | null; box: boolean; cwd?: string }): PaceFeatures {
+    const session = chat ? this.sessions.get(`${chat.id}:${account.id}`) : undefined
+    return featuresOf({
+      ...a, account, speed: chat?.pace,
+      models: [a.model, account.model, session?.state.model, this.pace.modelOf.get(account.id), ...this.choices(account).filter((m) => m.isDefault).flatMap((m) => [m.value, m.label, m.description])],
+      team: chat ? this.teamOf(chat).length : this.accounts.accounts.filter((x) => x.enabled).length,
+      later: !!session?.items.some((i) => i.kind === 'turn'), place: this.pace.log.place(chat?.cwd ?? a.cwd),
+    }, this.pace.log)
+  }
+
+  /** The message being written, as the window reads it (never its words): how long one like it usually takes. */
+  paceFor(ask: PaceAsk): Guess | null {
+    const chat = ask?.chatId ? this.chats.get(String(ask.chatId)) || null : null
+    const account = this.accounts.get(String(ask?.to || '')) || this.lead(chat ?? undefined)
+    if (!account) return null
+    const way = ask.way === 'chat' && chat?.ultra ? 'ultra' : ask.way
+    const like = { ...this.paceFeatures(chat, account, { text: '', fit: { kind: ask.kind, size: ask.size, parts: ask.parts } as TaskProfile, way, box: !!ask.box, cwd: ask.cwd ? String(ask.cwd) : undefined }), words: ask.words, files: ask.files, pictures: ask.pictures }
+    const clean = cleanFeatures(like)
+    return clean && this.pace.guess(clean)
+  }
+
+  /** "Start over" in Settings: what it learned of models, and of how long work takes. */
+  async resetLearning(): Promise<void> {
+    this.learning.reset()
+    await this.pace.log.reset()
+  }
 
   /** "Ready in 20 minutes" with a message: the line that goes ahead of its words. The clock is the lead's; a teammate asked directly only gets the line. */
   private timeFor(chat: Chat, account: Account, minutes: number | undefined, item: Extract<Item, { kind: 'user' }>): string {
@@ -5764,6 +5827,7 @@ ${task.brief}`.slice(0, 3000)
   onTurnStart(session: AgentSession, pending: Pending): false | void {
     const goes = this.beginTurn(session, pending)
     if (goes !== false) this.clockwork.turnStart(session, pending)
+    if (goes !== false && pending.kind !== 'ask') this.pace.turnStart(session.chat, session.account.id, pending.itemIds)
     if (goes !== false) this.studies.turnStart(session.key, this.studyFacts(session, pending), pending)
     return goes
   }
@@ -5828,7 +5892,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** What is under way in a chat besides `account`'s own reply: tasks anyone handed out, and teammates mid-reply. */
-  private underWay(chat: Chat, account: Account): { tasks: number; agents: number } {
+  private underWay(chat: Chat, account: Pick<Account, 'id'>): { tasks: number; agents: number } {
     const tasks = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued').length
     let agents = 0
     for (const s of this.sessionsOf(chat.id)) if ((s.account.id !== account.id && (s.busy || s.state.queued > 0)) || this.own.waits(s.key)) agents++
@@ -6093,6 +6157,7 @@ ${task.brief}`.slice(0, 3000)
     // A goal in play, or a loop's run, brings its own news: the check's verdict, the loop ending.
     const ownNews = this.auto.afterTurn(session, pending, ev) || pending.auto?.of === 'loop'
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
+    if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn)
     const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(
@@ -8971,6 +9036,7 @@ ${task.brief}`.slice(0, 3000)
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.copies.dispose()
+    await this.pace.log.settled()
     await this.operator.dispose()
     this.auto.dispose()
     this.guard.dispose()

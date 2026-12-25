@@ -703,7 +703,9 @@ function registerIpc(): void {
       }
     },
     learning: () => hub.learning.list(),
-    resetLearning: () => hub.learning.reset(),
+    resetLearning: () => hub.resetLearning(),
+    paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
+    paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string, first?: string) => parts.begin(hub.aboutChat(id), first),
     openChatPart: (key: string) => parts.next(key),
@@ -1237,7 +1239,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     })
     win?.on('focus', () => win?.flashFrame(false))
     // A scripted or hidden run has nobody at the keyboard to come back.
-    if (win && !TESTING) watchPresence(win, (l) => void hub.away.see(l).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
+    if (win && !TESTING) watchPresence(win, (l) => void (hub.pace.sleep(l.slept), hub.away.see(l)).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
   }).catch((e) => { note('unhandled', e); cannotOpen() })
 
   app.on('window-all-closed', () => {
