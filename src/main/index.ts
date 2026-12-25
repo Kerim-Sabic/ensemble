@@ -38,6 +38,7 @@ import { createDemoBrave } from './hands/brave/demo'
 import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { QuickBar } from './quick'
+import { fileNames, saveText } from './box-files'
 import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
@@ -870,6 +871,8 @@ function registerIpc(): void {
       }
     },
     saveImage: (bytes: ArrayBuffer, mime: string) => hub.saveImage(bytes, mime),
+    saveText: (text: string) => saveText(hub.dataDir, String(text || '')),
+    fileNames: (cwd: string) => fileNames(String(cwd || '')),
     exportChat: async (id: string): Promise<string | null> => {
       if (!win) return null
       const chat = hub.chats.get(id)

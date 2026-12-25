@@ -415,12 +415,8 @@ html[data-modal='true'] * {
   pointer-events: none;
 }
 
-/* The message box takes on a faint glow in the teammate's colour while they work. */
 .composer:focus-within {
   box-shadow: 0 0 0 1px var(--line-2), 0 2px 6px rgba(24, 20, 12, 0.05), 0 14px 36px -12px rgba(24, 20, 12, 0.2);
-}
-.composer[data-busy='true'] {
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--a2) 30%, var(--line)), 0 2px 6px rgba(24, 20, 12, 0.05), 0 16px 40px -14px color-mix(in oklab, var(--a2) 45%, transparent);
 }
 
 /* The draft and active transcript share a mounted composer and keyboard focus. */
@@ -490,7 +486,6 @@ html[data-modal='true'] * {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--action) 65%, transparent), 0 0 0 4px color-mix(in srgb, var(--action) 7%, transparent), 0 16px 55px -22px #08153440;
 }
 .launchpad .composer textarea { min-height: 80px; font-size: 16px; }
-.launchpad .composer > .absolute.bottom-full { max-height: min(300px, 31vh); }
 .composer .send-task:not(.cu-send):enabled { background: var(--action); color: var(--surface); }
 .shortcuts { width: min(100%, 820px); margin: 0 auto; padding: 12px 28px 0; }
 .workspace-row, .more-tools, .quick-actions button { display: flex; align-items: center; }

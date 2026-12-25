@@ -1,96 +1,124 @@
-import { useEffect, useRef, type MouseEvent } from 'react'
-import { Slash } from 'lucide-react'
-import type { Account } from '@shared/types'
-import { APP_COMMANDS } from '@shared/auto'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { FileText, Folder, Globe, Image, LayoutTemplate, Slash } from 'lucide-react'
+import { IMAGE_EXT } from '@shared/tools'
 import { cn } from '@/lib/util'
 import { Orb } from '../../Orb'
 import { COMMAND_ICON } from './bits'
+import { placeList, type Asked, type CommandRow, type Thing } from './commands'
 
-export type Command = { name: string; description: string; hint?: string; app?: boolean; disabled?: boolean }
-export type Popup = { kind: 'mention'; items: Account[] } | { kind: 'command'; items: Command[] } | null
+export type Popup = (Asked & { kind: 'command'; items: CommandRow[] }) | (Asked & { kind: 'thing'; items: Thing[]; /** The folder's names are still being read. */ reading: boolean })
 
-const rank = <T extends { name: string }>(all: T[], q: string): T[] => {
-  const n = (c: T): string => c.name.toLowerCase()
-  return [...all.filter((c) => n(c).startsWith(q)), ...all.filter((c) => !n(c).startsWith(q) && n(c).includes(q))]
+export const LIST_ID = 'composer-list'
+export const optionId = (i: number): string => `${LIST_ID}-${i}`
+
+const ROW = 34
+const FOOT = 31
+/** Eight rows, the label above them and the line below. */
+const WANT = 8 * ROW + 28 + FOOT + 8
+
+function ThingIcon({ t }: { t: Thing }) {
+  if (t.kind === 'agent') return <Orb account={t.account} size={15} />
+  const cls = 'size-[15px] text-ink-3'
+  if (t.kind === 'result') return t.url ? <Globe className={cls} strokeWidth={1.8} /> : <LayoutTemplate className={cls} strokeWidth={1.8} />
+  return IMAGE_EXT.test(t.path) ? <Image className={cls} strokeWidth={1.8} /> : t.path.endsWith('/') ? <Folder className={cls} strokeWidth={1.8} /> : <FileText className={cls} strokeWidth={1.8} />
 }
 
-/** "@" at the start offers the team; "/" offers the app's own commands, then the ones the teammate knows. */
-export function popupFor(text: string, team: Account[], known: Command[] | undefined, ultra = false): Popup {
-  const mention = /^@([^\s]*)$/.exec(text)?.[1]
-  if (mention !== undefined) {
-    const items = team.filter((a) => a.name.toLowerCase().replace(/\s+/g, '').startsWith(mention.toLowerCase()))
-    return items.length ? { kind: 'mention', items } : null
-  }
-  const cmd = /^\/([\w:-]*)$/.exec(text)?.[1]
-  if (cmd === undefined) return null
-  const q = cmd.toLowerCase()
-  // Go crazy only runs with Max pinned: it stays in the list, greyed, so it can be found.
-  const app = rank(APP_COMMANDS, q).map((c) => (c.name === 'gocrazy' && !ultra ? { ...c, app: true, disabled: true, description: 'Pin Max first (Alt+U)' } : { ...c, app: true }))
-  // A teammate's own command of the same name would never be reached: the app answers first.
-  const theirs = rank((known || []).filter((c) => !APP_COMMANDS.some((a) => a.name === c.name.toLowerCase())), q).slice(0, 8)
-  const items = [...app, ...theirs]
-  return items.length ? { kind: 'command', items } : null
-}
+/**
+ * The "/" and "@" lists. Drawn over the window rather than inside the page, on the side of the box with room for it,
+ * so no scrolling page or title bar ever cuts it off. The keys stay with the message box.
+ */
+export function ComposerPopup({ popup, index, onPick, onHover, who, box }: { popup: Popup; index: number; onPick(i: number): void; onHover(i: number): void; who?: string; box: RefObject<HTMLDivElement | null> }) {
+  const list = useRef<HTMLDivElement>(null)
+  const [at, setAt] = useState<{ style: CSSProperties; side: 'up' | 'down' } | null>(null)
+  // The mouse lies where the list opens: only a mouse that moves chooses.
+  const moved = useRef(false)
 
-export function ComposerPopup({ popup, index, onPick, onHover, who, leadId }: { popup: NonNullable<Popup>; index: number; onPick(i: number): void; onHover(i: number): void; who?: string; leadId?: string }) {
-  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const put = (): void => {
+      const r = box.current?.getBoundingClientRect()
+      if (!r) return
+      const p = placeList({ top: r.top, bottom: r.bottom }, window.innerHeight, WANT)
+      const width = Math.min(popup.kind === 'command' ? 480 : 440, r.width - 16)
+      const next: CSSProperties = { left: Math.round(r.left + 8), width: Math.round(width), maxHeight: p.max, ...(p.side === 'up' ? { bottom: Math.round(window.innerHeight - r.top + 8) } : { top: Math.round(r.bottom + 8) }) }
+      setAt((was) => (was && JSON.stringify(was.style) === JSON.stringify(next) ? was : { style: next, side: p.side }))
+    }
+    put()
+    const seen = new ResizeObserver(put)
+    if (box.current) seen.observe(box.current)
+    window.addEventListener('resize', put)
+    window.addEventListener('scroll', put, true)
+    return () => {
+      seen.disconnect()
+      window.removeEventListener('resize', put)
+      window.removeEventListener('scroll', put, true)
+    }
+  }, [box, popup.kind])
+
   useEffect(() => {
-    box.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [index])
+    list.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [index, popup.q])
 
-  const label = (text: string) => <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-ink-3">{text}</div>
-  const pick = (i: number) => ({
+  const option = (i: number, off?: boolean) => ({
+    type: 'button' as const,
+    role: 'option',
+    id: optionId(i),
+    tabIndex: -1,
+    'aria-selected': i === index,
+    'aria-disabled': off || undefined,
     'data-i': i,
-    'aria-disabled': popup.kind === 'command' && popup.items[i].disabled ? true : undefined,
     onMouseDown: (e: MouseEvent) => {
       e.preventDefault()
       onPick(i)
     },
-    onMouseEnter: () => onHover(i),
+    onMouseMove: () => {
+      moved.current = true
+      if (i !== index) onHover(i)
+    },
+    onMouseEnter: () => moved.current && onHover(i),
+    className: cn('flex w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] text-ink', i === index && 'bg-hover', off && 'cursor-default opacity-45'),
+    style: { height: ROW },
   })
+  const label = (text: string) => <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-ink-3">{text}</div>
 
-  return (
+  const chosen = popup.kind === 'command' ? popup.items[index] : undefined
+  const foot = popup.kind === 'thing' ? (popup.reading ? 'Reading the names of the files…' : popup.q ? '' : 'Type a few letters to find any file') : chosen?.then ? `Then write ${chosen.then}` : !chosen || chosen.disabled ? '' : chosen.app ? 'Enter does it' : 'Enter writes it in the box'
+
+  return createPortal(
     <div
-      ref={box}
-      role="listbox"
-      className={cn(
-        'absolute bottom-full left-3 z-20 mb-2 max-h-[min(440px,52vh)] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop',
-        popup.kind === 'mention' ? 'w-[240px]' : 'w-[440px] max-w-[calc(100%-24px)]',
-      )}
+      className={cn('no-drag fixed z-[45] flex animate-pop flex-col overflow-hidden rounded-[12px] bg-raised shadow-pop', at?.side === 'down' ? 'origin-top' : 'origin-bottom')}
+      style={at?.style || { visibility: 'hidden' }}
+      data-composer-list={popup.kind}
+      data-side={at?.side}
     >
-      {popup.kind === 'mention' ? (
-        <>
-          {label('Send to')}
-          {popup.items.map((a, i) => (
-            <button key={a.id} {...pick(i)} className={cn('flex h-8 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px]', i === index && 'bg-hover')}>
-              <Orb account={a} size={15} />
-              <span className="flex-1 truncate">{a.name}</span>
-              {a.id === leadId && <span className="text-[11px] text-ink-3">Lead</span>}
-            </button>
-          ))}
-        </>
-      ) : (
-        popup.items.map((c, i) => {
-          const Icon = (c.app && COMMAND_ICON[c.name]) || Slash
-          const first = i === 0 || popup.items[i - 1].app !== c.app
-          return (
-            <div key={`${c.app ? 'app' : 'agent'}:${c.name}`}>
-              {first && (i > 0 ? <div className="mx-1.5 my-1 h-px bg-line" /> : null)}
-              {first && label(c.app ? 'Ensemble' : `Commands ${who || 'this teammate'} knows`)}
-              <button {...pick(i)} className={cn('flex min-h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left', i === index && 'bg-hover', c.disabled && 'cursor-default opacity-45')}>
-                <Icon className={cn('size-3.5 shrink-0', c.app ? 'text-ink-2' : 'text-ink-3')} strokeWidth={c.app ? 1.9 : 2} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono text-[12.5px]">
-                    {c.name}
-                    {c.hint && <span className="ml-1.5 text-ink-4">{c.hint}</span>}
-                  </span>
-                  {c.description && <span className="block truncate text-[11.5px] text-ink-3">{c.description}</span>}
-                </span>
+      <div ref={list} role="listbox" id={LIST_ID} aria-label={popup.kind === 'command' ? 'Commands' : 'People, results and files'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+        {popup.kind === 'thing'
+          ? popup.items.map((t, i) => (
+              <button key={t.key} {...option(i)}>
+                <span className="flex size-4 shrink-0 items-center justify-center"><ThingIcon t={t} /></span>
+                <span className="max-w-[65%] shrink-0 truncate">{t.name}</span>
+                {/* A folder is known by its end. */}
+                <span className="min-w-0 flex-1 truncate text-right text-[12px] text-ink-4" dir={t.kind === 'file' ? 'rtl' : undefined}><bdi>{t.note}</bdi></span>
               </button>
-            </div>
-          )
-        })
-      )}
-    </div>
+            ))
+          : popup.items.map((c, i) => {
+              const Icon = (c.app && COMMAND_ICON[c.name]) || Slash
+              const was = popup.items[i - 1]
+              const head = popup.q ? '' : c.recent ? (i ? '' : 'Used lately') : !was || was.recent || was.app !== c.app ? (c.app ? (was ? 'All commands' : '') : `What ${who || 'this teammate'} knows besides`) : ''
+              return (
+                <div key={(c.app ? 'app:' : 'own:') + c.name} role="presentation">
+                  {head && label(head)}
+                  <button {...option(i, c.disabled)}>
+                    <Icon className="size-[15px] shrink-0 text-ink-3" strokeWidth={1.8} />
+                    <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                    <span className="max-w-[38%] shrink-0 truncate font-mono text-[11.5px] text-ink-4">/{c.name}</span>
+                  </button>
+                </div>
+              )
+            })}
+      </div>
+      {foot && <p className="shrink-0 truncate border-t border-line px-3.5 text-[12px] text-ink-3" style={{ lineHeight: `${FOOT - 1}px` }}>{foot}</p>}
+    </div>,
+    document.body,
   )
 }

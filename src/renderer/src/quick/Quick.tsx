@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, Check, Clipboard, Copy, Folder, FileText, MonitorUp, Square, X } from 'lucide-react'
 import type { Attachment, Item } from '@shared/types'
-import { addRecent, clipPreview, progressLine, readRecent, RESUME_MS, screenAllowed, walk, withClip, type Recent } from '@shared/quick'
+import { addRecent, clipInline, clipName, progressLine, quickWay, readRecent, RESUME_MS, screenAllowed, walk, withClip, type Recent } from '@shared/quick'
 import { Markdown } from '@/components/Markdown'
 import { VoiceButton } from '@/components/chat/composer/VoiceButton'
 import { attachmentsFrom } from '@/components/chat/composer/files'
@@ -45,6 +45,9 @@ async function load(): Promise<void> {
   if (chatId) await useStore.getState().openChat(chatId)
 }
 
+/** A menu that opens has the cursor on what is chosen now. */
+const openMenu = (el: HTMLDivElement | null): void => (el?.querySelector<HTMLElement>('[aria-checked=true]') || el?.querySelector<HTMLElement>('[role=menuitemradio]'))?.focus()
+
 /** The last project anything was done in, or the home folder when there is none. */
 function lastProject(): string {
   const s = useStore.getState()
@@ -61,8 +64,8 @@ const spoken = (i: Item): i is Extract<Item, { kind: 'user' | 'assistant' }> => 
 export function Quick() {
   const [text, setText] = useState('')
   const [files, setFiles] = useState<Attachment[]>([])
+  // A longer copied text the person asked to send along. Shorter ones go straight into the box.
   const [clip, setClip] = useState('')
-  const [useClip, setUseClip] = useState(false)
   const [menu, setMenu] = useState<'folder' | 'who' | null>(null)
   const [recent, setRecent] = useState(-1)
   const [compact, setCompact] = useState(false)
@@ -115,7 +118,6 @@ export function Quick() {
   const progress = useMemo(() => progressLine(planFrom(rows), tasks || [], working), [rows, tasks, working])
   const answer = [...thread].reverse().find((i) => i.kind === 'assistant')
   const activity = here.find((a) => a.accountId === lead)?.activity
-  const clipWords = useMemo(() => clipPreview(clip), [clip])
   const mayLook = screenAllowed(chat, text)
 
   useEffect(() => {
@@ -133,32 +135,40 @@ export function Quick() {
 
   // Events, and being opened and put away.
   useEffect(() => {
+    let rest: ReturnType<typeof setTimeout> | undefined
+    const atWork = (): boolean => {
+      const s = useStore.getState()
+      return Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error')
+    }
     const off = [
       api.onEvent((ev) => useStore.getState().receive(ev)),
+      // Drawn at once from what the bar already holds; what changed while it was away follows a moment later.
       api.onQuickShow((show) => {
-        setCompact(false)
-        setMenu(null)
-        setNote('')
-        setClip(show.clip)
+        clearTimeout(rest)
         setMax(show.max)
-        setUseClip(false)
-        setRecent(-1)
         const before = useStore.getState().chatId
+        if (show.away < 0 || !before || (show.away > RESUME_MS && !atWork())) freshStart()
+        box.current?.focus()
+        requestAnimationFrame(() => void api.quickShown(show.seq))
         void load().then(() => {
           const s = useStore.getState()
-          const busy = Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error')
-          if (show.away < 0 || (show.away > RESUME_MS && !busy) || !s.chatId) {
-            freshStart()
-            if (before && !s.chats.some((c) => c.id === before)) setNote('That chat was deleted.')
-          }
-          box.current?.focus()
-          requestAnimationFrame(() => void api.quickShown(show.seq))
+          if (before && !s.chats.some((c) => c.id === before)) setNote('That chat was deleted.')
+          if (!s.chatId) freshStart()
         }, (e) => setNote(errorText(e)))
       }),
-      api.onQuickHidden(() => setMenu(null)),
+      // Put away, it gets ready for the next time: the first frame then is the right one.
+      api.onQuickHidden(() => {
+        setMenu(null)
+        setCompact(false)
+        setNote('')
+        setClip('')
+        setRecent(-1)
+        clearTimeout(rest)
+        rest = setTimeout(() => !atWork() && freshStart(), RESUME_MS)
+      }),
       api.onQuickBlur(() => setCompact(true)),
     ]
-    void api.quickReady()
+    void load().then(freshStart, () => undefined).then(() => api.quickReady())
     const focus = (): void => {
       setCompact(false)
       box.current?.focus()
@@ -171,6 +181,7 @@ export function Quick() {
       if (s.chatId) void api.quickMain(s.chatId)
     })
     return () => {
+      clearTimeout(rest)
       off.forEach((f) => f())
       window.removeEventListener('focus', focus)
       stop()
@@ -191,15 +202,22 @@ export function Quick() {
     void api.quickWatch(chatId, working && !cards.length)
   }, [chatId, working, cards.length])
 
-  // The window follows the height of what is in it.
-  useLayoutEffect(() => {
-    const el = shell.current
-    if (!el) return
-    const tell = (): void => void api.quickSize(el.offsetHeight)
-    const watch = new ResizeObserver(tell)
-    watch.observe(el)
-    return () => watch.disconnect()
+  // The window follows the height of what is in it: with every drawing, which works while it is put away too, and
+  // for what changes by itself (a picture that arrives, a longer line).
+  const told = useRef(0)
+  const tell = useCallback((): void => {
+    const h = shell.current?.offsetHeight || 0
+    if (!h || h === told.current) return
+    told.current = h
+    void api.quickSize(h)
   }, [])
+  useLayoutEffect(tell)
+  useLayoutEffect(() => {
+    if (!shell.current) return
+    const watch = new ResizeObserver(tell)
+    watch.observe(shell.current)
+    return () => watch.disconnect()
+  }, [tell])
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -214,15 +232,16 @@ export function Quick() {
 
   const send = async (): Promise<void> => {
     const words = text.trim()
-    if (sending || (!words && !files.length && !useClip)) return
+    if (sending || (!words && !files.length && !clip)) return
     setSending(true)
     setNote('')
     stick.current = true
     const attachments = files.filter((a) => !screens.current.has(a.path) || screenAllowed(chat, words))
-    const fresh = !useStore.getState().chatId
-    const question = words || (useClip ? clipWords : attachments[0]?.name || '')
+    const way = quickWay(words, attachments.length)
+    const question = words || (clip ? 'What I copied' : attachments[0]?.name || '')
     useStore.setState({ toasts: [] })
-    const ok = await useStore.getState().send(useClip ? withClip(words, clip) : words, attachments.length ? attachments : undefined, undefined, {
+    const ok = await useStore.getState().send(clip ? withClip(words, clip) : words, attachments.length ? attachments : undefined, undefined, {
+      ...(way ? { mode: way } : {}),
       // Told before the message goes, so its first rows reach this window.
       onCreated: (id) => {
         void api.quickWatch(id, true)
@@ -233,9 +252,18 @@ export function Quick() {
     if (!ok) return
     setText('')
     setFiles([])
-    setUseClip(false)
-    if (fresh) setClip('')
+    setClip('')
     setRecent(-1)
+  }
+
+  /** Only on a press: until then the bar neither shows nor knows what was copied. */
+  const pasteCopied = async (): Promise<void> => {
+    const copied = (await api.quickClip()).trim()
+    box.current?.focus()
+    if (!copied) return setNote('There is no text to paste. Something marked as private is left alone.')
+    setNote('')
+    if (clipInline(copied)) setText((t) => (t.trim() ? `${t.trimEnd()} ${copied}` : copied))
+    else setClip(copied)
   }
 
   const look = async (): Promise<void> => {
@@ -268,7 +296,7 @@ export function Quick() {
   const keys = (e: KeyboardEvent): void => {
     if (e.key === 'Escape') {
       e.preventDefault()
-      if (menu) setMenu(null)
+      if (menu) closeMenu()
       else void api.quickHide()
     } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && chatId && !text.trim()) {
       e.preventDefault()
@@ -280,6 +308,20 @@ export function Quick() {
       e.preventDefault()
       earlier(e.key === 'ArrowDown' ? 1 : -1)
     }
+  }
+
+  // The choices lie in a row that wraps: every arrow key walks along them.
+  const closeMenu = (): void => {
+    setMenu(null)
+    box.current?.focus()
+  }
+  const walkMenu = (e: KeyboardEvent<HTMLDivElement>): void => {
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitemradio]')]
+    const at = all.indexOf(document.activeElement as HTMLElement)
+    const to = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? at + 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : null
+    if (to === null) return
+    e.preventDefault()
+    all[(to + all.length) % all.length]?.focus()
   }
 
   const paste = (e: ClipboardEvent): void => {
@@ -321,7 +363,7 @@ export function Quick() {
           </span>
         )}
         <VoiceButton onHeard={(h) => h.text && setText((t) => joinDictation(t, h.text))} language={settings.voice?.language || 'english'} commands={false} disabled={!ready} />
-        <Button variant="primary" size="sm" aria-label="Send" disabled={sending || !lead || (!text.trim() && !files.length && !useClip)} onClick={() => void send()} className="!w-7 !px-0">
+        <Button variant="primary" size="sm" aria-label="Send" disabled={sending || !lead || (!text.trim() && !files.length && !clip)} onClick={() => void send()} className="!w-7 !px-0">
           {sending ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
         </Button>
       </div>
@@ -353,10 +395,18 @@ export function Quick() {
             <span className="max-w-[140px]">{leadName || 'No account'}</span>
           </button>
         )}
-        {clipWords && (
-          <button type="button" className="q-chip" aria-pressed={useClip} onClick={() => setUseClip(!useClip)}>
-            {useClip ? <Check /> : <Clipboard />}
-            <span className="max-w-[260px]">Use what you copied: “{clipWords}”</span>
+        {clip ? (
+          <span className="q-chip" data-clip>
+            <Clipboard />
+            <span>{clipName(clip)}</span>
+            <button type="button" aria-label="Leave out what you copied" className="-mr-1 flex size-5 items-center justify-center rounded-[5px] hover:bg-active" onClick={() => { setClip(''); box.current?.focus() }}>
+              <X />
+            </button>
+          </span>
+        ) : !text && (
+          <button type="button" className="q-chip" onClick={() => void pasteCopied()}>
+            <Clipboard />
+            <span>Paste what you copied</span>
           </button>
         )}
         {mayLook && !files.some((a) => screens.current.has(a.path)) && (
@@ -368,15 +418,15 @@ export function Quick() {
       </div>
 
       {menu && (
-        <div role="menu" aria-label={menu === 'folder' ? 'Folder' : 'Who answers'} className="mt-2 flex flex-wrap gap-1.5 border-t border-line pt-2">
+        <div role="menu" key={menu} aria-label={menu === 'folder' ? 'Folder' : 'Who answers'} onKeyDown={walkMenu} ref={openMenu} className="mt-2 flex flex-wrap gap-1.5 border-t border-line pt-2">
           {menu === 'folder'
             ? [...folders, home].map((p) => (
-                <button key={p} type="button" role="menuitemradio" aria-checked={p === cwd} aria-pressed={p === cwd} title={p} className="q-chip" onClick={() => { useStore.setState({ draftCwd: p }); setMenu(null); box.current?.focus() }}>
+                <button key={p} type="button" role="menuitemradio" aria-checked={p === cwd} aria-pressed={p === cwd} title={p} className="q-chip" onClick={() => { useStore.setState({ draftCwd: p }); closeMenu() }}>
                   <span className="max-w-[200px]">{p === home ? 'No project' : baseName(p)}</span>
                 </button>
               ))
             : accounts.filter((a) => a.enabled).map((a) => (
-                <button key={a.id} type="button" role="menuitemradio" aria-checked={a.id === lead} aria-pressed={a.id === lead} className="q-chip" onClick={() => { useStore.setState({ draftLead: a.id, draftTo: null }); setMenu(null); box.current?.focus() }}>
+                <button key={a.id} type="button" role="menuitemradio" aria-checked={a.id === lead} aria-pressed={a.id === lead} className="q-chip" onClick={() => { useStore.setState({ draftLead: a.id, draftTo: null }); closeMenu() }}>
                   <span>{a.name}</span>
                 </button>
               ))}

@@ -86,14 +86,9 @@ export class QuickBar {
     w.setBounds(placement(this.workArea(), this.content))
     // Windows sizes a window moved to a screen with another scaling by the old one: said again, it is right.
     w.setBounds(placement(this.workArea(), this.content))
-    const seq = ++this.seq
-    this.pending = null
-    // What was copied is read now, when the bar opens, and at no other time.
-    void this.readClip().then((clip) => {
-      if (seq !== this.seq || !this.open) return
-      this.pending = { seq, clip, away, max: maxHeight(this.workArea().height) }
-      if (this.ready) this.present()
-    })
+    // Nothing is waited for: a bar that is ready is on screen with the next frame.
+    this.pending = { seq: ++this.seq, away, max: maxHeight(this.workArea().height) }
+    if (this.ready) this.present()
   }
 
   private pending: QuickShow | null = null
@@ -217,6 +212,7 @@ export class QuickBar {
     return w
   }
 
+  /** What was copied. Read only when the person presses the button for it, never when the bar opens. */
   private async readClip(): Promise<string> {
     if (this.deps.testing) return 'Delivery days move to Tuesday and Friday from March. Orders placed after 2 pm go out the next delivery day.'
     try {
@@ -319,6 +315,7 @@ export class QuickBar {
       this.answering = !!answering
     })
     only('quick-screen', (text: string) => this.grab(String(text || '')))
+    only('quick-clip', () => (this.open ? this.readClip() : ''))
     only('quick-main', (chatId: string) => {
       this.hide()
       this.deps.showMain(String(chatId || ''))
