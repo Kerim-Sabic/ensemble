@@ -22,7 +22,7 @@ const proves = (note: string): string => {
     /rendered screen/.test(ev) ? 'screen' : '',
     /tests?\b|what you ran/.test(ev) || /run the tests/i.test(note) ? 'tests' : '',
     /never claim an unrun check passed/i.test(note) ? 'no-false-pass' : '',
-    /two or three clearly different directions/.test(note) ? 'directions' : '',
+    /two (?:or three )?clearly different directions/.test(note) ? 'directions' : '',
     /restriction on edits/.test(note) ? 'no-edit' : '',
     /limits on execution/.test(note) ? 'no-run' : '',
   ].filter(Boolean).join(',') || 'note'
@@ -53,9 +53,9 @@ const FAULTS: Row[] = [
 // A screen built in named code, to a given design or to a better look.
 const MIXED: Row[] = [
   ['Implement the new pricing layout in PricingPage.tsx to match the mockup', 'build/small solo tests | no note', 'build/small solo render visual:match also:tests | screen,tests,no-false-pass'],
-  ['Build the settings page in React with a dark theme that matches the design', 'design/medium solo-review render | screen,directions', 'design/medium solo-review render visual:match also:tests | screen,tests,no-false-pass'],
+  ['Build the settings page in React with a dark theme that matches the design', 'design/medium solo-review render | screen,directions', 'design/medium solo render visual:match also:tests | screen,tests,no-false-pass'],
   ['Implement the Figma design for the onboarding screens in Onboarding.tsx', 'build/small solo tests | no note', 'build/small solo render visual:match also:tests | screen,tests,no-false-pass'],
-  ['Restyle the sidebar in Sidebar.tsx', 'design/medium solo-review render | screen,directions', 'design/medium solo-review render visual:make also:tests | screen,tests,no-false-pass,directions'],
+  ['Restyle the sidebar in Sidebar.tsx', 'design/medium solo-review render | screen,directions', 'design/medium solo render visual:make also:tests | screen,tests,no-false-pass,directions'],
   ['Implement the new settings page and make it look great', 'build/small solo render | no note', 'build/small solo render visual:make | screen,tests,no-false-pass'],
 ]
 // Small changes to named code: one short line on proof in scope.
@@ -134,9 +134,9 @@ export default async function checks(c: Ctx): Promise<void> {
   const matched = MIXED.filter(([t]) => p(t).visual === 'match')
   check('match: a given design is rendered beside the result and matched, not reinterpreted, with no directions', matched.length === 3 && matched.every(([t]) => /The design is given: match it, do not reinterpret it/.test(note(t)) && /beside it at a small and a large size/.test(note(t)) && !/different directions/.test(note(t)) && /rendered screen beside the given design/.test(note(t))))
   check('match: the code that draws it is type-checked and tested, and nothing unrun is claimed', matched.every(([t]) => /Run the type check and the tests that cover the code you changed/.test(note(t)) && /never claim an unrun check passed/.test(note(t))))
-  check('match: with a team, someone who did not build it compares the screen with the design', /who did not build it compare the rendered screen with the design/.test(note(MIXED[1][0])) && !/who did not build it/.test(note(MIXED[1][0], alone)))
+  check('match: whoever builds it compares the screen with the design; with a team, someone else does too only where it is costly to get wrong', !/who did not build it/.test(note(MIXED[1][0])) && /who did not build it compare the rendered screen with the design/.test(note('Build the production payments page in React so that it matches the design')) && !/who did not build it/.test(note('Build the production payments page in React so that it matches the design', alone)))
   const restyle = note('Restyle the sidebar in Sidebar.tsx')
-  check('make: a new look in named code keeps the design method and adds its tests', /two or three clearly different directions/.test(restyle) && /Run the tests that cover the code you changed as well/.test(restyle) && /Evidence that counts: the rendered screen you looked at, not the code that draws it, and the tests/.test(restyle))
+  check('make: a new look in named code keeps the design method and adds its tests', /two clearly different directions/.test(restyle) && /name the three weakest things and fix them/.test(restyle) && /Run the tests that cover the code you changed as well/.test(restyle) && /Evidence that counts: the rendered screen you looked at, not the code that draws it, and the tests/.test(restyle))
   same('match: the words that name a given design, and words that do not', [givenDesign('Implement the pricing layout to match the mockup'), givenDesign('Code up the attached wireframe'), givenDesign('Build it from the Figma file'), givenDesign('Match the database schema to the spec'), givenDesign('Build the design system'), givenDesign('Design a logo')], ['match the mockup', 'code up the attached wireframe', 'from the figma', null, null, null])
 
   // ───────────── small code changes: scoped proof, one short note ─────────────

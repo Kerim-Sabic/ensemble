@@ -38,13 +38,13 @@ export default async function (c: Ctx): Promise<void> {
     ['Build a dashboard app for Harbor Audio with:\n- a sales chart\n- a returns table\n- CSV export\n- sign-in', 'build/large split solo split'],
     ['Implement the new pricing page and also add the yearly toggle; plus update the docs', 'build/large split solo split'],
     // Large but one thing: size alone is no reason to split.
-    ['Refactor the entire data layer to use the new client across the whole app', 'build/large solo-review solo solo-review'],
+    ['Refactor the entire data layer to use the new client across the whole app', 'build/large solo solo solo-review'],
     ['Implement an LRU cache with tests; the existing test suite must stay green', 'build/medium solo solo solo'],
     // Design, research and technical decisions each get their own way and their own check.
-    ['Design a landing page for Harbor Audio headphones', 'design/medium solo-review solo solo-review'],
+    ['Design a landing page for Harbor Audio headphones', 'design/medium solo solo solo-review'],
     ['Design the schema for multi-tenant billing, which approach should we use?', 'technical/small solo-review solo solo-review'],
     ['How should we cache route results? Compare the trade-offs', 'technical/small solo solo solo'],
-    ['Research the best noise-cancelling headphones under 300 dollars and compare them with sources', 'research/medium solo-review solo solo-review'],
+    ['Research the best noise-cancelling headphones under 300 dollars and compare them with sources', 'research/medium solo solo solo-review'],
     ['Write a blog post announcing the Tide headphones', 'writing/small answer answer answer'],
     ['Review my pull request for the cart refactor', 'review/small answer answer answer'],
     ['Deploy the site', 'other/small answer answer answer'],
@@ -86,9 +86,11 @@ export default async function (c: Ctx): Promise<void> {
   const again = autoNote(taskProfile(table[17][0]), { ...team, told: new Set(['build']) })
   c.check('auto: the method is given once in a conversation, the short note every time', first.method === 'build' && again.method === undefined && !/For a project or a feature/.test(again.note) && /parts that look independent/.test(again.note) && again.note.length < first.note.length / 2, `${first.note.length} then ${again.note.length}`)
   const large = note('Refactor the entire data layer to use the new client across the whole app')
-  c.check('auto: large but one thing is not split: the lead does it and a fresh reviewer checks it', /Do the critical path yourself/.test(large) && /who did not build it review/.test(large) && !/hand the independent parts out/.test(large))
+  c.check('auto: large but one thing is not split and waits for nobody: one head, one path working first, then used as its user would', /One head is enough, large as it is/.test(large) && /get one path working from start to finish first/.test(large) && /as its user would/.test(large) && !/who did not build it|hand the independent parts out/.test(large))
+  const costly = note('Migrate the customers table to the new schema in production')
+  c.check('auto: only what is costly to get wrong (or hard) goes past a second pair of eyes, once, of the finished whole', /Because it is costly to get wrong/.test(costly) && /who did not build it review the finished whole, once/.test(costly) && ['Build a CLI tool that converts CSV to JSON', 'Build a quiz game for kids with 10 questions and a score at the end', 'Design a landing page for Harbor Audio headphones', 'Research the best noise-cancelling headphones under 300 dollars and compare them with sources'].every((t) => !/who did not|a teammate or an agent you start who/.test(note(t, team, new Set(['build', 'research'])))))
   const design = note('Design a landing page for Harbor Audio headphones')
-  c.check('auto: design is judged on the rendered screen, with references first and real directions', /strong references first/.test(design) && /two or three clearly different directions/.test(design) && /light and dark/.test(design) && /Evidence that counts: the rendered screen you looked at/.test(design))
+  c.check('auto: design is judged on the rendered screen, with references first and real directions', /strong references first/.test(design) && /two clearly different directions/.test(design) && /name the three weakest things and fix them/.test(design) && /light and dark/.test(design) && /Evidence that counts: the rendered screen you looked at/.test(design))
   const research = autoNote(taskProfile('Research the best noise-cancelling headphones under 300 dollars and compare them with sources'), team)
   c.check('auto: research is checked at the primary source by someone who did not find it, and brings its method once', /primary sources/.test(research.note) && /who did not do the research check the claims/.test(research.note) && /a link and a date at the primary source/.test(research.note) && research.method === 'research' && /1\. Split it into angles that do not overlap/.test(research.note))
   const decide = note('Design the schema for multi-tenant billing, which approach should we use?')
@@ -188,9 +190,18 @@ export default async function (c: Ctx): Promise<void> {
   const tok = (s: string): number => Math.round(s.length / 4)
   console.log(`  briefings on this team (about 4 characters a token): lead ${lead.length} chars ~${tok(lead)} tokens; member account ${member.length} ~${tok(member)}; started agent ${started.length} ~${tok(started)}; started agent at the deepest level ${deepest.length} ~${tok(deepest)}; direct ${directBriefing(ctx(ada)).length}`)
   // Measured on the base this was built on (bfd451c3), the same team: lead 30,827, member account 17,987, started agent 18,067, deepest 16,608, direct 7,712.
-  c.check('briefing: the lead\'s is at least a quarter shorter than 5.5 (30,827 characters on this team)', lead.length <= 30_827 * 0.75, String(lead.length))
-  c.check('briefing: an agent started for one part gets at least a quarter less than an account member (it was 18,067 and 16,608)', started.length <= member.length * 0.75 && started.length <= 13_000 && deepest.length <= 11_600, `${started.length} against ${member.length}; deepest ${deepest.length}`)
-  c.check('briefing: an account member\'s and the direct one are not longer than they were (17,987 and 7,712 characters)', member.length <= 17_987 && directBriefing(ctx(ada)).length <= 7_712, `${member.length}, ${directBriefing(ctx(ada)).length}`)
+  // Since 9.0 all of them also say how to work without wasting time ("How to work", about 1,600 characters) and what an answer looks like.
+  c.check('briefing: the lead\'s is at least a fifth shorter than 5.5 (30,827 characters on this team)', lead.length <= 30_827 * 0.8, String(lead.length))
+  c.check('briefing: an agent started for one part gets at least a quarter less than an account member (it was 18,067 and 16,608)', started.length <= member.length * 0.75 && started.length <= 13_000 && deepest.length <= 11_800, `${started.length} against ${member.length}; deepest ${deepest.length}`)
+  c.check('briefing: an account member\'s is not longer than it was (17,987 characters), the direct one by no more than how to work and how to answer', member.length <= 17_987 && directBriefing(ctx(ada)).length <= 7_712 + 1_400, `${member.length}, ${directBriefing(ctx(ada)).length}`)
+  // Time: what makes the person wait longest is said to everyone, in every kind of turn, in the terms of their own program.
+  const everyone = { lead, member, started, deepest, direct: directBriefing(ctx(ada)), coding: compact, codingTeam }
+  const saidTo = (re: RegExp): string => Object.entries(everyone).filter(([, t]) => !re.test(t)).map(([k]) => k).join(', ')
+  c.same('time: everyone sends independent calls together, sees one approach through and stops when it is done', [saidTo(/calls that do not depend on each other/), saidTo(/see it through/), saidTo(/Stop when what was asked is done/)], ['', '', ''])
+  c.same('time: the whole suite runs once, by whoever brings the work together; a teammate runs it only when asked', [saidTo(/whole suite once, at the end/), saidTo(/whole suite only when your brief asks for it/)], ['member, started, deepest', 'lead, direct, coding, codingTeam'])
+  c.check('time: nobody sleeps or polls; a Claude agent is told that its work stays open while a command runs, a ChatGPT agent to give one long wait', Object.entries(everyone).every(([k, t]) => (k === 'codingTeam' ? /Never sleep to wait/.test(t) && /one long wait/.test(t) : /Never sleep or poll to wait/.test(t) && /your work stays open/.test(t))))
+  c.check('time: the lead works alone unless a part can run side by side, and asks for one check at most', /Working alone is the usual way/.test(lead) && /side by side while you do another/.test(lead) && /once, of the finished whole/.test(lead) && /teammates who are free/.test(lead))
+  c.check('answer: the lead leads with the result and leaves out what the app shows beside it; asking first is said once and to everyone', /## Your answer/.test(lead) && /Put the result first/.test(lead) && /do not list them again/.test(lead) && [lead, member, started, deepest, everyone.direct].every((t) => t.split('Stop and ask the user before anything that spends money').length === 2))
   c.same('briefing: the same team gives the same text, byte for byte (what the provider caches)', [leadBriefing(ctx(ada)), memberBriefing(ctx(scout, { parent: { name: 'Ada', base: 'Bo' } }))], [lead, started])
   // What the lead keeps in full, and what now comes with the request instead.
   c.check('briefing: the lead keeps the short form of both methods, and is told the full one comes with the request', /## Larger pieces of work/.test(lead) && /Building something substantial/.test(lead) && /Researching something properly/.test(lead) && /settle what the parts share on the board/.test(lead) && /a link and a date for every claim that matters/.test(lead) && /comes with the first request of that kind/.test(lead) && !/For a project or a feature, rather than a quick change:/.test(lead))

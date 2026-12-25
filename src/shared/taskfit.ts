@@ -501,11 +501,17 @@ export function taskProfile(text: string): TaskProfile {
 /**
  * The way of working that fits a reading. `hands`: there is someone to hand work to (a teammate, or
  * an agent that can be started). `max`: the user chose Max, so independent first attempts are allowed.
+ *
+ * A second pair of eyes costs a brief, a start from nothing, a report and the fixes after it, so Auto
+ * asks for one only where a mistake is costly or the problem is hard. Size alone is no reason: the
+ * recorded trials of docs/research/orchestration-8 gave no ground for more than that. Max pays for it
+ * on anything sizeable.
  */
 export function taskRoute(p: TaskProfile, o: { hands: boolean; max?: boolean }): TaskRoute {
+  const eyes = (sizeable: boolean): TaskRoute => (o.hands && (p.risky || p.hard || (!!o.max && sizeable)) ? 'solo-review' : 'solo')
   if (p.kind === 'talk' || p.kind === 'question') return 'answer'
   if (p.kind === 'resume') return 'solo'
-  if (p.kind === 'analysis') return o.hands && (p.hard || p.risky || p.size === 'large') ? 'solo-review' : 'solo'
+  if (p.kind === 'analysis') return eyes(p.size === 'large')
   const makes = p.kind === 'bug' || p.kind === 'build' || p.kind === 'technical'
   // Max: a hard or large problem that a run can judge gets independent first attempts, chosen by that run.
   // Not where only an answer was asked for, or changes were ruled out: there is nothing for attempts to make.
@@ -516,15 +522,14 @@ export function taskRoute(p: TaskProfile, o: { hands: boolean; max?: boolean }):
   if (p.kind === 'bug') {
     // A routine bug is one chain of steps: finding it, fixing it and proving it belong in one head.
     if (p.parts >= 3 && p.size === 'large' && !p.coupled && o.hands) return 'split'
-    return (p.hard || p.risky) && o.hands ? 'solo-review' : 'solo'
+    return eyes(false)
   }
-  // Research: a lookup stays in one head; a real question is cross-checked by someone else; only a large one, or one in several parts, is split by angle.
-  if (p.kind === 'research') return !o.hands || p.size === 'small' ? 'solo' : p.size === 'large' || p.parts >= 2 ? 'split' : 'solo-review'
-  if (p.kind === 'design' || p.kind === 'technical') return p.size === 'small' && !p.risky ? 'solo' : o.hands ? 'solo-review' : 'solo'
+  // Research: a question stays in one head, checked against a second source; only a large one, or one in several parts, is split by angle.
+  if (p.kind === 'research') return !o.hands || p.size === 'small' ? 'solo' : p.size === 'large' || p.parts >= 2 ? 'split' : eyes(true)
+  if (p.kind === 'design' || p.kind === 'technical') return p.size === 'small' && !p.risky ? 'solo' : eyes(true)
   // Building: split only what the request itself lists as separate; size alone is no reason, and parts that depend on each other stay in one head.
   if (p.size === 'large' && p.parts >= 2 && !p.coupled && o.hands) return 'split'
-  if (p.size === 'small' && !p.risky && !p.hard) return 'solo'
-  return (p.risky || p.hard || p.size === 'large') && o.hands ? 'solo-review' : 'solo'
+  return eyes(p.size === 'large')
 }
 
 /** In plain words, for the note: "a routine bug", "a large build in 4 parts". */

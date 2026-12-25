@@ -38,10 +38,10 @@ const COUPLED: Row[] = [
   ['Refactor the auth module, also update every caller, and also fix the tests that break', 'bug/large 3 parts split tests coding | note', 'build/medium 3 parts solo-review tests coupled coding | note'],
   ['Add stripe checkout to the app; also handle the webhook; also show the receipt page after payment', 'build/large 3 parts split tests | note', 'build/medium 3 parts solo-review tests coupled | note'],
   ['Implement the upload flow: 1) presigned URL endpoint 2) client uploader that uses it 3) progress UI 4) retry on failure', 'bug/small solo tests | note', 'build/medium 4 parts solo tests coupled accept:recover | note'],
-  ['Build a todo app with:\n- a list of todos\n- adding a todo\n- marking a todo done\n- persistence in localStorage', 'build/large 4 parts split tests | note', 'build/large 4 parts solo-review tests coupled accept:flow+persist@screen | note'],
-  ['Build a booking app for a hair salon with:\n- a calendar to pick a slot\n- a booking form\n- an admin page to see bookings\n- email confirmation', 'build/large 4 parts split tests | note', 'build/large 4 parts solo-review tests coupled accept:flow@screen | note'],
+  ['Build a todo app with:\n- a list of todos\n- adding a todo\n- marking a todo done\n- persistence in localStorage', 'build/large 4 parts split tests | note', 'build/large 4 parts solo tests coupled accept:flow+persist@screen | note'],
+  ['Build a booking app for a hair salon with:\n- a calendar to pick a slot\n- a booking form\n- an admin page to see bookings\n- email confirmation', 'build/large 4 parts split tests | note', 'build/large 4 parts solo tests coupled accept:flow@screen | note'],
   ['Fix these:\n- the cart total ignores discounts\n- the checkout page shows the wrong total\n- the order email shows the wrong total', 'bug/large 3 parts split render visual:fault | note', 'bug/medium 3 parts solo tests coupled | note'],
-  ['Build a chat app with rooms; messages must survive a refresh and reconnect after the network drops', 'build/large 2 parts split tests | note', 'build/large solo-review tests accept:flow+persist+recover@screen | note'],
+  ['Build a chat app with rooms; messages must survive a refresh and reconnect after the network drops', 'build/large 2 parts split tests | note', 'build/large solo tests accept:flow+persist+recover@screen | note'],
   ['Add tags to notes: a tags column, also the endpoint to set them, and also the tag chips in the editor', 'build/large 3 parts split tests coding | note', 'build/medium 3 parts solo tests coupled coding | note'],
   ['Add CSV import: parse the file, also validate each row, and also show the rows that failed', 'bug/large 3 parts split tests | note', 'build/medium 3 parts solo tests coupled accept:refuse | note'],
   ['Set up CI: lint, also unit tests, also a build step', 'build/large 3 parts split tests coding | note', 'build/medium 3 parts solo tests coupled coding | note'],
@@ -61,7 +61,7 @@ const SEPARATE: Row[] = [
 // A failure to handle, in something to be built, is not a failure that happened. The last five are
 // failures that did happen, and stay bugs.
 const STATES: Row[] = [
-  ['Make a landing page with a signup form that validates email and shows an error when the server rejects it', 'bug/small solo tests | note', 'design/medium solo-review render visual:make accept:refuse | note'],
+  ['Make a landing page with a signup form that validates email and shows an error when the server rejects it', 'bug/small solo tests | note', 'design/medium solo render visual:make accept:refuse | note'],
   ['Add error handling to the importer', 'bug/small solo tests | note', 'build/small solo tests | no note'],
   ['Add retry on failure to the upload', 'bug/small solo tests | note', 'build/small solo tests | no note'],
   ['Create an alert when the job fails', 'bug/small solo tests | note', 'build/small solo tests | no note'],
@@ -74,18 +74,18 @@ const STATES: Row[] = [
 ]
 // Something whole to build: its main flow comes first, then the states the request names.
 const APPS: Row[] = [
-  ['Build a habit tracker web app. Users can add habits, check them off each day, see streaks, and data should persist after reload.', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow+persist@screen | note'],
-  ['Build an expense tracker for me: add expenses, categories, monthly totals, and export to CSV. It must work on my phone.', 'build/small solo tests | no note', 'build/large solo-review tests accept:flow+mobile@screen | note'],
-  ['Create a kanban board app with drag and drop between columns, saved to the backend', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow+persist@screen | note'],
+  ['Build a habit tracker web app. Users can add habits, check them off each day, see streaks, and data should persist after reload.', 'build/large solo-review tests | note', 'build/large solo tests accept:flow+persist@screen | note'],
+  ['Build an expense tracker for me: add expenses, categories, monthly totals, and export to CSV. It must work on my phone.', 'build/small solo tests | no note', 'build/large solo tests accept:flow+mobile@screen | note'],
+  ['Create a kanban board app with drag and drop between columns, saved to the backend', 'build/large solo-review tests | note', 'build/large solo tests accept:flow+persist@screen | note'],
   ['Build a full-stack notes app with sign-in, a notes list, an editor and sync across devices', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow+persist@screen | note'],
-  ['Build a notes app that works offline', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow+recover@screen | note'],
-  ['Build a quiz game for kids with 10 questions and a score at the end', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow@screen | note'],
-  ['Build me a simple website for my bakery with a menu and contact form', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow@screen | note'],
-  ['Build a CLI tool that converts CSV to JSON', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow@cli | note'],
-  ['Build a REST API for a library: books, members, loans, with tests', 'build/large solo-review tests coding | note', 'build/large solo-review tests accept:flow@api coding | note'],
-  ['Build an app that analyzes films and scores pacing', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow@screen | note'],
-  ['Build a plant-watering reminder app; reminders must survive a phone restart', 'build/large 2 parts split tests | note', 'build/large solo-review tests accept:flow+persist+mobile@screen | note'],
-  ['Make a tip calculator that is easy to use with one thumb on a small screen', 'build/small solo tests | no note', 'build/large solo-review tests accept:flow+mobile@screen | note'],
+  ['Build a notes app that works offline', 'build/large solo-review tests | note', 'build/large solo tests accept:flow+recover@screen | note'],
+  ['Build a quiz game for kids with 10 questions and a score at the end', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@screen | note'],
+  ['Build me a simple website for my bakery with a menu and contact form', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@screen | note'],
+  ['Build a CLI tool that converts CSV to JSON', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@cli | note'],
+  ['Build a REST API for a library: books, members, loans, with tests', 'build/large solo-review tests coding | note', 'build/large solo tests accept:flow@api coding | note'],
+  ['Build an app that analyzes films and scores pacing', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@screen | note'],
+  ['Build a plant-watering reminder app; reminders must survive a phone restart', 'build/large 2 parts split tests | note', 'build/large solo tests accept:flow+persist+mobile@screen | note'],
+  ['Make a tip calculator that is easy to use with one thumb on a small screen', 'build/small solo tests | no note', 'build/large solo tests accept:flow+mobile@screen | note'],
 ]
 // Failures, some reported with none of the usual words: each is proved in the state it names.
 const FAILURES: Row[] = [
@@ -108,9 +108,9 @@ const LIMITS: Row[] = [
   ['Research and plan only: how should we build the notifications service? Do not edit anything.', 'research/small solo sources noedit | note', 'research/small solo sources noedit | note'],
   ['Outline the approach only; I will build it', 'build/medium 2 parts solo tests | note', 'question/small 2 parts answer none noedit | note'],
   ['No code yet, just think about the data model', 'other/small answer none | no note', 'other/small answer none noedit | note'],
-  ['Build a chat app with rooms; messages must survive a refresh. Do not run anything, I will try it myself.', 'build/large 2 parts split tests norun | note', 'build/large solo-review tests accept:flow+persist@screen norun | note'],
+  ['Build a chat app with rooms; messages must survive a refresh. Do not run anything, I will try it myself.', 'build/large 2 parts split tests norun | note', 'build/large solo tests accept:flow+persist@screen norun | note'],
   ['Work offline only: fix the import script, no network calls', 'bug/small solo tests coding | note', 'bug/small solo tests offline coding | note'],
-  ['Compare the two charting libraries in node_modules in depth, with sources, without the internet', 'research/medium solo-review sources | note', 'research/medium solo-review sources offline | note'],
+  ['Compare the two charting libraries in node_modules in depth, with sources, without the internet', 'research/medium solo-review sources | note', 'research/medium solo sources offline | note'],
   ['Only the plan needs fixing.', 'bug/small solo tests | note', 'bug/small solo tests | note'],
   ['Plan the migration first, then implement it', 'build/small solo-review tests | note', 'build/small solo-review tests | note'],
   ['The app should work offline', 'other/small answer none | no note', 'other/small answer none | no note'],
@@ -120,14 +120,14 @@ const LIMITS: Row[] = [
 ]
 // A film to make or edit is not software; software whose subject is video is.
 const FILM: Row[] = [
-  ['Make a 30 second launch video for the Northwind app, 16:9 and a 9:16 cutdown', 'build/large solo-review tests | note', 'build/large solo-review render film:make | note'],
+  ['Make a 30 second launch video for the Northwind app, 16:9 and a 9:16 cutdown', 'build/large solo-review tests | note', 'build/large solo render film:make | note'],
   ['Make a launch video and also a 9:16 cutdown; plus add captions', 'build/large 3 parts split tests | note', 'build/medium 3 parts solo render coupled film:make | note'],
   ['Fix the audio sync in this clip', 'bug/small solo tests | note', 'bug/small solo render film:edit | note'],
   ['Create an animated explainer about how our API works', 'build/small solo tests coding | note', 'build/small solo render film:make | no note'],
   ['Fix the native video review so a 16-clip review does not show a false gap after trimmed audio samples', 'bug/small solo tests | note', 'bug/small solo tests | note'],
   ['Add video upload to the dashboard with a progress bar', 'build/medium solo tests | note', 'build/medium solo tests | note'],
   ['Implement subtitle rendering in player.ts', 'build/small solo tests coding | note', 'build/small solo tests coding | note'],
-  ['Build an app that creates launch videos', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow@screen | note'],
+  ['Build an app that creates launch videos', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@screen | note'],
   ['Add a trim handle to the clip timeline component', 'build/small solo tests coding | note', 'build/small solo tests coding | note'],
 ]
 // Simple turns, and words that only sound like a failure or a product: nothing may be added to them.

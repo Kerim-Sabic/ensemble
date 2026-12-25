@@ -130,6 +130,7 @@ import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
 import { speedFor } from '@shared/speed'
 import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, nativeClip, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
+import { byAge } from '@shared/model-list'
 import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
@@ -2662,15 +2663,15 @@ export class Hub implements SessionHost {
     return parts.length ? parts.join(', ') : undefined
   }
 
-  /** The model menu of one provider, as the provider itself describes it. */
+  /** The model menu of one provider, as the provider itself describes it: the newest of each kind, and earlier versions by name. */
   private menu(provider: Account['provider']): string {
     const a = this.accounts.accounts.find((x) => x.enabled && x.provider === provider && this.choices(x).length > 0)
     if (!a) return ''
-    const list = this.choices(a)
+    const { now: list, earlier } = byAge(this.choices(a))
     const efforts = (list.find((m) => m.efforts?.length)?.efforts || []).filter((e) => e !== 'ultra' && e !== 'persistent')
     const persistent = list.filter(supportsPersistent).map(m => m.value)
     const lines = list.map((m) => `  - ${m.value}${m.label.toLowerCase() !== m.value.toLowerCase() ? ` (${m.label})` : ''}${m.description ? `: ${m.description.replace(/\.$/, '')}` : ''}`)
-    return `${lines.join('\n')}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}${persistent.length ? `\n  Persistent is opt-in only on ${persistent.join(', ')}. Use it only when the user asks.` : ''}`
+    return `${lines.join('\n')}${earlier.length ? `\n  Earlier versions, only when the user asks for one: ${earlier.map((m) => m.value).join(', ')}.` : ''}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}${persistent.length ? `\n  Persistent is opt-in only on ${persistent.join(', ')}. Use it only when the user asks.` : ''}`
   }
 
   /** Turns what the lead asked for ("opus", "Sonnet 5.5", "high") into a setting the teammate really has. */

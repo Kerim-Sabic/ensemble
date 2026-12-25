@@ -253,9 +253,6 @@ A \`ui\` fence holds one JSON object. Examples:
 \`\`\`ui
 {"type":"compare","options":[{"name":"Plan A","pros":["$5 a month"],"cons":["No offline use"]},{"name":"Plan B","pros":["Works offline"],"cons":["$9 a month"],"pick":true}]}
 \`\`\`
-\`\`\`ui
-{"type":"form","fields":[{"name":"size","label":"Team size","type":"number","required":true},{"name":"budget","label":"Budget per person","type":"select","options":["Under $5","$5 to $15","More"]}]}
-\`\`\`
 Fields (? means optional):
 - compare: options [{name, summary?, pros?, cons?, pick?, scores? {criterion: 0 to 10}}], criteria? [{name, weight: 1 to 3}]. With both, the user sets what matters.
 - chart: kind bar|line|area|pie|scatter, unit?, stacked?, x [labels], series [{name, data [numbers, null if missing]}]

@@ -75,7 +75,7 @@ const DECISIONS: Row[] = [
   ['Which is better for this app, SQLite or Postgres?', 'research/medium solo-review solo solo-review sources', 'research/small solo solo solo sources +advice'],
   ['What are the best options for caching route results?', 'research/medium solo-review solo solo-review sources', 'research/small solo solo solo sources +advice'],
   // Asked for as work, with sources: still checked by someone who did not find them.
-  ['Compare SQLite and Postgres for this app with sources', 'research/medium solo-review solo solo-review sources', 'research/medium solo-review solo solo-review sources'],
+  ['Compare SQLite and Postgres for this app with sources', 'research/medium solo-review solo solo-review sources', 'research/medium solo solo solo-review sources'],
 ]
 
 // Questions about what went wrong. Answering one is real work (a diagnosis), and still not a fix.
@@ -133,7 +133,7 @@ const MIXED: Row[] = [
   ['What is wrong with the login page? Please fix it.', 'bug/small solo solo solo tests', 'bug/small solo solo solo tests'],
   ["Don't explain, just fix the build.", 'bug/small solo solo solo tests', 'bug/small solo solo solo tests'],
   ['Can you tell me if the build is green and fix it if not?', 'bug/small solo solo solo tests', 'bug/small solo solo solo tests'],
-  ['Which is better, an index or a cache? Implement the better one.', 'research/medium solo-review solo solo-review sources', 'research/medium solo-review solo solo-review sources'],
+  ['Which is better, an index or a cache? Implement the better one.', 'research/medium solo-review solo solo-review sources', 'research/medium solo solo solo-review sources'],
   ['What does the retry helper do? Also rename it to backoff.', 'question/small answer answer answer none', 'other/medium solo solo solo none'],
   ['The checkout is broken again. Can you look into it?', 'bug/small solo solo solo tests', 'bug/small solo solo solo tests'],
   ['Why is this still failing?? Please fix.', 'bug/small solo-review solo attempts tests', 'bug/small solo-review solo attempts tests'],
@@ -176,15 +176,15 @@ const LIMITS: Row[] = [
 
 // Work judged by eye, and small changes to how something looks.
 const LOOKS: Row[] = [
-  ['Please make our startup screen look good.', 'build/small solo solo solo tests', 'design/medium solo-review solo solo-review render'],
-  ['Polish the onboarding flow', 'other/small answer answer answer none', 'design/medium solo-review solo solo-review render'],
-  ['Can you make the pricing page feel more premium?', 'build/small solo solo solo tests', 'design/medium solo-review solo solo-review render'],
-  ['Restyle the sidebar', 'other/small answer answer answer none', 'design/medium solo-review solo solo-review render'],
-  ['The settings page looks cluttered.', 'other/small answer answer answer none', 'design/medium solo-review solo solo-review render'],
+  ['Please make our startup screen look good.', 'build/small solo solo solo tests', 'design/medium solo solo solo-review render'],
+  ['Polish the onboarding flow', 'other/small answer answer answer none', 'design/medium solo solo solo-review render'],
+  ['Can you make the pricing page feel more premium?', 'build/small solo solo solo tests', 'design/medium solo solo solo-review render'],
+  ['Restyle the sidebar', 'other/small answer answer answer none', 'design/medium solo solo solo-review render'],
+  ['The settings page looks cluttered.', 'other/small answer answer answer none', 'design/medium solo solo solo-review render'],
   ['The modal is misaligned on small screens', 'other/small answer answer answer none', 'design/small solo solo solo render'],
   ['The header looks off on mobile, fix it', 'bug/small solo solo solo tests', 'bug/small solo solo solo render'],
   ['Implement the new settings page and make it look great', 'build/small solo solo solo tests', 'build/small solo solo solo render'],
-  ['Make the dashboard look better and add a chart', 'build/large solo-review solo solo-review tests', 'build/large solo-review solo solo-review render'],
+  ['Make the dashboard look better and add a chart', 'build/large solo-review solo solo-review tests', 'build/large solo solo solo-review render'],
   ['Change the logo color to blue', 'design/medium solo-review solo solo-review render', 'design/small solo solo solo render'],
   ['Update the icon in the sidebar', 'design/medium solo-review solo solo-review render', 'design/small solo solo solo render'],
   ['Could you review the onboarding design and suggest improvements?', 'design/medium solo-review solo solo-review render', 'review/small answer answer answer challenge'],
@@ -193,7 +193,8 @@ const LOOKS: Row[] = [
   ['The PR looks good, merge it.', 'other/small answer answer answer none', 'other/small answer answer answer none'],
 ]
 
-// The requests scripts/checks/brief56.ts has always read, and a few short replies: nothing here may change.
+// The requests scripts/checks/brief56.ts has always read, and a few short replies: nothing here may change, except that
+// since 9.0 Auto sends only risky or hard work to a second pair of eyes (the first of the three routes).
 const KEPT: Row[] = [
   ['Thanks!', 'talk/small answer answer answer none', 'talk/small answer answer answer none'],
   ['status?', 'talk/small answer answer answer none', 'talk/small answer answer answer none'],
@@ -212,12 +213,12 @@ const KEPT: Row[] = [
   ['Fix these:\n- the export button crashes on empty lists\n- dates show in UTC on the report page\n- the search box loses focus after each key', 'bug/large split solo split tests', 'bug/large split solo split tests'],
   ['Build a dashboard app for Harbor Audio with:\n- a sales chart\n- a returns table\n- CSV export\n- sign-in', 'build/large split solo split tests', 'build/large split solo split tests'],
   ['Implement the new pricing page and also add the yearly toggle; plus update the docs', 'build/large split solo split tests', 'build/large split solo split tests'],
-  ['Refactor the entire data layer to use the new client across the whole app', 'build/large solo-review solo solo-review tests', 'build/large solo-review solo solo-review tests'],
+  ['Refactor the entire data layer to use the new client across the whole app', 'build/large solo-review solo solo-review tests', 'build/large solo solo solo-review tests'],
   ['Implement an LRU cache with tests; the existing test suite must stay green', 'build/medium solo solo solo tests', 'build/medium solo solo solo tests'],
-  ['Design a landing page for Harbor Audio headphones', 'design/medium solo-review solo solo-review render', 'design/medium solo-review solo solo-review render'],
+  ['Design a landing page for Harbor Audio headphones', 'design/medium solo-review solo solo-review render', 'design/medium solo solo solo-review render'],
   ['Design the schema for multi-tenant billing, which approach should we use?', 'technical/small solo-review solo solo-review challenge', 'technical/small solo-review solo solo-review challenge'],
   ['How should we cache route results? Compare the trade-offs', 'technical/small solo solo solo challenge', 'technical/small solo solo solo challenge'],
-  ['Research the best noise-cancelling headphones under 300 dollars and compare them with sources', 'research/medium solo-review solo solo-review sources', 'research/medium solo-review solo solo-review sources'],
+  ['Research the best noise-cancelling headphones under 300 dollars and compare them with sources', 'research/medium solo-review solo solo-review sources', 'research/medium solo solo solo-review sources'],
   ['Write a blog post announcing the Tide headphones', 'writing/small answer answer answer reread', 'writing/small answer answer answer reread'],
   ['Review my pull request for the cart refactor', 'review/small answer answer answer challenge', 'review/small answer answer answer challenge'],
   ['Deploy the site', 'other/small answer answer answer none', 'other/small answer answer answer none'],
@@ -241,7 +242,9 @@ export default async function (c: Ctx): Promise<void> {
   const p = (text: string): TaskProfile => taskProfile(text)
   const routes = (text: string): TaskRoute[] => [taskRoute(p(text), { hands: true }), taskRoute(p(text), { hands: false }), taskRoute(p(text), { hands: true, max: true })]
   const makes = (reading: string): boolean => /^(?:bug|build|design|writing)\//.test(reading)
-  const changed = (rows: Row[]): number => rows.filter(([, before, now]) => before !== now.split(' +')[0]).length
+  // What 9.0 changed on purpose is left out of the comparison: ordinary work no longer goes past a second pair of eyes in Auto.
+  const moved = (before: string, now: string): boolean => before !== now.split(' +')[0] && before.replace(' solo-review solo solo-review ', ' solo solo solo-review ') !== now.split(' +')[0]
+  const changed = (rows: Row[]): number => rows.filter(([, before, now]) => moved(before, now)).length
 
   // ───────────── the five readings that were wrong in 5.9 ─────────────
   c.same('probe: "Which model should I use to fix the checkout bug?" is a question about a bug, answered, not bug work', [p('Which model should I use to fix the checkout bug?').kind, p('Which model should I use to fix the checkout bug?').about, ...routes('Which model should I use to fix the checkout bug?')], ['question', 'bug', 'answer', 'answer', 'answer'])
@@ -252,14 +255,14 @@ export default async function (c: Ctx): Promise<void> {
   const plan = p('Write a migration plan only. Do not edit or run anything.')
   c.check('probe: "Write a migration plan only. Do not edit or run anything." keeps its work and rules out both running and editing', plan.kind === 'technical' && plan.skipRun === true && plan.noEdit === true && !plan.advice, JSON.stringify(plan))
   const startup = p('Please make our startup screen look good.')
-  c.check('probe: "Please make our startup screen look good." is design work proved on the rendered screen', startup.kind === 'design' && startup.check === 'render' && !startup.advice && routes('Please make our startup screen look good.').join() === 'solo-review,solo,solo-review', JSON.stringify(startup))
+  c.check('probe: "Please make our startup screen look good." is design work proved on the rendered screen', startup.kind === 'design' && startup.check === 'render' && !startup.advice && routes('Please make our startup screen look good.').join() === 'solo,solo,solo-review', JSON.stringify(startup))
 
   // ───────────── an answer is not a change ─────────────
   c.check('advice: every question about work is answered, in Auto and in Max, with nothing to run and nothing handed out', ADVICE.every(([text]) => p(text).kind === 'question' && p(text).advice === true && p(text).check === 'none' && routes(text).every((r) => r === 'answer')))
   c.check('advice: each says what it is about, so a note can speak of the subject without making it a task', ADVICE.filter(([text]) => !p(text).about).length <= 3 && ADVICE.every(([text]) => p(text).about !== 'question'), ADVICE.filter(([text]) => !p(text).about).map(([text]) => short(text)).join(' | '))
   c.check('advice: Auto sends no way-of-working note ahead of any of them', ADVICE.every(([text]) => autoNote(p(text), { team: true, spawn: true }).note === ''))
   c.check('advice: before, most of them read as work to do', ADVICE.filter(([, before]) => makes(before)).length >= ADVICE.length * 0.7, `${ADVICE.filter(([, before]) => makes(before)).length} of ${ADVICE.length} read as a bug, a build, a design or writing in 5.9; ${ADVICE.filter(([, before]) => /solo-review|attempts/.test(before)).length} of them with a reviewer or competing attempts`)
-  c.check('advice: a short question that is a decision or a lookup stays one head, with no reviewer; asked for as research, it keeps its reviewer', DECISIONS.slice(0, 3).every(([text]) => p(text).advice === true && routes(text).every((r) => r === 'solo' || r === 'answer')) && !p(DECISIONS[3][0]).advice && routes(DECISIONS[3][0])[0] === 'solo-review')
+  c.check('advice: a short question that is a decision or a lookup stays one head, with no reviewer; asked for as research, it is checked by the one who did it, and by another only in Max', DECISIONS.slice(0, 3).every(([text]) => p(text).advice === true && routes(text).every((r) => r === 'solo' || r === 'answer')) && !p(DECISIONS[3][0]).advice && routes(DECISIONS[3][0]).join() === 'solo,solo,solo-review')
   c.check('"How would you …" asks; the same words as an instruction ask for the work', p('How would you fix the login bug?').kind === 'question' && p('Fix the login bug').kind === 'bug' && p('How would you design the onboarding flow?').kind === 'question' && p('Design the onboarding flow').kind === 'design')
 
   // ───────────── a diagnosis ─────────────
@@ -290,11 +293,12 @@ export default async function (c: Ctx): Promise<void> {
   c.check('looks: work on how something looks is proved on the rendered screen, whatever verb asks for it', ['Please make our startup screen look good.', 'Polish the onboarding flow', 'Can you make the pricing page feel more premium?', 'Restyle the sidebar', 'The header looks off on mobile, fix it', 'Implement the new settings page and make it look great', 'Make the dashboard look better and add a chart'].every((t) => p(t).check === 'render'))
   c.check('looks: and the note for it asks for the rendered screen', /rendered screen/.test(autoNote(startup, { team: true, spawn: true }).note) && /Evidence that counts: the rendered screen you looked at/.test(autoNote(startup, { team: true, spawn: true }).note))
   c.check('looks: a named test still wins, and words about code or a language are not about a screen', p('The header looks off on mobile, fix it until the snapshot tests pass').check === 'tests' && p('Make the code look cleaner').kind === 'build' && p('Make the code look cleaner').check === 'tests' && p('Translate the README to Polish.').kind === 'writing' && p('The PR looks good, merge it.').kind === 'other')
-  c.same('looks: changing one named property is a small change in one head; designing something is not', [core(p('Change the logo color to blue')), core(p('Update the icon in the sidebar')), core(p('Design a landing page for Harbor Audio headphones'))], ['design/small solo solo solo render', 'design/small solo solo solo render', 'design/medium solo-review solo solo-review render'])
+  c.same('looks: changing one named property is a small change in one head; designing something is not', [core(p('Change the logo color to blue')), core(p('Update the icon in the sidebar')), core(p('Design a landing page for Harbor Audio headphones'))], ['design/small solo solo solo render', 'design/small solo solo solo render', 'design/medium solo solo solo-review render'])
   c.check('looks: a simple request for a review is one answer, with no handoff', core(p('Could you review the onboarding design and suggest improvements?')) === 'review/small answer answer answer challenge')
 
   // ───────────── nothing else moved ─────────────
-  c.check(`kept: all ${KEPT.length} requests brief56 reads, and the short replies, read exactly as in 5.9`, KEPT.every(([, before, now]) => before === now.split(' +')[0]), KEPT.filter(([, before, now]) => before !== now.split(' +')[0]).map(([text]) => short(text)).join(' | '))
+  c.check(`kept: all ${KEPT.length} requests brief56 reads, and the short replies, read exactly as in 5.9`, KEPT.every(([, before, now]) => !moved(before, now)), KEPT.filter(([, before, now]) => moved(before, now)).map(([text]) => short(text)).join(' | '))
+  c.check('kept: and the only ones that no longer go past a second pair of eyes are neither risky nor hard', KEPT.filter(([, before, now]) => before !== now.split(' +')[0]).length === 3 && all.every(([text]) => taskRoute(p(text), { hands: true }) !== 'solo-review' || p(text).risky || p(text).hard))
   c.check('kept: requests read as in 5.9, except where 5.9 read a request as a question or missed that it is about looks', changed(REQUESTS) <= 4, `${changed(REQUESTS)} of ${REQUESTS.length} changed`)
   c.same('before and after: the readings that changed from 5.9, by group', Object.fromEntries(groups.map(([name, rows]) => [name, `${changed(rows)} of ${rows.length}`])), {
     'questions about work': '38 of 43',
