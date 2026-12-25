@@ -56,8 +56,10 @@ export interface BriefingContext {
   hasTools: boolean
   /** Which hands this agent has: a browser of its own, the computer's mouse and keyboard, the person's own browser. */
   hands: { browser: boolean; computer: boolean; yourBrowser?: boolean }
-  /** Team talk is kept cheap: reports are read together, notes wait, quick questions go to the lightest model. */
+  /** Team talk is kept cheap: a note to someone free waits a moment, quick questions go to the lightest model. */
   lightTalk?: boolean
+  /** The person chose to have finished reports read together (settings.holdReports). */
+  holdReports?: boolean
   /** Each provider's model menu in the provider's own words, ready to print. Empty when unknown. */
   menus: { claude: string; chatgpt: string; gemini?: string }
   /**
@@ -1168,7 +1170,7 @@ Assign disjoint files and review questions. Check dependencies before simultaneo
 ## While work is out
 - Tell the user in one line who does what, then go on with your own part. Do not do again what you handed out.
 - Line up dependent work with \`after\`: it starts by itself and is handed the reports it needs.
-- \`assign_task\` returns at once, and a report comes to you by itself as a <task-result>, while you work or in a new turn. Never wait, sleep or poll \`task_status\` for one: go on with your own part, and end your turn when that is done. Until a report is in, its result is unknown. When one needs nothing from you yet, say so in a few words and end the turn.
+- \`assign_task\` returns at once, and ${ctx.holdReports ? 'the reports come to you by themselves as <task-result>s, together once everything you handed out is in (at once when there is trouble)' : 'a report comes to you by itself as a <task-result>, while you work or in a new turn'}. Never wait, sleep or poll \`task_status\` for one: go on with your own part, and end your turn when that is done. Until a report is in, its result is unknown. When one needs nothing from you yet, say so in a few words and end the turn.
 ${ctx.lightTalk ? '- An \`ask\` is answered quickly on a light model. For a deeper answer set depth to “careful”.\n' : ''}- Answer as soon as the result stands and is checked. Call off what can no longer change it with \`cancel_task\`.
 - After <recovery>, check what resumed and continue from the last verified state.` +
     methodsSection(ctx) +

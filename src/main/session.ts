@@ -199,6 +199,8 @@ export interface SessionHost {
   turnContext?(session: AgentSession): string | undefined
   /** What a program started ahead of time was built from outside the chat: the files it read as it started, the sign-in, settings. */
   warmStamp?(session: AgentSession): string
+  /** A program started ahead of time has its first message, and with it the briefing it was built with. */
+  briefed?(session: AgentSession): void
   /**
    * A string when this turn should start a fresh conversation (the old one is let go): the handover
    * to put ahead of the turn's own words, possibly empty. Null or undefined: carry on as before.
@@ -917,7 +919,8 @@ export class AgentSession implements RuntimeHost {
       // Direct and team turns expose different tools even on the same model.
       const spec = this.shapeKey(next.run)
       // A program started ahead of time is used only if nothing it was built from has changed since.
-      if (this.warm !== null) {
+      const ahead = this.warm !== null
+      if (ahead) {
         if (this.warm !== this.warmKey()) this.stale = true
         this.warm = null
       }
@@ -925,6 +928,7 @@ export class AgentSession implements RuntimeHost {
         this.stale = false
         this.dropProgram()
       }
+      if (ahead && this.runtime) this.host.briefed?.(this)
       if (!this.runtime) {
         this.setState({ phase: 'starting', activity: 'Waking up', model: undefined, requestedModel: undefined, requestedEffort: undefined })
         this.runtime = this.host.buildRuntime(this, next.run)
@@ -1011,6 +1015,11 @@ export class AgentSession implements RuntimeHost {
   /** A program was started ahead of time and no message has reached it. */
   get prepared(): boolean {
     return this.warm !== null && !!this.runtime
+  }
+
+  /** The program being built is started ahead of time: whether a message will ever reach it is not known. */
+  get startsAhead(): boolean {
+    return !!this.drafting
   }
 
   /**

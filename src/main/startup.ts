@@ -1,14 +1,17 @@
-// What Claude Code takes from a folder as it starts. Project settings (hooks) and MCP servers there run
-// commands before any message, so a program is started ahead of Send only where there are none, or
-// where the person has already sent a message with this account and they have not changed since.
+// What Claude Code and the ChatGPT program take from a folder as they start. Project settings (hooks) and MCP
+// servers there run commands before any message, so a program is started ahead of Send only where there are none,
+// or where the person has already sent a message with this account and they have not changed since.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { Provider } from '@shared/types'
 import { readJson, writeJson } from './util'
 
 /** Files that can run something as the program starts. */
 const RUNS = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json']
+/** The same for the ChatGPT program: a project's own settings can name MCP servers and hooks. */
+const CODEX_RUNS = ['.codex/config.toml', '.codex/hooks.json']
 const UNREADABLE = 'unreadable'
 
 const same = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
@@ -94,10 +97,12 @@ const mark = (entries: (string | null)[]): string => {
 }
 
 /** '' for a plain folder; otherwise a mark of each file there, or above it below the home folder, that can run something at start. */
-export function startupMark(cwd: string, home = os.homedir()): string {
+export function startupMark(cwd: string, home = os.homedir(), provider: Provider = 'claude'): string {
   // The home folder by both its names, or a home reached through a link would count the person's own settings.
   const homes = [path.resolve(home), real(home)]
   return mark(folders(cwd, homes).flatMap((dir) => {
+    // The .codex folder at home is the person's own too: every program they start reads it.
+    if (provider === 'chatgpt') return homes.some((h) => same(dir, h)) ? [] : CODEX_RUNS.map((name) => entry(path.join(dir, name)))
     // In the home folder itself, .claude/ is the person's own, not a folder's.
     if (homes.some((h) => same(dir, h))) return [entry(path.join(dir, '.mcp.json'))]
     return [...RUNS.map((name) => entry(path.join(dir, name), name !== '.mcp.json')), ...plugins(dir)]
@@ -195,8 +200,8 @@ export class StartupSeen {
   }
 
   /** A message was sent: whatever this folder runs at start, it runs for that message. */
-  sent(accountId: string, cwd: string): void {
-    const now = startupMark(cwd)
+  sent(accountId: string, cwd: string, provider: Provider = 'claude'): void {
+    const now = startupMark(cwd, undefined, provider)
     const key = this.key(accountId, cwd)
     if ((this.seen[key] || '') === now) return
     if (now && now !== UNREADABLE) this.seen[key] = now
@@ -205,8 +210,8 @@ export class StartupSeen {
   }
 
   /** May a program be started here before the message is sent? */
-  early(accountId: string, cwd: string): boolean {
-    const now = startupMark(cwd)
+  early(accountId: string, cwd: string, provider: Provider = 'claude'): boolean {
+    const now = startupMark(cwd, undefined, provider)
     return !now || (now !== UNREADABLE && this.seen[this.key(accountId, cwd)] === now)
   }
 }

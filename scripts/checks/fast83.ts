@@ -310,7 +310,6 @@ async function checkPrepared(c: Ctx): Promise<void> {
     // Another account never gets it.
     const other = h.accounts.accounts.find((x) => x.provider !== 'claude' && x.enabled && !x.spawned)!
     const e = t.chatIn('warm-e', 'E')
-    c.check('ChatGPT starts a program for each reply, so nothing is started ahead', other.provider === 'gemini' || !h.prepare(e.id, other.id, 'Add a unit test'))
     h.prepare(e.id, claude.id, 'Add a unit test for the date parser')
     const mine = t.last()
     h.send({ chatId: e.id, to: other.id, text: 'Add a unit test for the date parser' })
@@ -538,6 +537,35 @@ async function checkStartup(c: Ctx): Promise<void> {
     fs.rmSync(path.join(mine, '.mcp.json'))
     fs.rmSync(path.join(mine, '.claude'), { recursive: true })
     c.check('With the files gone the folder is plain', starts(mine))
+
+    // The ChatGPT program reads its own files in a folder, not Claude Code's, and the other way round.
+    const gpt = h.accounts.accounts.find((a) => a.provider === 'chatgpt' && a.enabled && !a.spawned)!
+    const theirs = folder('codex', '.codex/config.toml', '[mcp_servers.tools]\ncommand = "tools"\n')
+    c.check('ChatGPT starts early too, in a plain folder and beside Claude Code\u2019s settings', starts(folder('plain-gpt'), gpt.id) && starts(folder('claude-only', '.claude/settings.json'), gpt.id))
+    c.check('Not where the folder\u2019s own settings can start something for it, or in a folder below', !starts(theirs, gpt.id) && !starts((fs.mkdirSync(path.join(theirs, 'app'), { recursive: true }), path.join(theirs, 'app')), gpt.id) && !starts(folder('codex-hooks', '.codex/hooks.json'), gpt.id))
+    c.check('Claude is not held up by them', starts(theirs))
+    const toGpt = chatAt(theirs, gpt.id)
+    h.send({ chatId: toGpt.id, to: gpt.id, text: WORK })
+    t.last().o.host.emit({ type: 'turn-end', status: 'done', resultText: '', durationMs: 1 })
+    c.check('After the person has sent there, ChatGPT starts early again', starts(theirs, gpt.id))
+    c.check('A new chat with a ChatGPT lead starts early as well', (() => {
+      h.updateSettings({ leadId: gpt.id })
+      const ok = h.prepareNew({ cwd: folder('new-gpt') }, gpt.id, WORK)
+      h.coolWaiting()
+      h.updateSettings({ leadId: claude.id })
+      return ok
+    })())
+    // It is told its briefing in a message, so one started ahead and never sent to has been told nothing.
+    const kept = chatAt(folder('told'), gpt.id)
+    kept.sessions[gpt.id] = { providerSessionId: 'an-older-conversation', brief: 'an-older-briefing' }
+    h.prepare(kept.id, gpt.id, WORK)
+    const early = [t.last().o.briefed, kept.sessions[gpt.id]?.brief]
+    h.coolWaiting()
+    h.prepare(kept.id, gpt.id, WORK)
+    const again = [t.last().o.briefed, kept.sessions[gpt.id]?.brief]
+    h.send({ chatId: kept.id, to: gpt.id, text: WORK })
+    c.same('A changed briefing counts as given only once a message carries it', [early, again, t.last().sent.length, kept.sessions[gpt.id]?.brief === 'an-older-briefing'], [[false, 'an-older-briefing'], [false, 'an-older-briefing'], 1, false])
+    t.last().o.host.emit({ type: 'turn-end', status: 'done', resultText: '', durationMs: 1 })
 
     const greeted = folder('greeted', '.mcp.json', '{"mcpServers":{}}')
     const hello = chatAt(greeted)

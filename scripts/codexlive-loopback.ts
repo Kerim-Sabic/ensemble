@@ -658,6 +658,45 @@ process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n'
     pass(`An outside service: same call, same answer ("${String(out[1][1]).slice(0, 60)}"), and its program ends with the agent, also when Codex is killed.`)
   },
 
+  async ahead() {
+    // Started while the person types: Send finds it waiting, and one never sent to leaves no conversation behind.
+    const saved = (): number => {
+      const at = path.join(root, 'sessions')
+      return fs.existsSync(at) ? (fs.readdirSync(at, { recursive: true }) as string[]).filter((f) => f.includes(path.sep + 'rollout-') && fs.readFileSync(path.join(at, f), 'utf8').includes('ahead-folder')).length : 0
+    }
+    const cwd = path.join(root, 'ahead-folder')
+    fs.mkdirSync(cwd, { recursive: true })
+    const waits: number[] = []
+    let id = ''
+    for (let i = 0; i < 5; i++) {
+      // The last ones carry a conversation on, as a chat opened again does.
+      const a = new Agent('new', { cwd, briefing: 'You are a fixture.', ...(i > 2 ? { resumeId: id, briefed: true } : {}) })
+      a.rt.prepare!()
+      const live = a.rt as unknown as { openId: string | null }
+      await until('the program to be ready', () => !!live.openId)
+      await pause(150)
+      assert.equal(a.events.length, 0, 'nothing is said before a message goes')
+      const at = a.send(`ahead-${i} [[plain]]`)
+      const end = await a.end()
+      assert.equal(end.status, 'done')
+      waits.push(Math.round(carrying(`ahead-${i}`)!.at - at))
+      assert.equal(copies(`ahead-${i}`), 1)
+      if (i <= 2) id = a.session
+      else assert.ok(users(carrying(`ahead-${i}`)!).some((u) => u.includes('ahead-2')), 'the earlier words are there')
+      a.rt.dispose()
+    }
+    const before = saved()
+    const asked = requests.length
+    const never = new Agent('new', { cwd })
+    never.rt.prepare!()
+    await until('the unused program to be ready', () => !!(never.rt as unknown as { openId: string | null }).openId)
+    never.rt.dispose()
+    await pause(300)
+    assert.equal(saved(), before, 'an unused program leaves no conversation on disk')
+    assert.equal(requests.slice(asked).filter((r) => users(r).some((u) => u.includes('ahead-folder'))).length, 0)
+    pass(`Started while typing: the first message reaches the model in ${median(waits)} ms (${Math.min(...waits)} to ${Math.max(...waits)}), nothing is sent before it, and an unused start leaves nothing behind.`)
+  },
+
   async speed() {
     const a = new Agent('new', { speed: 'priority', effort: 'high' })
     await a.turn('quick [[plain]]')

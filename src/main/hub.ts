@@ -2145,6 +2145,7 @@ export class Hub implements SessionHost {
       hasTools,
       hands: hasTools ? this.hands.abilities() : { browser: false, computer: false },
       lightTalk: this.settings.lightTalk,
+      holdReports: this.settings.holdReports === true,
       menus: { claude: this.menu('claude'), chatgpt: this.menu('chatgpt'), gemini: this.guard.unattended(chat) ? '' : this.menu('gemini') },
       vault: vault
         ? {
@@ -2246,10 +2247,8 @@ export class Hub implements SessionHost {
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
     this.briefs.set(session.key, brief)
     const briefed = kept?.providerSessionId ? kept.brief === brief : undefined
-    if (kept?.providerSessionId && !briefed) {
-      chat.sessions[account.id] = { ...kept, brief }
-      this.saveChats()
-    }
+    // One started while the person types has been told nothing yet: that counts once a message goes (session.dispatch).
+    if (!session.startsAhead) this.briefed(session)
     const options = {
       account,
       configDir: account.configDir,
@@ -2286,6 +2285,16 @@ export class Hub implements SessionHost {
     if (account.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
+  }
+
+  /** This agent has been given the briefing it runs on: a conversation carried on later is not told it a second time. */
+  briefed(session: AgentSession): void {
+    const { chat, account } = session
+    const kept = chat.sessions[account.id]
+    const brief = this.briefs.get(session.key)
+    if (!kept?.providerSessionId || kept.brief === brief) return
+    chat.sessions[account.id] = { ...kept, brief }
+    this.saveChats()
   }
 
   onSessionId(session: AgentSession, id: string): void {
@@ -3744,7 +3753,7 @@ ${task.brief}`.slice(0, 3000)
 
   /**
    * The person is typing: the program their message will go to is started now, so Send does not wait
-   * for it. Claude only (ChatGPT starts one for each reply). Nothing reaches a model. True when ready.
+   * for it. Claude and ChatGPT, whose programs stay for the whole chat. Nothing reaches a model. True when ready.
    */
   prepare(chatId: string, to: string, draft = ''): boolean {
     const chat = this.chats.get(chatId)
@@ -3761,7 +3770,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /**
-   * The same for a chat that does not exist yet. Only the plain case, a Claude lead in Auto: the chat
+   * The same for a chat that does not exist yet. Only the plain case, a Claude or ChatGPT lead in Auto: the chat
    * is drafted, its program started, and both are kept out of the list, the disk and the screen.
    * createChat hands that chat over if nothing it was built from has changed, and closes it if not.
    */
@@ -3812,7 +3821,7 @@ ${task.brief}`.slice(0, 3000)
       this.settings,
       this.folders.find((f) => f.id === chat.folderId) || null,
       [account.configDir, account.model, account.effort, account.enabled, this.accounts.isReady(account.id)],
-      this.host.demo ? null : this.connectors.forClaude(base, ownConnectors(base)),
+      this.host.demo ? null : account.provider === 'chatgpt' ? this.connectors.forCodex(base) : this.connectors.forClaude(base, ownConnectors(base)),
       this.brief(chat, account, true),
       this.warmStamp(session),
     ])).digest('hex')
@@ -3847,12 +3856,12 @@ ${task.brief}`.slice(0, 3000)
   }
 
   private mayPrepare(chat: Chat, account: Account, text: string): boolean {
-    if (!account.enabled || account.spawned || account.provider !== 'claude' || account.effort === 'persistent' || text.startsWith('/')) return false
+    if (!account.enabled || account.spawned || !['claude', 'chatgpt'].includes(account.provider) || account.effort === 'persistent' || text.startsWith('/')) return false
     if (!this.accounts.isReady(account.id) || this.accounts.limitedUntil(account.id)) return false
     if (chat.watchId || chat.shared || chat.imported || chat.recovery || chat.goal || chat.sessions[account.id]?.fork ||
       this.guard.gateFor(chat.id, account.id) || !exists(chat.cwd)) return false
     // Starting it runs the folder's own hooks and MCP servers: not before a message, unless sent once already.
-    if (!this.startup.early(account.id, chat.cwd)) return false
+    if (!this.startup.early(account.id, chat.cwd, account.provider)) return false
     // An effort the model does not have is said in the chat when the program is built: not while someone types.
     return !account.effort || effortAvailable(selectedModel(this.choices(account), account.model), account.effort)
   }
@@ -4057,7 +4066,7 @@ ${task.brief}`.slice(0, 3000)
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel, scopeFilm(scope))
-    let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + this.timeFor(chat, account, control ? undefined : req.readyIn, item.id) + text + files
+    let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + this.timeFor(chat, account, control ? undefined : req.readyIn, item) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -4199,7 +4208,7 @@ ${task.brief}`.slice(0, 3000)
     } : undefined
     // From here the folder's start-up files run for a message of the person's. Not for a quick reply or a
     // bare one: its program starts no MCP server, so the person has not seen what the folder's would do.
-    if (account.provider === 'claude' && !goalIn && !loopIn && !chat.watchId && !light?.briefReply && !jsonOnly) this.startup.sent(account.id, chat.cwd)
+    if ((account.provider === 'claude' || account.provider === 'chatgpt') && !goalIn && !loopIn && !chat.watchId && !light?.briefReply && !jsonOnly) this.startup.sent(account.id, chat.cwd, account.provider)
     // A follow-up stays in the running conversation. Its effort goes down only where the model keeps
     // what it has read across the change: elsewhere the whole conversation would be read again.
     const lighter = followUp && !leadIn && !account.effort && account.provider === 'claude' &&
@@ -5683,10 +5692,11 @@ ${task.brief}`.slice(0, 3000)
   })
 
   /** "Ready in 20 minutes" with a message: the line that goes ahead of its words. The clock is the lead's; a teammate asked directly only gets the line. */
-  private timeFor(chat: Chat, account: Account, minutes: number | undefined, itemId: string): string {
+  private timeFor(chat: Chat, account: Account, minutes: number | undefined, item: Extract<Item, { kind: 'user' }>): string {
     if (!minutes || !Number.isFinite(minutes) || minutes <= 0) return ''
     const now = this.clockwork.now()
-    const box = this.lead(chat)?.id === account.id ? this.setTimeBox(chat.id, minutes, itemId).timeBox! : { from: now, at: now + minutes * 60_000 }
+    const box = this.lead(chat)?.id === account.id ? this.setTimeBox(chat.id, minutes, item.id).timeBox! : { from: now, at: now + minutes * 60_000 }
+    item.readyBy = box.at
     return `${boxLine(box, now)}\n\n`
   }
 
@@ -6665,9 +6675,13 @@ ${task.brief}`.slice(0, 3000)
     if (waitingOn.length) {
       return `Task ${task.id} is lined up for ${who}. It starts by itself when ${waitingOn.join(' and ')} ${waitingOn.length === 1 ? 'is' : 'are'} done, and their reports go to ${to.name} with the brief. Its own report will reach you as a <task-result> message.`
     }
-    const ahead = this.session(chat, to).busy ? ' They are busy, so it starts when their current work ends.' : ''
+    // Waiting behind someone while another sits free is time lost: the lead is told who that is.
+    const busy = this.session(chat, to).busy
+    const free = busy && !auto && isLead ? this.pick(chat, { exclude: [from.id, to.id], provider: to.provider, spareLead: true, roomy: true }) : null
+    const ahead = !busy ? '' : ' They are busy, so it starts when their current work ends.' +
+      (free && !this.session(chat, free).busy ? ` ${free.name} is free now: unless this needs ${to.name}, call it off with cancel_task and hand it to ${free.name}.` : '')
     this.begin(task)
-    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.`
+    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, ${this.settings.holdReports ? 'together with the others once everything you handed out is in' : 'handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn'}. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.`
   }
 
   // ----- starting agents inside a chat -----
@@ -7689,7 +7703,7 @@ ${task.brief}`.slice(0, 3000)
       {
         name: 'message',
         description:
-          'Pass a teammate a piece of information they need. It is a note, not a request for work: no report comes back, and they read it when their current work ends. Anyone in the chat can be written to, whoever started them. To get work done and a report returned, hand out a task instead.',
+          'Pass a teammate a piece of information they need. It is a note, not a request for work: no report comes back. Someone at work reads it between two of their steps where they can, someone free within a minute. Anyone in the chat can be written to, whoever started them. To get work done and a report returned, hand out a task instead.',
         schema: { to: z.string().describe(`The teammate's name, as shown in the roster, or "all" for everyone in the chat`), text: z.string().describe('The note, written so it makes sense without this conversation') },
         run: async (a) => this.deliver(chat, me, a as { to: string; text: string }),
       },
@@ -8366,7 +8380,7 @@ ${task.brief}`.slice(0, 3000)
   private worktreeNote(task: Task): string {
     const wt = task.worktree
     if (wt?.state !== 'active') return ''
-    return `\n\nNote from the app: this task has its own git worktree, a separate checkout of the project on branch \`${wt.branch}\` (made from \`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the user reviews the changes and merges them. A new worktree has no installed dependencies; install them there if you need to run or test anything (pnpm and npm reuse what they have downloaded before).`
+    return `\n\nNote from the app: this task has its own git worktree, a separate checkout of the project on branch \`${wt.branch}\` (made from \`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the user reviews the changes and merges them. A new worktree has no installed dependencies. If you will run or test anything, start installing them there first and read the code while that runs (pnpm and npm reuse what they have downloaded before).`
   }
 
   /** The worktrees a teammate's program may work in: those of its tasks in this chat that are not closed yet. */
@@ -8405,8 +8419,9 @@ ${task.brief}`.slice(0, 3000)
     if (minutes && Number.isFinite(minutes) && minutes > 0) chat.timeBox = { from: now, at: now + Math.min(minutes, 24 * 60) * 60_000, itemId: itemId ?? running?.itemId }
     else if (running) chat.timeBox = { ...running, ended: 'cleared', endedAt: now }
     else return chat
-    // With a message it is said there. Changed by itself, the lead is told once.
+    // With a message it is said there. Changed by itself, the lead is told once, and the message it came with shows the new time.
     this.clockwork.set(chat, !!itemId)
+    if (!itemId && running?.itemId) this.sessions.get(`${chat.id}:${this.lead(chat)?.id}`)?.patch(running.itemId, { readyBy: chat.timeBox?.ended ? 0 : chat.timeBox?.at })
     this.saveChats()
     this.emit({ type: 'chat', chat })
     return chat
