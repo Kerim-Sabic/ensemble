@@ -13,6 +13,13 @@ export const onStage = (v: View): boolean => STAGE.has(v)
 /** These draw who is at work themselves, so the chat's own line above the message box can rest. */
 export const showsWork = (v: View | null | undefined): boolean => v === 'live' || v === 'team' || v === 'flow'
 
+/**
+ * The one agent whose own row in the chat on screen says all there is to say: nobody else is at work, has been given
+ * work or was at work during this request, nothing it started still runs, and nobody waits for the person.
+ */
+export const alone = (f: { running: string[]; focus: string | undefined; handed: boolean; resting: boolean; asks: boolean; joined: boolean }): string | null =>
+  f.running.length === 1 && f.running[0] === f.focus && !f.handed && !f.resting && !f.asks && !f.joined ? f.running[0] : null
+
 /** The title bar's tabs: always these, always in this order, each with its key. An empty one is dimmed, never left out. */
 export const STAGE_TABS = [
   { value: 'chat', label: 'Chat', key: '1', what: 'What you and the team said' },
@@ -137,6 +144,20 @@ export function replyOf(leadRows: readonly Item[], tasks: Task[], from: number, 
   const cut = stoppedAfter(last, tasks, next)
   const took = (start ? Math.max(last.durationMs, last.ts - start) : last.durationMs) + (cut ? cut - last.ts : 0)
   return { ending: cut || last.status === 'interrupted' ? 'stopped' : last.status === 'error' ? 'failed' : 'done', took }
+}
+
+/** Whose reply says how it ended: the lead's, or, when the person wrote to someone else and the lead took no part, the last one's who answered. */
+export function replyRows(rows: Readonly<Record<string, Item[]>>, leadId: string | undefined, from: number, to: number): readonly Item[] {
+  const inside = (i: Item): boolean => i.ts >= from && i.ts <= to + 1500
+  const lead = (leadId && rows[leadId]) || []
+  if (lead.some(inside)) return lead
+  let best: readonly Item[] = lead
+  let at = 0
+  for (const list of Object.values(rows)) {
+    const end = list.findLast((i) => i.kind === 'turn' && inside(i))
+    if (end && end.ts > at) [best, at] = [list, end.ts]
+  }
+  return best
 }
 
 // ───────────── no disk paths in words ─────────────

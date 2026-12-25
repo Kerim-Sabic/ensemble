@@ -1,7 +1,7 @@
 // The room beside the chat (9.0): how it is shared, the tabs and their keys, what opens there by itself and when the
 // person is left alone, how finished work is named, and where the buttons for an agent that waits are.
 import {
-  askPlace, askWords, chatWidth, ENDINGS, GAP, nextStage, offersResult, onStage, plainPaths, readyWords, replyOf, ROOM_FOR_BOTH,
+  alone, askPlace, askWords, chatWidth, ENDINGS, GAP, nextStage, offersResult, onStage, plainPaths, readyWords, replyOf, replyRows, ROOM_FOR_BOTH,
   showsWork, STAGE_TABS, tabForKey, tabOf, worthShowing, type StageFacts,
 } from '../../src/renderer/src/lib/stage'
 import type { ResultState, Shown } from '../../src/shared/preview'
@@ -53,6 +53,12 @@ export default function checks(c: Ctx): void {
   c.same('stage: a result not yet seen is offered in a line only where no chat is on screen, whose card would show it', [offersResult('live', thing('a'), 0, false), offersResult('live', thing('a'), 0, true), offersResult('result', thing('a'), 0, false), offersResult('live', thing('a'), at, false), offersResult('live', undefined, 0, false)], [true, false, false, false, false])
   c.same('stage: and the line names what it is', (['page', 'app', 'picture', 'video', 'document'] as const).map((kind) => readyWords({ kind })), ['The page is ready', 'The app is ready', 'The picture is ready', 'The video is ready', 'The result is ready'])
 
+  // ---- one agent alone says what it is on in its own reply ----
+  const solo = (more: Partial<Parameters<typeof alone>[0]> = {}): string | null => alone({ running: ['a'], focus: 'a', handed: false, resting: false, asks: false, joined: false, ...more })
+  c.same('stage: the strip above the box stays away while one agent works alone in the chat on screen', solo(), 'a')
+  c.same('stage: it comes with a second one, handed-out work, something left running, a question, or when another chat is on screen', [solo({ running: ['a', 'b'] }), solo({ handed: true }), solo({ resting: true }), solo({ asks: true }), solo({ focus: 'b' }), solo({ running: [] })], [null, null, null, null, null, null])
+  c.same('stage: once it was there it stays until the work is over', solo({ joined: true }), null)
+
   // ---- how a piece of work ended, counted as the card under the answer counts it ----
   const asked = (ts: number, more: Record<string, unknown> = {}): Item => ({ id: `u${ts}`, kind: 'user', ts, text: 'go', ...more } as Item)
   const turn = (status: 'done' | 'interrupted' | 'error', ts: number): Item => ({ id: `t${ts}`, kind: 'turn', ts, status, durationMs: 1000 } as Item)
@@ -65,6 +71,9 @@ export default function checks(c: Ctx): void {
   c.same('ending: a word said while it worked starts no new count', reply([asked(at), asked(at + 3000, { steered: true }), turn('done', at + 4000)]), { ending: 'done', took: 4000 })
   c.same('ending: stopped before the lead said a word', reply([asked(at)], [task('cancelled', at + 10, at + 500)]), { ending: 'stopped', took: 10_000 })
   c.same('ending: what happened before this piece of work is not part of it', reply([asked(at - 20_000), turn('interrupted', at - 15_000), asked(at), turn('done', at + 6000)]), { ending: 'done', took: 6000 })
+  const team = { a: [asked(at - 9000), turn('done', at - 8000)], b: [asked(at), turn('interrupted', at + 4000)] }
+  c.same('ending: written to someone else than the lead, it is that one’s reply that counts, also when it was stopped', replyOf(replyRows(team, 'a', at, at + 4000), [], at, at + 4000), { ending: 'stopped', took: 4000 })
+  c.same('ending: with the lead in it, the lead’s', replyRows({ ...team, a: [asked(at + 100)] }, 'a', at, at + 4000).length, 1)
   c.same('ending: the words', [ENDINGS.done, ENDINGS.stopped, ENDINGS.failed], ['Done in', 'Stopped after', 'Ended after'])
 
   // ---- no disk paths in words ----

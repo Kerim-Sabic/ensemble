@@ -21,6 +21,7 @@ import { EndRow } from './EndRow'
 import { Made } from '../result/MadeCards'
 import { QuoteAnswer } from '../result/QuoteAnswer'
 import { requestStart } from '../ultra/activity'
+import { LoneLine } from '../live/LoneLine'
 import { FoldRow } from './FoldRow'
 import { inOrder, settle, type FoldBlock, type ViewBlock } from './settle'
 
@@ -181,6 +182,12 @@ export function revealItem(chatId: string, accountId: string, itemId: string): v
 
 // Reachable from the page's console in a measuring run, for scripts/visual/perf-window.json.
 if ((window as { __ensemblePerf?: unknown }).__ensemblePerf) (window as unknown as { __revealItem: typeof revealItem }).__revealItem = revealItem
+
+/** The newest step has a row that is still running. A message that waits its turn may stand after it. */
+const underWay = (items: Item[]): boolean => {
+  const it = items.findLast((i) => i.kind !== 'user')
+  return it?.kind === 'thinking' ? !!it.streaming : (it?.kind === 'tool' || it?.kind === 'screen') && it.status === 'running'
+}
 
 const idsOf = (b: ViewBlock): string[] => (b.type === 'item' ? [b.item.id] : b.type === 'label' || b.type === 'fold' ? [] : (b.items as { id: string }[]).map((i) => i.id))
 /** How tall a block probably is before it has been drawn. */
@@ -460,6 +467,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
           })}
           <div data-end aria-hidden style={span.bottom > 0 ? { height: span.bottom } : undefined} />
           {!compact && going && <Made chatId={chatId} from={requestStart(items) || 0} by={isLead ? undefined : account?.name} />}
+          {!compact && <LoneLine chatId={chatId} accountId={accountId} said={state?.phase === 'responding' || underWay(items)} />}
           {compact && busy && state && (!runningRow || state.queued > 0) && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
         </div>
       </div>
