@@ -158,11 +158,39 @@ async function atSpeed(speed: string, run: () => Promise<void>): Promise<void> {
 }
 async function parts(c: Ctx): Promise<void> {
   const only = process.env.NOWAIT90_PART // one part on its own while working on it
-  if (!only || only === '1') { await joining(c); await claudeWords(c) }
+  if (!only || only === '1') { await joining(c); await claudeWords(c); await savedFirst(c) }
   if (!only || only === '2') await waking(c)
   if (!only || only === '3') { await ownWork(c); await claudeAlone(c) }
   if (!only || only === '4') { timeRules(c); await timeLimit(c) }
   if (!only || only === '5') await stopHolds(c)
+}
+
+/** The end of a task is on disk before the window hears of it: a crash at that very moment takes nothing back. */
+async function savedFirst(c: Ctx): Promise<void> {
+  const heard: [string, string, string | undefined][] = []
+  const dir = path.join(os.tmpdir(), 'ensemble-auto-nowait90-saved')
+  fs.rmSync(dir, { recursive: true, force: true })
+  const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: (ev) => {
+    if (ev.type !== 'task' || (ev.task.status !== 'done' && ev.task.status !== 'failed')) return
+    let kept: Task | undefined
+    try { kept = (JSON.parse(fs.readFileSync(path.join(dir, 'chats', ev.task.chatId, 'tasks.json'), 'utf8')) as Task[]).find((t) => t.id === ev.task.id) } catch { /* not there */ }
+    heard.push([ev.task.status, kept?.status || 'nothing', kept?.result])
+  } })
+  try {
+    await hub.start()
+    for (const a of await hub.accounts.discover()) if (a.signedIn) hub.accounts.add({ name: a.suggestedName, provider: a.provider, configDir: a.configDir })
+    await hub.accounts.refresh()
+    const b = on(c, hub, dir, hub.createChat({ cwd: c.work, title: 'Northwind saved' }))
+    ask(b, 'Build the Northwind price list and check every figure in it.')
+    b.give(b.lead, b.mates[0], 'Collect the prices')
+    b.give(b.lead, b.mates[1], 'Check the totals')
+    b.run(b.mates[0]).finish('Outcome: done. SAVED-1 collected.')
+    b.run(b.mates[1]).fail('other', 'The program ended')
+    c.check('nowait: when the window hears that a task is done, the disk has its end and its report', heard.some(([s, k, r]) => s === 'done' && k === 'done' && !!r?.includes('SAVED-1')) && heard.every(([s, k]) => s === k), JSON.stringify(heard))
+  } finally {
+    await hub.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 // ───────────── 1. reports and notes join the turn under way ─────────────

@@ -113,10 +113,11 @@ const HEADERS = {
 const ASKED = '/.ensemble/asked'
 
 // Runs before anything of the page's own and takes itself out again. It tells which hosts the policy kept away (the
-// person can then allow the web for this page) and takes away WebRTC, the one way out no content policy covers.
+// person can then allow the web for this page) and takes away WebRTC, the one way out no content policy covers. On one
+// line, so a line number in an error of the page is the one in its file.
 const PRELUDE = `<script>(()=>{const f=window.fetch,seen=new Set();for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceTransport'])try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})}catch(e){}
 document.addEventListener('securitypolicyviolation',e=>{try{const u=new URL(e.blockedURI);if(!/^(https?|wss?):$/.test(u.protocol)||seen.has(u.host)||seen.size>${SITE_LIMITS.asked})return;seen.add(u.host);f('${ASKED}',{method:'POST',body:u.host}).catch(()=>{})}catch(x){}},true);
-document.currentScript.remove()})()</script>`
+document.currentScript.remove()})()</script>`.replace(/\n/g, '')
 
 /** Our script goes first in the page's head, after its doctype so the page keeps its layout mode. */
 export function withPrelude(html: string): string {

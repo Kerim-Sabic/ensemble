@@ -78,7 +78,9 @@ export type RuntimeEvent =
    */
   | { type: 'background'; helpers: string[]; waking?: string | null; gone?: boolean; stopped?: boolean
       /** Everything the agent itself left running in its program, the whole list each time: `by` is the step that started it. */
-      jobs?: { id: string; by?: string; type?: string; what?: string }[] }
+      jobs?: { id: string; by?: string; type?: string; what?: string }[]
+      /** A job that just ended: the step that started it, and how it went. */
+      over?: { by: string; how: 'ok' | 'fail' | 'cut' } }
   /** The program set the agent going again by itself, because something of its own (`job`) ended. It ends with a turn-end like any turn. */
   | { type: 'woke'; job?: string }
   | { type: 'usage'; usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> }
@@ -135,6 +137,11 @@ export interface RuntimeHost {
    */
   askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }>
   askQuestion(questions: QuestionSpec[], signal: AbortSignal): Promise<Record<string, string> | null>
+  /**
+   * A foreground shell command is about to run and will be waited for `timeoutMs`. Words back hold it, once
+   * a turn: it usually takes longer here (src/shared/command-times.ts).
+   */
+  slowCommand?(command: string, timeoutMs: number): string | undefined
 }
 
 /** What a tool hands back: words, and sometimes pictures for the model to look at. */

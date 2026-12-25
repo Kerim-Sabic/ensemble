@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import type { Finding } from '@shared/look'
 import type { Shown, ShownKind, ShownVersion } from '@shared/preview'
 import { mediaKind } from '@shared/tools'
 
@@ -108,16 +109,22 @@ const keyOf = (t: { full?: string; url?: string }): string => {
 }
 
 /** Newest first, with a head start for what an agent put there and for what can be looked at as a whole. */
-export function order(list: Shown[]): Shown[] {
+export function order<T extends Shown>(list: T[]): T[] {
   const rank = (s: Shown): number => s.at + (s.from === 'shown' ? 20 * 60_000 : 0) + (s.kind === 'app' || s.kind === 'page' ? 10 * 60_000 : 0)
   return [...list].sort((a, b) => rank(b) - rank(a))
 }
 
+/** Gone from the disk since then: not shown, and kept for a day in case it comes back. */
+export type Kept = Shown & { away?: number }
+const DAY = 86_400_000
+
 export class ShownStore {
-  private lists = new Map<string, Shown[]>()
+  private lists = new Map<string, Kept[]>()
   private due = new Map<string, NodeJS.Timeout>()
   /** Deleted chats: something still being looked at when its chat went must not bring its folder back. */
   private gone = new Set<string>()
+  /** Lists that are all there: read from their file, or filled from the transcript. */
+  private whole = new Set<string>()
   /** Things an agent is changing right now, by chat: what it writes until it stops or shows it is one version. */
   private going = new Map<string, Map<string, string>>()
 
@@ -129,15 +136,24 @@ export class ShownStore {
 
   /** Whether this chat has a list of its own yet; without one it is worked out from the transcript, once. */
   known(chatId: string): boolean {
-    return this.lists.has(chatId) || fs.existsSync(this.file(chatId))
+    this.list(chatId)
+    return this.whole.has(chatId)
   }
 
-  list(chatId: string): Shown[] {
+  /** Everything the transcript has is on the list. */
+  filled(chatId: string): void {
+    if (this.gone.has(chatId)) return
+    this.whole.add(chatId)
+    this.save(chatId)
+  }
+
+  list(chatId: string): Kept[] {
     let list = this.lists.get(chatId)
     if (list) return list
     list = []
     try {
-      const raw = JSON.parse(fs.readFileSync(this.file(chatId), 'utf8')) as { shown?: unknown }
+      const raw = JSON.parse(fs.readFileSync(this.file(chatId), 'utf8')) as { shown?: unknown; part?: true }
+      if (Array.isArray(raw.shown) && !raw.part) this.whole.add(chatId)
       for (const s of Array.isArray(raw.shown) ? (raw.shown as Shown[]) : []) {
         if (s && typeof s.id === 'string' && typeof s.title === 'string' && typeof s.at === 'number' && (s.url ? localUrl(s.url) : typeof s.full === 'string')) list.push({ ...s, chatId })
       }
@@ -228,14 +244,46 @@ export class ShownStore {
     for (const [id, who] of m) if (by === undefined || who === by) m.delete(id)
   }
 
-  /** The picture of one version, once it is made. */
-  drawn(chatId: string, id: string, v: number, look: string, at: number): boolean {
+  /** The picture of one version, once it is made, and what was found wrong while it was open (absent: nothing certain). */
+  drawn(chatId: string, id: string, v: number, look: string, at: number, found?: Finding[]): boolean {
     const was = this.list(chatId).find((x) => x.id === id)?.versions?.find((x) => x.v === v)
     if (!was) return false
     if (look) was.look = look
     was.drawn = at
+    // Changed again while it was open: what was seen is not about what stands there now.
+    if (was.at <= at) {
+      was.looked = at
+      if (found) was.found = found
+      else delete was.found
+    }
     this.save(chatId)
     return true
+  }
+
+  /**
+   * What it is made of changed, and it is no new version: a file was changed by hand, or the code of a running program.
+   * What was found is not about it any more. `again`: its picture is made anew too. True when that took anything away.
+   */
+  stale(chatId: string, id: string, again: boolean): boolean {
+    const v = this.list(chatId).find((x) => x.id === id)?.versions?.at(-1)
+    if (!v || (!v.looked && !(again && v.drawn))) return false
+    const said = !!v.found
+    delete v.found
+    delete v.looked
+    if (again) v.drawn = 0
+    this.save(chatId)
+    return said
+  }
+
+  /** Its file is there, or not. True when it has been gone for a day and can go from the list. `home`: the folder it was in is there, so it is the file that is gone. */
+  seen(chatId: string, s: Kept, there: boolean, home = true, now = Date.now()): boolean {
+    if (!there && home && s.away && now - s.away >= DAY) return true
+    if (!there === !!s.away) return false
+    if (there) delete s.away
+    else if (home) s.away = now
+    else return false
+    this.save(chatId)
+    return false
   }
 
   drop(chatId: string, ids: Set<string>): void {
@@ -246,14 +294,14 @@ export class ShownStore {
     this.save(chatId)
   }
 
-  save(chatId: string): void {
+  save(chatId: string, ms = 400): void {
     if (this.due.has(chatId) || this.gone.has(chatId)) return
-    const t = setTimeout(() => this.write(chatId), 400)
+    const t = setTimeout(() => this.write(chatId, true), ms)
     t.unref?.()
     this.due.set(chatId, t)
   }
 
-  private write(chatId: string): void {
+  private write(chatId: string, again = false): void {
     clearTimeout(this.due.get(chatId))
     this.due.delete(chatId)
     const list = this.lists.get(chatId)
@@ -261,10 +309,11 @@ export class ShownStore {
     try {
       const file = this.file(chatId)
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify({ shown: list }))
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify(this.whole.has(chatId) ? { shown: list } : { shown: list, part: true }))
       fs.renameSync(`${file}.tmp`, file)
     } catch {
-      /* the next change writes it again */
+      // A full disk, or a file in use: tried again until it is written.
+      if (again) this.save(chatId, 5_000)
     }
   }
 
@@ -277,6 +326,7 @@ export class ShownStore {
     clearTimeout(this.due.get(chatId))
     this.due.delete(chatId)
     this.lists.delete(chatId)
+    this.whole.delete(chatId)
     this.going.delete(chatId)
   }
 }
@@ -285,5 +335,7 @@ export class ShownStore {
 function withVersion(old: Shown | undefined, next: ShownVersion): ShownVersion[] {
   const had = old?.versions?.length ? old.versions : old ? [{ v: old.version, at: old.at, ...(old.by ? { by: old.by } : {}), ...(old.note ? { note: old.note } : {}) }] : []
   const was = had.find((x) => x.v === next.v)
+  // The same version, changed once more: what was wrong with it may not be any longer.
+  if (was && next.at > was.at) next = { ...next, found: undefined, looked: undefined }
   return [...had.filter((x) => x.v !== next.v), { ...was, ...next }].sort((a, b) => a.v - b.v).slice(-PAST)
 }

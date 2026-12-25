@@ -152,12 +152,7 @@ const Row = memo(function Row({
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':
-      return (
-        <>
-          {!interim && !compact && <Made chatId={chatId} from={from || it.ts - it.durationMs} to={it.ts} by={isLead ? undefined : account?.name} />}
-          <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} />
-        </>
-      )
+      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} by={isLead ? undefined : account?.name} />
     default:
       return null
   }
@@ -451,7 +446,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
       // The fade sits on this box, not on the scrolling one, so scrolling never has to redraw it.
       style={fadeTop ? { maskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)' } : undefined}
     >
-      <div ref={ref} className="h-full overflow-y-auto [scrollbar-gutter:stable_both-edges]" style={accentVars(account?.accent)}>
+      <div ref={ref} className="h-full scroll-pt-6 scroll-pb-5 overflow-y-auto [scrollbar-gutter:stable_both-edges]" style={accentVars(account?.accent)}>
         <div ref={inner} data-view-scope className={cn('mx-auto w-full', compact ? 'px-4 pt-3 pb-4' : 'ws-side max-w-[780px] px-7 pt-6 pb-10')}>
           {span.top > 0 && <div aria-hidden style={{ height: span.top }} />}
           {drawn.map((b, n) => {
