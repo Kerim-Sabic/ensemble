@@ -27,7 +27,7 @@ import { FIRST, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
 import { firstTime, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
-import { sayNow } from './say'
+import { heldUp, sayNow } from './say'
 import './home.css'
 
 // The start page (9.0): the page of a new chat. Above the message box, the one sentence that matters most right now,
@@ -360,8 +360,11 @@ function Parts({ ways }: { ways: ReactNode }) {
   const wanted = useMemo(() => new Set(wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : []))), [wants])
   const unread = useMemo(() => new Set(ready.map((w) => w.chatId)), [ready])
   const busy = useMemo(() => new Set(chats.filter((c) => (live.get(c.id)?.live.length || 0) > 0).map((c) => c.id)), [chats, live])
-  // A chat that waits for the person is said under "Needs you", and not again as a chat at work.
-  const working = useMemo(() => chats.filter((c) => busy.has(c.id) && !wanted.has(c.id)), [chats, busy, wanted])
+  // A chat that waits for the person is said under "Needs you", and not again as a chat at work, unless the work goes on.
+  const working = useMemo(() => {
+    const held = heldUp(wants)
+    return chats.filter((c) => busy.has(c.id) && !held.has(c.id))
+  }, [chats, busy, wants])
   const { chatDrafts, elsewhere } = useMemo(() => {
     void draftSig
     const here = newSlot(cwd, windows)

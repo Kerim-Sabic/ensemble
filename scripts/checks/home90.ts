@@ -5,7 +5,7 @@ import path from 'node:path'
 import { addedIn, branchesIn, changedIn, fromRecord, NextSteps, runGit, type NextHost } from '../../src/main/next-steps'
 import { ago, askedOf, branchWords, chatStep, CHAT_FRESH, dismiss, DISMISSED_MAX, finishedLine, gitSteps, NEXT_MAX, planOf, plainName, rankSteps, readDismissed, type ChatFacts, type GitFacts } from '../../src/shared/next-steps'
 import { firstTime, MOST, ORDER, pageOf, readyToRead, ROOM } from '../../src/renderer/src/components/home/order'
-import { sayNow, shortName } from '../../src/renderer/src/components/home/say'
+import { heldUp, sayNow, shortName } from '../../src/renderer/src/components/home/say'
 import { needRows } from '../../src/renderer/src/components/watches/words'
 import { needCount, needsPerson, needWords, wantChip, wants as wantsOf, wantSentence, type Want, type WantInput } from '../../src/renderer/src/lib/travel'
 import type { InboxItem } from '../../src/shared/watches'
@@ -520,6 +520,11 @@ export default async function (c: Ctx): Promise<void> {
     same('sentence: then what is ready to read', say({ ready: [chatWant('Report', 'reply')] }), ['“Report” is ready to read', 'Nothing needs you.', 'Read it'])
     same('sentence: then who is at work', say({ working: ['Search', 'Docs'] }), ['2 chats are at work', 'Nothing needs you.', 'Watch'])
     same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['“Checkout” needs your OK', '', 'Decide'])
+    same('sentence: changes to review hold nobody up, so the work beside them is still said', [
+      say({ needs: [chatWant('Checkout', 'review', 1)], working: ['Checkout'] }),
+      say({ needs: [chatWant('Checkout', 'review', 1), chatWant('Search', 'ok')], working: ['Checkout', 'Search', 'Docs'] })[1],
+      [...heldUp([chatWant('Checkout', 'review', 1), chatWant('Search', 'ok')])],
+    ], [['“Checkout” has 1 change to review', 'It is still at work.', 'Review'], 'First: “Checkout” has 1 change to review. 2 chats are at work.', ['Search']])
     same('sentence: otherwise a quiet greeting, by the hour', [say({ hour: 9 })[0], say({ hour: 14 })[0], say({ hour: 23 })[0], say({ hour: 3 })[0]], ['Good morning', 'Good afternoon', 'Good evening', 'Good evening'])
     same('sentence: with the way back to the last chat', say({ last: 'Docs' }), ['Good morning', 'Nothing needs you. You were last in “Docs”.', 'Go back to it'])
     same('sentence: a long name is cut between words', [shortName('Rewrite the onboarding emails so that each one says a single thing'), shortName('Build the checkout: a cart, a payment form and the tests')], ['Rewrite the onboarding emails…', 'Build the checkout: a cart…'])
