@@ -251,12 +251,12 @@ export function ResultView({ chatId }: { chatId: string }) {
           ) : <FileStage chatId={chatId} shown={current} compare={compare && !!before} peek={peek && !!before} stage={stage} />}
 
         {line && (
-          <div key={line.id} role="status" className="rv-line pointer-events-none absolute top-3 left-1/2 z-40 max-w-[calc(100%-24px)] truncate rounded-full bg-ink px-3 py-1 text-[12px] font-medium text-inverse shadow-float" data-rv-line>
+          <div key={line.id} role="status" className="rv-line pointer-events-none absolute top-3 left-1/2 z-40 -translate-x-1/2 max-w-[calc(100%-24px)] truncate rounded-full bg-ink px-3 py-1 text-[12px] font-medium text-inverse shadow-float" data-rv-line>
             {line.text}
           </div>
         )}
         {chip && !line && (
-          <div className="rv-line absolute top-3 left-1/2 z-40 flex h-7 max-w-[calc(100%-24px)] items-center rounded-full bg-raised pr-1 pl-1 shadow-float" data-rv-chip>
+          <div className="rv-line absolute top-3 left-1/2 z-40 -translate-x-1/2 flex h-7 max-w-[calc(100%-24px)] items-center rounded-full bg-raised pr-1 pl-1 shadow-float" data-rv-chip>
             <button onClick={acceptChip} className="rv-focus flex h-6 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] font-medium text-ink hover:bg-hover">
               <span className="size-1.5 shrink-0 rounded-full bg-[var(--rv-mark)]" />
               <span className="truncate">{chip.text}</span>

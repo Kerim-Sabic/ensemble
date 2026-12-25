@@ -158,13 +158,37 @@ export function PageStage({
   const again = useRef(false)
   const queued = useRef(0)
 
+  const learn = (at: PointedAt | null): void => {
+    if (!at) return
+    for (const k of ['color', 'background-color']) if (at.styles[k]) colors.current.push(at.styles[k])
+    if (colors.current.length > 400) colors.current.splice(0, 100)
+  }
+  // The page's own colours, for the bubble: a handful of spots are asked once per load, one per frame.
+  const sampled = useRef('')
+  useEffect(() => {
+    if (!pointing || !loaded || sampled.current === key) return
+    sampled.current = key
+    let off = false
+    void (async () => {
+      for (const [fx, fy, up] of [[0.5, 0.5, 40], [0.12, 0.08, 0], [0.5, 0.08, 0], [0.88, 0.08, 0], [0.2, 0.3, 0], [0.5, 0.3, 0], [0.8, 0.3, 0], [0.2, 0.55, 0], [0.5, 0.55, 0], [0.8, 0.55, 0], [0.25, 0.8, 0], [0.75, 0.8, 0], [0.5, 0.92, 1]]) {
+        if (off) return
+        learn(await engine().point(id, { x: fRef.current.w * fx, y: fRef.current.h * fy, up }))
+        await frames(1)
+      }
+    })()
+    return () => { off = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pointing, loaded, key, id])
+
   const drawHover = (at: PointedAt | null, spoken = false): void => {
     const o = outline.current
     const l = label.current
     if (!o || !l) return
     const fit = fRef.current
     const b = at && seen(at.box, fit)
-    if (!at || !b) {
+    // The thing the open bubble is about already has its outline and number.
+    const held = !!at?.selector && (usePins.getState().pins[chatId] || NONE).some((p) => selRef.current.includes(p.id) && !p.area && p.at?.selector === at.selector)
+    if (!at || !b || held) {
       o.style.display = 'none'
       l.style.display = 'none'
       return
@@ -190,7 +214,7 @@ export function PageStage({
     again.current = false
     void engine().point(id, q).then((at) => {
       flying.current = false
-      if (at) for (const k of ['color', 'background-color']) if (at.styles[k]) { colors.current.push(at.styles[k]); if (colors.current.length > 400) colors.current.splice(0, 100) }
+      learn(at)
       if (probe.current) {
         hover.current = { at, ...q }
         drawHover(at, spoken)
@@ -488,7 +512,7 @@ export function PageStage({
             }}
             onPointerDown={(e) => {
               if (e.button !== 0) return
-              e.currentTarget.setPointerCapture(e.pointerId)
+              try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* a pointer that is already gone */ }
               const p = pagePoint(e)
               down.current = { ...p, cx: e.clientX, cy: e.clientY, shift: e.shiftKey, area: false }
             }}

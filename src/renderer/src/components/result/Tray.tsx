@@ -35,7 +35,7 @@ export function Tray({
   return (
     <div
       data-rv-tray
-      className="rv-tray pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-h-[min(60%,420px)] flex-col overflow-hidden rounded-[14px] bg-raised shadow-pop"
+      className="rv-tray pointer-events-auto absolute bottom-3 left-1/2 z-20 -translate-x-1/2 flex max-h-[min(60%,420px)] flex-col overflow-hidden rounded-[14px] bg-raised shadow-pop"
       style={{ width: Math.min(520, width - 24) }}
       onPointerDown={(e) => e.stopPropagation()}
     >

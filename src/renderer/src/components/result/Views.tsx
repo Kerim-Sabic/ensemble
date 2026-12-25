@@ -109,7 +109,7 @@ export function Divider({ at, onMove, className, style }: { at: number; onMove(a
     <div
       className={cn('pointer-events-auto absolute cursor-ew-resize touch-none', className)}
       style={style}
-      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); onMove(from(e)) }}
+      onPointerDown={(e) => { try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* a pointer that is already gone */ } onMove(from(e)) }}
       onPointerMove={(e) => { if (e.buttons) onMove(from(e)) }}
     >
       <div

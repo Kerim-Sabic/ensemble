@@ -38,16 +38,17 @@
 .rv-pin[data-state='sent'] { background: #5b6170; }
 .rv-pin[data-state='done'] { background: var(--ok); }
 .rv-pin[data-off] { opacity: 0.92; width: auto; min-width: 22px; padding: 0 6px; gap: 2px; display: inline-flex; align-items: center; }
-@keyframes rv-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+/* The pin is put in place with transform, so its entrance uses scale alone. */
+@keyframes rv-pop { from { scale: 0.6; opacity: 0; } to { scale: 1; opacity: 1; } }
 
 .rv-bubble { animation: rv-bubble 0.14s var(--rv-ease) both; }
 @keyframes rv-bubble { from { opacity: 0; transform: translateY(4px) scale(0.985); } to { opacity: 1; transform: none; } }
 
 .rv-line { animation: rv-line 0.2s var(--rv-ease) both; }
-@keyframes rv-line { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes rv-line { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 
 .rv-tray { animation: rv-tray 0.18s var(--rv-ease) both; }
-@keyframes rv-tray { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes rv-tray { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 .rv-progress { position: relative; height: 2px; overflow: hidden; border-radius: 2px; background: var(--line); }
 .rv-progress::after { content: ''; position: absolute; inset: 0; width: 35%; border-radius: 2px; background: var(--ink-3); animation: rv-run 1.4s ease-in-out infinite; }

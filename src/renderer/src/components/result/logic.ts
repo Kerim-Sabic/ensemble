@@ -313,7 +313,7 @@ export function shortValue(prop: Quick, v: string | undefined): string {
   if (prop === 'padding') {
     const s = v.split(/\s+/).map((x) => Math.round(px(x) ?? 0))
     const [t, r = t, b = t, l = r] = s
-    return t === b && r === l ? (t === r ? String(t) : `${t} · ${r}`) : s.join(' ')
+    return t === b && r === l ? (t === r ? String(t) : `${t}·${r}`) : s.join(' ')
   }
   return String(Math.round(px(v) ?? 0))
 }

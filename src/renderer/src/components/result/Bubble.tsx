@@ -179,7 +179,7 @@ function Stepper({ label, value, on, onStep }: { label: string; value: string; o
     <div className="flex h-7 items-center rounded-[8px] bg-hover pr-0.5 pl-2" role="group" aria-label={label}>
       <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-3">{label}</span>
       <button aria-label={`${label}: less`} onClick={() => onStep(-1)} className={b}><Minus className="size-3" /></button>
-      <span aria-live="polite" className={cn('tabular w-[38px] truncate text-center text-[12px]', on ? 'font-semibold text-[var(--action)]' : 'font-medium text-ink')}>{value}</span>
+      <span aria-live="polite" className={cn('tabular min-w-[30px] px-0.5 text-center text-[12px] whitespace-nowrap', on ? 'font-semibold text-[var(--action)]' : 'font-medium text-ink')}>{value}</span>
       <button aria-label={`${label}: more`} onClick={() => onStep(1)} className={b}><Plus className="size-3" /></button>
     </div>
   )
