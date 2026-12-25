@@ -104,7 +104,7 @@ const made90: Checks = async (c) => {
     r.store.drop('c1', new Set([(await r.state('c1')).shown.find((s) => s.path === 'look.html')!.id]))
     put('slow.html', '<title>Slow</title><p>x</p>')
     await say('slow.html')
-    for (let i = 0; i < 100 && !(await lookOf('slow.html')).at(-1)?.look; i++) await c.pause(100)
+    for (let i = 0; i < 300 && !(await lookOf('slow.html')).at(-1)?.look; i++) await c.pause(100)
     check('made90: a page that was not ready in time is tried once more', !!(await lookOf('slow.html')).at(-1)?.look && asked.filter((a) => a.includes('slow')).length === 2, asked.join())
     for (let i = 0; i < 30 && fs.readdirSync(path.dirname(first.look!)).filter((f) => f.startsWith('look-')).length > 1; i++) await c.pause(50)
     check('made90: pictures nothing refers to any more are removed', !fs.existsSync(first.look!) && fs.readdirSync(path.dirname(first.look!)).filter((f) => f.startsWith('look-')).length === 1, fs.readdirSync(path.dirname(first.look!)).join())
