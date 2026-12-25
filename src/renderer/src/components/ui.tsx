@@ -285,6 +285,7 @@ export function Modal({
   children,
   width = 520,
   bare,
+  tall,
 }: {
   open: boolean
   onClose(): void
@@ -294,6 +295,8 @@ export function Modal({
   width?: number
   /** No header: the content draws its own. */
   bare?: boolean
+  /** As tall as the window less a margin, for a window with a lot in it. */
+  tall?: boolean
 }) {
   // Window drag regions swallow clicks even under an overlay, so they are
   // switched off while a dialog is up.
@@ -317,7 +320,7 @@ export function Modal({
             ;(e.currentTarget as HTMLElement).focus()
           }}
           tabIndex={-1}
-          className="no-drag fixed top-1/2 left-1/2 z-[60] flex max-h-[86vh] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 animate-pop flex-col overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none"
+          className={cn('no-drag fixed top-1/2 left-1/2 z-[60] flex max-w-[94vw] -translate-x-1/2 -translate-y-1/2 animate-pop flex-col overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none', tall ? 'max-h-[calc(100vh-80px)]' : 'max-h-[86vh]')}
         >
           {bare ? (
             <>

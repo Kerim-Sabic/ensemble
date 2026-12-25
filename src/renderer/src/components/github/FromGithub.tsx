@@ -220,7 +220,7 @@ export function GithubDialog({ open, onClose, initial }: { open: boolean; onClos
                   <>
                     <Sep />
                     <span className="tabular">
-                      {p.changedFiles} {p.changedFiles === 1 ? 'file' : 'files'}, <span className="text-ok">+{p.additions}</span> <span className="text-bad">-{p.deletions}</span>
+                      {p.changedFiles} {p.changedFiles === 1 ? 'file' : 'files'}, <span className="text-ok">+{p.additions}</span>{p.deletions > 0 && <span className="text-bad"> −{p.deletions}</span>}
                     </span>
                   </>
                 )}
