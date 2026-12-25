@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { startTransition, memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { History } from 'lucide-react'
 import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
@@ -409,6 +409,22 @@ function FolderSection({
   )
 }
 
+/** How many chats are drawn with the window. The ones below come in steps right after it, long before anyone scrolls there. */
+const FIRST = 24
+const STEP = 60
+
+/** How many rows of a long list to draw now: a few with the first picture, soon all of them. */
+function useGrowing(total: number): number {
+  const [n, setN] = useState(FIRST)
+  const more = n < total
+  useEffect(() => {
+    if (!more) return
+    const t = setTimeout(() => startTransition(() => setN((x) => (x + STEP >= total ? Infinity : x + STEP))), n === FIRST ? 250 : 30)
+    return () => clearTimeout(t)
+  }, [more, n, total])
+  return n
+}
+
 function ChatList() {
   const chats = useStore((s) => s.chats)
   const chatId = useStore((s) => s.chatId)
@@ -445,6 +461,9 @@ function ChatList() {
     }
     return { pinned, filed, days }
   }, [chats, folders, readingOrder])
+
+  const drawn = useGrowing(chats.length)
+  let left = drawn
 
   const addFolder = async (chat?: Chat): Promise<void> => {
     // A folder made for a chat starts out named after the project that chat works in.
@@ -512,12 +531,16 @@ function ChatList() {
         }}
         className={cn('space-y-3 rounded-[10px] transition-shadow', overLoose && 'shadow-[inset_0_0_0_1.5px_var(--line-2)]')}
       >
-        {days.map((g) => (
-          <div key={g.label}>
-            <div className="px-2.5 pb-1 text-[11px] font-medium text-ink-3">{g.label}</div>
-            <div className="space-y-px">{g.chats.map(row)}</div>
-          </div>
-        ))}
+        {days.map((g) => {
+          const now = left < g.chats.length ? g.chats.slice(0, Math.max(0, left)) : g.chats
+          left -= g.chats.length
+          return now.length > 0 && (
+            <div key={g.label}>
+              <div className="px-2.5 pb-1 text-[11px] font-medium text-ink-3">{g.label}</div>
+              <div className="space-y-px">{now.map(row)}</div>
+            </div>
+          )
+        })}
         {!chats.length && <div className="px-3 pt-4 text-center text-[12.5px] leading-relaxed text-ink-3">Your chats will appear here.</div>}
       </div>
     </div>
