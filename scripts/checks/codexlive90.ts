@@ -273,6 +273,7 @@ export default async function codexlive90(c: Ctx): Promise<void> {
       same('codexlive90: one row for a patch, growing as it is written', [f.length, patches], [1, [1, 2, 2]])
       const done = a.of('tool-input').filter((e) => e.id === f[0].id).at(-1)!.input as Any
       check('codexlive90: a finished change carries what the loop guard needs, and not the change itself', done.changes[0].kind === 'add' && /^[0-9a-f]{12}$/.test(done.after[file]) && !JSON.stringify(done).includes('diff'))
+      same('codexlive90: the whole patch goes along once, when it is about to be applied', a.of('tool-input').filter((e) => e.id === f[0].id && 'diffs' in (e.input as Any)).map((e) => (e.input as Any).diffs), [['one\ntwo\n']])
       const web = [...a.of('tool-start'), ...a.of('tool-input')].filter((e) => 'query' in (e.input as Any)).map((e) => e.input as Any)
       check('codexlive90: opened pages are told apart from searches, as the evidence reads them', web.some((w) => w.opened === 'https://example.com' && w.reading) && a.of('tool-start').filter((e) => e.name === 'WebSearch').length === 2)
       same('codexlive90: a plan is one Todo row', a.of('tool-start').filter((e) => e.name === 'Todo').map((e) => e.input), [{ todos: [{ content: 'A', status: 'completed' }, { content: 'B', status: 'pending' }] }])

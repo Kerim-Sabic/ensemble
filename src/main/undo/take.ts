@@ -16,6 +16,10 @@ export const PLAIN_BYTES = 200 * 1024 * 1024
 export const GIT_FILES = 60_000
 /** Longer than this and the picture is given up. What was read is remembered, so the next one is quicker. */
 export const BUDGET_MS = 3_000
+/** Looking afterwards is given longer: giving up there would lose a way back that is all but there. */
+export const AFTER_BUDGET_MS = 6_000
+/** What a put-back writes beside the project's own files while it is at work. */
+export const OWN = /\.~ensemble-[a-z0-9]+-\d+(-was)?$/
 /** The clocks of the file system and of the app may differ by this much. */
 export const SLACK_MS = 30
 
@@ -42,6 +46,9 @@ export interface Picture {
   /** Files that were there at the last picture and went after the request had started, before they could be read. */
   gone: string[]
 }
+
+/** Said while a large project is read for the first time. */
+export const READING = 'The project is still being read.'
 
 export class NoWayBack extends Error {}
 
@@ -137,6 +144,8 @@ export interface TakeOptions {
   home?: string
   /** Looked at even where the rules now leave them out: a request can change the rules. */
   also?: string[]
+  /** Asked now and then, so that other work can go first; a background reading waits here. */
+  breathe?: () => Promise<void>
 }
 
 export async function take(store: Store, folder: string, opts: TakeOptions): Promise<Picture> {
@@ -160,14 +169,19 @@ export async function take(store: Store, folder: string, opts: TakeOptions): Pro
   const late = (): boolean => Date.now() - started > budget
   const giveUp = (): never => {
     save(false)
-    throw new TooSlow('Keeping copies of this folder took too long.', !cache.whole)
+    throw new TooSlow(cache.whole ? 'The computer was too busy to look at every file in time.' : READING, !cache.whole)
   }
   const later = (t: number): boolean => opts.since !== undefined && t >= opts.since - SLACK_MS
 
   // First the names.
   const names: string[] = []
   const next = ['']
+  let rested = Date.now()
   while (next.length) {
+    if (opts.breathe && Date.now() - rested > 20) {
+      await opts.breathe()
+      rested = Date.now()
+    }
     const dir = next.pop()!
     let entries: fs.Dirent[]
     try { entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true }) } catch {
@@ -175,7 +189,7 @@ export async function take(store: Store, folder: string, opts: TakeOptions): Pro
       continue
     }
     for (const e of entries) {
-      if (low(e.name) === '.git' || e.name.includes('.~ensemble-')) continue
+      if (low(e.name) === '.git' || OWN.test(e.name)) continue
       const rel = dir ? `${dir}/${e.name}` : e.name
       // A link or a junction is never followed, wherever it leads.
       if (e.isSymbolicLink()) continue
@@ -202,6 +216,7 @@ export async function take(store: Store, folder: string, opts: TakeOptions): Pro
   const changed: { rel: string; st: fs.Stats }[] = []
   let bytes = 0
   await pool(names, 64, late, async (rel) => {
+    if (opts.breathe) await opts.breathe()
     let st: fs.Stats
     try { st = await fs.promises.lstat(path.join(root, rel)) } catch { return }
     if (!st.isFile()) return
@@ -221,6 +236,7 @@ export async function take(store: Store, folder: string, opts: TakeOptions): Pro
   store.hook('listed')
 
   await pool(changed, 16, late, async ({ rel, st }) => {
+    if (opts.breathe) await opts.breathe()
     let got: Awaited<ReturnType<typeof read>> = null
     const seen = Date.now()
     try { got = await read(path.join(root, rel)) } catch (e) {

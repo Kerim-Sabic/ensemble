@@ -16,8 +16,7 @@ parentPort?.on('message', (m: ToUndo | 'stop') => {
   }
   chain = chain.then(async () => {
     try {
-      const run = (engine as unknown as Record<string, (...args: unknown[]) => unknown>)[m.op]
-      parentPort!.postMessage({ id: m.id, ok: true, result: await run.apply(engine, m.args) } satisfies FromUndo)
+      parentPort!.postMessage({ id: m.id, ok: true, result: await engine.run(m.op, m.args) } satisfies FromUndo)
     } catch (e) {
       parentPort!.postMessage({ id: m.id, ok: false, error: (e as Error).message } satisfies FromUndo)
     }

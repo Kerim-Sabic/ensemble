@@ -1167,6 +1167,7 @@ export class Hub implements SessionHost {
       this.copies.show(true)
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
+    if (before.keepUndo !== false && this.settings.keepUndo === false) void this.undo.off()
     if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.times.forget() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
@@ -4992,6 +4993,8 @@ ${task.brief}`.slice(0, 3000)
   private recover(): void {
     // A put-back the app did not live to finish is finished now, not when the way back is next asked for.
     if (fs.existsSync(path.join(this.dataDir, 'undo', 'journal.json'))) void this.undo
+    // Copies kept long enough go at every start, once the app has settled; all of them when it is off.
+    if (fs.existsSync(path.join(this.dataDir, 'undo'))) setTimeout(() => { if (!this.closing) void this.undo.begin() }, this.settings.keepUndo === false ? 0 : 15_000).unref?.()
     const listed = readJson<Record<string, string[]>>(this.file('running.json'), {})
     const ids = new Set(Object.keys(listed))
     const recent = Date.now() - 3 * 86400e3
@@ -6033,6 +6036,11 @@ ${task.brief}`.slice(0, 3000)
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.studies.step(session.key, ev)
+    if (ev.type === 'tool-start' || ev.type === 'tool-input') {
+      this.undoKept?.stepBegins(session.chat.id, ev.id, session.chat.cwd, ev.type === 'tool-start' ? ev.name : undefined, ev.input)
+      // Only for that look: a whole patch is not kept with the step.
+      if (ev.input && typeof ev.input === 'object' && 'changes' in ev.input && 'diffs' in ev.input) delete ev.input.diffs
+    } else if (ev.type === 'tool-end') this.undoKept?.stepEnds(session.chat.id, ev.id)
     // Stopped by the person: nothing is waited for any more. Otherwise what still runs decides.
     if (ev.type === 'background' && ev.stopped) this.own.forget(session.key)
     else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session)
@@ -7939,11 +7947,11 @@ ${task.brief}`.slice(0, 3000)
         const edited = /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(i.name) ? at(input.file_path || input.notebook_path)
           : i.name === 'FileChange' && Array.isArray(input.changes) ? (input.changes as { path?: unknown }[]).flatMap((c) => at(c.path)) : []
         if (edited.length && i.status !== 'error') {
-          if (mine) work.push({ agent: s.account.name, kind: 'edit', paths: edited, start: i.ts, end: i.ts + (i.durationMs || 0) })
+          if (mine) work.push({ agent: s.account.name, kind: 'edit', paths: edited, start: i.ts, end: i.ts + (i.durationMs || 0), saw: this.undo.seen(chatId, i.id) })
           else others.push(...edited)
         } else if (mine && /^(Bash|PowerShell|Shell)$/.test(i.name)) {
           const end = input.run_in_background ? Infinity : i.status === 'running' ? Date.now() : i.ts + (i.durationMs || 0)
-          work.push({ agent: s.account.name, kind: 'command', command: String(input.command || ''), start: i.ts, end })
+          work.push({ agent: s.account.name, kind: 'command', command: String(input.command || ''), start: i.ts, end, saw: this.undo.seen(chatId, i.id) })
         }
       }
     }
@@ -9321,6 +9329,7 @@ ${task.brief}`.slice(0, 3000)
       this.saveChats.flush()
     }
     scrubFiles(this.dataDir, gone)
+    this.undo.scrub(gone)
     this.writeTeamMemory()
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.

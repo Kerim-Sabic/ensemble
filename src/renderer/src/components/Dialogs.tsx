@@ -710,7 +710,7 @@ export function SettingsDialog() {
             <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
           </SRow>
           <SRow label="Keep a way back" keywords="undo changes restore files time machine copies take back"
-            hint="Lets you take back what a request changed. The copies stay on this computer for 14 days.">
+            hint="Lets you take back what a request changed. The copies stay on this computer for 14 days. Switching it off deletes them.">
             <Toggle checked={settings.keepUndo !== false} onChange={(keepUndo) => set({ keepUndo })} label="Keep a way back" />
           </SRow>
           <SRow label="Save tasks in case of a crash" keywords="protect handoffs recovery crash retry deduplicate tasks disk failure"

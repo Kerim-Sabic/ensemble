@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, type UndoResult } from '@shared/undo'
-import { type Closing, Engine, type Opening } from './engine'
+import { type Closing, Engine, forgotten, type Opening } from './engine'
+import { type Evidence, Steps } from './steps'
 import type { FromUndo, ToUndo } from './worker'
 
 export type { Work } from './record'
@@ -47,6 +48,9 @@ export class Undo {
   private falls = 0
   private notes: Record<string, Note[]>
   private stopped = false
+  private steps = new Steps()
+  /** What was seen of each step of the request under way or last closed, by chat and step. */
+  private saw = new Map<string, Map<string, Evidence>>()
 
   constructor(private host: UndoHost) {
     this.notes = this.readNotes()
@@ -84,6 +88,40 @@ export class Undo {
     return w
   }
 
+  /** A step of an agent begins, or its words are known better. The files it names are looked at before it touches them. */
+  stepBegins(chatId: string, id: string, cwd: string, name: string | undefined, input: unknown): void {
+    if (this.tracked.has(chatId)) this.steps.begin(id, cwd, name, input)
+  }
+
+  stepEnds(chatId: string, id: string): void {
+    const seen = this.steps.end(id)
+    if (!seen || !this.tracked.has(chatId)) return
+    let of = this.saw.get(chatId)
+    if (!of) this.saw.set(chatId, (of = new Map()))
+    of.set(id, seen)
+  }
+
+  seen(chatId: string, id: string): Evidence | undefined {
+    return this.saw.get(chatId)?.get(id)
+  }
+
+  /** At the start of the app: a put-back cut off is finished, copies kept long enough go, and all of them when it is off. */
+  async begin(): Promise<void> {
+    if (!fs.existsSync(this.dir)) return
+    if (this.host.enabled()) await this.call('sweep').catch(() => {})
+    else await this.off()
+  }
+
+  /** Switched off: every copy goes, at once. */
+  async off(): Promise<void> {
+    for (const t of this.tracked.values()) clearTimeout(t.timer)
+    this.tracked.clear()
+    this.saw.clear()
+    if (!fs.existsSync(this.dir)) return
+    const chats = await this.call<string[]>('wipe').catch(() => [])
+    for (const id of chats) this.host.changed(id, [])
+  }
+
   /** One job, after those asked before it. */
   private call<T>(op: string, ...args: unknown[]): Promise<T> {
     const run = async (): Promise<T> => {
@@ -91,8 +129,7 @@ export class Undo {
       const w = (this.worker ??= this.start())
       if (!w) {
         const engine = (this.inline ??= new Engine({ dir: this.dir, data: this.host.dataDir }))
-        const fn = (engine as unknown as Record<string, (...a: unknown[]) => unknown>)[op]
-        return (await fn.apply(engine, args)) as T
+        return (await engine.run(op, args)) as T
       }
       const id = this.next++
       const a = await new Promise<FromUndo>((done) => {
@@ -118,6 +155,7 @@ export class Undo {
       t.closed = false
     } else {
       if (t && !t.closed) this.close(chat.id, t)
+      this.saw.delete(chat.id)
       t = { reqId: `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, root: chat.cwd, startedAt: Date.now(), closed: false, gather: about.gather }
       this.tracked.set(chat.id, t)
     }
@@ -162,12 +200,16 @@ export class Undo {
 
   /** `agents`: who has taken part in the chat and must hear of it. */
   async apply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo', agents: string[]): Promise<UndoResult> {
+    // A reply that has just ended is closed first, so what it changed keeps its own way back.
+    const open = this.tracked.get(chatId)
+    if (open && !open.closed) this.close(chatId, open)
     const result = await this.call<UndoResult>('apply', chatId, reqId, paths, kind)
     if (result.ok && result.done.length) {
       // The request is over: whatever comes next is a new one.
       const t = this.tracked.get(chatId)
       if (t) clearTimeout(t.timer)
       this.tracked.delete(chatId)
+      this.saw.delete(chatId)
       const list = await this.list(chatId)
       const title = list.find((r) => r.id === reqId)?.title || 'an earlier request'
       this.tell(chatId, undoneNote(title, result.done, kind === 'redo'), agents)
@@ -216,10 +258,20 @@ export class Undo {
     return said.join('\n')
   }
 
+  /** Words the person had forgotten leave the titles and the notes kept here. */
+  scrub(gone: string[]): void {
+    const notes = Object.values(this.notes).flat().filter((n) => forgotten(n.text, gone) !== n.text)
+    for (const n of notes) n.text = forgotten(n.text, gone)
+    if (notes.length) this.saveNotes()
+    if (!fs.existsSync(this.dir)) return
+    void this.call<string[]>('scrub', gone).then(async (chats) => { for (const id of chats) this.host.changed(id, await this.list(id)) }).catch(() => {})
+  }
+
   forget(chatId: string): void {
     const t = this.tracked.get(chatId)
     if (t) clearTimeout(t.timer)
     this.tracked.delete(chatId)
+    this.saw.delete(chatId)
     if (this.notes[chatId]) {
       delete this.notes[chatId]
       this.saveNotes()

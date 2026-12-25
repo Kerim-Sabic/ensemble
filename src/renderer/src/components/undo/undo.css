@@ -1,6 +1,8 @@
 /* The list of what a request changed: one row a file, its exact change opening in place. */
 .undo-list { min-height: 0; max-height: min(430px, 52vh); overflow-y: auto; border-top: 1px solid var(--line); }
 .undo-list > li + li { border-top: 1px solid var(--line); }
+.undo-head { padding: 14px 24px 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+.undo-head + li { border-top: 0; }
 .undo-row { display: flex; align-items: center; gap: 10px; padding: 6px 24px; min-height: 46px; }
 .undo-row:hover { background: var(--hover); }
 .undo-row input { flex: none; }
@@ -10,5 +12,6 @@
 .undo-diff { max-height: 260px; overflow: auto; border-top: 1px solid var(--line); }
 .undo-note { padding: 8px 24px 10px 53px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); }
 .undo-link { color: var(--link); border-radius: 4px; }
+.undo-link:disabled { opacity: 0.5; }
 .undo-link:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .undo-more { transition: none; } }
