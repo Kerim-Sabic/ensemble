@@ -148,7 +148,7 @@ export function openedPage(item: unknown): { opened?: string; reading?: true; qu
   return queries.length > 1 ? { queries } : {}
 }
 
-function prettyCommand(cmd: string): string {
+export function prettyCommand(cmd: string): string {
   const m = /powershell(?:\.exe)?"?\s+(?:-NoProfile\s+)?-Command\s+(.*)$/is.exec(cmd)
   let inner = m ? m[1].trim() : cmd
   if (inner.length > 1 && ((inner.startsWith('"') && inner.endsWith('"')) || (inner.startsWith("'") && inner.endsWith("'")))) {
@@ -160,6 +160,21 @@ function prettyCommand(cmd: string): string {
 /** The SDK's event stream one step at a time, so a wait on it can be raced and given up (a scripted stream may be a plain list). */
 function stepsOf<T>(events: AsyncIterable<T> | Iterable<T>): AsyncIterator<T> | Iterator<T> {
   return Symbol.asyncIterator in events ? (events as AsyncIterable<T>)[Symbol.asyncIterator]() : (events as Iterable<T>)[Symbol.iterator]()
+}
+
+/** Images the built-in generator saved for a conversation since a moment. */
+export function generatedImages(configDir: string | null, threadId: string | null, since: number): string[] {
+  if (!threadId) return []
+  const dir = path.join(codexHome(configDir), 'generated_images', threadId)
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => IMAGE_EXT.test(f))
+      .map((f) => path.join(dir, f))
+      .filter((f) => fs.statSync(f).mtimeMs >= since - 1000)
+  } catch {
+    return []
+  }
 }
 
 export class CodexRuntime implements AgentRuntime {
@@ -217,7 +232,7 @@ export class CodexRuntime implements AgentRuntime {
     const servers = { ...codexSocialBlocks(o), ...codexServers(o) }
     // Codex gives its models a sleep tool, and they use it to wait for a teammate's report. Reports
     // are only handed over between turns, so that waiting holds back the very thing it waits for.
-    const config = codexConfig(servers, nativeVideo) as unknown as CodexOptions['config']
+    const config = { ...codexConfig(servers, nativeVideo), ...(o.speed ? { service_tier: o.speed } : {}) } as unknown as CodexOptions['config']
     const codex = new Codex({
       env: codexEnv(o.configDir),
       ...(o.executable ? { codexPathOverride: o.executable } : {}),
@@ -319,6 +334,12 @@ export class CodexRuntime implements AgentRuntime {
     }
     const open = new Set<string>()
     let last = ''
+    /** `last` is an answer, not a word along the way. */
+    let complete = false
+    /** Answers that were complete when only the app's own words came in after them. What follows is added to them. */
+    const said: string[] = []
+    /** The names of steered words the run about to start carries. */
+    let carried: string[] = []
     let steps = 0
     let error: string | undefined
     let ended = false
@@ -338,6 +359,7 @@ export class CodexRuntime implements AgentRuntime {
       const onItem = (phase: 'started' | 'updated' | 'completed', item: ThreadItem): void => {
         const id = idFor(item.id)
         const begin = (name: string, inp: unknown): void => {
+          complete = false
           if (open.has(id)) this.emit({ type: 'tool-input', id, input: inp })
           else {
             open.add(id)
@@ -355,6 +377,7 @@ export class CodexRuntime implements AgentRuntime {
           case 'agent_message':
             if (phase !== 'completed') return this.emit({ type: 'progress', kind: 'writing' })
             last = item.text
+            complete = item.phase === 'final_answer'
             this.emit({ type: 'text-start', id })
             this.emit({ type: 'text-end', id, text: item.text })
             return
@@ -484,8 +507,10 @@ export class CodexRuntime implements AgentRuntime {
           if (ev.type === 'thread.started') {
             this.threadId = ev.thread_id
             this.emit({ type: 'session', sessionId: ev.thread_id, model: this.o.model || this.o.defaultModel || undefined })
-          } else if (ev.type === 'turn.started') this.emit({ type: 'progress', kind: 'accepted' })
-          else if (ev.type === 'item.started') onItem('started', ev.item)
+          } else if (ev.type === 'turn.started') {
+            this.emit({ type: 'progress', kind: 'accepted' })
+            for (const ref of carried.splice(0)) this.emit({ type: 'steered', ref })
+          } else if (ev.type === 'item.started') onItem('started', ev.item)
           else if (ev.type === 'item.updated') onItem('updated', ev.item)
           else if (ev.type === 'item.completed') onItem('completed', ev.item)
           else if (ev.type === 'turn.failed') {
@@ -496,6 +521,7 @@ export class CodexRuntime implements AgentRuntime {
             error = ev.message
           } else if (ev.type === 'turn.completed') {
             ended = true
+            complete = true
             tokens = ev.usage?.output_tokens || undefined
             // Codex gives the conversation's running total here, not the turn's own (its numbers only ever grow
             // from turn to turn, and match total_token_usage in its session file): the latest one is kept, and the
@@ -539,21 +565,27 @@ export class CodexRuntime implements AgentRuntime {
       ended = false
       this.steering = false
       this.abort = new AbortController()
+      carried.push(...more.flatMap((m) => m.ref || []))
+      if (complete && last && more.length && more.every((m) => m.origin.kind === 'peer')) {
+        said.push(last)
+        last = ''
+      }
+      complete = false
       // The approval this turn started with stays for its own work when the person adds words; a cut ends it for the turn.
       const keep = !this.offlineCut && (allowNativeVideo(this.o, input) || more.some(m => allowNativeVideo(this.o, m)))
-      const said = more.length ? [`${more.map((m) => m.text).join('\n\n')}\n\n(${more.every((m) => m.origin.kind === 'peer') ? 'This reached you' : 'The person sent this'} while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`] : []
+      const words = more.length ? [`${more.map((m) => m.text).join('\n\n')}\n\n(${more.every((m) => m.origin.kind === 'peer') ? 'This reached you' : 'The person sent this'} while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`] : []
       if (this.videoCut && !cutTold) {
         cutTold = true
-        said.push(`(Ensemble: native video review is off for the rest of this reply because ${this.videoCut}. Do not call video_view or get_metadata again now. Answer from the frames and sound you already received, and list the clips and times you did not inspect so the person can ask again later.)`)
+        words.push(`(Ensemble: native video review is off for the rest of this reply because ${this.videoCut}. Do not call video_view or get_metadata again now. Answer from the frames and sound you already received, and list the clips and times you did not inspect so the person can ask again later.)`)
       }
       // If steered before runStreamed, the SDK has never seen this prompt or its images.
       // Include them exactly once. As soon as the SDK starts, resume normally instead.
-      if (preparingVideo) said.unshift(this.offlineCut ? opening + (input.localText ?? input.text) : text)
+      if (preparingVideo) words.unshift(this.offlineCut ? opening + (input.localText ?? input.text) : text)
       input = {
         nativeVideoFor: keep && !this.videoCut ? this.o.account.id : undefined,
         nativeTimeline: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeTimeline || []),
         nativeClips: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeClips || []),
-        text: said.join('\n\n'),
+        text: words.join('\n\n'),
         images: [...(preparingVideo ? input.images || [] : []), ...more.flatMap((m) => m.images || [])],
         origin: { kind: 'human' },
       }
@@ -572,7 +604,7 @@ export class CodexRuntime implements AgentRuntime {
       type: 'turn-end',
       requestedEffort: this.o.effort || undefined,
       status: this.interrupted ? 'interrupted' : error || !ended ? 'error' : 'done',
-      resultText: last,
+      resultText: [...said, last].filter(Boolean).join('\n\n'),
       durationMs: Date.now() - started,
       steps,
       tokens,
@@ -585,17 +617,7 @@ export class CodexRuntime implements AgentRuntime {
 
   /** Images the built-in generator saved during this turn. */
   private newImages(since: number): string[] {
-    if (!this.threadId) return []
-    const dir = path.join(codexHome(this.o.configDir), 'generated_images', this.threadId)
-    try {
-      return fs
-        .readdirSync(dir)
-        .filter((f) => IMAGE_EXT.test(f))
-        .map((f) => path.join(dir, f))
-        .filter((f) => fs.statSync(f).mtimeMs >= since - 1000)
-    } catch {
-      return []
-    }
+    return generatedImages(this.o.configDir, this.threadId, since)
   }
 
   revokeMedia(why: string): void {

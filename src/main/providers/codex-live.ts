@@ -1,0 +1,834 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { PermissionLevel, QuestionSpec } from '@shared/types'
+import { videoFailure, videoReceipt, videoToolInput, videoToolKind } from '@shared/astra'
+import { isLimitText } from '@shared/limits'
+import { LIVE_CHARS, lineCount, liveTail } from '@shared/live'
+import { IMAGE_EXT } from '@shared/tools'
+import { clip, uid } from '../util'
+import {
+  allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions,
+} from './codex'
+import { mediaRecord, shortenedReceipt } from './codex-media'
+import { CodexWire, WireError, type FileChangeRow, type LiveItem, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
+import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
+
+// ChatGPT agents over a lasting program (`codex app-server`): it starts once and stays between replies, words join
+// a reply that is under way, and what a step prints or writes is heard while it happens.
+//
+// codex.ts, one program per reply, stays for what needs it: native video, runs nobody is watching, and whenever the
+// lasting program does not start or answer. Both keep the same conversation files, so an agent moves between them
+// from one reply to the next. Only one program may hold a conversation at a time; the other is let go first.
+
+/** Words given to the agent while it works. */
+interface Steer {
+  id: string
+  input: TurnInput
+  /** waiting: not sent yet. sent: no answer yet. taken: accepted. refused: certainly not in the turn. unclear: no answer came. */
+  state: 'waiting' | 'sent' | 'taken' | 'refused' | 'unclear'
+  answered?: Promise<void>
+  /** The words stand in the conversation. */
+  written?: boolean
+  /** The model has answered at least once since. */
+  read?: boolean
+}
+
+/** One piece of work for the app. Usually one turn of the program; more when words came too late for the first. */
+interface Work {
+  startedAt: number
+  steers: Steer[]
+  /** The program's turn under way, once it is known. */
+  turnId: string | null
+  /** Ends the wait for the turn under way. */
+  settle: ((end: TurnOver) => void) | null
+  /** Ends the wait for anything before the turn: the program starting. */
+  stop: AbortController
+  open: Map<string, { name: string; input: unknown }>
+  texts: Map<string, { kind: 'text' | 'thinking'; text: string }>
+  printed: Map<string, string>
+  ranCommands: boolean
+  shown: Set<string>
+  todo: string | null
+  /** The last thing the agent said, and whether it is an answer rather than a word along the way. */
+  last: string
+  complete: boolean
+  /** Answers that were complete when only the app's own words came in after them. What follows is added to them. */
+  said: string[]
+  /** Words with a name of their own (TurnInput.ref) in the message that is about to be sent. */
+  carried: TurnInput[]
+  /** The names of words this reply is not known to have read. */
+  missed: string[]
+  steps: number
+  total?: TokenCount
+  stopTimer: ReturnType<typeof setTimeout> | undefined
+}
+
+interface TurnOver { error?: string; info?: unknown; stopped?: boolean }
+
+/** Reasons a turn failed that mean the allowance is used up, as the program names them. */
+const LIMITS = new Set(['usageLimitExceeded', 'rateLimitExceeded', 'apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded'])
+
+/** The account's settings, without the list of folders the program keeps in the same file and adds to by itself. */
+const settingsOf = (home: string): string => {
+  let text = ''
+  try {
+    text = fs.readFileSync(path.join(home, 'config.toml'), 'utf8').replace(/^\[projects\.[^\n]*(?:\n(?!\s*\[)[^\n]*)*/gm, '')
+  } catch {
+    /* no settings of its own */
+  }
+  return createHash('sha1').update(text.trim()).digest('hex')
+}
+const kindOf = (c: FileChangeRow): string => (typeof c.kind === 'string' ? c.kind : c.kind?.type || 'update')
+const stampOf = (file: string): string => {
+  try {
+    const s = fs.statSync(file)
+    return `${s.mtimeMs}:${s.size}`
+  } catch {
+    return '-'
+  }
+}
+
+export class CodexLiveRuntime implements AgentRuntime {
+  /**
+   * How long the program gets to start and say hello, and then to open the conversation. Past it, this reply takes
+   * the older way. It takes 0.2 s on a quiet computer and has taken 3 on a very busy one, where the older way is no quicker.
+   */
+  static helloMs = 10_000
+  static openMs = 20_000
+  /** After the program failed to start, replies take the older way for this long before it is tried again. */
+  static restMs = 5 * 60_000
+  /** How long a stopped turn gets to end before the program is ended instead. */
+  static stopMs = 5_000
+  private static resting = new Map<string, number>()
+  /** Conversations whose last program is still on its way out. */
+  private static leaving = new Map<string, Promise<void>>()
+
+  private disposed = false
+  private interrupted = false
+  private briefed: boolean
+  private level: PermissionLevel
+  /** The conversation on disk. Set once it holds a message: before that there is nothing another program could carry on. */
+  private threadId: string | null
+  /** The conversation the running program has open. */
+  private openId: string | null = null
+  /** The conversation has been spoken in, so a briefing given now replaces an earlier one. */
+  private spoken: boolean
+  private wire: CodexWire | null = null
+  /** What the running program was started from. Anything else now, and the next reply starts a new one. */
+  private shape = ''
+  private work: Work | null = null
+  /** The older runtime, while a reply is on it. */
+  private old: CodexRuntime | null = null
+
+  constructor(private o: RuntimeOptions) {
+    this.level = o.permission
+    this.threadId = o.resumeId || null
+    this.spoken = !!o.resumeId
+    this.briefed = !!o.resumeId && o.briefed !== false
+  }
+
+  /** False while a reply is on the older runtime, which stops the running step to take words in. */
+  get steersAtStep(): boolean {
+    return !this.old
+  }
+
+  private emit(ev: RuntimeEvent): void {
+    if (!this.disposed) this.o.host.emit(ev)
+  }
+
+  prepare(): void {
+    if (this.o.guard || this.resting()) return
+    void this.ready().catch(() => undefined)
+  }
+
+  send(input: TurnInput): void {
+    void this.run(input)
+  }
+
+  // ---- The program and its conversation ----
+
+  private resting(): boolean {
+    return !this.o.executable || (CodexLiveRuntime.resting.get(this.o.executable) || 0) > Date.now()
+  }
+
+  /**
+   * What a program reads once, when it starts: the sign-in, the account's settings and the folder's instructions.
+   * One program per reply read them each time, so a change to any of them starts a new program.
+   */
+  private wanted(): string {
+    const home = codexHome(this.o.configDir)
+    const files = ['auth.json', 'AGENTS.md', 'AGENTS.override.md'].map((f) => path.join(home, f))
+    files.push(...['AGENTS.md', 'AGENTS.override.md', path.join('.codex', 'config.toml')].map((f) => path.join(this.o.cwd, f)))
+    return [this.level, settingsOf(home), ...files.map(stampOf)].join('|')
+  }
+
+  private async letGo(): Promise<void> {
+    const wire = this.wire
+    this.wire = null
+    if (wire) this.leave(wire)
+    if (this.threadId) await CodexLiveRuntime.leaving.get(this.threadId)
+  }
+
+  private leave(wire: CodexWire): void {
+    const id = this.openId
+    this.openId = null
+    const gone = wire.close()
+    if (!id) return
+    const all = CodexLiveRuntime.leaving
+    const wait = gone.then(() => {
+      if (all.get(id) === wait) all.delete(id)
+    })
+    all.set(id, wait)
+  }
+
+  /** Ends a program that does not do as it is told. Nothing is asked of it again, not even in the moment it takes to go. */
+  private drop(wire: CodexWire): void {
+    if (this.wire === wire) {
+      this.wire = null
+      this.leave(wire)
+    }
+    wire.kill()
+  }
+
+  private starting: { shape: string; done: Promise<void> } | null = null
+
+  /** The program is up, with the conversation open. One start at a time: a message that comes during one waits for it. */
+  private ready(): Promise<void> {
+    const shape = this.wanted()
+    if (this.starting?.shape === shape) return this.starting.done
+    if (this.wire && !this.wire.dead && this.openId && this.shape === shape) return Promise.resolve()
+    const start = { shape, done: this.start(shape) }
+    this.starting = start
+    const over = (): void => { if (this.starting === start) this.starting = null }
+    start.done.then(over, over)
+    return start.done
+  }
+
+  private async start(shape: string): Promise<void> {
+    await this.letGo()
+    if (this.disposed) throw new Error('Closed.')
+    const { o } = this
+    const wire = new CodexWire(o.executable!, o.configDir, {
+      note: (method, params) => { if (this.wire === wire) this.note(method, params) },
+      ask: (method, params) => this.answer(method, params),
+      gone: (why) => { if (this.wire === wire) this.work?.settle?.({ error: why }) },
+    })
+    this.wire = wire
+    this.shape = shape
+    try {
+      await wire.call('initialize', {
+        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.0' },
+        // For thread/backgroundTerminals/clean: stopping a turn leaves its commands running otherwise.
+        capabilities: { experimentalApi: true },
+      }, CodexLiveRuntime.helloMs)
+    } catch (e) {
+      if (!this.disposed && this.wire === wire) CodexLiveRuntime.resting.set(o.executable!, Date.now() + CodexLiveRuntime.restMs)
+      throw e
+    }
+    wire.notify('initialized')
+    // The same limits as the older runtime, from the same place.
+    const t = threadOptions(o, this.level)
+    const own = !this.threadId && !t.additionalDirectories?.length ? undefined : (await wire.call<{ config?: OwnConfig }>('config/read', { includeLayers: false, cwd: o.cwd }, CodexLiveRuntime.openMs)).config
+    const writable = t.additionalDirectories?.length ? [...new Set([...t.additionalDirectories.map((d) => path.resolve(d)), ...(own?.sandbox_workspace_write?.writable_roots || [])])] : undefined
+    const config = {
+      ...codexConfig({ ...codexSocialBlocks(o), ...codexServers(o) }),
+      web_search: t.webSearchMode,
+      sandbox_workspace_write: { network_access: t.networkAccessEnabled === true, ...(writable ? { writable_roots: writable } : {}) },
+    } as Record<string, unknown>
+    // A conversation remembers the model, effort and speed it last ran with. An agent runs what it is set to now, so
+    // each is always said when one is carried on.
+    const model = t.model || (this.threadId ? own?.model || o.defaultModel : undefined)
+    const effort = t.modelReasoningEffort || (this.threadId ? own?.model_reasoning_effort : undefined)
+    if (effort) config.model_reasoning_effort = effort
+    const params = {
+      cwd: o.cwd, approvalPolicy: t.approvalPolicy, sandbox: t.sandboxMode, config,
+      ...(model ? { model } : {}),
+      serviceTier: o.speed || own?.service_tier || (this.threadId ? null : undefined),
+    }
+    const opened = this.threadId
+      ? await this.resume(wire, { ...params, threadId: this.threadId, excludeTurns: true })
+      : await wire.call<{ thread: { id: string } }>('thread/start', params, CodexLiveRuntime.openMs)
+    if (this.wire !== wire) throw new Error('Closed.')
+    this.openId = opened.thread.id
+  }
+
+  /** Another program may have held this conversation a moment ago; only one can at a time, so it gets a little while to leave. */
+  private async resume(wire: CodexWire, params: unknown): Promise<{ thread: { id: string } }> {
+    const until = Date.now() + CodexLiveRuntime.helloMs
+    for (;;) {
+      try {
+        return await wire.call('thread/resume', params, CodexLiveRuntime.openMs)
+      } catch (e) {
+        if (!(e instanceof WireError) || !/active writer/i.test(e.message) || Date.now() > until || this.disposed) throw e
+        await new Promise((r) => setTimeout(r, 60))
+      }
+    }
+  }
+
+  // ---- A reply ----
+
+  private async run(first: TurnInput): Promise<void> {
+    this.interrupted = false
+    this.rows.clear()
+    const work: Work = {
+      startedAt: Date.now(), steers: [], turnId: null, settle: null, stop: new AbortController(), open: new Map(), texts: new Map(), printed: new Map(),
+      ranCommands: false, shown: new Set(), todo: null, last: '', complete: false, said: [], carried: [], missed: [], steps: 0, stopTimer: undefined,
+    }
+    this.work = work
+    if (this.o.guard || allowNativeVideo(this.o, first) || this.resting()) return this.runOld(first, work)
+    let input = first
+    let over: TurnOver = {}
+    for (let turn = 0; ; turn++) {
+      const stopped = new Promise<'stopped'>((resolve) => work.stop.signal.addEventListener('abort', () => resolve('stopped'), { once: true }))
+      let sent = false
+      try {
+        if ((await Promise.race([this.ready(), stopped])) === 'stopped' || this.interrupted) over = { stopped: true }
+        else {
+          // Words that came while the program was starting go in with the message itself.
+          input = this.carry(work, input)
+          over = await this.turn(input, work, () => { sent = true })
+        }
+      } catch (e) {
+        if (this.disposed) return
+        if (this.interrupted) over = { stopped: true }
+        // Nothing has reached the model yet, or the program refused to begin: the older way can do this reply from the start.
+        else if ((!sent || e instanceof WireError) && turn === 0) return this.runOld(this.carry(work, input), work)
+        else over = { error: (e as Error).message }
+      }
+      if (this.disposed) return
+      if (this.interrupted || over.stopped || over.error) break
+      const late = await this.lateWords(work)
+      if (this.disposed) return
+      if (this.interrupted) break
+      if (late) input = late
+      else if (work.steers.length) input = this.carry(work)
+      else break
+    }
+    this.finish(work, over)
+  }
+
+  private async turn(input: TurnInput, work: Work, sending: () => void): Promise<TurnOver> {
+    const wire = this.wire
+    if (!wire || !this.openId) throw new Error('The ChatGPT program is not running.')
+    let text = input.text
+    if (!this.briefed && this.o.briefing) {
+      const again = this.spoken ? 'Your role or the team has changed. This briefing replaces the one you were given earlier.\n\n' : ''
+      text = `<team-briefing>\n${again}${this.o.briefing}\n</team-briefing>\n\n${text}`
+    }
+    const over = new Promise<TurnOver>((resolve) => { work.settle = resolve })
+    sending()
+    let turnId: string
+    try {
+      turnId = (await wire.call<{ turn: { id: string } }>('turn/start', { threadId: this.openId, input: this.inputs(text, input.images) }, CodexLiveRuntime.openMs)).turn.id
+    } catch (e) {
+      work.settle = null
+      if (e instanceof WireError) throw e // Refused outright: no turn was made.
+      // No answer: it may be running all the same, so it is ended rather than asked again elsewhere.
+      this.drop(wire)
+      return { error: (e as Error).message }
+    }
+    this.briefed = true
+    this.begun(work, turnId)
+    if (this.interrupted) void this.stopTurn(work)
+    const end = await over
+    work.settle = null
+    work.turnId = null
+    if (work.ranCommands || this.interrupted) this.endCommands(wire)
+    return end
+  }
+
+  private begun(work: Work, turnId: string): void {
+    if (work.turnId === turnId) return
+    work.turnId = turnId
+    this.threadId = this.openId
+    this.spoken = true
+    this.emit({ type: 'session', sessionId: this.openId!, model: this.o.model || this.o.defaultModel || undefined })
+    this.emit({ type: 'progress', kind: 'accepted' })
+    this.takenIn(work, work.carried.splice(0))
+    this.passOn(work)
+  }
+
+  /** One message out of what was said meanwhile, behind `first` if there is one. */
+  private carry(work: Work, first?: TurnInput, words = work.steers.splice(0).map((s) => s.input)): TurnInput {
+    work.carried.push(...words)
+    return joined(first ? [first, ...words] : words)
+  }
+
+  /** These words stand in the conversation now. */
+  private takenIn(work: Work, words: TurnInput[]): void {
+    if (!words.length) return
+    // A report that was complete when only a note of the app's came in still counts, whatever is said about the note.
+    if (work.complete && work.last && words.every((w) => w.origin.kind === 'peer')) {
+      work.said.push(work.last)
+      work.last = ''
+    }
+    work.complete = false
+    for (const w of words) if (w.ref) this.emit({ type: 'steered', ref: w.ref })
+  }
+
+  /**
+   * Commands still running when a reply ends or is stopped end with it, as they did when the program itself ended
+   * with every reply. A program that cannot do that is let go, which ends them too.
+   */
+  private endCommands(wire: CodexWire): void {
+    void wire.call('thread/backgroundTerminals/clean', { threadId: this.openId }, CodexLiveRuntime.stopMs).catch(() => {
+      if (this.wire === wire) void this.letGo()
+      else void wire.close()
+    })
+  }
+
+  private inputs(text: string, images: string[] | undefined): UserInput[] {
+    return [...(images || []).map((p) => ({ type: 'localImage' as const, path: p })), { type: 'text', text, text_elements: [] }]
+  }
+
+  private finish(work: Work, over: TurnOver): void {
+    clearTimeout(work.stopTimer)
+    if (this.work !== work || this.disposed) return
+    this.closeRows(work)
+    for (const p of generatedImages(this.o.configDir, this.threadId, work.startedAt)) if (!work.shown.has(p)) this.emit({ type: 'image', path: p })
+    const stopped = this.interrupted
+    const error = stopped ? undefined : over.error
+    const info = typeof over.info === 'string' ? over.info : ''
+    const limit = !!error && (LIMITS.has(info) || /usage limit|rate limit|quota|too many requests/i.test(error) || isLimitText(error))
+    const auth = !!error && (info === 'unauthorized' || /not logged in|login|unauthorized|401/i.test(error))
+    const t = work.total
+    const usage = t && codexUsage({
+      input_tokens: t.inputTokens, cached_input_tokens: t.cachedInputTokens, cache_write_input_tokens: t.cacheWriteInputTokens,
+      output_tokens: t.outputTokens, reasoning_output_tokens: t.reasoningOutputTokens,
+    })
+    // The next message can come in while this is being said.
+    this.work = null
+    this.emit({
+      type: 'turn-end',
+      requestedEffort: this.o.effort || undefined,
+      status: stopped ? 'interrupted' : error ? 'error' : 'done',
+      resultText: [...work.said, work.last].filter(Boolean).join('\n\n'),
+      durationMs: Date.now() - work.startedAt,
+      steps: work.steps,
+      tokens: t?.outputTokens || undefined,
+      usage,
+      usageRunning: usage ? true : undefined,
+      reason: error ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
+      error,
+      ...(work.missed.length ? { missed: work.missed } : {}),
+    })
+  }
+
+  private closeRows(work: Work): void {
+    for (const [id, t] of work.texts) this.emit(t.kind === 'text' ? { type: 'text-end', id, text: t.text } : { type: 'thinking-end', id, text: t.text })
+    work.texts.clear()
+    for (const id of work.open.keys()) this.emit({ type: 'tool-end', id, output: clip(work.printed.get(id) || '', 16000), isError: false })
+    work.open.clear()
+    work.printed.clear()
+    work.todo = null
+  }
+
+  // ---- Words while it works ----
+
+  steer(input: TurnInput): boolean {
+    if (this.disposed || this.interrupted) return false
+    if (this.old) return this.old.steer(input)
+    // A clip approved for native review needs the older runtime, so it gets a reply of its own right after this one.
+    if (!this.work || allowNativeVideo(this.o, input)) return false
+    this.work.steers.push({ id: uid('s'), input, state: 'waiting' })
+    this.passOn(this.work)
+    return true
+  }
+
+  private passOn(work: Work): void {
+    const { wire, openId: threadId } = this
+    if (!wire || !work.turnId || this.interrupted) return
+    for (const s of work.steers) {
+      if (s.state !== 'waiting') continue
+      s.state = 'sent'
+      s.answered = wire
+        .call('turn/steer', { threadId, expectedTurnId: work.turnId, clientUserMessageId: s.id, input: this.inputs(s.input.text, s.input.images) }, CodexLiveRuntime.openMs)
+        .then(() => { s.state = 'taken' }, (e) => { s.state = e instanceof WireError ? 'refused' : 'unclear' })
+    }
+  }
+
+  /**
+   * The turn is over. Words that did not make it into it, because it was ending just as they were sent, start one of
+   * their own at once; words that stand in the conversation but came after the model's last look at it only need the
+   * model to look again. Neither is ever sent twice.
+   */
+  private async lateWords(work: Work): Promise<TurnInput | null> {
+    const { wire } = this
+    await Promise.all(work.steers.map((s) => s.answered))
+    const all = work.steers.splice(0)
+    const unclear = all.filter((s) => s.state === 'unclear' && !s.written)
+    // The app gives its own words again with the next reply. This program may still hold them, so it goes: they are read once.
+    const again = unclear.flatMap((s) => s.input.ref || [])
+    if (again.length) {
+      work.missed.push(...again)
+      if (wire) this.drop(wire)
+    }
+    if (unclear.length > again.length) {
+      this.emit({ type: 'notice', level: 'warn', text: 'It is not certain that your last message reached the agent. Send it again if the reply does not take it into account.' })
+    }
+    const missed = all.filter((s) => !s.written && s.state !== 'unclear').map((s) => s.input)
+    const unread = all.some((s) => s.written && !s.read)
+    if (!missed.length && !unread) return null
+    const look: TurnInput = { text: '(The last message above came in just as you were finishing. Read it and take it into account.)', origin: { kind: 'human' } }
+    return this.carry(work, unread ? look : undefined, missed)
+  }
+
+  // ---- What the program says ----
+
+  private note(method: string, p: Record<string, unknown>): void {
+    if (this.disposed) return
+    const work = this.work
+    if (method === 'warning' || method === 'guardianWarning') {
+      // A task may ask for another model than the one before it: that is the app's doing, not a problem to report.
+      const text = String(p.message || '')
+      if (text && !/recorded with model .+ but is resuming with/i.test(text)) this.emit({ type: 'notice', level: 'warn', text })
+      return
+    }
+    if (method === 'configWarning' || method === 'deprecationNotice') {
+      const text = [p.summary, p.details].filter((x) => typeof x === 'string' && x).join(' ')
+      if (text) this.emit({ type: 'notice', level: 'warn', text })
+      return
+    }
+    if (!work || p.threadId !== this.openId) return
+    if (method === 'turn/started') {
+      // Its answer to turn/start says the same; whichever comes first counts.
+      if (work.settle) this.begun(work, (p.turn as { id: string }).id)
+      return
+    }
+    const turnId = method === 'turn/completed' ? (p.turn as { id: string }).id : p.turnId
+    if (!work.turnId || turnId !== work.turnId) return
+    switch (method) {
+      case 'turn/completed': {
+        const turn = p.turn as { status: string; error?: TurnFailure | null }
+        if (turn.status === 'completed') work.complete = true
+        work.settle?.(turn.status === 'completed' ? {}
+          : turn.status === 'interrupted' ? (this.interrupted ? { stopped: true } : { error: 'The agent stopped before finishing.' })
+          : { error: turn.error?.message || 'The agent stopped before finishing.', info: turn.error?.codexErrorInfo })
+        return
+      }
+      case 'error':
+        // The turn's own end carries the error that ended it. This one is only a try that failed.
+        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again' })
+        return
+      case 'thread/tokenUsage/updated': {
+        const u = p.tokenUsage as { total: TokenCount; last: TokenCount; modelContextWindow?: number | null }
+        work.total = u.total
+        for (const s of work.steers) if (s.written) s.read = true
+        if (u.last?.totalTokens && u.modelContextWindow) this.emit({ type: 'context', used: u.last.totalTokens, max: u.modelContextWindow })
+        return
+      }
+      case 'turn/plan/updated':
+        return this.plan(work, p.plan as { step: string; status: string }[])
+      case 'item/agentMessage/delta':
+        return this.words(work, 'text', String(p.itemId), String(p.delta ?? ''))
+      case 'item/reasoning/summaryPartAdded':
+        if (work.texts.get(this.row(String(p.itemId)))?.text) this.words(work, 'thinking', String(p.itemId), '\n')
+        return
+      case 'item/reasoning/summaryTextDelta':
+        return this.words(work, 'thinking', String(p.itemId), String(p.delta ?? ''))
+      case 'item/reasoning/textDelta':
+        return this.emit({ type: 'progress', kind: 'thinking' })
+      case 'item/commandExecution/outputDelta': {
+        const id = this.row(String(p.itemId))
+        if (!work.open.has(id)) return
+        const all = (work.printed.get(id) || '') + String(p.delta ?? '')
+        const kept = all.length > LIVE_CHARS * 4 ? all.slice(-LIVE_CHARS * 2) : all
+        work.printed.set(id, kept)
+        return this.emit({ type: 'tool-live', id, live: { kind: 'output', text: liveTail(kept) } })
+      }
+      case 'item/fileChange/patchUpdated':
+        return this.files(work, this.row(String(p.itemId)), p.changes as FileChangeRow[], 'started')
+      case 'item/mcpToolCall/progress':
+        return this.emit({ type: 'tool-heartbeat', id: this.row(String(p.itemId)) })
+      case 'item/started':
+        return this.item(work, p.item as LiveItem, false)
+      case 'item/completed':
+        return this.item(work, p.item as LiveItem, true)
+    }
+  }
+
+  /** The program's own ids are only unique inside a conversation; the app's rows need more than that. */
+  private rows = new Map<string, string>()
+  private row(raw: string): string {
+    let id = this.rows.get(raw)
+    if (!id) this.rows.set(raw, (id = uid('x')))
+    return id
+  }
+
+  private words(work: Work, kind: 'text' | 'thinking', raw: string, delta: string): void {
+    if (!delta) return
+    const id = this.row(raw)
+    let t = work.texts.get(id)
+    if (!t) {
+      work.texts.set(id, (t = { kind, text: '' }))
+      this.emit({ type: kind === 'text' ? 'text-start' : 'thinking-start', id })
+    }
+    t.text += delta
+    this.emit({ type: kind === 'text' ? 'text-delta' : 'thinking-delta', id, text: delta })
+  }
+
+  private saidAll(work: Work, kind: 'text' | 'thinking', raw: string, text: string): void {
+    const id = this.row(raw)
+    if (!work.texts.delete(id)) {
+      if (!text) return
+      this.emit({ type: kind === 'text' ? 'text-start' : 'thinking-start', id })
+    }
+    this.emit(kind === 'text' ? { type: 'text-end', id, text } : { type: 'thinking-end', id, text })
+  }
+
+  private begin(work: Work, id: string, name: string, input: unknown): void {
+    if (work.open.has(id)) this.emit({ type: 'tool-input', id, input })
+    else {
+      work.steps++
+      this.emit({ type: 'tool-start', id, name, input })
+    }
+    work.open.set(id, { name, input })
+    work.complete = false
+  }
+
+  private end(work: Work, id: string, output: string, isError: boolean): void {
+    if (!work.open.delete(id)) return
+    work.printed.delete(id)
+    this.emit({ type: 'tool-end', id, output: clip(output, 16000), isError })
+  }
+
+  private plan(work: Work, plan: { step: string; status: string }[]): void {
+    work.todo ??= uid('x')
+    this.begin(work, work.todo, 'Todo', { todos: (plan || []).map((t) => ({ content: t.step, status: t.status === 'completed' ? 'completed' : 'pending' })) })
+  }
+
+  private files(work: Work, id: string, rows: FileChangeRow[], phase: 'started' | 'completed', failed = false): void {
+    if (!rows?.length) return
+    const names = rows.map((c) => path.basename(c.path))
+    const summary = names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
+    const changes = rows.map((c) => ({ path: c.path, kind: kindOf(c) }))
+    const input = { summary, changes, after: phase === 'completed' ? fingerprints(rows.map((c) => c.path), this.o.cwd) : undefined }
+    const known = work.open.get(id)?.input as { changes?: unknown[] } | undefined
+    if (phase === 'completed' || known?.changes?.length !== changes.length) this.begin(work, id, 'FileChange', input)
+    if (phase === 'completed') return this.end(work, id, changes.map((c) => `${c.kind}  ${c.path}`).join('\n'), failed)
+    // The file being written now is the last one of the patch.
+    const now = rows[rows.length - 1]
+    if (now.diff) this.emit({ type: 'tool-live', id, live: { kind: 'file', change: 'patch', path: now.path, text: liveTail(now.diff), lines: lineCount(now.diff) } })
+  }
+
+  private item(work: Work, item: LiveItem, done: boolean): void {
+    const id = this.row(item.id)
+    switch (item.type) {
+      case 'userMessage': {
+        const s = item.clientId ? work.steers.find((x) => x.id === item.clientId) : undefined
+        if (!s || s.written) return
+        s.written = true
+        return this.takenIn(work, [s.input])
+      }
+      case 'agentMessage':
+        if (!done) return this.emit({ type: 'progress', kind: 'writing' })
+        if (item.text) {
+          work.last = item.text
+          work.complete = !item.phase || item.phase === 'final_answer'
+        }
+        return this.saidAll(work, 'text', item.id, item.text || '')
+      case 'reasoning':
+        if (!done) return this.emit({ type: 'progress', kind: 'thinking' })
+        return this.saidAll(work, 'thinking', item.id, (item.summary || []).join('\n'))
+      case 'commandExecution':
+        work.ranCommands = true
+        if (!done || !work.open.has(id)) this.begin(work, id, 'Shell', { command: prettyCommand(item.command || '') })
+        if (done) this.end(work, id, item.aggregatedOutput || '', item.status === 'failed' || item.status === 'declined' || (item.exitCode ?? 0) !== 0)
+        return
+      case 'fileChange':
+        return this.files(work, id, item.changes || [], done ? 'completed' : 'started', item.status === 'failed' || item.status === 'declined')
+      case 'mcpToolCall':
+        return this.tool(work, id, item, done)
+      case 'webSearch':
+        this.begin(work, id, 'WebSearch', { query: item.query || '', ...openedPage(item) })
+        if (done) this.end(work, id, '', false)
+        return
+      case 'imageGeneration': {
+        const file = item.savedPath
+        if (done && file && IMAGE_EXT.test(file) && fs.existsSync(file)) {
+          work.shown.add(file)
+          this.emit({ type: 'image', path: file })
+        }
+        return
+      }
+      case 'contextCompaction':
+        if (!done) this.emit({ type: 'status', text: 'Tidying up the conversation' })
+        return
+    }
+  }
+
+  private tool(work: Work, id: string, item: LiveItem, done: boolean): void {
+    const content = item.result?.content || []
+    const failed = item.status === 'failed' || !!item.error
+    // A server that reviews video hands back handles and folders: nothing of them is passed on (see codex.ts).
+    const video = videoToolKind(item.tool || '', item.server)
+    if (video) {
+      if (done && !work.open.has(id)) this.begin(work, id, `mcp__${item.server}__video_understanding_${video === 'view' ? 'video_view' : 'get_metadata'}`, videoToolInput(video, item.arguments as Record<string, unknown> | undefined))
+      if (!done) return this.begin(work, id, `mcp__${item.server}__video_understanding_${video === 'view' ? 'video_view' : 'get_metadata'}`, videoToolInput(video, item.arguments as Record<string, unknown> | undefined))
+      return this.end(work, id, failed ? videoFailure(item.error?.message) : video === 'metadata' ? 'Requested video details.' : videoReceipt(content), failed)
+    }
+    if (!done || !work.open.has(id)) this.begin(work, id, `mcp__${item.server}__${item.tool}`, item.arguments)
+    if (!done) return
+    const record = mediaRecord(content)
+    if (record.shortened) return this.end(work, id, shortenedReceipt(record), failed || !!record.failed)
+    // Pictures and sound a tool returned are counted, never copied into the activity.
+    const media = content.some((c) => c.type === 'image' || c.type === 'audio') ? `\n${videoReceipt(content)}` : ''
+    this.end(work, id, item.error ? item.error.message : content.map((c) => (typeof c.text === 'string' ? c.text : '')).filter(Boolean).join('\n') + media, failed)
+  }
+
+  // ---- What the program asks ----
+
+  /**
+   * Agents run without asking, so the program should have no question. If it has one, the person answers it; where
+   * nobody can, or for a question this app does not know, the answer is no, never silence.
+   */
+  private async answer(method: string, p: Record<string, unknown>): Promise<unknown> {
+    const work = this.work
+    const nobody = !work || this.interrupted || this.disposed || !!this.o.jsonOnly || !!this.o.guard
+    const ask = async (toolName: string, title: string, input: unknown, detail?: unknown): Promise<'allow' | 'always' | 'deny'> => {
+      if (nobody) return 'deny'
+      const { decision } = await this.o.host.askPermission({ toolName, title, detail: typeof detail === 'string' && detail ? detail : undefined, input, canRemember: false, signal: work!.stop.signal })
+      // An answer that comes after Stop, or for a reply that has ended, allows nothing.
+      return this.work === work && !this.interrupted && !this.disposed ? decision : 'deny'
+    }
+    switch (method) {
+      case 'item/commandExecution/requestApproval':
+      case 'execCommandApproval': {
+        const command = Array.isArray(p.command) ? p.command.join(' ') : String(p.command || '')
+        const yes = (await ask('Shell', 'Run a command', { command: prettyCommand(command) }, p.reason)) !== 'deny'
+        return { decision: method === 'execCommandApproval' ? (yes ? 'approved' : 'denied') : yes ? 'accept' : 'decline' }
+      }
+      case 'item/fileChange/requestApproval':
+      case 'applyPatchApproval': {
+        const known = typeof p.itemId === 'string' ? work?.open.get(this.row(p.itemId))?.input : undefined
+        const input = known || { changes: Object.keys((p.fileChanges as object) || {}).map((f) => ({ path: f, kind: 'update' })) }
+        const yes = (await ask('FileChange', 'Change files', { ...(input as object), ...(p.grantRoot ? { folder: p.grantRoot } : {}) }, p.reason)) !== 'deny'
+        return { decision: method === 'applyPatchApproval' ? (yes ? 'approved' : 'denied') : yes ? 'accept' : 'decline' }
+      }
+      case 'item/permissions/requestApproval': {
+        const yes = (await ask('Permissions', 'Go beyond this chat’s access level for this reply', { asked: p.permissions, folder: p.cwd }, p.reason)) !== 'deny'
+        return { permissions: yes ? p.permissions : {}, scope: 'turn' }
+      }
+      case 'mcpServer/elicitation/request': {
+        // Only a plain yes or no can be put to the person here: a form that must be filled in, or a page to visit, is turned down.
+        const schema = p.requestedSchema as { required?: unknown[] } | undefined
+        const plain = p.mode !== 'url' && !schema?.required?.length
+        const yes = plain && (await ask(`mcp__${String(p.serverName)}`, String(p.message || `${String(p.serverName)} asks for your OK`), {})) !== 'deny'
+        return { action: yes ? 'accept' : 'decline', content: yes ? {} : null, _meta: null }
+      }
+      case 'item/tool/requestUserInput': {
+        const rows = (p.questions as { id: string; header?: string; question: string; isSecret?: boolean; options?: { label: string; description?: string }[] | null }[]) || []
+        // Nothing secret is ever typed into a chat.
+        const specs: QuestionSpec[] = rows.filter((q) => !q.isSecret).map((q) => ({ question: q.question, header: q.header, options: q.options || [] }))
+        const said = nobody || !specs.length ? null : await this.o.host.askQuestion(specs, work!.stop.signal)
+        return { answers: Object.fromEntries(rows.map((q) => [q.id, { answers: said?.[q.question] ? [said[q.question]] : [] }])) }
+      }
+      default:
+        throw new Error(`Ensemble does not answer ${method}.`)
+    }
+  }
+
+  // ---- Stop, access, the end ----
+
+  async interrupt(): Promise<void> {
+    if (this.old) {
+      this.interrupted = true
+      return this.old.interrupt()
+    }
+    const work = this.work
+    if (!work || this.interrupted) return
+    this.interrupted = true
+    work.stop.abort()
+    if (work.turnId) await this.stopTurn(work)
+  }
+
+  private async stopTurn(work: Work): Promise<void> {
+    const { wire } = this
+    if (!wire || !work.turnId) return
+    work.stopTimer ??= setTimeout(() => {
+      // It does not stop when asked: the program goes, and everything it started with it.
+      this.drop(wire)
+      work.settle?.({ stopped: true })
+    }, CodexLiveRuntime.stopMs)
+    // A refusal means it ended by itself just before; silence is what the timer is for.
+    await wire.call('turn/interrupt', { threadId: this.openId, turnId: work.turnId }, CodexLiveRuntime.stopMs).catch(() => undefined)
+  }
+
+  revokeMedia(why: string): void {
+    // Native media is only ever on in the older runtime.
+    this.old?.revokeMedia(why)
+  }
+
+  reviewCheckpoint() {
+    return this.old?.reviewCheckpoint()
+  }
+
+  async setPermission(level: PermissionLevel): Promise<void> {
+    // The running reply keeps the access it started with; the next one starts a program with the new one (wanted).
+    this.level = level
+    this.o.permission = level
+    await this.old?.setPermission(level)
+  }
+
+  dispose(): void {
+    this.old?.dispose()
+    this.old = null
+    this.disposed = true
+    clearTimeout(this.work?.stopTimer)
+    this.work?.stop.abort()
+    this.work?.settle?.({ stopped: true })
+    this.work = null
+    const wire = this.wire
+    this.wire = null
+    if (wire) this.leave(wire)
+  }
+
+  // ---- The older way ----
+
+  private async runOld(input: TurnInput, work: Work): Promise<void> {
+    await this.letGo()
+    if (this.disposed) return
+    if (this.interrupted) return this.finish(work, { stopped: true })
+    const host = this.o.host
+    const old: CodexRuntime = new CodexRuntime({
+      ...this.o,
+      permission: this.level,
+      resumeId: this.threadId || undefined,
+      briefed: this.briefed,
+      host: {
+        reviewCheckpoints: () => host.reviewCheckpoints?.() === true,
+        ...(host.reviewActivity ? { reviewActivity: (step) => host.reviewActivity!(step) } : {}),
+        askPermission: (a) => host.askPermission(a),
+        askQuestion: (q, s) => host.askQuestion(q, s),
+        emit: (ev) => {
+          if (ev.type === 'session') this.threadId = ev.sessionId
+          if (ev.type === 'progress' && ev.kind === 'accepted') for (const w of work.carried.splice(0)) if (w.ref) host.emit({ type: 'steered', ref: w.ref })
+          if (ev.type === 'turn-end' && this.old === old) {
+            this.old = null
+            this.work = null
+          }
+          host.emit(ev)
+        },
+      } satisfies RuntimeHost,
+    })
+    this.old = old
+    old.send(this.carry(work, input))
+    this.briefed = true
+    this.spoken = true
+  }
+}
+
+interface OwnConfig { model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[] } | null }
+
+/** One message out of several, in the order they were said. */
+function joined([first, ...rest]: TurnInput[]): TurnInput {
+  if (!rest.length) return first
+  const images = [first, ...rest].flatMap((m) => m.images || [])
+  return {
+    ...first,
+    text: [first, ...rest].map((m) => m.text).join('\n\n'),
+    localText: first.localText === undefined ? undefined : [first.localText, ...rest.map((m) => m.localText ?? m.text)].join('\n\n'),
+    images: images.length ? images : undefined,
+  }
+}

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import type { AccountUsage, ModelOption, UsageWindow } from '@shared/types'
+import type { AccountUsage, ModelOption, SpeedOption, UsageWindow } from '@shared/types'
 import { resetsFromCodex } from '@shared/resets'
 import { codexCredits, codexPays, type Pays } from '@shared/billing'
 import { codexEnv } from './codex'
@@ -49,9 +49,24 @@ interface ModelRow {
   isDefault: boolean
   defaultReasoningEffort?: string
   supportedReasoningEfforts?: { reasoningEffort: string }[]
+  serviceTiers?: { id: string; name: string; description?: string }[]
 }
 
 type ModelPage = { data: ModelRow[]; nextCursor?: string | null }
+
+/**
+ * The faster speeds of a model, slowest first. Standard speed is what runs when none is chosen, so it is left out, as is
+ * one that trades speed away (flex). One that OpenAI says is paid in credits is marked, so it is never chosen by itself.
+ */
+export function codexSpeeds(tiers: ModelRow['serviceTiers']): SpeedOption[] | undefined {
+  const rate = (t: { description?: string }): number => Number(/(\d+(?:\.\d+)?)\s*x\b/i.exec(t.description || '')?.[1]) || 0
+  const faster = (Array.isArray(tiers) ? tiers : []).filter((t) => t?.id && !/^(?:default|standard|auto|flex)$/i.test(t.id))
+  // The sort keeps the provider's own order where it does not say how much faster one is.
+  faster.sort((a, b) => (rate(a) && rate(b) ? rate(a) - rate(b) : 0))
+  return faster.length
+    ? faster.map((t) => ({ id: t.id, name: t.name || t.id, ...(t.description ? { description: t.description } : {}), ...(/\bcredits?\b/i.test(`${t.name} ${t.description}`) ? { extra: true } : {}) }))
+    : undefined
+}
 
 /** Some accounts have several pages. Keep valid rows even if a later page fails. */
 export async function discoverModels(read: (cursor?: string) => Promise<ModelPage>): Promise<ModelOption[]> {
@@ -71,6 +86,7 @@ export async function discoverModels(read: (cursor?: string) => Promise<ModelPag
         efforts: (m.supportedReasoningEfforts || []).map(e => e.reasoningEffort),
         defaultEffort: m.defaultReasoningEffort || undefined,
         isDefault: m.isDefault || undefined,
+        speeds: codexSpeeds(m.serviceTiers),
       })
     }
     if (!result.nextCursor || seen.has(result.nextCursor)) break
