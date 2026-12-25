@@ -10,8 +10,8 @@ import { fakeEngine, type FakeSetup } from './fake'
 import type { Pin } from './logic'
 
 export interface Engine {
-  result(chatId: string): Promise<ResultState>
-  onResult(cb: (r: ResultState) => void): () => void
+  /** The chat's result as it is and as it changes. */
+  watch(chatId: string, cb: (r: ResultState) => void): () => void
   open(chatId: string, shownId: string): Promise<OpenPreview | { error: string }>
   close(id: string): void
   online(id: string, on: boolean): Promise<OpenPreview>
@@ -31,8 +31,14 @@ export interface Engine {
 type Where = (id: string, selectors: string[]) => Promise<(Box | null)[]>
 
 const real: Engine = {
-  result: (chatId) => api.result(chatId),
-  onResult: (cb) => api.onEvent((ev) => { if (ev.type === 'result') cb(ev.result) }),
+  // The store holds each chat's result and keeps it fresh; there is no second copy here.
+  watch: (chatId, cb) => {
+    const now = useStore.getState().results[chatId]
+    if (now) cb(now)
+    // A chat that was just made was never opened, so the store has no result for it yet: it is put there once.
+    else void api.result(chatId).then((r) => useStore.setState((s) => (s.results[chatId] ? {} : { results: { ...s.results, [chatId]: r } })), () => cb({ chatId, shown: [], scripts: [] }))
+    return useStore.subscribe((s, was) => { const r = s.results[chatId]; if (r && r !== was.results[chatId]) cb(r) })
+  },
   open: (chatId, shownId) => api.previewOpen(chatId, shownId),
   close: (id) => void api.previewClose(id).catch(() => undefined),
   online: (id, on) => api.previewOnline(id, on),
@@ -52,7 +58,8 @@ const real: Engine = {
   shot: (id, box) => api.previewShot(id, box).catch(() => null),
   devStart: (chatId, script) => api.devStart(chatId, script),
   devStop: (chatId) => api.devStop(chatId),
-  sandbox: 'allow-scripts allow-same-origin allow-forms',
+  // The last word lets a link to another website through after a real click; the main process opens the browser instead.
+  sandbox: 'allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation',
 }
 
 let chosen: Engine | null = null
