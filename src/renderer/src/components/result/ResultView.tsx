@@ -26,6 +26,8 @@ export function ResultView({ chatId }: { chatId: string }) {
     try { const v = localStorage.getItem(SIZE_KEY) as SizeKey | null; return v && ORDER.includes(v) ? v : 'fill' } catch { return 'fill' }
   })
   const [pointing, setPointing] = useState(false)
+  /** The thing to point at as soon as its page is there. */
+  const [aim, setAim] = useState<string | null>(null)
   const [compare, setCompare] = useState(false)
   const [peek, setPeek] = useState(false)
   const [open, setOpen] = useState<OpenPreview | { error: string } | null>(null)
@@ -76,7 +78,7 @@ export function ResultView({ chatId }: { chatId: string }) {
   useEffect(() => {
     let live = true
     seen.current = { list: null, id: null, version: 0, busy: false, open: null }
-    setResult(null); setWanted(null); setChip(null); setLine(null); setPointing(false); setCompare(false)
+    setResult(null); setWanted(null); setAim(null); setChip(null); setLine(null); setPointing(false); setCompare(false)
     void engine().result(chatId).then((r) => { if (live) take(r) }, () => { if (live) setResult({ chatId, shown: [], scripts: [] }) })
     const off = engine().onResult((r) => { if (live && r.chatId === chatId) take(r) })
     return () => { live = false; off() }
@@ -124,6 +126,7 @@ export function ResultView({ chatId }: { chatId: string }) {
     usePins.setState({ want: null })
     if (!result.shown.some((x) => x.id === want.shownId)) return
     setWanted(want.shownId)
+    setAim(want.point ? want.shownId : null)
     setChip(null)
     setCompare(false)
   }, [want, chatId, result])
@@ -151,6 +154,14 @@ export function ResultView({ chatId }: { chatId: string }) {
   }
 
   const page = pageish(current) && open && 'id' in open && open.shownId === current.id ? open : null
+  useEffect(() => {
+    if (!aim || !current) return
+    // Another thing was picked meanwhile, or this one is a picture or a paper: there is nothing to point at.
+    if (current.id !== aim || !pageish(current)) return setAim(null)
+    if (!page) return
+    setAim(null)
+    setPointing(true)
+  }, [aim, current, page])
   const narrow = root.w > 0 && root.w < 600
   const tiny = root.w > 0 && root.w < 460
   const f = useMemo(() => fit(size, stage), [size, stage.w, stage.h])
