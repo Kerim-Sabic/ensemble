@@ -20,11 +20,16 @@ const live = (w: UsageWindow | undefined, now: number): w is UsageWindow => !!w 
  * Where an account stands. `was` is what it was last time, for the give described above.
  * Out wins over low; when both windows are out, the later refill is the one that counts.
  */
-export function supplyOf(u: Pick<AccountUsage, 'session' | 'weekly'> | undefined, was?: Supply, now = Date.now()): Supply {
+/** The one allowance of a plan that counts by the month (Grok). The other `scoped` rows are single models and never stop an account. */
+export const monthOf = (u: Pick<AccountUsage, 'scoped'>): UsageWindow | undefined => u.scoped?.find((s) => s.label === 'Month')
+
+export function supplyOf(u: Pick<AccountUsage, 'session' | 'weekly' | 'scoped'> | undefined, was?: Supply, now = Date.now()): Supply {
   if (!u) return OK
   const wins: ['session' | 'weekly', UsageWindow | undefined][] = [
     ['session', u.session],
     ['weekly', u.weekly],
+    // Some Grok plans count by the month and have no week.
+    ['weekly', u.weekly ? undefined : monthOf(u)],
   ]
   let out: Supply | null = null
   for (const [name, w] of wins) {

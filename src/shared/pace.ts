@@ -15,7 +15,7 @@ const MIN = 60_000
 export const PACE_KINDS: TaskKind[] = ['talk', 'question', 'resume', 'analysis', 'bug', 'build', 'design', 'research', 'technical', 'writing', 'review', 'other']
 export const PACE_SIZES: TaskSize[] = ['small', 'medium', 'large']
 export const PACE_WAYS: WorkMode[] = ['chat', 'quick', 'direct', 'plan', 'thorough', 'council', 'research', 'ultra', 'gocrazy']
-export const PACE_PROVIDERS: Provider[] = ['claude', 'chatgpt', 'gemini', 'operator']
+export const PACE_PROVIDERS: Provider[] = ['claude', 'chatgpt', 'gemini', 'grok', 'operator']
 export const PACE_FAMILIES = ['Fable', 'Mythos', 'Astra', 'Opus', 'Sol', 'Gemini Pro', 'Sonnet', 'Terra', 'Haiku', 'Luna', 'Gemini Flash', 'other'] as const
 export const PACE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent', 'usual'] as const
 

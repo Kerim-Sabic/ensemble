@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process'
 import type { HubEvent, SetupStatus } from '@shared/types'
 import { findClaude, findCodex } from './locate'
 import { canDownloadGemini, findGemini } from './providers/gemini-cli'
+import { canDownloadGrok, findGrok } from './providers/grok-cli'
 import { cleanEnv, exists } from './util'
 import { here, obsidianPlaces } from './platform'
 
@@ -40,8 +41,8 @@ function gitBashFound(): boolean {
 }
 
 export function setupStatus(demo: boolean, claudePath: string | null, dataDir?: string): SetupStatus {
-  if (demo) return { claude: NEW_USER ? demoInstalled : true, claudeCanUpdate: !claudePath, chatgpt: true, gemini: !NEW_USER, geminiCanDownload: true, obsidian: !NEW_USER, gitBash: true }
-  return { claude: !!findClaude(claudePath), claudeCanUpdate: !claudePath && !!nativeClaude(), chatgpt: !!findCodex(), gemini: !!dataDir && !!findGemini(dataDir), geminiCanDownload: canDownloadGemini(), obsidian: obsidianInstalled(), gitBash: gitBashFound() }
+  if (demo) return { claude: NEW_USER ? demoInstalled : true, claudeCanUpdate: !claudePath, chatgpt: true, gemini: !NEW_USER, geminiCanDownload: true, grok: !NEW_USER, grokCanDownload: true, obsidian: !NEW_USER, gitBash: true }
+  return { claude: !!findClaude(claudePath), claudeCanUpdate: !claudePath && !!nativeClaude(), chatgpt: !!findCodex(), gemini: !!dataDir && !!findGemini(dataDir), geminiCanDownload: canDownloadGemini(), grok: !!dataDir && !!findGrok(dataDir), grokCanDownload: canDownloadGrok(), obsidian: obsidianInstalled(), gitBash: gitBashFound() }
 }
 
 // Updating the bundled copy, a custom path or a package-manager installation is outside

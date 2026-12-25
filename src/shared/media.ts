@@ -55,6 +55,7 @@ export function soundReach(provider: Provider | undefined, model: ModelOption | 
     return { route: 'unknown', why: 'Google receives approved files only if Gemini confirms audio support when it starts.' }
   }
   if (provider === 'claude') return { route: 'local', why: 'Claude takes pictures and PDFs, not sound.' }
+  if (provider === 'grok') return { route: 'local', why: 'Grok Build takes pictures, not sound.' }
   return { route: 'local', why: 'This agent does not take sound.' }
 }
 

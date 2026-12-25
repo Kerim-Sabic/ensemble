@@ -18,7 +18,7 @@ import { readJson, writeJson } from './util'
  * agents are running.
  */
 
-export type Provider = 'claude' | 'chatgpt' | 'gemini'
+export type Provider = 'claude' | 'chatgpt' | 'gemini' | 'grok'
 
 /** One process, as the system lists it. */
 export interface ProcRow {
@@ -91,7 +91,7 @@ interface Record_ {
   updatedAt: number
 }
 
-const empty = (): Record_ => ({ v: 1, mem: { claude: [], chatgpt: [], gemini: [] }, cpu: { claude: [], chatgpt: [], gemini: [] }, tasks: {}, samples: 0, updatedAt: 0 })
+const empty = (): Record_ => ({ v: 1, mem: { claude: [], chatgpt: [], gemini: [], grok: [] }, cpu: { claude: [], chatgpt: [], gemini: [], grok: [] }, tasks: {}, samples: 0, updatedAt: 0 })
 
 const clamp = (n: number, [lo, hi]: [number, number]): number => Math.min(hi, Math.max(lo, n))
 
@@ -132,7 +132,7 @@ export function agentsIn(rows: ProcRow[], appPid: number, appName: string): Agen
       procs++
       for (const k of kids.get(p.pid) || []) stack.push(k)
     }
-    out.push({ root: root.pid, provider: /codex/i.test(root.name) ? 'chatgpt' : /^(?:agy|antigravity)(?:\.exe)?$/i.test(root.name) ? 'gemini' : 'claude', mb, cpu, procs })
+    out.push({ root: root.pid, provider: /codex/i.test(root.name) ? 'chatgpt' : /^(?:agy|antigravity)(?:\.exe)?$/i.test(root.name) ? 'gemini' : /^grok(?:\.exe)?$/i.test(root.name) ? 'grok' : 'claude', mb, cpu, procs })
   }
   return out
 }
@@ -219,7 +219,7 @@ export class Resources {
   /** Adds one sample's readings: memory per agent, and the processor share of each agent at work since the last sample. */
   add(readings: AgentReading[], busy?: Partial<Record<Provider, number>>): void {
     const at = this.now()
-    const used: Record<Provider, number> = { claude: 0, chatgpt: 0, gemini: 0 }
+    const used: Record<Provider, number> = { claude: 0, chatgpt: 0, gemini: 0, grok: 0 }
     let span = 0
     const next = new Map<number, { cpu: number; at: number }>()
     if (readings.some((r) => r.mb > 0)) this.rec.memSamples = (this.rec.memSamples || 0) + 1
@@ -234,7 +234,7 @@ export class Resources {
     }
     this.prev = next
     if (span > 0 && busy) {
-      for (const p of ['claude', 'chatgpt', 'gemini'] as const) {
+      for (const p of ['claude', 'chatgpt', 'gemini', 'grok'] as const) {
         const n = busy[p] || 0
         if (n > 0 && used[p] > 0) this.push(this.rec.cpu[p], used[p] / span / n)
       }
@@ -276,8 +276,8 @@ export class Resources {
    * old fixed figures: AGENT_MB, and a core shared by AGENTS_PER_CORE agents.
    */
   estimate(): Estimate {
-    const all = [...this.rec.mem.claude, ...this.rec.mem.chatgpt, ...this.rec.mem.gemini]
-    const cpu = [...this.rec.cpu.claude, ...this.rec.cpu.chatgpt, ...this.rec.cpu.gemini]
+    const all = [...this.rec.mem.claude, ...this.rec.mem.chatgpt, ...this.rec.mem.gemini, ...this.rec.mem.grok]
+    const cpu = [...this.rec.cpu.claude, ...this.rec.cpu.chatgpt, ...this.rec.cpu.gemini, ...this.rec.cpu.grok]
     // Enough readings, and from several samples a minute apart: twelve agents read once, while they are
     // still starting up, would put the figure far below what they use at work.
     const measured = all.length >= MIN_READINGS && (this.rec.memSamples || 0) >= MIN_MEM_SAMPLES

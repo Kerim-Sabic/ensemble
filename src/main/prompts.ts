@@ -63,7 +63,7 @@ export interface BriefingContext {
   /** The person chose to have finished reports read together (settings.holdReports). */
   holdReports?: boolean
   /** Each provider's model menu in the provider's own words, ready to print. Empty when unknown. */
-  menus: { claude: string; chatgpt: string; gemini?: string }
+  menus: { claude: string; chatgpt: string; gemini?: string; grok?: string }
   /**
    * 'turn': the parts that change while a chat goes on (who is free, the agents started in it, the
    * memory and skills picked for what it is about) are left out of this text and given with the
@@ -87,7 +87,7 @@ export interface BriefingContext {
 }
 
 function kind(a: Account, model?: string): string {
-  const base = a.provider === 'claude' ? 'Claude Code agent' : a.provider === 'gemini' ? 'Gemini agent via Google Antigravity' : 'ChatGPT agent, runs OpenAI models and can generate images'
+  const base = a.provider === 'claude' ? 'Claude Code agent' : a.provider === 'gemini' ? 'Gemini agent via Google Antigravity' : a.provider === 'grok' ? 'Grok agent via xAI Grok Build' : 'ChatGPT agent, runs OpenAI models and can generate images'
   return model ? `${base}, set to ${model}` : base
 }
 
@@ -901,7 +901,7 @@ Rules:
  * they would start helpers nobody can watch, stop or count, on no model anyone chose.
  */
 function ownToolsSection(ctx: BriefingContext): string {
-  if (ctx.self.provider === 'gemini' && ctx.hasTools) return 'Use the team MCP server for all delegation, messages and team status. Do not start private subagents outside Ensemble.'
+  if ((ctx.self.provider === 'gemini' || ctx.self.provider === 'grok') && ctx.hasTools) return 'Use the team MCP server for all delegation, messages and team status. Do not start private subagents outside Ensemble.'
   if (ctx.self.provider !== 'chatgpt' || !ctx.hasTools) return ''
   return `
 
@@ -937,8 +937,8 @@ const MEDIA = `
 function modelSection(ctx: BriefingContext): string {
   // Agents the lead starts can run on its own account, so its own models count too.
   const own = (p: string): boolean => !!ctx.spawn && ctx.self.provider === p
-  const has = { claude: own('claude') || ctx.teammates.some((t) => t.account.provider === 'claude'), gemini: own('gemini') || ctx.teammates.some(t => t.account.provider === 'gemini'), chatgpt: own('chatgpt') || ctx.teammates.some((t) => t.account.provider === 'chatgpt') }
-  const menus = [has.claude && ctx.menus.claude && `A Claude teammate can run:\n${ctx.menus.claude}`, has.chatgpt && ctx.menus.chatgpt && `A ChatGPT teammate can run:\n${ctx.menus.chatgpt}`, has.gemini && ctx.menus.gemini && 'A Gemini teammate can run:\n' + ctx.menus.gemini].filter(Boolean)
+  const has = { claude: own('claude') || ctx.teammates.some((t) => t.account.provider === 'claude'), gemini: own('gemini') || ctx.teammates.some(t => t.account.provider === 'gemini'), grok: own('grok') || ctx.teammates.some((t) => t.account.provider === 'grok'), chatgpt: own('chatgpt') || ctx.teammates.some((t) => t.account.provider === 'chatgpt') }
+  const menus = [has.claude && ctx.menus.claude && `A Claude teammate can run:\n${ctx.menus.claude}`, has.chatgpt && ctx.menus.chatgpt && `A ChatGPT teammate can run:\n${ctx.menus.chatgpt}`, has.gemini && ctx.menus.gemini && 'A Gemini teammate can run:\n' + ctx.menus.gemini, has.grok && ctx.menus.grok && `A Grok teammate can run:\n${ctx.menus.grok}`].filter(Boolean)
   if (!menus.length) return ''
   return `
 

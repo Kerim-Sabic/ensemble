@@ -278,7 +278,7 @@ export function taskEstimates(rows: LedgerRow[], chatId: string, taskId: string,
   const names = new Map(accounts.map(a => [a.id, a.name]))
   const mine = rows.filter(r => r.chatId === chatId && r.taskId === taskId && r.src !== 'history')
   return groupBy(mine, r => JSON.stringify([r.base || r.accountId, r.provider, r.model]), r => {
-    const provider = r.provider === 'claude' ? 'Claude' : r.provider === 'gemini' ? 'Gemini' : r.provider === 'chatgpt' ? 'ChatGPT' : r.provider
+    const provider = r.provider === 'claude' ? 'Claude' : r.provider === 'gemini' ? 'Gemini' : r.provider === 'chatgpt' ? 'ChatGPT' : r.provider === 'grok' ? 'Grok' : r.provider
     const account = r.base ? names.get(r.base) || 'Former sign-in' : r.account
     return [account, provider, r.model || 'Model unknown'].filter(Boolean).join(' · ')
   })

@@ -19,7 +19,7 @@ import {
   type Supply,
   type UsageWindow,
 } from '@shared/types'
-import { supplyNow, supplyOf } from '@shared/failover'
+import { monthOf, supplyNow, supplyOf } from '@shared/failover'
 import { readGeminiUsage, type GeminiWindows } from '@shared/gemini-usage'
 import { claudeResets } from '@shared/resets'
 import { exists, readJson, slugify, writeJson } from './util'
@@ -28,6 +28,8 @@ import { codexEnv, codexLoginStatus, codexOwnModel } from './providers/codex'
 import { probeCodex } from './providers/codex-probe'
 import { askGeminiUsage, probeGemini, type GeminiAnswer } from './providers/gemini-acp'
 import { downloadGemini, findGemini, geminiCheckDir, geminiDir, googleAccount } from './providers/gemini-cli'
+import { probeGrok, type GrokAccount } from './providers/grok-acp'
+import { downloadGrok, findGrok, grokCheckDir, grokLogin, grokLogout } from './providers/grok-cli'
 import { findClaude, findCodex } from './locate'
 import { claudePays } from '@shared/billing'
 import { NEW_USER } from './setup'
@@ -73,6 +75,15 @@ interface GoogleTools {
   account: typeof googleAccount
   download: typeof downloadGemini
   usage?: typeof askGeminiUsage
+}
+
+/** xAI's program as this file uses it, so that a check can stand in for it. */
+export interface GrokTools {
+  find: typeof findGrok
+  probe: typeof probeGrok
+  login: typeof grokLogin
+  logout: typeof grokLogout
+  download: typeof downloadGrok
 }
 
 export interface AccountHost {
@@ -128,6 +139,13 @@ const DEMO_GPT_MODELS: ModelOption[] = [
   { value: 'gpt-6-luna', label: 'GPT-6-Luna', description: 'Fast and affordable model for easier tasks.', efforts: GPT_EFFORTS },
 ]
 
+const DEMO_GROK_MODELS: ModelOption[] = [
+  { value: 'grok-demo', label: 'Grok (demo)', description: 'For complex work', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', isDefault: true },
+  { value: 'grok-fast-demo', label: 'Grok Fast (demo)', description: 'For quick answers', efforts: ['low', 'medium', 'high'], defaultEffort: 'low' },
+]
+const demoModels = (p: Provider): ModelOption[] => (p === 'claude' ? DEMO_MODELS : p === 'grok' ? DEMO_GROK_MODELS : DEMO_GPT_MODELS)
+const demoPlan = (p: Provider): string => (p === 'chatgpt' ? 'ChatGPT Plus' : p === 'grok' ? 'SuperGrok' : 'Pro')
+
 const DEMO_GEMINI_USAGE = `Gemini models
   Weekly limit: 71% remaining, resets in 4d 6h
   Five-hour limit: 88% remaining, resets in 2h 40m
@@ -170,6 +188,10 @@ export class AccountManager {
   private logins = new Map<string, ChildProcess>()
   private file: string
   private usageFile: string
+  /** Grok accounts are kept in a file of their own: a copy of the app from before Grok would take them for ChatGPT. */
+  private grokFile: string
+  /** A Grok sign-in under way, by account. */
+  private grokJobs = new Map<string, { abort: AbortController; prev?: AccountStatus }>()
   private probing = new Map<string, Promise<void>>()
   private modelChecks = new Map<string, Promise<boolean>>()
   private unwatchClaude?: () => void
@@ -181,12 +203,19 @@ export class AccountManager {
   /** What Google's CLI last said about the Gemini allowance, kept for a minute so that looking twice asks once. */
   private googleSaid?: { id: string; at: number; answer: Promise<GeminiAllowance> }
 
-  constructor(private host: AccountHost, private google: GoogleTools = { find: findGemini, probe: probeGemini, account: googleAccount, download: downloadGemini, usage: askGeminiUsage }) {
+  constructor(private host: AccountHost, private google: GoogleTools = { find: findGemini, probe: probeGemini, account: googleAccount, download: downloadGemini, usage: askGeminiUsage },
+    private grok: GrokTools = { find: findGrok, probe: probeGrok, login: grokLogin, logout: grokLogout, download: downloadGrok }) {
     this.file = path.join(host.dataDir, 'accounts.json')
     this.usageFile = path.join(host.dataDir, 'usage.json')
+    this.grokFile = path.join(host.dataDir, 'grok-accounts.json')
     this.accounts = readJson<Account[]>(this.file, [])
+    for (const a of readJson<Account[]>(this.grokFile, [])) {
+      if (a?.provider !== 'grok' || this.accounts.some((x) => x.id === a.id)) continue
+      const at = this.accounts.findIndex((x) => x.createdAt > a.createdAt)
+      this.accounts.splice(at < 0 ? this.accounts.length : at, 0, a)
+    }
     for (const u of readJson<AccountUsage[]>(this.usageFile, [])) this.usage.set(u.accountId, { ...u, supply: supplyOf(u, u.supply) })
-    if (this.balanceRoles(false)) writeJson(this.file, this.accounts)
+    if (this.balanceRoles(false)) this.write()
   }
 
   /**
@@ -216,8 +245,14 @@ export class AccountManager {
     return changed
   }
 
+  private write(): void {
+    writeJson(this.file, this.accounts.filter((a) => a.provider !== 'grok'))
+    const grok = this.accounts.filter((a) => a.provider === 'grok')
+    if (grok.length || exists(this.grokFile)) writeJson(this.grokFile, grok)
+  }
+
   private save(): void {
-    writeJson(this.file, this.accounts)
+    this.write()
     this.host.emit({ type: 'accounts', accounts: this.accounts })
   }
 
@@ -249,7 +284,7 @@ export class AccountManager {
 
   defaultDir(provider: Provider): string {
     if (provider === 'gemini') return path.join(os.homedir(), '.gemini')
-    return path.join(os.homedir(), provider === 'claude' ? '.claude' : '.codex')
+    return path.join(os.homedir(), provider === 'claude' ? '.claude' : provider === 'grok' ? '.grok' : '.codex')
   }
 
   /** null when the account uses the provider's default folder. */
@@ -268,7 +303,7 @@ export class AccountManager {
     const u = this.usage.get(this.baseId(id))
     if (!u) return null
     const now = Date.now()
-    for (const w of [u.session, u.weekly]) {
+    for (const w of [u.session, u.weekly, u.weekly ? undefined : monthOf(u)]) {
       if (w && (w.status === 'rejected' || w.utilization >= 1) && w.resetsAt && w.resetsAt > now) return w.resetsAt
     }
     return null
@@ -324,6 +359,7 @@ export class AccountManager {
       const full = path.join(homeDir, n)
       const claude = /^\.claude(-[\w.-]+)?$/.exec(n)
       const codex = /^\.codex(-[\w.-]+)?$/.exec(n)
+      const grok = /^\.grok(-[\w.-]+)?$/.exec(n)
       if (claude && (exists(path.join(full, '.credentials.json')) || exists(path.join(full, '.claude.json')))) {
         const dir = n === '.claude' ? null : full
         if (have('claude', dir)) continue
@@ -345,6 +381,14 @@ export class AccountManager {
         out.push(c)
         const exe = findCodex()
         if (exe) jobs.push(codexLoginStatus(exe, dir).then((s) => void (c.signedIn = s.signedIn)))
+      } else if (grok && exists(path.join(full, 'auth.json'))) {
+        const dir = n === '.grok' ? null : full
+        if (have('grok', dir)) continue
+        const suffix = (grok[1] || '').slice(1)
+        const c: AccountCandidate = { provider: 'grok', configDir: dir, suggestedName: suffix ? prettyName(suffix) : 'Grok', signedIn: false }
+        out.push(c)
+        const exe = this.grok.find(this.host.dataDir)
+        if (exe) jobs.push(this.askGrok(exe, dir, 20000).then((s) => { c.signedIn = !!s; c.email = s?.email; c.plan = s?.plan }, () => { /* an old program must not block adding another account */ }))
       }
     }
     const agy = this.google.find(this.host.dataDir)
@@ -364,7 +408,7 @@ export class AccountManager {
   }
 
   add(input: { name: string; provider: Provider; configDir?: string | null; create?: boolean; accent?: AccentKey }): Account {
-    if (!['claude', 'chatgpt', 'gemini'].includes(input.provider)) throw new Error('Choose Claude, ChatGPT or Gemini.')
+    if (!['claude', 'chatgpt', 'gemini', 'grok'].includes(input.provider)) throw new Error('Choose Claude, ChatGPT, Gemini or Grok.')
     const google = input.provider === 'gemini'
     if (google && (input.configDir || this.accounts.some(a => a.provider === 'gemini')))
       throw new Error('Ensemble shares one Google sign-in with Antigravity CLI. Open the Gemini account already on your team.')
@@ -376,7 +420,7 @@ export class AccountManager {
     } else if (input.create && this.host.demo) {
       configDir = `demo://${id}`
     } else if (input.create) {
-      const base = input.provider === 'claude' ? '.claude-' : '.codex-'
+      const base = input.provider === 'claude' ? '.claude-' : input.provider === 'grok' ? '.grok-' : '.codex-'
       let dir = path.join(os.homedir(), base + id)
       let n = 2
       while (exists(dir)) dir = path.join(os.homedir(), `${base}${id}-${n++}`)
@@ -388,7 +432,7 @@ export class AccountManager {
       name,
       provider: input.provider,
       configDir,
-      accent: input.accent || (google && !this.accounts.some(a => a.accent === 'blue') ? 'blue' : input.provider === 'chatgpt' && !this.accounts.some((a) => a.accent === 'green') ? 'green' : this.nextAccent()),
+      accent: input.accent || (google && !this.accounts.some(a => a.accent === 'blue') ? 'blue' : input.provider === 'chatgpt' && !this.accounts.some((a) => a.accent === 'green') ? 'green' : input.provider === 'grok' && !this.accounts.some((a) => a.accent === 'slate') ? 'slate' : this.nextAccent()),
       model: null,
       effort: null,
       // A first guess; balanceRoles sets the one that fits the team.
@@ -571,6 +615,10 @@ export class AccountManager {
       const probe = await probeCodex(exe, a.configDir, 'models')
       return codexChoices(probe.models, a.configDir)
     }
+    if (a.provider === 'grok') {
+      const exe = this.grok.find(this.host.dataDir)
+      return exe ? (await this.askGrok(exe, a.configDir))?.models || null : null
+    }
     if (a.provider === 'gemini' && !this.googleJob) {
       const exe = this.google.find(this.host.dataDir)
       if (exe) return this.google.probe(exe, geminiCheckDir(this.host.dataDir), AbortSignal.timeout(35000), undefined, a.model)
@@ -598,9 +646,9 @@ export class AccountManager {
         accountId: a.id,
         state: signedIn ? 'ready' : 'signed-out',
         email: signedIn ? known?.email : undefined,
-        plan: signedIn ? known?.plan || (a.provider === 'chatgpt' ? 'ChatGPT Plus' : 'Pro') : undefined,
+        plan: signedIn ? known?.plan || demoPlan(a.provider) : undefined,
         pays: signedIn ? 'plan' : undefined,
-        models: a.provider === 'claude' ? DEMO_MODELS : DEMO_GPT_MODELS,
+        models: demoModels(a.provider),
         commands: a.provider === 'claude' ? DEMO_COMMANDS : undefined,
         checkedAt: Date.now(),
       })
@@ -665,6 +713,12 @@ export class AccountManager {
           checkedAt: Date.now(),
         })
         if (probe.usage) this.setUsage(a.id, probe.usage)
+      } else if (a.provider === 'grok') {
+        // Without the program there is no sign-in either: the sign-in button gets it first.
+        const exe = this.grok.find(this.host.dataDir)
+        const said = exe ? await this.askGrok(exe, a.configDir) : null
+        if (this.get(a.id) !== a || this.grokJobs.has(a.id)) return
+        this.setGrok(a.id, said)
       } else {
         const exe = findCodex()
         if (!exe) {
@@ -710,10 +764,72 @@ export class AccountManager {
     }
   }
 
+  // ───────── Grok ─────────
+
+  private askGrok(exe: string, configDir: string | null, ms = 45000): Promise<GrokAccount | null> {
+    return this.grok.probe(exe, configDir, grokCheckDir(this.host.dataDir), AbortSignal.timeout(ms))
+  }
+
+  private setGrok(accountId: string, said: GrokAccount | null): void {
+    if (!said) return this.setStatus({ accountId, state: 'signed-out', checkedAt: Date.now() })
+    this.setStatus({ accountId, state: 'ready', email: said.email, plan: said.plan, pays: said.pays, models: said.models, checkedAt: Date.now() })
+    if (said.usage) this.setUsage(accountId, said.usage)
+  }
+
+  /** A reply found the sign-in run out. */
+  grokExpired(id: string): void {
+    const accountId = this.baseId(id)
+    if (this.get(accountId)?.provider !== 'grok' || this.grokJobs.has(accountId)) return
+    this.setStatus({ accountId, state: 'signed-out', checkedAt: Date.now() })
+  }
+
+  /** The sign-in the person asked for: the program first, when it is missing, then xAI's own page with a code to confirm. */
+  private async grokLogin(a: Account): Promise<void> {
+    const accountId = a.id
+    const job = { abort: new AbortController(), prev: this.statuses.get(accountId) }
+    this.grokJobs.set(accountId, job)
+    const stop = job.abort.signal
+    const current = (): boolean => !stop.aborted && this.get(accountId) === a && this.grokJobs.get(accountId) === job
+    const progress = (state: LoginProgress['state'], more: Partial<LoginProgress> = {}): void => { if (current()) this.progress({ accountId, state, ...more }) }
+    progress('starting')
+    try {
+      const data = this.host.dataDir
+      const exe = this.grok.find(data) || await this.grok.download(data, stop, (pct) => progress('starting', { message: 'Downloading Grok Build…', pct }))
+      stop.throwIfAborted()
+      if (a.configDir) fs.mkdirSync(a.configDir, { recursive: true })
+      progress('starting', { message: 'Opening Grok sign-in…' })
+      await this.grok.login(exe, a.configDir, grokCheckDir(data), AbortSignal.any([stop, AbortSignal.timeout(10 * 60 * 1000)]), (said) => progress('waiting', said))
+      progress('starting', { message: 'Checking Grok sign-in…' })
+      const said = await this.askGrok(exe, a.configDir)
+      if (!current()) return
+      this.grokJobs.delete(accountId)
+      this.setGrok(accountId, said)
+      this.progress(said ? { accountId, state: 'success' } : { accountId, state: 'failed', message: 'Grok sign-in did not finish. Please try again.' })
+    } catch (e) {
+      if (!current()) return
+      this.grokJobs.delete(accountId)
+      // Never relay raw sign-in or protocol data to the window.
+      const message = e instanceof Error && e.constructor === Error && /^(?:Could not download Grok|Update Grok |The download |xAI did |Install Grok |Grok |Free some )/.test(e.message)
+        ? e.message : 'Could not connect to Grok. Check your connection and try again.'
+      this.setStatus(job.prev?.state === 'ready' ? { ...job.prev, checkedAt: Date.now() } : { accountId, state: 'signed-out', checkedAt: Date.now() })
+      this.progress({ accountId, state: 'failed', message })
+    }
+  }
+
   /** Re-reads how much allowance a ChatGPT account has left. Claude accounts report theirs as they work. */
   async refreshUsage(id: string): Promise<void> {
     const a = this.get(id)
-    if (!a || a.provider !== 'chatgpt' || this.host.demo) return
+    if (!a || this.host.demo) return
+    if (a.provider === 'grok') {
+      // What is spent comes out of the account, also when an agent started in a chat spent it.
+      const own = this.accounts.find((x) => x.id === this.baseId(id))
+      const exe = this.grok.find(this.host.dataDir)
+      if (!own || !exe || this.grokJobs.has(own.id)) return
+      const said = await this.askGrok(exe, own.configDir).catch(() => null)
+      if (said?.usage && this.get(own.id) === own) this.setUsage(own.id, said.usage)
+      return
+    }
+    if (a.provider !== 'chatgpt') return
     const exe = findCodex()
     if (!exe) return
     try {
@@ -925,9 +1041,14 @@ export class AccountManager {
     if (this.host.demo) {
       this.progress({ accountId: id, state: 'waiting', url: 'https://example.com/sign-in' })
       setTimeout(() => {
-        this.setStatus({ accountId: id, state: 'ready', email: 'new@example.com', plan: a.provider === 'chatgpt' ? 'ChatGPT Plus' : 'Pro', models: a.provider === 'claude' ? DEMO_MODELS : DEMO_GPT_MODELS, checkedAt: Date.now() })
+        this.setStatus({ accountId: id, state: 'ready', email: 'new@example.com', plan: demoPlan(a.provider), models: demoModels(a.provider), checkedAt: Date.now() })
         this.progress({ accountId: id, state: 'success' })
       }, 6000)
+      return
+    }
+    if (a.provider === 'grok') {
+      if (a.spawned) throw new Error('Sign in on the Grok account.')
+      void this.grokLogin(a)
       return
     }
     const isClaude = a.provider === 'claude'
@@ -996,6 +1117,15 @@ export class AccountManager {
       if (wasReady && this.get(id) === account) void this.googleAction(account, 'check')
       return
     }
+    const grok = this.grokJobs.get(id)
+    if (grok) {
+      this.grokJobs.delete(id)
+      grok.abort.abort()
+      // Cancelling a second sign-in signs nobody out.
+      this.setStatus(grok.prev?.state === 'ready' ? { ...grok.prev, checkedAt: Date.now() } : { accountId: id, state: 'signed-out', checkedAt: Date.now() })
+      this.progress({ accountId: id, state: 'cancelled' })
+      return
+    }
     const child = this.logins.get(id)
     if (!child) return
     this.logins.delete(id)
@@ -1019,6 +1149,15 @@ export class AccountManager {
       this.setStatus({ accountId: id, state: 'signed-out', checkedAt: Date.now() })
       return
     }
+    if (a.provider === 'grok') {
+      if (a.spawned) throw new Error('Sign out on the Grok account.')
+      this.cancelLogin(id)
+      const exe = this.grok.find(this.host.dataDir)
+      if (exe) await this.grok.logout(exe, a.configDir, grokCheckDir(this.host.dataDir))
+      this.dropUsage(id)
+      this.setStatus({ accountId: id, state: 'signed-out', checkedAt: Date.now() })
+      return
+    }
     const isClaude = a.provider === 'claude'
     const exe = isClaude ? findClaude(this.host.claudePath()) : findCodex()
     if (!exe) return
@@ -1035,6 +1174,8 @@ export class AccountManager {
     this.googleJob?.abort.abort()
     this.googleJob = undefined
     this.googleQueued = undefined
+    for (const job of this.grokJobs.values()) job.abort.abort()
+    this.grokJobs.clear()
     for (const c of this.logins.values()) c.kill()
     this.logins.clear()
   }
