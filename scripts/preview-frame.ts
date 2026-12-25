@@ -16,6 +16,8 @@ import type { OpenPreview } from '../src/shared/preview'
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-preview-frame-'))
 app.setPath('userData', path.join(base, 'profile'))
+// Windows calls a window off the screen covered, and Chromium then stops drawing it: no picture, no mouse, no frames.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 protocol.registerSchemesAsPrivileged([SITE_PRIVILEGES])
 const CSP = /const CSP =\s*"([^"]+)"/.exec(fs.readFileSync('electron.vite.config.ts', 'utf8'))![1]
 
@@ -131,7 +133,9 @@ async function main(): Promise<void> {
   check('where a pinned element is now', !!box && Math.abs(box.x - p!.box.x) < 1 && Math.abs(box.y - p!.box.y) < 1 && gone === null && odd === null, JSON.stringify([box, p?.box]))
   await inApp("window.told=[];addEventListener('message',e=>{if(e.source===document.getElementById('f').contentWindow&&e.data&&e.data.ensemblePreview===1)told.push(e.data)});1")
   await frames.scroll(o.id, { x: 0, y: 120 })
-  check('the window hears that the page moved, and the pin moves with it', (await until(async () => (await inApp<{ kind: string; scroll: { y: number } }[]>('told')).some((m) => m.kind === 'moved' && m.scroll.y === 120))) && Math.abs((await frames.where(o.id, [p!.selector]))![0]!.y - (p!.box.y - 120)) < 1, JSON.stringify(await inApp('told')))
+  // Chromium draws no frames for a window off the screen (--real), and a page that is not drawn has nothing to tell.
+  const drawn = await inPage<boolean>('new Promise(r=>{requestAnimationFrame(()=>r(true));setTimeout(()=>r(false),1000)})')
+  check(drawn ? 'the window hears that the page moved, and the pin moves with it' : 'the pin moves with the page (not drawn here, so the page tells nothing)', (!drawn || (await until(async () => (await inApp<{ kind: string; scroll: { y: number } }[]>('told')).some((m) => m.kind === 'moved' && m.scroll.y === 120)))) && Math.abs((await frames.where(o.id, [p!.selector]))![0]!.y - (p!.box.y - 120)) < 1, JSON.stringify(await inApp('told')))
   await frames.scroll(o.id, { x: 0, y: -120 })
   const times: number[] = []
   for (let i = 0; i < 200; i++) { t = performance.now(); await frames.point(o.id, { x: 20 + (i * 3) % 700, y: 20 + (i * 7) % 500 }); times.push(performance.now() - t) }
