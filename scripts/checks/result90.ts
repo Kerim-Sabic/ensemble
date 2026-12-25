@@ -44,7 +44,8 @@ export default async function result90({ check, same }: Ctx) {
   const half = fit('desktop', { w: 672, h: 600 })
   same('result90: pins follow the scale of the page', pinSpot({ x: 640, y: 200, w: 10, h: 10 }, half), { x: 16 + 320, y: 16 + 100, off: null })
   same('result90: the name goes above the outline', labelSpot({ x: 100, y: 200, w: 160, h: 44 }, g), { x: 99, y: 178, inside: false })
-  check('result90: and inside it at the very top of the page', labelSpot({ x: 100, y: 4, w: 160, h: 44 }, g).inside)
+  same('result90: and under it at the very top of the page, clear of its words', labelSpot({ x: 100, y: 4, w: 160, h: 44 }, g), { x: 99, y: 50, inside: false })
+  check('result90: inside only when the element fills the view', labelSpot({ x: 0, y: 0, w: g.w, h: g.h }, g).inside)
   const stage = { w: 800, h: 600 }
   const size = { w: 304, h: 240 }
   same('result90: the bubble opens to the right of the spot', placeBubble({ x: 100, y: 200, w: 160, h: 44 }, size, stage), { x: 270, y: 200, side: 'right' })

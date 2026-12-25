@@ -90,14 +90,18 @@ export function gathered<T extends { box: Box }>(list: T[], f: Fit): { off: NonN
   return out
 }
 
-/** Where the small name of the outlined element goes: above its corner, inside it when there is no room above. */
+/**
+ * Where the small name of the outlined element goes: above its corner; under it when there is no room above (a
+ * button in the top bar), so the name never covers the words it names; inside only when the element fills the view.
+ */
 export function labelSpot(box: Box, f: Fit, height = 20): { x: number; y: number; inside: boolean } {
   const s = toStage(box, f)
   const top = f.y
-  const above = s.y - height - 2 >= top
-  const y = above ? s.y - height - 2 : Math.max(top + 2, Math.min(s.y + 2, f.y + f.h * f.scale - height - 2))
+  const bottom = f.y + f.h * f.scale
   const x = Math.max(f.x + 2, Math.min(s.x - 1, f.x + f.w * f.scale - 60))
-  return { x, y, inside: !above }
+  if (s.y - height - 2 >= top) return { x, y: s.y - height - 2, inside: false }
+  if (s.y + s.h + 2 + height <= bottom) return { x, y: s.y + s.h + 2, inside: false }
+  return { x, y: Math.max(top + 2, Math.min(s.y + 2, bottom - height - 2)), inside: true }
 }
 
 export type Side = 'right' | 'left' | 'below' | 'above' | 'over'
