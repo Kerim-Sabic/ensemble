@@ -4,25 +4,19 @@
 
 .launchpad.calm {
   --lp-bg: #fbfaf7;
-  --lp-glow: color-mix(in srgb, #ff9a6b 7%, transparent);
-  --lp-glow-2: color-mix(in srgb, #8f78ff 5%, transparent);
-  background:
-    radial-gradient(ellipse 46% 34% at 50% 30%, var(--lp-glow), transparent 70%),
-    radial-gradient(ellipse 38% 30% at 56% 40%, var(--lp-glow-2), transparent 70%),
-    var(--lp-bg);
+  background: var(--lp-bg);
 }
-.dark .launchpad.calm {
-  --lp-bg: #090b10;
-  --lp-glow: color-mix(in srgb, #7e5eff 9%, transparent);
-  --lp-glow-2: color-mix(in srgb, #1bcbb8 5%, transparent);
-}
-.launchpad.calm::after { flex-grow: 1.6; }
+.dark .launchpad.calm { --lp-bg: #090b10; }
+/* The page hangs from the top, a little below it, rather than floating in the middle: what comes in under the box
+   (9.0, components/home) then never moves the box or anything above it. */
+.launchpad.calm::before { flex: 0 0 clamp(14px, 6vh, 60px); }
+.launchpad.calm::after { flex: 1 0 28px; }
 
-.launchpad.calm .welcome { padding: 0 28px 26px; }
+.launchpad.calm .welcome { padding: 0 28px 24px; }
 .overture-mark {
-  width: 68px;
-  height: 68px;
-  margin-bottom: 18px;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 16px;
   user-select: none;
   filter: drop-shadow(0 7px 16px rgba(89, 71, 171, 0.12));
 }
@@ -51,8 +45,8 @@
 .launchpad.calm .composer-hints { display: none; }
 
 /* Under the box: where the work happens, and the ways to start, in one quiet row. */
-.launchpad.calm .shortcuts { padding-top: 10px; }
-.launchpad.calm .workspace-row { justify-content: space-between; gap: 8px; padding: 0 6px; }
+.launchpad.calm .shortcuts { padding: 10px 22px 0; }
+.launchpad.calm .workspace-row { justify-content: space-between; gap: 8px; padding: 0; }
 .lp-quiet {
   display: inline-flex;
   min-width: 0;

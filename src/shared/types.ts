@@ -1645,6 +1645,10 @@ export interface EnsembleApi extends OperatorBridge {
   resumeChat(id: string): Promise<void>
   /** Leaves what was cut short as it is. */
   dismissRecovery(id: string): Promise<void>
+  /** What the start page shows for a folder: good next steps and what was finished lately (src/shared/next-steps.ts). Read from this computer only. */
+  homeFacts(cwd: string, recent?: string[]): Promise<import('./next-steps').HomeFacts>
+  /** Not this step again, as it stands. */
+  dismissNextStep(id: string): Promise<void>
   /**
    * A native review's clips put back for the message box, from the checkpoint notice `noticeId` in this chat: each the
    * very file the person attached then, checked to be unchanged. Without `clips`, the ones still to be picked up as

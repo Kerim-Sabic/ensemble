@@ -136,6 +136,7 @@ import { projectRequest, type ReadProject } from './project-context'
 import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import { Away } from './away'
+import { NextSteps } from './next-steps'
 import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
@@ -557,6 +558,8 @@ export class Hub implements SessionHost {
   readonly results: Results
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
+  /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
+  readonly next: NextSteps
   private vault: Vault | null = null
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
@@ -760,6 +763,14 @@ export class Hub implements SessionHost {
       who: (id) => this.accounts.get(id),
       base: (id) => this.accounts.get(id)?.spawned?.base || id,
       offer: (offer) => this.emit({ type: 'away', offer }),
+    })
+    this.next = new NextSteps({
+      dataDir: this.dataDir,
+      chats: () => this.chatList(),
+      busy: (chatId) => [...this.sessions.values()].some((s) => s.chat.id === chatId && s.busy),
+      lead: (chat) => this.lead(chat) || undefined,
+      rows: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items,
+      records: (chatId, from, budget) => this.tracer.recent(chatId, from, budget).then((r) => r.recs),
     })
     this.fullAccess = new FullAccess({
       dataDir: this.dataDir,
