@@ -216,6 +216,7 @@ export class DevRuns {
   private over(g: Going, state: 'failed' | 'stopped'): void {
     g.ended = true
     g.run.state = state
+    g.run.tail = undefined
     clearInterval(g.watch)
     this.keep()
   }

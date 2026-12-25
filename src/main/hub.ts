@@ -484,6 +484,8 @@ export class Hub implements SessionHost {
   contextInDemo = false
   /** Per session: the model its conversation was last started or resumed on, and the task its last task turn was for (freshStart). */
   private convModel = new Map<string, string>()
+  /** What was chosen for the account when that conversation last started, to tell when the person chose another one since. */
+  private convChosen = new Map<string, string>()
   private convTask = new Map<string, string>()
   /** Tasks whose turn the app stopped because it stopped getting anywhere, with why ("chatId:taskId"). */
   private haltedTasks = new Map<string, { why: string; limit: boolean }>()
@@ -1446,6 +1448,7 @@ export class Hub implements SessionHost {
         this.briefs.delete(key)
         this.contextSent.delete(key)
         this.convModel.delete(key)
+        this.convChosen.delete(key)
         if (chat.sessions[aid]) {
           delete chat.sessions[aid]
           changed = true
@@ -2382,6 +2385,7 @@ export class Hub implements SessionHost {
     }
     // The model this conversation runs on, so a later task on another model can start fresh instead (freshStart).
     this.convModel.set(session.key, options.model || 'default')
+    this.convChosen.set(session.key, account.model || '')
     if (this.host.demo) return new DemoRuntime(options, isLead)
     if (account.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
@@ -2462,8 +2466,10 @@ export class Hub implements SessionHost {
     const session = this.session(chat, lead)
     const ran = session.items.findLast((it) => it.kind === 'turn' && it.model)
     const known = this.convModel.get(session.key)
-    // The model its conversation last ran on: another one would read all of it anew.
-    const model = (known && known !== 'default' ? known : undefined) ?? lead.model ?? (ran?.kind === 'turn' && !this.host.demo ? ran.model : undefined)
+    // The model its conversation last ran on: another one would read all of it anew. Unless the person chose another one
+    // since: that one answers, and what it reads now its next turn need not read again.
+    const chosen = lead.model && this.convChosen.get(session.key) !== lead.model ? lead.model : undefined
+    const model = chosen ?? (known && known !== 'default' ? known : undefined) ?? lead.model ?? (ran?.kind === 'turn' && !this.host.demo ? ran.model : undefined)
     const effective = selectedModel(this.choices(lead), model)
     const gated = this.guard.unattended(chat)
     const alone = lead.provider === 'gemini'
