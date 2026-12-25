@@ -2,7 +2,7 @@
 // that came back, and the words that were read. Nothing here fetches anything or asks a model. A page is
 // "opened" only when a step shows it, and a quote is only ever words that are really in what an agent read.
 import { hostOf, pageAt, pageCameBack, pageRefused, plain, resultPairs, searchPage } from './live-study'
-import type { Item, Provider } from './types'
+import type { Item, Provider, Task } from './types'
 
 export interface Who { id: string; name: string; provider: Provider }
 export interface AgentRows { who: Who; rows: readonly Item[] }
@@ -298,6 +298,12 @@ const withoutCode = (text: string): string => text.replace(/(^|\n) {0,3}(```|~~~
 const LINK = /\[((?:\\.|[^\]\\])*)\]\(\s*<?(https?:\/\/[^\s)>]+)>?(?:\s+"[^"]*")?\s*\)|<?(https?:\/\/[^\s<>)\]|"']+)>?/g
 const bare = (s: string): string => s.replace(/!?\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1').replace(/<?https?:\/\/\S+>?/g, '').replace(/[*_`~#>|]+/g, ' ').replace(/\[\d+\]/g, ' ').replace(/\s+/g, ' ').trim()
 
+/** The words a link stands behind. In a table, the other cells: a cell that is only the link says nothing. */
+const claimOf = (part: string): string =>
+  /^\s*\|/.test(part)
+    ? part.split(/(?<!\\)\|/).filter((cell) => cell.replace(LINK, '').replace(/[^\p{L}\p{N}]/gu, '')).map(bare).join(' · ')
+    : bare(part)
+
 export function citations(text: string): Citation[] {
   const clean = withoutCode(text.slice(0, 60_000))
   const out: Citation[] = []
@@ -315,7 +321,7 @@ export function citations(text: string): Citation[] {
       for (const m of part.matchAll(LINK)) {
         const found = address(trimAddress(m[2] || m[3]))
         if (!found) continue
-        const claim = plain(bare(text.slice(start, start + part.length)), 260)
+        const claim = plain(claimOf(text.slice(start, start + part.length)), 260)
         out.push({ ...found, label: plain(m[1] || found.site, 80), claim })
         if (out.length >= 200) return out
       }
@@ -370,6 +376,8 @@ export type Standing = 'opened' | 'requested' | 'listed' | 'never'
 export const standing = (s: WebSource | undefined): Standing => (!s ? 'never' : s.visits.some((v) => v.confirmed) ? 'opened' : s.visits.length ? 'requested' : 'listed')
 
 export interface Cited extends Citation {
+  /** The addresses the answer's links have, as written: one source may be linked in more than one way. */
+  links: string[]
   standing: Standing
   source?: WebSource
   quote?: string
@@ -393,11 +401,81 @@ export function cited(index: ChatSources, text: string): Cited[] {
     const key = source?.key || c.key
     const have = out.get(key)
     const quote = quoteFor(c.claim, source?.read?.text)
-    if (!have) out.set(key, { ...c, key, standing: standing(source), source, quote })
-    else if (!have.quote && quote) Object.assign(have, { claim: c.claim, quote })
+    if (!have) out.set(key, { ...c, key, links: [c.key], standing: standing(source), source, quote })
+    else {
+      if (!have.links.includes(c.key)) have.links.push(c.key)
+      if (!have.quote && quote) Object.assign(have, { claim: c.claim, quote })
+    }
   }
   return [...out.values()]
 }
+
+// ───────────── the requests of a chat, and their angles ─────────────
+
+/** One message from the person and what was done until the next. */
+export interface Asked { id: string; text: string; at: number; end: number; answer?: { id: string; text: string; taskId?: string } }
+
+export function requests(lead: readonly Item[]): Asked[] {
+  const out: Asked[] = []
+  for (const row of lead) {
+    const last = out[out.length - 1]
+    if (row.kind === 'user') {
+      if (last) last.end = row.ts
+      out.push({ id: row.id, text: plain(row.text, 160), at: row.ts, end: Infinity })
+    } else if (row.kind === 'assistant' && row.text.trim() && !row.streaming && last) {
+      // The answer is the latest words with links in them; words without any only until then.
+      if (row.text.includes('http') || !last.answer?.text.includes('http')) last.answer = { id: row.id, text: row.text }
+    }
+  }
+  return out
+}
+
+/** One question or angle being looked into: a handed-out task, or a run of the searches of one agent. */
+export interface Angle {
+  id: string
+  by: string
+  /** The task's title. Without one, the searches name it. */
+  title?: string
+  done: boolean
+  searches: Step[]
+  pages: Step[]
+}
+
+export function angles(steps: readonly Step[], tasks: readonly Pick<Task, 'id' | 'title' | 'to' | 'createdAt' | 'startedAt' | 'status'>[], from = 0, to = Infinity): Angle[] {
+  const given = tasks.filter((t) => t.createdAt >= from && t.createdAt < to).sort((a, b) => a.createdAt - b.createdAt)
+  const out = new Map<string, Angle>()
+  const open = new Map<string, Angle>()
+  for (const step of steps) {
+    if (step.at < from || step.at >= to) continue
+    // A task covers its agent's steps from when it was taken up until that agent's next one.
+    let task: (typeof given)[number] | undefined
+    for (const t of given) if (t.to === step.by && (t.startedAt || t.createdAt) <= step.at) task = t
+    let angle: Angle | undefined
+    if (task) {
+      angle = out.get(task.id)
+      if (!angle) out.set(task.id, (angle = { id: task.id, by: step.by, title: plain(task.title, 90), done: task.status !== 'queued' && task.status !== 'running', searches: [], pages: [] }))
+    } else {
+      angle = open.get(step.by)
+      // A new question starts when a search follows pages already read for the one before.
+      if (!angle || (step.kind === 'search' && angle.pages.length)) {
+        angle = { id: step.id + ':' + out.size, by: step.by, done: false, searches: [], pages: [] }
+        out.set(angle.id, angle)
+        open.set(step.by, angle)
+      }
+    }
+    if (step.kind === 'search') angle.searches.push(step)
+    else {
+      const have = angle.pages.findIndex((p) => p.key === step.key)
+      if (have < 0) angle.pages.push(step)
+      // Asked for again: what is happening now is what shows.
+      else if (step.running) angle.pages[have] = { ...angle.pages[have], running: true }
+    }
+  }
+  return [...out.values()]
+}
+
+/** Steps of these names can bring a page or a link. Counted to know when the list may have changed. */
+export const isWebStep = (name: string): boolean => SEARCH.test(name) || FETCH.test(name) || SHELL.test(name) || name.startsWith('mcp__')
 
 export const sourcesLine = (list: Cited[]): string => {
   const n = (k: Standing): number => list.filter((x) => x.standing === k).length

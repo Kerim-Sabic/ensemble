@@ -1,5 +1,5 @@
 import type { Ctx } from './ctx'
-import { address, checkRequest, citations, cited, collect, dateSaid, find, quoteFor, references, sourcesLine, standing, standingText, type AgentRows } from '../../src/shared/sources'
+import { address, angles, checkRequest, citations, cited, collect, dateSaid, find, quoteFor, references, requests, sourcesLine, standing, standingText, type AgentRows } from '../../src/shared/sources'
 import type { Item, Provider } from '../../src/shared/types'
 
 // Where an answer comes from. The rows below have the shapes the three programs really record; no account,
@@ -93,12 +93,23 @@ And \`https://example.com/also-code\`.`
   c.check('sources: a figure the page does not have is never quoted as if it did', list[2].quote === undefined, list[2].quote)
   c.check('sources: every quote shown is in what was read', list.every((x) => !x.quote || (x.source?.read?.text || '').replace(/\*/g, '').includes(x.quote.replace(/^…|…$/g, ''))))
   c.same('sources: a claim is the sentence with the link', list[3].claim, 'Yearly plans are cheaper, says this post.')
-  c.same('sources: a table row is one claim', citations('| Plan | [Org](https://example.org/plans) | $29. Monthly |')[0].claim, 'Plan Org $29. Monthly')
+  c.same('sources: a table row is one claim, without the cell that is only the link', citations('| Plan | [Org](https://example.org/plans) | $29. Monthly |')[0].claim, 'Plan · $29. Monthly')
   c.same('sources: nothing looked up, nothing marked', cited(collect([agent('a', 'Scout', 'claude', [said('hi')])]), 'Read [the guide](https://example.com/guide).'), [])
   c.same('sources: unless the answer presents it as a source', cited(collect([]), 'The price is $9.\n\n## Sources\n- [Guide](https://example.com/guide)').map((x) => x.standing), ['never'])
   const refs = references(list, names)
   c.check('sources: the list copies as references', /^1\. Pricing — Example, example\.com, 2026-11-30\. https:\/\/www\.example\.com\/pricing \(opened by Scout, /.test(refs) && refs.split('\n').length === 5, refs)
   c.check('sources: asking to have it checked names the page and what was said', checkRequest([list[4]]).includes('https://example.net/never-seen') && checkRequest([list[4]]).includes('that says the same'))
+
+  // ---- requests and angles ----
+  const lead: Item[] = [said('First question'), { id: 'a1', kind: 'assistant', ts: T + ++n * 60_000, text: 'See [x](https://example.com/pricing).' }, { id: 'a2', kind: 'assistant', ts: T + ++n * 60_000, text: 'Done.' }, said('Second question'), { id: 'a3', kind: 'assistant', ts: T + ++n * 60_000, text: 'No links.' }]
+  const reqs = requests(lead)
+  c.same('sources: each message of the person is one request, with the last words that cite as its answer', reqs.map((r) => [r.text, r.answer?.id]), [['First question', 'a1'], ['Second question', 'a3']])
+  c.check('sources: and each ends where the next begins', reqs[0].end === reqs[1].at && reqs[1].end === Infinity)
+  const step = (by: string, at: number, kind: 'search' | 'read', v: string) => ({ id: by + at, by, at, kind, running: false, ...(kind === 'search' ? { query: v } : { key: v }) })
+  const walked = [step('a', 10, 'search', 'one'), step('a', 11, 'search', 'one again'), step('a', 12, 'read', 'p1'), step('a', 13, 'search', 'two'), step('a', 14, 'read', 'p2'), step('a', 15, 'read', 'p2'), step('b', 16, 'search', 'side'), step('b', 30, 'read', 'p3')]
+  c.same('sources: without tasks, a new question starts at a search that follows reading', angles(walked, []).map((a) => [a.by, a.searches.map((s) => s.query), a.pages.map((p) => p.key)]), [['a', ['one', 'one again'], ['p1']], ['a', ['two'], ['p2']], ['b', ['side'], ['p3']]])
+  c.same('sources: a handed-out task is one angle, named by its title', angles(walked, [{ id: 't1', title: 'What rivals charge', to: 'a', createdAt: 5, startedAt: 9, status: 'done' }]).map((a) => [a.title, a.done, a.pages.length]), [['What rivals charge', true, 2], [undefined, false, 1]])
+  c.same('sources: only the steps of that request', angles(walked, [], 13, 16).map((a) => a.pages.map((p) => p.key)), [['p2']])
 
   // ---- quotes ----
   c.same('sources: a long passage is cut at words, and stays the page\'s words', (() => {
