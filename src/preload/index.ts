@@ -90,6 +90,8 @@ const METHODS = [
   'steer',
   'resumeChat',
   'dismissRecovery',
+  'homeFacts',
+  'dismissNextStep',
   'resumeClips',
   'olderClips',
   'reuseClips',

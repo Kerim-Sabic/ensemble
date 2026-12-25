@@ -136,6 +136,7 @@ import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
 import light90 from './light90'
+import home90 from './home90'
 import iui85 from './iui85'
 import { going, staying } from './cleanup81'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
@@ -295,4 +296,5 @@ export const CHECKS: [string, Checks][] = [
   ['away85: while you were away, and a message moved to another chat', away85],
   ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
   ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
+  ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
 ]
