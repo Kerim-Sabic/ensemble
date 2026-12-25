@@ -5,7 +5,7 @@ import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '@shared/budget'
 import { supplyNow, supplyWords } from '@shared/failover'
-import { leadOf, useAccounts, useLiveByChat, useStore, isGlobalView, useWorkByAccount, useWorkSummary } from '@/store'
+import { leadOf, placedAt, useAccounts, useLiveByChat, useStore, isGlobalView, useWorkByAccount, useWorkSummary } from '@/store'
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from './ui'
 import { BudgetMeter, Orb, OrbStack } from './Orb'
@@ -490,7 +490,7 @@ function ChatList() {
       if (c.pinned) pinned.push(c)
       else if (c.folderId && known.has(c.folderId)) filed.set(c.folderId, [...(filed.get(c.folderId) || []), c])
       else {
-        const label = dayBucket(c.updatedAt)
+        const label = dayBucket(placedAt(c))
         const g = days.find((x) => x.label === label)
         if (g) g.chats.push(c)
         else days.push({ label, chats: [c] })

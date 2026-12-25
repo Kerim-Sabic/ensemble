@@ -54,7 +54,7 @@ export default async function (c: Ctx): Promise<void> {
   same('passed: only the run that was seen to pass, with its own summary', ev.passed.map((p) => `${p.what} (${p.detail})`), ['Tests passed (14 passed)'])
   const unc = ev.uncertain.map((u) => u.what)
   check('uncertain: the failed command that was never put right', unc.some((u) => u.startsWith('A command failed: curl')), unc.join(' | '))
-  check('uncertain: the failed step, the task that did not finish, and what the reply admits', unc.some((u) => u.startsWith('A step failed: WebFetch')) && unc.includes('"Review the checkout flow" did not finish (Bob)') && ev.uncertain.some((u) => u.what === 'The reply says' && /webhook/.test(u.detail || '')), unc.join(' | '))
+  check('uncertain: the failed step, the task that did not finish, and what the reply admits', unc.some((u) => u.startsWith('A step failed: Reading docs.test')) && unc.includes('"Review the checkout flow" did not finish (Bob)') && ev.uncertain.some((u) => u.what === 'The reply says' && /webhook/.test(u.detail || '')), unc.join(' | '))
   check('a test run that failed and then passed is not held against the result', !unc.some((u) => /Tests failed/.test(u)))
   same('what happened after the reply is not counted', ev.changed.some((x) => x.path === 'later.ts'), false)
   const stale = evidenceOf([...rec.slice(0, 5), { t: 'tool', ts: t0 + 45, agent: 'lead', id: 'h', name: 'Edit', input: 'src/pay.ts', ok: true, paths: ['src/pay.ts'] }], t0, t0 + 60)
@@ -62,7 +62,7 @@ export default async function (c: Ctx): Promise<void> {
   const bare = evidenceOf(rec.slice(0, 2), t0, t0 + 15)
   check('changes with no run at all are called out', bare.uncertain.some((u) => u.what.startsWith('Files changed, and no test')))
   same('the one-line summary', evidenceLine(ev), '1 task not finished · 3 things not verified · tests passed · 1 file changed')
-  same('in words: what was left unfinished first, then what the reply admits, then the steps that failed', doubtsOf(ev).map((d) => `${d.kind}: ${d.text.slice(0, 44)}`), ['unfinished: “Review the checkout flow” (Bob)', 'said: the webhook against the live provider', 'other: A command failed: curl https://api.test/heal', 'other: A step failed: WebFetch (https://docs.test)'])
+  same('in words: what was left unfinished first, then what the reply admits, then the steps that failed', doubtsOf(ev).map((d) => `${d.kind}: ${d.text.slice(0, 44)}`), ['unfinished: “Review the checkout flow” (Bob)', 'said: the webhook against the live provider', 'other: A command failed: curl https://api.test/heal', 'other: A step failed: Reading docs.test'])
   same('nothing to show gives an empty line', evidenceLine(evidenceOf([], 0, 1)), '')
   const goal = evidenceOf([{ t: 'auto', ts: 5, agent: 'lead', of: 'goal', event: 'check', title: 'Check 1', text: 'No test run shown.' }, { t: 'auto', ts: 9, agent: 'lead', of: 'goal', event: 'met', title: 'Goal met', text: 'Tests pass.' }], 0, 10)
   check('a goal that is met clears the checker\'s earlier objection', goal.passed.some((p) => p.what === 'The goal was checked and is met') && !goal.uncertain.length, JSON.stringify(goal.uncertain))
@@ -425,7 +425,7 @@ export default async function (c: Ctx): Promise<void> {
       { t: 'task', ts: 31, id: 'r', from: 'lead', to: 'bob', title: 'Review the page', status: 'cancelled' },
     ]
     const te = evidenceOf(team, 10, 40, (id) => (id === 'bob' ? 'Bob' : 'Main'), undefined, { reply: 'h1' })
-    same('after Stop: what was written stays, the cut step is told with the stop, the task that never ran was called off', [te.changed.map((x) => x.path), te.uncertain.map((u) => `${u.what}${u.detail ? ` [${u.detail}]` : ''}`)], [['src/a.ts'], ['Files changed, and no test, build or check was run [Nothing in the record shows the change working.]', '"Build the page" was stopped before finishing (Bob) [while: Write src/b.ts]', '"Review the page" was called off before it started (Bob)']])
+    same('after Stop: what was written stays, the cut step is told with the stop, the task that never ran was called off', [te.changed.map((x) => x.path), te.uncertain.map((u) => `${u.what}${u.detail ? ` [${u.detail}]` : ''}`)], [['src/a.ts'], ['Files changed, and no test, build or check was run [Nothing in the record shows the change working.]', '"Build the page" was stopped before finishing (Bob) [while writing b.ts]', '"Review the page" was called off before it started (Bob)']])
   }
 
   // 3. A failed run: what it ran is shown with the error; one that did nothing shows no block.

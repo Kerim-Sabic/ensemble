@@ -76,3 +76,16 @@ export function guessHeight(kind: string, text = '', count = 1): number {
       return 48
   }
 }
+
+/**
+ * Whether the chat goes on following its latest message after a scroll. Only the person lets go of it: a card that grows
+ * under the last line also puts the end out of sight, before the chat has caught up, and is no reason to stop.
+ * `up`: it now stands higher than it last did. `same`: nothing in it became taller or shorter since. `hand`: a wheel, a
+ * key, a finger or the scroll bar was used just now. 'again': still following, and has to go back to the end.
+ */
+export function followAfter(f: { following: boolean; near: boolean; up: boolean; same: boolean; hand: boolean }): boolean | 'again' {
+  if (f.near) return true
+  if (!f.following) return false
+  if (!f.up) return true
+  return f.hand || f.same ? false : 'again'
+}

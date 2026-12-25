@@ -232,6 +232,12 @@ export function toolLine(name: string, input: unknown, running = true): string {
   return s.target ? `${verb} ${s.target}` : verb
 }
 
+/** What the agent itself says a command is for ("Deploy to production"). Its words, not a fact: the command is always shown with it. */
+export function purposeOf(input: unknown): string {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  return str(i.command) ? oneLine(str(i.description), 160) : ''
+}
+
 /** Tool calls that get their own bespoke card instead of a generic row. */
 export const HIDDEN_TEAM_TOOLS = new Set(['mcp__team__assign_task', 'mcp__team__spawn_agent', 'mcp__team__message', 'mcp__team__ask', 'AskUserQuestion'])
 

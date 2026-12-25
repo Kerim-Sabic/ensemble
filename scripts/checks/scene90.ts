@@ -65,6 +65,11 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('scene: a page ChatGPT opens with its search tool is a page, not a search for its address', paged?.kind === 'web' ? paged.asks.map((a) => [a.query, a.url]) : paged, [[undefined, 'https://b.example/plans']])
   c.same('scene: searches and pages of one piece of research stand together', web?.kind === 'web' ? web.asks.map((a) => [a.query || a.url, a.running, a.results.length]) : web, [['pricing', false, 2], ['https://a.example/1', true, 0]])
 
+  // ---- a page put on show ----
+  const put = tool(8, 'mcp__team__show_result', { title: 'Pricing page', path: 'site/index.html' }, 'On show.')
+  c.same('scene: a page put on show is a picture of it, once there is one, and until then what led to it', [pick(sceneOf([task, wrote, put], { shownAs: () => 'C:/looks/1.png' }), 'kind', 'path', 'title'), sceneOf([task, wrote, put])?.kind], [{ kind: 'picture', path: 'C:/looks/1.png', title: 'Pricing page' }, 'code'])
+  c.same('scene: a web step without a page or a search opens no empty window', sceneOf([task, wrote, tool(9, 'mcp__team__social_call', { action: 'x' }, 'ok')])?.kind, 'code')
+
   // ---- the team ----
   const writing = sceneOf([task, wrote], { live: live({ h1: { kind: 'input', text: 'Make it', title: 'The page', to: 'Main' } }), hidden: { id: 'h1', name: 'mcp__team__assign_task' } })
   c.same('scene: a brief shows while it is written', pick(writing, 'kind', 'title', 'about', 'to', 'writing'), { kind: 'note', title: 'The page', about: 'Writing a brief for', to: 'Main', writing: true })

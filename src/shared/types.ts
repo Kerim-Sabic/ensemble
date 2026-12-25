@@ -365,6 +365,8 @@ export interface Chat {
   cwd: string
   createdAt: number
   updatedAt: number
+  /** When the person last wrote in it: its place in the list. What agents do meanwhile moves nothing. */
+  askedAt?: number
   permission: PermissionLevel
   pinned?: boolean
   /** In a shared project (joined by a code): its name, who else is in it, and whether it is connected. */
@@ -1111,6 +1113,8 @@ export interface RewindPreview {
 
 export interface LibraryImage {
   path: string
+  /** What its file is called, when that says something. */
+  title?: string
   chatId: string
   chatTitle: string
   accountId: string

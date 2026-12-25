@@ -473,7 +473,7 @@ export default async function (c: Ctx): Promise<void> {
     }
     // Approvals and blocked goals, from the hub's own events.
     const anyChat = hub.createChat({ cwd: c.work })
-    hub.emit({ type: 'item', chatId: anyChat.id, accountId: c.leadId, item: { id: 'perm-x', ts: Date.now(), kind: 'permission', requestId: 'req-x', toolName: 'Bash', title: 'Main wants to run a command', input: { command: 'npm install --global left-pad\nnpm run deploy' }, status: 'pending' } })
+    hub.emit({ type: 'item', chatId: anyChat.id, accountId: c.leadId, item: { id: 'perm-x', ts: Date.now(), kind: 'permission', requestId: 'req-x', toolName: 'Bash', title: 'Main wants to run a command', input: { command: 'npm install --global left-pad\nnpm run deploy', description: 'Put the site online' }, status: 'pending' } })
     const asked = hub.watches.inbox().find((i) => i.approval?.requestId === 'req-x')
     c.check('watches (demo): a permission waiting in a chat is a needs-you item with the approval', asked?.kind === 'needs-you' && asked.approval?.chatId === anyChat.id && !asked.done)
     c.same('watches (demo): with the command itself, word for word, and no second copy of it on disk', [asked?.approval?.call, fs.readFileSync(path.join(dataDir, 'inbox.json'), 'utf8').includes('left-pad')], [{ text: 'npm install --global left-pad\nnpm run deploy' }, false])

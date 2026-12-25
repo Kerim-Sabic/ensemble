@@ -190,7 +190,9 @@ export default async function (c: Ctx): Promise<void> {
   const permissionBefore = chat.permission
   const extras = await call(port, 'POST', `/api/chat/${chat.id}/send`, { token, body: { text: 'Note the deadline is Friday', mode: 'gocrazy', goal: { text: 'ship it' }, loop: { every: 60_000 }, to: 'someone-else', permission: 'auto', fromControl: false } })
   check('what else a phone puts in a message is ignored: no mode, goal, loop, other agent or permission level', extras.status === 200 && !chat.ultra && !chat.goal && !(chat.loops || []).length && chat.permission === permissionBefore && c.rows(chat).some((i) => i.kind === 'user' && i.text === 'Note the deadline is Friday'))
+  const placed = chat.askedAt || 0
   await settle('the lead to be idle', () => c.idle(chat), 60_000)
+  check('a chat keeps the place in the list that the person’s last message gave it, whatever the team does after that', placed > 0 && chat.askedAt === placed && chat.updatedAt > placed)
 
   // An approval: allow or deny, from the phone.
   const sessions = (hub as unknown as { sessions: Map<string, { askPermission(a: { toolName: string; title: string; detail?: string; input: unknown; canRemember: boolean; signal: AbortSignal }): Promise<{ decision: PermissionDecision }> }> }).sessions
@@ -201,6 +203,7 @@ export default async function (c: Ctx): Promise<void> {
   const waiting = await call(port, 'GET', `/api/chat/${chat.id}`, { token })
   const card = waiting.json.rows.find((r: { k: string; st: string }) => r.k === 'approval' && r.st === 'pending')
   check('an approval shows up on the phone as a card', !!card && waiting.json.chat.needs === 1 && /"k":"approval"/.test(live.text()))
+  same('and shows the exact command, so nobody says yes to something they cannot see', card?.call, { text: 'npm test' })
   same('"always" cannot be given from a phone, and a made-up request is refused', [(await call(port, 'POST', `/api/chat/${chat.id}/answer`, { token, body: { requestId: card?.requestId, decision: 'always' } })).status, (await call(port, 'POST', `/api/chat/${chat.id}/answer`, { token, body: { requestId: 'p-nope', allow: true } })).status], [400, 409])
   const allowed = await call(port, 'POST', `/api/chat/${chat.id}/answer`, { token, body: { requestId: card?.requestId, allow: true } })
   await settle('the approval to be taken', () => decided !== '', 3000)

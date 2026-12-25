@@ -16,7 +16,7 @@ Open Settings and search for the result you want. These switches start off. Choo
 | See which idle accounts can help, including Google sign-ins | Team → Use idle accounts → Preview with this chat |
 | Save a handoff before a worker starts | Team → Protect handoffs |
 | Review independent coding assignments and their files before starting | Team → Review parallel work |
-| Save restart points for long native reviews | Video and sound → Keep progress during review |
+| Save restart points for long native reviews | Video review → Keep progress during review |
 
 ## Plan a full video review
 

@@ -15,13 +15,14 @@ import { CopyButton } from './MessageActions'
 import { CutAskCard } from './CutAsk'
 import { AutoRow, AskCard, DelegateCard, DelegateGroup, SpawnGroup, ImageCard, NoticeRow, OutgoingRow, PeerCard, PermissionCard, QuestionCard, SignInCard, SpawnCard, UserBubble, WorkingLine } from './Cards'
 import { rendered, timed, useRenderTime } from '@/lib/perf'
-import { sameRows, windowOf } from '@/lib/windowing'
+import { followAfter, sameRows, windowOf } from '@/lib/windowing'
 import { build, guess, keepSame, NO_KIDS, withCounts, type Block } from './blocks'
 import { EndRow } from './EndRow'
 import { Made } from '../result/MadeCards'
 import { QuoteAnswer } from '../result/QuoteAnswer'
 import { requestStart } from '../ultra/activity'
 import { LoneLine } from '../live/LoneLine'
+import { Waiting } from '../live/inview'
 import { FoldRow } from './FoldRow'
 import { inOrder, settle, type FoldBlock, type ViewBlock } from './settle'
 
@@ -142,11 +143,11 @@ const Row = memo(function Row({
     case 'ask':
       return <AskCard item={it} onOpen={onOpen} />
     case 'permission':
-      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <PermissionCard item={it} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <Waiting item={it}><PermissionCard item={it} /></Waiting>
     case 'signin':
-      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <SignInCard item={it} chatId={chatId} accountId={accountId} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <Waiting item={it}><SignInCard item={it} chatId={chatId} accountId={accountId} /></Waiting>
     case 'question':
-      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <QuestionCard item={it} accountId={accountId} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <Waiting item={it}><QuestionCard item={it} accountId={accountId} /></Waiting>
     case 'notice':
       return <NoticeRow item={it} chatId={chatId} accountId={accountId} />
     case 'image':
@@ -284,10 +285,13 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     }
   }), [heights])
 
+  /** Where it stood, and how tall it was, when that was last looked at. */
+  const stood = useRef({ top: 0, height: 0 })
   const toBottom = useCallback((smooth?: boolean) => {
     const el = ref.current
     if (!el) return
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
+    stood.current = { top: el.scrollTop, height: el.scrollHeight }
   }, [])
 
   // Rows above are left out on a guess of their height. If the blank standing in for them is still on screen
@@ -339,10 +343,28 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     const el = ref.current
     if (!el) return
     let frame = 0
+    // Until when a scroll counts as the person's own. The bar is held for longer than a wheel turns, and tells nobody.
+    let hand = 0
+    const touched = (e: Event): void => {
+      hand = performance.now() + (e.type === 'pointerdown' ? 10_000 : 1000)
+    }
+    const HAND = ['wheel', 'touchmove', 'pointerdown'] as const
+    const keyed = (e: KeyboardEvent): void => {
+      if (/^(?:PageUp|ArrowUp|Home| )$/.test(e.key) && !(e.target as HTMLElement).closest?.('input, textarea, [contenteditable]')) touched(e)
+    }
     const onScroll = (): void => {
-      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 90
-      stick.current = near
-      setAway(!near)
+      const height = el.scrollHeight
+      const next = followAfter({
+        following: stick.current,
+        near: height - el.scrollTop - el.clientHeight < 90,
+        up: el.scrollTop < stood.current.top - 1,
+        same: height === stood.current.height,
+        hand: performance.now() < hand,
+      })
+      stick.current = !!next
+      setAway(!next)
+      if (next === 'again') toBottom()
+      stood.current = { top: el.scrollTop, height }
       top.current = el.scrollTop
       viewH.current = el.clientHeight
       // Draw other blocks only when what should be drawn changes, at most once a frame.
@@ -354,11 +376,15 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
       })
     }
     el.addEventListener('scroll', onScroll, { passive: true })
+    for (const t of HAND) el.addEventListener(t, touched, { passive: true })
+    window.addEventListener('keydown', keyed)
     return () => {
       el.removeEventListener('scroll', onScroll)
+      for (const t of HAND) el.removeEventListener(t, touched)
+      window.removeEventListener('keydown', keyed)
       cancelAnimationFrame(frame)
     }
-  }, [spanFor])
+  }, [spanFor, toBottom])
 
   const open = useCallback(
     (id: string) => {

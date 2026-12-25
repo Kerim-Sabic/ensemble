@@ -17,6 +17,7 @@ import { revealItem } from '../chat/Transcript'
 import { Tile } from './AgentWindow'
 import { AnswerCard } from './Answer'
 import { askLine, goToAsk, useAsk, useAskPlace } from './asks'
+import { useCardInView } from './inview'
 import { Alone, planLine, Together } from './Status'
 import { Clock, useQuiet } from './LoneLine'
 import { useAlone } from './lone'
@@ -67,7 +68,7 @@ function Progress({ done, total, of, what }: { done: number; total: number; of: 
 const pick = (who: string): void => openWork({ who })
 
 /** `rests`: agents whose reply has ended while something they left running goes on. They are named when nobody is at work. */
-function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[]; rests: AgentState[]; slim?: boolean }) {
+function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: AgentState[]; rests: AgentState[]; slim?: boolean; /** What waits for the person is in view above, and not said again here. */ asked?: boolean }) {
   rendered('LiveDock')
   const members = useStore((s) => s.members)
   const lead = useStore((s) => leadOf(s, chatId))
@@ -78,7 +79,8 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
   const queuedId = useStore((s) => (runs[0]?.queued ? (s.items[agentKey(chatId, runs[0].accountId)] || []).find((i) => i.kind === 'user' && i.queued)?.id : undefined))
   const setFocus = useStore((s) => s.setFocus)
   const work = useMemo(() => activityFor(tasks, since), [tasks, since])
-  const ask = useAsk(chatId)
+  const waits = useAsk(chatId)
+  const ask = asked ? undefined : waits
   const place = useAskPlace(ask?.accountId)
   const [open, setOpenNow] = useState(readOpen)
   const setOpen = (v: boolean): void => {
@@ -213,17 +215,20 @@ function OnlyTheCard({ chatId }: { chatId: string }) {
 export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId: string; slim?: boolean; seen?: boolean }) {
   const states = useChatAgents(chatId)
   const focus = useStore(focusOf)
-  const now = useMemo(() => activeRuns(states, focus), [states, focus])
+  const ask = useAsk(chatId)
+  const place = useAskPlace(ask?.accountId)
+  // The card is right there, in the conversation above: the line is for whoever else is at work, or not there at all.
+  const inView = useCardInView(!seen && ask && !ask.more && place === 'transcript' ? ask.item.id : undefined)
+  const asker = inView ? ask?.accountId : undefined
+  const now = useMemo(() => activeRuns(states, focus).filter((r) => r.accountId !== asker), [states, focus, asker])
   const rests = useMemo(() => Object.values(states).filter(isWaiting), [states])
   const out = useStore((s) => !!s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued'))
   const last = useRef(now)
   if (now.length) last.current = now
-  const ask = useAsk(chatId)
-  const place = useAskPlace(ask?.accountId)
   const { who: alone } = useAlone(chatId)
-  const on = seen ? !!ask && place === 'chat' : !alone && (now.length > 0 || rests.length > 0 || out)
+  const on = seen ? !!ask && place === 'chat' : inView ? now.length > 0 : !alone && (now.length > 0 || rests.length > 0 || out)
   // The line stays a moment between one agent and the next; beside Live it goes the moment Live opens.
-  const held = useHeld(on, seen ? 0 : 700)
+  const held = useHeld(on, seen || inView ? 0 : 700)
   return (
     <AnimatePresence initial={false}>
       {held && (
@@ -235,7 +240,7 @@ export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId:
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           className="ws-side mx-auto w-full max-w-[820px] shrink-0 overflow-hidden px-7"
         >
-          {seen ? <OnlyTheCard chatId={chatId} /> : <Dock chatId={chatId} runs={now.length || rests.length || out ? now : last.current} rests={rests} slim={slim} />}
+          {seen ? <OnlyTheCard chatId={chatId} /> : <Dock chatId={chatId} runs={now.length || rests.length || out ? now : last.current} rests={rests} slim={slim} asked={inView} />}
         </motion.div>
       )}
     </AnimatePresence>

@@ -29,7 +29,7 @@ const steps = [
       accountId: account.id, checkedAt: Date.now(), state: 'ready',
       models: [{ value: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', isDefault: true, inputModalities: ['image','audio','text'] }]
     } } }))
-    window.__settingsAt('Video and sound')
+    window.__settingsAt('Video review')
     await sl(500)
     window.pane = () => document.querySelector('[data-st-pane]')
     window.probe = () => pane().querySelector('[aria-label^="Check video access"]')
@@ -81,4 +81,4 @@ assert.match(output, /Audio, Astra and YouTube search passed/)
 assert.match(output, /Offline prevents probes and connector actions/)
 assert.match(output, /Missing account offers setup/)
 for (const { shot } of steps) if (shot) assert.ok(fs.statSync(path.join(dir, shot)).size > 4096)
-console.log('Video and sound settings passed.')
+console.log('Video review settings passed.')

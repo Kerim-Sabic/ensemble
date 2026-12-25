@@ -12,12 +12,12 @@ import path from 'node:path'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Account, AgentState, Bootstrap, Chat, ChatSnapshot, HubEvent, Item, PermissionDecision, RemoteDevice, RemoteInfo, SendRequest } from '@shared/types'
 import { goalLine } from '@shared/auto'
-import { toolLine } from '@shared/tools'
+import { purposeOf, toolLine } from '@shared/tools'
 import { readJson, uid, writeJson } from './util'
 import { RelayLink, type TunnelHost } from './relay'
 import { Pusher, validSubscription, type PushKind, type PushSubscription } from './push'
 import { Tailscale } from './tailscale'
-import type { InboxItem } from '@shared/watches'
+import { callOf, type InboxItem } from '@shared/watches'
 import type { RemoteReach, RemoteReachPatch } from '@shared/types'
 import type { Sealer } from './connectors'
 
@@ -140,6 +140,8 @@ export interface RemoteRow {
   /** An approval asked by the guard in a run nobody is watching: when it lapses, and why it asks (a line each). */
   exp?: number
   risk?: string[]
+  /** The command or the file, exactly. `cut`: how much of it did not fit, and then it is answered at the computer. */
+  call?: { text: string; cut?: number }
   questions?: { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[]
 }
 
@@ -1051,7 +1053,8 @@ export class RemoteServer {
           ...base,
           k: 'approval',
           text: clip(it.title, 300),
-          detail: it.detail ? clip(it.detail, 600) : undefined,
+          detail: clip(it.detail || purposeOf(it.input), 600) || undefined,
+          ...(it.status === 'pending' ? { call: callOf(it) } : {}),
           requestId: it.requestId,
           st: it.status === 'always' ? 'allowed' : it.status,
           ...(it.unattended && typeof it.expiresAt === 'number' ? { exp: it.expiresAt } : {}),

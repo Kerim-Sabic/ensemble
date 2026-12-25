@@ -36,7 +36,7 @@ export type Scene =
   | { kind: 'words'; id: string; of: 'thinking' | 'answer'; text: string; streaming: boolean }
   /** Words on a card: a brief, a note, the team board, what a connected service said. */
   | { kind: 'note'; id: string; icon: ToolIcon | 'brief' | 'ask'; title: string; about: string; text: string; writing: boolean; to?: string; from?: string }
-  | { kind: 'picture'; id: string; path?: string; making: boolean; caption?: string }
+  | { kind: 'picture'; id: string; path?: string; making: boolean; caption?: string; /** What it is a picture of, when its file's name says nothing. */ title?: string }
   | { kind: 'screen'; id: string; item: ScreenItem }
   | { kind: 'need'; id: string; item: Of<'permission'> | Of<'question'> | Of<'signin'> }
 
@@ -50,6 +50,8 @@ export interface SceneFrom {
   hidden?: { id: string; name: string }
   /** What a teammate is called, for the words around a brief. */
   nameOf?(id: string): string
+  /** How a thing an agent put on show looked, as a picture's path, once there is one. */
+  shownAs?(it: ToolItem): string | undefined
   /** Only things made, run or read in the present piece of work: no words, briefs or notes. For a window under a chat that already shows those. */
   steps?: boolean
 }
@@ -58,11 +60,13 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 const CUT = /\n… \d+ more characters$/
 
+const isShow = (name: string): boolean => /(?:^|__)show_result$/.test(name)
+
 /** How far back a scene is looked for. Past this the agent simply has nothing to show. */
 const REACH = 400
 
 export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
-  const { at, live = () => undefined, wrote = () => false, hidden, nameOf = (x) => x, steps } = from
+  const { at, live = () => undefined, wrote = () => false, hidden, nameOf = (x) => x, shownAs, steps } = from
   if (hidden && at === undefined && !steps) {
     const w = live(hidden.id)
     if (w?.kind === 'input' && (w.text || w.title)) {
@@ -101,7 +105,7 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
         break
       case 'tool': {
         if (it.parentId) break
-        const s = stepScene(items, i, at, live)
+        const s = stepScene(items, i, at, live, shownAs)
         if (s) return s
         break
       }
@@ -130,7 +134,7 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
 }
 
 /** What one step shows, or null when it has nothing to look at (yet). */
-function stepScene(items: Item[], i: number, at: number | undefined, live: (id: string) => StepLive | undefined): Scene | null {
+function stepScene(items: Item[], i: number, at: number | undefined, live: (id: string) => StepLive | undefined, shownAs?: SceneFrom['shownAs']): Scene | null {
   const it = items[i] as ToolItem
   const input = obj(it.input)
   const s = describeTool(it.name, it.input)
@@ -189,7 +193,16 @@ function stepScene(items: Item[], i: number, at: number | undefined, live: (id: 
     }
   }
 
-  if (s.icon === 'web') return { kind: 'web', id: it.id, asks: asksUpTo(items, i, at) }
+  // A page put on show is looked at, not read about. Until there is a picture of it, what led to it stays.
+  if (isShow(it.name)) {
+    const look = running || failed ? undefined : shownAs?.(it)
+    return look ? { kind: 'picture', id: it.id, path: look, making: false, title: str(input.title) || 'What it looks like' } : null
+  }
+
+  if (s.icon === 'web') {
+    const asks = asksUpTo(items, i, at)
+    return asks.length ? { kind: 'web', id: it.id, asks } : null
+  }
 
   if (it.name === 'Read' || (s.icon === 'read' && path)) {
     if (running || failed) return null
@@ -331,7 +344,7 @@ function asksUpTo(items: Item[], i: number, at: number | undefined): WebAsk[] {
   for (let k = i; k >= 0 && out.length < 8; k--) {
     const it = items[k]
     if (it.kind === 'turn' || it.kind === 'user') break
-    if (it.kind !== 'tool' || it.parentId || describeTool(it.name, it.input).icon !== 'web' || it.name === 'Operator') continue
+    if (it.kind !== 'tool' || it.parentId || describeTool(it.name, it.input).icon !== 'web' || it.name === 'Operator' || isShow(it.name)) continue
     const input = obj(it.input)
     const running = at === undefined ? it.status === 'running' : at < it.ts + (it.durationMs || 0)
     const url = str(input.url) || str(input.opened) || undefined
@@ -479,7 +492,7 @@ export function labelOf(s: Scene, cwd?: string, lead = true): Label {
     case 'note':
       return { icon: s.icon, title: s.title, word: s.writing ? 'Writing' : s.about, state: s.writing ? 'live' : 'done' }
     case 'picture':
-      return { icon: 'image', title: s.path ? within(s.path, cwd).split('/').pop() || 'A picture' : 'A picture', word: s.making ? 'Drawing' : s.caption === 'Looking at it' ? 'Looking at it' : 'Made', state: s.making ? 'live' : 'done' }
+      return { icon: 'image', title: s.title || (s.path ? within(s.path, cwd).split('/').pop() || 'A picture' : 'A picture'), word: s.making ? 'Drawing' : s.title ? 'On show' : s.caption === 'Looking at it' ? 'Looking at it' : 'Made', state: s.making ? 'live' : 'done' }
     case 'screen':
       return { icon: 'screen', title: s.item.label, word: s.item.status === 'running' ? 'Working' : s.item.status === 'error' ? 'Did not work' : '', state: s.item.status === 'running' ? 'live' : s.item.status === 'error' ? 'failed' : 'done' }
     case 'need':

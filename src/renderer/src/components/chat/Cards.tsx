@@ -4,7 +4,7 @@ import { ParallelCard } from './ParallelCard'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldQuestion, Timer, UserPlus, X } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
-import { describeTool, mediaPathsIn } from '@shared/tools'
+import { describeTool, mediaPathsIn, purposeOf } from '@shared/tools'
 import { closedNoticeText } from '@shared/asks'
 import { clockTime } from '@shared/timebox'
 import { MediaStrip, MediaView } from '../Media'
@@ -760,6 +760,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
   // Asked by the guard in a run nobody was watching: the user comes back to it later, so the card
   // says why it asks, what the run has read, when it lapses and exactly what would be sent.
   const away = !!item.unattended
+  const purpose = away ? '' : purposeOf(item.input)
   const now = useMinuteNow(away && item.status === 'pending' && !!item.expiresAt)
   // The guard's title is already the call in plain words ("Use github: create_issue {…}").
   const what = hands ? 'control of this computer'
@@ -800,7 +801,8 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
       <div className="flex items-start gap-2.5">
         {hands ? <MousePointerClick className="mt-px size-[18px] shrink-0 text-warn" strokeWidth={1.9} /> : <ShieldQuestion className="mt-px size-[18px] shrink-0 text-warn" strokeWidth={1.9} />}
         <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] leading-snug font-semibold">{item.title}</div>
+          {purpose && <div className="mb-0.5 text-[12px] leading-snug text-ink-2">{item.title}. Its reason:</div>}
+          <div className="selectable text-[13.5px] leading-snug font-semibold">{purpose || item.title}</div>
           {away && (
             <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-ink-3">
               <Clock className="size-3 shrink-0" strokeWidth={2} />
@@ -824,7 +826,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
           )}
           {away && !command && !file && !plan && <ExactCall input={item.input} />}
           {(command || file) && (
-            <pre className="selectable mt-2.5 max-h-40 overflow-auto rounded-[9px] bg-surface px-3 py-2 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap text-ink shadow-[inset_0_0_0_1px_var(--line)]">
+            <pre className="selectable mt-2.5 max-h-40 overflow-auto rounded-[9px] bg-surface px-3 py-2 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap text-ink shadow-[inset_0_0_0_1px_var(--line)] [font-variant-ligatures:none]">
               {command || file}
             </pre>
           )}

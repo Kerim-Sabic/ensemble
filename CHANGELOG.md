@@ -17,7 +17,7 @@ Faster, calmer, and you can watch it work. Point at a result to change it, and t
 - Before you look, Ensemble opens each page and program the team made, at desktop and phone width, and tells the agent what is broken. When it is not certain, it says nothing.
 
 ### Take back what a request changed
-- **Undo changes** under the answer shows the files, who changed each, and takes back the ones you tick. It covers agents and commands, and **Bring changes back** reverses it.
+- **Undo changes** under the answer shows the files, who changed each, and takes back the ones you tick. Files that may hold your own changes start unticked. **Bring changes back** reverses it.
 - Not covered: work you merge from a task's own copy, files your `.gitignore` leaves out, and files over 5 MB. Very large folders, and the first request in a very large project, may have no undo.
 
 ### A calmer app

@@ -5,6 +5,7 @@
 
 import type { PermissionLevel } from './types'
 import type { TurnUsage } from './usage'
+import { toolLine } from './tools'
 
 /** One line of a chat's trace file. `ts` is when it happened; `agent` is who did it. */
 export type TraceRecord =
@@ -723,6 +724,16 @@ export function inputLine(name: string, input: unknown): string {
   return clipLine(redact(text || name), 300)
 }
 
+/** A recorded step in a person's words: "Writing b.ts", never a tool's own name. `line` is what inputLine kept of its input. */
+export function stepWords(name: string, line: string, running: boolean): string {
+  const input: Record<string, string> = {}
+  const parts = line.split(' · ').map((x) => /^([a-z_]+): (.+)$/.exec(x))
+  if (parts.every((m) => m)) for (const m of parts) input[m![1]] = m![2]
+  else if (!/^[{[]/.test(line)) for (const k of ['file_path', 'pattern', 'query', 'url', 'title', 'to', 'name', 'description', 'prompt']) input[k] = line
+  const words = toolLine(name, input, running)
+  return words.length > 120 ? `${words.slice(0, 119)}…` : words
+}
+
 /** The command of a shell step, or undefined when it is not one. */
 export function commandOf(name: string, input: unknown): string | undefined {
   if (!SHELL_TOOLS.has(name)) return undefined
@@ -943,7 +954,7 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   if (changed.some((c) => codeFile(c.path)) && !runs.length) uncertain.push({ what: 'Files changed, and no test, build or check was run', detail: 'Nothing in the record shows the change working.' })
 
   // A step that was under way when its agent was stopped did not fail: it was cut short. It is told
-  // with the stop ("while: Write src/a.ts"), not as a failure.
+  // with the stop ("while writing a.ts"), not as a failure.
   const cut = new Map<string, string>()
   const stoppedAfter = (f: { agent: string; ts: number }): boolean => {
     const end = recs.find((r) => r.t === 'turn-end' && r.agent === f.agent && r.ts >= f.ts)
@@ -951,7 +962,7 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   }
   const kept = failedSteps.filter((f) => {
     if (f.tail || !stoppedAfter(f)) return true
-    if (!cut.has(f.agent)) cut.set(f.agent, `while: ${f.command || `${f.name}${f.input ? ` ${f.input.length > 80 ? `${f.input.slice(0, 79)}…` : f.input}` : ''}`}`)
+    if (!cut.has(f.agent)) cut.set(f.agent, f.command ? `while: ${f.command}` : `while ${stepWords(f.name, f.input, true).replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}`)
     return false
   })
   // A task that did not finish says what it was; its owner's stop is then not said again.
@@ -977,7 +988,7 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
     if (kind) continue // already said by the run lines above
     const retried = f.command ? ran.some((x) => x.ok && x.ts > f.ts && x.command === f.command) : false
     if (retried) continue
-    uncertain.push({ what: f.command ? `A command failed: ${f.command.length > 120 ? `${f.command.slice(0, 119)}…` : f.command}` : `A step failed: ${f.name}${f.input ? ` (${f.input.length > 80 ? `${f.input.slice(0, 79)}…` : f.input})` : ''}`, detail: f.tail })
+    uncertain.push({ what: f.command ? `A command failed: ${f.command.length > 120 ? `${f.command.slice(0, 119)}…` : f.command}` : `A step failed: ${stepWords(f.name, f.input, true)}`, detail: f.tail })
   }
   for (const s of admitted(lastSaid)) uncertain.push({ what: 'The reply says', detail: s })
 

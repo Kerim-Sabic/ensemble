@@ -3,6 +3,7 @@
 
 import { useMemo } from 'react'
 import type { Item } from '@shared/types'
+import { purposeOf } from '@shared/tools'
 import { agentKey, focusOf, leadOf, useStore } from '@/store'
 import { askPlace, type AskPlace } from '@/lib/stage'
 import { revealItem } from '../chat/Transcript'
@@ -60,7 +61,7 @@ export function useAskPlace(accountId: string | undefined): AskPlace {
 }
 
 /** What it asks, in a line: what it wants to run, the question, where to sign in. */
-export const askLine = (it: Asked): string => (it.kind === 'permission' ? it.title : it.kind === 'question' ? it.questions[0]?.question || '' : it.site)
+export const askLine = (it: Asked): string => (it.kind === 'permission' ? (!it.unattended && purposeOf(it.input)) || it.title : it.kind === 'question' ? it.questions[0]?.question || '' : it.site)
 
 /** Takes the person to the card, in the conversation that asked. */
 export function goToAsk(chatId: string, ask: Pick<Ask, 'accountId' | 'item'>): void {

@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo } from 'react'
 import { AlarmClock, Check, Hand, MessageCircleQuestion, MessageSquareText, PenLine, Radio, Sparkle, Square, X } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
+import type { Shown } from '@shared/preview'
 import { agentKey, useStore, workingIn } from '@/store'
 import { accentVars, api, cn, duration } from '@/lib/util'
 import { labelOf, sceneOf, trailOf, type Label, type Mark, type Scene } from '@/lib/scene'
@@ -13,10 +14,12 @@ import { revealItem } from '../chat/Transcript'
 import { Since, useEachSecond } from '../team/parts'
 import { roughTime } from '@shared/command-times'
 import type { Fact } from '../team/facts'
+import { pictureOf } from '../result/cards'
 import { hiddenOf, liveOf, useLiveVersion } from './feed'
 import { Blank, SceneView } from './SceneView'
 
 const EMPTY: Item[] = []
+const NOTHING: Shown[] = []
 
 export function useNames(): (id: string) => string {
   const members = useStore((s) => s.members)
@@ -29,10 +32,13 @@ export function useScene(chatId: string, id: string, at: number | null, small?: 
   const items = useStore((s) => s.items[key]) || EMPTY
   const v = useLiveVersion(key, small ? 220 : 0)
   const nameOf = useNames()
-  const scene = useMemo(
-    () => sceneOf(items, at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key), nameOf, steps } : { at, nameOf }),
+  const shown = useStore((s) => s.results[chatId]?.shown) || NOTHING
+  const scene = useMemo(() => {
+    const shownAs = (it: Item): string | undefined => pictureOf(shown, it as Extract<Item, { kind: 'tool' }>)
+    return sceneOf(items, at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key), nameOf, shownAs, steps } : { at, nameOf, shownAs })
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, v, at, nameOf, key, steps],
+    [items, v, at, nameOf, key, steps, shown],
   )
   return { scene, items, v }
 }
