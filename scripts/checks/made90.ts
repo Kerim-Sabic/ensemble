@@ -82,7 +82,7 @@ const made90: Checks = async (c) => {
       at--
       asked.push(`${kind} ${path.basename(file)}`)
       if (file.endsWith('slow.html') && busy-- > 0) throw new Error('not ready')
-      return file.endsWith('blank.html') ? null : Buffer.from(`jpg of ${fs.readFileSync(file, 'utf8').length}`)
+      return file.endsWith('blank.html') ? null : { jpg: Buffer.from(`jpg of ${fs.readFileSync(file, 'utf8').length}`) }
     }
     const put = (f: string, s: string): void => fs.writeFileSync(path.join(work, f), s)
     put('look.html', '<title>Look</title><p>1</p>')
@@ -94,7 +94,9 @@ const made90: Checks = async (c) => {
     const first = (await lookOf('look.html')).at(-1)!
     check('made90: a page gets its picture once it has been still for a moment', !!first.look && fs.readFileSync(first.look, 'utf8') === 'jpg of 27', JSON.stringify(first))
     check('made90: a page that shows nothing has none, and is not drawn over and over', !(await lookOf('blank.html')).at(-1)?.look && asked.filter((a) => a.includes('blank')).length === 1)
-    check('made90: the window hears of the picture', events.some((e) => e.type === 'result' && e.result.shown.some((s) => s.versions?.some((v) => v.look))))
+    const heard = (): boolean => events.some((e) => e.type === 'result' && e.result.shown.some((s) => s.versions?.some((v) => v.look)))
+    for (let i = 0; i < 40 && !heard(); i++) await c.pause(50)
+    check('made90: the window hears of the picture', heard())
     put('look.html', '<title>Look</title><p>12</p>')
     await say('look.html')
     for (let i = 0; i < 60 && !(await lookOf('look.html')).at(-1)?.look; i++) await c.pause(100)

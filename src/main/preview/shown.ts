@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import type { Finding } from '@shared/look'
 import type { Shown, ShownKind, ShownVersion } from '@shared/preview'
 import { mediaKind } from '@shared/tools'
 
@@ -228,14 +229,35 @@ export class ShownStore {
     for (const [id, who] of m) if (by === undefined || who === by) m.delete(id)
   }
 
-  /** The picture of one version, once it is made. */
-  drawn(chatId: string, id: string, v: number, look: string, at: number): boolean {
+  /** The picture of one version, once it is made, and what was found wrong while it was open (absent: nothing certain). */
+  drawn(chatId: string, id: string, v: number, look: string, at: number, found?: Finding[]): boolean {
     const was = this.list(chatId).find((x) => x.id === id)?.versions?.find((x) => x.v === v)
     if (!was) return false
     if (look) was.look = look
     was.drawn = at
+    // Changed again while it was open: what was seen is not about what stands there now.
+    if (was.at <= at) {
+      was.looked = at
+      if (found) was.found = found
+      else delete was.found
+    }
     this.save(chatId)
     return true
+  }
+
+  /**
+   * What it is made of changed, and it is no new version: a file was changed by hand, or the code of a running program.
+   * What was found is not about it any more. `again`: its picture is made anew too. True when that took anything away.
+   */
+  stale(chatId: string, id: string, again: boolean): boolean {
+    const v = this.list(chatId).find((x) => x.id === id)?.versions?.at(-1)
+    if (!v || (!v.looked && !(again && v.drawn))) return false
+    const said = !!v.found
+    delete v.found
+    delete v.looked
+    if (again) v.drawn = 0
+    this.save(chatId)
+    return said
   }
 
   drop(chatId: string, ids: Set<string>): void {
@@ -285,5 +307,7 @@ export class ShownStore {
 function withVersion(old: Shown | undefined, next: ShownVersion): ShownVersion[] {
   const had = old?.versions?.length ? old.versions : old ? [{ v: old.version, at: old.at, ...(old.by ? { by: old.by } : {}), ...(old.note ? { note: old.note } : {}) }] : []
   const was = had.find((x) => x.v === next.v)
+  // The same version, changed once more: what was wrong with it may not be any longer.
+  if (was && next.at > was.at) next = { ...next, found: undefined, looked: undefined }
   return [...had.filter((x) => x.v !== next.v), { ...was, ...next }].sort((a, b) => a.v - b.v).slice(-PAST)
 }

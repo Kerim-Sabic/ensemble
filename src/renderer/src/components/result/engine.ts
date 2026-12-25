@@ -103,7 +103,7 @@ interface PinState {
   /** A spot from a sent message that the person wants to see again. */
   spot: { chatId: string; marks: PageMarks; n: number; at: number } | null
   /** The thing on show the person asked for from elsewhere (the card under an answer). */
-  want: { chatId: string; shownId: string } | null
+  want: { chatId: string; shownId: string; point?: boolean } | null
   /** A picture of each version of a page as it was shown, newest last: for "Before and now". Per thing on show. */
   shots: Record<string, Was[]>
   setPins(chatId: string, change: (pins: Pin[]) => Pin[]): void
@@ -129,8 +129,8 @@ export const usePins = create<PinState>((set) => ({
 
 export const NONE: Pin[] = []
 
-/** From the card under an answer: the view shows this thing as soon as it is open. */
-export const showThing = (chatId: string, shownId: string): void => usePins.setState({ want: { chatId, shownId } })
+/** From the card under an answer: the view shows this thing as soon as it is open. `point`: and pointing is on once its page is there. */
+export const showThing = (chatId: string, shownId: string, opts: { point?: boolean } = {}): void => usePins.setState({ want: { chatId, shownId, point: opts.point } })
 
 /** From the row of a sent message: opens the result and shows the spot it was about. */
 export function showSpot(chatId: string, marks: PageMarks, n: number): void {

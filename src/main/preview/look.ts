@@ -1,14 +1,21 @@
-// A small picture of what was made, as it was when it was put on show. The card under an answer, the list of things on
-// show and the start page use it, so a page can be recognised without opening it.
+// The app opens what was made itself, out of sight, at the size of a desk and of a phone. It keeps a small picture of it
+// (for the card under an answer, the list of things on show and the start page) and notes what is certainly broken.
 //
-// A page is drawn in a window nobody sees. It gets less there than beside the chat: a profile of its own that forgets
-// everything, its own folder and nothing else, whatever the person allowed it elsewhere.
+// The window nobody sees gives a page less than the frame beside the chat does: a profile that forgets everything, no
+// permissions, no windows, dialogs or downloads. A page gets its own folder and nothing else; a running program gets
+// its own address and nothing else, and is only ever read (GET). What the page says about itself is measured in a
+// world of our own, where its scripts cannot reach, and cleaned (shared/look.ts) before anyone is told.
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
-import { BrowserWindow, nativeImage, session, type NativeImage, type Session } from 'electron'
-import { SITE_SCHEME, serveSite, siteFolder, siteUrl, type Site } from './site'
+import path from 'node:path'
+import { BrowserWindow, nativeImage, session, type NativeImage, type Session, type WebContents } from 'electron'
+import { LOOK_SIZES, cleanFindings, type Finding } from '@shared/look'
+import { SITE_SCHEME, serveSite, siteFolder, siteParts, siteUrl, type Site } from './site'
 
-const VIEW = { width: 1280, height: 800 }
+/** `found`: absent when the look could not be sure of anything. */
+export interface Look { jpg: Buffer | null; found?: Finding[] }
+
+const { desktop: DESK, phone: PHONE } = LOOK_SIZES
 const WIDE = 640
 /** A page that still loads after this long is drawn as far as it got. */
 const LOADED = 5_000
@@ -16,44 +23,121 @@ const LOADED = 5_000
 const SETTLED = 1_200
 /** The window waits this long for the next page before it goes. */
 const KEPT = 8_000
+/** A page may send itself on to another of its own pages this often. */
+const HOPS = 3
+/** Of a page that fails without end, only the first is of interest. */
+const EVENTS = 400
+const WORLD = 1_005
+/** Nothing answers there: whatever gets past the filter below ends at this address, without a name being looked up. */
+const NOWHERE = 'http://127.0.0.1:9'
+const SANDBOX = 'sandbox allow-scripts allow-same-origin allow-forms allow-popups'
 
+type Kind = 'page' | 'app'
 const sites = new Map<string, Site>()
-let profile: Session | null = null
+const rooms = new Map<Kind, Promise<Session>>()
+/** The one program the second room may read: "localhost:5173". */
+let host = ''
 let win: BrowserWindow | null = null
+let kindOf: Kind = 'page'
 let ending: NodeJS.Timeout | undefined
+let watch: Watch | null = null
 
+const pause = (ms: number): Promise<null> => new Promise((r) => setTimeout(() => r(null), ms))
 const within = <T>(p: Promise<T>, ms: number): Promise<T | null> => {
   let t: NodeJS.Timeout | undefined
   return Promise.race([p.catch(() => null), new Promise<null>((r) => { t = setTimeout(() => r(null), ms) })]).finally(() => clearTimeout(t))
 }
 
-function room(): Session {
-  if (profile) return profile
-  const ses = session.fromPartition('ensemble-look')
-  ses.protocol.handle(SITE_SCHEME, async (req) => {
-    const site = sites.get(new URL(req.url).hostname)
-    return site ? serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range') }) : new Response(null, { status: 404 })
-  })
-  ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
-  ses.setPermissionCheckHandler(() => false)
-  ses.on('will-download', (e) => e.preventDefault())
-  // Nothing leaves this window, whatever the page's own policy would let through.
-  ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(ensemble-site:|data:|blob:|about:)/.test(d.url) }))
-  return (profile = ses)
+function room(kind: Kind): Promise<Session> {
+  let made = rooms.get(kind)
+  if (!made) rooms.set(kind, (made = makeRoom(kind)))
+  return made
 }
 
-function hidden(): BrowserWindow {
-  clearTimeout(ending)
-  if (win && !win.isDestroyed()) return win
-  const w = new BrowserWindow({
-    show: false, frame: false, skipTaskbar: true, useContentSize: true, ...VIEW,
-    webPreferences: { offscreen: true, session: room(), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, disableDialogs: true, spellcheck: false },
+async function makeRoom(kind: Kind): Promise<Session> {
+  const ses = session.fromPartition(kind === 'page' ? 'ensemble-look' : 'ensemble-look-app')
+  ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
+  ses.setPermissionCheckHandler(() => false)
+  ses.setDevicePermissionHandler(() => false)
+  ses.on('will-download', (e) => e.preventDefault())
+  if (kind === 'page') {
+    ses.protocol.handle(SITE_SCHEME, async (req) => {
+      const site = sites.get(new URL(req.url).hostname)
+      if (!site) return new Response(null, { status: 404 })
+      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: () => req.text() })
+      if (res.status === 404) watch?.miss(req.url)
+      res.headers.append('Content-Security-Policy', SANDBOX)
+      return res
+    })
+    ses.webRequest.onBeforeRequest((d, cb) => {
+      const cancel = !/^(ensemble-site:|data:|blob:|about:)/.test(d.url)
+      if (cancel) watch?.refuse(d.url, d.resourceType)
+      cb({ cancel })
+    })
+    await ses.setProxy({ mode: 'fixed_servers', proxyRules: NOWHERE, proxyBypassRules: '<-loopback>' })
+    return ses
+  }
+  ses.webRequest.onBeforeRequest((d, cb) => {
+    const cancel = !/^(data:|blob:|about:)/.test(d.url) && !(ownHost(d.url) && (d.method === 'GET' || d.method === 'HEAD'))
+    if (cancel) watch?.refuse(d.url, d.resourceType)
+    cb({ cancel })
   })
-  w.webContents.setAudioMuted(true)
-  w.webContents.setFrameRate(10)
-  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  w.webContents.on('will-navigate', (e) => e.preventDefault())
-  w.webContents.on('will-prevent-unload', (e) => e.preventDefault())
+  ses.webRequest.onCompleted((d) => { if (d.statusCode === 404 || d.statusCode === 410) watch?.miss(d.url, d.resourceType) })
+  ses.webRequest.onErrorOccurred((d) => { if (ownHost(d.url) && !/ERR_ABORTED|ERR_BLOCKED/.test(d.error)) watch?.refuse(d.url, d.resourceType) })
+  ses.webRequest.onHeadersReceived((d, cb) => {
+    if (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame') return cb({})
+    const headers = { ...d.responseHeaders }
+    const name = Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy') || 'Content-Security-Policy'
+    cb({ responseHeaders: { ...headers, [name]: [...(headers[name] || []), SANDBOX] } })
+  })
+  return ses
+}
+
+function ownHost(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return !!host && u.host === host && (u.protocol === 'http:' || u.protocol === 'ws:') && !u.username && !u.password
+  } catch {
+    return false
+  }
+}
+
+async function hidden(kind: Kind): Promise<BrowserWindow> {
+  clearTimeout(ending)
+  if (win && !win.isDestroyed() && kindOf === kind) return win
+  drop()
+  const w = new BrowserWindow({
+    show: false, frame: false, skipTaskbar: true, useContentSize: true, ...DESK,
+    webPreferences: { offscreen: true, session: await room(kind), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, disableDialogs: true, spellcheck: false },
+  })
+  const wc = w.webContents
+  wc.setAudioMuted(true)
+  wc.setFrameRate(10)
+  // Calls between browsers go through the same nowhere.
+  wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+  wc.setWindowOpenHandler(() => {
+    if (watch) watch.web = true
+    return { action: 'deny' }
+  })
+  const leave = (e: Electron.Event<{ url: string; isMainFrame?: boolean }>): void => {
+    if (e.isMainFrame !== false && !watch?.goes(e.url)) e.preventDefault()
+  }
+  wc.on('will-navigate', leave)
+  wc.on('will-redirect', leave)
+  wc.on('will-prevent-unload', (e) => e.preventDefault())
+  wc.on('did-fail-load', (_e, code, _why, _url, main) => { if (main && code !== -3 && watch) watch.gone = true })
+  try {
+    wc.debugger.attach('1.3')
+    wc.debugger.on('message', (_e, method, p) => watch?.hear(method, p))
+    // There has to be a page before the engine answers.
+    await within(wc.loadURL('about:blank'), 2_000)
+    await within(wc.debugger.sendCommand('Runtime.enable'), 1_000)
+  } catch {
+    /* then there is a picture, and nothing is said about errors */
+  }
+  // The last real window closing ends the app: this one must not hold it back.
+  for (const o of BrowserWindow.getAllWindows()) if (o !== w) o.once('closed', () => { if (win === w && BrowserWindow.getAllWindows().every((x) => x === w)) drop() })
+  kindOf = kind
   return (win = w)
 }
 
@@ -63,6 +147,150 @@ function drop(): void {
   win = null
 }
 
+// ----- what the engine of the page tells -----
+
+/** What an error is about when this window is the reason for it, not the page. */
+const OURS = /^(NotAllowed|Security|NotSupported|Abort|QuotaExceeded)Error|service ?worker|webgl|webgpu|\bgpu|\bRTC[A-Z]|getUserMedia|mediaDevices|clipboard|full ?screen|Failed to fetch|Load failed|NetworkError|ResizeObserver loop|^Script error/i
+/** Style sheets that only bring letters: without them a page looks a little different, and nothing breaks. */
+const LETTERS = /^https?:\/\/(fonts\.googleapis\.com|fonts\.bunny\.net|use\.typekit\.net|api\.fontshare\.com|rsms\.me|fonts\.cdnfonts\.com)\//i
+
+interface CdpError {
+  exceptionId: number; text?: string; url?: string; lineNumber?: number; columnNumber?: number
+  stackTrace?: { callFrames?: { url?: string; lineNumber?: number; columnNumber?: number }[] }
+  exception?: { type?: string; className?: string; description?: string; value?: unknown }
+}
+
+/** Everything that is heard while one page is open. */
+class Watch {
+  /** Something from the web was asked for that the page may need to run or to be laid out. */
+  web = false
+  /** A page opened as a file asked a server for something, and there is none here. */
+  server = false
+  letters = false
+  pictures = false
+  /** Something else that only happens here: nothing good can be said for certain. */
+  odd = false
+  /** It left for something that did not load: what the window shows now is not the page. */
+  gone = false
+  hops = 0
+  private count = 0
+  private errors = new Map<number, Finding & { parse: boolean }>()
+  private missing = new Map<string, string>()
+
+  constructor(private kind: Kind, private start: string) {}
+
+  private own(url: string): boolean {
+    return this.kind === 'page' ? url.startsWith(new URL('/', this.start).href) : ownHost(url)
+  }
+
+  /** Its own pages only, and not for ever. */
+  goes(url: string): boolean {
+    if (this.own(url) && ++this.hops <= HOPS) return true
+    this.odd = true
+    return false
+  }
+
+  hear(method: string, p: Record<string, unknown>): void {
+    if (++this.count > EVENTS) return
+    if (method === 'Runtime.exceptionThrown') this.error(p.exceptionDetails as CdpError)
+    else if (method === 'Runtime.exceptionRevoked') this.errors.delete(Number(p.exceptionId))
+  }
+
+  /** A file or address of its own that answered "not found". */
+  miss(url: string, type = ''): void {
+    if (this.missing.size >= EVENTS || !this.own(url)) return
+    this.missing.set(url, type)
+    if (this.kind === 'page' && !path.posix.extname(new URL(url).pathname)) this.server = true
+  }
+
+  /** Something that does not load here. What that can break decides what may be said. */
+  refuse(url: string, type: string): void {
+    if (type === 'font' || (type === 'stylesheet' && LETTERS.test(url))) this.letters = true
+    else if (type === 'image' || type === 'media') this.pictures = true
+    else if (!/^(ping|cspReport)$/.test(type)) this.web = true
+  }
+
+  /** Hosts its own policy kept away before anyone could see what they were asked for. */
+  kept(hosts: Set<string>): void {
+    for (const h of hosts) this.refuse(`https://${h}/`, 'stylesheet')
+  }
+
+  private error(e: CdpError | undefined): void {
+    if (!e || this.errors.size >= EVENTS) return
+    const x = e.exception
+    const said = (typeof x?.description === 'string' ? x.description : typeof x?.value === 'string' ? x.value : '').slice(0, 2_000).split('\n')[0]
+    if (OURS.test(said)) { this.odd = true; return }
+    const frames = e.stackTrace?.callFrames || []
+    // Where it happened, in a file of its own: a library may be in between.
+    const spot = [{ url: e.url, lineNumber: e.lineNumber, columnNumber: e.columnNumber }, ...frames].find((f) => f.url && this.own(f.url))
+    const file = spot?.url ? this.name(spot.url) : ''
+    // A program's files reach the browser translated and packed: the line would not be the one in the source.
+    const line = file && typeof spot?.lineNumber === 'number' && (this.kind === 'page' ? !(spot.lineNumber === 0 && (spot.columnNumber || 0) > 500) : /\.m?js$|\.html?$/i.test(file) && (spot.columnNumber || 0) <= 500 && !/-[\w-]{8}\.m?js$|\/chunks?\//.test(file)) ? spot.lineNumber + 1 : undefined
+    this.errors.set(e.exceptionId, {
+      kind: 'error', ...(file ? { file } : {}), ...(line ? { line } : {}),
+      text: said.replace(/^(Uncaught )?(\(in promise\) )?[A-Za-z]*(Error|Exception): /, '').replace(/\bensemble-site:\/\/[a-f0-9]+\//g, '').replace(/^(Object|Error)$/, ''),
+      // A script that cannot be read at all, whatever else did not load. An answer that is no JSON comes as a promise.
+      parse: x?.className === 'SyntaxError' && !frames.length && !/in promise/.test(e.text || ''),
+    })
+  }
+
+  /** A file as the page's own folder names it. */
+  private name(url: string): string {
+    try {
+      const p = decodeURIComponent(new URL(url).pathname).replace(/^\//, '')
+      const dir = decodeURIComponent(new URL('.', this.start).pathname).replace(/^\//, '')
+      return (this.kind === 'page' && dir && p.startsWith(dir) ? p.slice(dir.length) : p) || 'the page'
+    } catch {
+      return ''
+    }
+  }
+
+  /** What is certain by now. `there`: a file that is on the disk after all, and was held back for another reason. */
+  async found(there: (url: string) => Promise<boolean>): Promise<Finding[]> {
+    const out: Finding[] = [...this.errors.values()].filter((e) => !(this.web || this.server) || e.parse).map(({ parse: _p, ...f }) => f)
+    for (const [url, type] of [...this.missing].slice(0, 20)) {
+      let p = ''
+      try { p = decodeURIComponent(new URL(url).pathname) } catch { continue }
+      // An address without a file's ending is a question to a server. A program may well answer "not found" on purpose.
+      if (!path.posix.extname(p) || /\.map$|(^|\/)favicon\.ico$/i.test(p) || url === this.start || (this.kind === 'app' && !/^(script|stylesheet|image|font|media)$/.test(type))) continue
+      if (await there(url)) { this.odd = true; continue }
+      out.push({ kind: 'missing', file: this.name(url) })
+    }
+    return out
+  }
+}
+
+// ----- what our own eyes tell -----
+
+/** Runs in a world of its own: the page's scripts cannot change what it uses. */
+const run = <T>(wc: WebContents, code: string, ms: number): Promise<T | null> => within(wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]) as Promise<T>, ms)
+
+const REST = 'Promise.all([document.fonts.ready,...[...document.images].slice(0,40).map(i=>i.complete?0:i.decode().catch(()=>0))]).then(()=>new Promise(r=>setTimeout(()=>r(true),350)))'
+
+/** Whether there is anything a person could see, whatever its colour. Parts we cannot look into count as something. */
+const ANYTHING = `(()=>{const b=document.body;if(!b)return false;if((b.innerText||'').trim())return true;let n=0;for(const e of b.getElementsByTagName('*')){if(++n>4000)return true;if(e.localName.includes('-'))return true;if(/^(img|svg|canvas|video|audio|iframe|object|embed|input|button|textarea|select|progress|meter|hr)$/i.test(e.localName)){const r=e.getBoundingClientRect();if(r.width>1&&r.height>1)return true}}return false})()`
+
+/** The page at the width of a phone: how far it reaches past the edge, and the outermost thing that does. */
+const MEASURE = `(()=>{const d=document.documentElement,b=document.body,s=document.scrollingElement||d;if(!b)return null;
+const view=[...document.querySelectorAll('meta[name="viewport" i]')].map(m=>String(m.content||'')).join(',').slice(0,300);
+const W=s.clientWidth,css=e=>getComputedStyle(e),top=css(d).overflowX,keeps=top==='visible'?css(b).overflowX:top;
+const over=/hidden|clip/.test(keeps)?0:s.scrollWidth-W,out={view,width:W,over,selector:'',text:''};
+if(over<=1)return out;
+const x0=scrollX,R=W+1;let best=null;const seen=[];
+if(b.getBoundingClientRect().right+x0>R)best={e:b,right:0,w:0};
+else{const q=[b];for(let i=0;i<q.length&&seen.length<6000;i++)for(const c of q[i].children){const r=c.getBoundingClientRect(),y=css(c);if(y.display==='none'||y.position==='fixed')continue;
+if(r.width>0&&r.height>0&&y.visibility!=='hidden'&&r.right+x0>R){if(!best||r.right+x0>best.right)best={e:c,right:r.right+x0,w:r.width};continue}
+if(y.overflowX==='visible'||y.display==='inline'||y.display==='contents'){q.push(c);seen.push(c)}}}
+let e=best&&best.e;
+if(e&&e!==b&&best.w<=W&&e.parentElement!==b&&/flex|grid|table/.test(css(e.parentElement).display))e=e.parentElement;
+if(!e)e=seen.reverse().find(c=>c.scrollWidth-c.clientWidth>1&&c.clientWidth>0&&c.getBoundingClientRect().left+x0+c.scrollWidth>R&&[...c.childNodes].some(n=>n.nodeType===3&&n.data.trim()))||null;
+if(!e)return out;
+const ok=/^[A-Za-z_][\\w-]{0,30}$/,name=e=>{if(e===b)return'body';if(ok.test(e.id))return'#'+e.id;const c=[...e.classList].filter(x=>ok.test(x));if(!c.length)return'';const one='.'+c[0];return c.length>1&&document.querySelectorAll(one).length>1?one+'.'+c[1]:one};
+const p=e.parentElement;out.selector=name(e)||(p&&p!==b?(name(p)||p.localName)+' > ':'')+e.localName;out.text=(e.innerText||'').trim().split(/\\s+/).slice(0,6).join(' ').slice(0,80);
+return out})()`
+
+interface Measure { view: string; width: number; over: number; selector: string; text: string }
+
 /** One colour from edge to edge: the page showed nothing. */
 function blank(img: NativeImage): boolean {
   const px = img.resize({ width: 48, height: 30, quality: 'good' }).toBitmap()
@@ -70,28 +298,87 @@ function blank(img: NativeImage): boolean {
   return true
 }
 
-const small = (img: NativeImage): Buffer => (img.getSize().width > WIDE ? img.resize({ width: WIDE, quality: 'best' }) : img).toJPEG(84)
+const small = (img: NativeImage): Buffer => (img.getSize().width > WIDE ? img.resize({ width: WIDE, quality: 'good' }) : img).toJPEG(84)
 
-async function page(file: string, bound: string): Promise<Buffer | null> {
-  const from = await siteFolder(file, bound)
-  if (!from) return null
-  const site: Site = { id: randomBytes(12).toString('hex'), ...from, online: false, asked: new Set() }
-  sites.set(site.id, site)
-  const w = hidden()
+const late = (): Error => new Error('The page was not ready in time.')
+
+/** The size is set on this side and reaches the page a moment later. */
+async function resize(w: BrowserWindow, size: { width: number; height: number }): Promise<boolean> {
+  w.setContentSize(size.width, size.height)
+  return !!(await run(w.webContents, `new Promise(r=>{const t=Date.now(),f=()=>innerWidth===${size.width}?setTimeout(()=>r(true),200):Date.now()-t>700?r(false):setTimeout(f,15);f()})`, 1_500))
+}
+
+async function phone(w: BrowserWindow, seen: Watch): Promise<{ found: Finding[]; sure: boolean }> {
+  const found: Finding[] = []
+  if (!(await resize(w, PHONE))) return { found, sure: false }
+  let m = await run<Measure>(w.webContents, MEASURE, 1_000)
+  if (!m || typeof m.view !== 'string') return { found, sure: false }
+  if (!m.view.trim()) return { found: [{ kind: 'viewport' }], sure: true }
+  // A width of its own choice: how that looks on a phone is not for us to say.
+  if (!/device-width|initial-scale/i.test(m.view) || Math.abs(m.width - PHONE.width) > 20) return { found, sure: false }
+  if (m.over > 1) {
+    // Something may still be sliding in. What is too wide stays too wide.
+    const first = m.over
+    await pause(250)
+    m = await run<Measure>(w.webContents, MEASURE, 1_000)
+    if (!m || m.over !== first) return { found, sure: false }
+    // Without its style sheet or its letters from the web, a page may be wider here than it is.
+    if (seen.web || (seen.letters && m.over < 24)) return { found, sure: false }
+    found.push({ kind: 'wide', over: m.over, selector: m.selector, text: m.text })
+  }
+  return { found, sure: true }
+}
+
+async function open(kind: Kind, url: string, there: (url: string) => Promise<boolean>, site?: Site): Promise<Look> {
+  const w = await hidden(kind)
+  const wc = w.webContents
+  const seen = (watch = new Watch(kind, url))
+  const alive = async (): Promise<boolean> => !wc.debugger.isAttached() || !!(await within(wc.debugger.sendCommand('Runtime.evaluate', { expression: '1' }), 1_500))
+  const load: { state: '' | 'loaded' | 'failed' | 'stuck' } = { state: '' }
   try {
-    await within(w.loadURL(siteUrl(site)), LOADED)
-    if (w.isDestroyed()) return null
-    void w.webContents.insertCSS('::-webkit-scrollbar { display: none !important }', { cssOrigin: 'user' }).catch(() => undefined)
-    const still = await within(w.webContents.executeJavaScript(`Promise.all([document.fonts.ready,...[...document.images].slice(0,40).map(i=>i.decode().catch(()=>{}))]).then(()=>new Promise(r=>setTimeout(()=>r(true),350)))`), SETTLED)
-    const img = await within(w.webContents.capturePage(), 2_500)
-    // A page that is stuck in a loop of its own takes the window with it.
-    if (!img && !still) drop()
-    const seen = img && !img.isEmpty() && !blank(img) ? img : null
+    w.setContentSize(DESK.width, DESK.height)
+    const loading = wc.loadURL(url).then(() => { load.state ||= 'loaded' }, (e: Error) => { load.state ||= /ERR_ABORTED/.test(e.message) && seen.hops ? 'loaded' : 'failed' })
+    // A page that is stuck in a loop of its own never finishes, and keeps a processor busy: it is found out early.
+    void pause(2_500).then(async () => { if (!load.state && !(await alive())) load.state ||= 'stuck' })
+    for (const end = Date.now() + LOADED; !load.state && Date.now() < end;) await Promise.race([loading, pause(100)])
+    if (w.isDestroyed() || load.state === 'stuck') throw late()
+    // Nothing came, or it led somewhere it may not go: what the window shows now is not the page.
+    if (load.state === 'failed') return { jpg: null }
+    for (let i = 0; seen.hops && i < 20 && wc.isLoadingMainFrame(); i++) await pause(100)
+    void wc.insertCSS('::-webkit-scrollbar { display: none !important }', { cssOrigin: 'user' }).catch(() => undefined)
+    let still = await run<boolean>(wc, REST, SETTLED)
+    if (!still && !(await alive())) throw late()
+    let img = await within(wc.capturePage(), 2_500)
+    if (!img && !still) throw late()
+    let plain = !img || img.isEmpty() || blank(img)
+    const empty = async (): Promise<boolean> => plain && (await run<boolean>(wc, ANYTHING, 800)) === false
+    let nothing = !!still && (await empty())
+    if (nothing) {
+      // It may only be slow to begin.
+      await pause(900)
+      img = await within(wc.capturePage(), 2_500)
+      plain = !img || img.isEmpty() || blank(img)
+      nothing = !!img && (await empty())
+      still = !!img
+    }
+    // Each step on this thread is a few milliseconds, and others get their turn in between.
+    await new Promise((r) => setImmediate(r))
+    const jpg = img && !plain ? small(img) : null
     // Nothing yet, on a page that was still busy: that says nothing about the page, so it is tried again.
-    if (!seen && !still) throw new Error('The page was not ready in time.')
-    return seen && small(seen)
+    if (!jpg && !still) throw late()
+    if (site) seen.kept(site.asked)
+    const at = still && load.state === 'loaded' ? await phone(w, seen) : { found: [], sure: false }
+    const found = await seen.found(there)
+    if (seen.gone) return { jpg: null }
+    const sure = at.sure && !seen.web && !seen.server && !seen.odd && wc.debugger.isAttached()
+    if (nothing && !seen.web && !seen.server && !seen.odd) found.push({ kind: 'blank' })
+    const clean = cleanFindings([...found, ...at.found])
+    return { jpg, ...(clean.length || (sure && !seen.pictures && (jpg || nothing)) ? { found: clean } : {}) }
+  } catch (e) {
+    drop()
+    throw e
   } finally {
-    sites.delete(site.id)
+    watch = null
     if (win && !win.isDestroyed()) {
       void win.loadURL('about:blank').catch(() => undefined)
       ending = setTimeout(drop, KEPT)
@@ -100,13 +387,57 @@ async function page(file: string, bound: string): Promise<Buffer | null> {
   }
 }
 
-async function picture(file: string): Promise<Buffer | null> {
+async function page(file: string, bound: string): Promise<Look | null> {
+  const from = await siteFolder(file, bound)
+  if (!from) return null
+  // Its policy lets the web through as far as the filter of this window, which stops all of it and sees what it was.
+  const site: Site = { id: randomBytes(12).toString('hex'), ...from, online: true, asked: new Set() }
+  sites.set(site.id, site)
+  const top = path.resolve(bound)
+  try {
+    return await open('page', siteUrl(site), async (url) => {
+      const parts = siteParts(new URL(url).pathname)
+      if (!parts?.length) return true
+      // Anywhere it could have meant, up to the folder of the chat: it is there, and only not served.
+      for (let d = path.dirname(path.join(site.root, site.page)); ; d = path.dirname(d)) {
+        if (await fs.promises.stat(path.join(d, ...parts)).catch(() => null)) return true
+        if (d === site.root || path.relative(top, d).startsWith('..') || d === path.dirname(d)) return false
+      }
+    }, site)
+  } finally {
+    sites.delete(site.id)
+  }
+}
+
+/** A program that runs on this computer. Its address was checked before (localUrl), and it is asked for nothing but pages. */
+async function running(url: string): Promise<Look | null> {
+  const u = new URL(url)
+  if (u.protocol !== 'http:' || !/^(localhost|127\.0\.0\.1)$/.test(u.hostname) || u.username || u.password) return null
+  const ses = await room('app')
+  // A window from the program before is not used again: nothing one program left is there for the next.
+  drop()
+  host = u.host
+  await ses.setProxy({ mode: 'fixed_servers', proxyRules: NOWHERE, proxyBypassRules: `<-loopback>;${host}` })
+  try {
+    return await open('app', u.href, async () => false)
+  } finally {
+    drop()
+    host = ''
+    await Promise.all([ses.clearStorageData(), ses.clearCache(), ses.closeAllConnections()]).catch(() => undefined)
+  }
+}
+
+async function picture(file: string): Promise<Look | null> {
   const size = (await fs.promises.stat(file).catch(() => null))?.size || 0
   if (!size || size > 60 * 1024 * 1024 || !/\.(png|jpe?g|webp|bmp|gif)$/i.test(file)) return null
   // The system makes it, away from this process, where it can.
   const img = (await nativeImage.createThumbnailFromPath(file, { width: WIDE, height: WIDE }).catch(() => null)) || (size < 12 * 1024 * 1024 ? nativeImage.createFromPath(file) : null)
-  return img && !img.isEmpty() ? small(img) : null
+  return img && !img.isEmpty() ? { jpg: small(img) } : null
 }
 
-/** A JPEG 640 wide, or null when there is nothing to see. Throws when it was not ready in time. */
-export const drawLook = (kind: 'page' | 'picture', file: string, bound: string): Promise<Buffer | null> => (kind === 'page' ? page(file, bound) : picture(file))
+/**
+ * A JPEG 640 wide (none when there is nothing to see) and what is certainly wrong. Throws when it was not ready in time.
+ * `target` is a file, or the address of a running program. One at a time: whoever calls this waits for the one before.
+ */
+export const drawLook = (kind: 'page' | 'app' | 'picture', target: string, bound: string): Promise<Look | null> =>
+  kind === 'page' ? page(target, bound) : kind === 'app' ? running(target) : picture(target)

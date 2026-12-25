@@ -50,6 +50,7 @@ import stage90 from './stage90'
 import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
+import look90 from './look90'
 import made90 from './made90'
 import scene90 from './scene90'
 import outcome90 from './outcome90'
@@ -243,6 +244,7 @@ export const CHECKS: [string, Checks][] = [
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
   ['the result beside the chat: versions, their pictures and the card under an answer (made90)', made90],
+  ['the result beside the chat: the app opens every page itself and says what is broken (look90)', look90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
