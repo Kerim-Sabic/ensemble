@@ -193,6 +193,8 @@ export class Away {
       const called = new Map<string, string>()
       for (const r of recs) if (r.t === 'turn-start') called.set(r.agent, r.name)
       const name = (id: string): string => this.host.who(id)?.name || called.get(id) || 'A teammate'
+      // Deleted while its record was being read: it is not told about.
+      if (!this.host.chats().some((c) => c.id === chat.id)) continue
       const story = storyOf({
         chat,
         lead: this.host.lead(chat),

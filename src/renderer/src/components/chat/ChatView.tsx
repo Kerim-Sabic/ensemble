@@ -12,7 +12,7 @@ import { Inspector } from '../Inspector'
 import { Transcript } from './Transcript'
 import { Composer } from './Composer'
 import { AutoBar } from './AutoBar'
-import { NetworkStrip, UltraEdge, UltraMark, useStripShown } from '../ultra/Ultra'
+import { NetworkStrip, UltraEdge, UltraMark } from '../ultra/Ultra'
 import { OverflowChip, usePhases, working } from '../ultra/Team'
 import { fitTabs, useMeasured } from '../ultra/fit'
 import { AnimatePresence } from 'motion/react'
@@ -181,8 +181,6 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   const focusId = useStore(focusOf)
   const ultra = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.ultra)
   const setFocus = useStore((s) => s.setFocus)
-  // Max draws its whole network at the top of the chat. Otherwise who is at work is told above the message box, once.
-  const strip = useStripShown(chatId) && ultra
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
   const inspector = useStore((s) => s.settings.inspector)
@@ -197,7 +195,7 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
         {chatId && ultra && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
         <div className={chatId ? 'contents' : 'launchpad calm'}>
-          {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop={strip || brain.on} /> : <EmptyState />}
+          {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : <EmptyState />}
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}

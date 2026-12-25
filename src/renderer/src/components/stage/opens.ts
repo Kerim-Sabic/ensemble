@@ -3,6 +3,7 @@ import { isBusy, leadOf, agentKey, useChatAgents, useStore } from '@/store'
 import { nextStage, ROOM_FOR_BOTH, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
 import { citesOf, webCount } from '../sources/cites'
+import { freshLook, useLiveUi } from '../live/ui'
 import { useStage } from './state'
 
 /** Steps after which work is worth watching even when nothing was written or handed out. */
@@ -90,6 +91,8 @@ export function useOpensItself(chatId: string | null, area: number): void {
       sourced,
       touching: touching(),
     })
+    // It opens on what is being done now, not on the page someone last read there.
+    if (next === 'live') useLiveUi.getState().set(freshLook)
     if (next) return setView(next)
     if ((!busy && !sourced) || !touching()) return
     const t = setTimeout(() => setFree((n) => n + 1), 2500)

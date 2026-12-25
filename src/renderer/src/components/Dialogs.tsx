@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
-import { Clapperboard, Files, History, Zap } from 'lucide-react'
+import { AppWindow, Clapperboard, Files, History, Zap } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
@@ -10,6 +10,7 @@ import { isBusy, leadOf, useStore } from '@/store'
 import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
 import { openWork } from './live/open'
+import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
@@ -676,7 +677,7 @@ export function SettingsDialog() {
             <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
           </SRow>
           <SRow label="Know my projects" keywords="code index search files map find context faster start"
-            hint="Agents start with the files a request is most likely about. The map is made and kept on this computer.">
+            hint="Agents start with the files a request is most likely about. It also remembers how long their commands take. Made and kept on this computer.">
             <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
           </SRow>
           <SRow label="Keep a way back" keywords="undo changes restore files time machine copies take back"
@@ -950,35 +951,71 @@ export function SettingsDialog() {
   )
 }
 
-const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = [
-  { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
-  { keys: ['Ctrl', 'N'], what: 'New chat' },
-  { keys: ['Ctrl', 'B'], what: 'Show or hide the sidebar' },
-  { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
-  { keys: ['Ctrl', '1'], what: 'Chat' },
-  { keys: ['Ctrl', '2'], what: 'Live: watch the work, or go back to any moment of it' },
-  { keys: ['Ctrl', '3'], what: 'Team: who is talking to whom' },
-  { keys: ['Ctrl', '4'], what: 'Everyone’s chats side by side' },
-  { keys: ['Ctrl', '0'], what: 'Mission control: every chat being worked on' },
-  { keys: ['Alt', '↓'], what: 'Next chat' },
-  { keys: ['Alt', '↑'], what: 'Previous chat' },
-  { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
-  { keys: ['Space'], what: 'In Live: replay the work, or pause' },
-  { keys: ['1', '…', '9'], what: 'In Live: an agent’s window large' },
-  { keys: ['←', '→'], what: 'In Live: the step before, or the next one' },
-  { keys: ['Ctrl', ','], what: 'Settings' },
-  { keys: ['Enter'], what: 'Send' },
-  { keys: ['Shift', 'Enter'], what: 'New line' },
-  { keys: ['Tab'], what: 'Take the suggested message' },
-  { keys: ['Esc'], what: 'Stop the current reply (twice when several agents work)' },
-  { keys: ['Alt', 'G'], what: 'Make the message a goal' },
-  { keys: ['Alt', 'L'], what: 'Make the message a loop' },
-  { keys: ['Alt', 'U'], what: 'Pin or unpin Max for this chat' },
-  { keys: ['Ctrl', 'Shift', 'E'], what: 'Rewrite my message more clearly' },
-  { keys: ['@'], what: 'Message one teammate directly' },
-  { keys: ['/'], what: 'Run a command the teammate knows' },
-  { keys: ['Alt', 'Shift', 'Space'], what: 'Ask from anywhere, in a small bar' },
-  { keys: ['Esc'], what: 'Anywhere on the computer: stop a teammate who has the mouse', desktopControl: true },
+/** Every key there is, by where it works. */
+const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopControl?: boolean }[] }[] = [
+  {
+    where: 'Anywhere in Ensemble',
+    keys: [
+      { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
+      { keys: ['Ctrl', 'N'], what: 'New chat' },
+      { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
+      { keys: ['Alt', '↓'], what: 'Next chat' },
+      { keys: ['Alt', '↑'], what: 'Previous chat' },
+      { keys: ['Ctrl', '0'], what: 'Mission control' },
+      { keys: ['Ctrl', 'B'], what: 'Show or hide the sidebar' },
+      { keys: ['Ctrl', ','], what: 'Settings' },
+    ],
+  },
+  {
+    where: 'In any program',
+    keys: [
+      { keys: ['Alt', 'Shift', 'Space'], what: 'Ask from a small bar' },
+      { keys: ['Esc'], what: 'Stop a teammate who has the mouse', desktopControl: true },
+    ],
+  },
+  {
+    where: 'In a chat',
+    keys: [
+      { keys: ['Ctrl', '1'], what: 'Chat' },
+      { keys: ['Ctrl', '2'], what: 'Live: watch the work' },
+      { keys: ['Ctrl', '3'], what: 'Result: what the team made' },
+      { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
+      { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
+      { keys: ['Esc'], what: 'Stop the reply (twice when several work)' },
+    ],
+  },
+  {
+    where: 'In the message box',
+    keys: [
+      { keys: ['Enter'], what: 'Send' },
+      { keys: ['Shift', 'Enter'], what: 'New line' },
+      { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
+      { keys: ['Alt', 'Shift', 'Enter'], what: 'Send after this reply' },
+      { keys: ['Tab'], what: 'Take the suggested message' },
+      { keys: ['@'], what: 'Message one teammate' },
+      { keys: ['/'], what: 'Run a command' },
+      { keys: ['Ctrl', 'Shift', 'E'], what: 'Rewrite my message more clearly' },
+      { keys: ['Alt', 'G'], what: 'Make it a goal' },
+      { keys: ['Alt', 'L'], what: 'Make it a loop' },
+      { keys: ['Alt', 'U'], what: 'Pin or unpin Max' },
+    ],
+  },
+  {
+    where: 'In Live',
+    keys: [
+      { keys: ['Space'], what: 'Replay the work, or pause' },
+      { keys: ['←', '→'], what: 'The step before, or the next one' },
+      { keys: ['1', '…', '9'], what: 'An agent’s window large' },
+    ],
+  },
+  {
+    where: 'In Result',
+    keys: [
+      { keys: ['P'], what: 'Point at what should change' },
+      { keys: ['Ctrl', 'Enter'], what: 'Send every change you marked' },
+      { keys: ['B'], what: 'Hold to see how it was before' },
+    ],
+  },
 ]
 
 /** The keys beside a command in the palette. */
@@ -999,20 +1036,27 @@ export function ShortcutsDialog() {
   const canControl = useStore((s) => s.env.canControl)
   const setModal = useStore((s) => s.setModal)
   return (
-    <Modal open={open} onClose={() => setModal(null)} title="Keyboard shortcuts" width={440}>
-      <div className="overflow-y-auto px-6 pt-2 pb-5">
-        <div className="divide-y divide-line">
-          {SHORTCUTS.filter((s) => !s.desktopControl || canControl).map((s) => (
-            <div key={s.what} className="flex items-center gap-4 py-2 text-[13px]">
-              <span className="flex-1 text-ink-2">{s.what}</span>
-              <span className="flex gap-1">
-                {s.keys.map((k) => (
-                  <Kbd key={k} className="px-2 py-0.5 text-[11.5px]">
-                    {k}
-                  </Kbd>
+    <Modal open={open} onClose={() => setModal(null)} title="Keyboard shortcuts" width={820}>
+      <div className="@container overflow-y-auto px-6 pt-1 pb-6">
+        <div className="gap-10 @2xl:columns-2">
+          {SHORTCUTS.map((g) => (
+            <section key={g.where} className="break-inside-avoid pt-3" aria-label={g.where}>
+              <h3 className="pb-1 text-[12px] font-medium text-ink-3">{g.where}</h3>
+              <ul>
+                {g.keys.filter((s) => !s.desktopControl || canControl).map((s) => (
+                  <li key={s.what} className="flex min-h-[30px] items-center gap-4 text-[13px]">
+                    <span className="min-w-0 flex-1 text-ink-2">{s.what}</span>
+                    <span className="flex shrink-0 gap-1">
+                      {s.keys.map((k) => (
+                        <Kbd key={k} className="px-2 py-0.5 text-[11.5px]">
+                          {k}
+                        </Kbd>
+                      ))}
+                    </span>
+                  </li>
                 ))}
-              </span>
-            </div>
+              </ul>
+            </section>
           ))}
         </div>
       </div>
@@ -1095,6 +1139,7 @@ export function Palette() {
   const env = useStore((s) => s.env)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
   const worktreesOn = useStore((s) => s.settings.worktrees !== false)
+  const hasResult = useStore((s) => !!s.chatId && !!s.results[s.chatId]?.shown.length)
   const busyHere = useStore((s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -1237,6 +1282,11 @@ export function Palette() {
             <Command.Item className={itemClass} value="live view watch the work code terminal timeline replay what is it doing" onSelect={go(() => openWork())}>
               <Radio /> <span className="flex-1">Live: watch the work</span> <Hint keys={['Ctrl', '2']} />
             </Command.Item>
+            {hasResult && (
+              <Command.Item className={itemClass} value="result page preview open what the team made point at change compare" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('result') })}>
+                <AppWindow /> <span className="flex-1">Result: what the team made</span> <Hint keys={['Ctrl', '3']} />
+              </Command.Item>
+            )}
             <Command.Item className={itemClass} value="where the time went what came out results how long replay" onSelect={go(() => openWork({ tab: 'summary' }))}>
               <Timer /> <span className="flex-1">What came out, and where the time went</span>
             </Command.Item>
@@ -1244,10 +1294,10 @@ export function Palette() {
               <MousePointerClick /> <span className="flex-1">Live: the screens agents use</span>
             </Command.Item>
             <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs" onSelect={go(() => setView('flow'))}>
-              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '3']} />
+              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '4']} />
             </Command.Item>
             <Command.Item className={itemClass} value="team view everyone side by side transcripts" onSelect={go(() => setView('team'))}>
-              <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span> <Hint keys={['Ctrl', '4']} />
+              <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span>
             </Command.Item>
             <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
               <PanelRight /> <span className="flex-1">Show or hide the activity panel</span> <Hint keys={['Ctrl', 'I']} />

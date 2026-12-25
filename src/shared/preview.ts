@@ -8,6 +8,8 @@
 // A page is not trusted: everything it says about itself is cut to size and cleaned (cleanPoint) before it is shown
 // or put in a message.
 
+import type { Finding } from './look'
+
 export type ShownKind = 'app' | 'page' | 'picture' | 'video' | 'audio' | 'document' | 'table'
 
 /** How a thing on show was at one point: what one agent's stretch of work made of it, or what it said is ready to look at. */
@@ -21,6 +23,10 @@ export interface ShownVersion {
   look?: string
   /** When that picture was made. */
   drawn?: number
+  /** When the app itself opened it, out of sight, at the size of a desk and of a phone (a page or a program). */
+  looked?: number
+  /** What is certainly wrong with it. Empty: it opened cleanly and fits a phone. Absent: not looked at, or not sure. */
+  found?: Finding[]
 }
 
 /** One thing the person can look at. */

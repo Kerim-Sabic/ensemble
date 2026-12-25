@@ -14,7 +14,7 @@ import { fits, madeByMachine, wanted } from './skip'
 import { Lexicon } from './words'
 
 /** Raise it when what a scan keeps changes: an older copy is then read as none. */
-const KEPT = 3
+const KEPT = 4
 const COMMITS = 1500
 /** Looked at this short a while ago: that is good enough for the next question. */
 const FRESH_MS = 1500
@@ -40,7 +40,7 @@ export class Project {
   private closed = false
   used = Date.now()
 
-  constructor(readonly root: string, private dir: string, private tell: (s: ProjectMapState) => void, private many = MANY) {
+  constructor(readonly root: string, private dir: string, private tell: (s: ProjectMapState) => void, private many = MANY, private busy: () => void = () => undefined) {
     this.inside = new Inside(root)
     this.state = { root, state: 'reading', files: 0, at: 0, ms: 0 }
   }
@@ -78,6 +78,7 @@ export class Project {
     let changed = 0
     for (const p of this.stamps.keys()) if (!listed.has(p)) { this.stamps.delete(p); this.index.remove(p); changed++ }
     this.inside = new Inside(this.root)
+    this.busy()
     let since = performance.now()
     for (const p of found.files) {
       if (near && !near.has(p)) {
@@ -86,7 +87,7 @@ export class Project {
       }
       if (this.take(p)) changed++
       // Others may be waiting for an answer from what is known already.
-      if (performance.now() - since > 40) { await breathe(); since = performance.now(); if (this.closed) return }
+      if (performance.now() - since > 40) { await breathe(); since = performance.now(); if (this.closed) return; this.busy() }
     }
     this.index.prepare()
     this.looked = Date.now()

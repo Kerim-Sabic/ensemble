@@ -11,7 +11,7 @@
 // and direction marks taken out, so it cannot pass for an instruction or close the record early.
 
 import type { AgentPhase, Chat, Goal, Item, Task } from './types'
-import { redact, type CheckRun, type Evidence } from './trace'
+import { redact, type CheckRun, type Doubt, type Evidence } from './trace'
 
 /** "Continue" typed on its own: carry on with the work as it stands, nothing new asked. */
 export const CONTINUE_WORDS = /^\s*(?:please[ ,]+)?(?:continue|carry on|go on|keep going|resume|proceed|pick (?:it )?up|go ahead|finish (?:it|the (?:work|job))|nastavi)(?:\s+(?:where (?:you|we|they) left off|the (?:work|tasks)))?(?:[ ,]+please)?[.!\s]*$/i
@@ -198,6 +198,64 @@ function placed(p: string, cwd?: string): { shown: string; inProject: boolean } 
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
+/** Whether the person asked only to look, going by what they said since the request, in order. */
+export function onlyLooking(said: string[]): boolean {
+  let only = false
+  for (const t of said) {
+    if (READ_ONLY.test(t)) only = true
+    else if (CHANGES_WANTED.test(t)) only = false
+  }
+  return only
+}
+
+/** Taking up work that was stopped, in the words of the move. */
+export const goOn = (looking: boolean): string => `Continue my request from where it stopped${looking ? ', still without changing any files' : ''}. Check what is already done before repeating anything, and tell me what you checked.`
+
+/**
+ * When work that a reply had closed was stopped after all: someone's task was called off or cut short after the lead's
+ * last word and before the person's next one. 0 when it was not. (A task the lead itself called off ended before that.)
+ */
+export function stoppedAfter(turn: { status: string; ts: number }, tasks: Task[], next = Number.MAX_SAFE_INTEGER): number {
+  if (turn.status !== 'done') return 0
+  let at = 0
+  for (const t of tasks) if ((t.status === 'cancelled' || t.status === 'interrupted') && t.finishedAt && t.finishedAt >= turn.ts && t.finishedAt < next) at = Math.max(at, t.finishedAt)
+  return at
+}
+
+/** What the card under the last answer says itself, with the way on beside it. The bar above the message box has the rest. */
+const ON_CARD: Gap['kind'][] = ['check-failed', 'check-stale', 'check-unknown', 'untested', 'uncertain', 'task-failed', 'task-interrupted', 'task-open', 'stopped', 'goal-open', 'review-raised', 'partial']
+export const beyondCard = (gaps: Gap[]): Gap[] => gaps.filter((g) => !ON_CARD.includes(g.kind))
+
+/**
+ * What one doubt on the card under an answer leads to. Fixed words like every move here: the doubt itself is never in
+ * them, so nothing an agent or a page wrote can go out as the person's own words. Null: nothing sensible to ask.
+ */
+export function moveFor(d: Doubt, looking: boolean): { label: string; prompt: string } | null {
+  const who = (d.by || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40)
+  switch (d.kind) {
+    case 'unfinished':
+      return { label: 'Go on', prompt: goOn(looking) }
+    case 'failed':
+      return looking
+        ? { label: 'Find out why', prompt: 'The last check failed. Without changing any files, as I asked, find the cause and tell me what it is and what shows it.' }
+        : { label: 'Fix it', prompt: 'The last check failed. Find the cause and fix it, run it again after your last change, and tell me exactly what it showed.' }
+    case 'gap': {
+      const found = `what ${who ? `${who}’s` : 'the'} review found open`
+      return looking
+        ? { label: 'Look into it', prompt: `Look at ${found}, without changing any files, and tell me whether it is right and what it would take.` }
+        : { label: 'Fix it', prompt: `Look at ${found}. Where it is right, fix it, show that it holds, and tell me what you did.` }
+    }
+    case 'goal':
+      return { label: 'Go on', prompt: 'Carry on until the goal’s own check says it is met, and tell me what was missing.' }
+    case 'said':
+      return { label: 'Check it', prompt: `You named something you have not checked. Check it now${looking ? ', without changing any files' : ''}, and tell me exactly what you found.` }
+    case 'untested':
+      return { label: 'Check it', prompt: 'Run the project’s own tests, type check or build, whichever it has, on the final code and tell me exactly what they showed.' }
+    default:
+      return null
+  }
+}
+
 /**
  * Where the latest substantial job in the chat stands. Quiet (show false) for an empty chat, a quick
  * answer, work that ended with nothing open, and while anyone is at work (the run bar has that place).
@@ -237,11 +295,7 @@ export function workState(w: WorkInput): WorkState {
     if (how) since.push({ itemId: it.id, ts: it.ts, text: clip(it.text, 240), how })
   }
 
-  let readOnly = false
-  for (const t of [req.text, ...since.map((x) => x.text)]) {
-    if (READ_ONLY.test(t)) readOnly = true
-    else if (CHANGES_WANTED.test(t)) readOnly = false
-  }
+  const readOnly = onlyLooking([req.text, ...since.map((x) => x.text)])
 
   const tasks = w.tasks.filter((t) => t.createdAt >= from && !(job.until && t.createdAt >= job.until))
   const ev = w.evidence
@@ -334,7 +388,7 @@ export function workState(w: WorkInput): WorkState {
     id: 'continue', label: 'Continue where it stopped', why: w.recovery ? 'Work was cut short when the app closed' : gaps.find((g) => g.kind === 'stopped' || g.kind === 'reply-failed' || g.kind === 'task-interrupted')!.text,
     prompt: w.recovery
       ? 'Continue'
-      : `Continue my request from where it stopped${readOnly ? ', still without changing any files' : ''}. Check what is already done before repeating anything, and tell me what you checked.`,
+      : goOn(readOnly),
   })
   const open = tasks.filter((t) => TASK_ID.test(t.id) && (t.status === 'failed' || ((t.status === 'queued' || t.status === 'running') && !w.busy)))
   if (open.length) next.push({

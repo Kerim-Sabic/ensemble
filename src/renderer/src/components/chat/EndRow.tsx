@@ -1,31 +1,36 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, ShieldCheck, Undo2 } from 'lucide-react'
+import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, Play, ShieldCheck, Undo2 } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { clockTime, minutes } from '@shared/timebox'
-import { evidenceLine, evidenceShown, evidenceStamp, evidenceWanted } from '@shared/trace'
-import { awaitsReview, reviewWords } from '@shared/work-copies'
+import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf } from '@shared/trace'
+import { goOn, moveFor, onlyLooking, stoppedAfter } from '@shared/work'
+import { awaitsReview } from '@shared/work-copies'
 import { agentKey, leadOf, useStore } from '@/store'
 import { api, baseName, cn, duration, effortLabel } from '@/lib/util'
 import { compactNumber } from '@/lib/derive'
 import { openReviews } from '@/lib/goto'
 import { rendered } from '@/lib/perf'
 import { Tip } from '../ui'
-import { EvidenceDetail, rowsIn, useEvidence, WARN_PART } from '../evidence/Evidence'
+import { EvidenceDetail, FACT_TONE, rowsIn, useEvidence } from '../evidence/Evidence'
 import { openWork } from '../live/open'
 import { runAt } from '../live/useWork'
+import { useMade } from '../result/MadeCards'
+import { seedWork } from './Composer'
+import { FinishCard } from './FinishCard'
 import { WorkMoves } from './WorkBar'
 import { UndoUnder } from '../undo/UndoDialog'
 import './rows.css'
 
-// The end of a piece of work, in one quiet line: how long it took from the message to the answer, and what the record
-// shows came of it. The time opens who did what; the rest opens the evidence in place. A turn the work went on after
-// says nothing until it is pointed at.
+// The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
+// one card: what came of it, what nobody has shown to be right, and what to do next (FinishCard.tsx). Anything else
+// closes with one quiet line: how long it took from the message to the answer. The time opens who did what, the arrow
+// the record itself. A turn the work went on after says nothing until it is pointed at.
 
 type Turn = Extract<Item, { kind: 'turn' }>
 
 /** Asks what an undo would touch, then offers it. */
-function UndoButton({ item, chatId, accountId }: { item: Turn; chatId: string; accountId: string }) {
+function UndoButton({ item, chatId, accountId, className }: { item: Turn; chatId: string; accountId: string; className: string }) {
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const [busy, setBusy] = useState(false)
@@ -61,7 +66,7 @@ function UndoButton({ item, chatId, accountId }: { item: Turn; chatId: string; a
     }
   }
   return (
-    <button type="button" onClick={() => void start()} disabled={busy} title="Put the files back to how they were before this reply" className="end-act">
+    <button type="button" onClick={() => void start()} disabled={busy} title="Put the files back to how they were before this reply" className={className}>
       <Undo2 aria-hidden /> Undo changes
     </button>
   )
@@ -72,7 +77,7 @@ const CHECK =
   'Have your last answer checked by someone who has not seen your reasoning: start a fresh agent (or give it to a free teammate) to verify its claims against their sources, run whatever can be run, and look for what is missing or wrong. Then tell me what holds up and what does not, and fix what is wrong.'
 
 /** Offers an independent check of the lead's latest answer, the thing a single chat with one model cannot give you. */
-function CheckButton({ accountId }: { accountId: string }) {
+function CheckButton({ accountId, className }: { accountId: string; className: string }) {
   const send = useStore((s) => s.send)
   const [sent, setSent] = useState(false)
   return (
@@ -84,20 +89,20 @@ function CheckButton({ accountId }: { accountId: string }) {
         void send(CHECK, undefined, accountId)
       }}
       title="A fresh agent checks the answer, without seeing how it was reached"
-      className="end-act"
+      className={className}
     >
       <ShieldCheck aria-hidden /> {sent ? 'Checking…' : 'Have it checked'}
     </button>
   )
 }
 
+const COPIES = 'Finished in copies of their own. Your project has them once you merge them.'
+
 /** Finished work that is still in copies of its own: "Done" would sound as if it were in. The way to look at it is right there. */
-function Reviews({ chatId, compact }: { chatId: string; compact?: boolean }) {
-  const n = useStore((s) => s.tasks[chatId]?.filter(awaitsReview).length || 0)
-  if (!n) return null
+function Reviews({ chatId, n }: { chatId: string; n: number }) {
   return (
-    <button type="button" className="end-act end-review" onClick={() => openReviews(chatId)} title="Finished in copies of their own. Your project has them once you merge them.">
-      <GitMerge aria-hidden /> {compact ? `Review ${n}` : <><span className="end-long">{reviewWords(n)}</span><span className="end-short">{n} to review</span></>}
+    <button type="button" className="end-act end-review" onClick={() => openReviews(chatId)} title={COPIES}>
+      <GitMerge aria-hidden /> Review {n}
     </button>
   )
 }
@@ -124,17 +129,18 @@ function ThinkLonger({ words, accountId }: { words: string; accountId: string })
 /** Rows whose evidence was asked for or opened, by the turn: scrolling away and back does not close it. */
 const opened = new Set<string>()
 
-/** What the record says, without the counts nobody asked for. */
-function partsOf(line: string): string[] {
-  const all = line ? line.split(' · ') : []
-  const told = all.filter((p) => !/ commands? ran$/.test(p))
-  return told.length ? told : all
-}
+/** Work ended this recently was seen to end. */
+const JUST_NOW = 4_000
+/** How long the end waits for the record, so that it comes in once and in one piece. */
+const WAIT = 1_100
 
-export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, due, compact }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean }) {
+export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, due, compact, by }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string }) {
   rendered('EndRow')
   const latest = useStore((s) => s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'turn')?.id === item.id)
   const isLead = useStore((s) => leadOf(s, chatId)?.id === accountId)
+  // Something newer was asked: what this one offers next is over. The message it answered, for what a doubt leads to.
+  const newer = useStore((s) => latest && !!s.items[agentKey(chatId, accountId)]?.some((i) => i.kind === 'user' && i.ts > item.ts && !i.withdrawn && !i.unsent))
+  const asked = useStore((s) => (latest && isLead ? s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'user' && i.ts <= item.ts && !i.withdrawn && !i.unsent) : undefined))
   // Offered under the lead's latest finished reply, when there is anyone to do the checking.
   const canCheck = useStore((s) => latest && isLead && !interim && item.status === 'done' && item.durationMs >= 1500 && !(s.settings.maxAgents === 0 && s.accounts.filter((a) => a.enabled).length < 2))
   // The words a quick reply answered, offered again only under the latest reply. A greeting has nothing to think about.
@@ -156,69 +162,124 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const stamp = useStore((s) => (reads && latest ? evidenceStamp({ goal: s.chats.find((c) => c.id === chatId)?.goal, tasks: s.tasks[chatId] || [], records: rowsIn(s.items, chatId) }) : ''))
   const ev = useEvidence(chatId, { kind: 'turn', accountId, itemId: item.id }, reads, stamp)
   const shown = !!ev && evidenceShown(item, ev)
-  const parts = shown ? partsOf(evidenceLine(ev)) : []
+  const facts = shown ? factsOf(ev) : []
+  const things = useMade(chatId, interim || compact ? 0 : from || item.ts - item.durationMs, item.ts, by)
+  const waiting = useStore((s) => (latest && !newer && isLead && !interim ? s.tasks[chatId]?.filter(awaitsReview).length || 0 : 0))
+  const [fresh] = useState(() => latest && Date.now() - item.ts < JUST_NOW)
+  const [late, setLate] = useState(!fresh)
+  useEffect(() => {
+    if (late) return
+    const t = setTimeout(() => setLate(true), WAIT)
+    return () => clearTimeout(t)
+  }, [late])
 
-  const took = from ? Math.max(item.durationMs, item.ts - from) : item.durationMs
+  // Stopped while others were still at it: the lead's own last reply had ended well, the work had not.
+  const cut = useStore((s) => {
+    const at = isLead && !interim ? stoppedAfter(item, s.tasks[chatId] || []) : 0
+    if (!at) return 0
+    const next = s.items[agentKey(chatId, accountId)]?.find((i) => i.kind === 'user' && i.ts > item.ts)
+    return next ? stoppedAfter(item, s.tasks[chatId] || [], next.ts) : at
+  })
+  const status = cut ? 'interrupted' : item.status
+  const took = (from ? Math.max(item.durationMs, item.ts - from) : item.durationMs) + (cut ? cut - item.ts : 0)
   // One undo for the whole request, under its closing row; the per-reply one stays for requests from before.
   const request = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && r.files > 0))
   const covered = useStore((s) => !!s.undos[chatId]?.some((r) => r.turnIds.includes(item.id)))
   const canUndo = !covered && !!item.checkpoint && !item.undone
   // Plain talk needs no line of its own; what it took is there when pointed at.
-  const talk = item.status === 'done' && !item.steps && !canUndo && !request && took < 20_000 && took < item.durationMs + 3000
+  const talk = status === 'done' && !item.steps && !canUndo && !request && took < 20_000 && took < item.durationMs + 3000
   const quiet = !request && (interim || (talk && !item.eased))
-  if (item.status === 'error' && !parts.length && !request) return <div className="h-2" />
+  // Something was left behind: it closes with a card.
+  const card = !compact && (!interim || !!request) && (!!request || things.length > 0 || (!item.eased && (waiting > 0 || (shown && (ev.changed.length > 0 || !!ev.runs?.length || ev.passed.length > 0 || ev.uncertain.length > 0)))))
+  if (item.status === 'error' && !facts.length && !things.length && !request) return <div className="h-2" />
+  if (!late && wanted && !ev && !quiet && !things.length) return <div className="end-wait" />
 
-  const bad = parts.some((p) => / failed$/.test(p))
-  const Icon = item.status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
+  const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
+  const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
   const time = duration(took)
   // Said only of work the person gave a time. "About": a minute more is still in time.
   const kept = !due ? '' : item.ts <= due + 60_000 ? ', in time' : `, ${minutes(item.ts - due)} late`
-  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : item.status === 'interrupted' ? `Stopped after ${time}` : item.status === 'error' ? `Ended after ${time}` : `Done in ${time}${kept}`
+  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : status === 'interrupted' ? `Stopped after ${time}` : status === 'error' ? `Ended after ${time}` : `Done in ${time}${kept}`
   const model = [item.model, item.requestedEffort ? `${effortLabel(item.requestedEffort)} effort` : '', item.tokens ? `${compactNumber(item.tokens)} tokens` : ''].filter(Boolean).join(' · ')
   const show = (): void => {
     const run = runAt(chatId, item.ts)
     openWork(isLead ? { tab: 'summary', run } : { who: accountId, run })
   }
+  const clock = (className: string): React.ReactNode => (
+    <Tip side="top" label={<>Who did what, and where the time went{due > 0 && <span className="block font-normal opacity-70">You wanted it by {clockTime(due)}</span>}{model && <span className="block font-normal opacity-70">{model}</span>}</>}>
+      <button type="button" className={className} onClick={show}>{said}</button>
+    </Tip>
+  )
+  const detail = (
+    <AnimatePresence initial={false}>
+      {open && shown && (
+        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+          <div className={card ? 'fin-detail' : 'end-card'}>
+            <EvidenceDetail chatId={chatId} ev={ev} />
+            {latest && isLead && !interim && <WorkMoves chatId={chatId} />}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+  const now = latest && !newer
+  if (card) {
+    return (
+      <FinishCard
+        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
+        move={!now || asked?.kind !== 'user' ? undefined : (d) => {
+          const m = moveFor(d, onlyLooking([asked.text]))
+          return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }
+        }}
+        open={open && shown} onOpen={wanted ? () => setOpen(!open) : undefined} fresh={fresh} old={!now}
+        actions={now ? (
+          <>
+            {waiting > 0 && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> Review {waiting === 1 ? 'the change' : `${waiting} changes`}</button>}
+            {canCheck && <CheckButton accountId={accountId} className="fin-act" />}
+            {again && <ThinkLonger words={again} accountId={accountId} />}
+            {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
+            {request && <UndoUnder request={request} className="fin-act fin-act-quiet" />}
+            {item.undone && <span className="fin-note">Changes undone</span>}
+          </>
+        ) : undefined}
+        extra={now ? undefined : request ? <span className="fin-extra"><UndoUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
+      >
+        {detail}
+      </FinishCard>
+    )
+  }
   return (
-    <div className={cn('end', quiet && 'end-quiet', !latest && 'end-old', compact && 'end-compact')} data-end-row={quiet ? 'quiet' : item.status}>
+    <div className={cn('end', quiet && 'end-quiet', !latest && 'end-old', compact && 'end-compact')} data-end-row={quiet ? 'quiet' : status}>
       <div className="end-line">
-        {!quiet && !item.eased && <Icon aria-hidden className={cn('end-icon', bad ? 'text-bad' : parts.length > 0 && !ev?.uncertain.length && item.status === 'done' && 'text-ok')} strokeWidth={2} />}
-        <Tip side="top" label={<>Who did what, and where the time went{due > 0 && <span className="block font-normal opacity-70">You wanted it by {clockTime(due)}</span>}{model && <span className="block font-normal opacity-70">{model}</span>}</>}>
-          <button type="button" className="end-time tabular" onClick={show}>{said}</button>
-        </Tip>
+        {!quiet && !item.eased && <Icon aria-hidden className={cn('end-icon', bad ? 'text-bad' : facts.length > 0 && !ev?.uncertain.length && status === 'done' && 'text-ok')} strokeWidth={2} />}
+        {clock('end-time tabular')}
         {item.undone && <span className="shrink-0">changes undone</span>}
-        {latest && isLead && !interim && <Reviews chatId={chatId} compact={compact} />}
-        {parts.length > 0 ? (
-          <button type="button" className="end-sum" aria-expanded={open} aria-label={`Evidence: ${parts.join(', ')}`} title={parts.join(' · ')} onClick={() => setOpen(!open)}>
+        {waiting > 0 && <Reviews chatId={chatId} n={waiting} />}
+        {facts.length > 0 ? (
+          <button type="button" className="end-sum" aria-expanded={open} aria-label={`The record: ${facts.map((f) => f.text).join(', ')}`} title={facts.map((f) => f.text).join(' · ')} onClick={() => setOpen(!open)}>
             <span className="min-w-0 truncate">
-              {parts.map((part, i) => (
-                <span key={i}>
+              {facts.map((f, i) => (
+                <span key={f.text}>
                   {i > 0 && <span className="text-ink-4"> · </span>}
-                  <span className={cn(/ failed$/.test(part) ? 'font-medium text-bad' : WARN_PART.test(part) ? 'text-warn' : / passed$| is met$/.test(part) ? 'text-ok' : undefined)}>{part}</span>
+                  <span className={FACT_TONE[f.tone]}>{f.text}</span>
                 </span>
               ))}
             </span>
             <ChevronRight aria-hidden className={cn('end-more', open && 'rotate-90')} strokeWidth={2} />
           </button>
         ) : wanted && !reads ? (
-          <button type="button" className="end-act" onClick={() => setOpen(true)}><ShieldCheck aria-hidden /> Evidence</button>
+          <button type="button" className="end-act" onClick={() => setOpen(true)}><ShieldCheck aria-hidden /> What the record shows</button>
         ) : null}
         <span className="flex-1" />
         {again && <ThinkLonger words={again} accountId={accountId} />}
-        {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} />}
-        {request && <UndoUnder request={request} />}
-        {canCheck && !talk && <CheckButton accountId={accountId} />}
-      </div>
-      <AnimatePresence initial={false}>
-        {open && shown && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
-            <div className="end-card">
-              <EvidenceDetail chatId={chatId} ev={ev} />
-              {latest && isLead && !interim && <WorkMoves chatId={chatId} />}
-            </div>
-          </motion.div>
+        {now && status === 'interrupted' && asked?.kind === 'user' && (
+          <button type="button" className="end-act" title="Puts the request into the message box, for you to read and send" onClick={() => seedWork(chatId, goOn(onlyLooking([asked.text])), asked.id)}><Play aria-hidden /> Go on</button>
         )}
-      </AnimatePresence>
+        {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" />}
+        {request && <UndoUnder request={request} className="end-act" />}
+        {canCheck && !talk && <CheckButton accountId={accountId} className="end-act" />}
+      </div>
+      {detail}
     </div>
   )
 })

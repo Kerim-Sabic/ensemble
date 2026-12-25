@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
+import { heldStep } from '@shared/command-times'
 import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
@@ -458,7 +459,8 @@ export class Tracer {
       rec.paths = paths
       if (ok) rec.hashes = paths.map((p) => this.hash(chatId, p))
     }
-    if (what && command) {
+    // A command held back with a warning did not run: it is no failed check.
+    if (what && command && !(!ok && heldStep(output))) {
       const summary = output ? runSummary(output) : undefined
       rec.run = { what, passed: runPassed(ok, summary, command), summary }
     }

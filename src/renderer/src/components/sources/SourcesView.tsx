@@ -103,7 +103,7 @@ function Reference({ cite, chatId, name, unnamed }: { cite: Numbered; chatId: st
           <div className={cn('mt-2.5 grid gap-2.5', cite.claim && passage && '@4xl:grid-cols-2 @4xl:gap-6')}>
             {cite.claim && (
               <p className="text-[12.5px] leading-[1.55] break-words text-ink-2">
-                <span className="mr-1.5 text-[11px] font-medium text-ink-3">Backs</span>
+                <span className="mr-1.5 text-[11px] font-medium text-ink-3">Supports</span>
                 {cite.claim}
               </p>
             )}

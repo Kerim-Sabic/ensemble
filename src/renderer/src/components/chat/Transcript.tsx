@@ -152,12 +152,7 @@ const Row = memo(function Row({
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':
-      return (
-        <>
-          {!interim && !compact && <Made chatId={chatId} from={from || it.ts - it.durationMs} to={it.ts} by={isLead ? undefined : account?.name} />}
-          <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} />
-        </>
-      )
+      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} by={isLead ? undefined : account?.name} />
     default:
       return null
   }
@@ -447,7 +442,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   return (
     <div
       className="relative min-h-0 min-w-0 flex-1 overflow-clip"
-      // Under the network strip, lines that scroll up fade out before its edge instead of being cut by it.
+      // Lines that scroll up fade out before the row of teammates above instead of being cut by it.
       // The fade sits on this box, not on the scrolling one, so scrolling never has to redraw it.
       style={fadeTop ? { maskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)' } : undefined}
     >

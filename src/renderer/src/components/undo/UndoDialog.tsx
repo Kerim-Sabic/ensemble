@@ -35,20 +35,20 @@ export async function bringBack(chatId: string, reqId: string): Promise<void> {
 }
 
 /** The one quiet control under the lead's answer, for everything the request changed. */
-export function UndoUnder({ request }: { request: UndoRequest }) {
+export function UndoUnder({ request, className }: { request: UndoRequest; className: string }) {
   const setModal = useStore((s) => s.setModal)
   const working = useStore((s) => workingIn(s, request.chatId) > 0)
   if (!request.files) return null
   const open = (): void => setModal({ kind: 'undo', chatId: request.chatId, reqId: request.id })
   if (request.state === 'undone') {
     return (
-      <button type="button" className="end-act" data-redo disabled={working} onClick={() => void bringBack(request.chatId, request.id)} title="The changes were taken back. Put the files back as this request left them.">
+      <button type="button" className={className} data-redo disabled={working} onClick={() => void bringBack(request.chatId, request.id)} title="The changes were taken back. Put the files back as this request left them.">
         <Redo2 aria-hidden /> Bring changes back
       </button>
     )
   }
   return (
-    <button type="button" className="end-act" onClick={open} data-undo title={`Take back what this request changed: ${files(request.files)}`}>
+    <button type="button" className={className} onClick={open} data-undo title={`Take back what this request changed: ${files(request.files)}`}>
       <Undo2 aria-hidden /> Undo changes
     </button>
   )

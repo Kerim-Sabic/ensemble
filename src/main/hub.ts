@@ -164,6 +164,7 @@ import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
 import { asideWords, reviewsIn } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
+import { CommandTimes, DemoTimes } from './command-times'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { paidBy, paidWords, usedLine } from '@shared/billing'
@@ -560,6 +561,8 @@ export class Hub implements SessionHost {
   readonly results: Results
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
+  /** How long commands take in each project (src/main/command-times.ts). */
+  private times: CommandTimes
   /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
   readonly next: NextSteps
   private vault: Vault | null = null
@@ -862,6 +865,7 @@ export class Hub implements SessionHost {
       state: (map) => this.emit({ type: 'project-map', map }),
       log: (line) => console.error(line),
     })
+    this.times = host.demo ? new DemoTimes(this.dataDir) : new CommandTimes(this.dataDir)
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
       demo: host.demo,
@@ -1158,7 +1162,7 @@ export class Hub implements SessionHost {
       this.copies.show(true)
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
-    if (before.projectMap !== false && this.settings.projectMap === false) this.map.forget()
+    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.times.forget() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
     }
@@ -1689,8 +1693,19 @@ export class Hub implements SessionHost {
     await this.tracer.flush(id)
     await this.results.forget(id)
     this.undo.forget(id)
-    fs.rmSync(path.join(this.dataDir, 'chats', id), { recursive: true, force: true })
+    await this.wipe(path.join(this.dataDir, 'chats', id))
     this.emit({ type: 'chat-removed', chatId: id })
+  }
+
+  /** Takes a deleted chat's folder away. A program of its team that was just ended can still write its last file there: then once more, a moment later. */
+  private async wipe(folder: string, waits = [400, 3_000, 15_000]): Promise<void> {
+    try {
+      await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 60 })
+    } catch (e) {
+      const [next, ...rest] = waits
+      if (next === undefined) return console.warn('[a deleted chat left files]', (e as NodeJS.ErrnoException).code || 'unknown')
+      setTimeout(() => void this.wipe(folder, rest), next).unref()
+    }
   }
 
   private touch(chat: Chat, snippet?: string): void {
@@ -2269,6 +2284,11 @@ export class Hub implements SessionHost {
   briefingText(chatId: string, accountId: string): string {
     const account = this.accounts.get(accountId)
     return account ? this.brief(this.need(chatId), account, true) : ''
+  }
+
+  /** Part of "Know my projects". */
+  commandTimes(): CommandTimes | null {
+    return (this.host.projectMap || this.host.demo) && this.settings.projectMap !== false ? this.times : null
   }
 
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime {
@@ -5561,7 +5581,8 @@ ${task.brief}`.slice(0, 3000)
       task.handoff.pendingReport ??= uid('g')
     }
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
-    if (!this.commitTask(task)) return false
+    // Its end is on disk before anyone hears of it: a crash right after must not take back what was said.
+    if (!this.commitTask(task, status === 'done' || status === 'failed')) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
     return true
   }
@@ -5957,7 +5978,7 @@ ${task.brief}`.slice(0, 3000)
     this.emit({ type: 'chat', chat })
   }
 
-  private commitTask(task: Task): boolean {
+  private commitTask(task: Task, now = false): boolean {
     const chatId = task.chatId
     if (!this.chats.has(chatId) || !this.tasks.get(chatId)?.includes(task)) return false
     const file = path.join(this.dataDir, 'chats', chatId, 'tasks.json')
@@ -5969,6 +5990,7 @@ ${task.brief}`.slice(0, 3000)
     } else {
       this.handoffStore.ordinaryEdit(file)
       this.taskWrites.put(file, () => this.tasksOf(chatId))
+      if (now) this.taskWrites.flush(file)
     }
     this.emit({ type: 'task', task })
     this.countReviews(chatId)
@@ -9448,6 +9470,7 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
+    this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()
     void this.connectors.colab.close()

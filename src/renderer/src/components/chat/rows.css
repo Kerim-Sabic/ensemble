@@ -44,16 +44,13 @@
 .end-review { margin: 0 4px 0 2px; font-weight: 500; color: var(--warn-ink); background: var(--warn-soft); }
 .end-review:hover:enabled { color: var(--warn-ink); background: color-mix(in oklab, var(--warn) 18%, var(--warn-soft)); }
 .end-more { width: 13px; height: 13px; flex: none; color: var(--ink-4); transition: transform 0.2s, rotate 0.2s; }
-.end-short { display: none; }
+/* The record is being read: the end comes in once, in one piece. */
+.end-wait { height: 32px; margin: 6px 0 14px; }
 .end-card { margin: 4px 0 2px; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 /* With the work beside the chat there is less room: what came of it takes a line of its own rather than losing its end. */
 @container (max-width: 640px) {
   .end-line { flex-wrap: wrap; row-gap: 2px; }
   .end-line > .end-sum { order: 3; flex: 1 1 100%; padding-left: 18px; }
-}
-@container (max-width: 520px) {
-  .end-long { display: none; }
-  .end-short { display: inline; }
 }
 
 /* What can be done with an older reply shows when it is pointed at. */

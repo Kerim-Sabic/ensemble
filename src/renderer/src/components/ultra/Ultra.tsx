@@ -75,7 +75,7 @@ const OPEN_KEY = 'ensemble.network.open'
  * Whether the network strip is up in this chat: while Max is pinned or work is shared. It stays up until the work has been quiet for a few seconds, so it
  * does not jump in and out as agents start and finish, and the transcript under it holds still.
  */
-export function useStripShown(chatId: string | null | undefined): boolean {
+function useStripShown(chatId: string | null | undefined): boolean {
   const ultra = useStore((s) => !!chatId && !!s.chats.find((c) => c.id === chatId)?.ultra)
   const many = useStore((s) => !!chatId && s.accounts.filter((a) => a.enabled).length + (s.chats.find((c) => c.id === chatId)?.agents?.length ?? 0) > 1)
   const busy = useStore((s) => workingIn(s, chatId))

@@ -720,6 +720,8 @@ export type Item =
       durationMs?: number
       /** The part of durationMs in which the model was still writing the step's input. The rest is the step itself. */
       wroteMs?: number
+      /** What the step's command usually takes in this project, and when it really began (command-times.ts). */
+      usual?: { mid: number; hi: number; atLeast?: boolean; from: number }
       images?: string[]
       parentId?: string
     })

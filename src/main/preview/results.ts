@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
+import { lookAnswer } from '@shared/look'
 import type { OpenPreview, ResultState, Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
@@ -14,6 +15,7 @@ import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore,
 import { DevRuns } from './dev'
 import { cleanMarks, lookupOf, marksNote, markWords, searchPlaces, type Places } from './marks'
 import { watchSite } from './watch'
+import type { Look } from './look'
 
 export interface ResultsHost {
   dataDir: string
@@ -50,6 +52,8 @@ export interface Open extends OpenPreview {
 const CLOSE_AFTER = 1_000
 /** How many of a chat's things get a picture. */
 const DRAWN = 6
+/** How long show_result waits to hear what is wrong with the page. */
+const LOOK_WAIT = 3_500
 const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
@@ -66,18 +70,22 @@ export class Results {
   private timers = new Map<string, NodeJS.Timeout>()
   private telling = new Map<string, NodeJS.Timeout>()
   private asking = new Map<string, number>()
+  /** Chats whose agents changed files since their running programs were last looked at. */
+  private touched = new Set<string>()
+  private changing = new Map<string, NodeJS.Timeout>()
   /** Programs on the list that are known to be up, by chat and address: hearing of one again is not news. */
   private up = new Set<string>()
   private first = new Map<string, Promise<void>>()
   /** Chats in which a command ran in the turn under way, since when: commands make files without saying which. */
   private ran = new Map<string, number>()
   private over = false
-  /** Draws a small picture of a page or a picture file (look.ts). Null in checks. */
-  draw: ((kind: 'page' | 'picture', file: string, bound: string) => Promise<Buffer | null>) | null = null
+  /** Opens a page, a program or a picture file out of sight: its small picture, and what is wrong with it (look.ts). Null in checks. */
+  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string) => Promise<Look | null>) | null = null
   private drawing = new Map<string, NodeJS.Timeout>()
   private tried = new Set<string>()
-  /** One picture at a time, over all chats. */
-  private pictures: Promise<void> = Promise.resolve()
+  /** What waits to be opened out of sight. One at a time, over all chats. */
+  private line: (() => Promise<void>)[] = []
+  private looking = false
 
   constructor(private host: ResultsHost) {
     this.store = new ShownStore((id) => path.join(host.dataDir, 'chats', id, 'result'))
@@ -99,17 +107,24 @@ export class Results {
     await this.fill(chatId)
     const list = this.store.list(chatId)
     const gone = new Set<string>()
+    const away = new Set<string>()
     await Promise.all(list.map(async (s) => {
-      if (!s.full || (await isFile(s.full))) return
-      gone.add(s.id)
+      if (!s.full) return
+      const there = await isFile(s.full)
+      // A build that empties its folder, another branch, a drive that is off: it comes back with all its versions.
+      if (this.store.seen(chatId, s, there, there || (await isFolder(holder(folders, s.full) || path.parse(s.full).root)))) gone.add(s.id)
+      if (there) return
+      away.add(s.id)
       // The work copy it was in is merged: the same page stands in the project now.
       const now = this.host.settled?.(chatId, s.full)
       if (now && holder(folders, now) && (await isFile(now)))
         this.store.put(chatId, { kind: s.kind, title: s.title, full: now, path: within(folders[0], now) ? path.relative(folders[0], now) : undefined, by: s.by, note: s.note, from: s.from, at: s.at, was: s })
+      else return
+      gone.add(s.id)
     }))
     if (gone.size) this.store.drop(chatId, gone)
     const run = this.dev.get(chatId)
-    return { chatId, shown: order(this.store.list(chatId)), scripts: await this.dev.scripts(folders[0]), ...(run ? { run } : {}) }
+    return { chatId, shown: order(this.store.list(chatId).filter((s) => !away.has(s.id))), scripts: await this.dev.scripts(folders[0]), ...(run ? { run } : {}) }
   }
 
   /** A chat from before 9.0: what its agents wrote is read from its rows, once. */
@@ -125,7 +140,9 @@ export class Results {
           for (const f of filesWritten(it.name, it.input)) files.set(f, { by: '', at: it.ts })
         }
         await this.take(chatId, files)
-        this.store.save(chatId)
+        // Its folder is not there now (a drive that is off): asked again next time.
+        const home = this.host.folders(chatId)?.[0]
+        if (home && (await isFolder(home))) this.store.filled(chatId)
       })().finally(() => this.first.delete(chatId))
       this.first.set(chatId, going)
     }
@@ -152,7 +169,7 @@ export class Results {
     clearTimeout(this.drawing.get(chatId))
     const t = setTimeout(() => {
       this.drawing.delete(chatId)
-      this.pictures = this.pictures.then(() => this.drawAll(chatId)).catch(() => undefined)
+      void this.drawAll(chatId).catch(() => undefined)
     }, wait)
     t.unref?.()
     this.drawing.set(chatId, t)
@@ -162,38 +179,92 @@ export class Results {
     let news = false
     let again = false
     for (const s of order(this.store.list(chatId)).slice(0, DRAWN)) {
-      const folders = this.host.folders(chatId)
-      const now = s.versions?.at(-1)
-      if (this.over || !this.draw || !folders) return
-      if (!s.full || (s.kind !== 'page' && s.kind !== 'picture') || (now?.drawn || 0) >= s.at) continue
-      const begun = Date.now()
-      const base = holder(folders, s.full)
-      if (s.kind === 'page' && !base) continue
-      const jpg = await this.draw(s.kind, s.full, base || path.dirname(s.full)).catch(() => undefined)
       if (this.over || !this.host.folders(chatId)) return
-      if (jpg === undefined) {
+      const was = await this.inLine(() => this.look(chatId, s.id))
+      if (was === 'late') {
         // Not ready in time, on a busy computer or a slow page: a second look later, and that is it.
-        const key = `${s.id}|${s.version}`
-        if (!this.tried.has(key)) {
-          this.tried.add(key)
-          again = true
-          continue
-        }
-      }
-      let file = ''
-      if (jpg) {
-        const dir = this.shotDir(chatId)
-        file = path.join(dir, `look-${s.id}-${s.version}-${begun.toString(36)}.jpg`)
-        await fs.promises.mkdir(dir, { recursive: true })
-        await fs.promises.writeFile(file, jpg)
-      }
-      // A page that shows nothing is written down as looked at, so it is not drawn again until it changes.
-      if (this.store.drawn(chatId, s.id, s.version, file, begun) && file) news = true
+        again = true
+      } else if (was) news = true
     }
     if (again) this.picture(chatId, 6_000)
-    if (!news) return
+    if (!news || this.over || !this.host.folders(chatId)) return
     await this.sweep(chatId)
     this.tell(chatId)
+  }
+
+  /** Runs one look after the other. What an agent waits for goes before pictures that only the person will see. */
+  private inLine<T>(job: () => Promise<T>, first = false): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const go = (): Promise<void> => job().then(resolve, reject)
+      if (first) this.line.unshift(go)
+      else this.line.push(go)
+      void this.next()
+    })
+  }
+
+  private async next(): Promise<void> {
+    if (this.looking) return
+    this.looking = true
+    try {
+      for (let go = this.line.shift(); go; go = this.line.shift()) await go()
+    } finally {
+      this.looking = false
+    }
+  }
+
+  /**
+   * Opens one thing out of sight, unless that was done since it last changed. True when there is something new to show,
+   * 'late' when it was not ready and is to be tried again.
+   */
+  private async look(chatId: string, id: string): Promise<boolean | 'late'> {
+    const s = this.store.list(chatId).find((x) => x.id === id)
+    const folders = this.host.folders(chatId)
+    const now = s?.versions?.at(-1)
+    if (this.over || !this.draw || !folders || !s || s.away || (now?.drawn || 0) >= s.at) return false
+    const app = s.kind === 'app' && !!s.url
+    if (!app && (!s.full || (s.kind !== 'page' && s.kind !== 'picture'))) return false
+    // A program that is not known to run has nothing to show, and is not asked.
+    if (app && (own(s.url!) || !this.up.has(programKey(chatId, s.url!)))) return false
+    const begun = Date.now()
+    const base = app ? folders[0] : holder(folders, s.full!)
+    if (s.kind === 'page' && !base) return false
+    const seen = await this.draw(s.kind as 'page' | 'app' | 'picture', app ? s.url! : s.full!, base || path.dirname(s.full!)).catch(() => undefined)
+    if (this.over || !this.host.folders(chatId)) return false
+    if (seen === undefined) {
+      const key = `${s.id}|${s.version}`
+      if (!this.tried.has(key)) {
+        this.tried.add(key)
+        return 'late'
+      }
+    }
+    let file = ''
+    if (seen?.jpg) {
+      const dir = this.shotDir(chatId)
+      file = path.join(dir, `look-${s.id}-${s.version}-${begun.toString(36)}.jpg`)
+      await fs.promises.mkdir(dir, { recursive: true })
+      await fs.promises.writeFile(file, seen.jpg)
+    }
+    // A page that shows nothing is written down as looked at, so it is not opened again until it changes.
+    return this.store.drawn(chatId, s.id, s.version, file, begun, seen?.found) && !!(file || seen?.found)
+  }
+
+  /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
+  private async lookNow(chatId: string, s: Shown): Promise<string> {
+    if (!this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
+    if (s.kind === 'app') this.touched.delete(chatId)
+    let t: NodeJS.Timeout | undefined
+    const done = this.inLine(() => this.look(chatId, s.id), true).then((news) => {
+      if (news === 'late') this.picture(chatId, 6_000)
+      else if (news) {
+        this.tell(chatId)
+        void this.sweep(chatId)
+      }
+      return true
+    }, () => false)
+    const ready = await Promise.race([done, new Promise<false>((r) => { t = setTimeout(() => r(false), LOOK_WAIT) })]).finally(() => clearTimeout(t))
+    const versions = this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
+    const now = versions.find((v) => v.v === s.version)
+    return ready && now?.looked ? lookAnswer(now.found, versions.findLast((v) => v.v < s.version)?.found) : ''
   }
 
   /** Pictures no version has any more. */
@@ -209,7 +280,7 @@ export class Results {
     if (!/^[\w-]+$/.test(chatId)) return undefined
     for (const s of order(this.store.list(chatId))) {
       const v = s.versions?.at(-1)
-      if (s.kind === 'page' && v?.look && v.at >= since && fs.existsSync(v.look)) return v.look
+      if (s.kind === 'page' && !s.away && v?.look && v.at >= since && fs.existsSync(v.look)) return v.look
     }
     return undefined
   }
@@ -228,7 +299,10 @@ export class Results {
       if (COMMAND.test(it.name) && !this.ran.has(ev.chatId)) this.ran.set(ev.chatId, it.ts)
       if (it.status !== 'done') return
       const files = filesWritten(it.name, it.input)
-      if (files.length) this.queue(ev.chatId, files, ev.accountId, Date.now())
+      if (files.length) {
+        this.touch(ev.chatId)
+        this.queue(ev.chatId, files, ev.accountId, Date.now())
+      }
       else if (it.output && COMMAND.test(it.name)) this.heard(ev.chatId, it.output.slice(-8_000), ev.accountId)
     } else if (ev.type === 'step-live' && ev.live?.kind === 'output') this.heard(ev.chatId, ev.live.text.slice(-4_000), ev.accountId)
   }
@@ -245,8 +319,41 @@ export class Results {
     if (!this.over) this.queue(chatId, files.slice(0, 60), accountId, Date.now())
   }
 
+  /**
+   * The files of a page that is open changed. An agent's change is a version of its own a moment later. When none comes,
+   * somebody else changed them, and what is said about the page has to be about what stands there now.
+   */
+  private byHand(chatId: string, id: string): void {
+    const now = (): Shown | undefined => this.store.list(chatId).find((s) => s.id === id)
+    const was = now()
+    clearTimeout(this.changing.get(id))
+    if (!was || !this.draw) return
+    const t = setTimeout(() => {
+      this.changing.delete(id)
+      const s = now()
+      if (this.over || s?.version !== was.version || s.at !== was.at) return
+      if (this.store.stale(chatId, id, true)) this.tell(chatId)
+      else this.picture(chatId)
+    }, 1_000)
+    t.unref?.()
+    this.changing.set(id, t)
+  }
+
+  /** An agent changed files: a running program is not what it was. It is opened again once the agent is done, not at every step. */
+  private touch(chatId: string): void {
+    if (!this.draw || this.touched.has(chatId)) return
+    this.touched.add(chatId)
+    let news = false
+    for (const s of this.store.list(chatId)) if (s.kind === 'app') news = this.store.stale(chatId, s.id, false) || news
+    if (news) this.tell(chatId)
+  }
+
   /** The run is over. What it wrote last may still be on its way to the list, so that goes first. */
   private ended(chatId: string, accountId: string): void {
+    if (this.touched.delete(chatId)) {
+      for (const s of this.store.list(chatId)) if (s.kind === 'app') this.store.stale(chatId, s.id, true)
+      this.picture(chatId)
+    }
     const by = this.host.name(accountId)
     const t = setTimeout(() => this.store.settle(chatId, by), 600)
     t.unref?.()
@@ -285,6 +392,7 @@ export class Results {
       const page = await answers(url)
       if (!page) continue
       if (!page.html) return
+      await this.fill(chatId)
       this.store.put(chatId, { kind: 'app', url: old?.url || url, title: titleOf(script || 'Running program', page.html), by, from: 'found' })
       this.up.add(key)
       return this.tell(chatId)
@@ -365,7 +473,7 @@ export class Results {
     return {
       name: 'show_result',
       description:
-        "Put what you made on the person's screen, right beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better: the same place then shows the newer version. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. A page that needs a build or a server is shown by the address where it runs.",
+        "Put what you made on the person's screen, right beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better: the same place then shows the newer version. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. The answer names what is broken at desktop or phone size, if anything is: fix that first. A page that needs a build or a server is shown by the address where it runs.",
       schema: {
         title: z.string().describe('What it is, in a few plain words: "Pricing page"'),
         path: z.string().optional().describe("The file, inside this chat's folder or your work copy. One of path or url"),
@@ -404,7 +512,8 @@ export class Results {
       shown = this.store.put(chatId, { kind, title: a.title || titleOf(full, head), full, path: within(folders[0], full) ? path.relative(folders[0], full) : undefined, note: a.note, by, from: 'shown' })
     }
     this.tell(chatId)
-    return `On show beside the chat: "${shown.title}", version ${shown.version}.${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
+    const seen = await this.lookNow(chatId, shown)
+    return `On show beside the chat: "${shown.title}", version ${shown.version}.${seen && ` ${seen}`}${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
   }
 
   // ----- what the person pointed at -----
@@ -456,7 +565,10 @@ export class Results {
     if (!from) return { error: 'The page is not there any more. It may have been moved or deleted.' }
     const site: Site = { id, ...from, online: false, asked: new Set() }
     const o: Open = { id, chatId, shownId, src: siteUrl(site), kind: 'page', asked: [], online: false, site }
-    o.stop = watchSite(site.root, (files) => this.frames?.changed(id, files))
+    o.stop = watchSite(site.root, (files) => {
+      this.frames?.changed(id, files)
+      this.byHand(chatId, shownId)
+    })
     this.open.get(id)?.stop?.()
     this.open.set(id, o)
     return pub(o)
@@ -548,6 +660,7 @@ const holder = (folders: string[], file: string): string | undefined => folders.
 const reals = async (folders: string[]): Promise<string[]> => (await Promise.all(folders.map((f) => fs.promises.realpath(f).catch(() => '')))).filter(Boolean)
 
 const isFile = (f: string): Promise<boolean> => fs.promises.stat(f).then((s) => s.isFile(), () => false)
+const isFolder = (f: string): Promise<boolean> => fs.promises.stat(f).then((s) => s.isDirectory(), () => false)
 
 /** The app's own window while it is being developed: a frame with it would be the app itself. */
 const own = (url: string): boolean => {

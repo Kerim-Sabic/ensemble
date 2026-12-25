@@ -9,6 +9,7 @@ import circles90 from './circles90'
 import away85 from './away85'
 import codexlive90 from './codexlive90'
 import code90, { code90chat } from './code90'
+import clock90 from './clock90'
 import resources from './resources'
 import routing from './routing'
 import trace from './trace'
@@ -49,6 +50,7 @@ import stage90 from './stage90'
 import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
+import look90 from './look90'
 import made90 from './made90'
 import scene90 from './scene90'
 import outcome90 from './outcome90'
@@ -243,6 +245,7 @@ export const CHECKS: [string, Checks][] = [
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
   ['the result beside the chat: versions, their pictures and the card under an answer (made90)', made90],
+  ['the result beside the chat: the app opens every page itself and says what is broken (look90)', look90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
@@ -318,6 +321,7 @@ export const CHECKS: [string, Checks][] = [
   ['sources90: where an answer comes from: every search and page of the three programs, and only words that were really read', sources90],
   ['code90: the project map: which files a request is about, find_code, and a project that means harm', code90],
   ['code90 in a chat: places with a request and with a task, the setting, and how long it takes here', code90chat],
+  ['clock90: how long each project’s commands take: the same command, the usual time, the warning, the line and the row', clock90],
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
 ]

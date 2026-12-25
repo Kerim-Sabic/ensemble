@@ -82,7 +82,7 @@ const made90: Checks = async (c) => {
       at--
       asked.push(`${kind} ${path.basename(file)}`)
       if (file.endsWith('slow.html') && busy-- > 0) throw new Error('not ready')
-      return file.endsWith('blank.html') ? null : Buffer.from(`jpg of ${fs.readFileSync(file, 'utf8').length}`)
+      return file.endsWith('blank.html') ? null : { jpg: Buffer.from(`jpg of ${fs.readFileSync(file, 'utf8').length}`) }
     }
     const put = (f: string, s: string): void => fs.writeFileSync(path.join(work, f), s)
     put('look.html', '<title>Look</title><p>1</p>')
@@ -94,7 +94,9 @@ const made90: Checks = async (c) => {
     const first = (await lookOf('look.html')).at(-1)!
     check('made90: a page gets its picture once it has been still for a moment', !!first.look && fs.readFileSync(first.look, 'utf8') === 'jpg of 27', JSON.stringify(first))
     check('made90: a page that shows nothing has none, and is not drawn over and over', !(await lookOf('blank.html')).at(-1)?.look && asked.filter((a) => a.includes('blank')).length === 1)
-    check('made90: the window hears of the picture', events.some((e) => e.type === 'result' && e.result.shown.some((s) => s.versions?.some((v) => v.look))))
+    const heard = (): boolean => events.some((e) => e.type === 'result' && e.result.shown.some((s) => s.versions?.some((v) => v.look)))
+    for (let i = 0; i < 40 && !heard(); i++) await c.pause(50)
+    check('made90: the window hears of the picture', heard())
     put('look.html', '<title>Look</title><p>12</p>')
     await say('look.html')
     for (let i = 0; i < 60 && !(await lookOf('look.html')).at(-1)?.look; i++) await c.pause(100)
@@ -110,6 +112,79 @@ const made90: Checks = async (c) => {
     check('made90: pictures nothing refers to any more are removed', !fs.existsSync(first.look!) && fs.readdirSync(path.dirname(first.look!)).filter((f) => f.startsWith('look-')).length === 1, fs.readdirSync(path.dirname(first.look!)).join())
     check('made90: one is drawn at a time', most === 1, String(most))
     await r.dispose()
+
+    // ───────────── nothing that was made gets lost (t289) ─────────────
+    const shop = path.join(base, 'shop')
+    const page1 = path.join(shop, 'dist', 'index.html')
+    const wrote = (n: number): void => { fs.mkdirSync(path.dirname(page1), { recursive: true }); fs.writeFileSync(page1, `<title>Shop</title><h1>${n}</h1>`) }
+    fs.mkdirSync(shop)
+    wrote(1)
+    const old: Item[] = [{ id: 't', kind: 'tool', ts: Date.now() - 1e6, name: 'Write', input: { file_path: page1 }, status: 'done' } as Item]
+    const open = (data: string): Results => new Results({ dataDir: path.join(base, data), emit: () => {}, folders: () => [shop], rows: () => old, name: () => 'Ada' })
+    const seen = async (x: Results): Promise<[string, number, number | undefined][]> => (await x.state('c')).shown.map((s) => [s.title, s.version, s.versions?.length])
+    const kept = (data: string): string => path.join(base, data, 'chats', 'c', 'result', 'shown.json')
+    const one1 = [['Shop', 1, 1]]
+    const f1 = open('f1')
+    f1.lookSince('c', 0)
+    same('made90: a chat from 8.7 the start page asked about first still has its results', await seen(f1), one1)
+    await f1.dispose()
+    const f2 = open('f2')
+    f2.draw = async () => null
+    f2.tell('c')
+    await c.pause(1_500)
+    f2.store.list('c')
+    same('made90: and one whose picture was wanted first', await seen(f2), one1)
+    await f2.dispose()
+    const f3 = open('f3')
+    fs.renameSync(shop, `${shop}-off`)
+    await f3.state('c')
+    f3.store.flush()
+    fs.renameSync(`${shop}-off`, shop)
+    same('made90: and one that was opened while its folder was away', await seen(f3), one1)
+    await f3.dispose()
+
+    const four = async (x: Results): Promise<void> => { for (let i = 0; i < 3; i++) await x.show('c', 'Ada', { path: 'dist/index.html' }) }
+    const g = open('g')
+    await g.state('c')
+    await four(g)
+    const all4 = await seen(g)
+    fs.rmSync(path.dirname(page1), { recursive: true })
+    const none = await seen(g)
+    wrote(2)
+    same('made90: a build that empties its folder hides the page for that moment, and it comes back with every version', [all4[0].slice(1), none, await seen(g)], [[3, 3], [], all4])
+    fs.renameSync(shop, `${shop}-off`)
+    await g.state('c')
+    await g.dispose()
+    const g2 = open('g')
+    same('made90: a project folder that is away shows nothing', await seen(g2), [])
+    await g2.dispose()
+    fs.renameSync(`${shop}-off`, shop)
+    const g3 = open('g')
+    same('made90: and has all of it when it is back, after a restart too', await seen(g3), all4)
+    const s0 = g3.store.list('c')[0]
+    const t0 = Date.now()
+    same('made90: a file that stays away goes from the list after a day, not before, and not while its whole folder is away', [
+      g3.store.seen('c', s0, false, true, t0), g3.store.seen('c', s0, false, true, t0 + 86_000_000), g3.store.seen('c', s0, false, false, t0 + 9e8), g3.store.seen('c', s0, false, true, t0 + 86_500_000),
+    ], [false, false, false, true])
+    await g3.dispose()
+
+    fs.writeFileSync(kept('g'), fs.readFileSync(kept('g'), 'utf8').slice(0, 60))
+    const h = open('g')
+    same('made90: a list cut short on disk is filled from the transcript again', await seen(h), one1)
+    await h.dispose()
+
+    const w = open('w')
+    await w.state('c')
+    await c.pause(600)
+    fs.mkdirSync(`${kept('w')}.tmp`) // no write gets through
+    await four(w)
+    await c.pause(700)
+    const onDisk = (): number => { try { return (JSON.parse(fs.readFileSync(kept('w'), 'utf8')) as { shown: Shown[] }).shown[0].version } catch { return 0 } }
+    const during = onDisk()
+    fs.rmdirSync(`${kept('w')}.tmp`)
+    for (let i = 0; i < 80 && onDisk() !== 3; i++) await c.pause(100)
+    same('made90: a write the disk refused is made up for, without another change', [during, onDisk()], [1, 3])
+    await w.dispose()
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
   }
