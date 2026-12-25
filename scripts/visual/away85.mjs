@@ -191,11 +191,12 @@ function busy(n, { broke = true, needs = true } = {}) {
     .task('t1', 'Pages 1 to 120', C, n.at(0, 35), n.at(1, 50))
     .task('t2', 'Pages 121 to 214', HE, n.at(0, 35), n.at(2, 35), { status: 'failed', stopped: 'limit', result: 'The app stopped this task because it ran for 120 minutes. It is not finished.' })
   if (needs) {
-    n.chat('login', 'Sign-in with a passkey', 'northwind', 'Add passkeys next to the password sign-in.', { toReview: { n: 1, at: n.at(3, 5) } })
+    n.chat('login', 'Sign-in with a passkey', 'northwind', 'Add passkeys next to the password sign-in.', { toReview: { n: 2, at: n.at(3, 5) } })
       .turn(M, n.at(1, 40), n.at(1, 52), { said: 'Handed to Claude 3.' })
       .turn(C, n.at(1, 53), n.at(3, 5), { wrote: ['src/auth/passkey.ts', 'src/pages/SignIn.tsx'], said: 'Outcome: done\n\nPasskeys work.' })
       .turn(M, n.at(3, 6), n.at(3, 20), { said: 'Passkeys work next to the password, and people who have none see no difference. The changes are on a branch of their own until you have looked at them, since they touch sign-in.' })
       .task('t1', 'Passkeys next to the password', C, n.at(1, 53), n.at(3, 5), { worktree: { path: 'x', branch: 'task/t1-passkeys', base: 'main', baseSha: 'a1', repo: 'x', state: 'active', createdAt: n.at(1, 53) } })
+      .task('t2', 'Words on the sign-in page', HE, n.at(1, 53), n.at(2, 40), { worktree: { path: 'y', branch: 'task/t2-words', base: 'main', baseSha: 'a1', repo: 'x', state: 'active', createdAt: n.at(1, 53) } })
     n.chat('import', 'Import the old customer list', 'northwind-api', 'Bring the 2019 customer list into the new database.', { recovery: { at: n.at(5, 30), tasks: ['Match the old ids'], agents: [HE], told: false } })
       .turn(M, n.at(4, 40), n.at(4, 52), { said: 'Hello is matching the old ids now.' })
       .turn(HE, n.at(4, 53), n.at(5, 30), { status: 'interrupted' })

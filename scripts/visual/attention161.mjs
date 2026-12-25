@@ -42,7 +42,7 @@ async function seeAll() {
   await sl(800)
   const shown = [S().view, $('h1')?.innerText, $$('[data-inbox-part="needs"] [data-need]').length]
   // Four need the person; the fifth is a reply that is ready to read, which the Inbox lists by itself.
-  const read = $$('[data-inbox-part="ready"] [data-need]').length
+  const read = $$('[data-inbox-part="ready"] [data-want]').length
   expect(!/used/.test(shown[1]) && shown[2] === 4 && read === 1 && !$('[data-inbox-empty]'), 'See all: ' + JSON.stringify([...shown, read]))
   const top = $('[data-inbox-part="needs"]').getBoundingClientRect().top
   expect(top >= 0 && top < 200, 'Waiting list not scrolled into view: ' + top)

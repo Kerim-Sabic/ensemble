@@ -5,7 +5,7 @@ import { mediaKind } from '@shared/tools'
 import { reviewWords } from '@shared/work-copies'
 import { awayFor, countsOf, endOf, headline, opening, partWords, type AwayBefore, type AwayDigest, type AwayMade, type AwayStory, type AwayTask } from '@shared/away'
 import { agentKey, leadOf, useStore, type Modal } from '@/store'
-import { openInbox, useWants } from '@/lib/goto'
+import { goWant, openInbox, useWants } from '@/lib/goto'
 import { wantSentence, type Want } from '@/lib/travel'
 import { accentVars, api, baseName, cn, folderLabel, relative } from '@/lib/util'
 import { friendlyError } from '@/lib/friendlyError'
@@ -299,12 +299,14 @@ function useProject(cwd: string): string {
 // ───────────── what needs the person ─────────────
 
 /** One chat that waits for the person: what it asks first, then what it had finished, so nothing of it is told twice or lost. */
-function Waiting({ wants, story, names, first }: { wants: Want[]; story?: AwayStory; names: Names; /** The first of them has the one button in black. */ first: boolean }) {
+function Waiting({ wants: all, story, names, first }: { wants: Want[]; story?: AwayStory; names: Names; /** The first of them has the one button in black. */ first: boolean }) {
   const reviews = story?.tasks.filter((t) => t.review) || []
+  // Changes to review have a card of their own here, with what each of them is.
+  const wants = reviews.length ? all.filter((w) => w.kind === 'inbox' || w.why !== 'review') : all
   return (
     <div>
       {wants.map((w, n) => <Need key={wantKey(w)} want={w} story={story} first={first && !n} />)}
-      {story && reviews.map((t, n) => <Review key={t.id} story={story} task={t} by={who(names, t.agent)} bare={wants.length > 0 || n > 0} first={first && !wants.length && !n} />)}
+      {story && reviews.length > 0 && <Reviews story={story} tasks={reviews} names={names} bare={wants.length > 0} first={first && !wants.length} />}
       {story && story.state !== 'running' && (
         <>
           {story.short && <Short story={story} ids={story.short} names={names} />}
@@ -376,6 +378,13 @@ function Need({ want, story, first }: { want: Want; story?: AwayStory; first: bo
       </Ask>
     )
   }
+  if (want.why === 'review') {
+    return (
+      <Ask icon={GitPullRequestArrow} chatId={chat.id} title={chat.title} meta={project} text={`${cap(reviewWords(want.more || 1))}. They are kept apart until you have looked at them.`}>
+        <Button variant={variant} size="sm" onClick={() => goWant(want)}>Review the changes</Button>
+      </Ask>
+    )
+  }
   return (
     <Ask icon={Inbox} chatId={chat.id} title={chat.title} meta={project} text={want.text ? plain(want.text) : 'There is a question for you in the Inbox.'}>
       <Button variant={variant} size="sm" onClick={openInbox}>Answer in the Inbox</Button>
@@ -421,10 +430,26 @@ function Ask({ icon: Icon, chatId, anchor, title, meta, text, more, bare, childr
   )
 }
 
-function Review({ story, task, by, bare, first }: { story: AwayStory; task: AwayTask; by: { name: string }; bare: boolean; first: boolean }) {
+/** What of a chat waits to be looked at: one card, and each change in a line that opens it when there are several. */
+function Reviews({ story, tasks, names, bare, first }: { story: AwayStory; tasks: AwayTask[]; names: Names; bare: boolean; first: boolean }) {
+  const see = (t: AwayTask): void => openModal(story.chatId, { kind: 'review', chatId: story.chatId, taskId: t.id })
+  const one = tasks.length === 1
   return (
-    <Ask icon={GitPullRequestArrow} chatId={story.chatId} title={story.title} meta={useProject(story.cwd)} bare={bare} text={`${by.name} finished “${task.title}”. The changes are kept apart until you have looked at them.`}>
-      <Button variant={first ? 'primary' : 'secondary'} size="sm" onClick={() => openModal(story.chatId, { kind: 'review', chatId: story.chatId, taskId: task.id })}>Review the changes</Button>
+    <Ask icon={GitPullRequestArrow} chatId={story.chatId} title={story.title} meta={useProject(story.cwd)} bare={bare}
+      text={one ? `${who(names, tasks[0].agent).name} finished “${tasks[0].title}”. The changes are kept apart until you have looked at them.` : `${cap(reviewWords(tasks.length))}. They are kept apart until you have looked at them.`}
+      more={one ? null : (
+        <ul className="mt-2 -mx-2">
+          {tasks.map((t) => (
+            <li key={t.id}>
+              <button type="button" onClick={() => see(t)} className="group/rev flex w-full items-baseline gap-2 rounded-[8px] px-2 py-1 text-left outline-none hover:bg-hover focus-visible:shadow-[0_0_0_2px_var(--link)]">
+                <span className="min-w-0 truncate font-medium text-ink group-hover/rev:underline">{t.title}</span>
+                <span className="shrink-0 text-[12.5px] text-ink-3">{who(names, t.agent).name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}>
+      <Button variant={first ? 'primary' : 'secondary'} size="sm" onClick={() => see(tasks[0])}>{one ? 'Review the changes' : 'Review the first'}</Button>
     </Ask>
   )
 }
