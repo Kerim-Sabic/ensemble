@@ -213,7 +213,8 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
         const words = team === 'browser' ? body : ''
         if (!again) {
           step('read', { key: at.key })
-          visit(at, { by, at: row.ts, how: team === 'browser' ? 'browser' : 'own', confirmed: true }, words, title)
+          // As the live study does it: from the person's own browser neither the page's words nor its title are kept.
+          visit(at, { by, at: row.ts, how: team === 'browser' ? 'browser' : 'own', confirmed: true }, words, team === 'browser' ? title : undefined)
         } else {
           const s = out.sources.get(at.key)
           if (s && words.length > (s.read?.text.length || 0)) s.read = { by, text: words.slice(0, READ_MAX) }
@@ -335,8 +336,13 @@ export function citations(text: string): Citation[] {
 const COMMON = new Set('the and for with that this from have has are was were not but you your our their its they them will can all any one two per into about than then when what which who how read today also more most less some such only very just each both other these those there here been being does done may'.split(' '))
 const tokens = (s: string): string[] => (s.toLowerCase().match(/[$€£]?\d+(?:[.,]\d+)*%?|\p{L}{3,}/gu) || []).filter((w) => !COMMON.has(w))
 const isNumber = (w: string): boolean => /\d/.test(w)
-/** Marks of formatting are not words. */
-const flat = (s: string): string => s.replace(/\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]+/g, '').replace(/[ \t\r]+/g, ' ')
+/** Marks of formatting are not words. Only those: an underscore or a # inside a word stays. */
+const flat = (s: string): string => s
+  .replace(/\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1')
+  .replace(/\*\*|`|(?<![\p{L}\p{N}*])\*(?=[^\s*])|(?<=[^\s*])\*(?![\p{L}\p{N}*])/gu, '')
+  .replace(/^[ \t]*(?:#{1,6}|>|\|)[ \t]*|[ \t]*\|[ \t]*$/gm, '')
+  .replace(/[ \t]*\|[ \t]*/g, ' · ')
+  .replace(/[ \t\r]+/g, ' ')
 export const QUOTE_MAX = 200
 
 /** The stretch of what was read that says what the claim says, word for word, or nothing. */
@@ -388,12 +394,14 @@ const SOURCES_HEAD = /^\s*(?:#{1,6}\s*|\*\*)?(?:sources|references|citations|izv
 /**
  * The links of one answer that stand for sources, each page once, in the order first used. A link to a page no
  * research met is left a plain link when it is just a link: the person's own, one from a command or a file, a
- * site's front page, or in work where nothing was researched.
+ * site's front page, or in an answer nothing was looked up for. `span` is when that would have been: from the
+ * person's message to the answer.
  */
-export function cited(index: ChatSources, text: string): Cited[] {
-  const researched = index.steps.length > 0 || SOURCES_HEAD.test(text) || /\[\d+\]/.test(text)
+export function cited(index: ChatSources, text: string, span?: { from: number; to: number }): Cited[] {
+  const links = citations(text)
+  const researched = SOURCES_HEAD.test(text) || /\[\d+\]/.test(text) || links.some((c) => find(index, c.key)) || index.steps.some((s) => !span || (s.at >= span.from && s.at <= span.to))
   const out = new Map<string, Cited>()
-  for (const c of citations(text)) {
+  for (const c of links) {
     const source = find(index, c.key)
     if (!source) {
       if (index.elsewhere.has(c.key) || c.key === c.site || !researched) continue

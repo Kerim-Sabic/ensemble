@@ -5,7 +5,7 @@ import { address, checkRequest, cited, collect, isWebStep, type AgentRows, type 
 import type { Account, Item } from '@shared/types'
 import { drafts } from '@/components/chat/drafts'
 import { NO_EXTRAS } from '@/components/chat/composer/extras'
-import { agentKey, useStore, type State } from '@/store'
+import { agentKey, leadOf, useStore, type State } from '@/store'
 
 const counts = new WeakMap<readonly Item[], number>()
 const count = (rows: readonly Item[] | undefined): number => {
@@ -63,9 +63,28 @@ export interface Cites {
   unnamed: boolean
 }
 
+/** From the person's last message to these words: looking something up then would have been for them. */
+function spanOf(chatId: string, text: string): { from: number; to: number } | undefined {
+  const s = useStore.getState()
+  let to: number | undefined
+  for (const a of everyone(s, chatId)) {
+    const rows = s.items[agentKey(chatId, a.id)] || []
+    for (let i = rows.length - 1; i >= 0 && to === undefined; i--) {
+      const r = rows[i]
+      if (r.kind === 'assistant' && r.text === text) to = r.ts
+    }
+    if (to !== undefined) break
+  }
+  if (to === undefined) return undefined
+  const lead = leadOf(s, chatId)?.id
+  let from = 0
+  for (const r of (lead && s.items[agentKey(chatId, lead)]) || []) if (r.kind === 'user' && r.ts <= to) from = r.ts
+  return { from, to }
+}
+
 export function citesOf(chatId: string, msg: string, text: string): Cites | null {
   const index = chatIndex(chatId)
-  const list = cited(index, text).map((c, i) => ({ ...c, n: i + 1 }))
+  const list = cited(index, text, spanOf(chatId, text)).map((c, i) => ({ ...c, n: i + 1 }))
   if (!list.length) return null
   const byLink = new Map<string, Numbered>()
   for (const c of list) for (const link of c.links) byLink.set(link, c)
@@ -110,11 +129,12 @@ export async function haveChecked(chatId: string, list: { url: string; claim: st
   const text = checkRequest(list)
   // The box is there beside the sources on a wide window: it takes the words itself.
   const taken = !composerBus.dispatchEvent(new CustomEvent('studio-review', { cancelable: true, detail: { chatId, text } }))
+  const s = useStore.getState()
   if (!taken) {
     const have = drafts.get(chatId)
     drafts.set(chatId, { attachments: have?.attachments || [], extras: have?.extras || NO_EXTRAS, undo: have?.undo ?? null, text: have?.text ? have.text + '\n\n' + text : text })
+    // No box on screen: go to it. Beside the sources it stays where it is, and so do they.
+    s.setView('chat')
   }
-  const s = useStore.getState()
-  if (s.view !== 'chat') s.setView('chat')
   s.toast('Added to your message. Send it when you are ready.')
 }

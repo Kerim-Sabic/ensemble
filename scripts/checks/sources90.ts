@@ -47,6 +47,7 @@ export default async function checks(c: Ctx): Promise<void> {
     tool('mcp__team__browser', { action: 'open', url: 'https://duckduckgo.com/?q=plans' }, '<page title="plans at DuckDuckGo" address="https://duckduckgo.com/?q=plans">\nresults\n</page>'),
     tool('mcp__team__browser', { action: 'open', url: 'https://example.net/secret' }, '<page title="Just a moment..." address="https://example.net/secret">\n</page>'),
     tool('mcp__team__your_browser', { action: 'tabs' }, '<page title="My account" address="https://example.com/account">\nprivate\n</page>'),
+    tool('mcp__team__your_browser', { action: 'open', url: 'https://example.com/orders' }, '<page title="Orders of Ada Example" address="https://example.com/orders">\nprivate words\n</page>'),
     tool('mcp__claude_ai_PubMed__search_articles', { query: 'x' }, '[{"url":"https://pubmed.example.org/123","title":"A"}]'),
     tool('Shell', { command: 'curl -s https://example.org/changelog' }, 'Version 4: a fourth plan.'),
     tool('Shell', { command: 'curl -X POST https://example.org/hook -d a=1' }, 'ok'),
@@ -69,6 +70,8 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('sources: the browser gives the title and the fullest words seen, once', [get('https://example.com/discounts')?.title, get('https://example.com/discounts')?.visits.length, /Students get half/.test(get('https://example.com/discounts')?.read?.text || '')], ['Discounts', 1, true])
   c.check('sources: a results page is a search, a check page is not a source, and the person\'s own tabs are left alone', !get('https://duckduckgo.com/?q=plans') && !get('https://example.net/secret') && !get('https://example.com/account'))
   c.check('sources: the searches are kept for the board', index.steps.some((s) => s.kind === 'search' && s.query === 'plans'))
+  const mine = get('https://example.com/orders')!
+  c.same("sources: a page opened in the person's own browser counts, with no title or words of theirs", [standing(mine), mine.title, mine.read, standingText(mine, names).includes('in your browser')], ['opened', undefined, undefined, true])
   c.same('sources: a connector that returns links only lists them', standingText(get('https://pubmed.example.org/123'), names), 'Only listed by PubMed')
   c.same('sources: a command that gets a page opened it, one that sends did not', [standing(get('https://example.org/changelog')), standing(get('https://example.org/hook'))], ['opened', 'never'])
 
@@ -96,6 +99,9 @@ And \`https://example.com/also-code\`.`
   c.same('sources: a table row is one claim, without the cell that is only the link', citations('| Plan | [Org](https://example.org/plans) | $29. Monthly |')[0].claim, 'Plan · $29. Monthly')
   c.same('sources: a claim in a list carries no bullet or number', citations('- [A](https://example.com/a) says so.\n12. See [B](https://example.com/b).').map((x) => x.claim), ['A says so.', 'See B.'])
   c.same('sources: nothing looked up, nothing marked', cited(collect([agent('a', 'Scout', 'claude', [said('hi')])]), 'Read [the guide](https://example.com/guide).'), [])
+  const later = { from: T + 1e9, to: T + 2e9 }
+  c.same('sources: a link in a later answer that looked nothing up stays a link', cited(index, 'Read [the docs](https://docs.example.com/hooks).', later), [])
+  c.same('sources: beside a page the team read, it is a source like the others', cited(index, 'See [a](https://example.com/pricing) and [b](https://docs.example.com/hooks).', later).map((x) => x.standing), ['opened', 'never'])
   c.same('sources: unless the answer presents it as a source', cited(collect([]), 'The price is $9.\n\n## Sources\n- [Guide](https://example.com/guide)').map((x) => x.standing), ['never'])
   const refs = references(list, names)
   c.check('sources: the list copies as references', /^1\. Pricing — Example, example\.com, 2026-11-30\. https:\/\/www\.example\.com\/pricing \(opened by Scout, /.test(refs) && refs.split('\n').length === 5, refs)
@@ -119,6 +125,7 @@ And \`https://example.com/also-code\`.`
     return [q.length <= 202, q.includes('$190'), read.includes(q.replace(/^…|…$/g, ''))]
   })(), [true, true, true])
   c.same('sources: too little in common is no quote', quoteFor('Customers love the product.', 'The product ships in a box.'), undefined)
+  c.same('sources: formatting goes from a quote, what belongs to a word stays', quoteFor('Set max_retries to 5 in the C# client.', '## Set **max_retries** to 5 for the `C#` client, *not* 3.'), 'Set max_retries to 5 for the C# client, not 3.')
   c.same('sources: words like these carry no date', dateSaid('Call 2026-01-01 today'), undefined)
 
   // ---- words from pages are not trusted ----
