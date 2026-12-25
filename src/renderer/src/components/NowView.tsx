@@ -16,7 +16,7 @@ import { plain } from './auto/plain'
 import { UltraGlyph, UltraWord } from './ultra/Ultra'
 import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
-import { NeedsYouList } from './NeedsYou'
+import { NeedsYouList, wantKey } from './NeedsYou'
 import { TimeLeft } from './live/TimeLeft'
 import { openAway } from './away/state'
 import { InboxList, markAllDone } from './watches/InboxList'
@@ -255,7 +255,8 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
             {all ? 'Show fewer' : `${working.length - MAX_LINES} more at work`}
           </button>
         )}
-        {!working.length && (
+        {want && <WaitsLine want={want} />}
+        {!working.length && !want && (
           <button onClick={() => go()} className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] text-ink-3 hover:bg-hover hover:text-ink">
             <span className="min-w-0 flex-1 truncate">{chat.snippet ? plain(chat.snippet) : 'Nobody is working here right now.'}</span>
             <span className="tabular shrink-0 text-[11px] text-ink-4">{relative(chat.updatedAt)}</span>
@@ -263,6 +264,23 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         )}
       </div>
     </section>
+  )
+}
+
+/** What a chat at work waits for from you, in its own card: the chat is on the page once, with everything about it. */
+function WaitsLine({ want }: { want: Want }) {
+  const who = useStore((s) => (want.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
+  if (want.kind !== 'chat') return null
+  const d = wantDetail(want, who)
+  return (
+    <button type="button" data-want={wantKey(want)} onClick={() => goWant(want)} className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] hover:bg-hover focus-visible:bg-hover">
+      <ShieldQuestion aria-hidden className={cn('size-3.5 shrink-0', d.tone === 'bad' ? 'text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-3')} strokeWidth={1.9} />
+      <span className={cn('min-w-0 flex-1 truncate font-medium', d.tone === 'bad' ? 'text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-2')}>{d.reason}</span>
+      <span className="flex shrink-0 items-center gap-1 font-medium text-ink">
+        {d.action}
+        <ArrowUpRight aria-hidden className="size-3" />
+      </span>
+    </button>
   )
 }
 
@@ -487,6 +505,8 @@ export function MissionControl({ at }: { at: Here }) {
   const waiting = blocking(wants)
   const wanted = useMemo(() => wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])), [wants])
   const wantOf = useMemo(() => new Map(wants.flatMap((w) => (w.kind === 'chat' ? [[w.chatId, w] as const] : []))), [wants])
+  // What a chat at work waits for is said in that chat's card; the list at the top holds the rest.
+  const listed = useMemo(() => wants.filter((w) => w.kind !== 'chat' || !liveIds.has(w.chatId)), [wants, liveIds])
   const inboxNeeds = useWatches((s) => (s.inbox ? inboxCount(s.inbox).needs : 0))
   const activeWatches = useWatches((s) => s.watches?.filter((w) => w.status === 'active').length || 0)
 
@@ -502,10 +522,11 @@ export function MissionControl({ at }: { at: Here }) {
     const at = Date.now()
     setQuietAt((q) => pruneQuiet({ ...q, ...Object.fromEntries(stopped.map((id) => [id, at])) }, at))
   }, [liveIds])
-  const { live, recent } = useMemo(() => boardOf({ chats, live: liveIds, quietAt, now: Math.max(now, Date.now() - RECENT_MS / 2) }, wanted), [chats, liveIds, quietAt, now, wanted])
+  // A chat nobody has written in yet never went quiet: it is left off the board, so it takes no place from one that did.
+  const begun = useMemo(() => chats.filter((c) => !!c.snippet || liveIds.has(c.id) || !!quietAt[c.id]), [chats, liveIds, quietAt])
+  const { live, recent } = useMemo(() => boardOf({ chats: begun, live: liveIds, quietAt, now: Math.max(now, Date.now() - RECENT_MS / 2) }, wanted), [begun, liveIds, quietAt, now, wanted])
   // A chat that waits for you is in the list at the top: not again among the ones that went quiet.
-  // And one nobody has written in never went quiet.
-  const quiet = useMemo(() => recent.filter((c) => !wantOf.has(c.id) && (!!c.snippet || !!quietAt[c.id])), [recent, wantOf, quietAt])
+  const quiet = useMemo(() => recent.filter((c) => !wantOf.has(c.id)), [recent, wantOf])
 
   // "See all in Mission control" opens Now with everything waiting shown, whatever tab was left open; the tab the
   // person picks themselves is the only one remembered.
@@ -655,20 +676,20 @@ export function MissionControl({ at }: { at: Here }) {
               </div>
             ) : (
               <>
-                {wants.length > 0 && (
+                {listed.length > 0 && (
                   <section ref={wantsRef} aria-labelledby="now-wants" data-waiting className="mt-5 scroll-mt-4">
                     <div className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
                       <ShieldQuestion aria-hidden className="size-3.5" strokeWidth={1.9} />
                       <h2 id="now-wants">Waiting for you</h2>
-                      <span className="tabular font-normal text-ink-4">{wants.length}</span>
+                      <span className="tabular font-normal text-ink-4">{listed.length}</span>
                       <span className="ml-auto hidden items-center gap-1 font-normal text-ink-4 sm:flex">
                         <Kbd>Alt</Kbd>
                         <Kbd>J</Kbd> goes to the next one
                       </span>
                     </div>
                     <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
-                      <NeedsYouList wants={wants} limit={allWants ? undefined : 6} more={{ label: `Show all ${wants.length}`, onClick: () => setAllWants(true) }} />
-                      {allWants && wants.length > 6 && (
+                      <NeedsYouList wants={listed} limit={allWants ? undefined : 6} more={{ label: `Show all ${listed.length}`, onClick: () => setAllWants(true) }} />
+                      {allWants && listed.length > 6 && (
                         <button type="button" onClick={() => setAllWants(false)} className="mt-1 ml-[34px] h-7 rounded-[7px] px-1.5 text-[12px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
                           Show fewer
                         </button>
