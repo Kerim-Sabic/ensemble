@@ -163,6 +163,7 @@ import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaw
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
+import { Results } from './preview/results'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
@@ -537,6 +538,8 @@ export class Hub implements SessionHost {
   readonly hands: Hands
   /** When the person was last here, and what happened since (src/main/away.ts). */
   readonly away: Away
+  /** What each chat has to show beside the conversation (src/main/preview). */
+  readonly results: Results
   private vault: Vault | null = null
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
@@ -697,6 +700,16 @@ export class Hub implements SessionHost {
       tasks: (chatId) => this.tasks.get(chatId) || [],
     })
     this.moves = Moves.in(this.dataDir)
+    this.results = new Results({
+      dataDir: this.dataDir,
+      emit: (ev) => this.emit(ev),
+      name: (id) => this.accounts.get(id)?.name || '',
+      rows: (id) => { this.openChat(id); return this.sessionsOf(id).flatMap((s) => s.items) },
+      folders: (id) => {
+        const chat = this.chats.get(id)
+        return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path)] : null
+      },
+    })
     this.away = new Away({
       dataDir: this.dataDir,
       chats: () => this.chatList(),
@@ -998,6 +1011,7 @@ export class Hub implements SessionHost {
     this.host.emit(ev)
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
+    this.results?.observe(ev)
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
@@ -1610,6 +1624,7 @@ export class Hub implements SessionHost {
     // Let an already-open append finish before removing its directory. Deleting
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
+    await this.results.forget(id)
     fs.rmSync(path.join(this.dataDir, 'chats', id), { recursive: true, force: true })
     this.emit({ type: 'chat-removed', chatId: id })
   }
@@ -8237,6 +8252,7 @@ ${task.brief}`.slice(0, 3000)
       }))
     }
     tools.push(...this.rooms.tools(session.chat, session.account))
+    tools.push(this.results.tool(chat.id, me.name))
     if (isLead && !session.direct && !me.spawned && this.settings.parallelWork === true &&
         chat.worktrees !== false && this.settings.worktrees !== false && !this.guard.unattended(chat) && !this.ultraOf(chat)) {
       tools.push(parallelTool((payload,signal) => this.proposeParallel(session,payload,signal)))
@@ -8966,6 +8982,7 @@ ${task.brief}`.slice(0, 3000)
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
     this.away.dispose()
+    await this.results.dispose()
     this.spare.drop()
     for (const s of this.sessions.values()) s.closeForApp()
     // Save pending messages before waiting for the database to stop.

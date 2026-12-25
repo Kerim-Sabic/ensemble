@@ -1,0 +1,230 @@
+// The frame beside the chat, from the main process: what it may load, what it may not do, and the short read-only
+// scripts that say what is under the pointer. The page never gets a preload, a popup, a download or the window itself.
+import fs from 'node:fs'
+import path from 'node:path'
+import type { BrowserWindow, WebContents, WebFrameMain } from 'electron'
+import { cleanBox, cleanPoint, type Box, type PointedAt } from '@shared/preview'
+import type { FrameSide, Results } from './results'
+import { SITE_SCHEME } from './site'
+import { KEEP_SCROLL, LINKS, POINT, RESTYLE, SCROLL, TRY } from './point'
+
+export interface FrameHost {
+  window(): BrowserWindow | null
+  openExternal(url: string): void
+}
+
+/** A page that does not answer (it is stuck in a loop of its own) is not waited for. */
+const ANSWER = 400
+/** How long after a click a link may open in the person's browser. */
+const CLICKED = 1_500
+
+/** net::ERR_BLOCKED_BY_CSP */
+const BLOCKED = -30
+
+/** Where a link out of the page leads, or null when it is not one the browser could open. */
+function elsewhere(url: string): string | null {
+  try {
+    const u = new URL(url)
+    const to = u.protocol === `${SITE_SCHEME}:` && u.hostname === 'out' ? new URL(u.searchParams.get('u') || '') : u
+    return /^https?:$/.test(to.protocol) && to.href.length < 4_000 ? to.href : null
+  } catch {
+    return null
+  }
+}
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-100_000, Math.min(100_000, v)) : 0)
+
+export class PreviewFrames implements FrameSide {
+  private clicked = 0
+  private guarded = new WeakSet<WebContents>()
+  private keep = new Map<string, { x: number; y: number }>()
+  /** Which open page a frame last held, and how often a page that sent itself away was put back. */
+  private last = new Map<string, string>()
+  private back = new Map<string, number>()
+
+  constructor(private results: () => Results | undefined, private host: FrameHost) {
+    const r = results()
+    if (r) r.frames = this
+  }
+
+  private contents(): WebContents | null {
+    const w = this.host.window()
+    return w && !w.isDestroyed() && !w.webContents.isDestroyed() ? w.webContents : null
+  }
+
+  private holds(url: string): string | null {
+    if (url.startsWith(`${SITE_SCHEME}://`)) {
+      const id = url.slice(SITE_SCHEME.length + 3).split(/[/?#]/, 1)[0]
+      return this.results()?.open.get(id)?.site ? id : null
+    }
+    if (!url.startsWith('http://')) return null
+    let origin: string
+    try {
+      origin = new URL(url).origin
+    } catch {
+      return null
+    }
+    for (const o of this.results()?.open.values() || []) if (o.origin === origin) return o.id
+    return null
+  }
+
+  /** The frame an open page is in: always one the window itself put there. */
+  private frame(id: string): WebFrameMain | null {
+    const main = this.contents()?.mainFrame
+    if (!main) return null
+    for (const f of main.frames) {
+      try {
+        if (!f.isDestroyed() && this.holds(f.url) === id) return f
+      } catch {
+        /* it went while we looked */
+      }
+    }
+    return null
+  }
+
+  private async run<T>(frame: WebFrameMain | null, code: string, ms = ANSWER): Promise<T | null> {
+    if (!frame) return null
+    let t: NodeJS.Timeout | undefined
+    try {
+      return (await Promise.race([frame.executeJavaScript(code), new Promise((r) => { t = setTimeout(() => r(null), ms) })])) as T | null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(t)
+    }
+  }
+
+  // ----- what the window asks -----
+
+  async point(id: string, at: { x: number; y: number }): Promise<PointedAt | null> {
+    return cleanPoint(await this.run(this.frame(id), `(${POINT})(${num(at?.x)},${num(at?.y)})`))
+  }
+
+  async scroll(id: string, by: { x: number; y: number }): Promise<void> {
+    await this.run(this.frame(id), `(${SCROLL})(${num(by?.x)},${num(by?.y)})`)
+  }
+
+  async attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null): Promise<void> {
+    if (!selector || selector.length > 300) return
+    const styles: Record<string, string> = {}
+    for (const [k, v] of Object.entries(change?.styles || {}).slice(0, 12)) {
+      // Only looks: nothing that could make the page fetch something.
+      if (/^-{0,2}[a-z][a-z-]{1,40}$/.test(k) && typeof v === 'string' && v.length <= 120 && !/url\s*\(|image-set|[;{}<>\\]/i.test(v)) styles[k] = v
+    }
+    const words = typeof change?.words === 'string' ? change.words.slice(0, 2_000) : null
+    await this.run(this.frame(id), `(${TRY})(${JSON.stringify(selector)},${change ? JSON.stringify({ styles, words }) : 'null'})`)
+  }
+
+  async shot(id: string, box?: Box): Promise<string | null> {
+    const wc = this.contents()
+    const open = this.results()?.open.get(id)
+    if (!wc || !open) return null
+    // Where the frame stands in the window, so a picture never shows anything of the app around it.
+    const all = cleanBox(await this.run(wc.mainFrame, `(()=>{const o=${JSON.stringify(new URL(open.src).origin === 'null' ? `${SITE_SCHEME}://${id}` : new URL(open.src).origin)};for(const f of document.querySelectorAll('iframe')){if(f.src.startsWith(o)){const r=f.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}}}return null})()`))
+    if (!all.w || !all.h) return null
+    const b = box ? cleanBox(box) : all
+    const x = Math.max(all.x, b.x)
+    const y = Math.max(all.y, b.y)
+    const rect = { x: Math.floor(x), y: Math.floor(y), width: Math.ceil(Math.min(all.x + all.w, b.x + b.w) - x), height: Math.ceil(Math.min(all.y + all.h, b.y + b.h) - y) }
+    if (rect.width < 2 || rect.height < 2) return null
+    const img = await wc.capturePage(rect)
+    if (img.isEmpty()) return null
+    const dir = this.results()!.shotDir(open.chatId)
+    await fs.promises.mkdir(dir, { recursive: true })
+    const file = path.join(dir, `spot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.png`)
+    await fs.promises.writeFile(file, img.toPNG())
+    return file
+  }
+
+  // ----- the page's life -----
+
+  shows(id: string): boolean {
+    return !!this.frame(id)
+  }
+
+  changed(id: string, files: string[]): void {
+    const frame = this.frame(id)
+    if (!frame) return
+    // Only styles changed: they are swapped in place, so nothing on the page moves or starts again.
+    if (files.length && files.every((f) => /\.css$/i.test(f))) {
+      void this.run<boolean>(frame, `(${RESTYLE})(${JSON.stringify(files)})`).then((ok) => { if (!ok) this.reload(id) })
+    } else this.reload(id)
+  }
+
+  reload(id: string): void {
+    const frame = this.frame(id)
+    if (!frame) return
+    void this.run<{ x: number; y: number }>(frame, '({x:scrollX,y:scrollY})').then((at) => {
+      if (at) this.keep.set(id, { x: num(at.x), y: num(at.y) })
+      try {
+        frame.reload()
+      } catch {
+        /* the page is gone */
+      }
+    })
+  }
+
+  closed(id: string): void {
+    this.keep.delete(id)
+    this.back.delete(id)
+    for (const [k, v] of this.last) if (v === id) this.last.delete(k)
+  }
+
+  // ----- what the page may not do -----
+
+  private leave(url: string): void {
+    if (Date.now() - this.clicked >= CLICKED) return
+    this.clicked = 0
+    this.host.openExternal(url)
+  }
+
+  /** Goes over one window: what its frames may load, and what they may start. */
+  guard(contents: WebContents): void {
+    if (this.guarded.has(contents)) return
+    this.guarded.add(contents)
+    contents.on('input-event', (_e, input) => { if (input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown') this.clicked = Date.now() })
+    contents.on('will-frame-navigate', (e) => {
+      if (e.isMainFrame || !e.frame) return
+      const own = e.frame.parent === contents.mainFrame
+      const from = this.holds(e.frame.url)
+      // Frames inside a page are the page's own affair, under its own policy.
+      if (!own) return
+      if (this.holds(e.url)) return
+      const out = elsewhere(e.url)
+      if (!from && !out) return
+      e.preventDefault()
+      if (out && from) this.leave(out)
+    })
+    // A page that sends its own frame away is stopped by the window's policy, which leaves an empty frame: the page is put back.
+    contents.on('did-fail-provisional-load', (_e, code, _text, url, main, process, routing) => {
+      if (main || code !== BLOCKED) return
+      const open = [...(this.results()?.open.values() || [])].find((o) => this.last.get(`${process}.${routing}`) === o.id)
+      const out = elsewhere(url)
+      if (!open) return
+      if (out) this.leave(out)
+      const n = (this.back.get(open.id) || 0) + 1
+      this.back.set(open.id, n)
+      if (n <= 2) void this.run(contents.mainFrame, `(()=>{for(const f of document.querySelectorAll('iframe'))if(f.getAttribute('src')===${JSON.stringify(open.src)}){f.src=${JSON.stringify(open.src)};return}})()`)
+    })
+    contents.on('frame-created', (_e, { frame }) => {
+      if (!frame || frame.parent !== contents.mainFrame) return
+      frame.on('dom-ready', () => {
+        const id = this.holds(frame.url)
+        if (!id) return
+        this.last.set(`${frame.processId}.${frame.routingId}`, id)
+        void this.run(frame, `(${LINKS})()`)
+        const at = this.keep.get(id)
+        this.keep.delete(id)
+        if (at) void this.run(frame, `(${KEEP_SCROLL})(${at.x},${at.y})`)
+      })
+    })
+    contents.session.on('will-download', (e, item, wc) => {
+      if (wc === contents && (this.holds(item.getURL()) || this.holds(item.getURLChain()[0] || '') || /^(blob|data):/i.test(item.getURL()) && this.results()?.open.size)) e.preventDefault()
+    })
+  }
+
+  /** A question for a right (camera, location, clipboard) that came from a page in a frame. */
+  asks(contents: WebContents | null, details: { isMainFrame?: boolean; requestingUrl?: string }): boolean {
+    return contents === this.contents() && (details.isMainFrame === false || !!this.holds(details.requestingUrl || ''))
+  }
+}
