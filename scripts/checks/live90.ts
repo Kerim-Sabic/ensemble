@@ -2,10 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { LIVE_CHARS, lineCount, liveTail, type StepLive } from '../../src/shared/live'
+import { LIVE_CHARS, lineCount, liveTail, screenText, type StepLive } from '../../src/shared/live'
 import { PartialInput } from '../../src/shared/partial-input'
 import { ran } from '../../src/shared/trace'
-import { CommandOutput, screenText, tempRoots } from '../../src/main/providers/claude-output'
+import { CommandOutput, tempRoots } from '../../src/main/providers/claude-output'
 
 // What a running step writes and prints, as it happens: the reader of half-written input, and the follower of a
 // command's output file. No account and no program: the input is cut into pieces here, the files are made here.

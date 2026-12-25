@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { liveTail } from '@shared/live'
+import { liveTail, screenText } from '@shared/live'
 
 // What a command of a Claude agent prints while it runs.
 //
@@ -14,21 +14,6 @@ import { liveTail } from '@shared/live'
 const READ_BYTES = 24_000
 /** A command that ends within this is over before anyone could have read it. */
 const FIRST_LOOK_MS = 450
-
-const CODES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]|[\u0000-\u0007\u000b\u000c\u000e-\u001a\u001c-\u001f]/g
-
-/** Terminal text as it reads on a screen: without colour codes, and a line that was written over shows what it says last. */
-export function screenText(raw: string): string {
-  const text = raw.replace(CODES, '').replace(/\r\n/g, '\n')
-  if (!/[\r\x08]/.test(text)) return text
-  return text
-    .split('\n')
-    .map((line) => {
-      const kept = line.endsWith('\r') ? line.slice(0, -1) : line
-      return kept.slice(kept.lastIndexOf('\r') + 1).replace(/[^\x08]\x08/g, '').replace(/\x08/g, '')
-    })
-    .join('\n')
-}
 
 /** The folders the program may keep its temp files in, most likely first. */
 export function tempRoots(env: Record<string, string | undefined> = process.env): string[] {

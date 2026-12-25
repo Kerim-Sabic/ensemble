@@ -410,7 +410,7 @@ export const useStore = create<State>((set, get) => {
         return { studies: s.studies.filter((x) => x.id !== ev.id), studyRecords }
       }
       case 'step-live':
-        takeLive(ev.id, ev.live)
+        takeLive(ev)
         return null
       case 'screen':
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }

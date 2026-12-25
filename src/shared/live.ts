@@ -24,3 +24,18 @@ export function liveTail(text: string, max = LIVE_CHARS): string {
 }
 
 export const lineCount = (text: string): number => (text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0)
+
+const CODES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]|[\u0000-\u0007\u000b\u000c\u000e-\u001a\u001c-\u001f]/g
+
+/** Terminal text as it reads on a screen: without colour codes, and a line that was written over shows what it says last. */
+export function screenText(raw: string): string {
+  const text = raw.replace(CODES, '').replace(/\r\n/g, '\n')
+  if (!/[\r\x08]/.test(text)) return text
+  return text
+    .split('\n')
+    .map((line) => {
+      const kept = line.endsWith('\r') ? line.slice(0, -1) : line
+      return kept.slice(kept.lastIndexOf('\r') + 1).replace(/[^\x08]\x08/g, '').replace(/\x08/g, '')
+    })
+    .join('\n')
+}
