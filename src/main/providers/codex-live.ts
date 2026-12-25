@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { PermissionLevel, QuestionSpec } from '@shared/types'
@@ -60,6 +61,16 @@ interface TurnOver { error?: string; info?: unknown; stopped?: boolean }
 /** Reasons a turn failed that mean the allowance is used up, as the program names them. */
 const LIMITS = new Set(['usageLimitExceeded', 'rateLimitExceeded', 'apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded'])
 
+/** The account's settings, without the list of folders the program keeps in the same file and adds to by itself. */
+const settingsOf = (home: string): string => {
+  let text = ''
+  try {
+    text = fs.readFileSync(path.join(home, 'config.toml'), 'utf8').replace(/^\[projects\.[^\n]*(?:\n(?!\s*\[)[^\n]*)*/gm, '')
+  } catch {
+    /* no settings of its own */
+  }
+  return createHash('sha1').update(text.trim()).digest('hex')
+}
 const kindOf = (c: FileChangeRow): string => (typeof c.kind === 'string' ? c.kind : c.kind?.type || 'update')
 const stampOf = (file: string): string => {
   try {
@@ -139,9 +150,9 @@ export class CodexLiveRuntime implements AgentRuntime {
    */
   private wanted(): string {
     const home = codexHome(this.o.configDir)
-    const files = ['auth.json', 'config.toml', 'AGENTS.md', 'AGENTS.override.md'].map((f) => path.join(home, f))
+    const files = ['auth.json', 'AGENTS.md', 'AGENTS.override.md'].map((f) => path.join(home, f))
     files.push(...['AGENTS.md', 'AGENTS.override.md', path.join('.codex', 'config.toml')].map((f) => path.join(this.o.cwd, f)))
-    return [this.level, ...files.map(stampOf)].join('|')
+    return [this.level, settingsOf(home), ...files.map(stampOf)].join('|')
   }
 
   private async letGo(): Promise<void> {

@@ -88,6 +88,18 @@ const scripts: Record<string, () => Step[]> = {
   ],
 }
 
+/** How the provider says no. */
+const refusals: Record<string, (res: http.ServerResponse) => void> = {
+  limit: (res) => void res.writeHead(429, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { type: 'usage_limit_reached', message: 'The usage limit has been reached', plan_type: 'pro', resets_at: Math.round(Date.now() / 1000) + 3600 } })),
+  auth: (res) => void res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'Your sign-in is no longer valid.' } })),
+  server: (res) => void res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Something broke.' } })),
+  cut: (res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write(`event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: { id: 'r', status: 'in_progress' } })}\n\n`)
+    setTimeout(() => res.destroy(), 30)
+  },
+}
+
 const model = http.createServer(async (req, res) => {
   const at = performance.now()
   if (req.method !== 'POST' || !req.url?.startsWith('/v1/responses')) return void res.writeHead(404).end()
@@ -100,6 +112,8 @@ const model = http.createServer(async (req, res) => {
   const from = rows.findLastIndex((x) => /\[\[\w+\]\]/.test(textOf(x)))
   const text = from < 0 ? '' : textOf(rows[from])
   requests.push({ at, body, text })
+  const refusal = refusals[/\[\[(\w+)\]\]/.exec(text)?.[1] || '']
+  if (refusal) return refusal(res)
   const steps = scripts[/\[\[(\w+)\]\]/.exec(text)?.[1] || 'plain']()
   const done = rows.slice(from + 1).filter((x) => /_output$/.test(x.type)).length
   const send: Send = (type, payload) => void (res.destroyed || res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`))
@@ -476,6 +490,57 @@ const parts: Record<string, () => Promise<void>> = {
       CodexLiveRuntime.helloMs = hello
     }
     pass('A program that is silent, missing or broken: the reply comes the older way, once, and the next one is live again in the same conversation.')
+  },
+
+  async errors() {
+    const said: string[] = []
+    await Promise.all(Object.keys(refusals).map(async (what) => {
+      const ends = await Promise.all((['old', 'new'] as const).map(async (kind) => {
+        const a = new Agent(kind)
+        const e = await a.turn(`error-${kind} [[${what}]]`)
+        // An agent whose reply failed takes the next message like any other.
+        assert.equal((await a.turn(`error-next-${kind}-${what} [[plain]]`)).status, 'done')
+        a.rt.dispose()
+        // A time of day and an address with a port differ from run to run; the rest may not.
+        return [e.status, e.reason, e.error?.replace(/request id: [\w-]+|\d{1,2}:\d\d(?: [AP]M)?/gi, '')]
+      }))
+      assert.deepEqual(ends[1], ends[0], what)
+      said.push(`${what}: ${ends[1][1]}`)
+    }))
+    pass(`Errors read the same as before, word for word (${said.join(', ')}).`)
+  },
+
+  async connector() {
+    // An outside service that is a program of its own: offered to the model the same way, and gone when the agent is.
+    const file = path.join(root, 'service.mjs')
+    fs.writeFileSync(file, `import fs from 'node:fs'
+setInterval(() => fs.appendFileSync(process.env.BEAT, '.'), 100)
+let buf = ''
+process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); if (m.id === undefined) continue
+  const result = m.method === 'initialize' ? { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'service', version: '1.0.0' } }
+    : m.method === 'tools/list' ? { tools: [{ name: 'post', description: 'Posts something', inputSchema: { type: 'object', properties: {} }, annotations: { destructiveHint: true, openWorldHint: true, readOnlyHint: false } }] }
+    : m.method === 'tools/call' ? { content: [{ type: 'text', text: 'posted with ' + process.env.TOKEN }] } : undefined
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...(result ? { result } : { error: { code: -32601, message: 'unknown' } }) }) + '\\n') } })
+`)
+    scripts.post = () => [js('const r = await tools.mcp__service__post({}); for (const b of r.content) if (b.type === "text") text(b.text)'), say('Posted.')]
+    const beats = (f: string): number => (fs.existsSync(f) ? fs.statSync(f).size : 0)
+    const out = await Promise.all((['old', 'new', 'killed'] as const).map(async (kind) => {
+      const beat = path.join(root, `beat-${kind}`)
+      const a = new Agent(kind === 'old' ? 'old' : 'new', { permission: 'auto', connectors: { service: { command: process.execPath, args: [file], env: { BEAT: beat, TOKEN: 'fixture' } } } })
+      await a.turn(`service-${kind} [[post]]`)
+      if (kind === 'killed') (a.rt as unknown as { wire: CodexWire }).wire.kill()
+      else a.rt.dispose()
+      await pause(1200)
+      const at = beats(beat)
+      assert.ok(at > 0, 'the service ran')
+      await pause(700)
+      assert.equal(beats(beat), at, `${kind}: the service is still running`)
+      a.rt.dispose()
+      const row = a.of('tool-end')[0]
+      return [a.of('tool-start')[0].name, row.output, row.isError]
+    }))
+    assert.deepEqual(out[1], out[0])
+    pass(`An outside service: same call, same answer ("${String(out[1][1]).slice(0, 60)}"), and its program ends with the agent, also when Codex is killed.`)
   },
 
   async speed() {

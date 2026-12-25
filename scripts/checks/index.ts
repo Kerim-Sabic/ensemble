@@ -3,6 +3,7 @@
 import type { Checks } from './ctx'
 import integrity from './integrity'
 import away85 from './away85'
+import codexlive90 from './codexlive90'
 import resources from './resources'
 import routing from './routing'
 import trace from './trace'
@@ -273,4 +274,5 @@ export const CHECKS: [string, Checks][] = [
   ['Cleaning up old work copies, no room: a full disk and a second drive, everything stays where it is', fullDisk],
   ['Cleaning up old work copies, back again: staged work, a cut-off return, the same answer twice, a renamed project', backAgain],
   ['away85: while you were away, and a message moved to another chat', away85],
+  ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
 ]
