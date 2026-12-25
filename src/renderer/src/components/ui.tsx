@@ -234,6 +234,43 @@ export function MenuLabel({ children }: { children: ReactNode }) {
   return <DropdownMenu.Label className="px-2.5 pt-2 pb-1 text-[11px] font-medium tracking-wide text-ink-3">{children}</DropdownMenu.Label>
 }
 
+/** A few choices side by side inside a menu: one click sets it, and the menu stays open so the change is seen. */
+export function MenuStrip({ label, value, options, onPick, className }: { label: string; value: string; options: { value: string; label: string; says?: string }[]; onPick(value: string): void; className?: string }) {
+  return (
+    <DropdownMenu.RadioGroup
+      aria-label={label}
+      value={value}
+      onValueChange={onPick}
+      // A menu knows only up and down; these stand in a row.
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+        if (!step) return
+        const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitemradio]')]
+        all[all.indexOf(document.activeElement as HTMLElement) + step]?.focus()
+        e.preventDefault()
+        e.stopPropagation()
+      }}
+      className={cn('flex gap-px rounded-[9px] bg-surface-2 p-0.5 shadow-[inset_0_0_0_1px_var(--line)]', className)}
+    >
+      {options.map((o) => (
+        <DropdownMenu.RadioItem
+          key={o.value}
+          value={o.value}
+          aria-label={o.says || o.label}
+          onSelect={(ev) => ev.preventDefault()}
+          className={cn(
+            'flex h-7 min-w-0 flex-auto cursor-default items-center justify-center rounded-[7px] px-1.5 text-[11.5px] whitespace-nowrap text-ink-2 outline-none',
+            'data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[highlighted]:shadow-[inset_0_0_0_1px_var(--line-2)]',
+            'data-[state=checked]:bg-ink data-[state=checked]:font-medium data-[state=checked]:text-inverse',
+          )}
+        >
+          {o.label}
+        </DropdownMenu.RadioItem>
+      ))}
+    </DropdownMenu.RadioGroup>
+  )
+}
+
 export function MenuSeparator() {
   return <DropdownMenu.Separator className="mx-1.5 my-1 h-px bg-line" />
 }

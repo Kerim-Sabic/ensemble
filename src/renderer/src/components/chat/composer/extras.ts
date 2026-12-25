@@ -1,7 +1,7 @@
 // What goes with a message besides its text: a way of working, or making it a goal or a loop.
 // Kept per chat with the draft, so switching chats and back finds it as it was left.
 
-import type { GoalCheck, GoalInput, LoopInput, WorkMode } from '@shared/types'
+import type { GoalCheck, GoalInput, LoopInput, Pace, WorkMode } from '@shared/types'
 import { EVERY_PRESETS, GOCRAZY_NEEDS_ULTRA, MODE_INFO, everyLabel, parseCommand, parseEvery, type AppCommand } from '@shared/auto'
 
 export interface Extras {
@@ -23,6 +23,10 @@ export interface Extras {
   nudgeOff: boolean
   /** Max pinned on the new-chat screen (the chat's Ultra switch), before there is a chat to keep it. */
   ultra: boolean
+  /** The speed picked on the new-chat screen, for the same reason. null: standard. */
+  pace: Pace | null
+  /** The person wants this ready in about so many minutes. null: no limit. For this message only. */
+  readyIn: number | null
 }
 
 export const NO_EXTRAS: Extras = {
@@ -37,7 +41,19 @@ export const NO_EXTRAS: Extras = {
   maxRuns: null,
   nudgeOff: false,
   ultra: false,
+  pace: null,
+  readyIn: null,
 }
+
+/** "Ready in": the times on offer. */
+export const READY_IN: { minutes: number | null; label: string }[] = [
+  { minutes: null, label: 'No limit' },
+  { minutes: 10, label: '10 min' },
+  { minutes: 20, label: '20 min' },
+  { minutes: 45, label: '45 min' },
+  { minutes: 90, label: '1.5 h' },
+]
+export const readyLabel = (minutes: number): string => READY_IN.find((r) => r.minutes === minutes)?.label || (minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 6) / 10} h`)
 
 export const TIME_LIMITS: { minutes: number | null; label: string }[] = [
   { minutes: null, label: 'No time limit' },

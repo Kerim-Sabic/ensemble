@@ -48,6 +48,21 @@ export function dueMark<M>(marks: { mark: M; at: number }[], told: ReadonlySet<M
 /** When to look again. */
 export const nextMark = (marks: { at: number }[], now: number): number | null => marks.find((m) => m.at > now)?.at ?? null
 
+export interface Left {
+  /** "12 min left", "Time is up", "3 min over". */
+  text: string
+  tone: 'plenty' | 'near' | 'over'
+}
+
+/** What is left of the time, in the fewest words. The last fifth counts as near. */
+export function leftOf(box: TimeBox, now: number): Left {
+  const left = box.at - now
+  const min = Math.abs(left) / MIN
+  const say = (n: number): string => (n < 90 ? `${n} min` : `${Math.round(n / 6) / 10} h`)
+  if (left > 0) return { text: `${say(Math.ceil(min))} left`, tone: left <= span(box) * 0.2 ? 'near' : 'plenty' }
+  return { text: min < 1 ? 'Time is up' : `${say(Math.floor(min))} over`, tone: 'over' }
+}
+
 /** Delivered in time? "About": a twentieth of the time, and a minute at most, is not late. */
 export const metIn = (box: TimeBox, when: number): boolean => when <= box.at + Math.min(MIN, span(box) * 0.05)
 

@@ -5,6 +5,7 @@
 import { useMemo, useRef } from 'react'
 import { PROVIDER_NAMES, type Account, type Task } from '@shared/types'
 import { supplyNow } from '@shared/failover'
+import { jobWords } from '@shared/own-work'
 import { agentKey, isBusy, useStore } from '@/store'
 import { useLazyStore } from '@/lib/lazy'
 import { friendlyError } from '@/lib/friendlyError'
@@ -83,10 +84,11 @@ export function useFacts(chatId: string, team: Account[], leadId: string | undef
       const trouble = supply?.state === 'out' ? (supply.until ? `Out of usage until ${clock(supply.until)}` : 'Out of usage') : supply?.state === 'low' ? 'Nearly out of usage' : ''
       const waits = (): string => waitsFor(task, 'waiting', tasks, (id) => s.members[id]?.name)
       const helpers = (): string => nameList((out.get(a.id) || []).map((id) => s.members[id]?.name || ''))
+      const own = isBusy(st) ? undefined : st?.waitsFor
       let now = ''
       if (status === 'off') now = 'Sign in to bring it back'
       else if (status === 'needs') now = st?.activity || 'Wants your OK to go on'
-      else if (status === 'working') now = isBusy(st) ? st?.activity || 'Thinking' : task?.holding || out.has(a.id) ? `Waiting for ${helpers() || 'its helpers'}` : 'Getting started'
+      else if (status === 'working') now = isBusy(st) ? st?.activity || 'Thinking' : own?.length ? `Waiting for ${jobWords(own)}` : task?.holding || out.has(a.id) ? `Waiting for ${helpers() || 'its helpers'}` : 'Getting started'
       else if (status === 'problem') now = friendlyError(st?.error).text || 'Stopped before it finished'
       else if (status === 'queued') now = waits() ? `Waiting for ${waits()}` : task?.parkedUntil ? `Starts at ${clock(task.parkedUntil)}` : 'Next in line'
       else if (status === 'done') now = 'Reported back'
@@ -109,7 +111,7 @@ export function useFacts(chatId: string, team: Account[], leadId: string | undef
         taskId: task?.id || '',
         brief: task && task.brief !== task.title ? plain(task.brief.slice(0, 260)) : '',
         model: effort && effort !== 'ultra' ? `${model} · ${effortLabel(effort)}` : model,
-        since: status === 'working' || status === 'needs' ? st?.turnStartedAt || task?.startedAt || 0 : 0,
+        since: status === 'working' || status === 'needs' ? own?.[0]?.since || st?.turnStartedAt || task?.startedAt || 0 : 0,
         took: task?.startedAt && task.finishedAt ? task.finishedAt - task.startedAt : 0,
         carries,
         carriesBusy,

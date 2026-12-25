@@ -2,10 +2,11 @@ import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
 import { memo, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldQuestion, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldQuestion, Timer, UserPlus, X } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn } from '@shared/tools'
 import { closedNoticeText } from '@shared/asks'
+import { clockTime } from '@shared/timebox'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
 import { agentKey, useStore } from '@/store'
@@ -137,6 +138,11 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
           <div className="selectable rounded-[18px] rounded-br-[6px] bg-surface-2 px-4 py-2.5 text-[14.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] shadow-[inset_0_0_0_1px_var(--line)]">
             {item.text}
           </div>
+        </div>
+      )}
+      {!!item.readyBy && (
+        <div className="mt-1 flex items-center gap-1 text-[11.5px] text-ink-3" data-ready-by>
+          <Timer aria-hidden className="size-3" strokeWidth={2} />Ready by {clockTime(item.readyBy)}
         </div>
       )}
       {!waiting && (item.delivery === 'pending' || item.delivery === 'unconfirmed') && (

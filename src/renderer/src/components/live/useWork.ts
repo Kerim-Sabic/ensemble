@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { runsOf, stretchesOf, type Run, type Stretch } from '@shared/worktime'
-import { agentKey, isBusy, leadOf, useStore, useTeam } from '@/store'
+import { agentKey, atWork, leadOf, useStore, useTeam } from '@/store'
 
 // What the live view needs from the store: everyone's rows and states, the pieces of work they add up to, and who did
 // what when. Read a few times a second at most, however fast the store changes; what an agent is writing at this
@@ -54,7 +54,7 @@ function useBeat(chatId: string, team: Account[]): number {
     })
     const clock = setInterval(() => {
       const s = useStore.getState()
-      if (!document.hidden && keys.some((k) => isBusy(s.agents[k]))) setN((x) => x + 1)
+      if (!document.hidden && keys.some((k) => atWork(s.agents[k]))) setN((x) => x + 1)
     }, 1000)
     setN((x) => x + 1)
     return () => {

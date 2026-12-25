@@ -41,6 +41,8 @@ export function statusOf(a: Account, st: AgentState | undefined, task: Task | un
   if (st?.phase === 'waiting') return 'needs'
   if (st && st.phase !== 'idle' && st.phase !== 'error') return 'working'
   if (st?.phase === 'error') return 'problem'
+  // Its reply is over, but not its work: a command it started still runs.
+  if (st?.waitsFor?.length) return 'working'
   if (task?.status === 'running') return 'working'
   if (task?.status === 'queued') return 'queued'
   if (task?.status === 'failed' || task?.status === 'interrupted') return 'problem'

@@ -1,42 +1,18 @@
-import { DropdownMenu } from 'radix-ui'
 import type { Account } from '@shared/types'
 import { useStore } from '@/store'
-import { EFFORT_HINT, PERSISTENT, api, cn, effortLabel } from '@/lib/util'
+import { EFFORT_HINT, PERSISTENT, api, effortLabel } from '@/lib/util'
+import { MenuStrip } from './ui'
 
 /** Every effort of a model side by side, inside a menu: one click sets it, and the menu stays open so the change is seen. */
 export function EffortStrip({ efforts, value, onPick }: { efforts: string[]; value: string; onPick(effort: string | null): void }) {
   return (
-    <DropdownMenu.RadioGroup
-      aria-label="Effort"
+    <MenuStrip
+      label="Effort"
       value={value}
-      onValueChange={(v) => onPick(v || null)}
-      // A menu knows only up and down; these stand in a row.
-      onKeyDown={(e) => {
-        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
-        if (!step) return
-        const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitemradio]')]
-        all[all.indexOf(document.activeElement as HTMLElement) + step]?.focus()
-        e.preventDefault()
-        e.stopPropagation()
-      }}
-      className="mx-1.5 flex gap-px rounded-[9px] bg-surface-2 p-0.5 shadow-[inset_0_0_0_1px_var(--line)]"
-    >
-      {['', ...efforts].map((e) => (
-        <DropdownMenu.RadioItem
-          key={e}
-          value={e}
-          aria-label={e ? effortLabel(e) : 'Default'}
-          onSelect={(ev) => ev.preventDefault()}
-          className={cn(
-            'flex h-7 min-w-0 flex-auto cursor-default items-center justify-center rounded-[7px] px-1.5 text-[11.5px] text-ink-2 outline-none',
-            'data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[highlighted]:shadow-[inset_0_0_0_1px_var(--line-2)]',
-            'data-[state=checked]:bg-ink data-[state=checked]:font-medium data-[state=checked]:text-inverse',
-          )}
-        >
-          {e === 'xhigh' ? 'Extra' : e ? effortLabel(e) : 'Default'}
-        </DropdownMenu.RadioItem>
-      ))}
-    </DropdownMenu.RadioGroup>
+      options={['', ...efforts].map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra' : e ? effortLabel(e) : 'Default', says: e ? effortLabel(e) : 'Default' }))}
+      onPick={(v) => onPick(v || null)}
+      className="mx-1.5"
+    />
   )
 }
 

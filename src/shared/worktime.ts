@@ -4,6 +4,7 @@
 // accounts for inside a reply is the model's own, and says so.
 
 import type { AgentState, Item, Task } from './types'
+import { jobWords } from './own-work'
 import { describeTool, toolLine } from './tools'
 
 /** What kind of work a stretch of time was. Few on purpose: they are told apart by colour. */
@@ -157,6 +158,9 @@ export function stretchesOf(items: Item[], state: AgentState | undefined, now: n
     }
     if (w.to > at) push(out, { id: `rest-${at}`, kind: 'think', from: at, to: w.to, text: 'Thinking', ...(w.live ? { live: true } : {}) })
   }
+  // Its reply is over, but not its work: something it left running goes on.
+  const last = wins[wins.length - 1]
+  if (state?.waitsFor?.length && !last.live) push(out, { id: 'waits', kind: 'wait', from: Math.max(last.to, since), to: now, text: `Waiting for ${jobWords(state.waitsFor)}`, live: true })
   return out
 }
 
@@ -205,16 +209,22 @@ const firstLine = (text: string): string => {
 
 /** Every piece of work in a chat, oldest first. */
 export function runsOf(rows: Record<string, Item[]>, states: Record<string, AgentState | undefined>, tasks: Pick<Task, 'createdAt' | 'finishedAt' | 'status'>[], now: number): Run[] {
-  const spans: { from: number; to: number; live?: boolean }[] = []
+  const spans: { from: number; to: number; live?: boolean; /** Nobody asked for it: the agent went on by itself when a command it had left running ended. */ own?: boolean }[] = []
   const asked: { id: string; ts: number; text: string }[] = []
   for (const [who, items] of Object.entries(rows)) {
+    let own = false
     for (const it of items) {
-      if (it.kind === 'turn' && it.durationMs > 0) spans.push({ from: it.ts - it.durationMs, to: it.ts })
-      else if (it.kind === 'user' && !it.queued && !it.withdrawn && !it.unsent && it.text.trim()) asked.push({ id: it.id, ts: it.ts, text: it.text })
+      if (it.kind === 'user' || it.kind === 'peer' || it.kind === 'auto') own = false
+      if (it.kind === 'turn') {
+        if (it.durationMs > 0) spans.push({ from: it.ts - it.durationMs, to: it.ts, own })
+        own = true
+      } else if (it.kind === 'user' && !it.queued && !it.withdrawn && !it.unsent && it.text.trim()) asked.push({ id: it.id, ts: it.ts, text: it.text })
       else if (it.kind === 'auto' && it.event === 'run') asked.push({ id: it.id, ts: it.ts, text: it.text || it.title })
     }
     const st = states[who]
     if (st?.turnStartedAt && st.phase !== 'idle' && st.phase !== 'error') spans.push({ from: st.turnStartedAt, to: Math.max(now, st.turnStartedAt + 1), live: true })
+    // Its reply ended, but it goes on once something it left running ends.
+    else if (st?.waitsFor?.length) spans.push({ from: Math.min(...st.waitsFor.map((w) => w.since)), to: now, live: true })
   }
   for (const t of tasks) {
     if (t.status === 'running' || t.status === 'queued') spans.push({ from: t.createdAt, to: now, live: true })
@@ -228,7 +238,7 @@ export function runsOf(rows: Record<string, Item[]>, states: Record<string, Agen
   const out: Run[] = []
   for (const s of spans) {
     const last = out[out.length - 1]
-    if (last && s.from <= last.to + JOIN_MS && !(s.from > last.to && fresh(s.from, last.to))) {
+    if (last && (s.own || s.from <= last.to + JOIN_MS) && !(s.from > last.to && fresh(s.from, last.to))) {
       last.to = Math.max(last.to, s.to)
       last.live = last.live || !!s.live
     } else out.push({ id: '', from: s.from, to: s.to, live: !!s.live, title: '' })

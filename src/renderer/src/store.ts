@@ -24,6 +24,7 @@ import type {
   LoginProgress,
   LoopInput,
   MemoryNote,
+  Pace,
   ScreenKind,
   ScreenState,
   SendRequest,
@@ -200,6 +201,10 @@ export interface SendOptions {
   loop?: Partial<LoopInput>
   /** Turn Ultra on for the chat this message starts (Ultra picked before the chat existed). */
   ultra?: boolean
+  /** The speed of the chat this message starts, picked before it existed. */
+  pace?: Pace
+  /** Ready in about so many minutes (SendRequest.readyIn). */
+  readyIn?: number
   /** A Live answers control sent this (a choice, a form, a mini app's offer), not the person typing. */
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
@@ -841,6 +846,7 @@ export const useStore = create<State>((set, get) => {
           // Someone other than the usual lead was picked to lead this one.
           if (s.draftLead && s.draftLead === target) await api.setChatLead(chat.id, target).then((c) => Object.assign(chat, c))
           if (opts?.ultra) await api.setUltra(chat.id, true).then((c) => Object.assign(chat, c))
+          if (opts?.pace) await api.setPace(chat.id, opts.pace).then((c) => Object.assign(chat, c))
           set((st) => {
             // The person may have moved on while the chat was being made (another chat, another project, another
             // view): the new chat is added where it belongs, and the screen stays where they are.
@@ -864,12 +870,18 @@ export const useStore = create<State>((set, get) => {
         else if (opts?.loop) req.loop = opts.loop
         if (opts?.fromControl) req.fromControl = true
         if (opts?.thorough) req.thorough = true
+        if (opts?.readyIn && !req.fromControl) req.readyIn = opts.readyIn
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
         if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview && !req.scope) {
           if (opts.liveGemini) req.liveGemini = true
+          // The time is the work's, so it is set on the work under way before the words reach it.
+          if (req.readyIn) {
+            await api.setTimeBox(chatId, req.readyIn)
+            delete req.readyIn
+          }
           const how = await api.steer(req)
           if (how === 'sent' && req.liveGemini && isBusy(get().agents[key(chatId, target)]))
             get().toast('Gemini could not take this mid-reply. It is queued.')
@@ -1037,6 +1049,10 @@ export function useAccounts(): Account[] {
 }
 
 export const isBusy = (st: AgentState | undefined): boolean => !!st && st.phase !== 'idle' && st.phase !== 'error'
+/** Its reply has ended, but it goes on by itself once something it left running (a command, a helper) ends. */
+export const isWaiting = (st: AgentState | undefined): boolean => !!st?.waitsFor?.length && !isBusy(st)
+/** Work of its is under way, in a reply or in something it waits for. */
+export const atWork = (st: AgentState | undefined): boolean => isBusy(st) || !!st?.waitsFor?.length
 
 // ───────────── narrow looks at the agents ─────────────
 // `s.agents` is replaced on every move any agent makes, dozens of times a second with a big team.
@@ -1049,7 +1065,7 @@ const ROW = '\u0002'
 /** Who is at work in each chat, as text that changes only when that does. Exported for measuring. */
 export function liveSignature(s: Pick<State, 'agents'>): string {
   const out: string[] = []
-  for (const st of Object.values(s.agents)) if (isBusy(st)) out.push(`${st.chatId}${SEP}${st.accountId}${SEP}${st.phase === 'waiting' ? 1 : 0}`)
+  for (const st of Object.values(s.agents)) if (atWork(st)) out.push(`${st.chatId}${SEP}${st.accountId}${SEP}${st.phase === 'waiting' ? 1 : 0}`)
   return out.join(ROW)
 }
 
@@ -1079,7 +1095,7 @@ export function workSummary(s: Pick<State, 'agents'>): { working: number; chats:
   let waiting = false
   const chats = new Set<string>()
   for (const st of Object.values(s.agents)) {
-    if (!isBusy(st)) continue
+    if (!atWork(st)) continue
     working++
     chats.add(st.chatId)
     if (st.phase === 'waiting') waiting = true

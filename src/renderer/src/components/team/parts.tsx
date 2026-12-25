@@ -55,6 +55,9 @@ const watch = (f: () => void): (() => void) => {
   }
 }
 
+/** Something that changes with the time, looked at once a second and drawn again only when it reads differently. */
+export const useEachSecond = <T extends string | number>(read: () => T): T => useSyncExternalStore(watch, read)
+
 /** How long something has been under way; only this bit of text is drawn again each second. */
 export function Since({ at, className }: { at: number; className?: string }) {
   useSyncExternalStore(watch, () => second)

@@ -54,7 +54,7 @@ export const isNewSlot = (slot: string): boolean => slot.startsWith('new:')
 
 /** Words, files, or a goal, loop or way of working set up in the box itself. */
 export const hasBox = (d: Pick<Draft, 'text' | 'attachments' | 'extras'> | undefined): boolean =>
-  !!d && (!!d.text.trim() || d.attachments.length > 0 || d.extras.kind !== null || d.extras.mode !== 'chat' || d.extras.ultra)
+  !!d && (!!d.text.trim() || d.attachments.length > 0 || d.extras.kind !== null || d.extras.mode !== 'chat' || d.extras.ultra || !!d.extras.pace || !!d.extras.readyIn)
 
 /** Something worth keeping: what is in the box, or a message set aside. */
 export const worthKeeping = (d: Draft | undefined): d is Draft => !!d && (hasBox(d) || !!d.aside?.length)

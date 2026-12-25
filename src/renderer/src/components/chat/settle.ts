@@ -26,6 +26,8 @@ export interface TurnEnd {
   interim: boolean
   /** When that work began: when the message or the task that set it off was taken up. 0 when the rows do not reach back to it. */
   from: number
+  /** When the person wanted it ready, where they gave a time. */
+  due?: number
 }
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
@@ -222,15 +224,16 @@ export function settle(
     let closed = p.start // one past its last turn row
     let end = ''
     const from = p.begin ? Math.max(p.begin.ts, before) : 0
+    const due = p.begin?.kind === 'user' && p.begin.readyBy ? { due: p.begin.readyBy } : undefined
     for (let i = p.start; i < p.end; i++) {
       const b = blocks[i]
       if (b.type !== 'item' || b.item.kind !== 'turn') continue
       closed = i + 1
-      if (end) ends.set(end, { interim: true, from })
+      if (end) ends.set(end, { interim: true, from, ...due })
       end = b.item.id
       before = b.item.ts
     }
-    if (end) ends.set(end, { interim: !over, from })
+    if (end) ends.set(end, { interim: !over, from, ...due })
     if (p.begin) out.push(blocks[p.start - 1])
     if (over && (o.fresh || (o.free && !latest))) o.may.add(p.key)
     if (!o.may.has(p.key)) {

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
-import { agentKey, leadOf, useStore } from '@/store'
+import { agentKey, isWaiting, leadOf, useStore } from '@/store'
 import { accentVars, cn } from '@/lib/util'
 import { useStreamed } from '@/lib/streams'
 import { mediaPathsIn } from '@shared/tools'
@@ -76,6 +76,7 @@ const Row = memo(function Row({
   active,
   interim,
   from,
+  due,
   shown,
   onOpen,
   onToggle,
@@ -87,9 +88,10 @@ const Row = memo(function Row({
   account: Account | undefined
   isLead: boolean
   active: boolean
-  /** For the end of a turn: the same work went on after it, and when that work began. */
+  /** For the end of a turn: the same work went on after it, when that work began, and when the person wanted it ready. */
   interim: boolean
   from: number
+  due: number
   shown: Set<string>
   onOpen(id: string): void
   onToggle(key: string, open: boolean): void
@@ -148,7 +150,7 @@ const Row = memo(function Row({
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':
-      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} compact={compact} />
+      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} />
     default:
       return null
   }
@@ -206,6 +208,8 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     return kept
   }), [items, k])
   const busy = !!state && state.phase !== 'idle' && state.phase !== 'error'
+  /** Between two replies of the same work: a command it started still runs. */
+  const resting = isWaiting(state)
   /** At the latest message, and following it. */
   const stick = useRef(true)
   // Tasks still under way, as one string: work that waits for one of them is not over.
@@ -216,12 +220,12 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   const { blocks: view, ends } = useMemo(() => timed('T.settle', () => {
     if (folds.current.k !== k) folds.current = { k, kept: new Map(), may: new Set(), fresh: true }
     const f = folds.current
-    const next = settle(built, { busy, going: new Set(out ? out.split(' ') : []), hand: byHand, may: f.may, fresh: f.fresh, free: stick.current, prev: f.kept })
+    const next = settle(built, { busy: busy || resting, going: new Set(out ? out.split(' ') : []), hand: byHand, may: f.may, fresh: f.fresh, free: stick.current, prev: f.kept })
     f.kept = next.kept
     if (built.length) f.fresh = false
     return next
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [built, busy, k, out, turned])
+  }), [built, busy, resting, k, out, turned])
   // Media that already has a row of its own, so a reply mentioning it does not show it twice.
   const mediaSig = useMemo(() => timed('T.media', () => view.flatMap((b) => (b.type === 'item' && b.item.kind === 'image' ? [b.item.path.toLowerCase()] : [])).join('\n')), [view])
   const onShow = useMemo(() => new Set(mediaSig ? mediaSig.split('\n') : []), [mediaSig])
@@ -444,7 +448,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
             const end = b.type === 'item' && b.item.kind === 'turn' ? ends.get(b.item.id) : undefined
             return (
               <div key={b.key} data-b={b.key} data-item={b.key} data-items={idsOf(b).join(' ')} data-seen={seen.has(b.key) ? '' : undefined}>
-                <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} interim={!!end?.interim} from={end?.from || 0} shown={onShow} onOpen={open} onToggle={toggle} />
+                <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} interim={!!end?.interim} from={end?.from || 0} due={end?.due || 0} shown={onShow} onOpen={open} onToggle={toggle} />
               </div>
             )
           })}

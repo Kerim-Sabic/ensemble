@@ -708,8 +708,11 @@ export function SettingsDialog() {
               onChange={(v) => set({ maxPerAgent: Number(v) })}
             />
           </SRow>
-          <SRow label="Keep team talk light" keywords="messages chatter usage tokens cheaper questions" hint="Quick questions between teammates are answered on each one's lightest model, and notes and finished reports wait to be read together instead of waking someone each time. Saves allowance; the work itself is not affected.">
+          <SRow label="Keep team talk light" keywords="messages chatter usage tokens cheaper questions" hint="Quick questions between teammates are answered on each one's lightest model, and a note to someone who is free may wait up to a minute for others to join it. Saves allowance; the work itself is not affected.">
             <Toggle checked={settings.lightTalk} onChange={(lightTalk) => set({ lightTalk })} label="Keep team talk light" />
+          </SRow>
+          <SRow label="Read finished reports together" keywords="results wait batch slow fast speed allowance" hint="Off, the lead gets each report as soon as it is in, so your answer comes sooner. On, finished reports wait until all of them are in, which saves some allowance.">
+            <Toggle checked={!!settings.holdReports} onChange={(holdReports) => set({ holdReports })} label="Read finished reports together" />
           </SRow>
           <SRow label="Shared memory" keywords="remember memories forget context" hint="Let the team keep notes between chats.">
             <Toggle checked={settings.memoryEnabled} onChange={(memoryEnabled) => set({ memoryEnabled })} label="Shared memory" />

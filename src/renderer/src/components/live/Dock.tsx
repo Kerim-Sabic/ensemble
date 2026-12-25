@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpRight, ChevronDown, Clock3, Hand, Hourglass } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { activeRuns, runActivity } from '@shared/run-activity'
-import { agentKey, focusOf, isBusy, leadOf, useChatAgents, useStore } from '@/store'
+import { jobWords } from '@shared/own-work'
+import { agentKey, focusOf, isBusy, isWaiting, leadOf, useChatAgents, useStore } from '@/store'
 import { accentVars, cn } from '@/lib/util'
 import { planFrom } from '@/lib/derive'
 import { labelOf } from '@/lib/scene'
@@ -17,6 +18,7 @@ import { RunDetails } from '../chat/RunStatus'
 import { revealItem } from '../chat/Transcript'
 import { Counts, Tile, useScene } from './AgentWindow'
 import { SceneView } from './SceneView'
+import { TimeLeft } from './TimeLeft'
 import { openWork } from './open'
 import './live.css'
 
@@ -113,7 +115,8 @@ function Now({ chatId, run, account }: { chatId: string; run: AgentState; accoun
   )
 }
 
-function Dock({ chatId, runs, slim }: { chatId: string; runs: AgentState[]; slim?: boolean }) {
+/** `rests`: agents whose reply has ended while something they left running goes on. They are named when nobody is at work. */
+function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[]; rests: AgentState[]; slim?: boolean }) {
   rendered('LiveDock')
   const members = useStore((s) => s.members)
   const lead = useStore((s) => leadOf(s, chatId))
@@ -142,6 +145,7 @@ function Dock({ chatId, runs, slim }: { chatId: string; runs: AgentState[]; slim
   const shown = order.current
 
   const first = runs[0]
+  const rest = first ? undefined : rests[0]
   const quiet = useQuiet(busy.length === 1 ? first : undefined)
   const needs = runs.filter((r) => r.phase === 'waiting')
   const who = first && members[first.accountId]
@@ -158,13 +162,13 @@ function Dock({ chatId, runs, slim }: { chatId: string; runs: AgentState[]; slim
   const says = needs.length ? `${members[needs[0].accountId]?.name || 'A teammate'} needs you` : many ? `${shown.length} at work` : ''
   return (
     <section className="ld" data-needs={needs.length > 0 || undefined} data-many={many || undefined} aria-label="At work now">
-      <span role="status" className="sr-only">{says || (who ? `${who.name} is at work` : '')}</span>
+      <span role="status" className="sr-only">{says || (who ? `${who.name} is at work` : rest ? `${members[rest.accountId]?.name || 'A teammate'} is waiting for something it started` : '')}</span>
       <div className="ld-head">
         {needs.length > 0 ? (
           <Hand className="size-4 shrink-0 text-warn" strokeWidth={2} />
-        ) : !first ? (
+        ) : !first && !rest ? (
           <Clock3 className="size-4 shrink-0 text-ink-3" strokeWidth={1.9} />
-        ) : quiet ? (
+        ) : quiet || rest ? (
           <Hourglass className="size-4 shrink-0 text-ink-3" strokeWidth={1.9} />
         ) : many ? (
           <OrbStack accounts={shown.map((id) => members[id]).filter((a) => !!a).map((a) => ({ ...a, live: true }))} size={17} max={4} />
@@ -176,6 +180,11 @@ function Dock({ chatId, runs, slim }: { chatId: string; runs: AgentState[]; slim
             <>
               <span className="shrink-0 font-medium text-ink">{says}</span>
               <span className="min-w-0 truncate">{needs[0].activity}</span>
+            </>
+          ) : rest ? (
+            <>
+              <span className="shrink-0 font-medium text-ink">{members[rest.accountId]?.name || 'A teammate'}</span>
+              <span className="min-w-0 truncate">is waiting for {jobWords(rest.waitsFor || [])}</span>
             </>
           ) : !first ? (
             <span className="truncate">{waiting ? taskLabel(waiting) : 'Nothing under way'}</span>
@@ -189,6 +198,7 @@ function Dock({ chatId, runs, slim }: { chatId: string; runs: AgentState[]; slim
           )}
         </div>
         {quiet && !needs.length && <span className="ld-quiet">{quiet}</span>}
+        {rest && <span className="ld-quiet">Goes on by itself</span>}
         {needs.length > 0 && (
           <button type="button" className="ld-act ld-act-first" onClick={() => show(needs[0])}>
             Answer <ArrowUpRight className="size-3.5" />
@@ -200,12 +210,15 @@ function Dock({ chatId, runs, slim }: { chatId: string; runs: AgentState[]; slim
           </button>
         )}
         {work.count > 1 ? <Progress done={work.done} total={work.count} what={`${work.summary} · tasks handed out`} /> : steps > 1 ? <Progress done={Number(done) || 0} total={steps} what="Steps of the plan" /> : null}
+        <TimeLeft chatId={chatId} />
         {first && begin ? (
           <RunDetails runs={runs}>
             <button type="button" className="ld-clock" aria-label="Run details" title="How each of them is getting on">
               <Since at={begin} />
             </button>
           </RunDetails>
+        ) : rest?.waitsFor?.[0] ? (
+          <span className="ld-since" title="How long that has been running"><Since at={rest.waitsFor[0].since} /></span>
         ) : null}
         <Tip label="Watch the work" kbd="Ctrl 2" side="top">
           <button type="button" className="ld-act ld-watch" onClick={() => openWork()}>
@@ -238,10 +251,11 @@ export const LiveDock = memo(function LiveDock({ chatId, slim }: { chatId: strin
   const states = useChatAgents(chatId)
   const focus = useStore(focusOf)
   const now = useMemo(() => activeRuns(states, focus), [states, focus])
+  const rests = useMemo(() => Object.values(states).filter(isWaiting), [states])
   const out = useStore((s) => !!s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued'))
   const last = useRef(now)
   if (now.length) last.current = now
-  const on = now.length > 0 || out
+  const on = now.length > 0 || rests.length > 0 || out
   const held = useHeld(on, 700)
   return (
     <AnimatePresence initial={false}>
@@ -254,7 +268,7 @@ export const LiveDock = memo(function LiveDock({ chatId, slim }: { chatId: strin
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           className="mx-auto w-full max-w-[820px] shrink-0 overflow-hidden px-7"
         >
-          <Dock chatId={chatId} runs={now.length || out ? now : last.current} slim={slim} />
+          <Dock chatId={chatId} runs={now.length || rests.length || out ? now : last.current} rests={rests} slim={slim} />
         </motion.div>
       )}
     </AnimatePresence>

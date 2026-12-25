@@ -321,6 +321,10 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .ld-track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width 0.5s var(--ease-out); }
 .ld-clock { flex-shrink: 0; min-width: 34px; height: 24px; padding: 0 6px; border-radius: 7px; color: var(--ink-2); text-align: right; }
 .ld-clock:hover, .ld-clock[data-state='open'] { background: var(--hover); color: var(--ink); }
+.ld-since { flex-shrink: 0; padding: 0 6px; color: var(--ink-2); }
+.ld-left { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; height: 24px; padding: 0 8px 0 7px; border-radius: 12px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-2); background: var(--surface-2); }
+.ld-left:hover, .ld-left[data-state='open'] { background: var(--surface-3); color: var(--ink); }
+.ld-left[data-tone='near'], .ld-left[data-tone='over'] { color: var(--warn); background: var(--warn-soft); }
 .ld-act { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .ld-act:hover { background: var(--hover); color: var(--ink); }
 .ld-act-first { background: var(--ink); color: var(--inverse); box-shadow: none; }
@@ -334,6 +338,8 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .ld-peek:hover { box-shadow: 0 0 0 1px color-mix(in oklab, var(--a2) 50%, var(--line)); }
 .ld :is(button, [role='slider']):focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 @container (max-width: 640px) { .ld-windows .lv-tile:nth-child(n + 4) { display: none; } .ld-track { display: none; } }
+/* Two times side by side say too much on a narrow strip: the one that was asked for stays. */
+@container (max-width: 560px) { .ld-left ~ .ld-clock { display: none; } }
 @container (max-width: 480px) { .ld-windows .lv-tile:nth-child(n + 3) { display: none; } .ld-quiet, .ld-progress { display: none; } }
 /* On a low window the chat needs the room more. */
 @media (max-height: 640px) { .ld-windows, .ld-peek { display: none; } }

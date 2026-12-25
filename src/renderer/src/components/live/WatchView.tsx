@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, LayoutGrid, PanelRight } from 'lucide-react'
 import { stretchAt } from '@shared/worktime'
+import { jobWords } from '@shared/own-work'
 import { agentKey, isBusy, useStore } from '@/store'
 import { cn, duration } from '@/lib/util'
 import { interestOf, pickStage, sceneOf } from '@/lib/scene'
@@ -120,6 +121,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const steps = !others.length && !narrow
   const grid = ui.layout === 'grid' && !over && working.length > 1
   const n = working.length
+  const rests = n ? undefined : team.find((a) => states[a.id]?.waitsFor?.length)
   const restLine = (id: string): string | undefined => {
     if (at === null) return undefined
     const lane = lanes.find((l) => l.account.id === id)?.lane
@@ -142,7 +144,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           <>
             <span className="lv-live"><i />Live</span>
             <span className="truncate">
-              {n > 1 ? `${n} at work` : n === 1 ? `${working[0].name} is at work` : 'Getting started'}
+              {n > 1 ? `${n} at work` : n === 1 ? `${working[0].name} is at work` : rests ? `${rests.name} is waiting for ${jobWords(states[rests.id]?.waitsFor || [])}` : 'Getting started'}
               <span className="text-ink-3"> · <Since at={begin} /></span>
             </span>
           </>

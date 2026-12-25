@@ -2,6 +2,7 @@ import { memo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight, CircleAlert, CircleCheck, CircleStop, ShieldCheck, Undo2 } from 'lucide-react'
 import type { Item } from '@shared/types'
+import { clockTime, minutes } from '@shared/timebox'
 import { evidenceLine, evidenceShown, evidenceStamp, evidenceWanted } from '@shared/trace'
 import { agentKey, leadOf, useStore } from '@/store'
 import { api, baseName, cn, duration, effortLabel } from '@/lib/util'
@@ -116,7 +117,7 @@ function partsOf(line: string): string[] {
   return told.length ? told : all
 }
 
-export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, compact }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; compact?: boolean }) {
+export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, due, compact }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean }) {
   rendered('EndRow')
   const latest = useStore((s) => s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'turn')?.id === item.id)
   const isLead = useStore((s) => leadOf(s, chatId)?.id === accountId)
@@ -153,7 +154,9 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const bad = parts.some((p) => / failed$/.test(p))
   const Icon = item.status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
   const time = duration(took)
-  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : item.status === 'interrupted' ? `Stopped after ${time}` : item.status === 'error' ? `Ended after ${time}` : `Done in ${time}`
+  // Said only of work the person gave a time. "About": a minute more is still in time.
+  const kept = !due ? '' : item.ts <= due + 60_000 ? ', in time' : `, ${minutes(item.ts - due)} late`
+  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : item.status === 'interrupted' ? `Stopped after ${time}` : item.status === 'error' ? `Ended after ${time}` : `Done in ${time}${kept}`
   const model = [item.model, item.requestedEffort ? `${effortLabel(item.requestedEffort)} effort` : '', item.tokens ? `${compactNumber(item.tokens)} tokens` : ''].filter(Boolean).join(' · ')
   const show = (): void => {
     const run = runAt(chatId, item.ts)
@@ -163,7 +166,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
     <div className={cn('end', quiet && 'end-quiet', !latest && 'end-old', compact && 'end-compact')} data-end-row={quiet ? 'quiet' : item.status}>
       <div className="end-line">
         {!quiet && !item.eased && <Icon aria-hidden className={cn('end-icon', bad ? 'text-bad' : parts.length > 0 && !ev?.uncertain.length && item.status === 'done' && 'text-ok')} strokeWidth={2} />}
-        <Tip side="top" label={<>Who did what, and where the time went{model && <span className="block font-normal opacity-70">{model}</span>}</>}>
+        <Tip side="top" label={<>Who did what, and where the time went{due > 0 && <span className="block font-normal opacity-70">You wanted it by {clockTime(due)}</span>}{model && <span className="block font-normal opacity-70">{model}</span>}</>}>
           <button type="button" className="end-time tabular" onClick={show}>{said}</button>
         </Tip>
         {item.undone && <span className="shrink-0">changes undone</span>}

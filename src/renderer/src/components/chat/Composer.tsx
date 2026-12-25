@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, Navigation2, Paperclip, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
-import type { Attachment, WorkMode } from '@shared/types'
+import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, Navigation2, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
+import type { Attachment, Pace, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
 import { ReviewEstimate } from './composer/ReviewEstimate'
@@ -17,7 +17,8 @@ import { LeadHint } from './composer/LeadHint'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, Spinner, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { ModelPill } from './composer/ModelPill'
-import { GoalOptions, LoopOptions, ModePill } from './composer/Options'
+import { AddMenu, HowPill, ReadyChip, useSpeeds } from './composer/How'
+import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, popupFor } from './composer/Popup'
 import { NudgeChip, PreviewChip, UndoChip } from './composer/Chips'
@@ -142,6 +143,8 @@ export function Composer() {
   })
   const hasGoal = useStore((s) => goalOpen(s.chats.find((c) => c.id === s.chatId)?.goal))
   const chatUltra = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.ultra)
+  const chatPace = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.pace ?? null)
+  const speeds = useSpeeds()
   const storeUltra = useStore((s) => s.setUltra)
   const settings = useStore((s) => s.settings)
   const setFocus = useStore((s) => s.setFocus)
@@ -636,6 +639,8 @@ export function Composer() {
     let created: string | null = null
     setRecalled(false)
     if (!chatId && extras.ultra) opts.ultra = true
+    // The speed belongs to the chat this message starts, and the time to the message itself.
+    const more: SendOptions = { ...(!chatId && extras.pace ? { pace: extras.pace } : {}), ...(extras.readyIn ? { readyIn: extras.readyIn } : {}) }
     // The agent is at work: plain words reach the work under way, unless they were asked to wait.
     if (steerable && !soundWaits && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
       opts.steer = true
@@ -665,7 +670,7 @@ export function Composer() {
     resumesKept.delete(sentFrom)
     setResumeRef(null)
     if (work) delete opts.steer
-    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), ...(scope ? { scope } : {}), ...(moves?.length ? { moves: moves.map((m) => m.id) } : {}), onCreated: (id) => (created = id) })
+    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...more, ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), ...(scope ? { scope } : {}), ...(moves?.length ? { moves: moves.map((m) => m.id) } : {}), onCreated: (id) => (created = id) })
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
@@ -776,6 +781,14 @@ export function Composer() {
       ref.current?.focus()
     },
     [chatId, storeUltra, patch],
+  )
+
+  const setPace = useCallback(
+    (pace: Pace | null) => {
+      if (chatId) void run(api.setPace(chatId, pace))
+      else patch({ pace })
+    },
+    [chatId, run, patch],
   )
 
   // Voice: what was said goes into the box to be read first; a spoken command then acts on it.
@@ -1331,15 +1344,16 @@ export function Composer() {
           )}
         </div>
         <div className="flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
-          <IconButton
-            label="Attach files"
-            side="top"
-            onClick={async () => {
-              attach(await api.pickFiles())
+          <AddMenu
+            onFiles={() => void api.pickFiles().then(attach)}
+            onImprove={() => void enhance()}
+            canImprove={canEnhance && !enhancing}
+            kind={extras.kind}
+            onKind={(k) => {
+              toggle(k)
+              focusEnd()
             }}
-          >
-            <Paperclip className="size-[15px]" />
-          </IconButton>
+          />
 
           <Menu
             side="top"
@@ -1370,7 +1384,7 @@ export function Composer() {
             })}
           </Menu>
 
-          <ModePill
+          <HowPill
             chooseResult={result.choose}
             ultra={ultra}
             onUltra={flipUltra}
@@ -1380,11 +1394,13 @@ export function Composer() {
               patch({ mode })
               focusEnd()
             }}
+            speeds={speeds}
+            pace={chatId ? chatPace : extras.pace}
+            onPace={setPace}
+            readyIn={extras.readyIn}
+            onReadyIn={(readyIn) => patch({ readyIn })}
           />
-
-          {/* A ChatGPT lead's explicit model and effort also apply in Max mode. */}
-          {target && !signedOut && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) &&
-            <ModelPill account={target} strongest={(highEffort || (ultra && extras.mode === 'direct')) && target.id === leadId} />}
+          {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
 
           {/* The model pill gives way first (down to its icon and a few letters), then this. */}
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>
@@ -1413,32 +1429,16 @@ export function Composer() {
             </Tip>
           )}
 
-          <span className="ml-1 flex shrink-0 items-center gap-0.5">
-            <VoiceButton onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
-            <IconButton label="Improve this message" kbd="Ctrl+Shift+E" side="top" disabled={!canEnhance && !enhancing} aria-busy={enhancing || undefined} onClick={() => void enhance()}>
+          {/* Here only once there is enough to improve, so an empty box stays plain. */}
+          {(canEnhance || enhancing) && (
+            <IconButton label="Improve this message" kbd="Ctrl+Shift+E" side="top" aria-busy={enhancing || undefined} onClick={() => void enhance()} className="ml-1 animate-fade-in">
               {enhancing ? <Spinner className="text-accent" /> : <WandSparkles className="size-[15px]" strokeWidth={1.75} />}
             </IconButton>
-            <IconButton
-              label="Goal: keep working until it is done"
-              kbd="Alt+G"
-              side="top"
-              aria-pressed={extras.kind === 'goal'}
-              onClick={() => toggle('goal')}
-              className={cn(extras.kind === 'goal' && 'bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent')}
-            >
-              <Target className="size-[15px]" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton
-              label="Loop: send this again by itself"
-              kbd="Alt+L"
-              side="top"
-              aria-pressed={extras.kind === 'loop'}
-              onClick={() => toggle('loop')}
-              className={cn(extras.kind === 'loop' && 'bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent')}
-            >
-              <Repeat className="size-[15px]" strokeWidth={1.75} />
-            </IconButton>
-          </span>
+          )}
+          {/* A ChatGPT lead's explicit model and effort also apply in Max mode. */}
+          {target && !signedOut && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) &&
+            <ModelPill account={target} strongest={(highEffort || (ultra && extras.mode === 'direct')) && target.id === leadId} />}
+          <VoiceButton onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
 
           {/* While anyone here works, Stop stays: on its own with nothing to send, beside Send while you type. */}
           {working > 0 && canSend && (

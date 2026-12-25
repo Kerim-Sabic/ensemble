@@ -267,6 +267,8 @@ export class DemoRuntime implements AgentRuntime {
   /** Like Claude, the scripted team takes words sent mid-turn in at its next step. */
   steer(input: TurnInput): boolean {
     if (!this.running || this.stopped || this.disposed) return false
+    // How the time goes is taken in without a word.
+    if (/^<time-limit>/.test(input.text)) return true
     if (input.ref && input.origin.kind === 'peer') this.notesIn.push(input)
     else this.steerIn.push(input)
     return true
@@ -1295,7 +1297,7 @@ export class DemoRuntime implements AgentRuntime {
       const out = [...status.matchAll(/^t\d+ · (running|queued) · (.+?) · /gm)].map((m) => m[2])
       if (out.length) {
         await this.mark(finished, [])
-        const text = `Got it. Still waiting on ${out.join(' and ')}.`
+        const text = `Got it. Still waiting on ${listNames(out)}.`
         await this.say(text)
         return text
       }
@@ -1765,7 +1767,7 @@ export class DemoRuntime implements AgentRuntime {
     const open = mine.filter((t) => !/^(done|failed|cancelled)$/.test(t.status))
     if (open.length) {
       const who = [...new Set(open.map((t) => (t.kind === 'Critique' ? 'the critic' : t.kind === 'Test' ? 'the tester' : t.kind === 'Verify' ? 'the verifier' : t.kind === 'Fact-check' ? 'the fact-checker' : t.kind === 'Scout' ? 'the other scouts' : t.kind === 'Build' ? 'the other builders' : t.kind === 'Judge' ? 'the other judges' : 'the archivist')))]
-      return this.said(`Got one report; waiting on ${who.join(' and ')}.`)
+      return this.said(`Got one report; waiting on ${listNames(who)}.`)
     }
     const kinds = new Set(mine.map((t) => t.kind))
     // A region's lead: its whole team is in.
