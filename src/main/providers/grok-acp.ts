@@ -17,6 +17,9 @@ export const connectGrok = (configDir: string | null): AcpConnect => (exe: strin
   speakAcp(spawn(exe, ['--no-auto-update', 'agent', '--no-leader', 'stdio'], { cwd, env: grokEnv(configDir), windowsHide: true }), app,
     'Grok Build stopped. Check your installation and try again.')
 
+/** Signing in again replaces it (accounts.ts, grokLogin): there is no other way to renew it from here. */
+export const GROK_MISFIT = 'Grok Build does not fit this version of Ensemble. Open the Grok account and sign in again: that fetches the newest Grok Build. If this stays, update Ensemble.'
+
 export interface GrokHello {
   hello: InitializeResponse
   /** The program holds a sign-in for this account. Whether xAI still takes it shows with the first question. */
@@ -28,7 +31,7 @@ export async function initializeGrok(agent: ClientContext): Promise<GrokHello> {
     protocolVersion: acpSdk().PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: 'Ensemble', version: '1' },
   })
   if (hello.protocolVersion !== acpSdk().PROTOCOL_VERSION || fields(hello._meta).grokShell !== true) {
-    throw new Error('Update Grok Build to a newer version and try again.')
+    throw new Error(GROK_MISFIT)
   }
   return { hello, signedIn: !!hello.authMethods?.some((m) => m.id === 'cached_token') }
 }

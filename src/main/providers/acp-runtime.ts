@@ -144,12 +144,31 @@ export abstract class AcpRuntime implements AgentRuntime {
   protected step(call: ToolCallUpdate): { name: string; input: unknown } {
     return acpStep(call, this.label(call))
   }
+  /** What the person, or the check at full access, is shown of the step. */
+  protected input(call: ToolCallUpdate): unknown {
+    return call.rawInput || { action: call.title, locations: call.locations }
+  }
+  /** The program's own words to the person. */
+  protected notice(title: string): string {
+    return title
+  }
   /** Decided without asking the person, by the rules of the chat's access level. Undefined: ask. */
   protected decided(_call: ToolCallUpdate): 'allow' | 'deny' | undefined {
     return undefined
   }
 
   // ───────── the turn ─────────
+
+  /** Cards that wait for the person. */
+  protected cards = 0
+  protected async person<T>(answer: Promise<T>): Promise<T> {
+    this.cards++
+    try { return await answer } finally { this.cards-- }
+  }
+  /** A step is under way. */
+  protected get working(): boolean {
+    return this.tools.size > 0
+  }
 
   protected emit(ev: RuntimeEvent): void {
     if (!this.disposed) this.o.host.emit(ev)
@@ -171,11 +190,11 @@ export abstract class AcpRuntime implements AgentRuntime {
     const deny = p.options.find(x => x.kind === 'reject_once')
     // Never choose a permanent rule on the person's behalf, even a permanent refusal.
     if (this.o.jsonOnly || !allow) return deny ? { outcome: { outcome: 'selected', optionId: deny.optionId } } : cancel
-    const answer = this.decided(call) || (await this.o.host.askPermission({
+    const answer = this.decided(call) || (await this.person(this.o.host.askPermission({
       toolName: this.label(call), title: call.title || `Allow this ${this.words.name} action?`,
-      input: call.rawInput || { action: call.title, locations: call.locations },
+      input: this.input(call),
       detail: call.locations?.map(loc => loc.path).join(', '), canRemember: false, signal,
-    })).decision
+    }))).decision
     const choice = answer === 'deny' ? deny : allow
     return signal.aborted || !choice ? cancel : { outcome: { outcome: 'selected', optionId: choice.optionId } }
   }
@@ -244,7 +263,7 @@ export abstract class AcpRuntime implements AgentRuntime {
         if (u.size > 0 && u.used >= 0) this.emit({ type: 'context', used: u.used, max: u.size })
         break
       case 'notice':
-        this.emit({ type: 'notice', level: u.severity === 'warning' ? 'warn' : u.severity === 'error' ? 'error' : 'info', text: clip(u.title, 500) })
+        this.emit({ type: 'notice', level: u.severity === 'warning' ? 'warn' : u.severity === 'error' ? 'error' : 'info', text: clip(this.notice(u.title), 500) })
         break
       case 'plan':
       case 'plan_update':

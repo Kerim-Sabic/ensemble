@@ -37,7 +37,12 @@ const options = () => [select('model', model, models), ...(model === 'grok-a' ? 
 const session = (id) => at('session-' + id + '.json')
 const used = { usage: { inputTokens: 1000, outputTokens: 50, cachedReadTokens: 700, cacheCreationTokens: 100, reasoningTokens: 20, costUsdTicks: 25000000, costIsPartial: false, usageIsIncomplete: false } }
 
-async function permission(sessionId, toolCallId, title, kind, rawInput, locations) {
+async function permission(sessionId, toolCallId, title, kind, rawInput, locations, announced = true) {
+  if (!announced) {
+    const said = await ask('session/request_permission', { sessionId, toolCall: { toolCallId, title, kind, rawInput, locations }, options: [{ optionId: 'allow-once', name: 'a', kind: 'allow_once' }, { optionId: 'reject-once', name: 'r', kind: 'reject_once' }] })
+    log('permission', { title, how: said.outcome.optionId || 'none' })
+    return
+  }
   say(sessionId, { sessionUpdate: 'tool_call', toolCallId, title, status: 'pending', kind: 'other', rawInput })
   say(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, title: 'A sentence about ' + title, kind, locations })
   if (never) { log('permission', { title, how: 'without asking' }); say(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' }); return 'allow-once' }
@@ -64,6 +69,9 @@ async function prompt({ sessionId, prompt }) {
   say('someone-else', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'NOT OURS' } })
   if (has('EDIT IN')) await permission(sessionId, 'e1', 'search_replace', 'edit', { file_path: 'inside.txt' }, [{ path: path.join(process.cwd(), 'inside.txt') }])
   if (has('EDIT OUT')) await permission(sessionId, 'e2', 'write_file', 'edit', { file_path: '../outside.txt' }, [{ path: path.resolve('..', 'outside.txt') }])
+  // What a check wants asked, one after the other. `silent`: without having announced the step.
+  if (has('TRIES')) for (const [i, t] of play.tries.entries()) await permission(sessionId, 'x' + i, t.title, t.kind, t.input, t.at && t.at.map((p) => ({ path: p })), !t.silent)
+  if (has('OWN WORDS')) say(sessionId, { sessionUpdate: 'notice', severity: 'warning', title: 'The file is large.' })
   if (has('RUN')) await permission(sessionId, 'r1', 'run_terminal_command', 'execute', { command: 'echo hello' })
   if (has('TEAM')) { await permission(sessionId, 't1', 'team__roster', 'other', {}); await permission(sessionId, 't2', 'use_tool', 'other', { tool_name: 'team__board_read', tool_input: { a: 1 } }) }
   if (has('OTHER TOOL')) await permission(sessionId, 't3', 'notes__write', 'other', { text: 'x' })
@@ -83,7 +91,13 @@ async function prompt({ sessionId, prompt }) {
   if (late.length) setTimeout(() => {
     const id = 'interject-fallback-1'
     notify('_x.ai/queue/changed', { sessionId, runningPromptId: id })
-    setTimeout(() => { words(sessionId, ' and late: ' + late.splice(0).join()); notify(play.replay ? '_x.ai/session/update' : '_x.ai/session_notification', { sessionId, update: { sessionUpdate: 'turn_completed', prompt_id: id } }) }, play.lateMs || 400)
+    // One that never says it is over, and one that goes on sending for a while.
+    if (play.mute) return words(sessionId, ' and late: ')
+    if (play.card) return void permission(sessionId, 'late', 'run_terminal_command', 'execute', { command: 'echo late' }).then(() => done())
+    let n = play.chunks || 0
+    const more = setInterval(() => { if (n-- > 0) words(sessionId, '.'); else clearInterval(more) }, 200)
+    const done = () => { words(sessionId, ' and late: ' + late.splice(0).join()); notify(play.replay ? '_x.ai/session/update' : '_x.ai/session_notification', { sessionId, update: { sessionUpdate: 'turn_completed', prompt_id: id } }) }
+    setTimeout(done, play.lateMs || 400)
   }, 30)
   return { stopReason: 'end_turn', _meta: { ...used, totalTokens: 12000, modelId: model } }
 }

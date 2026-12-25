@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Bot, Check, CircleAlert, ExternalLink, Send } from 'lucide-react'
 import { create } from 'zustand'
-import { BOT_LINK_MAX, type GrokBotSent, type GrokBotStatus } from '@shared/grok-bot'
+import { BOT_LINK_MAX, botAddress, type GrokBotSent, type GrokBotStatus } from '@shared/grok-bot'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Button, IconButton, Modal, Spinner, inputClass } from './ui'
@@ -65,6 +65,7 @@ export function GrokBotDialog() {
   const words = text.trim()
   const tooLong = words.length > BOT_LINK_MAX
   const setup = !status?.ready || editing
+  const goesTo = botAddress(url)?.host
 
   return (
     <Modal open={open} onClose={() => setModal(null)} width={500} title="Grok Bot" description="Your Bot works on its own computer. Its answer comes in Grok Bot, not here.">
@@ -107,18 +108,23 @@ export function GrokBotDialog() {
               </p>
             </div>
             <input aria-label="Webhook address" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Address, starting with https://" className={inputClass} spellCheck={false} />
+            {url.trim() && (
+              <p role="status" className="text-[12px] leading-snug text-ink-2">
+                {goesTo ? <>Your words and the key will go to <b className="selectable font-semibold break-all text-ink">{goesTo}</b></> : 'Not a webhook address yet: it starts with https://'}
+              </p>
+            )}
             <input aria-label="Webhook key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Key" className={inputClass} />
             <div className="flex items-center justify-between gap-3">
               <span className="text-[11.5px] leading-snug text-ink-3">Kept encrypted on this computer.</span>
               <span className="flex gap-2">
                 {editing && <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>}
-                <Button type="submit" size="sm" disabled={!url.trim() || !key.trim() || !!busy}>{busy === 'save' && <Spinner />} Save</Button>
+                <Button type="submit" size="sm" disabled={!goesTo || !key.trim() || !!busy}>{busy === 'save' && <Spinner />} Save</Button>
               </span>
             </div>
           </form>
         ) : (
           <div className="flex items-center gap-2 border-t border-line pt-3 text-[12px] text-ink-3">
-            <span className="min-w-0 flex-1 truncate">Sends to a routine at {status.host}</span>
+            <span className="min-w-0 flex-1 break-all">Sends to a routine at {status.host}</span>
             <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Change</Button>
             <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act('save', async () => { useBot.setState({ status: await api.grokBotForget() }); return null })}>Forget it</Button>
           </div>

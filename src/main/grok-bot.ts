@@ -20,7 +20,7 @@ export class GrokBot {
 
   status(): GrokBotStatus {
     const k = this.kept()
-    return k ? { ready: true, host: k.url.hostname } : { ready: false }
+    return k ? { ready: true, host: k.url.host } : { ready: false }
   }
 
   save(input: { url: string; key: string }): GrokBotStatus {
@@ -59,6 +59,7 @@ export class GrokBot {
     if (res.status === 401 || res.status === 403) return { ok: false, message: 'Grok Bot did not accept the key. Copy the current one from the routine.' }
     if (res.status === 404 || res.status === 410) return { ok: false, message: 'That routine is not there any more. Copy the address from the routine again.' }
     if (res.status === 429) return { ok: false, message: 'This routine has reached its hourly limit. Try again later.' }
+    if (res.status >= 500) return { ok: false, unsure: true, message: 'Grok Bot answered with an error and may have started all the same. Look in its chat before you send this again.' }
     return { ok: false, message: 'Grok Bot did not start. Check in Grok Bot that the routine is not paused.' }
   }
 }

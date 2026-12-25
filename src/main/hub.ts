@@ -2407,7 +2407,7 @@ export class Hub implements SessionHost {
     this.convChosen.set(session.key, account.model || '')
     if (this.host.demo) return new DemoRuntime(options, isLead)
     if (account.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
-    if (account.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir) })
+    if (account.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir), accountDirs: this.accounts.accounts.flatMap((a) => (a.configDir ? [a.configDir] : [])) })
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
@@ -2520,7 +2520,7 @@ export class Hub implements SessionHost {
     }
     if (this.host.demo) return new DemoSide(options)
     if (lead.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
-    if (lead.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir) })
+    if (lead.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir), accountDirs: this.accounts.accounts.flatMap((a) => (a.configDir ? [a.configDir] : [])) })
     if (lead.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
@@ -3043,7 +3043,7 @@ export class Hub implements SessionHost {
     const usual = all.find((m) => m.isDefault)?.label || all.find((m) => m.value === 'default')?.description
     const model = this.modelLabel(a) || usual
     const parts = [model, a.effort ? `${a.effort} effort` : ''].filter(Boolean)
-    return parts.length ? parts.join(', ') : undefined
+    return parts.length ? untagged(parts.join(', ').replace(/\s+/g, ' ')) : undefined
   }
 
   /** The model menu of one provider, as the provider itself describes it: the newest of each kind, and earlier versions by name. */
@@ -3053,8 +3053,10 @@ export class Hub implements SessionHost {
     const { now: list, earlier } = byAge(this.choices(a))
     const efforts = (list.find((m) => m.efforts?.length)?.efforts || []).filter((e) => e !== 'ultra' && e !== 'persistent')
     const persistent = list.filter(supportsPersistent).map(m => m.value)
-    const lines = list.map((m) => `  - ${m.value}${m.label.toLowerCase() !== m.value.toLowerCase() ? ` (${m.label})` : ''}${m.description ? `: ${m.description.replace(/\.$/, '')}` : ''}`)
-    return `${lines.join('\n')}${earlier.length ? `\n  Earlier versions, only when the user asks for one: ${earlier.map((m) => m.value).join(', ')}.` : ''}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}${persistent.length ? `\n  Persistent is opt-in only on ${persistent.join(', ')}. Use it only when the user asks.` : ''}`
+    // The provider's own words, on one line and unable to end the block they stand in.
+    const plain = (s: string): string => untagged(s.replace(/\s+/g, ' ').trim())
+    const lines = list.map((m) => `  - ${plain(m.value)}${m.label.toLowerCase() !== m.value.toLowerCase() ? ` (${plain(m.label)})` : ''}${m.description ? `: ${plain(m.description).replace(/\.$/, '')}` : ''}`)
+    return `${lines.join('\n')}${earlier.length ? `\n  Earlier versions, only when the user asks for one: ${earlier.map((m) => plain(m.value)).join(', ')}.` : ''}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}${persistent.length ? `\n  Persistent is opt-in only on ${persistent.join(', ')}. Use it only when the user asks.` : ''}`
   }
 
   /** Turns what the lead asked for ("opus", "Sonnet 5.5", "high") into a setting the teammate really has. */

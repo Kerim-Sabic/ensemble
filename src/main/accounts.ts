@@ -28,8 +28,10 @@ import { codexEnv, codexLoginStatus, codexOwnModel } from './providers/codex'
 import { probeCodex } from './providers/codex-probe'
 import { askGeminiUsage, probeGemini, type GeminiAnswer } from './providers/gemini-acp'
 import { downloadGemini, findGemini, geminiCheckDir, geminiDir, googleAccount } from './providers/gemini-cli'
-import { probeGrok, type GrokAccount } from './providers/grok-acp'
-import { downloadGrok, findGrok, grokCheckDir, grokLogin, grokLogout } from './providers/grok-cli'
+import { GROK_MISFIT, probeGrok, type GrokAccount } from './providers/grok-acp'
+import { downloadGrok, findGrok, GROK_SIGN_OUT_FAILED, grokCheckDir, grokLogin, grokLogout } from './providers/grok-cli'
+import { within } from './providers/grok-files'
+import { realPath } from './guard'
 import { findClaude, findCodex } from './locate'
 import { claudePays } from '@shared/billing'
 import { NEW_USER } from './setup'
@@ -413,6 +415,16 @@ export class AccountManager {
     const google = input.provider === 'gemini'
     if (google && (input.configDir || this.accounts.some(a => a.provider === 'gemini')))
       throw new Error('Ensemble shares one Google sign-in with Antigravity CLI. Open the Gemini account already on your team.')
+    if (input.provider === 'grok' && input.configDir && !this.host.demo) {
+      // One folder is one sign-in, and ~/.grok is the person's own, for the terminal (grok-cli.ts, keepApart).
+      const dir = realPath(input.configDir)
+      if (within(dir, realPath(this.defaultDir('grok')))) throw new Error('That folder belongs to the Grok you use in a terminal. Add the account without choosing a folder: it then gets one of its own.')
+      const other = this.accounts.find((a) => {
+        const theirs = a.provider === 'operator' ? null : realPath(a.configDir || this.defaultDir(a.provider))
+        return !!theirs && within(dir, theirs) && within(theirs, dir)
+      })
+      if (other) throw new Error(`${other.name} already uses that folder. Choose another one, or none: the account then gets one of its own.`)
+    }
     const name = input.name.trim() || PROVIDER_NAMES[input.provider]
     const id = this.uniqueId(name)
     let configDir = input.configDir ?? null
@@ -802,7 +814,12 @@ export class AccountManager {
       progress('starting', { message: 'Opening Grok sign-in…' })
       await this.grok.login(exe, a.configDir, grokCheckDir(data), AbortSignal.any([stop, AbortSignal.timeout(10 * 60 * 1000)]), (said) => progress('waiting', said))
       progress('starting', { message: 'Checking Grok sign-in…' })
-      const said = await this.askGrok(exe, a.configDir)
+      const said = await this.askGrok(exe, a.configDir).catch(async (e: Error) => {
+        // Too old, or no Grok Build at all: the newest one is put into the app's own folder, where it is found first.
+        if (e?.message !== GROK_MISFIT || !current()) throw e
+        const fresh = await this.grok.download(data, stop, (pct) => progress('starting', { message: 'Downloading the newest Grok Build…', pct }))
+        return this.askGrok(fresh, a.configDir)
+      })
       if (!current()) return
       this.grokJobs.delete(accountId)
       this.setGrok(accountId, said)
@@ -811,7 +828,7 @@ export class AccountManager {
       if (!current()) return
       this.grokJobs.delete(accountId)
       // Never relay raw sign-in or protocol data to the window.
-      const message = e instanceof Error && e.constructor === Error && /^(?:Could not download Grok|Update Grok |The download |xAI did |Install Grok |Grok |Free some )/.test(e.message)
+      const message = e instanceof Error && e.constructor === Error && /^(?:Could not download Grok|The download |xAI did |Install Grok |Grok |Free some )/.test(e.message)
         ? e.message : 'Could not connect to Grok. Check your connection and try again.'
       this.setStatus(job.prev?.state === 'ready' ? { ...job.prev, checkedAt: Date.now() } : { accountId, state: 'signed-out', checkedAt: Date.now() })
       this.progress({ accountId, state: 'failed', message })
@@ -1155,6 +1172,8 @@ export class AccountManager {
       if (a.spawned) throw new Error('Sign out on the Grok account.')
       this.cancelLogin(id)
       const exe = this.grok.find(this.host.dataDir)
+      // Without the program nobody is signed out while the sign-in still lies in the folder.
+      if (!exe && a.configDir && exists(path.join(a.configDir, 'auth.json'))) throw new Error(GROK_SIGN_OUT_FAILED)
       if (exe) await this.grok.logout(exe, a.configDir, grokCheckDir(this.host.dataDir))
       this.dropUsage(id)
       this.setStatus({ accountId: id, state: 'signed-out', checkedAt: Date.now() })

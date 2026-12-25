@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { cleanEnv } from '../util'
 import { exeName, here, macToolDirs, pathDirs, type Plat } from '../platform'
+import { markApart } from './grok-mark'
 
 // The places xAI's own install script reads. The script itself is never run and the
 // user's PATH is never changed: only the button that says so fetches a copy of the program.
@@ -59,26 +60,10 @@ export function grokEnv(configDir: string | null): Record<string, string> {
     for (const what of ['HOOKS', 'MCPS', 'SKILLS', 'RULES', 'AGENTS', 'SESSIONS']) env[`GROK_${other}_${what}_ENABLED`] = 'false'
   // The same as the mark that `keepApart` writes, for its permission rules, also when config.toml cannot be read.
   env._GROK_CLAUDE_MARKER_OVERRIDE = '1'
+  // A project's own settings, hooks and tool servers count only once its folder is trusted. xAI can switch that check off
+  // from afar; this stands above it (its permission-rules/folder_trust.rs).
+  env.GROK_FOLDER_TRUST = '1'
   return env
-}
-
-/**
- * The mark in Grok's config.toml after which it leaves Claude's settings alone. Without it Grok takes over the permission
- * rules and the "never ask" mode of ~/.claude/settings.json, whatever a session is told (its permission-rules/resolution.rs).
- * Null: the file says something about it that cannot be put right here.
- */
-export function markApart(text: string): string | null {
-  const lines = text.split(/\r?\n/)
-  const heads = lines.flatMap((l, i) => (/^\s*\[\s*claude_compat\s*\]\s*(?:#.*)?$/.test(l) ? [i] : []))
-  const elsewhere = lines.some((l) => /^\s*(?:\[\s*)?["']?claude_compat["']?\s*[.=\]]/.test(l) && !/^\s*\[\s*claude_compat\s*[.\]]/.test(l))
-  if (heads.length > 1 || elsewhere) return null
-  if (!heads.length) return text.replace(/\s*$/, text.trim() ? '\n\n' : '') + '[claude_compat]\nimported = true\n'
-  const next = lines.findIndex((l, i) => i > heads[0] && /^\s*\[/.test(l))
-  const at = lines.findIndex((l, i) => i > heads[0] && (next < 0 || i < next) && /^\s*["']?imported["']?\s*=/.test(l))
-  if (at >= 0 && /^\s*imported\s*=\s*true\s*(?:#.*)?$/.test(lines[at])) return text
-  if (at >= 0) lines[at] = 'imported = true'
-  else lines.splice(heads[0] + 1, 0, 'imported = true')
-  return lines.join('\n')
 }
 
 /** Before every start for a chat. No mark, no start: the person would not be asked before a command runs. */
@@ -165,6 +150,7 @@ export async function downloadGrok(data: string, signal: AbortSignal, progress: 
     return file
   } catch (e) {
     signal.throwIfAborted()
+    if (['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code || '') && fs.existsSync(file)) throw new Error('Grok is still at work with the program that is to be replaced. Stop it in your chats and try again.')
     if ((e as NodeJS.ErrnoException).code === 'ENOSPC') throw new Error('Free some disk space and try again. Grok Build needs about 400 MB.')
     if (e instanceof Error && /^(xAI did not|The download did not)/.test(e.message)) throw e
     throw new Error(FAILED)
@@ -212,9 +198,11 @@ export function grokLogin(exe: string, configDir: string | null, cwd: string, si
   })
 }
 
+export const GROK_SIGN_OUT_FAILED = 'Grok Build could not sign out. Check its sign-in and try again.'
+
 export function grokLogout(exe: string, configDir: string | null, cwd: string): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(exe, ['--no-auto-update', 'logout'], { cwd, env: grokEnv(configDir), windowsHide: true, timeout: 20000 }, (error) =>
-      error ? reject(new Error('Grok Build could not sign out. Check its sign-in and try again.')) : resolve())
+      error ? reject(new Error(GROK_SIGN_OUT_FAILED)) : resolve())
   })
 }
