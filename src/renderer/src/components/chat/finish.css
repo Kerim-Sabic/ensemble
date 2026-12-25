@@ -28,6 +28,10 @@
 .fin-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: auto; border-radius: 8px; color: var(--ink-3); transition: background 0.15s, color 0.15s; }
 .fin-more:hover { background: var(--hover); color: var(--ink); }
 .fin-more svg { width: 15px; height: 15px; transition: rotate 0.2s, transform 0.2s; }
+/* What is not in the project yet: "Done" alone would sound as if it were. */
+.fin-apart { margin: 3px 0 0 26px; line-height: 18px; color: var(--ink-2); }
+.fin-earlier { margin: 0 -4px; padding: 0 4px; border-radius: 6px; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; transition: background 0.15s, color 0.15s; }
+.fin-earlier:hover { background: var(--hover); color: var(--ink); }
 .fin-doubt { display: flex; align-items: flex-start; margin-top: 5px; line-height: 18px; color: var(--ink-2); }
 .fin-doubt svg { width: 16px; height: 16px; flex: none; margin: 1px 10px 0 0; color: var(--warn-ink); }
 .fin-doubt b { font-weight: 600; color: var(--warn-ink); }

@@ -141,7 +141,7 @@ async function inspect(){
   window.choice = text => all('button').find(b=>b.innerText.trim()===text)
   showReview()
   await until(()=>choice('Set aside') && document.body.innerText.includes('Cannot be added yet'),'Cannot inspect the stopped work')
-  check(!choice('Discard') && all('button').some(b=>b.innerText.startsWith('Add to your project')&&b.disabled),'Unverified merge offered')
+  check(!choice('Discard') && all('button').some(b=>b.innerText.startsWith('Add to my project')&&b.disabled),'Unverified merge offered')
   return 'PASS inspect'
 }
 async function keep(){

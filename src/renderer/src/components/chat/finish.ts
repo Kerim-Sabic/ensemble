@@ -3,6 +3,8 @@
 export interface FinishState {
   /** Finished changes that wait for a look. */
   waiting: number
+  /** All of them are from before this piece of work: the way to them stays, but it is not what comes next. */
+  earlier?: boolean
   /** Someone is there who could check it. */
   canCheck: boolean
   /** The record of the work was read, or there is none. */
@@ -17,10 +19,15 @@ export interface FinishState {
  */
 export function offersOf(s: FinishState): { first: 'review' | 'check' | null; check: 'card' | 'details' | null } {
   const check = !s.canCheck || !s.known ? null : s.reviewed ? 'details' : 'card'
-  return { first: s.waiting > 0 ? 'review' : check === 'card' ? 'check' : null, check }
+  return { first: s.waiting > 0 && !s.earlier ? 'review' : check === 'card' ? 'check' : null, check }
 }
 
 export const reviewLabel = (n: number): string => (n === 1 ? 'Review the change' : `Review ${n} changes`)
+
+/** "Done" sounds as if it were in the project already. It is not, and the card says so. */
+export const apartWords = (n: number): string => (n === 1 ? '1 change is kept apart until you have looked at it.' : `${n} changes are kept apart until you have looked at them.`)
+
+export const earlierWords = (n: number): string => `${n} earlier ${n === 1 ? 'change' : 'changes'} still to review`
 
 /** Said when "Review 3 changes" is pointed at. */
 export const COPIES = 'Made in copies of your project. They go into your project once you have looked at them and added them.'

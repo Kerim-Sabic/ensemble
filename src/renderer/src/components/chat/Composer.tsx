@@ -20,6 +20,7 @@ import { AddMenu, SendTo } from './composer/Add'
 import { LeadHint } from './composer/LeadHint'
 import { HowPill, ReadyChip, useSpeeds } from './composer/How'
 import { AskAside, WhenMenu } from './composer/When'
+import { outWords } from './composer/out'
 import { offersSide, workGoesOn } from './composer/side'
 import { WhereLine } from './composer/Where'
 import { TightLine, UsualTime, useUsual } from './composer/Usual'
@@ -1080,6 +1081,8 @@ export function Composer() {
             ? 'What should happen each time? It runs now, then again by itself.'
             : suggestion
               ? suggestion
+              : limited
+                ? outWords({ name: target.name, standIn: standIn?.name, handsOver: target.id === leadId && settings.handover !== false })
               : target.id === leadId && extras.mode !== 'direct'
                 ? highEffort
                   ? `Ask ${target.name} to solve and verify a task…`

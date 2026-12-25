@@ -228,7 +228,7 @@ export default async function (c: Ctx): Promise<void> {
       check('Discard says before it that all of it is deleted after 30 days', ends.test(lossWords(loss)) && /for 30 days.*After that it is gone\./.test(lossWords({ ...loss, uncommitted: [], files: [], commits: 0 })), lossWords(loss))
       const merge = (words as { MERGE_WORDS?: string }).MERGE_WORDS || ''
       const review = read('ReviewDialog.tsx')
-      check('Merge says it before the button', ends.test(merge) && /removes the copy/.test(merge) && review.includes('{MERGE_WORDS}') && review.indexOf('{MERGE_WORDS}') < review.indexOf("'Add to your project'"), merge)
+      check('Merge says it before the button', ends.test(merge) && /removes this task’s own copy/.test(merge) && review.includes('{MERGE_WORDS}') && review.indexOf('{MERGE_WORDS}') < review.indexOf("'Add to my project'"), merge)
       check('and so do the notice, the setting and the list', [['settings/CopiesNotice.tsx', ends], ['Dialogs.tsx', ends], ['settings/WorkCopies.tsx', ends], ['settings/WorkCopies.tsx', /note="What removed copies held[^"]*deleted after 30 days/]].every(([f, x]) => (x as RegExp).test(read(f as string))))
       check('and what is said right after it', /kept until at least 21 Jan.* then deleted\.$/.test(asideWords({ dir: '', bytes: 0, files: 0, items: [], more: 0 }, new Date(2027, 0, 21).getTime()) || ''))
       const row = read('settings/WorkCopies.tsx')

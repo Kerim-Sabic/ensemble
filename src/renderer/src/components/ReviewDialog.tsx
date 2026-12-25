@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, CircleAlert, GitBranch, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, CircleAlert, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
 import type { WorktreeReview } from '@shared/types'
 import { awaitsReview, lossWords, MERGE_WORDS, type Loss } from '@shared/work-copies'
 import { useStore } from '@/store'
@@ -13,7 +13,7 @@ import { EvidenceBlock } from './evidence/Evidence'
 // The review of one task's worktree: what changed, what was checked, the commits, and the three
 // ways out (merge, send back with changes, discard). Opened from the task, in the same look as
 // the file diff it extends (src/main/worktrees.ts does the git). It speaks of the project and of
-// who made what; the names of the branches are one press away.
+// who made what; the names of the branches are in the title's tooltip.
 
 type Tab = 'changes' | 'checks' | 'commits'
 
@@ -39,7 +39,6 @@ export function ReviewDialog() {
   const [shown, show] = useState<{ view: WorktreeReview; file:string; text:string } | null>(null)
   const raw = shown && shown.view === review && shown.file === file ? shown.text : null
   const generation = useRef(0)
-  const [names, setNames] = useState(false)
   const [asking, setAsking] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [discarding, setDiscarding] = useState(false)
@@ -168,24 +167,12 @@ export function ReviewDialog() {
   return (
     <Modal open onClose={close} title={`Review: ${task.title}`} bare width={1040}>
       <div className="flex h-[56px] shrink-0 items-center gap-3 border-b border-line pr-3 pl-5" style={accentVars(to?.accent)}>
-        <GitBranch className="size-[15px] shrink-0 text-ink-3" />
+        <Orb account={to} size={20} live={task.status === 'running'} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13.5px] font-semibold">{task.title}</div>
+          <div className="truncate text-[13.5px] font-semibold" title={`${task.title}\n${wt.branch} → ${wt.base}`}>{task.title}</div>
           <div className="flex items-center gap-1.5 truncate text-[11.5px] text-ink-3">
-            {names ? (
-              <>
-                <span className="truncate font-mono">{wt.branch}</span>
-                <ArrowRight aria-label="goes into" className="size-3 shrink-0" />
-                <span className="shrink-0 font-mono">{wt.base}</span>
-              </>
-            ) : (
-              <>
-                <Orb account={to} size={12} live={task.status === 'running'} />
-                <span className="shrink-0">{working ? `${to?.name || 'A teammate'} is making this` : `Made by ${to?.name || 'a teammate'}`}</span>
-                {purpose && <span className="truncate" title={purpose}>· {purpose}</span>}
-              </>
-            )}
-            <button type="button" aria-pressed={names} onClick={() => setNames(!names)} className="ml-1 shrink-0 rounded-[5px] px-1 text-ink-4 transition-colors hover:bg-hover hover:text-ink">{names ? 'Hide branch names' : 'Branch names'}</button>
+            <span className="shrink-0">{working ? `${to?.name || 'A teammate'} is making this` : `Made by ${to?.name || 'a teammate'}`}</span>
+            {purpose && <span className="truncate" title={purpose}>· {purpose}</span>}
           </div>
         </div>
         {review && (added > 0 || removed > 0) && (
@@ -215,9 +202,9 @@ export function ReviewDialog() {
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'changes', label: 'Changes', badge: review?.files.length || undefined },
+            { value: 'changes', label: 'Files', badge: review?.files.length || undefined },
             { value: 'checks', label: 'Checks' },
-            { value: 'commits', label: 'History', badge: review?.commits.length || undefined },
+            { value: 'commits', label: 'Saved steps', badge: review?.commits.length || undefined },
           ]}
         />
         <div className="min-w-0 flex-1" />
@@ -246,7 +233,7 @@ export function ReviewDialog() {
               'Could not check whether it fits your project'
             ) : (
               <>
-                <Check className="size-3.5 text-ok" strokeWidth={2.75} /> Fits your project as it is now
+                <Check className="size-3.5 text-ok" strokeWidth={2.75} /> Fits your project, nothing clashes
                 {review.behind > 0 && <span className="text-ink-4">· {review.behind === 1 ? '1 newer change' : `${review.behind} newer changes`} there since</span>}
               </>
             )}
@@ -316,7 +303,7 @@ export function ReviewDialog() {
                 ))}
                 {review.uncommitted > 0 && open && !task.parallel && (
                   <p className="px-2 pt-3 text-[11.5px] leading-relaxed text-ink-3">
-                    {review.uncommitted === 1 ? '1 file is' : `${review.uncommitted} files are`} not in its history yet. Adding this saves {review.uncommitted === 1 ? 'it' : 'them'} there first.
+                    {review.uncommitted === 1 ? '1 file is' : `${review.uncommitted} files are`} not saved as a step yet. Adding this saves {review.uncommitted === 1 ? 'it' : 'them'} first.
                   </p>
                 )}
               </div>
@@ -346,7 +333,7 @@ export function ReviewDialog() {
         ) : (
           <div className="flex-1 overflow-y-auto px-3 py-2">
             {!review.commits.length ? (
-              <p className="px-3 py-3 text-[13px] text-ink-3">Nothing in the history yet{review.uncommitted ? '. The changes are there, but not saved as a step' : ''}.</p>
+              <p className="px-3 py-3 text-[13px] text-ink-3">No saved steps yet{review.uncommitted ? '. The files are changed, but not saved as a step' : ''}.</p>
             ) : (
               review.commits.map((c) => (
                 <div key={c.sha} className="flex items-center gap-3 rounded-[9px] px-3 py-2 hover:bg-hover">
@@ -426,8 +413,8 @@ export function ReviewDialog() {
                   {wt.accepting && !found ? (
                     <Button variant="secondary" disabled={!!busy || review === undefined} onClick={() => { setProblem(null); load() }}>Check Git again</Button>
                   ) : (
-                    <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && (!review.parallel?.stamp || !raw))} onClick={() => void act('merge')} title={found ? undefined : `Merges ${wt.branch} into ${wt.base}`}>
-                      {busy === 'merge' ? <Spinner className="size-3.5" /> : null} {found ? 'Record existing merge' : 'Add to your project'}
+                    <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && (!review.parallel?.stamp || !raw))} onClick={() => void act('merge')}>
+                      {busy === 'merge' ? <Spinner className="size-3.5" /> : null} {found ? 'Record existing merge' : 'Add to my project'}
                     </Button>
                   )}
                 </>
