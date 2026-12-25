@@ -38,7 +38,7 @@ export function LinkCard({ to, at, stage, keepBottom, onClose }: { to: LinkParts
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }}
     >
       <p className="font-semibold">Open this in your browser?</p>
-      <p tabIndex={to.long ? 0 : undefined} aria-label={to.long ? 'The whole address' : undefined} className="selectable rv-focus mt-2 max-h-[92px] overflow-y-auto rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12.5px] leading-[1.45] break-all text-ink-2">
+      <p tabIndex={to.long ? 0 : undefined} aria-label={to.long ? 'The whole address' : undefined} className="selectable rv-focus mt-2 max-h-[92px] overflow-y-auto rounded-[8px] bg-surface-2 px-2.5 py-2 text-[12.5px] leading-[1.45] [overflow-wrap:anywhere] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
         {to.scheme}<b className="font-semibold text-ink">{to.host}</b>{to.rest}
       </p>
       {to.long && <p className="mt-2 text-[12px] leading-[1.45] text-ink-2">This is a long address. It can carry text from the page with it.</p>}
