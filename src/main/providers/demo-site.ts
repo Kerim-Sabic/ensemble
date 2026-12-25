@@ -4,16 +4,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { PICTURE } from '../../shared/preview'
 
 /** In the chat's folder when that is a project made for trying things (a repository in the temp folder), else in temp: the demo never writes into a folder of the person's. */
 export function demoSiteDir(cwd: string): string {
   const rel = path.relative(os.tmpdir(), cwd)
   const ours = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(path.join(cwd, '.git'))
-  return ours ? path.join(cwd, 'site') : path.join(os.tmpdir(), 'ensemble-demo-site', createHash('sha256').update(path.resolve(cwd).toLowerCase()).digest('hex').slice(0, 10), 'site')
+  return ours ? path.join(cwd, 'site') : path.join(besideDir(cwd), 'site')
 }
+/** The demo's own place in temp for a folder. */
+const besideDir = (cwd: string): string => path.join(os.tmpdir(), 'ensemble-demo-site', createHash('sha256').update(path.resolve(cwd).toLowerCase()).digest('hex').slice(0, 10))
 
 /** A paper boat on still water, drawn for the top of the page. */
-const HERO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A paper boat on still water">
+const HERO = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A paper boat on still water">
 <defs>
 <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6e3cf"/><stop offset="1" stop-color="#f3c9ae"/></linearGradient>
 <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6f80"/><stop offset="1" stop-color="#143f4e"/></linearGradient>
@@ -32,6 +35,44 @@ const HERO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" pre
 </g>
 </svg>
 `
+
+/** The pictures the image teammate hands over: the drawing the page puts at its top, so the demo tells one story, and the same boat at night to swap it for. */
+export function demoPictures(cwd: string): [string, string] {
+  const dir = besideDir(cwd)
+  fs.mkdirSync(dir, { recursive: true })
+  const put = (name: string, svg: string): string => {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, svg, 'utf8')
+    return file
+  }
+  return [put('paper-boat.svg', HERO), put('paper-boat-at-night.svg', repaint(HERO, 'at night')!.svg)]
+}
+
+/** The drawing's colours by part, for a wish such as "a night sky" or "make the boat red". */
+const LIGHT: Record<string, Record<string, string>> = {
+  night: { '#f6e3cf': '#1c2748', '#f3c9ae': '#4a5686', '#d99f86': '#46507c', '#a9695c': '#2d3661', '#2f6f80': '#27456b', '#143f4e': '#101d38', '#7fb0b8': '#8fa3cf' },
+  evening: { '#f6e3cf': '#f3b98b', '#f3c9ae': '#e2785a', '#d99f86': '#b4533f', '#a9695c': '#7d3a3f', '#2f6f80': '#5a4a6b', '#143f4e': '#2a2340' },
+  day: { '#f6e3cf': '#d9ecf5', '#f3c9ae': '#f4f1e6', '#d99f86': '#9fc0b4', '#a9695c': '#6f9c94', '#2f6f80': '#3c93ad', '#143f4e': '#1d6079' },
+}
+const PARTS: Record<string, string[]> = { sky: ['#f6e3cf', '#f3c9ae'], water: ['#2f6f80', '#143f4e'], boat: ['#fffaf2', '#e6d8c5', '#f0e5d6', '#dccbb5'] }
+/** A colour between two, for the lighter and darker sides of a part. */
+const mix = (a: string, b: string, t: number): string => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('')
+
+/** The drawing as a wish has it, with what was done in words. Null when the wish names nothing it can draw. */
+function repaint(svg: string, wants: string): { svg: string; said: string } | null {
+  const w = wants.toLowerCase()
+  const time = /\b(night|dark|darker|moon|midnight)\b/.test(w) ? 'night' : /\b(evening|sunset|dusk|warm|warmer)\b/.test(w) ? 'evening' : /\b(day|daylight|morning|bright|brighter|light|lighter|cool|cooler|calmer)\b/.test(w) ? 'day' : null
+  const name = Object.keys(COLOURS).find((c) => new RegExp(`\\b${c}\\b`).test(w) && c !== 'sea')
+  const part = /\b(boat|sail|paper|ship)\b/.test(w) ? 'boat' : /\b(water|sea|waves?)\b/.test(w) ? 'water' : 'sky'
+  // Every drawing starts from the first one: the wishes do not pile up into mud.
+  if (name) {
+    const c = COLOURS[name]
+    const to = PARTS[part].map((_, i) => mix(c, part === 'boat' ? '#1b1a17' : '#ffffff', part === 'boat' ? i * 0.14 : part === 'sky' ? 0.45 + i * 0.25 : 0.12 - i * 0.12))
+    return { svg: PARTS[part].reduce((s, from, i) => s.replaceAll(from, to[i]), HERO), said: `the picture has a ${name} ${part === 'water' ? 'sea' : part} now` }
+  }
+  if (!time) return null
+  return { svg: Object.entries(LIGHT[time]).reduce((s, [from, to]) => s.replaceAll(from, to), HERO), said: `the picture is set ${time === 'night' ? 'at night' : time === 'evening' ? 'at sunset' : 'in daylight'} now` }
+}
 
 const page = (v: number): string => `<!doctype html>
 <html lang="en">
@@ -214,9 +255,9 @@ export function fitDemoSite(cwd: string): { file: string; old: string; new: stri
 export const demoSitePage = (cwd: string): string => path.join(demoSiteDir(cwd), 'pricing.html')
 
 export interface SiteEdit { file: string; old: string; new: string; said: string }
-export interface SitePlan { page: string; html: string; style: string; edits: SiteEdit[]; unsure: string[] }
+export interface SitePlan { page: string; html: string; style: string; edits: SiteEdit[]; unsure: string[]; picture?: string; copies: { from: string; to: string }[] }
 
-interface Mark { what: string; words: string; wants: string; selector: string; tried: [string, string][]; to?: string; from?: string; now: Record<string, string> }
+interface Mark { what: string; words: string; wants: string; selector: string; tried: [string, string][]; to?: string; from?: string; now: Record<string, string>; swap?: string; crop?: [number, number, number, number] }
 
 /** Reads the block that goes to the agent (src/main/preview/marks.ts), the way a model would. */
 function readMarks(text: string): { file: string; marks: Mark[] } | null {
@@ -225,11 +266,12 @@ function readMarks(text: string): { file: string; marks: Mark[] } | null {
   const marks = block[2].split(/\n(?=\d+\. )/).slice(1).map((part): Mark => {
     const get = (k: string): string => new RegExp(`\\n   ${k}: ([^\\n]+)`).exec(part)?.[1] || ''
     const head = /^\d+\. ([^\n"]*?)(?: "([^\n]*)")?(?:\n|$)/.exec(part)
+    const crop = /from (\d+)% to (\d+)% across, from (\d+)% to (\d+)% down/.exec(get('Wants the picture cropped to a part of it'))
     const words = /\n {3}Wants the words (?:"([^\n]*?)" )?to read "([^\n]*)"/.exec(part)
     return {
       what: head?.[1]?.trim() || 'spot', words: head?.[2] || '', wants: /\n {3}Wants: ([^]*?)(?=\n {3}[A-Z][a-z]+(?:[ a-z]*):|\n {3}Wants |$)/.exec(part)?.[1]?.trim() || '', selector: get('Selector'),
       tried: get('Wants it to look as they tried it').split('; ').filter(Boolean).map((t) => { const m = /^([\w-]+) (?:.* → )?(.+)$/.exec(t); return [m?.[1] || '', m?.[2] || ''] as [string, string] }).filter(([p]) => p),
-      from: words?.[1], to: words?.[2],
+      from: words?.[1], to: words?.[2], swap: get('Wants this picture in its place') || undefined, crop: crop ? [Number(crop[1]), Number(crop[2]), Number(crop[3]), Number(crop[4])] : undefined,
       now: Object.fromEntries(get('Now').split('; ').slice(1).map((s) => { const i = s.indexOf(' '); return [s.slice(0, i), s.slice(i + 1)] })),
     }
   })
@@ -282,10 +324,38 @@ export function planMarks(cwd: string, text: string): SitePlan | null {
   let style = fs.readFileSync(cssFile, 'utf8')
   const edits: SiteEdit[] = []
   const unsure: string[] = []
+  const copies: SitePlan['copies'] = []
+  let picture: string | undefined
   for (const m of read.marks) {
     const name = `the ${m.what}${m.words ? ` “${m.words.length > 32 ? `${m.words.slice(0, 31).trimEnd()}…` : m.words}”` : ''}`
     const want = understand(m)
     let did = false
+    if (m.what === 'picture') {
+      const heroFile = path.join(path.dirname(file), 'hero.svg')
+      const row = html.split('\n').find((l) => /<img /.test(l))
+      if (m.swap && row && PICTURE.test(m.swap) && fs.existsSync(m.swap)) {
+        const to = path.basename(m.swap).replace(/[^\w.-]+/g, '-')
+        const next = row.replace(/src="[^"]*"/, () => `src="${to}"`).replace(/alt="[^"]*"/, 'alt=""')
+        if (path.relative(m.swap, path.join(path.dirname(file), to)) !== '') copies.push({ from: m.swap, to: path.join(path.dirname(file), to) })
+        html = html.replace(row, () => next)
+        edits.push({ file, old: row.trim(), new: next.trim(), said: `the picture at the top is ${to} now` })
+        did = true
+      }
+      const drawn = !m.swap && m.wants && row?.includes('hero.svg') && fs.existsSync(heroFile) ? repaint(picture || fs.readFileSync(heroFile, 'utf8'), m.wants) : null
+      if (drawn) {
+        const was = (picture || fs.readFileSync(heroFile, 'utf8')).split('\n')
+        const now = drawn.svg.split('\n')
+        const i = now.findIndex((l, n) => l !== was[n])
+        picture = drawn.svg
+        if (i >= 0) edits.push({ file: heroFile, old: was[i], new: now[i], said: drawn.said })
+        did = i >= 0
+        want.styles = want.styles.filter(([p]) => p !== 'color' && p !== 'background-color')
+      }
+      if (m.crop) {
+        const [l, r, t, b] = m.crop
+        want.styles.push(['object-view-box', `inset(${t}% ${100 - r}% ${100 - b}% ${l}%)`])
+      }
+    }
     if (want.to) {
       const old = [m.from, m.words].filter((s): s is string => !!s).map(escape).find((s) => html.includes(`>${s}<`) || html.includes(s))
       if (old) {
@@ -304,16 +374,18 @@ export function planMarks(cwd: string, text: string): SitePlan | null {
       const after = style.includes(ASKED) ? `${ASKED}\n${rule}` : `${before}\n\n${ASKED}\n${rule}`
       // A newer wish for the same spot stands last, so it wins.
       style = style.includes(ASKED) ? `${style.trimEnd()}\n${rule}\n` : `${style.trimEnd()}\n\n${ASKED}\n${rule}\n`
-      edits.push({ file: cssFile, old: before, new: after, said: want.remove ? `${name} is gone` : `${name}: ${list.map(([p, v]) => `${p.replace(/-/g, ' ')} ${v}`).join(', ')}` })
+      edits.push({ file: cssFile, old: before, new: after, said: want.remove ? `${name} is gone` : `${name}: ${list.map(([p, v]) => (p === 'object-view-box' ? 'only the part you kept shows' : `${p.replace(/-/g, ' ')} ${v}`)).join(', ')}` })
       did = true
     }
     if (!did) unsure.push(m.wants || name)
   }
-  return { page: file, html, style, edits, unsure }
+  return { page: file, html, style, edits, unsure, picture, copies }
 }
 
 /** Writes what planMarks worked out. */
 export function applyMarks(p: SitePlan): void {
+  for (const c of p.copies) fs.copyFileSync(c.from, c.to)
+  if (p.picture) fs.writeFileSync(path.join(path.dirname(p.page), 'hero.svg'), p.picture, 'utf8')
   fs.writeFileSync(path.join(path.dirname(p.page), 'pricing.css'), p.style, 'utf8')
   if (p.html !== fs.readFileSync(p.page, 'utf8')) fs.writeFileSync(p.page, p.html, 'utf8')
 }

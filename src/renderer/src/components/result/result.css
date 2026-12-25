@@ -3,6 +3,7 @@
 .rv {
   --rv-mark: #2b63f0;
   --rv-mark-ink: #ffffff;
+  --rv-ok: #17824a;
   --rv-halo: rgba(255, 255, 255, 0.9);
   --rv-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -18,6 +19,11 @@
 }
 .rv-outline[data-kind='held'] { background: transparent; }
 .rv-outline[data-kind='area'] { background: color-mix(in oklab, var(--rv-mark) 10%, transparent); box-shadow: 0 0 0 1.5px var(--rv-mark); border-radius: 4px; }
+/* Asked for, and not here yet: it stays marked, quietly, while the page can be used again. */
+.rv-outline[data-kind='sent'] { background: transparent; border-radius: 4px; box-shadow: none; outline: 1.5px dashed #5b6170; outline-offset: 2px; }
+.rv-outline[data-kind='done'] { background: transparent; box-shadow: 0 0 0 2px var(--rv-ok), 0 0 0 3px var(--rv-halo); animation: rv-here 0.5s var(--rv-ease) both; }
+.rv-outline[data-kind='done'][data-same] { box-shadow: none; outline: 1.5px solid #5b6170; outline-offset: 2px; animation: none; }
+@keyframes rv-here { from { box-shadow: 0 0 0 9px color-mix(in oklab, var(--rv-ok) 40%, transparent), 0 0 0 9px transparent; } to { box-shadow: 0 0 0 2px var(--rv-ok), 0 0 0 3px var(--rv-halo); } }
 .rv-outline[data-kind='flash'] { animation: rv-flash 1.8s var(--rv-ease) both; }
 @keyframes rv-flash { 0% { opacity: 0; } 12%, 70% { opacity: 1; } 100% { opacity: 0; } }
 
@@ -36,8 +42,18 @@
 }
 .rv-pin:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--rv-mark); }
 .rv-pin[data-state='sent'] { background: #5b6170; }
-.rv-pin[data-state='done'] { background: var(--ok); }
+.rv-pin[data-state='done'] { background: var(--rv-ok); }
 .rv-pin[data-off] { opacity: 0.94; width: auto; min-width: 22px; padding: 0 7px; gap: 3px; display: inline-flex; align-items: center; white-space: nowrap; }
+/* What was asked for, beside its number. The page under it stays usable. */
+.rv-note { position: absolute; left: -11px; top: -11px; display: flex; align-items: center; height: 22px; border-radius: 999px; background: #5b6170; color: #fff; box-shadow: 0 0 0 1.5px var(--rv-halo), 0 2px 6px rgba(0, 0, 0, 0.22); animation: rv-pop 0.16s var(--rv-ease) both; }
+.rv-note .rv-pin { position: static; margin: 0; flex: none; cursor: default; box-shadow: none; animation: none; pointer-events: none; }
+.rv-note[data-state='done']:not([data-same]) { background: var(--rv-ok); }
+.rv-note[data-state='done'][data-same] .rv-pin { background: #5b6170; }
+.rv-note-words { min-width: 0; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
+
+.rv-crop { box-shadow: 0 0 0 1.5px var(--rv-mark), 0 0 0 4000px rgba(12, 14, 20, 0.55); }
+.rv-crop:focus-visible { box-shadow: 0 0 0 2.5px var(--rv-mark), 0 0 0 4000px rgba(12, 14, 20, 0.55); }
+
 /* The pin is put in place with transform, so its entrance uses scale alone. */
 @keyframes rv-pop { from { scale: 0.6; opacity: 0; } to { scale: 1; opacity: 1; } }
 
@@ -50,6 +66,10 @@
 .rv-tray { animation: rv-tray 0.18s var(--rv-ease) both; }
 @keyframes rv-tray { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
+.rv-dock { animation: rv-dock 0.16s var(--rv-ease) both; }
+@keyframes rv-dock { from { opacity: 0; } to { opacity: 1; } }
+.rv-older { animation: rv-line 0.16s var(--rv-ease) both; }
+
 .rv-progress { position: relative; height: 2px; overflow: hidden; border-radius: 2px; background: var(--line); }
 .rv-progress::after { content: ''; position: absolute; inset: 0; width: 35%; border-radius: 2px; background: var(--ink-3); animation: rv-run 1.4s ease-in-out infinite; }
 @keyframes rv-run { from { transform: translateX(-110%); } to { transform: translateX(320%); } }
@@ -61,6 +81,6 @@
 .rv-focus:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .rv *, .rv-bubble, .rv-pin, .rv-tray, .rv-line, .rv-arrive { animation: none !important; transition: none !important; }
+  .rv *, .rv-bubble, .rv-pin, .rv-tray, .rv-line, .rv-arrive, .rv-older, .rv-dock, .rv-note { animation: none !important; transition: none !important; }
   .rv-progress::after { width: 100%; opacity: 0.4; }
 }

@@ -24,6 +24,8 @@ export interface Site {
   online: boolean
   /** Hosts it wanted and did not get. */
   asked: Set<string>
+  /** An older version: the copies that stand in for the files on disk, by their place in the folder, lower case. */
+  kept?: Map<string, string>
 }
 
 /** What a page is made of. Anything else in the folder is not the page's business. */
@@ -132,7 +134,7 @@ const words = (status: number, text: string): Response =>
     status, headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" },
   })
 
-export interface SiteRequest { url: string; method: string; range?: string | null; body?: () => Promise<string>; onAsked?: (host: string) => void }
+export interface SiteRequest { url: string; method: string; range?: string | null; body?: () => Promise<string>; onAsked?: (host: string) => void; /** This file went to the page. */ onServed?: (file: string) => void }
 
 /** Answers one request of a page. */
 export async function serveSite(site: Site, req: SiteRequest): Promise<Response> {
@@ -153,21 +155,27 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
   if (req.method !== 'GET' && req.method !== 'HEAD') return words(405, 'Not available here')
   const parts = siteParts(u.pathname)
   if (!parts) return words(404, 'This is not part of the page')
-  let hit = await locate(site.root, parts)
+  const find = async (at: string[]): ReturnType<typeof locate> => {
+    const copy = site.kept?.get(at.join('/').toLowerCase())
+    const st = copy && (await fs.promises.stat(copy).catch(() => null))
+    return st ? { file: copy, dir: false, size: st.size, mtime: st.mtimeMs } : locate(site.root, at)
+  }
+  let hit = await find(parts)
   const last = parts[parts.length - 1] || ''
   // "/about" for about.html, as most hosts serve it.
-  if (!hit && last && !path.extname(last)) hit = await locate(site.root, [...parts.slice(0, -1), `${last}.html`])
+  if (!hit && last && !path.extname(last)) hit = await find([...parts.slice(0, -1), `${last}.html`])
   if (!hit && parts.length) {
     // "/css/site.css" when the page's own folder is deeper than the folder it is served from.
     const dirs = site.page.split('/').slice(0, -1)
-    for (let n = dirs.length; n > 0 && !hit; n--) hit = await locate(site.root, [...dirs.slice(0, n), ...parts])
+    for (let n = dirs.length; n > 0 && !hit; n--) hit = await find([...dirs.slice(0, n), ...parts])
   }
   if (hit?.dir) {
     if (!u.pathname.endsWith('/')) return new Response(null, { status: 302, headers: { ...HEADERS, Location: `${u.origin === 'null' ? `${SITE_SCHEME}://${u.host}` : u.origin}${u.pathname}/${u.search}` } })
     const rel = inside(site.root, hit.file)
-    hit = await locate(site.root, [...(rel ? rel.split(path.sep) : []), 'index.html'])
+    hit = await find([...(rel ? rel.split(path.sep) : []), 'index.html'])
   }
   if (!hit || hit.dir) return words(404, 'This page is not in the folder')
+  req.onServed?.(hit.file)
   const ext = extOf(hit.file)
   const headers: Record<string, string> = { ...HEADERS, 'Content-Type': TYPES[ext], 'Content-Security-Policy': siteCsp(site.online) }
   if (/^x?html?$/.test(ext) && hit.size <= SITE_LIMITS.page) {

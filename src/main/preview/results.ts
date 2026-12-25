@@ -7,13 +7,14 @@ import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { lookAnswer } from '@shared/look'
-import type { OpenPreview, ResultState, Shown } from '@shared/preview'
+import type { BackResult, OpenPreview, ResultState, Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
 import { SITE_SCHEME, siteFolder, siteUrl, type Site } from './site'
 import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore, shownKind, titleOf, worthShowing } from './shown'
 import { DevRuns } from './dev'
 import { cleanMarks, lookupOf, marksNote, markWords, searchPlaces, type Places } from './marks'
+import { Kept, placeOf, planBack, putBack, within } from './keep'
 import { watchSite } from './watch'
 import type { Look } from './look'
 
@@ -27,6 +28,8 @@ export interface ResultsHost {
   name(accountId: string): string
   /** Where a file of a work copy is once that copy was merged or cleaned up, when it is anywhere. */
   settled?(chatId: string, file: string): string | null
+  /** Somebody is at work in this chat right now. */
+  busy?(chatId: string): boolean
 }
 
 /** What the window does for an open page; absent in checks. */
@@ -58,6 +61,7 @@ const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
   readonly store: ShownStore
+  readonly kept: Kept
   readonly dev: DevRuns
   readonly open = new Map<string, Open>()
   frames: FrameSide | null = null
@@ -89,6 +93,7 @@ export class Results {
 
   constructor(private host: ResultsHost) {
     this.store = new ShownStore((id) => path.join(host.dataDir, 'chats', id, 'result'))
+    this.kept = new Kept((id) => this.shotDir(id))
     this.dev = new DevRuns({
       changed: (chatId) => {
         const run = this.dev.get(chatId)
@@ -124,7 +129,7 @@ export class Results {
     }))
     if (gone.size) this.store.drop(chatId, gone)
     const run = this.dev.get(chatId)
-    return { chatId, shown: order(this.store.list(chatId).filter((s) => !away.has(s.id))), scripts: await this.dev.scripts(folders[0]), ...(run ? { run } : {}) }
+    return { chatId, shown: order(this.store.list(chatId).filter((s) => !away.has(s.id))), scripts: await this.dev.scripts(folders[0]), kept: this.kept.folder(chatId), ...(run ? { run } : {}) }
   }
 
   /** A chat from before 9.0: what its agents wrote is read from its rows, once. */
@@ -244,8 +249,10 @@ export class Results {
       await fs.promises.mkdir(dir, { recursive: true })
       await fs.promises.writeFile(file, seen.jpg)
     }
+    // Its files as they are, so this version can be opened again when a newer one has taken its place.
+    const kept = seen?.used?.length && s.full ? await this.kept.take(chatId, s.full, seen.used, begun).catch(() => null) : null
     // A page that shows nothing is written down as looked at, so it is not opened again until it changes.
-    return this.store.drawn(chatId, s.id, s.version, file, begun, seen?.found) && !!(file || seen?.found)
+    return this.store.drawn(chatId, s.id, s.version, file, begun, seen?.found, kept || undefined) && !!(file || seen?.found || kept)
   }
 
   /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
@@ -273,6 +280,61 @@ export class Results {
     const kept = new Set(this.store.list(chatId).flatMap((s) => s.versions?.map((v) => path.basename(v.look || '')) || []))
     for (const f of await fs.promises.readdir(dir).catch(() => [] as string[]))
       if (/^look-[0-9a-f]+-\d+-[a-z0-9]+\.jpg$/.test(f) && !kept.has(f)) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined)
+    if (await this.kept.sweep(chatId, this.store.list(chatId))) this.store.save(chatId)
+  }
+
+  // ----- an older version, brought back -----
+
+  /**
+   * Puts the files of an older version back where they were, as a new version: the one that stood there stays on the
+   * list. Without `go` nothing is written, and it says what would be. Never while somebody is at work in the chat.
+   */
+  async bringBack(chatId: string, shownId: string, v: number, go: boolean): Promise<BackResult> {
+    const no = (why: BackResult['why']): BackResult => ({ ok: false, why, files: [] })
+    const folders = this.host.folders(chatId)
+    const s = folders && this.store.list(chatId).find((x) => x.id === shownId)
+    const old = s && s.versions?.find((x) => x.v === v && x.v !== s.version)
+    const base = s?.full && holder(folders!, s.full)
+    if (!s || !old?.files?.length || !base) return no('gone')
+    const steps = await planBack(this.kept, chatId, s.full!, base, old.files).catch(() => null)
+    if (!steps) return no('gone')
+    if (!steps.length) return no('same')
+    const files = steps.map((x) => path.basename(x.p))
+    // The same css or picture may stand in another page too.
+    const touched = new Set(steps.map((x) => path.resolve(x.to).toLowerCase()))
+    const also = this.store.list(chatId).filter((x) => x.id !== s.id && x.full && (touched.has(path.resolve(x.full).toLowerCase()) || x.versions?.at(-1)?.files?.some((f) => touched.has(placeOf(x.full!, f.p).toLowerCase())))).map((x) => x.title)
+    const plan: BackResult = { ok: true, files, ...(also.length ? { also } : {}) }
+    if (this.host.busy?.(chatId)) return { ...plan, ok: false, why: 'busy' }
+    if (!go) return plan
+    // What stands there now is kept first, also what was changed by hand since: this step can be taken back the same way.
+    const all = [...new Set([...steps.map((x) => x.to), ...(s.versions?.at(-1)?.files || []).map((f) => placeOf(s.full!, f.p))])]
+    const now = await this.kept.take(chatId, s.full!, all).catch(() => null)
+    if (!now || now.left) return { ...plan, ok: false, why: 'failed' }
+    this.store.keep(chatId, s.id, now.files)
+    try {
+      await putBack(this.kept, chatId, steps)
+    } catch {
+      return { ...plan, ok: false, why: 'failed' }
+    }
+    const next = this.store.back(chatId, s.id, v, 'You', old.files)
+    for (const x of this.store.list(chatId)) if (x.id !== s.id && also.includes(x.title)) this.store.bump(chatId, x.id, Date.now(), 'You')
+    this.store.settle(chatId)
+    this.tell(chatId)
+    return { ...plan, version: next?.version }
+  }
+
+  /**
+   * What an agent has not heard yet: the person brought versions back since it last spoke. Its next message starts with it.
+   * `since`: when that was, 0 when it has not worked here.
+   */
+  backNote(chatId: string, since: number): string {
+    if (!since) return ''
+    const said: string[] = []
+    for (const s of this.store.list(chatId)) {
+      const last = s.versions?.findLast((x) => x.back && x.at > since)
+      if (last) said.push(`"${s.title}" (${s.full || s.url}): the files are as they were in version ${last.back} again: ${(last.files || []).map((f) => f.p).join(', ').slice(0, 600)}.`)
+    }
+    return said.length ? `<brought-back>\nThe person put an older version of what is on show back. Go on from there, and read these files again before you change them.\n${said.join('\n')}\n</brought-back>` : ''
   }
 
   /** A picture of the newest page the chat made since a moment, for the places that list chats. */
@@ -540,10 +602,12 @@ export class Results {
 
   // ----- open pages -----
 
-  async openPreview(chatId: string, shownId: string): Promise<OpenPreview | { error: string }> {
+  /** `v`: an older version, from its kept files. */
+  async openPreview(chatId: string, shownId: string, v?: number): Promise<OpenPreview | { error: string }> {
     const folders = this.host.folders(chatId)
     const shown = folders && this.store.list(chatId).find((s) => s.id === shownId)
     if (!folders || !shown) return { error: 'This is no longer on show.' }
+    if (v !== undefined && v !== shown.version) return this.openOld(chatId, shown, v, folders)
     const id = createHash('sha256').update(`${this.secret}|${shownId}`).digest('hex').slice(0, 24)
     clearTimeout(this.closing.get(id))
     this.closing.delete(id)
@@ -570,6 +634,29 @@ export class Results {
       this.byHand(chatId, shownId)
     })
     this.open.get(id)?.stop?.()
+    this.open.set(id, o)
+    return pub(o)
+  }
+
+  private async openOld(chatId: string, shown: Shown, v: number, folders: string[]): Promise<OpenPreview | { error: string }> {
+    const files = shown.versions?.find((x) => x.v === v)?.files
+    const base = shown.full && holder(folders, shown.full)
+    const none = { error: 'Only a picture of this version was kept.' }
+    if (shown.kind !== 'page' || !files?.length || !base || !(await this.kept.whole(chatId, files))) return none
+    // The folder it is served from has to hold every one of its files, as it did then.
+    const now = await siteFolder(shown.full!, base)
+    if (!now) return none
+    let root = now.root
+    const page = path.join(now.root, now.page)
+    const places = files.map((f) => ({ at: placeOf(page, f.p), h: f.h }))
+    while (places.some((f) => !within(root, f.at)) && path.dirname(root) !== root) root = path.dirname(root)
+    const rel = (f: string): string => path.relative(root, f).split(path.sep).join('/')
+    const id = createHash('sha256').update(`${this.secret}|${shown.id}|${v}`).digest('hex').slice(0, 24)
+    clearTimeout(this.closing.get(id))
+    this.closing.delete(id)
+    const online = [...this.open.values()].some((o) => o.shownId === shown.id && !o.v && o.online)
+    const site: Site = { id, root, page: rel(page), online, asked: new Set(), kept: new Map(places.map((f) => [rel(f.at).toLowerCase(), this.kept.copy(chatId, f.h)!])) }
+    const o: Open = { id, chatId, shownId: shown.id, src: siteUrl(site), kind: 'page', asked: [], online, site, v }
     this.open.set(id, o)
     return pub(o)
   }
@@ -649,13 +736,9 @@ export class Results {
 /** One program of a chat, whichever of its pages an address names. */
 const programKey = (chatId: string, url: string): string => `${chatId}|${new URL(url).host.replace('127.0.0.1', 'localhost')}`
 
-const pub = ({ id, chatId, shownId, src, kind, online, site }: Open): OpenPreview => ({ id, chatId, shownId, src, kind, online, asked: site ? [...site.asked] : [] })
+const pub = ({ id, chatId, shownId, src, kind, online, site, v }: Open): OpenPreview => ({ id, chatId, shownId, src, kind, online, asked: site ? [...site.asked] : [], ...(v ? { v } : {}) })
 
-/** `file` is inside `folder`, going by the names alone. */
-export const within = (folder: string, file: string): boolean => {
-  const rel = path.relative(folder, file)
-  return !!rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
-}
+export { within }
 const holder = (folders: string[], file: string): string | undefined => folders.filter((f) => within(f, file)).sort((a, b) => b.length - a.length)[0]
 const reals = async (folders: string[]): Promise<string[]> => (await Promise.all(folders.map((f) => fs.promises.realpath(f).catch(() => '')))).filter(Boolean)
 
