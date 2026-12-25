@@ -2624,6 +2624,7 @@ export class Hub implements SessionHost {
     if (w?.pending !== pending) this.watching.set(session.key, (w = { pending, watch: new CircleWatch(), told: 0 }))
     w.watch.read(session.items)
     w.watch.feed(step)
+    if (w.watch.tookUp()) session.countAfresh()
     const c = w.watch.now()
     if (!c) return w.told ? TOLD_SPARE : 0
     const { note, other } = this.circleWords(session, pending.taskId, c)
@@ -2656,9 +2657,10 @@ export class Hub implements SessionHost {
   }
 
   private toldCircle(session: AgentSession, taskId: string | undefined, w: { watch: CircleWatch; told: number }, c: Circle, other?: Account): void {
-    w.watch.marked(c)
-    w.told++
     const from = c.still ? this.askerOf(session, taskId) : null
+    // The words of a second look (circleWords) promise nothing.
+    w.watch.marked(c, !c.still || !!from)
+    w.told++
     session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: circleLine(c, session.account.name, { asker: from?.asker.name, other: other?.name }) })
     if (!from) return
     const asker = this.session(session.chat, from.asker)

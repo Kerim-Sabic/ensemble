@@ -6,6 +6,7 @@ import type { SocialHost } from './social'
 import type { ParallelPreview } from '@shared/parallel'
 import { LIVE_GAP_MS, type StepLive } from '@shared/live'
 import { LoopWatch, type TaskLimits } from '@shared/runaway'
+import { roomToRetry } from '@shared/circles'
 import { heldStep, holdWords, outlasts } from '@shared/command-times'
 import { SHELL_TOOLS } from '@shared/trace'
 import { StepClock, type CommandTimes } from './command-times'
@@ -1177,6 +1178,11 @@ export class AgentSession implements RuntimeHost {
     return this.runtime!.steer!({ text, origin: { kind: 'peer', name: 'Ensemble' } })
   }
 
+  /** The agent said why it repeats a step, as a note from the app asked it to: its tries are counted from nothing. */
+  countAfresh(): void {
+    this.loops.afresh()
+  }
+
   /** A turn is under way that can take the person's words now (not one being stopped, not one still reading the project). */
   get canSteer(): boolean {
     return !this.ended && !this.preparing && !this.briefReply && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
@@ -1792,7 +1798,7 @@ export class AgentSession implements RuntimeHost {
         // A command held back with a warning did not run: asking again is no circle.
         if (it?.kind === 'tool' && this.current && !this.haltWhy && !(ev.isError && heldStep(ev.output))) {
           const spare = it.parentId ? 0 : this.host.circles?.(this, this.current, this.byId.get(ev.id) || it) || 0
-          const loop = this.loops.record(it.name, it.input, ev.isError, spare)
+          const loop = this.loops.record(it.name, it.input, ev.isError, spare, ev.isError ? roomToRetry(it.name, it.input, ev.output || '') : 0)
           const over = loop ? null : this.host.overLimit?.(this, this.current, !!it.parentId) || null
           if (loop || over) void this.halt((loop || over)!, !loop)
           else if (!this.stopping) this.host.nearLimit?.(this, this.current)
