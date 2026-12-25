@@ -144,7 +144,7 @@ function Detail({ row, cwd, chatId, working, applying, setApplying }: {
         <h3 className="mt-2 text-[15px] leading-snug font-semibold text-ink [overflow-wrap:anywhere]">{row.title}</h3>
         <div className="mt-5 flex items-center justify-between gap-3 text-[12px] font-medium text-ink-2">
           {preview ? 'Files to restore' : 'Recorded edits'} · {files.length}
-          {preview && <span className="flex gap-2 tabular-nums"><span className="text-ok">+{preview.added}</span><span className="text-bad">−{preview.removed}</span></span>}
+          {preview && <span className="flex gap-2 tabular-nums">{preview.added > 0 && <span className="text-ok">+{preview.added}</span>}{preview.removed > 0 && <span className="text-bad">−{preview.removed}</span>}</span>}
         </div>
         <ul className="mt-1 divide-y divide-line">
           {files.map((file, i) => {
