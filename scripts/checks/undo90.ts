@@ -114,6 +114,7 @@ export default async function (c: Ctx): Promise<void> {
       const list = engine.list('k')
       same('undo: a request named in the dialog’s sentence leaves its own full stop out', ['Add a hero image for it.', 'What is in this folder?', 'Make it like Notion, e.g. ...', 'A long request that was cut…'].map(unended), ['Add a hero image for it', 'What is in this folder', 'Make it like Notion, e.g', 'A long request that was cut…'])
       const shop = temp('shop')
+      fs.mkdirSync(path.join(shop, '.git')) // so the page is written in here
       const first = writeDemoSite(shop, 1)
       fitDemoSite(shop)
       const early = new Date(Date.now() - 60_000)
