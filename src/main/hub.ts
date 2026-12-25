@@ -7669,7 +7669,7 @@ ${task.brief}`.slice(0, 3000)
       used += lines[i].length
     }
     if (kept.length < lines.length) kept.unshift(`(${lines.length - kept.length} earlier entries left out)`)
-    return `<imported-conversation from="Claude Code">\nThis chat was brought in from a Claude Code conversation the user had earlier in this folder. You were not in it, so this is what was said, oldest first. File changes made back then are on disk. Carry on from here without asking the user to repeat anything.\n\n${kept.join('\n\n')}\n</imported-conversation>\n\n`
+    return `<imported-conversation from="Claude Code">\nThis chat was brought in from a Claude Code conversation the user had earlier in this folder. You were not in it, so this is what was said, oldest first. File changes made back then are on disk. Carry on from here without asking the user to repeat anything.\n\n${untagged(kept.join('\n\n'))}\n</imported-conversation>\n\n`
   }
 
   importScan(): ImportScan {

@@ -5,6 +5,9 @@
 const OURS = [
   'task', 'task-result', 'team-message', 'team-now', 'question', 'answer', 'handoff', 'recovery', 'recalled', 'memory', 'skills', 'note', 'way-of-working', 'goal', 'goal-check', 'loop',
   'page-marks', 'on-the-side', 'right-now', 'record-of-the-chat', 'asked-earlier-on-the-side',
+  'brought-back', 'own-command', 'team-briefing', 'team-balance', 'time-limit', 'project-times', 'from-github', 'imported-conversation', 'shared-project-message', 'shared-project-memory',
+  'native-review-open', 'full-access-refusal', 'full-access-held',
+  'media-review', 'video-review', 'sound-review', 'video-link', 'channel-study', 'film-direction', 'project-signals', 'project-map', 'team-tools', 'local-timing', 'requested-result',
   // What the agents' own programs put around words of theirs.
   'system', 'system-reminder', 'task-notification',
 ]

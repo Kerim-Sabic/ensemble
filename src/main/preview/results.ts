@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { lookAnswer } from '@shared/look'
+import { untagged } from '@shared/tags'
 import type { BackResult, OpenPreview, ResultState, Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
@@ -340,7 +341,7 @@ export class Results {
       const last = s.versions?.findLast((x) => x.back && x.at > since)
       if (last) said.push(`"${s.title}" (${s.full || s.url}): the files are as they were in version ${last.back} again: ${(last.files || []).map((f) => f.p).join(', ').slice(0, 600)}.`)
     }
-    return said.length ? `<brought-back>\nThe person put an older version of what is on show back. Go on from there, and read these files again before you change them.\n${said.join('\n')}\n</brought-back>` : ''
+    return said.length ? `<brought-back>\nThe person put an older version of what is on show back. Go on from there, and read these files again before you change them.\n${untagged(said.join('\n'))}\n</brought-back>` : ''
   }
 
   /** A picture of the newest page the chat made since a moment, for the places that list chats. */
