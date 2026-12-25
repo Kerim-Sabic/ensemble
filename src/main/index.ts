@@ -37,6 +37,7 @@ import { createDemoBrave } from './hands/brave/demo'
 import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { QuickBar } from './quick'
+import { endingOf } from '@shared/quick'
 import { fileNames, saveText } from './box-files'
 import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
@@ -169,11 +170,20 @@ const quick: QuickBar = new QuickBar({
   hidden: HIDDEN,
   testing: TESTING,
   chat: (id) => hub?.chats.get(id),
-  busy: (id) => [...working].some((k) => k.startsWith(id + ':')),
-  saveImage: (bytes, mime) => hub.saveImage(bytes, mime),
-  notify: (title, body, target) => {
-    if (hub.settings.notifications) notify(title, body, target)
+  busy: (id) => {
+    if ([...working].some((k) => k.startsWith(id + ':'))) return true
+    const chat = hub.chats.get(id)
+    const lead = chat && hub.lead(chat)
+    // Between two steps nobody is at work for a moment: a piece handed out, a message that waits, a goal being checked.
+    return !!chat && (chat.goal?.status === 'active' || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
   },
+  ended: async (id) => {
+    const lead = hub.lead(hub.chats.get(id))
+    return endingOf(lead && (await hub.openAgent(id, lead.id)))
+  },
+  saveImage: (bytes, mime) => hub.saveImage(bytes, mime),
+  // Asked for with a press of its own ("Tell me when it is done"), so it comes also with the app's notices switched off.
+  notify: (title, body, target) => notify(title, body, target),
   showMain: (chatId) => {
     reveal()
     if (chatId) toWindow('hub', { type: 'focus-chat', chatId } satisfies HubEvent)

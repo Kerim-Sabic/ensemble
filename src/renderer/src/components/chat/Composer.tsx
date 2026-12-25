@@ -17,6 +17,7 @@ import { Kbd, Menu, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { ModelPill } from './composer/ModelPill'
 import { AddMenu, SendTo } from './composer/Add'
+import { LeadHint } from './composer/LeadHint'
 import { HowPill, ReadyChip, useSpeeds } from './composer/How'
 import { WhenMenu } from './composer/When'
 import { WhereLine } from './composer/Where'
@@ -30,10 +31,13 @@ import { useNames } from './composer/useNames'
 import { NudgeChip, PasteChip, PreviewChip, UndoChip } from './composer/Chips'
 import { NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
 import { openGithub } from '../github/FromGithub'
-import { openWatchEditor } from '../watches/state'
+import { openWatchEditor, useWatches } from '../watches/state'
+import { goNeedsMe, wantInput } from '@/lib/goto'
+import { wants } from '@/lib/travel'
 import { askSide, closeSide, openSide, setSideDraft, takeIntoChat, useSide } from '../side/thread'
 import { tellText } from '@shared/side'
 import './composer/ultra'
+import { useBoxStops } from './composer/stop'
 import { startVoice, VoiceButton } from './composer/VoiceButton'
 import { VOICE_READY_KEY } from './composer/voice'
 import { useClipSizes } from './composer/useClipSizes'
@@ -141,12 +145,18 @@ export function Composer() {
   const usage = useStore((s) => s.usage)
   const focusId = useStore(focusOf)
   const leadId = useStore((s) => leadOf(s)?.id)
+  // Another lead picked for this new chat only: whose place it takes.
+  const insteadOf = useStore((s) => {
+    const usual = !s.chatId && s.draftLead ? leadOf(s, null, true) : undefined
+    return usual && usual.id !== leadOf(s)?.id ? usual.name : undefined
+  })
   // Only what the box shows of the agent's state, so its every new activity line does not redraw the box.
   const busy = useStore((s) => isBusy(s.chatId && focusId ? s.agents[agentKey(s.chatId, focusId)] : undefined))
   const stateSuggestion = useStore((s) => (s.chatId && focusId ? s.agents[agentKey(s.chatId, focusId)]?.suggestion : undefined))
   const errored = useStore((s) => !!s.chatId && !!focusId && s.agents[agentKey(s.chatId, focusId)]?.phase === 'error')
   // Anyone at work in this chat, not only whoever the box is writing to: Stop stays in reach.
   const working = useStore((s) => workingIn(s, s.chatId))
+  const boxStops = useBoxStops()
   const leadBusy = useStore((s) => {
     const lead = leadOf(s)?.id
     return !!s.chatId && !!lead && isBusy(s.agents[agentKey(s.chatId, lead)])
@@ -1474,6 +1484,10 @@ export function Composer() {
                 e.preventDefault()
                 // Alt+Enter: a question on the side. Alt+Shift+Enter: after the reply.
                 if (e.altKey && !e.shiftKey && canAside) askAside()
+                // Nothing to send on the start page: Enter opens the first thing that needs the person, if there is one.
+                else if (!chatId && !hasBox({ text, attachments, extras })) {
+                  if (!e.repeat && wants(wantInput(useStore.getState(), useWatches.getState().inbox)).length) goNeedsMe()
+                }
                 else void submit(e.altKey)
               }
             }}
@@ -1525,19 +1539,20 @@ export function Composer() {
             model={target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined}
           />
 
-          {/* Only when it is not the lead: that is who a message goes to unless you say otherwise. */}
-          {target && target.id !== leadId && (
+          {/* Only when it is not the usual lead: that is who a message goes to unless you say otherwise. */}
+          {target && (target.id !== leadId || insteadOf) && (
             <Menu
               side="top"
               width={264}
               trigger={
-                <button type="button" data-send-to aria-label={`This goes to ${target.name}, not to the lead`} className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink">
+                <button type="button" data-send-to aria-label={target.id !== leadId ? `This goes to ${target.name}, not to the lead` : `${target.name} leads this chat instead of ${insteadOf}`} className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink">
                   <Orb account={target} size={15} />
-                  <span className="truncate">To {target.name}</span>
+                  <span className="truncate">{target.id !== leadId ? `To ${target.name}` : `${target.name} leads`}</span>
                   <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-4" />
                 </button>
               }
             >
+              {!chatId && <LeadHint />}
               <SendTo team={team} focusId={focusId} leadId={leadId} statuses={statuses} onPick={setFocus} />
             </Menu>
           )}
@@ -1583,8 +1598,8 @@ export function Composer() {
           )}
           <VoiceButton quiet={!voiceUsed} onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
 
-          {/* One Stop on the screen: here while one agent is at work, in the title bar while several are. */}
-          {working === 1 && canSend && (
+          {/* One Stop on the screen: here while no team is out, else in the title bar (composer/stop.ts). */}
+          {boxStops && canSend && (
             <Tip label={stopLabel} kbd="Esc" side="top">
               <button
                 type="button"
@@ -1597,7 +1612,7 @@ export function Composer() {
               </button>
             </Tip>
           )}
-          {working === 1 && !canSend ? (
+          {boxStops && !canSend ? (
             <Tip label={stopLabel} kbd="Esc" side="top">
               <button
                 type="button"

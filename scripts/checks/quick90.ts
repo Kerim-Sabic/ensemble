@@ -1,8 +1,8 @@
 // The quick ask bar (9.0): what it is told, what it may look at, and how its window opens, closes and goes away.
 // Electron is stood in for; nothing is put on screen and the real clipboard and screen are never read.
 import { QuickBar, type QuickDeps } from '../../src/main/quick'
-import { addRecent, barHeight, clipInline, clipName, concerns, placement, progressLine, quickWay, readRecent, screenAllowed, walk, withClip } from '../../src/shared/quick'
-import type { Chat, HubEvent } from '../../src/shared/types'
+import { addRecent, barHeight, clipInline, clipName, concerns, endingOf, giveBack, IDLE_MS, placement, progressLine, quickWay, readRecent, readUnsent, RESUME_MS, screenAllowed, startsAnew, walk, withClip, writeUnsent, type Ending, type Unsent } from '../../src/shared/quick'
+import type { Chat, HubEvent, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
 type Fn = (...a: unknown[]) => unknown
@@ -58,25 +58,28 @@ function stand() {
   const chats = new Map<string, Chat>()
   const told: string[] = []
   const saved: string[] = []
-  const state = { busy: false }
+  const state = { busy: false, ended: 'done' as Ending }
+  const bodies: string[] = []
   const deps: QuickDeps = {
     electron: electron as unknown as QuickDeps['electron'],
     guard: () => undefined,
     preload: 'preload', icon: 'icon', load: () => undefined, hidden: false, testing: true,
     chat: (id) => chats.get(id),
     busy: () => state.busy,
+    ended: async () => state.ended,
     saveImage: (_b, mime) => { saved.push(mime); return { path: 'x.png', name: 'x.png', kind: 'image' } },
-    notify: (title) => void told.push(title),
+    // As the app does it: whatever is said about a chat comes by the bar first.
+    notify: (title, body, target) => { if (!bar.told(target.chatId)) { told.push(title); bodies.push(body) } },
     showMain: (id) => void told.push(`main:${id}`),
     log: () => undefined,
   }
-  const bar = new QuickBar(deps)
+  const bar: QuickBar = new QuickBar(deps)
   bar.register((e) => (e as unknown as { sender: string }).sender === 'main')
   const call = (channel: string, ...args: unknown[]): unknown => {
     const w = windows.at(-1)!
     return handlers.get(channel)!({ sender: w.webContents, senderFrame: w.webContents.mainFrame }, ...args)
   }
-  return { bar, windows, handlers, call, read, chats, told, saved, state, deps }
+  return { bar, windows, handlers, call, read, chats, told, bodies, saved, state, deps }
 }
 
 const tick = (ms = 20): Promise<unknown> => new Promise((r) => setTimeout(r, ms))
@@ -101,6 +104,24 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('quick: five recent, the newest first, a chat once under its first question', [list.length, list[0].chatId, list[0].question, new Set(list.map((r) => r.chatId)).size], [5, 'c4', 'q4', 5])
   c.same('quick: walking stops at both ends', [walk(-1, 1, 2), walk(1, 1, 2), walk(0, -1, 2), walk(-1, -1, 2)], [0, 1, -1, -1])
   c.same('quick: the progress line', [progressLine([], [], true), progressLine([{ status: 'completed' }, { status: 'pending' }], [], true), progressLine([], [{ status: 'done' }, { status: 'cancelled' }], false)], ['', 'Working on it: 1 of 2 steps', 'Done: 1 of 1 step'])
+
+  // ---- what was written and not sent ----
+  const file = { path: 'C:\\demo\\list.csv', name: 'list.csv', kind: 'file' } as Unsent['files'][number]
+  const shot = { path: 'C:\\demo\\screen.png', name: 'screen.png', kind: 'image' } as Unsent['files'][number]
+  const away = (ms: number, unsent: boolean, chatId: string | null = 'one', atWork = false): boolean => startsAnew({ away: ms, chatId, atWork, unsent })
+  c.same('quick: unsent words keep their chat however long the bar was away; an empty box starts anew after two minutes',
+    [away(RESUME_MS - 1, true), away(RESUME_MS + 1, true), away(IDLE_MS * 60, true), away(-1, true), away(RESUME_MS - 1, false), away(RESUME_MS + 1, false), away(RESUME_MS + 1, false, 'one', true), away(5, false, null)],
+    [false, false, false, false, false, true, false, true])
+  const kept: Unsent = { chatId: 'one', cwd: null, lead: null, text: 'and what about Ålesund?\n', clip: 'a longer copied text', files: [file, shot], screens: [shot.path] }
+  c.same('quick: what is not sent comes back whole, with its chat', readUnsent(writeUnsent(kept)), kept)
+  c.same('quick: a file or a copied text alone is worth keeping, an empty box is not', [!!writeUnsent({ ...kept, text: '', clip: '' }), !!writeUnsent({ ...kept, text: ' ', files: [] }), writeUnsent({ ...kept, text: ' \n', clip: '', files: [] })], [true, true, null])
+  c.same('quick: a damaged record is no record', [readUnsent(null), readUnsent('{"text":'), readUnsent('[]'), readUnsent('{"text":5,"files":[{}]}')], [null, null, null, null])
+  c.same('quick: a message that did not go comes back in front of what was typed since, nothing twice',
+    [giveBack({ text: 'x', clip: '', files: [file] }, { text: 'Where is it?', clip: 'copied', files: [file, shot] }), giveBack({ text: '', clip: '', files: [] }, { text: 'Where is it? ', clip: '', files: [] })],
+    [{ text: 'Where is it?\nx', clip: 'copied', files: [file, shot] }, { text: 'Where is it? ', clip: '', files: [] }])
+  const turn = (status: string): Item => ({ id: status, kind: 'turn', ts: 1, status, durationMs: 1 }) as Item
+  const words = { id: 'w', kind: 'assistant', ts: 1, text: 'Done!' } as Item
+  c.same('quick: how it ended is the last closing row, not the words before it', [endingOf([turn('done'), words, turn('error')]), endingOf([turn('error'), turn('interrupted'), words]), endingOf([words, turn('done')]), endingOf([words]), endingOf(null)], ['error', 'stopped', 'done', 'unknown', 'unknown'])
 
   // ---- the window ----
   const s = stand()
@@ -167,16 +188,36 @@ export default async function checks(c: Ctx): Promise<void> {
   s.state.busy = false
   s.bar.event({ type: 'agent', state: { chatId: 'one', phase: 'idle' } } as unknown as HubEvent)
   await tick(2700)
-  c.same('quick: told once when done', s.told, ['Northwind'])
-  s.state.busy = true
-  s.bar.show()
-  await tick()
-  s.call('quick-tell', 'one')
-  c.same('quick: when the app says it itself the bar stays quiet', s.bar.told('one'), false)
+  c.same('quick: told once when done', [s.told, s.bodies], [['Northwind'], ['Done. Click to see it.']])
+  const idle = { type: 'agent', state: { chatId: 'one', phase: 'idle' } } as unknown as HubEvent
+  const again = async (): Promise<void> => {
+    s.told.length = s.bodies.length = 0
+    s.state.busy = true
+    s.bar.show()
+    await tick()
+    s.call('quick-tell', 'one')
+  }
+  await again()
   s.state.busy = false
-  s.bar.event({ type: 'agent', state: { chatId: 'one', phase: 'idle' } } as unknown as HubEvent)
+  c.same('quick: when the app says the end itself the bar stays quiet', s.bar.told('one'), false)
+  s.bar.event(idle)
   await tick(2700)
-  c.same('quick: and does not say it twice', s.told, ['Northwind'])
+  c.same('quick: and does not say it twice', s.told, [])
+
+  // The app asks for an OK in between; the end is still told, and as what it was.
+  await again()
+  s.bar.told('one')
+  s.state.busy = false
+  s.state.ended = 'error'
+  s.bar.event(idle)
+  await tick(2700)
+  c.same('quick: an OK asked for in between is not the end, and a problem is not "Done"', s.bodies, ['Stopped with a problem. Click to see what happened.'])
+  await again()
+  s.state.busy = false
+  s.state.ended = 'stopped'
+  s.bar.event({ type: 'chat', chat: { id: 'one' } } as unknown as HubEvent)
+  await tick(2700)
+  c.same('quick: stopped is said as stopped, also when only the chat changed', s.bodies, ['Stopped before it was done. Click to see how far it came.'])
 
   // A chat deleted while the bar shows it.
   s.bar.show()

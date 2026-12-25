@@ -5,7 +5,7 @@
 import type { BrowserWindow, Display, IpcMainInvokeEvent, WebContents } from 'electron'
 import path from 'node:path'
 import type { Attachment, Chat, HubEvent } from '@shared/types'
-import { concerns, IDLE_MS, maxHeight, placement, screenAllowed, type QuickShow } from '@shared/quick'
+import { concerns, ENDING, IDLE_MS, maxHeight, placement, screenAllowed, type Ending, type QuickShow } from '@shared/quick'
 
 export type QuickElectron = Pick<typeof import('electron'), 'app' | 'BrowserWindow' | 'clipboard' | 'desktopCapturer' | 'ipcMain' | 'nativeImage' | 'nativeTheme' | 'screen' | 'shell'>
 
@@ -21,8 +21,10 @@ export interface QuickDeps {
   hidden: boolean
   testing: boolean
   chat(id: string): Chat | undefined
-  /** Whether anyone in the chat is still at work. */
+  /** Whether anyone in the chat is still at work, or work in it still waits its turn. */
   busy(id: string): boolean
+  /** How the work in a chat ended. */
+  ended(id: string): Promise<Ending>
   saveImage(bytes: ArrayBuffer, mime: string): Attachment | null
   notify(title: string, body: string, target: { chatId: string }): void
   /** Opens the main window on a chat. */
@@ -260,16 +262,24 @@ export class QuickBar {
 
   /** Every event of the app comes by here; the bar gets what concerns it, and only while it is open. */
   event(ev: HubEvent): void {
-    if (this.tell.size && (ev.type === 'agent' || ev.type === 'task')) this.settle(ev.type === 'agent' ? ev.state.chatId : ev.task.chatId)
+    if (this.tell.size) {
+      if (ev.type === 'agent') this.settle(ev.state.chatId)
+      else if (ev.type === 'task') this.settle(ev.task.chatId)
+      // A goal that is reached or stopped changes only its chat.
+      else if (ev.type === 'chat') this.settle(ev.chat.id)
+    }
     if (ev.type === 'chat-removed') this.tell.delete(ev.chatId)
     const w = this.window
     if (!this.open || !this.ready || !w || w.isDestroyed() || !concerns(ev, this.chatId)) return
     w.webContents.send('hub', ev)
   }
 
-  /** The app is telling the person about a chat itself: the bar does not say it again. */
+  /**
+   * The app is telling the person about a chat itself. Said at the end, the bar does not say it again; an OK it asks
+   * for in between is not the end, and the promise to tell stands.
+   */
   told(chatId: string): boolean {
-    this.tell.delete(chatId)
+    if (!this.deps.busy(chatId)) this.tell.delete(chatId)
     // The person is looking at this chat in the bar: nothing to tell them.
     return this.open && this.chatId === chatId && !!this.window?.isFocused()
   }
@@ -282,8 +292,12 @@ export class QuickBar {
       this.waiting.delete(chatId)
       // Still at work, or the app already said so itself.
       if (this.deps.busy(chatId) || !this.tell.delete(chatId)) return
-      const chat = this.deps.chat(chatId)
-      if (chat) this.deps.notify(chat.title, 'Done. Click to see it.', { chatId })
+      void this.deps.ended(chatId).catch((): Ending => 'unknown').then((how) => {
+        const chat = this.deps.chat(chatId)
+        if (!chat) return
+        this.deps.log(`quick bar tells: ${ENDING[how]}`)
+        this.deps.notify(chat.title, ENDING[how], { chatId })
+      })
     }, 2500))
   }
 

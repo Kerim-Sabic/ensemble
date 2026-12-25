@@ -3,7 +3,7 @@
 import { localSourcesOnly } from './astra'
 import { readsAsWork } from './pace'
 import { taskProfile } from './taskfit'
-import type { Chat, HubEvent, Task } from './types'
+import type { Attachment, Chat, HubEvent, Item, Task } from './types'
 
 export const BAR_WIDTH = 680
 /** An answer that starts before this long after the bar was put away is shown again when it comes back. */
@@ -95,6 +95,82 @@ export function withClip(text: string, clip: string): string {
   if (!quoted) return text
   const fence = '`'.repeat(Math.max(3, ...(quoted.match(/`+/g) || []).map((t) => t.length + 1)))
   return `${text.trim() || 'Look at what I copied.'}\n\nWhat I copied:\n${fence}text\n${quoted}\n${fence}`
+}
+
+// ---- what was written and not sent ----
+
+/** What stands in the bar's box. */
+export interface Box { text: string; files: Attachment[]; /** A longer copied text that is to go along. */ clip: string }
+
+/** The same, kept outside the bar's page with the chat it is for: the page is let go after a while, the words are not. */
+export interface Unsent extends Box {
+  /** null: a chat that is not there yet, to be started in `cwd` with `lead`. */
+  chatId: string | null
+  cwd: string | null
+  lead: string | null
+  /** Which of the files are pictures of the screen. */
+  screens: string[]
+}
+
+export const UNSENT_KEY = 'ensemble.quick.unsent'
+
+export const holds = (b: Box): boolean => !!b.text.trim() || !!b.clip || b.files.length > 0
+
+/** For the storage; null when nothing is left to keep. */
+export const writeUnsent = (u: Unsent): string | null => (holds(u) ? JSON.stringify(u) : null)
+
+export function readUnsent(raw: string | null): Unsent | null {
+  try {
+    const u = JSON.parse(raw || 'null') as Partial<Unsent> | null
+    if (!u || typeof u !== 'object') return null
+    const words = (v: unknown): string => (typeof v === 'string' ? v : '')
+    const files = (Array.isArray(u.files) ? u.files : []).filter((f) => !!f && typeof f.path === 'string' && typeof f.name === 'string')
+    const got: Unsent = {
+      chatId: words(u.chatId) || null, cwd: words(u.cwd) || null, lead: words(u.lead) || null,
+      text: words(u.text), clip: words(u.clip), files,
+      screens: (Array.isArray(u.screens) ? u.screens : []).filter((p) => files.some((f) => f.path === p)),
+    }
+    return holds(got) ? got : null
+  } catch {
+    return null
+  }
+}
+
+/** A message that did not go comes back in front of what was written since. */
+export function giveBack(now: Box, sent: Box): Box {
+  const both = (a: string, b: string, between: string): string => (a.trim() && b.trim() ? a.trimEnd() + between + b : a.trim() ? a : b)
+  return {
+    text: both(sent.text, now.text, '\n'),
+    clip: both(sent.clip, now.clip, '\n\n'),
+    files: [...sent.files, ...now.files.filter((f) => !sent.files.some((s) => s.path === f.path))],
+  }
+}
+
+/**
+ * Whether the bar opens on a new question. Time alone does that, and only to an empty box: words that were not
+ * sent stay with the chat they were written for, however long the bar was away.
+ */
+export function startsAnew(at: { away: number; chatId: string | null; atWork: boolean; unsent: boolean }): boolean {
+  if (at.unsent) return false
+  return at.away < 0 || !at.chatId || (at.away > RESUME_MS && !at.atWork)
+}
+
+// ---- "Tell me when it is done" ----
+
+export type Ending = 'done' | 'stopped' | 'error' | 'unknown'
+
+/** How the last reply of whoever answers ended, from the row that closes it. */
+export function endingOf(rows: Item[] | null | undefined): Ending {
+  const last = rows?.findLast((i) => i.kind === 'turn')
+  if (last?.kind !== 'turn') return 'unknown'
+  return last.status === 'interrupted' ? 'stopped' : last.status
+}
+
+export const ENDING: Record<Ending, string> = {
+  done: 'Done. Click to see it.',
+  stopped: 'Stopped before it was done. Click to see how far it came.',
+  error: 'Stopped with a problem. Click to see what happened.',
+  unknown: 'No longer at work. Click to see how it ended.',
 }
 
 export interface Recent { chatId: string; question: string; at: number }
