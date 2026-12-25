@@ -17,8 +17,7 @@ const CSS = `
 .ts-card[data-needs] { box-shadow: inset 0 0 0 1.5px var(--warn); }
 .ts-card[data-problem] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 60%, transparent); }
 .ts-panel:hover { box-shadow: inset 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 0.04); }
-.ts-hit { position: absolute; inset: 0; z-index: 1; border-radius: inherit; outline: none; }
-.ts-hit:focus-visible { box-shadow: 0 0 0 2px var(--link); outline: none; }
+.ts-hit { position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
 .ts-row { position: absolute; border-radius: 9px; transition: background 0.15s; }
 .ts-row:hover { background: var(--hover); }
 .ts-row[data-needs] { background: var(--warn-soft); }

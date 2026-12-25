@@ -433,7 +433,7 @@ function Section({ title, advanced, children }: { title: string; advanced?: Reac
         </div>
         {!q && advanced && (
           <>
-            <button type="button" data-st-advanced aria-expanded={open} onClick={() => setOpen(!open)} className="mt-3 flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--link)] focus-visible:outline-none">
+            <button type="button" data-st-advanced aria-expanded={open} onClick={() => setOpen(!open)} className="mt-3 flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
               <ChevronRight aria-hidden className={cn('size-3.5 text-ink-3 transition-transform', open && 'rotate-90')} />
               Advanced
             </button>
