@@ -4,10 +4,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import { App } from './App'
+import { keepBeat } from './lib/beat'
 import { useStore } from './store'
 
 // Handy from the developer console, and used by the screenshot harness.
 ;(window as unknown as { __ensemble: typeof useStore }).__ensemble = useStore
+
+keepBeat()
 
 // React unmounts the entire tree on an uncaught render error. The opening
 // screen lives outside that tree and must remain usable after first paint.
