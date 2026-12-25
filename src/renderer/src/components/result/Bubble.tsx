@@ -134,7 +134,7 @@ export function Bubble({
           <div className="grid grid-cols-2 gap-1.5 empty:hidden">
             {can.picture && <Stepper label="Size" value={`${Math.round(((parseFloat(first.tried.width || '') || at.box.w) / (at.box.w || 1)) * 100)}%`} on={!!first.tried.width} onStep={(d) => onChange({ tried: resized(at, first.tried, d) })} />}
             {can.size && <Stepper label="Size" value={shortValue('font-size', now('font-size'))} on={changed('font-size')} onStep={(d) => nudge('font-size', d)} />}
-            {can.weight && <Stepper label="Boldness" value={shortValue('font-weight', now('font-weight'))} on={changed('font-weight')} onStep={(d) => nudge('font-weight', d)} />}
+            {can.weight && <Stepper label="Weight" value={shortValue('font-weight', now('font-weight'))} on={changed('font-weight')} onStep={(d) => nudge('font-weight', d)} />}
             {can.spacing && <Stepper label="Spacing" value={shortValue('padding', now('padding'))} on={changed('padding')} onStep={(d) => nudge('padding', d)} />}
             {can.corners && <Stepper label="Corners" value={shortValue('border-radius', now('border-radius'))} on={changed('border-radius')} onStep={(d) => nudge('border-radius', d)} />}
           </div>
