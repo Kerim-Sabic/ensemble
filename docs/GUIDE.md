@@ -92,11 +92,11 @@ If even the controls are missing, quit Ensemble with **Command+Q**. From Termina
 
 **A message that is waiting.** Under a queued message, **Send now** puts it into the work under way, with its files. If that work cannot take it, Ensemble asks first. This happens when the work runs another model, or when the agent cannot read messages mid-reply. Then **Stop the reply and send** stops that work and starts your message at once. Files already written are kept. If you stop an agent while a message waits, the message is marked **Not sent**. It is never sent again on its own: choose **Send now**, **Edit** (its files come back too) or **Remove**.
 
-Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
+Choose **Direct** under **Auto** in the message box or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
 
 ### Add files, folders and pictures
 
-Drop files or folders anywhere in the window, whichever page is open. They go into your message in the current chat, and nothing is sent until you press Send. You can also use the paperclip, or paste a picture with **Ctrl+V**. A folder is passed on as its path, so an agent can look inside it.
+Drop files or folders anywhere in the window, whichever page is open. They go into your message in the current chat, and nothing is sent until you press Send. You can also press the plus and choose **Add files**, or paste a picture with **Ctrl+V**. A folder is passed on as its path, so an agent can look inside it.
 
 Click a picture to see it large. Click it again to go closer, or use the wheel. Drag to move around, and use **←** and **→** for the next one. **Esc**, the round button or a click beside the picture closes it.
 
@@ -122,7 +122,7 @@ Under **Settings → Team**, **Protect handoffs** saves each new assignment befo
 
 **Review parallel work** lets the lead propose a group of independent coding tasks in a clean Git project with worktrees enabled. Each proposed job shows its owner, files and requested check. Expand the suggested worker count for the timing assumptions. You can approve a smaller group or keep the job together. Each worker uses its own sign-in's allowance and a separate folder. The first group gets protected handoffs even when protection for ordinary assignments is off. Further work needs another decision.
 
-Open a finished task's review to read the exact changes and the evidence for the check you asked for. Git verifies the proposed file changes. Run the project tests to check behavior. **Ask for changes** keeps the same owner and folder. **Set aside** keeps the branch and files on disk. Merge only when you're satisfied with the result.
+Finished changes that wait for you are called out in the sidebar, in Mission control and under the answer. Open a finished task's review to read the exact changes and the evidence for the check you asked for. With several waiting, the arrows go from one to the next, and **Merge all** takes them in order and stops at the first that does not fit. Git verifies the proposed file changes. Run the project tests to check behavior. **Ask for changes** keeps the same owner and folder. **Set aside** keeps the branch and files on disk. Merge only when you're satisfied with the result.
 
 If the app closed during a merge, reopen its review. **Record existing merge** closes the record when Git confirms both original commits and the resulting file tree. This leaves your project untouched. If Git cannot confirm the result, compare the listed commits with the project's history, then choose **Check Git again**. Ensemble leaves the branch available and never repeats an uncertain merge.
 
@@ -174,6 +174,46 @@ When a chat runs Go crazy with a goal, the chat shows it as a brain. The lead si
 **Follow a large team.** Each region shows how many agents are working. When a goal is met, the view points you to the answer.
 
 <sub>These two pictures were filled with made-up agents and tasks to show the view at a larger scale.</sub>
+
+## Watch it work
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-view-dark.png" />
+  <img src="screenshots/live-view.png" alt="The Live tab with the demo team: one agent changes a file in the large window, the others work in smaller windows beside it, and a timeline below shows who did what" width="100%" />
+</picture>
+
+Open **Live** at the top of a chat, or press **Ctrl+2**. Each window shows what one agent is doing at this moment: a file as it is written, an edit in place, a command and what it prints, the pages it opens or a picture in the making. The large window follows whoever has the most going on. Click a small window to stay with that agent, or make all windows the same size.
+
+**Go back to any moment.** The timeline has a line for each agent, and threads show who handed work to whom. Click it to see what everyone was doing then, or press **Space** to play the job again. **Back to live** returns to now. A long stretch in which nobody worked is folded into a narrow strip with its length under it.
+
+**See what came out.** When the work ends, **Summary** shows the pictures and files, the lines that changed, how the last run of each check went, what nobody has checked yet, and where the time went. **Timeline** at the bottom right opens the timeline.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-summary-dark.png" />
+  <img src="screenshots/live-summary.png" alt="The Summary of a demo job: a picture, 87 tests passed and four changed files on the left, and on the right how long the team spent writing, running commands, looking things up and thinking" width="100%" />
+</picture>
+
+**Side by side** (**Ctrl+4**) puts the agents' conversations next to each other, so you can write to any of them. **Team** (**Ctrl+3**) shows who works for whom.
+
+### The strip above your message
+
+While agents work, a strip above the message box shows who is doing what, how far the plan is, how long it has taken and a small live picture. The arrow hides the picture. **Live** opens the full view. When an agent in another part of the chat needs your OK, its question appears here, and you can answer it without leaving your place.
+
+An agent can end its reply while its own command is still running, for example a long test. The strip then says what it waits for. The agent goes on by itself when the command is done, and you can write to it in the meantime. **Stop** ends the command too.
+
+### Say when you need it
+
+Open **Auto** in the message box and choose a time under **Ready in**. The team is told, plans for it, does what matters most first and says what is left. Nothing is cut off when the time is over.
+
+The strip shows the time left. Click it to add time or to take the limit off. To give work a time when it is already under way, click the clock and choose one under **Need it sooner?**
+
+### Choose the speed
+
+If a connected ChatGPT plan includes a faster mode, the same menu shows **Speed**. Your choice stays with the chat and uses more of your allowance. Ensemble never turns on a speed that costs extra money.
+
+### Finished work in one line
+
+When a reply ends, its steps fold into one line above the answer, and a line below says what came of it: how long it took, the files that changed, whether tests passed and what nobody checked. Click either to see the details. Everything is still there.
 
 ## Live answers
 
@@ -318,18 +358,14 @@ If you leave Gemini review off, agents with team tools, including Astra, can use
 
 ### Run details
 
-**Done so far** appears in chat after four finished steps or when the team starts delegating. It groups file reads and edits, commands and tasks. Failures are recorded separately. Select a line to jump to the original step or open the teammate. When work settles, expand the summary to see the details again. A command being run is not proof that its checks passed.
+Click the clock in the strip above the message box to see the account, model, requested effort, last event and any available details. With several runs open, switch between them to find the one that needs attention.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/run-details-dark.png" />
-  <img src="screenshots/run-details.png" alt="A quiet demo run showing its elapsed time, last signal and local check in the Run details panel" width="100%" />
+  <img src="screenshots/run-details.png" alt="Run details of a demo run: the account and model, how long it has taken, the last signal and a way to give the work a time" width="100%" />
 </picture>
 
-[Watch the 14-second demo](media/run-details.md)
-
-During a turn, the bar above the message box follows the work even when you scroll away. Its clock shows how long the turn has been open. The adjacent label shows the last update, a tool check-in or an action that needs you.
-
-After a minute without new output the bar can show **No update for …**. Long reasoning or a command can go quiet. Click the bar to see the account, model, requested effort, last event and any available details. With several runs open, switch between them to find the one that needs attention.
+The clock shows how long the turn has been open. After a minute without new output the strip can show **No update for …**. Long reasoning or a command can go quiet.
 
 **Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate.
 
@@ -529,7 +565,7 @@ Review the flagged moments yourself. A static shot or silence can be intentional
 
 ## Long chats and goals
 
-- **Long chats.** Ensemble draws visible messages and can collapse tool details. The activity bar stays available when you scroll back.
+- **Long chats.** Ensemble draws visible messages and can collapse tool details. The strip above the message box stays in view when you scroll back.
 - **A goal is checked when the whole team's work is in,** and waiting for the team no longer uses up rounds. A task nobody is working on is closed and reported after two minutes, and changing the lead no longer pauses a goal.
 
 ## Pick up where you left off

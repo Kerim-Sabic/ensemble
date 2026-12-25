@@ -2,6 +2,21 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 9.0.0 (2026-12-25)
+
+Faster, and you can watch it work.
+
+- **Watch your agents work.** The new **Live** tab shows what each agent is doing right now: a file as it is written, an edit in place, a command and what it prints, the pages it opens, a picture in the making. One agent fills the large window and the others run beside it, or you make all windows the same size. Drag the timeline back to see any earlier moment, or play the whole job again. Long waits are folded, so the work has the room.
+- **See what came out, and where the time went.** When the work ends, **Summary** shows the pictures and files, the lines that changed, how the last test run went and the answer. It also says what nobody has checked yet, and how long the team spent writing, running commands, looking things up, thinking and waiting.
+- **No more waiting for each other.** A finished report reaches the agent that asked at once, even in the middle of its work. Before, reports could lie unread for minutes. An agent whose command takes long can end its reply, and goes on by itself when the command is done.
+- **Say when you need it.** Under **Ready in**, choose 10 minutes, 20 minutes or longer. The team plans for it, does what matters most first and tells you what is left. Nothing is cut off when the time is over, and you can change it while they work.
+- **ChatGPT agents are quicker, and listen while they work.** They keep one program open instead of starting a new one for each reply. In our local test, a second message reached it in 0.05 seconds instead of 0.57. What you write while ChatGPT works now reaches the work under way, and you see its commands as they run. If your plan includes a faster mode, you can choose it under **Speed**. It uses more allowance and stays off until you do.
+- **A calmer chat.** Finished work folds into one line with what came of it, such as "Done in 4m, 6 files changed, tests passed". Open it for the details. A strip above the message box shows who does what, how far the plan is, the time left and what an agent waits for.
+- **You see what waits for you.** Finished changes that need your review are called out in the sidebar, in Mission control and under the answer. The review window leads from one to the next, and **Merge all** takes them in one go. When an agent in another part of the chat needs your OK, you can answer above the message box.
+- **One menu for how to work.** The way of working, the time and the speed are in one place in the message box. Files, a goal, a loop and **Improve this message** are behind the plus.
+- **Smaller teams for ordinary work.** In Auto, a second agent checks the result only when the work is risky or hard. **Max** works as before.
+- **Lighter on your computer.** With a team at work, the window needed 0.2 processor cores instead of 0.7 in our local test, and Ensemble wrote 20 MB to the disk instead of 334 MB in three minutes. Older chats leave memory until you open them again.
+
 ## 8.7.0 (2026-12-22)
 
 - **Pictures open over the whole window.** A new viewer with a round close button that is easy to hit, and one row of buttons that shows how far you have zoomed in. Click a picture to go closer and drag to move around. **Esc** or a click beside the picture closes it.

@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/Kerim-Sabic/ensemble/releases/latest"><strong>Windows app</strong></a> ·
   <a href="docs/GUIDE.md#on-a-mac-new-lightly-tested">macOS</a> ·
-  <a href="docs/GUIDE.md">Guide</a> · <a href="docs/ENSEMBLE-8.md">What’s new in 8</a><br/>
+  <a href="docs/GUIDE.md">Guide</a> · <a href="CHANGELOG.md">What’s new in 9</a><br/>
   <a href="docs/media/the-switch.md">Launch · 30s</a> ·
   <a href="https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/the-switch.mp4">With sound</a> ·
   <a href="docs/media/ensemble-vertical.md">14s cut</a>
@@ -23,7 +23,7 @@
 
 Ensemble is a free, open-source desktop app. Start with one account or bring several. One agent can trace a bug while another writes a test. A third can check whether the fix actually works. You can open any teammate’s conversation as it happens.
 
-**Ensemble 7** · [Connect Vercel, YouTube and more](#connect-a-service-in-ensemble-7) · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Follow completed work in chat](#follow-the-work) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
+[Watch your agents work](#follow-the-work) · [Connect Vercel, YouTube and more](#connect-a-service-in-ensemble-7) · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
 
 ## Try the film’s demo
 
@@ -69,7 +69,7 @@ Try asking, “Open example.com in a new tab in my browser, read the heading, th
 
 **[Which Astra setting? · 16s](docs/media/astra-max-persistent.md)** For one hard question, try **Max reasoning**. For a longer job with checks, try **Persistent reasoning** if offered. Both can use more allowance. [Max mode](docs/GUIDE.md#using-astra) is a separate choice about how the lead uses the team.
 
-**[Is it still working? · 14s](docs/media/run-details.md)** The bar above your message shows elapsed time and the last update. Open [Run details](docs/GUIDE.md#run-details) to check this computer without a model call. The check can tell you if the run is open locally. It can’t tell what the remote model is doing.
+**[Is it still working? · 14s](docs/media/run-details.md)** The strip above your message shows who is at work and for how long. Click the clock for [Run details](docs/GUIDE.md#run-details) to check this computer without a model call. The check can tell you if the run is open locally. It can’t tell what the remote model is doing.
 
 ## Review the film in Studio
 
@@ -86,14 +86,14 @@ Try asking, “Open example.com in a new tab in my browser, read the heading, th
 
 ## Follow the work
 
-Come back to a long task and open **Done so far**. See the files that changed, the checks that ran and the tasks still with teammates. Select a line to see the original step. The clock above the message box tells you when the agent last checked in.
+Open **Live** to watch each agent as it works: the file it is writing, the command it runs, the page it reads. Drag the timeline back to any earlier moment. When the work ends, **Summary** shows what changed, what passed and where the time went.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/recap-dark.png" />
-  <img width="100%" src="docs/screenshots/recap.png" alt="Demo of a checkout fix. The agent read six files, changed three and ran a test command. It is now editing checkout.ts." />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/live-view-dark.png" />
+  <img width="100%" src="docs/screenshots/live-view.png" alt="The Live tab with the demo team: one agent changes a file in the large window, the others work beside it, and a timeline below shows who did what" />
 </picture>
 
-*Windows demo with example project activity. [How the recap and Run details work](docs/GUIDE.md#run-details)*
+*Windows demo with example project activity. [How to watch the work](docs/GUIDE.md#watch-it-work)*
 
 ## Bring a real project
 
