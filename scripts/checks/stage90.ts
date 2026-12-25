@@ -1,7 +1,7 @@
 // The room beside the chat (9.0): how it is shared, the tabs and their keys, what opens there by itself and when the
 // person is left alone, how finished work is named, and where the buttons for an agent that waits are.
 import {
-  askPlace, askWords, chatWidth, endingOf, ENDINGS, GAP, nextStage, offersResult, onStage, plainPaths, readyWords, ROOM_FOR_BOTH,
+  askPlace, askWords, chatWidth, ENDINGS, GAP, nextStage, offersResult, onStage, plainPaths, readyWords, replyOf, ROOM_FOR_BOTH,
   showsWork, STAGE_TABS, tabForKey, tabOf, worthShowing, type StageFacts,
 } from '../../src/renderer/src/lib/stage'
 import type { ResultState, Shown } from '../../src/shared/preview'
@@ -50,16 +50,21 @@ export default function checks(c: Ctx): void {
   c.same('stage: research ends on the pages its answer stands on, unless something was made or the person chose', [nextStage(f({ view: 'live', sourced: true })), nextStage(f({ view: 'live', sourced: true, result: thing('a') })), nextStage(f({ sourced: true })), nextStage(f({ view: 'live', sourced: true, held: 'picked' }))], ['sources', 'result', null, null])
 
   // ---- saying that something is ready ----
-  c.same('stage: a result not yet seen is offered in a line, except where it is already on screen', [offersResult('chat', thing('a'), 0), offersResult('live', thing('a'), 0), offersResult('result', thing('a'), 0), offersResult('live', thing('a'), at), offersResult('live', undefined, 0)], [true, true, false, false, false])
+  c.same('stage: a result not yet seen is offered in a line only where no chat is on screen, whose card would show it', [offersResult('live', thing('a'), 0, false), offersResult('live', thing('a'), 0, true), offersResult('result', thing('a'), 0, false), offersResult('live', thing('a'), at, false), offersResult('live', undefined, 0, false)], [true, false, false, false, false])
   c.same('stage: and the line names what it is', (['page', 'app', 'picture', 'video', 'document'] as const).map((kind) => readyWords({ kind })), ['The page is ready', 'The app is ready', 'The picture is ready', 'The video is ready', 'The result is ready'])
 
-  // ---- how a piece of work ended ----
-  const turn = (status: 'done' | 'interrupted' | 'error', ts: number): Item => ({ id: `t${ts}`, kind: 'turn', ts, status } as Item)
-  const task = (status: Task['status'], createdAt: number, finishedAt?: number): Pick<Task, 'status' | 'createdAt' | 'finishedAt'> => ({ status, createdAt, finishedAt })
-  const ended = (rows: Item[], tasks: Pick<Task, 'status' | 'createdAt' | 'finishedAt'>[] = []): string => endingOf(rows, tasks, at, at + 10_000)
-  c.same('ending: stopped work is never called done', [ended([turn('done', at + 9000)]), ended([turn('interrupted', at + 9000)]), ended([turn('error', at + 9000)])], ['done', 'stopped', 'failed'])
-  c.same('ending: a task called off after the lead’s last word, or with none, stopped it; one the lead answered for did not', [ended([], [task('cancelled', at + 10, at + 500)]), ended([turn('done', at + 2000)], [task('cancelled', at + 10, at + 5000)]), ended([turn('done', at + 9000)], [task('cancelled', at + 10, at + 500)])], ['stopped', 'stopped', 'done'])
-  c.same('ending: what happened before this piece of work is not part of it', ended([turn('interrupted', at - 1)], [task('cancelled', at - 5000, at - 1)]), 'done')
+  // ---- how a piece of work ended, counted as the card under the answer counts it ----
+  const asked = (ts: number, more: Record<string, unknown> = {}): Item => ({ id: `u${ts}`, kind: 'user', ts, text: 'go', ...more } as Item)
+  const turn = (status: 'done' | 'interrupted' | 'error', ts: number): Item => ({ id: `t${ts}`, kind: 'turn', ts, status, durationMs: 1000 } as Item)
+  const task = (status: Task['status'], createdAt: number, finishedAt?: number): Task => ({ status, createdAt, finishedAt } as Task)
+  const reply = (rows: Item[], tasks: Task[] = []): ReturnType<typeof replyOf> => replyOf(rows, tasks, at, at + 10_000)
+  c.same('ending: timed from the message that asked for it', reply([asked(at), turn('done', at + 8000)]), { ending: 'done', took: 8000 })
+  c.same('ending: stopped work is never called done', [reply([asked(at), turn('interrupted', at + 9000)]).ending, reply([asked(at), turn('error', at + 9000)]).ending], ['stopped', 'failed'])
+  c.same('ending: a task stopped after the lead’s last word stops it, and the time runs to there', reply([asked(at), turn('done', at + 2000)], [task('cancelled', at + 10, at + 5000)]), { ending: 'stopped', took: 5000 })
+  c.same('ending: one the lead answered for did not', reply([asked(at), turn('done', at + 9000)], [task('cancelled', at + 10, at + 500)]), { ending: 'done', took: 9000 })
+  c.same('ending: a word said while it worked starts no new count', reply([asked(at), asked(at + 3000, { steered: true }), turn('done', at + 4000)]), { ending: 'done', took: 4000 })
+  c.same('ending: stopped before the lead said a word', reply([asked(at)], [task('cancelled', at + 10, at + 500)]), { ending: 'stopped', took: 10_000 })
+  c.same('ending: what happened before this piece of work is not part of it', reply([asked(at - 20_000), turn('interrupted', at - 15_000), asked(at), turn('done', at + 6000)]), { ending: 'done', took: 6000 })
   c.same('ending: the words', [ENDINGS.done, ENDINGS.stopped, ENDINGS.failed], ['Done in', 'Stopped after', 'Ended after'])
 
   // ---- no disk paths in words ----

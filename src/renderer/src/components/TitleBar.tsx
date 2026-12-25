@@ -1,12 +1,12 @@
 import { useMeasured } from './ultra/fit'
 import { useState, type ReactNode } from 'react'
 import { Clapperboard, Files, History } from 'lucide-react'
-import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, Maximize2, Minimize2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
+import { ChevronDown, Download, Ellipsis, Link2, Maximize2, Minimize2, PanelLeft, Pin, PinOff, Square, SquarePen, Trash2 } from 'lucide-react'
 import { agentKey, leadOf, useStore, useTeam, workingIn, type View } from '@/store'
 import { onStage, STAGE_TABS, tabOf } from '@/lib/stage'
 import { useStage } from './stage/state'
 import { useStagePick } from './stage/pick'
-import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
+import { api, cn } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { webCount } from './sources/cites'
 import { useAsk } from './live/asks'
@@ -19,20 +19,22 @@ export function TitleBar() {
   const view = useStore((s) => s.view)
   const pick = useStagePick()
   const room = useStage((s) => s.room)
+  const both = useStage((s) => s.both)
   const full = useStage((s) => s.full)
   const setStage = useStage((s) => s.set)
   const shown = useStore((s) => (s.chatId ? s.results[s.chatId]?.shown[0]?.at || 0 : 0))
   const seen = useStage((s) => (chat ? s.seen[chat.id] || 0 : 0))
   const newChat = useStore((s) => s.newChat)
   const run = useStore((s) => s.run)
-  const home = useStore((s) => s.env.home)
-  const defaultPermission = useStore((s) => s.settings.defaultPermission)
-  const branch = useStore((s) => (s.chatId ? s.changes[s.chatId]?.branch : undefined))
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const working = useStore((s) => workingIn(s, s.chatId))
   const needs = !!useAsk(chat?.id)
-  const inChat = view === 'chat' || view === 'side' || onStage(view)
+  const inChat = view === 'chat' || onStage(view)
+  // One Stop on the screen. The message box has it while one agent is at work; it stands here while several are, or
+  // while no message box is on screen (the chat, or Live with its own box under it, shows one).
+  const boxShown = view === 'chat' || view === 'live' || both
+  const stopHere = working > 1 || (working === 1 && !boxShown)
   // The same count as the strip, the network and the Inspector: everyone in the chat who has not been sent home.
   const teamSize = useTeam().length
   // Which tabs have something to show, as one string: a tab keeps its place and is only dimmed while it has nothing.
@@ -53,7 +55,7 @@ export function TitleBar() {
   const narrow = space < 820
   // Which view is open, and stopping, stay in sight for as long as there is any room for them.
   const tiny = space < 640
-  const shownView: View = view === 'side' ? 'chat' : tabOf(view)
+  const shownView: View = tabOf(view)
   const views = STAGE_TABS.map((t) => ({
     ...t,
     dim: t.value !== 'chat' && !has.split(' ').includes(t.value) && shownView !== t.value,
@@ -67,12 +69,6 @@ export function TitleBar() {
   const mark = (v: { value: View; label: string }): ReactNode => (v.value === 'live' ? <>Live{liveDot}</> : v.value === 'result' ? <>Result{newDot}</> : v.label)
   const go = (v: View): void => {
     if (chat) pick(v)
-  }
-
-  const permission = chat?.permission || defaultPermission
-  const setPermission = (p: typeof permission): void => {
-    if (chat) void run(api.updateChat(chat.id, { permission: p }))
-    else void run(api.updateSettings({ defaultPermission: p }))
   }
 
   return (
@@ -119,35 +115,6 @@ export function TitleBar() {
               </Tip>
             )}
             <SharedBadge chat={chat} compact={compact} />
-            <Menu
-              trigger={
-                <button aria-label={`Working folder, ${folderLabel(chat.cwd, home)}`} title={folderLabel(chat.cwd, home)} className="no-drag flex h-7 max-w-[28%] shrink-0 items-center gap-1.5 rounded-[7px] px-1.5 text-[12.5px] text-ink-2 hover:bg-hover hover:text-ink">
-                  <FolderOpen className="size-3.5 shrink-0" />
-                  {!narrow && (compact || space > 1160 || chat.title.length < 55) && <span className="truncate">{folderLabel(chat.cwd, home)}</span>}
-                </button>
-              }
-              width={260}
-            >
-              <MenuLabel>{tildify(chat.cwd, home)}</MenuLabel>
-              {branch && (
-                <MenuItem icon={<GitBranch className="size-3.5" />} disabled>
-                  On branch {branch}
-                </MenuItem>
-              )}
-              <MenuItem icon={<FolderOpen className="size-3.5" />} onSelect={() => void api.openPath(chat.cwd)}>
-                Open in File Explorer
-              </MenuItem>
-              <MenuItem
-                icon={<FolderSymlink className="size-3.5" />}
-                hint="The team starts fresh in the new folder."
-                onSelect={async () => {
-                  const p = await api.pickFolder()
-                  if (p) void run(api.updateChat(chat.id, { cwd: p }))
-                }}
-              >
-                Work in a different folder…
-              </MenuItem>
-            </Menu>
             <Menu
               width={220}
               trigger={
@@ -200,7 +167,7 @@ export function TitleBar() {
         )}
       </div>
 
-      {chat && inChat && working >= 1 && (
+      {chat && inChat && stopHere && (
         <Tip label={working === 1 ? 'Stop the work in this chat' : `Stop all ${working} at work in this chat`}>
           <button
             aria-label="Stop all work in this chat"
@@ -242,34 +209,6 @@ export function TitleBar() {
         />
       ))}
 
-      {inChat && (
-        <Menu
-          align="end"
-          width={300}
-          trigger={
-            <button
-              aria-label={`How much the team can do on its own: ${permissionLabel(permission)}`}
-              title={narrow ? permissionLabel(permission) : undefined}
-              className={cn(
-                'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium whitespace-nowrap transition-colors hover:bg-hover',
-                permission === 'full' ? 'text-warn' : 'text-ink-2 hover:text-ink',
-              )}
-            >
-              <ShieldCheck className="size-3.5" />
-              {/* Full access is always said in words. */}
-              {(!narrow || permission === 'full') && permissionLabel(permission)}
-              <ChevronDown className="size-3 opacity-60" />
-            </button>
-          }
-        >
-          <MenuLabel>How much the team can do on its own</MenuLabel>
-          {PERMISSIONS.map((p) => (
-            <MenuItem key={p.value} checked={p.value === permission} hint={p.hint} onSelect={() => setPermission(p.value)}>
-              {p.label}
-            </MenuItem>
-          ))}
-        </Menu>
-      )}
     </header>
     </>
   )

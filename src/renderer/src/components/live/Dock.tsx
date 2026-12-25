@@ -6,7 +6,7 @@ import { activeRuns, runActivity } from '@shared/run-activity'
 import { jobWords } from '@shared/own-work'
 import { agentKey, focusOf, isBusy, isWaiting, leadOf, useChatAgents, useStore } from '@/store'
 import { cn } from '@/lib/util'
-import { askWords, offersResult, readyWords, worthShowing } from '@/lib/stage'
+import { askWords } from '@/lib/stage'
 import { useLazyStore } from '@/lib/lazy'
 import { usePaceLeft } from '@/lib/pace'
 import { rendered } from '@/lib/perf'
@@ -16,8 +16,6 @@ import { Since } from '../team/parts'
 import { activityFor, requestStart, taskLabel } from '../ultra/activity'
 import { RunDetails } from '../chat/RunStatus'
 import { revealItem } from '../chat/Transcript'
-import { useStage } from '../stage/state'
-import { useStagePick } from '../stage/pick'
 import { Tile } from './AgentWindow'
 import { AnswerCard } from './Answer'
 import { askLine, goToAsk, useAsk, useAskPlace } from './asks'
@@ -115,10 +113,6 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
   const work = useMemo(() => activityFor(tasks, since), [tasks, since])
   const ask = useAsk(chatId)
   const place = useAskPlace(ask?.accountId)
-  const view = useStore((s) => s.view)
-  const shownResult = useStore((s) => worthShowing(s.results[chatId], since || 0))
-  const seenResult = useStage((s) => s.seen[chatId] || 0)
-  const stagePick = useStagePick()
   const [open, setOpenNow] = useState(readOpen)
   const setOpen = (v: boolean): void => {
     setOpenNow(v)
@@ -151,7 +145,6 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
   const windows = open && !slim && !card && shown.length > 0 && (many || !ask)
   const names = shown.map((id) => members[id]?.name || 'a teammate')
   const says = ask ? askWords(ask.name, ask.item.kind) : names.length === 2 ? `${names[0]} and ${names[1]}` : many ? `${shown.length} at work` : ''
-  const ready = offersResult(view, shownResult, seenResult) ? shownResult : undefined
   return (
     <section className="ld" data-needs={!!ask || undefined} data-many={many || undefined} aria-label="At work now">
       <span role="status" className="sr-only">{says || (who ? `${who.name} is at work` : rest ? `${members[rest.accountId]?.name || 'A teammate'} is waiting for something it started` : '')}</span>
@@ -196,11 +189,6 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
         {!ask && queuedId && first && (
           <button type="button" className="ld-act ld-part-queued" title="Your waiting message: send it now, change it or take it back" onClick={() => { setFocus(first.accountId); revealItem(first.chatId, first.accountId, queuedId) }}>
             Your message waits
-          </button>
-        )}
-        {ready && !ask && (
-          <button type="button" className="ld-act ld-ready" onClick={() => stagePick('result')}>
-            {readyWords(ready)}: <b>Show</b>
           </button>
         )}
         {/* While someone waits for an answer, how far and how long can wait too. */}

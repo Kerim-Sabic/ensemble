@@ -1020,7 +1020,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
     keys: [
       { keys: ['Enter'], what: 'Send' },
       { keys: ['Shift', 'Enter'], what: 'New line' },
-      { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
+      { keys: ['Alt', 'Enter'], what: 'Ask on the side (or ? outside a text field)' },
       { keys: ['Alt', 'Shift', 'Enter'], what: 'Send after this reply' },
       { keys: ['Tab'], what: 'Take the suggested message' },
       { keys: ['@'], what: 'Message one teammate' },
@@ -1352,7 +1352,7 @@ export function Palette() {
               <History /> Time machine
             </Command.Item>
             <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
-              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['/side']} />
+              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['Alt', 'Enter']} />
             </Command.Item>
             <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
               <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />
