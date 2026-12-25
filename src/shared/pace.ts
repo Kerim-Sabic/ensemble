@@ -425,7 +425,7 @@ export const usualTip = (g: Guess): string =>
   `Half of ${g.n} similar jobs ${g.from === 'project' ? 'in this project' : 'in your projects'} took this long. The others were quicker or slower. Time spent waiting for you is not counted.`
 
 /** The time asked for is much shorter than this usually takes. */
-export const isTight = (g: Guess, readyIn: number | null | undefined): boolean => !!readyIn && readyIn * MIN < g.lo * 0.75
+export const isTight = (g: Guess, readyIn: number | null | undefined): boolean => !!readyIn && readyIn * MIN < Math.max(g.lo * 0.75, g.mid * 0.55)
 
 export const tightWords = (g: Guess): string => `Usually takes ${rangeWords(g.lo, g.hi)}: the team will do the most important part first`
 
