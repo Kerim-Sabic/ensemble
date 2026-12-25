@@ -59,25 +59,27 @@ export default async function result90({ check, same }: Ctx) {
       check(`result90: the bubble stays inside a ${st.w} px stage, above the tray`, b.x >= 8 && b.x + Math.min(304, st.w - 16) <= st.w - 8 + 0.5 && b.y >= 8 && b.y + 240 <= st.h - 64 + 0.5, JSON.stringify([a, b]))
     }
   }
-  // Twenty pins on a long page: what is out of view is one count at each edge, and a click goes to the nearest.
-  const page = fit('fill', { w: 700, h: 500 }, 0)
-  const far = [-900, -300, -40, 120, 300, 520, 900, 2400].map((y, i) => ({ n: i + 1, box: { x: 30, y, w: 200, h: 30 } }))
-  const sides = gathered(far, page)
-  same('result90: pins out of view are counted at each edge', sides.map((g) => [g.off, g.count, g.near.n]), [['above', 3, 3], ['below', 3, 6]])
-  same('result90: nothing waits at an edge when all pins are in view', gathered(far.slice(3, 5), page), [])
-  // The small picture of a spot: one shape, the whole element when it is small, the clicked part when it is large.
-  const whole = fit('fill', { w: 1000, h: 700 }, 0)
-  const button = cropOf({ x: 400, y: 300, w: 120, h: 40 }, whole)
-  same('result90: a small element sits whole in the middle of its picture', button, { x: 385, y: 270, w: 150, h: 100 })
-  const heading = cropOf({ x: 20, y: 200, w: 960, h: 50 }, whole, { x: 0.5, y: 0.5 })
-  check('result90: a wide heading is cut around where it was clicked, not shrunk to a strip', heading.w === CROP.max && heading.h === CROP.max / CROP.ratio && heading.x === 350 && heading.y === 125, JSON.stringify(heading))
-  const edge = cropOf({ x: 20, y: 200, w: 960, h: 50 }, whole, { x: 0, y: 0.5 })
-  check('result90: a click at the edge keeps the picture on the element', edge.x === 10 && cropOf({ x: 20, y: 200, w: 960, h: 50 }, whole, { x: 1, y: 0.5 }).x === 690, JSON.stringify(edge))
-  const card = cropOf({ x: 100, y: 0, w: 320, h: 900 }, whole, { x: 0.5, y: 0.9 })
-  check('result90: a tall card shows the part that was clicked', card.w === 300 && card.h === 200 && card.y === 710 && card.x === 110, JSON.stringify(card))
-  for (const b of [{ x: 0, y: 0, w: 4, h: 4 }, { x: 5, y: 5, w: 2000, h: 3000 }, { x: 300, y: 300, w: 200, h: 160 }]) {
-    const c = cropOf(b, fit('desktop', { w: 700, h: 500 }), { x: 0.3, y: 0.7 })
-    check(`result90: the picture of a ${b.w} px wide element keeps its shape`, Math.abs(c.w / c.h - CROP.ratio) < 0.02 && c.w >= CROP.min && c.w <= CROP.max, JSON.stringify(c))
+  {
+    // Twenty pins on a long page: what is out of view is one count at each edge, and a click goes to the nearest.
+    const page = fit('fill', { w: 700, h: 500 }, 0)
+    const far = [-900, -300, -40, 120, 300, 520, 900, 2400].map((y, i) => ({ n: i + 1, box: { x: 30, y, w: 200, h: 30 } }))
+    const sides = gathered(far, page)
+    same('result90: pins out of view are counted at each edge', sides.map((g) => [g.off, g.count, g.near.n]), [['above', 3, 3], ['below', 3, 6]])
+    same('result90: nothing waits at an edge when all pins are in view', gathered(far.slice(3, 5), page), [])
+    // The small picture of a spot: one shape, the whole element when it is small, the clicked part when it is large.
+    const whole = fit('fill', { w: 1000, h: 700 }, 0)
+    const small = cropOf({ x: 400, y: 300, w: 120, h: 40 }, whole)
+    same('result90: a small element sits whole in the middle of its picture', small, { x: 385, y: 270, w: 150, h: 100 })
+    const wide = cropOf({ x: 20, y: 200, w: 960, h: 50 }, whole, { x: 0.5, y: 0.5 })
+    check('result90: a wide heading is cut around where it was clicked, not shrunk to a strip', wide.w === CROP.max && wide.h === CROP.max / CROP.ratio && wide.x === 350 && wide.y === 125, JSON.stringify(wide))
+    const edge = cropOf({ x: 20, y: 200, w: 960, h: 50 }, whole, { x: 0, y: 0.5 })
+    check('result90: a click at the edge keeps the picture on the element', edge.x === 10 && cropOf({ x: 20, y: 200, w: 960, h: 50 }, whole, { x: 1, y: 0.5 }).x === 690, JSON.stringify(edge))
+    const tall = cropOf({ x: 100, y: 0, w: 320, h: 900 }, whole, { x: 0.5, y: 0.9 })
+    check('result90: a tall card shows the part that was clicked', tall.w === 300 && tall.h === 200 && tall.y === 710 && tall.x === 110, JSON.stringify(tall))
+    for (const b of [{ x: 0, y: 0, w: 4, h: 4 }, { x: 5, y: 5, w: 2000, h: 3000 }, { x: 300, y: 300, w: 200, h: 160 }]) {
+      const c = cropOf(b, fit('desktop', { w: 700, h: 500 }), { x: 0.3, y: 0.7 })
+      check(`result90: the picture of a ${b.w} px wide element keeps its shape`, Math.abs(c.w / c.h - CROP.ratio) < 0.02 && c.w >= CROP.min && c.w <= CROP.max, JSON.stringify(c))
+    }
   }
   same('result90: a drag in any direction is one box', boxOf({ x: 90, y: 60 }, { x: 10, y: 20 }), { x: 10, y: 20, w: 80, h: 40 })
   check('result90: a small tremble is a click, not an area', !dragged({ x: 10, y: 10 }, { x: 14, y: 13 }) && dragged({ x: 10, y: 10 }, { x: 10, y: 18 }))

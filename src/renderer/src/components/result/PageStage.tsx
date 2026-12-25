@@ -613,6 +613,8 @@ export function PageStage({
         {!compare && !peek && gathered(mine.flatMap((p) => { const box = areaNow(p) || p.box; return box ? [{ p, box }] : [] }), f).map((g) => {
           const at = pinSpot(g.near.box, f)
           const where = g.off === 'above' ? 'above' : g.off === 'below' ? 'below' : `to the ${g.off}`
+          // The count for what is below sits above the tray, never under it.
+          const y = g.off === 'below' ? Math.max(f.y + PIN, at.y - 54) : at.y
           return (
             <button
               key={g.off}
@@ -620,7 +622,7 @@ export function PageStage({
               data-state={g.count === 1 ? g.near.p.state : 'draft'}
               data-off={g.off}
               aria-label={g.count === 1 ? `Change ${g.near.p.n} is ${where}. Go to it` : `${g.count} changes are ${where}. Go to the nearest`}
-              style={{ transform: `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)` }}
+              style={{ transform: `translate(${Math.round(at.x)}px, ${Math.round(y)}px)` }}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => jump(g.near.p.id)}
             >
