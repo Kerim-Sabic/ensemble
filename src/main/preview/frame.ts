@@ -6,7 +6,7 @@ import type { BrowserWindow, WebContents, WebFrameMain } from 'electron'
 import { cleanBox, cleanPoint, type Box, type PointedAt } from '@shared/preview'
 import { alike, type FrameSide, type Results } from './results'
 import { SITE_SCHEME } from './site'
-import { KEEP_SCROLL, LINKS, POINT, RESTYLE, SCROLL, TRY } from './point'
+import { KEEP_SCROLL, LINKS, POINT, RESTYLE, SCROLL, TELL, TRY, WHERE } from './point'
 
 export interface FrameHost {
   window(): BrowserWindow | null
@@ -104,8 +104,16 @@ export class PreviewFrames implements FrameSide {
 
   // ----- what the window asks -----
 
-  async point(id: string, at: { x: number; y: number }): Promise<PointedAt | null> {
-    return cleanPoint(await this.run(this.frame(id), `(${POINT})(${num(at?.x)},${num(at?.y)})`))
+  async point(id: string, at: { x: number; y: number; up?: number }): Promise<PointedAt | null> {
+    return cleanPoint(await this.run(this.frame(id), `(${POINT})(${num(at?.x)},${num(at?.y)},${Math.min(40, Math.max(0, num(at?.up)))})`))
+  }
+
+  /** Where these elements are now. Null when the page did not answer. */
+  async where(id: string, selectors: string[]): Promise<(Box | null)[] | null> {
+    if (!Array.isArray(selectors)) return null
+    const ask = selectors.slice(0, 40).map((s) => (typeof s === 'string' && s.length <= 300 ? s : ''))
+    const got = await this.run<unknown[]>(this.frame(id), `(${WHERE})(${JSON.stringify(ask)})`)
+    return Array.isArray(got) ? ask.map((_, i) => (got[i] ? cleanBox(got[i]) : null)) : null
   }
 
   async scroll(id: string, by: { x: number; y: number }): Promise<void> {
@@ -226,6 +234,7 @@ export class PreviewFrames implements FrameSide {
         if (!id) return
         this.last.set(`${frame.processId}.${frame.routingId}`, id)
         void this.run(frame, `(${LINKS})()`)
+        void this.run(frame, `(${TELL})()`)
         const at = this.keep.get(id)
         this.keep.delete(id)
         if (at) void this.run(frame, `(${KEEP_SCROLL})(${at.x},${at.y})`)

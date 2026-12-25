@@ -125,6 +125,14 @@ async function main(): Promise<void> {
   const h1 = await inPage<{ x: number; y: number }>("(()=>{const r=document.querySelector('h1 span').getBoundingClientRect();return{x:r.x+5,y:r.y+5}})()")
   const head = await frames.point(o.id, h1!)
   check('the heading is meant, not a word in it', head?.name === 'heading' && head.text === 'Simple pricing' && head.styles['font-size'] === '32px', JSON.stringify(head))
+  const outer = await frames.point(o.id, { ...spot!, up: 1 })
+  check('one step up is what it sits in', outer?.name === 'card' && outer.selector === card?.selector && (await frames.point(o.id, { ...spot!, up: 40 }))?.tag === 'body', outer?.selector)
+  const [box, gone, odd] = (await frames.where(o.id, [p!.selector, '#nothing', '%%'])) || []
+  check('where a pinned element is now', !!box && Math.abs(box.x - p!.box.x) < 1 && Math.abs(box.y - p!.box.y) < 1 && gone === null && odd === null, JSON.stringify([box, p?.box]))
+  await inApp("window.told=[];addEventListener('message',e=>{if(e.source===document.getElementById('f').contentWindow&&e.data&&e.data.ensemblePreview===1)told.push(e.data)});1")
+  await frames.scroll(o.id, { x: 0, y: 120 })
+  check('the window hears that the page moved, and the pin moves with it', (await until(async () => (await inApp<{ kind: string; scroll: { y: number } }[]>('told')).some((m) => m.kind === 'moved' && m.scroll.y === 120))) && Math.abs((await frames.where(o.id, [p!.selector]))![0]!.y - (p!.box.y - 120)) < 1, JSON.stringify(await inApp('told')))
+  await frames.scroll(o.id, { x: 0, y: -120 })
   const times: number[] = []
   for (let i = 0; i < 200; i++) { t = performance.now(); await frames.point(o.id, { x: 20 + (i * 3) % 700, y: 20 + (i * 7) % 500 }); times.push(performance.now() - t) }
   times.sort((a, b) => a - b)
