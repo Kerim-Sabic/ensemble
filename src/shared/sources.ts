@@ -302,7 +302,7 @@ const bare = (s: string): string => s.replace(/!?\[((?:\\.|[^\]\\])*)\]\([^)]*\)
 const claimOf = (part: string): string =>
   /^\s*\|/.test(part)
     ? part.split(/(?<!\\)\|/).filter((cell) => cell.replace(LINK, '').replace(/[^\p{L}\p{N}]/gu, '')).map(bare).join(' · ')
-    : bare(part)
+    : bare(part.replace(/^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+)/, ''))
 
 export function citations(text: string): Citation[] {
   const clean = withoutCode(text.slice(0, 60_000))

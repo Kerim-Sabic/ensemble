@@ -38,12 +38,15 @@ export function teamRows(s: State, chatId: string): AgentRows[] {
   return out
 }
 
-let last: { chatId: string; count: number; index: ChatSources } | null = null
-/** Shared by every answer of a chat, so a long chat is read once and not once per answer. */
-export function chatIndex(chatId: string): ChatSources {
+let last: { chatId: string; count: number; running: number; index: ChatSources } | null = null
+/**
+ * Shared by every answer of a chat, so a long chat is read once and not once per answer. The view, which also
+ * shows what is being read this moment, says how many steps are running; an answer does not care.
+ */
+export function chatIndex(chatId: string, running?: number): ChatSources {
   const s = useStore.getState()
   const n = webCount(s, chatId)
-  if (!last || last.chatId !== chatId || last.count !== n) last = { chatId, count: n, index: collect(teamRows(s, chatId)) }
+  if (!last || last.chatId !== chatId || last.count !== n || (running !== undefined && last.running !== running)) last = { chatId, count: n, running: running ?? -1, index: collect(teamRows(s, chatId)) }
   return last.index
 }
 

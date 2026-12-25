@@ -94,6 +94,7 @@ And \`https://example.com/also-code\`.`
   c.check('sources: every quote shown is in what was read', list.every((x) => !x.quote || (x.source?.read?.text || '').replace(/\*/g, '').includes(x.quote.replace(/^…|…$/g, ''))))
   c.same('sources: a claim is the sentence with the link', list[3].claim, 'Yearly plans are cheaper, says this post.')
   c.same('sources: a table row is one claim, without the cell that is only the link', citations('| Plan | [Org](https://example.org/plans) | $29. Monthly |')[0].claim, 'Plan · $29. Monthly')
+  c.same('sources: a claim in a list carries no bullet or number', citations('- [A](https://example.com/a) says so.\n12. See [B](https://example.com/b).').map((x) => x.claim), ['A says so.', 'See B.'])
   c.same('sources: nothing looked up, nothing marked', cited(collect([agent('a', 'Scout', 'claude', [said('hi')])]), 'Read [the guide](https://example.com/guide).'), [])
   c.same('sources: unless the answer presents it as a source', cited(collect([]), 'The price is $9.\n\n## Sources\n- [Guide](https://example.com/guide)').map((x) => x.standing), ['never'])
   const refs = references(list, names)

@@ -85,9 +85,9 @@ export function SourceMark({ cite, cites }: { cite: Numbered; cites: Cites }) {
   }
   useEffect(() => () => clearTimeout(timer.current), [])
   const unread = cite.standing === 'listed' || cite.standing === 'never'
+  // `pinned` is left as it was: it says, as the card goes, whether the keyboard should return to the mark.
   const close = (): void => {
     clearTimeout(timer.current)
-    pinned.current = false
     setOpen(false)
   }
   const press = (e: ClickEvent): void => {
@@ -97,7 +97,11 @@ export function SourceMark({ cite, cites }: { cite: Numbered; cites: Cites }) {
     pinned.current = true
     setOpen(true)
   }
-  const hover = { onPointerEnter: () => soon(true, open ? 0 : 220), onPointerLeave: () => (pinned.current ? clearTimeout(timer.current) : soon(false, 200)) }
+  const enter = (): void => {
+    if (!open) pinned.current = false
+    soon(true, open ? 0 : 220)
+  }
+  const hover = { onPointerEnter: enter, onPointerLeave: () => (pinned.current ? clearTimeout(timer.current) : soon(false, 200)) }
   return (
     <Popover.Root open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
       <Popover.Trigger asChild>

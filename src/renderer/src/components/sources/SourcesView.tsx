@@ -209,7 +209,7 @@ export function SourcesView({ chatId }: { chatId: string }) {
   const { index, all } = useMemo(() => {
     const s = useStore.getState()
     const lead = leadOf(s, chatId)?.id
-    const index = chatIndex(chatId)
+    const index = chatIndex(chatId, running)
     const all = requests((lead && s.items[agentKey(chatId, lead)]) || []).map((r) => ({ ...r, end: r.end, researched: index.steps.some((x) => x.at >= r.at && x.at < r.end) }))
     return { index, all }
     // What runs changes the steps without finishing one.
@@ -245,8 +245,8 @@ export function SourcesView({ chatId }: { chatId: string }) {
     return (
       <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-8 text-center" data-sources="none">
         <BookOpen className="size-5 text-ink-3" strokeWidth={1.6} />
-        <p className="text-[13.5px] font-medium text-ink">No sources yet</p>
-        <p className="max-w-[320px] text-[12.5px] leading-[1.55] text-ink-3">When an agent searches the web or opens a page for this chat, you see it here, with who opened it and what it backs.</p>
+        <p className="text-[13.5px] font-medium text-ink">{busy ? 'No pages yet' : 'No sources yet'}</p>
+        <p className="max-w-[320px] text-[12.5px] leading-[1.55] text-ink-3">{busy ? 'The team is at work. Searches and pages show here as they happen.' : 'When an agent searches the web or opens a page for this chat, you see it here, with who opened it and what it backs.'}</p>
       </div>
     )
   }
@@ -277,21 +277,23 @@ export function SourcesView({ chatId }: { chatId: string }) {
     <div className="@container flex h-full min-h-0 min-w-0 flex-col" data-sources={live ? 'live' : 'list'}>
       <header className="shrink-0 border-b border-line px-4 pt-3 pb-2.5 @2xl:px-7">
         <div className={cn('mx-auto', !live && 'max-w-[980px]')}>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <div className="min-w-0 flex-1 basis-[220px]">
+          <div className="flex flex-col items-start gap-2 @lg:flex-row @lg:items-center @lg:justify-between">
+            <div className="min-w-0">
               <h2 className="text-[15px] font-semibold text-ink">Sources</h2>
               <p className="text-[12px] text-ink-3" role="status">{summary}</p>
             </div>
-            {unread.length > 1 && (
-              <button className={QUIET} onClick={() => void haveChecked(chatId, unread)}>
-                Have {unread.length} checked
-              </button>
-            )}
-            {!live && copyable.length > 0 && (
-              <button className={QUIET} onClick={copy}>
-                <Copy className="size-3" /> Copy as references
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 empty:hidden">
+              {unread.length > 1 && (
+                <button className={QUIET} onClick={() => void haveChecked(chatId, unread)}>
+                  Have {unread.length} checked
+                </button>
+              )}
+              {!live && copyable.length > 0 && (
+                <button className={QUIET} onClick={copy}>
+                  <Copy className="size-3" /> Copy as references
+                </button>
+              )}
+            </div>
           </div>
           {(researched.length > 1 || view.people.length > 1) && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
