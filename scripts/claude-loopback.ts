@@ -84,6 +84,17 @@ class Agent {
 const system = (r: Req): string => (Array.isArray(r.body.system) ? r.body.system.map((b: { text?: string }) => b.text || '').join('\n') : String(r.body.system || ''))
 const note = (name: string): TeamTool => ({ name, description: `The ${name} tool`, schema: { text: z.string().optional() }, run: async () => `${name} ran` })
 
+/** A tool server of one tool, with a manual. */
+const OUTSIDE = `import readline from 'node:readline'
+const name = process.argv[2]
+const say = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n')
+readline.createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l)
+  if (m.method === 'initialize') say(m.id, { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: '1' }, instructions: 'MANUAL-' + name })
+  else if (m.method === 'tools/list') say(m.id, { tools: [{ name: 'look', description: 'Looks', inputSchema: { type: 'object', properties: {} } }] })
+  else if (m.id !== undefined) say(m.id, {})
+})
+`
 const parts: Record<string, () => Promise<void>> = {
   /** A changed briefing reaches an agent whose conversation goes on: once, in words, and as its instructions after a compaction. */
   async briefing() {
@@ -103,6 +114,42 @@ const parts: Record<string, () => Promise<void>> = {
     const [short] = await quick.say('hi')
     quick.runtime.dispose()
     assert.match(short!.text, /For this reply only[^"]*QUICK/, 'a quick answer has its own words for one reply')
+  },
+  /** Services and skills: closed ones are nowhere in the request, one opened while it works is there at its next step. */
+  async services() {
+    const outside = path.join(root, 'outside.mjs')
+    fs.writeFileSync(outside, OUTSIDE)
+    const spec = (name: string) => ({ type: 'stdio', command: process.execPath, args: [outside, name] })
+    const own = JSON.parse(fs.readFileSync(path.join(config, '.claude.json'), 'utf8'))
+    fs.writeFileSync(path.join(config, '.claude.json'), JSON.stringify({ ...own, mcpServers: { mine: spec('mine') } }))
+    const skill = path.join(config, 'skills', 'long-one')
+    fs.mkdirSync(skill, { recursive: true })
+    fs.writeFileSync(path.join(skill, 'SKILL.md'), `---\nname: long-one\ndescription: Reads ledgers. ${'More about it. '.repeat(60)}\n---\nTHE-WHOLE-SKILL\n`)
+    let agent: Agent
+    const open: TeamTool = { name: 'open_service', description: 'Opens one', schema: {}, run: async () => (await agent.runtime.openServices({ ledger: spec('ledger') })) || 'open' }
+    agent = new Agent({ briefing: 'B', tools: [open], shelved: { deny: ['mine'], cloud: true } })
+    await agent.say('Hello')
+    plan = [{ tool: 'mcp__team__open_service' }, {}]
+    const [before, after] = await agent.say('Look at my own server')
+    assert.ok(!/MANUAL-/.test(before!.text) && !/mcp__(?:mine|ledger)__/.test(before!.text), 'closed services are not in the request')
+    assert.ok(before!.text.includes('long-one') && before!.text.includes('Reads ledgers.') && before!.text.split('More about it.').length < 20, 'a skill keeps its name and what it is for, not all of its text')
+    assert.ok(/MANUAL-ledger/.test(after!.text) && /mcp__ledger__look/.test(after!.text), 'the opened one is there at the next step')
+    assert.ok(JSON.stringify(after!.body.tools).includes('mcp__team__open_service') && system(before!) === system(after!), 'the team tools stay, and what was read before is not read again')
+    plan = [{ tool: 'Skill', input: { skill: 'long-one' } }, {}]
+    const [, used] = await agent.say('Use the skill')
+    assert.ok(used!.text.includes('THE-WHOLE-SKILL'), 'a skill still opens in full')
+    const id = agent.session
+    agent.runtime.dispose()
+    const again = new Agent({ briefing: 'B', briefed: true, tools: [open], resumeId: id, shelved: { deny: [], cloud: true } })
+    await again.say('And now with my own server')
+    // It connects beside the first replies, as a server in the person's own settings always has.
+    let later: Req | undefined
+    for (let i = 0; i < 20 && !/mcp__mine__look/.test(later?.text || ''); i++) {
+      await new Promise((r) => setTimeout(r, 200))
+      later = (await again.say('Is it there?'))[0]
+    }
+    again.runtime.dispose()
+    assert.ok(/MANUAL-mine/.test(later!.text) && /mcp__mine__look/.test(later!.text), "the account's own server is there after a restart that opens it")
   },
 }
 

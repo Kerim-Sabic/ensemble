@@ -89,6 +89,7 @@ import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
+import { accountServices, asked, named, shelved, toolPrefix, type Service } from './shelf'
 import { builtIn, socialService, teamServed } from '@shared/connectors'
 import { CLOSED, colabTools, OFF, type Leave } from './colab'
 import { SocialBroker } from './social'
@@ -498,6 +499,8 @@ export class Hub implements SessionHost {
   /** Tasks whose turn the app stopped because it stopped getting anywhere, with why ("chatId:taskId"). */
   private haltedTasks = new Map<string, { why: string; limit: boolean }>()
   private sessionTools = new Map<string, boolean>()
+  /** Per session: the services opened before its conversation has an id to keep them under (openIn). */
+  private opened = new Map<string, string[]>()
   /** Who is in the middle of a reply right now. Kept on disk, so a crash leaves a trace of what was cut short. */
   private running = new Map<string, Set<string>>()
   private saveRunning = debounce(() => writeJson(this.file('running.json'), Object.fromEntries([...this.running].map(([k, v]) => [k, [...v]]))), 250)
@@ -2244,6 +2247,7 @@ export class Hub implements SessionHost {
       perAgent: this.perAgent(chat, account),
       smart: this.settings.smartModels,
       connectors: this.connectors.all().filter((c) => c.enabled && c.catalogId !== 'gemini-review' && !socialService(c.spec) && (!teamServed(c.catalogId) || (c.test?.ok && hasTools && !this.guard.unattended(chat))) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, native: builtIn(c.catalogId), team: teamServed(c.catalogId), tools: c.test?.ok ? c.test.tools.length : undefined })),
+      shelf: this.openIn(chat, account, hasTools) ? this.services(account).filter((s) => s.from !== 'team').map((s) => s.name) : undefined,
       social: hasTools && !this.guard.unattended(chat) ? this.connectors.socialLinks(this.accounts.baseId(account.id)) : [],
       economy: this.settings.smartModels ? this.settings.economy : 'quality',
       project: this.projectOf(chat),
@@ -2359,9 +2363,9 @@ export class Hub implements SessionHost {
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
-    const connectors = this.host.demo || textOnly || group ? {}
-      : account.provider === 'chatgpt' ? this.connectors.forCodex(base)
-      : this.connectors.forClaude(base, account.provider === 'claude' ? ownConnectors(base) : undefined)
+    // Only the open ones: the rest is on the shelf, by name (src/main/shelf.ts).
+    const open = group || textOnly ? null : this.openIn(chat, account, hasTools)
+    const connectors = this.host.demo || textOnly || group ? {} : this.connectorsFor(base, open)
     const briefing = group ? 'Work only inside the approved Git checkout. Respect the project rules and file list. Never delegate or use other accounts. Report changes, checks actually run, their output and any uncertainty.' :
       textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
       (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message briefly: a greeting or a short question in a sentence or two; a translation, a repeat or an explanation as fully as it needs. Use only the conversation. Take no action and never claim unverified progress.' : '')
@@ -2389,6 +2393,7 @@ export class Hub implements SessionHost {
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
       connectors,
+      shelved: open && account.provider === 'claude' ? shelved(this.services(account), open) : undefined,
       briefing,
       direct: session.direct,
       jsonOnly: textOnly,
@@ -2512,7 +2517,8 @@ export class Hub implements SessionHost {
       resumeId: copy ? chat.sessions[lead.id]?.providerSessionId : undefined,
       forkSession: copy,
       // Listed as the conversation knows them, and refused (providers/claude.ts sideOnly). ChatGPT gets none (codex-live.ts).
-      connectors: this.host.demo || lead.provider !== 'claude' || !copy ? {} : this.connectors.forClaude(base, ownConnectors(base)),
+      connectors: this.host.demo || lead.provider !== 'claude' || !copy ? {} : this.connectorsFor(base, this.openIn(chat, lead, true)),
+      shelved: ((open) => (open && lead.provider === 'claude' ? shelved(this.services(lead), open) : undefined))(this.openIn(chat, lead, true)),
       briefing: copy ? this.brief(chat, lead, true, session.coding) : `You are ${lead.name} in Ensemble, an app where a team of agents works for one person. Answer the person's question about the work in this chat.`,
       briefed: copy,
       jsonOnly: alone || undefined,
@@ -2557,12 +2563,15 @@ export class Hub implements SessionHost {
 
   onSessionId(session: AgentSession, id: string): void {
     const chat = session.chat
+    const had = chat.sessions[session.account.id]
+    const services = had?.providerSessionId ? had.services : this.guard.unattended(chat) ? undefined : this.opened.get(session.key) || []
+    this.opened.delete(session.key)
     if (chat.sessions[session.account.id]?.providerSessionId === id) return
     // A new conversation id is a conversation that starts here, so its running cost starts at 0. A
     // fork carries the cost its copied transcript saved, which is not known, so it starts unknown.
     const forked = !!chat.sessions[session.account.id]?.fork
     // The same goes for a running token total (Codex): a conversation that starts here starts at nothing.
-    chat.sessions[session.account.id] = { providerSessionId: id, brief: this.briefs.get(session.key), costBase: forked ? undefined : 0, usageBase: forked ? undefined : { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 } }
+    chat.sessions[session.account.id] = { providerSessionId: id, brief: this.briefs.get(session.key), ...(services ? { services } : {}), costBase: forked ? undefined : 0, usageBase: forked ? undefined : { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 } }
     this.saveChats()
   }
 
@@ -6394,6 +6403,13 @@ ${task.brief}`.slice(0, 3000)
         return
       }
     }
+    // It opened a service that takes a restart: the same work goes on with it, as one piece for whoever waits for it.
+    const opening = session.opening.splice(0)
+    if (opening.length) session.recycle()
+    if (opening.length && ev.status === 'done' && this.chats.has(chat.id) && !this.quiet.has(chat.id)) {
+      session.enqueue({ ...pending, text: `<service-open>\n${opening.join(' and ')} ${opening.length > 1 ? 'are' : 'is'} open now. Go on with what you were doing. If the tools are not there, the service is not connected for this account: say so, and go on without it.\n</service-open>`, itemIds: [], parts: undefined, images: undefined }, true)
+      return
+    }
     // The strongest model ran into its own limit while the account still has allowance:
     // the same work carries on one model down instead of failing or changing hands.
     if (mayRetry && pending.stepTo) {
@@ -7542,6 +7558,91 @@ ${task.brief}`.slice(0, 3000)
   }
 
   // ----- connectors -----
+
+  /** Every outside service an agent on this account could use: Ensemble's own connectors, and what the account's program has by itself. */
+  private services(account: Account): Service[] {
+    const base = this.accounts.get(this.accounts.baseId(account.id)) || account
+    const own = this.host.demo ? [] : accountServices(base)
+    const has = ownConnectors(base)
+    const team = this.connectors.all()
+      .filter((c) => c.enabled && !teamServed(c.catalogId) && !socialService(c.spec) && !has.has(c.slug) && (c.accounts === 'all' || c.accounts.includes(base.id)))
+      .map((c): Service => ({ id: c.slug, name: c.name, from: 'team' }))
+    return [...team, ...own]
+  }
+
+  /**
+   * The services open in an agent's conversation, or null for all of them: one that began before 10.0 keeps what it had,
+   * and so does an agent that could not open one (no team tools, or a run nobody is watching).
+   */
+  private openIn(chat: Chat, account: Account, hasTools: boolean): Set<string> | null {
+    if (!hasTools || this.guard.unattended(chat)) return null
+    const kept = chat.sessions[account.id]
+    if (kept?.providerSessionId) return kept.services ? new Set(kept.services) : null
+    return new Set(this.opened.get(`${chat.id}:${account.id}`) || [])
+  }
+
+  private openMore(session: AgentSession, ids: string[]): void {
+    const { chat, account } = session
+    const kept = chat.sessions[account.id]
+    if (kept?.providerSessionId) {
+      chat.sessions[account.id] = { ...kept, services: [...new Set([...(kept.services || []), ...ids])] }
+      this.saveChats()
+    } else this.opened.set(session.key, [...new Set([...(this.opened.get(session.key) || []), ...ids])])
+  }
+
+  private connectorsFor(base: Account, open: ReadonlySet<string> | null): Record<string, Record<string, unknown>> {
+    const all = base.provider === 'chatgpt' ? this.connectors.forCodex(base) : this.connectors.forClaude(base, base.provider === 'claude' ? ownConnectors(base) : undefined)
+    return open ? Object.fromEntries(Object.entries(all).filter(([slug]) => open.has(slug))) : all
+  }
+
+  /** What the coming message or task names is open before the agent reads it. */
+  openNamed(session: AgentSession, next: Pending): boolean {
+    if (next.jsonOnly || session.briefReply) return false
+    const { chat, account } = session
+    const open = this.openIn(chat, account, true)
+    if (!open) return false
+    const list = this.services(account)
+    const more = named(next.text, list, account.provider === 'claude').filter((id) => !open.has(id))
+    if (!more.length) return false
+    // Something it left running would end with its program: it can still open the service itself.
+    if (session.hasProgram && session.jobs.length) return false
+    this.openMore(session, more)
+    return true
+  }
+
+  /** The tool behind the list of services in a briefing. */
+  private serviceTool(session: AgentSession): TeamTool | null {
+    const { chat, account } = session
+    const claude = account.provider === 'claude'
+    if (!this.openIn(chat, account, true) || (!claude && !this.services(account).length)) return null
+    return {
+      name: 'open_service',
+      description: 'Get the tools of a service the user connected, by its name in your briefing ("Connected services"). One your message or task names is open already.',
+      schema: { name: z.string().max(80).describe('For example GitHub') },
+      run: async (args) => {
+        const list = this.services(account)
+        const s = asked(String(args.name || ''), list, claude)
+        const names = list.map((x) => x.name).join(', ') || 'none'
+        if (!s) return { text: `No connected service is called that. Connected: ${names}. The user adds one in Connectors${claude ? ', or on claude.ai' : ''}.`, isError: true }
+        const open = this.openIn(chat, account, true)
+        const find = claude ? `Find them with ToolSearch, for example "${s.name}".` : ''
+        if (!open || open.has(s.id)) return `${s.name} is open: its tools are named ${toolPrefix(s)}<tool>. ${find}`.trim()
+        const live = s.from === 'team' ? session.openServices : undefined
+        if (live) {
+          const base = this.accounts.get(this.accounts.baseId(account.id)) || account
+          const wrong = this.host.demo ? null : await live(this.connectorsFor(base, new Set([s.id])))
+          if (wrong) return { text: `${s.name} did not connect (${wrong}). Go on without it, or tell the user to check it in Connectors.`, isError: true }
+          this.openMore(session, [s.id])
+          return `${s.name} is open: its tools are named ${toolPrefix(s)}<tool>. ${find}`.trim()
+        }
+        if (session.jobs.length) return { text: `${s.name} opens with a restart of your program, which would end what you still have running. Open it once that has finished.`, isError: true }
+        this.openMore(session, [s.id])
+        session.opening.push(s.name)
+        return `${s.name} opens as soon as this reply ends. End it now with one line and no report: you go on by yourself right after, with its tools (${toolPrefix(s)}<tool>), and your work stays open.`
+      },
+    }
+  }
+
 
   connectorViews(): ConnectorView[] {
     return this.connectors.views()
@@ -8777,6 +8878,8 @@ ${task.brief}`.slice(0, 3000)
         review: (request, signal) => session.reviewSocial(request, signal),
       }))
     }
+    const service = this.serviceTool(session)
+    if (service) tools.push(service)
     tools.push(...this.rooms.tools(session.chat, session.account))
     tools.push(this.results.tool(chat.id, me.name))
     if (isLead && !session.direct && !me.spawned && this.settings.parallelWork === true &&

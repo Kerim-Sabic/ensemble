@@ -28,6 +28,9 @@ export function claudeEnv(configDir: string | null): Record<string, string> {
   })
 }
 
+/** How much of each skill's description an agent begins with (characters). Claude Code's own limit is 1536. */
+const SKILL_LINE = 160
+
 /** Tools that change files, which is what makes a turn worth an undo point. */
 const EDITING = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 /** Commands, whose output the live view follows while they run. */
@@ -301,6 +304,9 @@ export class ClaudeRuntime implements AgentRuntime {
    */
   private untold = ''
 
+  /** Its tool servers as they are now: openServices adds to them while it runs. */
+  private servers: Record<string, McpServerConfig> = {}
+
   constructor(private o: RuntimeOptions) {
     this.level = o.permission
     if (o.resumeId && o.briefing && (o.passing || o.briefed === false)) {
@@ -316,6 +322,7 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private start(): void {
     const { o } = this
+    this.servers = { ...((o.connectors || {}) as Record<string, McpServerConfig>), ...(o.tools.length ? { team: teamServer(o.tools) } : {}) }
     const options: Options = {
       cwd: o.cwd,
       env: claudeEnv(o.configDir),
@@ -327,7 +334,14 @@ export class ClaudeRuntime implements AgentRuntime {
       enableFileCheckpointing: true,
       promptSuggestions: !!o.suggestions,
       additionalDirectories: o.extraDirs?.length ? o.extraDirs : undefined,
-      mcpServers: o.tools.length || Object.keys(o.connectors || {}).length ? { ...((o.connectors || {}) as Record<string, McpServerConfig>), ...(o.tools.length ? { team: teamServer(o.tools) } : {}) } : undefined,
+      mcpServers: Object.keys(this.servers).length ? this.servers : undefined,
+      settingsDelivery: 'argv', // Works with a Claude Code of the person's own choosing too; nothing secret is in them.
+      settings: {
+        // Every skill keeps its name and what it is for; the rest of its text comes when it is used.
+        skillListingMaxDescChars: SKILL_LINE,
+        ...(o.shelved?.cloud ? { disableClaudeAiConnectors: true } : {}),
+        ...(o.shelved?.deny.length ? { deniedMcpServers: o.shelved.deny.map((serverName) => ({ serverName })) } : {}),
+      },
       // Searching and reading the web only reads, so it never waits on a permission card:
       // without this, the 'ask' and 'edits' levels stop at every search and every new site.
       allowedTools: ['WebSearch', 'WebFetch', ...o.tools.map((t) => `mcp__team__${t.name}`)],
@@ -395,6 +409,15 @@ export class ClaudeRuntime implements AgentRuntime {
 
     this.q = claudeSdk().query({ prompt: this.input, options })
     void this.consume(this.q)
+  }
+
+  /** Its tools and its manual are there from the next step of the same reply; nothing read before is read again. */
+  async openServices(more: Record<string, Record<string, unknown>>): Promise<string | null> {
+    if (!this.q) return 'the agent is not running'
+    this.servers = { ...(more as Record<string, McpServerConfig>), ...this.servers }
+    const r = await this.q.setMcpServers(this.servers)
+    const bad = Object.keys(more).filter((n) => r.errors[n])
+    return bad.length ? bad.map((n) => `${n}: ${r.errors[n]}`).join('; ') : null
   }
 
   private async consume(q: Query): Promise<void> {

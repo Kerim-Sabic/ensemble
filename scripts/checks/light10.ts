@@ -3,6 +3,10 @@ import type { Checks, Ctx } from './ctx'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
 import type { RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
+import fs from 'node:fs'
+import path from 'node:path'
+import { accountServices, asked, named, shelved, type Service } from '../../src/main/shelf'
+import type { TeamTool } from '../../src/main/providers/types'
 
 type Opts = Partial<RuntimeOptions>
 
@@ -53,7 +57,70 @@ async function briefings(c: Ctx): Promise<void> {
   } finally { await hub.dispose() }
 }
 
+/** 2. Outside services: listed by name, open when somebody names one or the agent asks; nobody loses one. */
+async function services(c: Ctx): Promise<void> {
+  const dir = path.join(c.work, 'light10-account')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ mcpServers: { render: { command: 'x' }, posts: { url: 'https://mcp.buffer.com/mcp' } }, claudeAiMcpEverConnected: ['claude.ai PubMed', 'claude.ai Claude Docs'] }))
+  const own = accountServices({ provider: 'claude', configDir: dir })
+  c.same('An account is asked what it has: its own servers and its claude.ai services, social ones apart', own.map((s) => [s.id, s.name, s.from]), [['render', 'render', 'own'], ['claude.ai PubMed', 'PubMed', 'cloud'], ['claude.ai Claude Docs', 'Claude Docs', 'cloud']])
+  c.same('Another provider has none of these', accountServices({ provider: 'chatgpt', configDir: dir }), [])
+  const list: Service[] = [...own, { id: 'github', name: 'GitHub', from: 'team' }, { id: 'cloudflare-docs', name: 'Cloudflare docs', from: 'team' }]
+  c.same('A service is open when the message names it, also inside an address', [named('Look at https://github.com/a/b/pull/3', list, true), named('Papers in PubMed, please', list, true), named('Which Cloudflare setting is it?', list, true)], [['github'], ['claude.ai PubMed'], ['cloudflare-docs']])
+  c.same('Common words open nothing', named('Claude, write docs for the project, with nothing extra in githubby', list, true), [])
+  c.same('One connected on claude.ai since is found by its name', [named('Put it in Figma', list, true), named('Put it in Figma', list, false), asked('gmail', list, true)?.id, asked('gmail', list, false)], [['claude.ai Figma'], [], 'claude.ai Gmail', null])
+  c.same('Asked for by name, slug or tool name', ['PubMed', 'claude.ai PubMed', 'GITHUB', 'mcp__github__get_me', 'nope', ''].map((n) => asked(n, list, true)?.id ?? null), ['claude.ai PubMed', 'claude.ai PubMed', 'github', 'github', null, null])
+  c.same('Closed: everything of the account; open: only the one asked for', [shelved(own, new Set()), shelved(own, new Set(['claude.ai PubMed'])), shelved(own, new Set(['render']))], [{ cloud: true, deny: ['render'] }, { cloud: false, deny: ['render', 'claude.ai Claude Docs'] }, { cloud: true, deny: [] }])
+
+  const { hub } = await c.freshHub('light10-shelf')
+  try {
+    hub.connectorSave({ name: 'Ledger', slug: 'ledger', blurb: 'Bookings', spec: { kind: 'http', url: 'https://ledger.example/mcp' }, accounts: 'all', enabled: true } as never)
+    const h = hub as unknown as { session(chat: unknown, a: unknown): AgentSession; lead(chat: unknown): { id: string }; host: { demo?: boolean }; assign(...a: unknown[]): unknown; toolsFor(s: AgentSession): TeamTool[]; services(a: unknown): Service[]; openIn(...a: unknown[]): Set<string> | null }
+    const chat = hub.createChat({ cwd: c.work })
+    const gpt = hub.accounts.accounts.find((a) => a.provider === 'chatgpt')!
+    const s = h.session(chat, gpt)
+    const tool = (): TeamTool | undefined => h.toolsFor(s).find((t) => t.name === 'open_service')
+    c.check('Every connector is in the list, none is open at first', h.services(gpt).some((x) => x.id === 'ledger') && h.openIn(chat, gpt, true)?.size === 0 && !!tool())
+    const brief = (hub as unknown as { brief(...a: unknown[]): string }).brief(chat, gpt, true)
+    c.check('The briefing says what it is for and how to get it', brief.includes('- Ledger: Bookings') && brief.includes('`open_service`'))
+    c.check('An agent without team tools, and an old conversation, keep them all', h.openIn(chat, gpt, false) === null)
+    chat.sessions[gpt.id] = { providerSessionId: 'before-10' }
+    c.check('A conversation from before keeps every service it had', h.openIn(chat, gpt, true) === null && !tool())
+    delete chat.sessions[gpt.id]
+
+    // A task that turns out to need one: the agent opens it, its program starts again, and the task has one report.
+    const build = hub.buildRuntime.bind(hub)
+    const turns: string[] = []
+    let starts = 0
+    hub.buildRuntime = ((session: AgentSession, run: never) => {
+      if (session.account.id !== gpt.id) return build(session, run)
+      starts++
+      const emit = (e: unknown): void => (session as unknown as { emit(e: unknown): void }).emit(e)
+      return {
+        send(i: { text: string }) {
+          turns.push(i.text)
+          setTimeout(async () => {
+            emit({ type: 'session', sessionId: 'task-conversation' })
+            const said = turns.length === 1 ? String(await tool()!.run({ name: 'Ledger' })) : 'Outcome: done\nBooked.'
+            emit({ type: 'turn-end', status: 'done', resultText: said, durationMs: 1 })
+          }, 5)
+        },
+        interrupt: async () => {}, setPermission: async () => {}, dispose() {},
+      } as never
+    }) as typeof hub.buildRuntime
+    const lead = h.lead(chat)
+    h.assign(chat, lead, { to: gpt.name, title: 'Totals', brief: 'Add up the totals.', worktree: false })
+    const task = () => hub.tasksOf(chat.id).find((t) => t.to === gpt.id)
+    const end = Date.now() + 15000
+    while (task()?.status !== 'done' && task()?.status !== 'failed' && Date.now() < end) await new Promise((r) => setTimeout(r, 20))
+    c.check('A service opened in the middle of a task does not end it', task()?.status === 'done' && /^Outcome: done\nBooked/.test(task()?.result || ''), JSON.stringify([task()?.status, task()?.result]))
+    c.same('It goes on in a program that has the service', [turns.length, starts, /<service-open>\nLedger is open now/.test(turns[1] || ''), chat.sessions[gpt.id]?.services], [2, 2, true, ['ledger']])
+    c.check('Named in the message, it is open before the agent reads it', hub.openNamed(h.session(hub.createChat({ cwd: c.work }), gpt), { kind: 'user', text: 'Book it in Ledger', itemIds: [], origin: { kind: 'human' } }) === true)
+  } finally { await hub.dispose() }
+}
+
 const light10: Checks = async (c) => {
   await briefings(c)
+  await services(c)
 }
 export default light10

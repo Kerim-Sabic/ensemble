@@ -214,6 +214,8 @@ export interface SessionHost {
    * to put ahead of the turn's own words, possibly empty. Null or undefined: carry on as before.
    */
   freshStart?(session: AgentSession, next: Pending): string | null | undefined
+  /** Opens the outside services the coming message names. True when the program has to start again for it. */
+  openNamed?(session: AgentSession, next: Pending): boolean
   /** The limits a task is held to (src/shared/runaway.ts). */
   taskLimits?(): TaskLimits
   /** Whether the task this turn belongs to has gone past its limits on steps, time or cost: the reason, or null. */
@@ -827,6 +829,8 @@ export class AgentSession implements RuntimeHost {
 
   /** What still runs in this agent's program that it started itself. */
   jobs: OwnJob[] = []
+  /** Services this agent opened in the reply under way that take a restart of its program: it goes on with them right after (hub settleTurn). */
+  opening: string[] = []
   /** The task each was started for, also once it has ended. */
   private jobTasks = new Map<string, string | undefined>()
   /** Those whose step is known, and with it the command and its time. The list can name one before that. */
@@ -970,6 +974,7 @@ export class AgentSession implements RuntimeHost {
         if (this.warm !== this.warmKey()) this.stale = true
         this.warm = null
       }
+      if (this.host.openNamed?.(this, next)) this.stale = true
       if (this.stale || (this.runtime && this.spec !== spec)) {
         this.stale = false
         this.dropProgram()
@@ -1047,6 +1052,11 @@ export class AgentSession implements RuntimeHost {
     if (!this.jobs.length) return
     this.jobs = []
     this.host.onStep?.(this, { type: 'background', helpers: [], gone: true })
+  }
+
+  /** The program at work, where it can take more services as it runs. */
+  get openServices(): AgentRuntime['openServices'] {
+    return this.runtime?.openServices?.bind(this.runtime)
   }
 
   private shapeKey(run?: RunSpec): string {

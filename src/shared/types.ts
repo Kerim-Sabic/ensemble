@@ -394,7 +394,7 @@ export interface Chat {
    */
   /** brief: a fingerprint of the briefing the conversation was last given, so a changed one is given again. */
   /** costBase: the conversation's running cost total the provider last reported, so the next turn's cost is the difference (src/shared/usage.ts costDelta). */
-  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; costBase?: number; /** The conversation's running token total the provider last reported (Codex), so the next turn's usage is the difference. */ usageBase?: TurnUsage }>
+  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; /** The outside services open in this conversation (src/main/shelf.ts). Absent: it began before 10.0, with all of them. */ services?: string[]; costBase?: number; /** The conversation's running token total the provider last reported (Codex), so the next turn's usage is the difference. */ usageBase?: TurnUsage }>
   /** What every turn in this chat used, added up. */
   usage?: UsageTotal
   /** The folder it is filed under. Absent or null means none. */
