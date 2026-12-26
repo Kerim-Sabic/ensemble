@@ -51,7 +51,7 @@ const AssistantText = memo(function AssistantText({ item, compact, shown, replyT
           )}
         >
           <BotButton text={item.text} />
-          <CopyButton text={item.text} side="left" />
+          <CopyButton text={item.text} side="left" clean />
         </div>
       )}
     </div>

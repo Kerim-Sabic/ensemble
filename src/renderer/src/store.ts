@@ -98,7 +98,7 @@ export type Modal =
   | { kind: 'connectors' }
   /** Work for the person's Grok Bot, with words to start from. */
   | { kind: 'grok-bot'; text?: string }
-  | { kind: 'confirm'; title: string; body: string; action: string; safe?: boolean; run(): void }
+  | { kind: 'confirm'; title: string; body: string; action: string; safe?: boolean; /** The dialog this was asked from, which comes back after either answer. */ back?: Modal; run(): void }
 
 export interface Toast {
   id: number

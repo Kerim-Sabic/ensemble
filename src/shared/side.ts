@@ -238,6 +238,22 @@ export function sideMessage(o: { lead: string; question: string; facts: SideFact
   return parts.join('\n\n')
 }
 
+/** A teammate's question to someone at work, for the copy that answers it (src/main/aside.ts). */
+export function asideMessage(o: { name: string; by: string; question: string; task?: string; minutes?: number; doing?: string; steps: string[] }): string {
+  const now = [
+    `${o.name} is at work${o.task ? ` on "${cut(o.task, 120)}"` : ''}${o.minutes ? `, for ${ago(o.minutes * 60_000)}` : ''}.${o.doing ? ` Right now: ${cut(o.doing, 160)}` : ''}`,
+    ...(o.steps.length ? [`Last steps, newest last: ${o.steps.join('; ')}`] : []),
+  ]
+  return [
+    `<on-the-side>\n${o.by}, a teammate, has a question for ${o.name}. You are a copy of ${o.name}'s conversation, made only to answer it: the work itself goes on in the original, which will not see this. A step that looks cut short in your conversation has not stopped, it goes on there.`,
+    'Only answer. Do not carry on with the work, change anything, run anything, hand anything out or promise anything for the original. Tools that read still work: use one only when the answer needs it.',
+    `${o.by} has paused their work to wait: answer directly and briefly, from what you know or can read quickly. Your reply goes back exactly as you write it. Say so when you do not know, when it is a choice only the user can make, or when it depends on something ${o.name} has not finished.`,
+    '</on-the-side>',
+    `<right-now source="the app's own records">\n${untagged(now.join('\n'))}\n</right-now>`,
+    `<question from="${untagged(o.by).replace(/"/g, "'")}">\n${untagged(o.question)}\n</question>`,
+  ].join('\n\n')
+}
+
 /** "Tell Main": an answer, or the person's own words about it, as the message the work gets. */
 export function tellText(t: Pick<SideTurn, 'question' | 'answer'>, words = ''): string {
   const own = words.trim()

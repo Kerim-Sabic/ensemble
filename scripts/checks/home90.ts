@@ -5,7 +5,7 @@ import path from 'node:path'
 import { addedIn, branchesIn, changedIn, emptyFolder, fromRecord, NextSteps, runGit, type NextHost } from '../../src/main/next-steps'
 import { ago, askedOf, branchWords, chatStep, CHAT_FRESH, dismiss, DISMISSED_MAX, finishedLine, gitSteps, NEXT_MAX, planOf, plainName, rankSteps, readDismissed, type ChatFacts, type GitFacts } from '../../src/shared/next-steps'
 import { gitBeyond, startupMark, StartupSeen } from '../../src/main/startup'
-import { firstTime, MOST, ORDER, pageOf, readyToRead, ROOM } from '../../src/renderer/src/components/home/order'
+import { firstSteps, firstTime, MOST, ORDER, pageOf, readyToRead, ROOM } from '../../src/renderer/src/components/home/order'
 import { firstSentence, sayNow, shortName } from '../../src/renderer/src/components/home/say'
 import { FIRST, FIRST_EMPTY } from '../../src/renderer/src/components/home/starters'
 import { needRows } from '../../src/renderer/src/components/watches/words'
@@ -516,6 +516,7 @@ export default async function (c: Ctx): Promise<void> {
     check('page: never more than eight things, whatever there is', worst === ROOM, String(worst))
     check('page: every part that has something shows at least one, none more than its share, and nothing is lost behind “Show all”', bad === '', bad)
     same('page: the first-time page is for someone with no chats and no drafts', [firstTime(0, 0), firstTime(1, 0), firstTime(0, 1)], [true, false, false])
+    same('page: the first-time page still says what was begun in another app, and nothing else', firstSteps([{ kind: 'uncommitted' }, { kind: 'elsewhere' }, { kind: 'todo' }]).map((s) => s.kind), ['elsewhere'])
     // No chat is said twice: a reply nobody has read from a chat still at work is not yet ready to read.
     const some = ['a:ok', 'b:reply', 'c:reply', 'b2:review'].map((x) => ({ kind: 'chat' as const, chatId: x.split(':')[0], why: x.split(':')[1] }))
     same('page: a reply from a chat that is still at work waits until it is done', readyToRead([...some, { kind: 'inbox' as const }], new Set(['a', 'b'])).map((w) => w.chatId), ['c'])

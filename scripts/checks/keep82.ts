@@ -283,11 +283,10 @@ async function limits(c: Ctx): Promise<void> {
 
   // The words, for each limit on its own.
   const L = limitsOf({ steps: 100, minutes: 100, usd: 10 })
-  const now = Date.now()
-  same('with room left nothing is said', nearLimits({ steps: 79, startedAt: now - 79 * 60_000, usd: 7.9 }, L, now), null)
-  same('each limit is near from 80 %, with its own numbers', [nearLimits({ steps: 80, usd: 0 }, L, now), nearLimits({ steps: 0, startedAt: now - 80 * 60_000, usd: 0 }, L, now), nearLimits({ steps: 0, usd: 8 }, L, now)],
-    ['80 of 100 tool steps used', '80 of 100 minutes used', 'about $8.00 of $10 used, estimated at API prices'])
-  check('the closest of several is the one named, and a cost limit of 0 is no limit', /minutes/.test(nearLimits({ steps: 81, startedAt: now - 95 * 60_000, usd: 9 }, L, now) || '') && nearLimits({ steps: 0, usd: 99 }, limitsOf({ usd: 0 }), now) === null)
+  same('with room left nothing is said', nearLimits({ steps: 79, workedMs: 79 * 60_000, usd: 7.9 }, L), null)
+  same('each limit is near from 80 %, with its own numbers', [nearLimits({ steps: 80, usd: 0 }, L), nearLimits({ steps: 0, workedMs: 80 * 60_000, usd: 0 }, L), nearLimits({ steps: 0, usd: 8 }, L)],
+    ['80 of 100 tool steps used', '80 of 100 minutes of work used', 'about $8.00 of $10 used, estimated at API prices'])
+  check('the closest of several is the one named, and a cost limit of 0 is no limit', /minutes/.test(nearLimits({ steps: 81, workedMs: 95 * 60_000, usd: 9 }, L) || '') && nearLimits({ steps: 0, usd: 99 }, limitsOf({ usd: 0 })) === null)
 
   const { hub } = await c.freshHub('keep82limits')
   hub.accounts.login(hub.accounts.add({ name: 'Gemini', provider: 'gemini' }).id)
@@ -349,7 +348,7 @@ async function limits(c: Ctx): Promise<void> {
   const mate = mates.claude
   hub.settings.taskLimits = { ...hub.settings.taskLimits, steps: 400 }
   for (const [what, set, near, reason] of [
-    ['time', (t: Task, f: number) => { t.startedAt = Date.now() - 120 * 60_000 * f }, /\d+ of 120 minutes used/, /it ran for 12\d minutes \(the limit is 120\)/],
+    ['time', (t: Task, f: number) => { t.workedMs = 240 * 60_000 * f }, /\d+ of 240 minutes of work used/, /it worked for 25\d minutes \(the limit is 240 minutes of work\)/],
     ['cost', (t: Task, f: number) => { t.usage = { turns: 1, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, unpriced: 0, usd: 25 * f } }, /about \$21\.25 of \$25 used, estimated at API prices/, /it used about \$26\.25 at API prices, billing not known \(the limit is \$25\)/],
   ] as [string, (t: Task, f: number) => void, RegExp, RegExp][]) {
     const x = await give(mate, 'Give every page a proper second-level heading. Carry on regardless.')
@@ -385,11 +384,11 @@ async function limits(c: Ctx): Promise<void> {
     const x = await give(mate, 'Put the pricing page live. Ask me before you deploy.', 'Deploy the page')
     const waiting = (): Extract<Item, { kind: 'permission' }> | undefined => x.s.items.find((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission' && i.status === 'pending')
     await c.until('the request', () => !!waiting(), 20_000)
-    x.task().startedAt = Date.now() - 125 * 60_000
+    x.task().workedMs = 245 * 60_000
     const before = steered.length
     hub.respondPermission(waiting()!.requestId, 'allow')
     await c.until('the task to end', over(x.task), 20_000)
-    check('a task past its limit when the person answers is told to report, not stopped unwarned', x.task().status === 'failed' && !x.task().stopped && /^Got your message while I was working/.test(x.task().result || '') && /does not begin with "Outcome: done"/.test(x.task().result || '') && x.task().nearLimit?.past === true && steered.slice(before).some((m) => /past its limit: it ran for 12\d minutes/.test(m.text)) && ran(x.s.items, 'npm run deploy'), `${x.task().status} ${x.task().stopped || ''} ${x.task().result?.slice(0, 200)}`)
+    check('a task past its limit when the person answers is told to report, not stopped unwarned', x.task().status === 'failed' && !x.task().stopped && /^Got your message while I was working/.test(x.task().result || '') && /does not begin with "Outcome: done"/.test(x.task().result || '') && x.task().nearLimit?.past === true && steered.slice(before).some((m) => /past its limit: it worked for 24\d minutes/.test(m.text)) && ran(x.s.items, 'npm run deploy'), `${x.task().status} ${x.task().stopped || ''} ${x.task().result?.slice(0, 200)}`)
   }
 
   // Past its limit while a helper of its own is at work: the helper's steps cannot be told anything, and must not go on without end.
@@ -398,8 +397,8 @@ async function limits(c: Ctx): Promise<void> {
     await c.until('the request', () => x.s.items.some((i) => i.kind === 'permission' && i.status === 'pending'), 20_000)
     const emit = (e: unknown): void => x.s.emit(e as Parameters<AgentSession['emit']>[0])
     emit({ type: 'tool-start', id: 'helper', name: 'Agent', input: { description: 'sweep the site' } })
-    x.task().startedAt = Date.now() - 125 * 60_000
-    if (told) x.task().nearLimit = { to: mate.id, at: Date.now(), what: 'it ran for 125 minutes', steps: x.s.state.steps || 0, past: true }
+    x.task().workedMs = 245 * 60_000
+    if (told) x.task().nearLimit = { to: mate.id, at: Date.now(), what: 'it worked for 245 minutes', steps: x.s.state.steps || 0, past: true }
     let steps = 0
     const halted = (): boolean => !!(x.s as unknown as { haltWhy?: string | null }).haltWhy
     while (steps < 60 && !halted()) {
@@ -409,7 +408,7 @@ async function limits(c: Ctx): Promise<void> {
     }
     check(`a helper’s steps past the limit are bounded (${told ? 'told before' : 'never told'})`, halted() && steps === (told ? 11 : 12), `${steps} steps, stopped ${halted()}`)
     await c.until('the task to end', over(x.task), 20_000)
-    check(`and the task ends with the app’s report (${told ? 'told before' : 'never told'})`, x.task().stopped === 'limit' && /The app stopped this task because it ran for 12\d minutes/.test(x.task().result || ''), `${x.task().status} ${x.task().result?.slice(0, 200)}`)
+    check(`and the task ends with the app’s report (${told ? 'told before' : 'never told'})`, x.task().stopped === 'limit' && /The app stopped this task because it worked for 24\d minutes/.test(x.task().result || ''), `${x.task().status} ${x.task().result?.slice(0, 200)}`)
   }
   same('told it is past its limit, only a report that says done is done', ['Outcome: done', '**Outcome: done.** All live.', 'Outcome: complete', 'Deployed.', 'Outcome: partial', 'I could not finish.', ''].map(saysDone), [true, true, true, false, false, false, false])
 
