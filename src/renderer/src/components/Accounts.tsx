@@ -643,9 +643,11 @@ export function AccountSheet() {
               <div className="selectable rounded-[12px] bg-bad-soft px-3.5 py-3 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]">
                 {status.error}
                 {account.provider === 'grok' && (
-                  <Button variant="secondary" size="sm" className="mt-2.5 flex" onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
-                    <LogIn className="size-3.5" /> Sign in again
-                  </Button>
+                  <div className="mt-2.5">
+                    <Button variant="secondary" size="sm" onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
+                      <LogIn className="size-3.5" /> Sign in again
+                    </Button>
+                  </div>
                 )}
               </div>
             )}
