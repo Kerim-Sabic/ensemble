@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { EnsembleApi, HubEvent, ScreenFrame } from '@shared/types'
+import { JOB_METHODS } from '@shared/job'
 import { OPERATOR_METHODS } from '@shared/operator-ui'
 
 const call =
@@ -275,6 +276,8 @@ const api: Record<string, unknown> = {}
 for (const m of METHODS) api[m] = call(m)
 // The Operator's calls (src/main/operator/ipc.ts). Its engine's port and token never reach the window.
 for (const m of OPERATOR_METHODS) api[m] = call(m)
+// Jobs and their commands (src/shared/job.ts).
+for (const m of JOB_METHODS) api[m] = call(m)
 
 api.onCortexImport = (cb: (ev: unknown) => void): (() => void) => {
   const listener = (_e: unknown, ev: unknown): void => cb(ev)

@@ -16,7 +16,7 @@ type TurnEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
 
 /** The team tools a copy may use. Everything else is there by name, so the conversation it carries on fits, and says no. */
 export const SIDE_TOOLS: ReadonlySet<string> = new Set([
-  'roster', 'board_read', 'task_status', 'watch_list', 'memory_search', 'chat_history_search', 'skill_list', 'skill_read', 'vault_context', 'vault_search', 'vault_read', 'find_code',
+  'roster', 'board_read', 'task_status', 'watch_list', 'watch', 'memory_search', 'chat_history_search', 'skill_list', 'skill_read', 'vault_context', 'vault_search', 'vault_read', 'find_code',
 ])
 export const SIDE_NO = 'Not done: this is a question on the side, where nothing is changed, run or handed out. Answer the question.'
 

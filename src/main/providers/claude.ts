@@ -20,6 +20,14 @@ const MODE: Record<PermissionLevel, PermissionMode> = {
   full: 'bypassPermissions',
 }
 
+/**
+ * Claude Code's own helpers, team, timers and review list. Ensemble has all of these where the person can see and stop
+ * them (spawn_agent, message, loop, goal), and what these made was on no screen: with both, an agent had two sets of rules
+ * for one thing. The reader of web pages stays (Agent with web-fetch): it stands in for a tool some accounts do not have.
+ */
+const OWN_TEAM = ['Workflow', 'ListAgents', 'SendMessage', 'TeamCreate', 'TeamDelete', 'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'ReportFindings', 'ShareOnboardingGuide',
+  ...['claude', 'general-purpose', 'Explore', 'Plan', 'fork', 'statusline-setup'].map((n) => `Agent(${n})`)]
+
 export function claudeEnv(configDir: string | null): Record<string, string> {
   return cleanEnv({
     CLAUDE_CONFIG_DIR: configDir ?? undefined,
@@ -37,6 +45,9 @@ export function helperModelEnv(picked: string | null | undefined, running: strin
   const model = picked ? running || picked : ''
   return model && model !== 'default' ? { CLAUDE_CODE_SUBAGENT_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' } : {}
 }
+
+/** How much of each skill's description an agent begins with (characters). Claude Code's own limit is 1536. */
+const SKILL_LINE = 160
 
 /** Tools that change files, which is what makes a turn worth an undo point. */
 const EDITING = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
@@ -83,7 +94,6 @@ function teamServer(tools: TeamTool[]) {
   return createSdkMcpServer({
     name: 'team',
     version: '1.0.0',
-    alwaysLoad: true,
     tools: tools.map((t) =>
       tool(
         t.name,
@@ -102,7 +112,7 @@ function teamServer(tools: TeamTool[]) {
             return { content: [{ type: 'text' as const, text: `Failed: ${(e as Error).message}` }], isError: true }
           }
         },
-        { alwaysLoad: true },
+        { alwaysLoad: !t.rare },
       ),
     ),
   })
@@ -304,8 +314,22 @@ export class ClaudeRuntime implements AgentRuntime {
   /** A result that was not the reply's own arrived: how long the real one may still take. */
   private strayWait: ReturnType<typeof setTimeout> | null = null
 
+  /**
+   * A briefing this conversation has not been told. Claude Code keeps the system prompt a conversation began with until the
+   * conversation is compacted, and passes over a different one without a word (Options.systemPrompt, `snapshot`), so a new
+   * role or team has to be said. It goes with the next words that reach the model.
+   */
+  private untold = ''
+
+  /** Its tool servers as they are now: openServices adds to them while it runs. */
+  private servers: Record<string, McpServerConfig> = {}
+
   constructor(private o: RuntimeOptions) {
     this.level = o.permission
+    if (o.resumeId && o.briefing && (o.passing || o.briefed === false)) {
+      const why = o.passing ? 'For this reply only. After it, the briefing you already have holds again.' : 'Your role or the team has changed. This briefing replaces the one you were given earlier.'
+      this.untold = `<team-briefing>\n${why}\n\n${o.briefing}\n</team-briefing>\n\n`
+    }
     this.start()
   }
 
@@ -315,6 +339,7 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private start(): void {
     const { o } = this
+    this.servers = { ...((o.connectors || {}) as Record<string, McpServerConfig>), ...(o.tools.length ? { team: teamServer(o.tools) } : {}) }
     const options: Options = {
       cwd: o.cwd,
       env: { ...claudeEnv(o.configDir), ...helperModelEnv(o.account.model, o.model) },
@@ -326,7 +351,14 @@ export class ClaudeRuntime implements AgentRuntime {
       enableFileCheckpointing: true,
       promptSuggestions: !!o.suggestions,
       additionalDirectories: o.extraDirs?.length ? o.extraDirs : undefined,
-      mcpServers: o.tools.length || Object.keys(o.connectors || {}).length ? { ...((o.connectors || {}) as Record<string, McpServerConfig>), ...(o.tools.length ? { team: teamServer(o.tools) } : {}) } : undefined,
+      mcpServers: Object.keys(this.servers).length ? this.servers : undefined,
+      settingsDelivery: 'argv', // Works with a Claude Code of the person's own choosing too; nothing secret is in them.
+      settings: {
+        // Every skill keeps its name and what it is for; the rest of its text comes when it is used.
+        skillListingMaxDescChars: SKILL_LINE,
+        ...(o.shelved?.cloud ? { disableClaudeAiConnectors: true } : {}),
+        ...(o.shelved?.deny.length ? { deniedMcpServers: o.shelved.deny.map((serverName) => ({ serverName })) } : {}),
+      },
       // Searching and reading the web only reads, so it never waits on a permission card:
       // without this, the 'ask' and 'edits' levels stop at every search and every new site.
       allowedTools: ['WebSearch', 'WebFetch', ...o.tools.map((t) => `mcp__team__${t.name}`)],
@@ -381,7 +413,9 @@ export class ClaudeRuntime implements AgentRuntime {
       options.mcpServers = {}
       options.strictMcpConfig = true
     }
-    if (o.direct) options.disallowedTools = [...(options.disallowedTools || []), 'Agent', 'Task', 'TeamCreate', 'SendMessage']
+    if (o.tools.length || o.direct) options.disallowedTools = [...(options.disallowedTools || []), ...OWN_TEAM]
+    // Full access asks nothing mid-step (canUseTool above refuses it), so the tool only took room.
+    if (this.level === 'full' && !o.guard) options.disallowedTools = [...(options.disallowedTools || []), 'AskUserQuestion']
     const social = claudeSocialBlocks(o)
     if (social.length) options.disallowedTools = [...(options.disallowedTools || []), ...social]
     if (o.executable) options.pathToClaudeCodeExecutable = o.executable
@@ -394,6 +428,15 @@ export class ClaudeRuntime implements AgentRuntime {
 
     this.q = claudeSdk().query({ prompt: this.input, options })
     void this.consume(this.q)
+  }
+
+  /** Its tools and its manual are there from the next step of the same reply; nothing read before is read again. */
+  async openServices(more: Record<string, Record<string, unknown>>): Promise<string | null> {
+    if (!this.q) return 'the agent is not running'
+    this.servers = { ...(more as Record<string, McpServerConfig>), ...this.servers }
+    const r = await this.q.setMcpServers(this.servers)
+    const bad = Object.keys(more).filter((n) => r.errors[n])
+    return bad.length ? bad.map((n) => `${n}: ${r.errors[n]}`).join('; ') : null
   }
 
   private async consume(q: Query): Promise<void> {
@@ -780,15 +823,16 @@ export class ClaudeRuntime implements AgentRuntime {
         /* unreadable attachment: skip it rather than fail the turn */
       }
     }
-    content.push({ type: 'text', text: input.text })
+    // A typed command (/compact) can rightly end with no model step and no text.
+    this.typed = input.origin.kind === 'human' && !content.length && input.text.trimStart().startsWith('/')
+    const text = this.typed ? input.text : this.untold + input.text
+    content.push({ type: 'text', text })
     this.inTurn = true
     this.sofar = null
     this.turnSeen = false
     this.interrupted = false
     this.edited = false
     this.moved = false
-    // A typed command (/compact) can rightly end with no model step and no text.
-    this.typed = input.origin.kind === 'human' && content.length === 1 && input.text.trimStart().startsWith('/')
     this.turnStart = Date.now()
     // Text on its own goes as a plain string, the form the agent expects for
     // typed commands such as /compact.
@@ -798,12 +842,15 @@ export class ClaudeRuntime implements AgentRuntime {
     const message: SDKUserMessage = {
       type: 'user',
       uuid: this.turnId as SDKUserMessage['uuid'],
-      message: { role: 'user', content: (plain ? input.text : content) as never },
+      message: { role: 'user', content: (plain ? text : content) as never },
       parent_tool_use_id: null,
       origin: input.origin.kind === 'human' ? { kind: 'human' } : { kind: 'peer', from: input.origin.name, name: input.origin.name },
     }
     const queue = this.input
-    const push = (): void => queue.push(message)
+    const push = (): void => {
+      if (!this.typed) this.untold = ''
+      queue.push(message)
+    }
     // A light turn lowers the effort of the running program, and the next ordinary one puts it back.
     const q = this.q
     if (!q || (input.effort || null) === this.lighter) return push()

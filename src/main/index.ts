@@ -1,5 +1,5 @@
 import { cannotOpen, closedEarly, opening, START_CHECK } from './first-start'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { clipSizes } from './clip-sizes'
 import { ReviewEstimator } from './review-estimator'
@@ -157,6 +157,7 @@ const send = (ev: HubEvent): void => {
     if ((before === 0) !== (working.size === 0)) showActivity()
   }
   if (ev.type === 'task' && working.size) showProgress()
+  if (ev.type === 'job' || ev.type === 'run') showActivity()
   toWindow('hub', ev)
   quick.event(ev)
 }
@@ -201,8 +202,10 @@ const quick: QuickBar = new QuickBar({
 })
 
 function showActivity(): void {
-  if (working.size && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension')
-  else if (!working.size && awake !== null) {
+  // A job can be on its way with nobody at work: a command runs, an account refills.
+  const on = !!working.size || !!hub?.engine.awake
+  if (on && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension')
+  else if (!on && awake !== null) {
     powerSaveBlocker.stop(awake)
     awake = null
   }
@@ -682,6 +685,7 @@ let previews: ReturnType<typeof startPreviews> | null = null
 const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, folder: '' }
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
+    ...hub.engine.api,
     ...cortexApi({
       skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,
@@ -1317,6 +1321,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       dataDir,
       version: app.getVersion(),
       demo: DEMO,
+      // Only to build against: the scripted team, asked for by hand.
+      engine: DEMO && process.env.ENSEMBLE_ENGINE === '1',
       trial: TRIAL,
       mica: MICA,
       emit: send,
@@ -1376,6 +1382,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       send({ type: 'theme', dark: nativeTheme.shouldUseDarkColors })
     })
     win?.on('focus', () => win?.flashFrame(false))
+    powerMonitor.on('resume', () => hub.engine.woke())
     // A scripted or hidden run has nobody at the keyboard to come back.
     if (win && !TESTING) watchPresence(win, (l) => void (hub.pace.sleep(l.slept), hub.away.see(l)).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
   }).catch((e) => { note('unhandled', e); cannotOpen() })
