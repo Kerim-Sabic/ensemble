@@ -154,6 +154,7 @@ import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import time100 from './time100'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -334,4 +335,6 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
+  ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
 ]

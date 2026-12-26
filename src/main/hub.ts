@@ -117,7 +117,9 @@ import { sameRequest } from '@shared/join'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
 import { Undo, undoWorkerFile, type Work } from './undo'
+import { outsideOf } from './undo/outside'
 import type { UndoResult } from '@shared/undo'
+import type { TimeResult } from '@shared/time'
 import { previewFile } from './deliverable-preview'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
 import { askCodexOnce } from './providers/codex'
@@ -161,7 +163,7 @@ import { GrokBot } from './grok-bot'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
-import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
+import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
@@ -5617,6 +5619,7 @@ ${task.brief}`.slice(0, 3000)
       task.handoff.pendingReport ??= uid('g')
     }
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
+    else if (status === 'done') this.undoKept?.mark(task.chatId, task.id)
     // Its end is on disk before anyone hears of it: a crash right after must not take back what was said.
     if (!this.commitTask(task, status === 'done' || status === 'failed')) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
@@ -7921,6 +7924,8 @@ ${task.brief}`.slice(0, 3000)
       enabled: () => this.settings.keepUndo !== false,
       changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
       titleOf: (chatId, row) => this.undoTitle(chatId, row),
+      taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || '',
+      outside: (chatId, since) => outsideOf(this.chats.get(chatId)?.cwd || '', this.sessionsOf(chatId).flatMap((s) => s.items.filter((i) => i.kind === 'tool')) as Parameters<typeof outsideOf>[1], since),
     }))
   }
 
@@ -7992,10 +7997,19 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Puts files back, or brings them back. Refused while anyone works in the folder, and turns wait meanwhile. */
-  async undoApply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo'): Promise<UndoResult> {
+  undoApply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo'): Promise<UndoResult> {
+    return this.putBack(chatId, (agents) => this.undo.apply(chatId, reqId, paths, kind, agents))
+  }
+
+  /** Goes back to a moment of the chat's line of time (src/shared/time.ts), under the same guard. */
+  timeGo(chatId: string, moment: string, maybe: boolean): Promise<TimeResult> {
+    return this.putBack(chatId, (agents) => this.undo.go(chatId, moment, maybe, agents))
+  }
+
+  private async putBack(chatId: string, work: (agents: string[]) => Promise<TimeResult>): Promise<TimeResult> {
     const chat = this.need(chatId)
     const root = path.resolve(chat.cwd)
-    const no = (error: string): UndoResult => ({ ok: false, error, done: [], left: [] })
+    const no = (error: string): TimeResult => ({ ok: false, error, done: [], left: [] })
     for (const active of this.restores.keys()) {
       if (foldersOverlap(root, active)) return no('Files are being put back in this folder already.')
     }
@@ -8006,7 +8020,7 @@ ${task.brief}`.slice(0, 3000)
     this.restores.set(root, waiting)
     try {
       const agents = [...new Set([...this.sessionsOf(chatId).map((s) => s.account.id), ...Object.keys(chat.sessions)])]
-      return await this.undo.apply(chatId, reqId, paths, kind, agents)
+      return await work(agents)
     } finally {
       this.restores.delete(root)
       if (!this.closing) for (const resume of waiting) resume()
@@ -9035,7 +9049,15 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
+  /** Brings a task's work in from its copy. It is a moment of the chat's line of time, with a way back. */
   async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
+    const chat = this.chats.get(chatId)
+    const task = this.worktreeTask(chatId, taskId)
+    if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
+    return this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+  }
+
+  private async mergeCopy(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     const wt = task.worktree

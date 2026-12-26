@@ -4,7 +4,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { GONE, undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, type UndoResult } from '@shared/undo'
-import { type Closing, Engine, type Listed, type Opening } from './engine'
+import { type Moment, type TimePlan, type TimeResult, type Timeline, doneWords, wentBackNote } from '@shared/time'
+import { type Closing, Engine, type Joined, type Joining, type Listed, type Marking, type Opening } from './engine'
+import { type RawMoment, wayTo } from './line'
+import { Store } from './store'
 import { type Evidence, Steps } from './steps'
 import type { FromUndo, ToUndo } from './worker'
 
@@ -29,6 +32,10 @@ export interface UndoHost {
   changed(chatId: string, requests: UndoRequest[]): void
   /** The first line of what this row of the chat asked for; '' once it is gone. */
   titleOf(chatId: string, row: string): string
+  /** What a task was called; '' when it is gone. */
+  taskOf?(chatId: string, task: string): string
+  /** What happened since then that no copy of files can take back, in a person's words. */
+  outside?(chatId: string, since: number): string[]
   log?(line: string): void
   /** Only for checks. */
   quietMs?: number
@@ -38,7 +45,7 @@ export interface UndoHost {
 export type Gather = (since: number) => Omit<Closing, 'chatId'>
 
 interface Track { reqId: string; root: string; startedAt: number; closed: boolean; timer?: ReturnType<typeof setTimeout>; gather?: Gather }
-interface Note { row?: string; files: string[]; back: boolean; left: string[] | null }
+interface Note { row?: string; task?: string; to?: true; files: string[]; back: boolean; left: string[] | null }
 
 export class Undo {
   private tracked = new Map<string, Track>()
@@ -183,6 +190,101 @@ export class Undo {
     void this.call<UndoRequest[]>('close', closing).then((list) => this.host.changed(chatId, this.named(list)), () => {})
   }
 
+  /** Somebody finished a piece of the work under way: a moment of its own, when the files are not as at the last one. */
+  mark(chatId: string, task: string): void {
+    const t = this.tracked.get(chatId)
+    if (!t || t.closed || !this.host.enabled()) return
+    void this.call<boolean>('mark', { chatId, reqId: t.reqId, at: Date.now(), task } satisfies Marking).then((news) => {
+      if (news) return this.list(chatId).then((list) => this.host.changed(chatId, list))
+    }).catch(() => {})
+  }
+
+  /**
+   * The app brings work from a copy into the chat's folder: how it was before is kept first, and what came in is known
+   * to be that work. `files`: what came in, as full paths; null when nothing did. Never in the way of the work itself.
+   */
+  async join<T>(chat: { id: string; cwd: string }, about: { task: string; agent: string }, work: () => Promise<T>, files: (result: T) => Promise<string[] | null>): Promise<T> {
+    if (!this.host.enabled()) return work()
+    const start = Date.now()
+    // The request before it is over: what it changed is written down before anything else changes.
+    const t = this.tracked.get(chat.id)
+    const alone = !t || t.closed
+    await this.call('joining', { chatId: chat.id, root: chat.cwd, at: start, task: about.task } satisfies Joining).catch(() => {})
+    if (alone && this.tracked.get(chat.id) === t) this.tracked.delete(chat.id)
+    let came: string[] | null = null
+    try {
+      const result = await work()
+      came = await files(result).catch(() => null)
+      return result
+    } finally {
+      const list = await this.call<Listed[]>('joined', { chatId: chat.id, ...about, files: came, start, turnIds: [] } satisfies Joined).catch(() => null)
+      if (list && came?.length) this.host.changed(chat.id, this.named(list))
+    }
+  }
+
+  // ----- the line of moments (src/shared/time.ts) -----
+
+  private titled(chatId: string, m: Pick<RawMoment, 'kind' | 'row' | 'task'>): string {
+    if (m.kind === 'start') return 'Before you began'
+    if (m.task) return doneWords(this.host.taskOf?.(chatId, m.task) || '') || 'A piece of the work'
+    return (m.row && this.host.titleOf(chatId, m.row)) || GONE
+  }
+
+  async line(chatId: string): Promise<Timeline> {
+    const raw = await this.call<ReturnType<Engine['line']>>('line', chatId)
+    return { chatId, ...raw, moments: raw.moments.map(({ row, task, ...m }): Moment => ({ ...m, title: this.titled(chatId, { kind: m.kind, row, task }) })) }
+  }
+
+  private async momentOf(chatId: string, id: string): Promise<Moment | undefined> {
+    return (await this.line(chatId)).moments.find((m) => m.id === id)
+  }
+
+  /** What going back there would do, in full. Writes nothing. */
+  async plan(chatId: string, id: string): Promise<TimePlan> {
+    const m = await this.momentOf(chatId, id)
+    const p = await this.call<ReturnType<Engine['plan']>>('plan', chatId, id)
+    return { ...p, title: m?.title || GONE, gaps: p.gaps.map((g) => this.titled(chatId, { kind: g.task ? 'joined' : 'asked', ...g })), outside: p.ok ? this.host.outside?.(chatId, p.at) || [] : [] }
+  }
+
+  /** `agents`: who has taken part in the chat and must hear of it. */
+  async go(chatId: string, id: string, maybe: boolean, agents: string[]): Promise<TimeResult> {
+    const open = this.tracked.get(chatId)
+    if (open && !open.closed) this.close(chatId, open)
+    const result = await this.call<TimeResult>('go', chatId, id, maybe)
+    if (result.ok && result.done.length) {
+      const t = this.tracked.get(chatId)
+      if (t) clearTimeout(t.timer)
+      this.tracked.delete(chatId)
+      this.saw.delete(chatId)
+      this.tell(chatId, { ...(await this.where(chatId, id)), files: result.done, back: false }, agents)
+      this.host.changed(chatId, await this.list(chatId))
+    }
+    return result
+  }
+
+  /** What a moment is remembered by in a note: which row or task it was, never its words. */
+  private async where(chatId: string, id: string): Promise<Pick<Note, 'row' | 'task' | 'to'>> {
+    const m = (await this.call<ReturnType<Engine['line']>>('line', chatId)).moments.find((x) => x.id === id)
+    return { to: true, ...(m?.row ? { row: m.row } : {}), ...(m?.task ? { task: m.task } : {}) }
+  }
+
+  private reads?: Store
+  /**
+   * The chat's files as they were at a moment, for showing them: by their names in lower case, only those that were
+   * otherwise. Read here and not in the thread, which may be busy with a large folder: a look back is there at once.
+   */
+  then(chatId: string, id: string): { root: string; files: Map<string, { path: string; id: string | null; kept: boolean }> } | null {
+    const store = (this.reads ??= new Store(this.dir))
+    const recs = store.read<(Parameters<typeof wayTo>[0][number] & { root: string })[]>(`chats/${chatId.replace(/[^\w.-]/g, '_')}.json`, [])
+    const way = wayTo(recs, id)
+    if (!way) return null
+    return { root: recs.at(-1)!.root, files: new Map(way.files.map((f) => [f.path.toLowerCase(), { path: f.path, id: f.to, kept: !f.notKept }])) }
+  }
+
+  bytes(id: string): Buffer | null {
+    return (this.reads ??= new Store(this.dir)).get(id)
+  }
+
   /** Whether something is still being worked out for this chat. */
   settled(): Promise<unknown> {
     return this.chain
@@ -231,9 +333,9 @@ export class Undo {
   }
 
   private async finish(): Promise<void> {
-    const done = await this.call<{ chatId: string; row?: string; files: string[]; back: boolean } | null>('finish').catch(() => null)
+    const done = await this.call<{ chatId: string; row?: string; files: string[]; back: boolean; to?: string } | null>('finish').catch(() => null)
     if (!done) return
-    this.tell(done.chatId, { row: done.row, files: done.files, back: done.back }, null)
+    this.tell(done.chatId, { ...(done.to ? await this.where(done.chatId, done.to) : { row: done.row }), files: done.files, back: done.back }, null)
     this.host.changed(done.chatId, await this.list(done.chatId))
   }
 
@@ -258,7 +360,8 @@ export class Undo {
     const said: string[] = []
     const rest = list.filter((n) => {
       if (n.left && !n.left.includes(agentId)) return true
-      said.push(undoneNote((n.row && this.host.titleOf(chatId, n.row)) || '', n.files, n.back))
+      const named = (n.task && doneWords(this.host.taskOf?.(chatId, n.task) || '')) || (n.row && this.host.titleOf(chatId, n.row)) || ''
+      said.push(n.to ? wentBackNote(named, n.files) : undoneNote(named, n.files, n.back))
       if (!n.left) return false
       n.left = n.left.filter((a) => a !== agentId)
       return n.left.length > 0

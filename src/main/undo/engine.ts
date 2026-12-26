@@ -4,7 +4,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { type UndoDiff, type UndoFile, type UndoPreview, type UndoRequest, type UndoResult, type UndoState } from '@shared/undo'
 import { apply, type Applied, type Journal, JOURNAL, now, type Step } from './apply'
-import { changes, type RecFile, type Work } from './record'
+import type { StayReason, TimeFile, TimePlan, TimeResult } from '@shared/time'
+import { lineOf, type Mark, type RawMoment, sizesOf, wayTo } from './line'
+import { changes, inFolder, type RecFile, type Work } from './record'
 import { Store, type Hook } from './store'
 import { AFTER_BUDGET_MS, folderName, NoWayBack, type Picture, READING, take, TooSlow } from './take'
 
@@ -33,14 +35,27 @@ interface Rec {
   touched?: number
   /** The chat's folder itself was gone when the request ended. */
   rootGone?: true
+  /** How the folder was at moments within it (line.ts). */
+  marks?: Mark[]
+  /** Not a request: work of this task joined from a copy of its own. */
+  task?: string
+  /** Not a request: the person went back to this moment. */
+  back?: { to: string; from: string }
+  /** A record after it was cleared: it is no part of the line any more. */
+  cut?: true
 }
 
 /** A request under way, or the last one closed: how the folder was before it. */
-interface Open { reqId: string; root: string; row?: string; startedAt: number; picture?: Picture; why?: string; between: string[]; closed?: boolean; blind?: boolean; left?: Record<string, string> }
+interface Open { reqId: string; root: string; row?: string; startedAt: number; picture?: Picture; why?: string; between: string[]; closed?: boolean; blind?: boolean; left?: Record<string, string>; marks?: Mark[]; task?: string; pre?: Record<string, string>; joined?: Work[] }
+/** `pre`: how it was right before work from a copy came in; `joined`: what came in so, as a step of whoever did that work. */
 /** `left` of Open: how it left each file it changed, by its bytes' name ('' for none), so that what changes before it is carried on is known. */
 
-export interface Opening { chatId: string; reqId: string; root: string; row?: string; at: number; carry: boolean }
-export interface Closing { chatId: string; work: Work[]; others: string[]; shared: boolean; turnId?: string; turnIds: string[] }
+export interface Opening { chatId: string; reqId: string; root: string; row?: string; at: number; carry: boolean; /** Work of this task comes in now, and nothing else happens. */ task?: string }
+export interface Joining { chatId: string; root: string; at: number; task: string }
+/** `files`: what git says came in, as full paths. Null: nothing came in. */
+export interface Joined { chatId: string; task: string; agent: string; files: string[] | null; start: number; turnIds: string[] }
+export interface Marking { chatId: string; reqId: string; at: number; task?: string }
+export interface Closing { chatId: string; /** Only this one: another may have begun since. */ reqId?: string; /** The app itself wrote these, so they are nobody's doubt. */ own?: string[]; work: Work[]; others: string[]; shared: boolean; turnId?: string; turnIds: string[] }
 
 export interface EngineOptions { dir: string; data: string; home?: string; budget?: number; cap?: number; hook?: Hook }
 
@@ -66,7 +81,16 @@ const summary = (r: Rec): Listed => ({
 })
 const lastUse = (r: Rec): number => Math.max(r.endedAt, r.touched || 0)
 const STRAYS = 'strays.json'
+/** Which moments of a chat were cleared. Apart from its records: a chat can have none left. */
+const thinName = (chatId: string): string => `thin/${safe(chatId)}.json`
+interface Thinned { at: number; why: 'room' | 'age' }
+/** A request has at most so many moments within it; the oldest goes first. */
+const MARKS = 24
+/** A moment within a request is a picture taken while the team works: it is given up sooner. */
+const MARK_BUDGET_MS = 2_000
 const FULL = 'The disk is full. Nothing was changed.'
+const STAYS: Record<StayReason, string> = { yours: 'it holds changes the team did not make', maybe: 'it may be yours', 'not-kept': 'no copy of it was kept', cleared: 'its copy was cleared' }
+const sorted = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)))
 const isFull = (e: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((e as NodeJS.ErrnoException).code || '')
 /** What a picture says of a file: its bytes, or that it is there and not kept. */
 const marks = (p: Picture): Record<string, string> => ({
@@ -131,7 +155,7 @@ export class Engine {
   }
 
   list(chatId: string): UndoRequest[] {
-    return this.recs(chatId).filter((r) => r.files.length || r.why).map(summary).sort((a, b) => b.startedAt - a.startedAt)
+    return this.recs(chatId).filter((r) => (r.files.length || r.why) && !r.back && !r.task).map(summary).sort((a, b) => b.startedAt - a.startedAt)
   }
 
   private picture(root: string, since?: number, also?: string[], budget = this.opts.budget): Promise<Picture> {
@@ -168,7 +192,7 @@ export class Engine {
     if (prior?.picture && !prior.closed && !this.recs(o.chatId).some((r) => r.id === prior.reqId)) {
       await this.close({ chatId: o.chatId, work: [], others: [], shared: false, turnIds: [] })
     }
-    const open: Open = { reqId: o.reqId, root: o.root, row: o.row, startedAt: o.at, between: [] }
+    const open: Open = { reqId: o.reqId, root: o.root, row: o.row, startedAt: o.at, between: [], ...(o.task ? { task: o.task } : {}) }
     try {
       open.picture = await this.picture(o.root, o.at)
     } catch (e) {
@@ -183,15 +207,21 @@ export class Engine {
 
   async close(c: Closing): Promise<UndoRequest[]> {
     const open = this.store.read<Open | null>(openName(c.chatId), null)
-    if (!open) return this.list(c.chatId)
+    if (!open || (c.reqId && open.reqId !== c.reqId)) return this.list(c.chatId)
     const recs = this.recs(c.chatId)
     const at = recs.findIndex((r) => r.id === open.reqId)
-    const rec: Rec = { id: open.reqId, chatId: c.chatId, root: open.root, row: open.row, startedAt: open.startedAt, endedAt: Date.now(), turnId: c.turnId, turnIds: c.turnIds, files: [] }
+    const rec: Rec = { id: open.reqId, chatId: c.chatId, root: open.root, row: open.row, startedAt: open.startedAt, endedAt: Date.now(), turnId: c.turnId, turnIds: c.turnIds, files: [], ...(open.task ? { task: open.task } : {}) }
     if (open.picture) {
       try {
         const after = await this.afterwards(open)
-        rec.files = changes(this.store, open.root, open.picture, after, open.startedAt, { work: c.work, others: c.others, shared: c.shared, between: open.blind ? [...new Set([...Object.keys(open.picture.files), ...Object.keys(after.files)])] : open.between })
+        rec.files = changes(this.store, open.root, open.picture, after, open.startedAt, { work: [...c.work, ...(open.joined || [])], others: c.others, shared: c.shared, between: open.blind ? [...new Set([...Object.keys(open.picture.files), ...Object.keys(after.files)])] : open.between })
         if (!fs.existsSync(open.root)) rec.rootGone = true
+        if (c.own) {
+          const own = new Set(c.own.map((f) => f.toLowerCase()))
+          for (const f of rec.files) if (own.has(f.path.toLowerCase())) delete f.doubt
+        }
+        const within = this.marksOf(open, rec.files)
+        if (within.length) rec.marks = within
         const [was, is] = [marks(open.picture), marks(after)]
         open.left = Object.fromEntries([...new Set([...Object.keys(was), ...Object.keys(is)])].filter((f) => was[f] !== is[f]).map((f) => [f, is[f] || '']))
       } catch (e) {
@@ -200,7 +230,7 @@ export class Engine {
       }
     } else rec.why = open.why
     // Said only where the record shows the team changing things: a question and an answer need no word about it.
-    if (rec.why && !c.work.length) rec.why = undefined
+    if (rec.why && !c.work.length && !c.own) rec.why = undefined
     if (at >= 0) {
       // Carried on after some of it was taken back by hand: what is back stays known as such.
       const [was] = recs.splice(at, 1)
@@ -212,6 +242,148 @@ export class Engine {
     this.store.write(openName(c.chatId), { ...open, closed: true })
     if (Date.now() - this.swept > 3600e3) this.sweep()
     return this.list(c.chatId)
+  }
+
+  /** How the folder is right now, in the middle of a request: a moment of its own when it is not as at the last one. */
+  async mark(m: Marking): Promise<boolean> {
+    const open = this.store.read<Open | null>(openName(m.chatId), null)
+    if (!open?.picture || open.closed || open.blind || open.reqId !== m.reqId || !fs.existsSync(open.root)) return false
+    let is: Picture
+    try { is = await this.picture(open.root, undefined, Object.keys(open.picture.files), Math.min(this.opts.budget ?? MARK_BUDGET_MS, MARK_BUDGET_MS)) } catch (e) {
+      if (!(e instanceof NoWayBack)) throw e
+      return false
+    }
+    const was = open.picture
+    const files: Mark['files'] = {}
+    for (const f of new Set([...Object.keys(was.files), ...Object.keys(is.files)])) {
+      if (was.skipped[f] || is.skipped[f] || was.files[f]?.id === is.files[f]?.id) continue
+      files[f] = is.files[f]?.id ?? null
+    }
+    const marks = open.marks || []
+    if (JSON.stringify(sorted(files)) === JSON.stringify(sorted(marks.at(-1)?.files || {}))) return false
+    marks.push({ n: (marks.at(-1)?.n || 0) + 1, at: m.at, ...(m.task ? { task: m.task } : {}), files })
+    this.store.write(openName(m.chatId), { ...open, marks: marks.slice(-MARKS) })
+    return true
+  }
+
+  /**
+   * Work from a copy of the project is about to come in, by the app's own hand. With nobody at work it is a record of
+   * its own; within a request it is a step of whoever did the work, and seen like any other.
+   */
+  async joining(j: Joining): Promise<void> {
+    const open = this.store.read<Open | null>(openName(j.chatId), null)
+    if (!open || open.closed || open.root !== j.root) return this.open({ chatId: j.chatId, reqId: `j${j.at.toString(36)}${Math.random().toString(36).slice(2, 6)}`, root: j.root, at: j.at, carry: false, task: j.task })
+    if (!open.picture) return
+    try { this.store.write(openName(j.chatId), { ...open, pre: marks(await this.picture(j.root, undefined, Object.keys(open.picture.files))) }) } catch (e) { if (!(e instanceof NoWayBack)) throw e }
+  }
+
+  async joined(j: Joined): Promise<UndoRequest[]> {
+    const open = this.store.read<Open | null>(openName(j.chatId), null)
+    if (!open) return this.list(j.chatId)
+    const rels = (j.files || []).map((f) => inFolder(open.root, f)).filter((f): f is string => !!f)
+    if (open.task === j.task) {
+      if (rels.length) await this.close({ chatId: j.chatId, work: [], others: [], shared: false, own: rels, turnIds: j.turnIds })
+      // Over either way: a turn that goes on later is measured from there.
+      this.store.drop(openName(j.chatId))
+      return this.list(j.chatId)
+    }
+    const { pre, ...rest } = open
+    if (!pre || !open.picture || !rels.length) return this.list(j.chatId)
+    const mine = new Set(rels)
+    try {
+      const is = marks(await this.picture(open.root, undefined, Object.keys(open.picture.files)))
+      const seen = [...new Set([...Object.keys(pre), ...Object.keys(is)])].filter((f) => pre[f] !== is[f] && mine.has(f.toLowerCase()))
+        .map((f) => ({ path: path.join(open.root, f), from: pre[f] ?? null, to: is[f] ?? null, sure: true }))
+      const step: Work = { agent: j.agent, kind: 'command', start: j.start, end: Date.now(), saw: { seen, gone: [], names: [] } }
+      this.store.write(openName(j.chatId), { ...rest, joined: [...(open.joined || []), step] })
+    } catch (e) { if (!(e instanceof NoWayBack)) throw e }
+    await this.mark({ chatId: j.chatId, reqId: open.reqId, at: Date.now(), task: j.task })
+    return this.list(j.chatId)
+  }
+
+  /** The moments within a request that is over: of the files it changed in the end, and only where one is unlike the next. */
+  private marksOf(open: Open, files: RecFile[]): Mark[] {
+    const ends = new Map(files.filter((f) => !f.unsure && !f.notKept).map((f) => [f.path, f.a?.id ?? null]))
+    const out: Mark[] = []
+    let last = ''
+    for (const m of open.marks || []) {
+      const its = sorted(Object.fromEntries(Object.entries(m.files).filter(([f]) => ends.has(f))))
+      const key = JSON.stringify(its)
+      if (key === '{}' || key === last) continue
+      last = key
+      out.push({ ...m, files: its })
+    }
+    // The last one is how the request left everything: that is the request's own moment.
+    if (last && last === JSON.stringify(sorted(Object.fromEntries(ends)))) out.pop()
+    return out
+  }
+
+  /** The moments of a chat, with those of the request under way. */
+  line(chatId: string): { moments: RawMoment[]; here: string | null; back?: { from: string; at: number }; thinned?: Thinned } {
+    const thinned = this.store.read<Thinned | null>(thinName(chatId), null)
+    return { ...lineOf(this.recs(chatId)), ...(thinned ? { thinned } : {}) }
+  }
+
+  /** What going back to a moment would do, file by file, as the folder is now. Writes nothing. */
+  private look(chatId: string, id: string): { files: (TimeFile & { from: string | null; to: string | null })[]; way: NonNullable<ReturnType<typeof wayTo>>; root: string; rootGone: boolean } | { error: string } {
+    const recs = this.recs(chatId).filter((r) => !r.cut)
+    const way = wayTo(recs, id)
+    if (!way) return { error: 'The copies of this moment were cleared.' }
+    const newest = recs.at(-1)!
+    const root = newest.root
+    // The chat works in another folder since: the older moments are of the other one.
+    if (way.crossed.some((r) => (r as Rec).root !== root) || recs.some((r) => r.root !== root && id.split('~')[0] === r.id)) return { error: 'The chat has moved to another folder since then.' }
+    const away = this.missing(newest)
+    if (away) return { error: away }
+    const files: (TimeFile & { from: string | null; to: string | null })[] = []
+    for (const f of way.files) {
+      const at = now(root, f.path)
+      const holds = (want: string | null): boolean => (want ? at.kind === 'file' && at.id === want
+        : at.kind === 'absent' || at.kind === 'case' || (at.kind === 'folder' && way.files.some((o) => o.path.startsWith(`${f.path}/`))))
+      if (!f.notKept && holds(f.to)) continue
+      const stays: StayReason | undefined = f.notKept ? 'not-kept' : f.broken || !holds(f.from) ? 'yours' : f.to && !this.store.has(f.to) ? 'cleared' : f.doubt ? 'maybe' : undefined
+      files.push({ path: f.path, does: f.to === null ? 'remove' : f.from === null ? 'add' : 'change', ...(stays ? { stays } : {}), from: f.from, to: f.to })
+    }
+    return { files: files.sort((a, b) => a.path.localeCompare(b.path)), way, root, rootGone: !!newest.rootGone }
+  }
+
+  plan(chatId: string, id: string): Omit<TimePlan, 'title' | 'gaps' | 'outside'> & { gaps: { row?: string; task?: string }[] } {
+    const seen = this.look(chatId, id)
+    if ('error' in seen) return { ok: false, error: seen.error, id, at: 0, files: [], gaps: [] }
+    return { ok: true, id, at: seen.way.at, files: seen.files.map(({ from: _f, to: _t, ...f }) => f), gaps: seen.way.crossed.filter((r) => r.why).map((r) => ({ row: r.row, task: r.task })) }
+  }
+
+  /**
+   * Goes back to a moment: every file that is surely the team's alone is as it was then, all in one step that a crash
+   * does not leave half done. `maybe`: also those that changed while the team worked and may be the person's.
+   */
+  go(chatId: string, id: string, maybe: boolean): TimeResult {
+    this.finish()
+    const no = (error: string, left: TimeResult['left'] = []): TimeResult => ({ ok: false, error, done: [], left })
+    const seen = this.look(chatId, id)
+    if ('error' in seen) return no(seen.error)
+    const { files, way, root } = seen
+    const from = this.line(chatId).here
+    const left: TimeResult['left'] = files.filter((f) => f.stays && !(maybe && f.stays === 'maybe')).map((f) => ({ path: f.path, why: STAYS[f.stays!] }))
+    let goes = files.filter((f) => !f.stays || (maybe && f.stays === 'maybe'))
+    const chosen = new Set(goes.map((f) => f.path))
+    // A file under its new name stays while its old one does not come back: it would be nowhere.
+    goes = goes.filter((f) => {
+      const old = f.to === null ? files.find((o) => o !== f && o.to !== null && o.to === f.from) : undefined
+      if (!old || chosen.has(old.path) || now(root, old.path).kind === 'file') return true
+      left.push({ path: f.path, why: `it is ${path.posix.basename(old.path)} under its new name` })
+      return false
+    })
+    if (!goes.length) return no(left.length ? 'Nothing was changed. What is different since then stays as it is.' : 'Everything is as it was then already.', left)
+    const journal: Journal = { op: Date.now().toString(36), chatId, reqId: `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, kind: 'go', to: id, was: from ?? undefined, root, since: way.since, steps: goes.map((f) => ({ path: f.path, from: f.from, to: f.to })) }
+    try { this.store.write(JOURNAL, journal, true) } catch (e) {
+      if (!isFull(e)) throw e
+      return no(FULL)
+    }
+    this.store.hook('journal')
+    const result = apply(this.store, journal)
+    try { this.settle(journal, result) } catch (e) { if (!isFull(e)) throw e }
+    return { ok: true, done: result.done, left: [...result.left, ...left], ...(from ? { from } : {}) }
   }
 
   private find(chatId: string, reqId: string): { recs: Rec[]; rec: Rec } | null {
@@ -281,7 +453,8 @@ export class Engine {
   private settle(journal: Journal, result: Applied): void {
     if (result.stray.length) this.store.write(STRAYS, [...this.store.read<string[]>(STRAYS, []), ...result.stray])
     const found = this.find(journal.chatId, journal.reqId)
-    if (found) {
+    if (journal.kind === 'go') this.wentBack(journal, result)
+    else if (found) {
       const { recs, rec } = found
       const was = new Set(rec.undone?.paths || [])
       for (const p of result.done) if (journal.kind === 'undo') was.add(p)
@@ -296,8 +469,24 @@ export class Engine {
     this.store.drop(JOURNAL)
   }
 
+  /** Going back is a record like a request's, from how things were to how they are now, so it can be gone back on. */
+  private wentBack(journal: Journal, result: Applied): void {
+    const recs = this.recs(journal.chatId).filter((r) => r.id !== journal.reqId)
+    const done = new Set(result.done)
+    const sizes = sizesOf(recs)
+    const side = (id: string | null): RecFile['a'] => (id ? { id, size: sizes.get(id) ?? this.store.get(id)?.length ?? 0 } : null)
+    const files = journal.steps.filter((s) => done.has(s.path)).map((s): RecFile => ({
+      path: s.path, kind: s.from === null ? 'new' : s.to === null ? 'deleted' : 'changed', b: side(s.from), a: side(s.to), added: null, removed: null, by: [], via: null,
+    }))
+    if (!files.length) return
+    // Later than every record there is, whatever the clock says.
+    const at = Math.max(Date.now(), ...recs.map((r) => Math.max(r.startedAt, r.endedAt) + 1))
+    recs.push({ id: journal.reqId, chatId: journal.chatId, root: journal.root, startedAt: at, endedAt: at, turnIds: [], files, back: { to: journal.to!, from: journal.was || '' } })
+    this.save(journal.chatId, recs)
+  }
+
   /** Finishes a put-back the app did not live to finish. Says which chat's, and what was done. */
-  finish(): { chatId: string; row?: string; files: string[]; back: boolean } | null {
+  finish(): { chatId: string; row?: string; files: string[]; back: boolean; to?: string } | null {
     const strays = this.store.read<string[]>(STRAYS, [])
     if (strays.length) {
       const rest = strays.filter((f) => { try { fs.rmSync(f, { force: true }); return false } catch { return true } })
@@ -308,7 +497,7 @@ export class Engine {
     const row = this.find(journal.chatId, journal.reqId)?.rec.row
     const result = apply(this.store, journal)
     this.settle(journal, result)
-    return result.done.length ? { chatId: journal.chatId, row, files: result.done, back: journal.kind === 'redo' } : null
+    return result.done.length ? { chatId: journal.chatId, row, files: result.done, back: journal.kind === 'redo', ...(journal.to ? { to: journal.to } : {}) } : null
   }
 
   diff(chatId: string, reqId: string, file: string): UndoDiff {
@@ -328,6 +517,7 @@ export class Engine {
     const roots = new Set([...this.recs(chatId).map((r) => r.root), this.store.read<Open | null>(openName(chatId), null)?.root].filter((r): r is string => !!r))
     this.store.drop(recName(chatId))
     this.store.drop(openName(chatId))
+    this.store.drop(thinName(chatId))
     const used = new Set<string>()
     for (const name of this.store.names('chats')) {
       if (name.endsWith('.before.json')) used.add(folderName(this.store.read<Open | null>(`chats/${name}`, null)?.root || '.'))
@@ -345,6 +535,15 @@ export class Engine {
     this.sweepLater = false
     this.store.wipe()
     return [...chats]
+  }
+
+  /** Notes that these moments of a chat went, so the line says that it begins later than the work did. */
+  private thin(file: string, all: Rec[], gone: Rec[], why: Thinned['why']): void {
+    // What is older and stays for its own undo has a hole after it.
+    for (const r of all.slice(0, Math.max(...gone.map((g) => all.indexOf(g))))) r.cut = true
+    const name = `thin/${file}`
+    const was = this.store.read<Thinned | null>(name, null)
+    this.store.write(name, { at: Math.max(was?.at || 0, ...gone.map((r) => r.startedAt)), why } satisfies Thinned)
   }
 
   sweep(at = Date.now()): void {
@@ -367,6 +566,7 @@ export class Engine {
       } else if (name.endsWith('.json')) {
         const all = this.store.read<Rec[]>(`chats/${name}`, [])
         const kept = all.filter((r) => lastUse(r) >= old)
+        if (kept.length !== all.length) this.thin(name, all, all.filter((r) => !kept.includes(r)), 'age')
         if (kept.length !== all.length) kept.length ? this.store.write(`chats/${name}`, kept) : this.store.drop(`chats/${name}`)
         if (kept.length) chats.set(name, kept)
       } else this.store.drop(`chats/${name}`)
@@ -385,10 +585,11 @@ export class Engine {
     let total = 0
     const add = (ids: Iterable<string>): void => { for (const id of ids) { const n = uses.get(id) || 0; if (!n) total += sizes.get(id) || 0; uses.set(id, n + 1) } }
     const drop = (ids: Iterable<string>): void => { for (const id of ids) { const n = (uses.get(id) || 1) - 1; if (n) uses.set(id, n); else { uses.delete(id); total -= sizes.get(id) || 0 } } }
-    const ofRec = (r: Rec): string[] => r.files.flatMap((f) => [f.b?.id, f.a?.id].filter((x): x is string => !!x))
+    const ofMarks = (marks?: Mark[]): string[] => (marks || []).flatMap((m) => Object.values(m.files).filter((x): x is string => !!x))
+    const ofRec = (r: Rec): string[] => [...r.files.flatMap((f) => [f.b?.id, f.a?.id].filter((x): x is string => !!x)), ...ofMarks(r.marks)]
     const ofFiles = (f?: Record<string, { id: string }>): string[] => Object.values(f || {}).map((e) => e.id)
     for (const recs of chats.values()) for (const r of recs) add(ofRec(r))
-    for (const o of opens.values()) add(ofFiles(o.picture?.files))
+    for (const o of opens.values()) add([...ofFiles(o.picture?.files), ...ofMarks(o.marks)])
     for (const c of folders.values()) add(ofFiles(c.files))
     const cap = this.opts.cap ?? CAP_BYTES
     // Too much: first whole folders, the one longest unused first, with the pictures of requests that are over. They can be read again.
@@ -399,7 +600,7 @@ export class Engine {
       for (const [n, o] of its) {
         opens.delete(n)
         this.store.drop(`chats/${n}`)
-        drop(ofFiles(o.picture?.files))
+        drop([...ofFiles(o.picture?.files), ...ofMarks(o.marks)])
       }
       this.store.drop(name)
       drop(ofFiles(cache.files))
@@ -407,6 +608,7 @@ export class Engine {
     // Then requests, the one longest left alone first: a fresh one, or one just taken back, goes last.
     for (const { name, r } of [...chats].flatMap(([name, recs]) => recs.map((r) => ({ name, r }))).sort((a, b) => lastUse(a.r) - lastUse(b.r))) {
       if (total <= cap) break
+      this.thin(name, chats.get(name)!, [r], 'room')
       const rest = chats.get(name)!.filter((x) => x !== r)
       chats.set(name, rest)
       rest.length ? this.store.write(`chats/${name}`, rest) : this.store.drop(`chats/${name}`)
