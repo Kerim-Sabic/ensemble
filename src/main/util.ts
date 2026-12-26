@@ -3,6 +3,9 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
 import { logOf, oldLogOf, RowLog, turnLog, withLog, type Rows } from './row-log'
+import { WholeBudget } from './whole-budget'
+
+export { WHOLE_GAP_MS } from './whole-budget'
 
 export const uid = (prefix = ''): string => prefix + randomUUID().replace(/-/g, '').slice(0, 12)
 
@@ -427,12 +430,6 @@ export function writeJson(file: string, data: unknown, text?: string, again = fa
   }
 }
 
-/** A transcript is written whole again after this long with changes, or longer when it is large (150 KB a second at most). */
-export const WHOLE_GAP_MS = 120_000
-const WHOLE_BYTES_PER_MS = 150
-/** Its log never grows past this, or half the whole file. */
-const LOG_MAX = 4 * 1024 * 1024
-
 /**
  * Saves a large file (a transcript) without making the app wait for the disk:
  * the write happens in the background, at most every so often, and the latest
@@ -475,7 +472,8 @@ export class Saver {
   static logs = true
   /** With `rows`, a save writes the rows that changed, and the whole file only now and then (row-log.ts). */
   readonly log: RowLog | null
-  private wholeTimer: NodeJS.Timeout | null = null
+  /** What whole files may write is shared by every transcript (whole-budget.ts). */
+  private static wholes = new WholeBudget()
 
   constructor(
     private file: string,
@@ -494,33 +492,20 @@ export class Saver {
     return false
   }
 
-  /** When the whole file is due again: the longer it is, the less often, so it costs the disk little. */
-  private wholeDue(): number {
-    const log = this.log
-    if (!log || log.size === null) return 0
-    if (!log.bytes) return Infinity
-    if (log.bytes > Math.max(LOG_MAX, log.size / 2)) return 0
-    return log.wholeAt + Math.max(WHOLE_GAP_MS, log.size / WHOLE_BYTES_PER_MS)
-  }
-
+  /** The log has something: the whole file is written again when its turn comes. */
   private waitForWhole(): void {
-    if (this.wholeTimer) clearTimeout(this.wholeTimer)
-    this.wholeTimer = null
-    const due = this.wholeDue()
-    if (due === Infinity) return
-    this.wholeTimer = setTimeout(() => {
-      this.wholeTimer = null
-      this.now()
-    }, Math.max(0, due - Date.now()))
-    this.wholeTimer.unref()
+    if (this.log?.bytes) Saver.wholes.wait(this.log, () => this.now())
   }
 
-  private atWhole(hash: string): void {
+  /** `paid`: its turn in the budget. A first save, or one that cannot be a line, takes its share afterwards. */
+  private atWhole(hash: string, paid = false): void {
     if (!this.log) return
     const mine = ownWrites.get(this.file)
-    if (mine) this.log.whole(hash, readSum(this.file)?.prev, mine.size, mine.mtimeMs)
-    else this.log.lose()
-    this.waitForWhole()
+    Saver.wholes.leave(this.log)
+    if (mine) {
+      this.log.whole(hash, readSum(this.file)?.prev, mine.size, mine.mtimeMs)
+      if (!paid) Saver.wholes.spend(mine.size)
+    } else this.log.lose()
   }
 
   /** Makes the whole file's text a slice at a time, so a long transcript never holds up the app while it is saved. */
@@ -621,6 +606,7 @@ export class Saver {
     const tmp = `${this.file}.${process.pid}.a${this.writer}.tmp`
     try {
       const line = this.canLog() ? this.log!.take() : null
+      let paid = false
       if (line !== null) {
         if (line) {
           this.log!.open(this.file)
@@ -637,10 +623,8 @@ export class Saver {
           this.log!.landed(line.length)
         }
         this.committed(receipts)
-        if (this.wholeDue() > Date.now()) {
-          if (!this.wholeTimer) this.waitForWhole()
-          return
-        }
+        paid = Saver.wholes.mayWrite(this.log!)
+        if (!paid) return this.waitForWhole()
       }
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
       const fh = await fs.promises.open(tmp, 'w')
@@ -667,7 +651,7 @@ export class Saver {
           if (epoch !== this.epoch) return
           remember(this.file)
           turnLog(this.file)
-          this.atWhole(hash)
+          this.atWhole(hash, paid)
           fs.rmSync(this.file + '.pending', { force: true })
           this.committed(receipts)
           break
@@ -734,15 +718,13 @@ export class Saver {
             this.log!.landed(line.length)
           }
           this.committed(receipts)
-          if (!this.wholeTimer) this.waitForWhole()
-          return
+          return this.waitForWhole()
         }
       } catch (e) {
         console.error('[save failed]', logOf(this.file), (e as Error).message)
       }
     }
-    if (this.wholeTimer) clearTimeout(this.wholeTimer)
-    this.wholeTimer = null
+    if (this.log) Saver.wholes.leave(this.log)
     this.log?.begin()
     const state = this.get()
     if (!writeJson(this.file, state, this.log && Array.isArray(state) ? linesOf(state) : undefined)) {

@@ -252,7 +252,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const { o } = this
     try {
       await wire.call('initialize', {
-        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.0' },
+        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.1' },
         // For thread/backgroundTerminals/clean: stopping a turn leaves its commands running otherwise.
         capabilities: { experimentalApi: true },
       }, CodexLiveRuntime.helloMs)
@@ -572,7 +572,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       }
       case 'error':
         // The turn's own end carries the error that ended it. This one is only a try that failed.
-        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again' })
+        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again', waiting: true })
         return
       case 'thread/tokenUsage/updated': {
         const u = p.tokenUsage as { total: TokenCount; last: TokenCount; modelContextWindow?: number | null }

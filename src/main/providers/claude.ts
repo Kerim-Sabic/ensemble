@@ -1,5 +1,7 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { inside } from '@shared/guard'
 import { isLimitNotice, isLimitText } from '@shared/limits'
 import type { McpServerConfig, ModelInfo, Options, PermissionMode, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeSdk } from '../lazy'
@@ -13,6 +15,8 @@ import { PartialInput } from '@shared/partial-input'
 import { holdBack } from '../storage/hold'
 import { withTemp } from '../storage/temp'
 import { CommandOutput, tempRoots } from './claude-output'
+import { saverHooks } from '../saver/claude-hooks'
+import { StepMeter } from '../saver/meter'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
@@ -242,12 +246,12 @@ const SIDE_WEB = new Set(['WebSearch', 'WebFetch'])
  * account's own rules allow. If the refusal itself fails, the call is blocked. Nothing is written to the account's history.
  */
 export function sideOnly(options: Options, side: NonNullable<RuntimeOptions['side']>): void {
-  const reads = (tool: string): boolean => SIDE_READS.has(tool) || (side.web && SIDE_WEB.has(tool)) || (tool.startsWith('mcp__team__') && side.tools.has(tool.slice(11)))
+  const reads = (tool: string, input: unknown): boolean => (SIDE_READS.has(tool) && (!side.within || staysIn(side.within, input, options.cwd))) || (side.web && SIDE_WEB.has(tool)) || (tool.startsWith('mcp__team__') && side.tools.has(tool.slice(11)))
   options.permissionMode = 'default'
   options.allowDangerouslySkipPermissions = false
   options.persistSession = false
   options.enableFileCheckpointing = false
-  options.canUseTool = async (tool, input) => (reads(tool) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: SIDE_REFUSED })
+  options.canUseTool = async (tool, input) => (reads(tool, input) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: SIDE_REFUSED })
   options.hooks = {
     ...options.hooks,
     PreToolUse: [
@@ -256,13 +260,29 @@ export function sideOnly(options: Options, side: NonNullable<RuntimeOptions['sid
         hooks: [
           async (input) => {
             if (input.hook_event_name !== 'PreToolUse') return {}
-            const ok = reads(input.tool_name)
+            const ok = reads(input.tool_name, input.tool_input)
             return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', permissionDecisionReason: ok ? 'Reading is allowed.' : SIDE_REFUSED } }
           },
         ],
       },
     ],
   }
+}
+/** Every place a reading tool is pointed at lies in one of these folders, links followed. */
+function staysIn(folders: string[], input: unknown, cwd = process.cwd()): boolean {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const real = (p: string): string => { try { return fs.realpathSync.native(p) } catch { return p } }
+  const win = process.platform === 'win32'
+  // The program reads ~ as the home folder.
+  if ([i.file_path, i.notebook_path, i.path].some((p) => typeof p === 'string' && p.trim().startsWith('~'))) return false
+  const base = typeof i.path === 'string' && i.path ? path.resolve(cwd, i.path) : cwd
+  const places = [i.file_path, i.notebook_path, i.path].filter((x): x is string => typeof x === 'string' && !!x).map((p) => path.resolve(cwd, p))
+  // A pattern can lead out of the folder as well: what comes before its first wildcard counts.
+  for (const g of [i.pattern, i.glob]) if (typeof g === 'string' && (path.isAbsolute(g) || /^~|(^|[\\/{,])\.\.([\\/]|$)/.test(g))) {
+    if (!path.isAbsolute(g) || g.includes('..')) return false
+    places.push(path.resolve(base, g.split(/[*?{[]/)[0]))
+  }
+  return places.every((p) => folders.some((f) => inside(real(p), real(path.resolve(f)), cwd, win)))
 }
 const SIDE_REFUSED = 'Not done: this is a question on the side, where nothing is changed, run or handed out. Answer the question.'
 
@@ -286,6 +306,8 @@ export class ClaudeRuntime implements AgentRuntime {
   private pendingThinking: string[] = []
   private blocks = new Map<number, { id: string; kind: 'text' | 'thinking' }>()
   private seenTools = new Set<string>()
+  /** Steps that look into a text kept outside the conversation. */
+  private looks = new Set<string>()
   /** Steps the model is writing right now, by their place in its message. */
   private writing = new Map<number, { id: string; input: PartialInput; at: number }>()
   private terminal = new CommandOutput(
@@ -316,6 +338,11 @@ export class ClaudeRuntime implements AgentRuntime {
   private typed = false
   /** A result that was not the reply's own arrived: how long the real one may still take. */
   private strayWait: ReturnType<typeof setTimeout> | null = null
+  /** What each step does to the conversation (src/main/saver/meter.ts). */
+  private metered?: StepMeter
+  private get meter(): StepMeter {
+    return (this.metered ??= new StepMeter())
+  }
 
   /**
    * A briefing this conversation has not been told. Claude Code keeps the system prompt a conversation began with until the
@@ -411,6 +438,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
     if (!o.side && !o.jsonOnly && o.host.untilRoom) holdBack(options, o.host.untilRoom)
+    if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
     if (o.jsonOnly) {
       options.tools = []
       options.allowedTools = []
@@ -552,10 +580,12 @@ export class ClaudeRuntime implements AgentRuntime {
       case 'assistant': {
         if (m.error) this.lastError = m.error
         const sub = m.parent_tool_use_id
+        if (!sub) this.meter.step(m.message as unknown as Parameters<StepMeter['step']>[0])
         for (const b of m.message.content as unknown as Record<string, unknown>[]) {
           if (b.type === 'tool_use' || b.type === 'server_tool_use' || b.type === 'mcp_tool_use') {
             const id = b.id as string
             if (EDITING.has(b.name as string)) this.edited = true
+            if (!sub && this.o.saver && JSON.stringify(b.input || '').replace(/\\\\|\\/g, '/').includes(this.o.saver.folder.replace(/\\/g, '/'))) this.looks.add(id)
             if (!this.seenTools.has(id)) {
               this.seenTools.add(id)
               this.emit({ type: 'tool-start', id, name: b.name as string, input: b.input, parentId: sub || undefined })
@@ -590,10 +620,13 @@ export class ClaudeRuntime implements AgentRuntime {
         for (const b of content as unknown as Record<string, unknown>[]) {
           if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
             this.terminal.end(b.tool_use_id)
+            const text = resultText(b.content)
+            if (!m.parent_tool_use_id) this.meter.result(text.length)
+            if (this.looks.delete(b.tool_use_id)) this.meter.lookedUp(text.length)
             this.emit({
               type: 'tool-end',
               id: b.tool_use_id,
-              output: clip(resultText(b.content), 16000),
+              output: clip(text, 16000),
               isError: b.is_error === true,
             })
           }
@@ -670,6 +703,7 @@ export class ClaudeRuntime implements AgentRuntime {
           tokens: (before?.tokens || 0) + (m.usage?.output_tokens || 0) || undefined,
           // The main loop's tokens for this turn (the SDK reports them per turn), and the running cost total for the conversation.
           usage: paidExtra(sumUsage(before?.usage, claudeUsage(m.usage as Parameters<typeof claudeUsage>[0])), this.extra),
+          context: this.meter.take(),
           costTotal: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined,
           checkpoint: this.edited ? m.user_message_uuid || this.turnId || undefined : undefined,
           reason: failed ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
@@ -709,9 +743,12 @@ export class ClaudeRuntime implements AgentRuntime {
         } else if (m.subtype === 'status') {
           if (m.status === 'compacting') this.emit({ type: 'status', text: 'Tidying up the conversation' })
         } else if (m.subtype === 'api_retry') {
-          this.emit({ type: 'status', text: `Connection hiccup, retrying (${m.attempt}/${m.max_retries})` })
+          this.emit({ type: 'status', text: `Connection hiccup, retrying (${m.attempt}/${m.max_retries})`, waiting: true })
         } else if (m.subtype === 'compact_boundary') {
           this.emit({ type: 'notice', level: 'info', text: 'Earlier messages were summarized to free up room.' })
+          this.meter.summarised()
+          const sum = m.compact_metadata
+          if (typeof sum?.pre_tokens === 'number') this.emit({ type: 'summarised', trigger: sum.trigger === 'manual' ? 'manual' : 'auto', pre: sum.pre_tokens, post: sum.post_tokens })
         } else if (m.subtype === 'model_refusal_no_fallback') {
           this.emit({ type: 'notice', level: 'warn', text: m.content || 'The model declined this request.' })
         }
