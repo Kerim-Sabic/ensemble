@@ -1,7 +1,7 @@
 // The small things of 10.0 that are felt every day. The rules are checked here; the screens with a step script.
 import fs from 'node:fs'
 import path from 'node:path'
-import { costlyModelChange, HeldAnswers, onePress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
+import { costlyModelChange, HeldAnswers, onePress, taskbarProgress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
 import { draggable } from '../../src/main/drag-out'
 import { helperModelEnv } from '../../src/main/providers/claude'
 import { CARRY_ON, QUIET_MS } from '../../src/shared/quiet'
@@ -77,4 +77,10 @@ export default async function details10({ check, same, pause, until, freshHub, w
   check('looks: the phone page lets the browser draw dark scroll bars in dark mode', fs.readFileSync(path.join(process.cwd(), 'resources/remote/index.html'), 'utf8').includes('color-scheme: light dark;'))
   check('looks: Sources has no letter tiles', !/SiteLetter/.test(src('renderer/src/components/sources/SourcesView.tsx') + src('renderer/src/components/sources/SourceMark.tsx')))
   check('words: the graph says notes without links, not orphans', src('renderer/src/components/cortex/GraphTab.tsx').includes("'note' : 'notes'} without links"))
+
+  // ───────────── the taskbar ─────────────
+  const t = (status: string, createdAt = 100, finishedAt?: number): { status: string; createdAt: number; finishedAt?: number } => ({ status, createdAt, finishedAt })
+  same('taskbar: with nothing handed out it only says that work goes on; earlier work does not count', [taskbarProgress([], 50), taskbarProgress([t('done', 10, 20)], 50)], [null, null])
+  same('taskbar: three of four tasks over, failed ones included', taskbarProgress([t('done'), t('failed'), t('cancelled'), t('running')], 50), 0.75)
+  same('taskbar: never empty and never full while the team works', [taskbarProgress([t('queued'), t('running')], 50), taskbarProgress([t('done')], 50)], [0.03, 0.97])
 }

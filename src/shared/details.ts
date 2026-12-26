@@ -89,3 +89,17 @@ export const costlyModelChange = (name: string, used: number): string | null => 
   const about = (Math.round(used / 10_000) * 10_000).toLocaleString('en-US')
   return `${name} is in the middle of a task, and its conversation is about ${about} tokens. A different model reads all of it again, out of your allowance. If it can wait, change the model when the task is done.`
 }
+
+// ───────────── progress on the taskbar ─────────────
+
+/**
+ * How far the work under way has come: the share of handed-out tasks that are over, of those that were open or
+ * made since work began (`since`). Null when nothing was handed out, so the bar only says that something is at
+ * work. While the team works it is never shown empty, nor full.
+ */
+export const taskbarProgress = (tasks: { status: string; createdAt: number; finishedAt?: number }[], since: number): number | null => {
+  const batch = tasks.filter((t) => t.createdAt >= since || t.status === 'queued' || t.status === 'running' || (t.finishedAt ?? 0) >= since)
+  if (!batch.length) return null
+  const over = batch.filter((t) => t.status !== 'queued' && t.status !== 'running').length
+  return Math.min(0.97, Math.max(0.03, over / batch.length))
+}

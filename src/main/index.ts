@@ -18,6 +18,7 @@ import { projectSignals } from './project-signals'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
 import { drawLook } from './preview/look'
 import { draggable } from './drag-out'
+import { taskbarProgress } from '@shared/details'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -143,6 +144,8 @@ const skipped = new Set<string>()
 
 // Which agents are mid-turn, so the taskbar button can show the team is working.
 const working = new Set<string>()
+/** When the work now under way began: the taskbar counts the tasks of this stretch only. */
+let workingSince = 0
 
 const send = (ev: HubEvent): void => {
   if (ev.type === 'agent') {
@@ -150,8 +153,10 @@ const send = (ev: HubEvent): void => {
     const before = working.size
     if (ev.state.phase === 'idle' || ev.state.phase === 'error') working.delete(key)
     else working.add(key)
+    if (before === 0 && working.size) workingSince = Date.now()
     if ((before === 0) !== (working.size === 0)) showActivity()
   }
+  if (ev.type === 'task' && working.size) showProgress()
   toWindow('hub', ev)
   quick.event(ev)
 }
@@ -202,9 +207,19 @@ function showActivity(): void {
     awake = null
   }
   if (!win || win.isDestroyed()) return
-  // An indeterminate bar on the taskbar button while anyone is working.
-  win.setProgressBar(working.size ? 2 : -1, { mode: working.size ? 'indeterminate' : 'none' })
+  showProgress()
   tray?.setToolTip(working.size ? `Ensemble · ${working.size} working` : 'Ensemble')
+}
+
+/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work. */
+function showProgress(): void {
+  if (!win || win.isDestroyed()) return
+  if (!working.size) return win.setProgressBar(-1, { mode: 'none' })
+  const chats = [...new Set([...working].map((k) => k.slice(0, k.indexOf(':'))))]
+  const share = taskbarProgress(chats.flatMap((id) => hub?.tasksOf(id) || []), workingSince)
+  if (process.env.ENSEMBLE_SCRIPT) console.log('[script]', `taskbar ${share === null ? 'working' : Math.round(share * 100) + '%'}`)
+  if (share === null) win.setProgressBar(2, { mode: 'indeterminate' })
+  else win.setProgressBar(share, { mode: 'normal' })
 }
 
 function reveal(): void {
