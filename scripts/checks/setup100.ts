@@ -102,7 +102,7 @@ const checks: Checks = async (c) => {
       const chat = hub.createChat({ cwd: c.work, title: 'Busy for the update' })
       const lead = (hub as unknown as { lead(chat: unknown): { id: string } }).lead(chat)
       hub.send({ chatId: chat.id, to: lead.id, text: 'Say hello' })
-      await c.until('somebody is at work', () => !!Slow.last && hub.underWayNow().agents > 0)
+      await c.until('somebody is at work', () => !!Slow.last && hub.underWayNow().agents > 0, 10_000)
       same('team: a reply under way counts', hub.underWayNow(), { agents: 1, asks: 0, errand: false })
       Slow.last!.done()
       await c.until('they are done', () => hub.underWayNow().agents === 0, 10_000)
