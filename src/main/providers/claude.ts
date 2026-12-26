@@ -318,7 +318,10 @@ export class ClaudeRuntime implements AgentRuntime {
   /** A result that was not the reply's own arrived: how long the real one may still take. */
   private strayWait: ReturnType<typeof setTimeout> | null = null
   /** What each step does to the conversation (src/main/saver/meter.ts). */
-  private meter = new StepMeter()
+  private metered?: StepMeter
+  private get meter(): StepMeter {
+    return (this.metered ??= new StepMeter())
+  }
 
   /**
    * A briefing this conversation has not been told. Claude Code keeps the system prompt a conversation began with until the
