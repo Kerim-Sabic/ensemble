@@ -56,7 +56,7 @@ export function Bar({
   const site: boolean = pageish(current)
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-1.5" data-rv-bar>
-      <Title result={result} current={current} tiny={tiny} onPick={onPick} />
+      <Title result={result} current={current} old={old} tiny={tiny} onPick={onPick} />
       {!narrow && !old && <span className="min-w-0 shrink-[4] truncate px-1 text-[12.5px] text-ink-3" title={current.note}>{whoWhen(current, Date.now())}</span>}
       <span className="min-w-0 flex-1" />
       {site && !old && <LookChip key={current.id} chatId={current.chatId} shown={current} short={narrow} onPhone={() => onSize('phone')} />}
@@ -124,12 +124,13 @@ function List({ trigger, children }: { trigger: ReactNode; children: ReactNode }
 }
 
 /** What is on show: its name, and a menu of everything else when there is more. */
-function Title({ result, current, tiny, onPick }: { result: ResultState; current: Shown; tiny: boolean; onPick(id: string): void }) {
+function Title({ result, current, old, tiny, onPick }: { result: ResultState; current: Shown; old: boolean; tiny: boolean; onPick(id: string): void }) {
   const { shown, kept } = result
   const Icon = KIND_ICON[current.kind]
   const now = Date.now()
-  // The file's own mark is also its handle: dragging it takes a copy out, to the desktop or into a mail.
-  const mark = tiny ? null : current.full ? (
+  // The file's own mark is also its handle: dragging it takes a copy out, to the desktop or into a mail. Not while
+  // an earlier moment is on show: the file on the disk is the newest one, not the one that is seen.
+  const mark = tiny ? null : current.full && !old ? (
     <span draggable data-drag-path={current.full} title="Drag to take a copy" className="no-drag -mr-1 ml-1 grid size-6 shrink-0 cursor-grab place-items-center rounded-[6px] hover:bg-hover">
       <Icon className="size-4 text-ink-3" strokeWidth={1.75} />
     </span>

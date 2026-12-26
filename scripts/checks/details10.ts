@@ -38,7 +38,12 @@ export default async function details10({ check, same, pause, until, freshHub, w
   await pause(200)
   same('answers: after the wait only the last press is sent, once, and what was taken back never is', [given, held.get('q1')], [['Green'], undefined])
 
+  const cards = src('renderer/src/components/chat/Cards.tsx')
+  check('answers: an answer key does one thing, so with Live open it does not also open an agent’s window', /e\.preventDefault\(\)\n[^\n]*\n\s*e\.stopPropagation\(\)/.test(cards.slice(cards.indexOf('function useAnswerKeys'), cards.indexOf('export const QuestionCard')).replace(/\r/g, '')))
+  check('typing: while Live is on show its digits stay its own', /\[1-9\][^\n]*querySelector\('\.lv/.test(src('renderer/src/components/chat/Composer.tsx')))
+
   // ───────────── drag a result out ─────────────
+  check('drag: no handle while an earlier moment is on show, as the file on the disk is the newest one', /current\.full && !old \? \(/.test(src('renderer/src/components/result/Bar.tsx')))
   const there = path.join(process.cwd(), 'package.json')
   same('drag: a file that is there goes out; a missing one, a name that is not a full path and nothing at all do not', [draggable(there), draggable(path.join(process.cwd(), 'no-such-file.png')), draggable('package.json'), draggable(''), draggable({ file: there })], [there, null, null, null, null])
   check('drag: only the main window may start one', /ipcMain\.on\('drag-out'[\s\S]{0,200}senderFrame !== win\.webContents\.mainFrame/.test(src('main/index.ts')))

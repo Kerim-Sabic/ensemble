@@ -912,6 +912,8 @@ export function Composer() {
         if (t?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"], .ws-stage') || document.querySelector(OVER)) return
         // B and P already do something while a result is on show.
         if (/^[bp]$/i.test(e.key) && document.querySelector('[data-rv]')) return
+        // So do the digits while Live is: they make one agent's window large.
+        if (/^[1-9]$/.test(e.key) && document.querySelector('.lv:not(:has(.lv-quiet))')) return
         // Only a box that can be seen: not under a page that covers the window, and not in a view that is hidden.
         const at = el.getBoundingClientRect()
         if (document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2) !== el) return

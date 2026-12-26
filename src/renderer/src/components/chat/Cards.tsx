@@ -919,6 +919,8 @@ function useAnswerKeys(card: React.RefObject<HTMLDivElement | null>, on: boolean
       if (back) now.current.undo!()
       else if (!now.current.pick(Number(e.key) - 1)) return
       e.preventDefault()
+      // One key, one thing: Live has the digits too, and Escape is Stop.
+      e.stopPropagation()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
