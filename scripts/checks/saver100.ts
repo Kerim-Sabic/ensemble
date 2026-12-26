@@ -72,7 +72,7 @@ export async function outside({ check, same }: Ctx): Promise<void> {
   const code = Array.from({ length: 700 }, (_, i) => `  const value${i} = parse(line${i}) // may throw an error`).join('\n')
   const pages = shorten(code, 'MORE', 'text')!
   check('a long text: its first pages stand whole', pages.text.startsWith(code.slice(0, 13_000)), '')
-  same('a text of 19,000 characters is given whole', shorten('a line of text here\n'.repeat(950), 'MORE', 'text'), null)
+  same('a text of 29,000 characters is given whole', shorten('a line of text here\n'.repeat(1450), 'MORE', 'text'), null)
 
   const bar = Array.from({ length: 200 }, (_, i) => `Updating files: ${i}% (${i}/200)`).join('\r') + '\rUpdating files: done\nnext line'
   same('a progress line written over and over is given once', tidy(bar), 'Updating files: done\nnext line')

@@ -16,14 +16,16 @@
  * What a result is, and so how much of it is given:
  *  report: what a build, a test run or an install says about itself. Its start, its end and its trouble.
  *  print:  what an agent's own script printed. More of both ends, as it chose what to print.
- *  text:   a text the agent asked for (cat, sed -n, git diff, a search). Its first pages, as a file is read page by page.
+ *  text:   a text the agent asked for (cat, sed -n, git diff, a search). Whole up to 30,000 characters: tried live on 27 Dec
+ *          2026, a text of 25,000 given in pages was read again by its rest and cost 40 % more. Over that the program itself
+ *          gives 2,000; its first pages and its end cost 25 % less than that, with the same answers.
  * The limits are from 124,697 real steps (27 Dec 2026): reports are 1 % of what a conversation costs, texts 25 %.
  */
 export type Kind = 'report' | 'print' | 'text'
 export const LIMITS: Record<Kind, { over: number; head: number; tail: number; trouble: number }> = {
   report: { over: 6000, head: 1500, tail: 3000, trouble: 9000 },
   print: { over: 12_000, head: 4000, tail: 5000, trouble: 6000 },
-  text: { over: 20_000, head: 14_000, tail: 3000, trouble: 1500 },
+  text: { over: 30_000, head: 14_000, tail: 3000, trouble: 1500 },
 }
 /** One line longer than this is cut in its middle. */
 const LINE_CHARS = 1200

@@ -13,11 +13,12 @@ export interface SaverHost {
 }
 
 /**
- * When a conversation is summarised: at about 250,000 tokens instead of the program's own 367,000.
- * From 124,697 real steps (22 to 27 Dec 2026): never dearer than today's point, 2.6 % cheaper with what a summary leaves
- * today (75,000), about 13 % cheaper once that is 40,000. The program starts 33,000 below the window it is given.
+ * When a conversation is summarised: at about 210,000 tokens instead of the program's own 367,000.
+ * From 124,697 real steps (22 to 27 Dec 2026): with what a summary leaves today (75,000) it costs the same as now, and
+ * about 13 % less once that is 40,000, which the lighter start brings. Below 170,000 it would cost more again.
+ * The program starts about 33,000 below the window it is given.
  */
-export const WINDOW = 283_000
+export const WINDOW = 243_000
 
 const add = (options: Options, event: 'PostToolUse' | 'SessionStart', hook: HookCallback, matcher?: string): void => {
   options.hooks = { ...options.hooks, [event]: [...(options.hooks?.[event] || []), { ...(matcher ? { matcher } : {}), hooks: [hook] }] }
