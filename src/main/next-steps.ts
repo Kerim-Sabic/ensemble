@@ -10,6 +10,7 @@
 //   files never committed           git status, and when the newest of those files was touched
 //   commits never pushed            git for-each-ref (ahead of upstream), or rev-list against the remotes
 //   TODO notes of this week         git log and git diff for added lines, then the files themselves
+//   a conversation of another app   the files that app keeps on this computer (elsewhere.ts), only for this folder
 //
 // Nothing asks a model and nothing is sent anywhere. Files and git are read without holding the app: every read is
 // asynchronous and bounded (a few chats, the end of each record, small transcripts only, a time limit on git), and
@@ -24,7 +25,7 @@ import type { Chat, Item } from '@shared/types'
 import type { TraceRecord } from '@shared/trace'
 import { IMAGE_EXT } from '@shared/tools'
 import { git as quietGit } from './code/disk'
-import { askedOf, CHAT_FRESH, dismiss, planOf, rankSteps, readDismissed, TODO_FOR, type ChatFacts, type Dismissed, type Finished, type GitFacts, type HomeFacts } from '@shared/next-steps'
+import { askedOf, CHAT_FRESH, dismiss, NEXT_MAX, planOf, rankSteps, readDismissed, TODO_FOR, type BeganElsewhere, type ChatFacts, type Dismissed, type Finished, type GitFacts, type HomeFacts } from '@shared/next-steps'
 
 export interface NextHost {
   dataDir: string
@@ -39,6 +40,8 @@ export interface NextHost {
   records(chatId: string, from: number, budget: number): Promise<TraceRecord[]>
   /** A picture of the page a chat made since a moment (src/main/preview): it says more than any other picture of the work. */
   look?(chatId: string, since: number): string | undefined
+  /** What other apps on this computer had going in this folder. */
+  elsewhere?(cwd: string): Promise<BeganElsewhere[]>
   /** Runs git in a folder and gives what it printed, or null when it failed. Replaced in checks. */
   git?: (cwd: string, args: string[]) => Promise<string | null>
   /** How long an answer waits for git before it goes without (ms). */
@@ -55,6 +58,8 @@ const ROWS_MAX = 512 * 1024
 const RECORD_BYTES = 256 * 1024
 const GIT_MS = 4000
 const GIT_KEEP = 20_000
+/** Short: a conversation gone on with here should leave the page the next time it is shown. */
+const FAR_KEEP = 3000
 /** After git did not answer: how soon it is asked again. */
 const GIT_AGAIN = 5000
 const BRANCHES = 12
@@ -187,6 +192,7 @@ export class NextSteps {
     const others = wanted.filter((id) => !ids.has(id)).map((id) => all.find((c) => c.id === id)).filter((c): c is Chat => !!c)
 
     const git = here ? known(cwd, all).then((yes) => (yes ? this.git(cwd, cost) : null)) : Promise.resolve(null)
+    const far0 = here && this.host.elsewhere ? this.elsewhere(cwd, here) : Promise.resolve([])
     // Asked for the first day only: with chats, the page is about them.
     const empty = all.length ? undefined : here ? emptyFolder(cwd) : Promise.resolve(true)
     const t = performance.now()
@@ -203,9 +209,14 @@ export class NextSteps {
       if (had && had.at > 0) g = had.facts
       else late = true
     }
+    let far = await Promise.race([far0, new Promise<undefined>((r) => setTimeout(() => r(undefined), Math.max(0, patience - (performance.now() - began))))])
+    if (!far) {
+      far = this.farCache.get(here)?.list || []
+      late = true
+    }
     const dismissed = new Set(Object.keys(await this.readDismissed()))
     const facts = read.slice(0, mine.length).flatMap((r) => (r ? [r.facts] : []))
-    const steps = this.slice(cost, 'rank', () => rankSteps(facts, g || null, now, dismissed))
+    const steps = this.slice(cost, 'rank', () => rankSteps(facts, g || null, now, dismissed, NEXT_MAX, far))
     const done = wanted.flatMap((id) => {
       const r = read.find((x) => x?.facts.id === id)
       return r?.done ? [r.done] : []
@@ -214,6 +225,19 @@ export class NextSteps {
     for (const k of Object.keys(cost)) cost[k] = Math.round(cost[k] * 100) / 100
     return { cwd, ...(empty ? { empty: await empty } : {}), steps, done, ms: Math.round((performance.now() - began) * 10) / 10, cost, ...(late ? { late } : {}) }
   }
+
+  // ───────────── what another app had here ─────────────
+
+  /** Looked for at most every few seconds; a look under way is shared. */
+  private elsewhere(cwd: string, here: string): Promise<BeganElsewhere[]> {
+    const had = this.farCache.get(here)
+    if (had && performance.now() - had.at < FAR_KEEP) return had.look
+    const look = this.host.elsewhere!(cwd).catch(() => []).then((list) => { next.list = list; return list })
+    const next: { at: number; look: Promise<BeganElsewhere[]>; list?: BeganElsewhere[] } = { at: performance.now(), look, list: had?.list }
+    this.farCache.set(here, next)
+    return look
+  }
+  private farCache = new Map<string, { at: number; look: Promise<BeganElsewhere[]>; list?: BeganElsewhere[] }>()
 
   // ───────────── one chat ─────────────
 

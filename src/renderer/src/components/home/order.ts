@@ -48,3 +48,9 @@ export function readyToRead<W extends Wanted>(wants: W[], atWork: ReadonlySet<st
 
 /** The first-time page: nothing has happened yet, so the ways to start take the place of all four parts. */
 export const firstTime = (chats: number, drafts: number): boolean => chats === 0 && drafts === 0
+
+/**
+ * What the first-time page shows of the next steps: what was begun in another app, for someone who comes from there
+ * begins with that. The rest waits until there is a chat.
+ */
+export const firstSteps = <S extends { kind: string }>(steps: S[]): S[] => steps.filter((s) => s.kind === 'elsewhere')

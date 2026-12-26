@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ArrowRight, ArrowUpFromLine, ArrowUpRight, Check, ChevronDown, Clapperboard, FileDiff, GitMerge, History, LayoutGrid, ListChecks, MessageCircleQuestion, MessageSquareText, PenLine, RotateCcw, StickyNote, TriangleAlert, X } from 'lucide-react'
+import { ArrowRight, ArrowUpFromLine, ArrowUpRight, Check, ChevronDown, Clapperboard, FileDiff, FolderInput, GitMerge, History, LayoutGrid, ListChecks, MessageCircleQuestion, MessageSquareText, PenLine, RotateCcw, StickyNote, TriangleAlert, X } from 'lucide-react'
 import type { Account, Chat, Item } from '@shared/types'
 import { finishedLine, type Finished, type NextKind, type NextStep } from '@shared/next-steps'
 import { agentKey, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
-import { accentVars, api, cn, folderLabel, relative, tildify } from '@/lib/util'
+import { accentVars, api, cn, errorText, folderLabel, relative, tildify } from '@/lib/util'
 import { goWant, openInbox, openReviews, type Want } from '@/lib/goto'
 import { needCount } from '@/lib/travel'
 import { planFrom } from '@/lib/derive'
@@ -27,7 +27,7 @@ import '../live/live.css'
 import { WhereLine } from '../chat/composer/Where'
 import { DraftFolder } from './FolderPicker'
 import { FIRST, FIRST_EMPTY, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
-import { firstTime, pageOf, ROOM, type Part } from './order'
+import { firstSteps, firstTime, MOST, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
@@ -276,7 +276,21 @@ function WorkPart({ chats, live, show }: { chats: Chat[]; live: Map<string, { li
 
 // ───────────── good next steps ─────────────
 
-const STEP_ICON: Record<NextKind, typeof History> = { resume: RotateCcw, check: TriangleAlert, review: GitMerge, asked: MessageCircleQuestion, plan: ListChecks, unpushed: ArrowUpFromLine, uncommitted: FileDiff, todo: StickyNote }
+const STEP_ICON: Record<NextKind, typeof History> = { resume: RotateCcw, check: TriangleAlert, review: GitMerge, asked: MessageCircleQuestion, plan: ListChecks, unpushed: ArrowUpFromLine, uncommitted: FileDiff, todo: StickyNote, elsewhere: FolderInput }
+
+/** One press: the conversation becomes a chat here and opens, and the message box is ready for the next words. */
+export async function goOnHere(talk: string): Promise<boolean> {
+  const s = useStore.getState()
+  try {
+    const r = await api.importRun([talk], 'continue', false)
+    if (!r.chatId) throw new Error('That conversation is not there any more.')
+    await s.openChat(r.chatId)
+    return true
+  } catch (e) {
+    s.toast(errorText(e))
+    return false
+  }
+}
 
 /** A step, taken: the chat opens, or its words go in the message box for the person to read and send. */
 function take(step: NextStep): void {
@@ -284,6 +298,10 @@ function take(step: NextStep): void {
   const a = step.action
   if (a.do === 'open') {
     void s.openChat(a.chatId).then(() => a.reviews && openReviews(a.chatId))
+    return
+  }
+  if (a.do === 'bring') {
+    void goOnHere(a.talk)
     return
   }
   if (!a.chatId) return seedComposer(a.text)
@@ -311,7 +329,7 @@ function NextPart({ steps, show, where, onDismiss }: { steps: NextStep[]; show: 
                 </span>
                 <span className="home-step-act">
                   {s.action.label}
-                  {s.action.do === 'open' ? <ArrowUpRight aria-hidden className="size-3.5" /> : <PenLine aria-hidden className="size-3" />}
+                  {s.action.do !== 'write' ? <ArrowUpRight aria-hidden className="size-3.5" /> : <PenLine aria-hidden className="size-3" />}
                 </span>
               </button>
               <Tip label="Not now" side="left">
@@ -461,7 +479,21 @@ function Parts({ ways }: { ways: ReactNode }) {
   const beside = useRef(false)
   beside.current = wide && (beside.current || working.length > 0 || rested.length > 0)
 
-  if (firstTime(chats.length, elsewhere.length)) return <div className="home-parts">{ways || <FirstPart empty={!cwd || (facts ? facts.empty : settled || undefined)} />}</div>
+  if (firstTime(chats.length, elsewhere.length)) {
+    const begun = firstSteps(steps)
+    // Under the ways to start, and the line above them stands from the first paint on: steps that come in late move nothing.
+    return (
+      <div className="home-parts">
+        {ways || (
+          <>
+            <FirstPart empty={!cwd || (facts ? facts.empty : settled || undefined)} />
+            <button type="button" className="home-more home-elsewhere" onClick={() => useStore.getState().setModal({ kind: 'import' })}>Started something in another app? Go on with it here</button>
+            {begun.length > 0 && <NextPart steps={begun} show={MOST.next} where={cwd ? folderLabel(cwd, env.home) : ''} onDismiss={dismiss} />}
+          </>
+        )}
+      </div>
+    )
+  }
 
   const two = beside.current
   const page = pageOf({ needs: wants.length, work: working.length, next: steps.length, done: done.length || rows.length }, two ? ROOM + 3 : ROOM)

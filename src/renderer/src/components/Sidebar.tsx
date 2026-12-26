@@ -7,6 +7,7 @@ import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '
 import { supplyNow, supplyWords } from '@shared/failover'
 import { leadOf, placedAt, useAccounts, useLiveByChat, useStore, isGlobalView, useWorkByAccount, useWorkSummary } from '@/store'
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
+import { backInTime } from './time/state'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from './ui'
 import { BudgetMeter, Orb, OrbStack } from './Orb'
 import { resetsTip } from './Resets'
@@ -232,9 +233,9 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
                 </MenuItem>
                 <MenuItem icon={<History className="size-3.5" />} onSelect={async () => {
                   await openChat(chat.id)
-                  if (useStore.getState().loaded[chat.id]) setModal({ kind: 'history', chatId: chat.id })
+                  if (useStore.getState().loaded[chat.id]) void backInTime(chat.id)
                 }}>
-                  Time machine
+                  Go back to an earlier moment
                 </MenuItem>
                 <MenuSeparator />
                 <MenuLabel>File under</MenuLabel>
@@ -536,7 +537,7 @@ function ChatList() {
         <div className="flex h-6 items-center justify-between pr-1 pl-2.5">
           <span className="text-[11px] font-medium text-ink-3">Folders</span>
           <span className="flex items-center">
-            <IconButton label="Bring chats in from Claude Code" side="top" className="size-6" onClick={() => setModal({ kind: 'import' })}>
+            <IconButton label="Bring in from other apps" side="top" className="size-6" onClick={() => setModal({ kind: 'import' })}>
               <FolderInput className="size-3.5" />
             </IconButton>
             <IconButton label="New folder" side="top" className="size-6" onClick={() => void addFolder()}>

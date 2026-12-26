@@ -49,6 +49,7 @@ export interface Picture {
 
 /** Said while a large project is read for the first time. */
 export const READING = 'The project is still being read.'
+export const NO_ROOM = 'The drive was full.'
 
 export class NoWayBack extends Error {}
 

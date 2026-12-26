@@ -151,10 +151,12 @@ import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
 import light10 from './light10'
+import elsewhere10 from './elsewhere10'
 import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import time100 from './time100'
 import engine10 from './engine10'
 import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
@@ -314,6 +316,7 @@ export const CHECKS: [string, Checks][] = [
   ['Keep 8.2: requests survive a crash, work near its limit is reported, costs in plain words', keep82],
   ['A light app: only what changed is saved, and nothing is lost by it', light90],
   ['Every agent starts light and knows its current role (light10)', light10],
+  ['elsewhere10: what was begun in another app goes on here, and nothing changes there', elsewhere10],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],
@@ -339,6 +342,8 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
+  ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],
