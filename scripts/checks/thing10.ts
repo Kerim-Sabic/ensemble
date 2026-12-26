@@ -1,0 +1,101 @@
+// "What did this job make?" has one answer for every job, and never an empty frame: which thing of several, the newest
+// version that opens well, the honest best for a change of code or an answer, and how fast it is with 200 chats.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { Ctx } from './ctx'
+import { goodVersion, headlineOf, sentences, sheetOf, tableOf, sepOf, thingOf, wantedKinds, yours, type ThingFacts } from '../../src/shared/thing'
+import type { Shown, ShownVersion } from '../../src/shared/preview'
+import type { Finding } from '../../src/shared/look'
+import { ShownStore } from '../../src/main/preview/shown'
+import { Things } from '../../src/main/preview/things'
+import type { Chat, Item } from '../../src/shared/types'
+import type { TraceRecord } from '../../src/shared/trace'
+
+const T = 1_800_000_000_000
+const shown = (kind: Shown['kind'], title: string, more: Partial<Shown> = {}): Shown => ({ id: title.toLowerCase().replace(/\W+/g, '-'), chatId: 'c', kind, title, full: `C:\\p\\${title.toLowerCase().replace(/\W+/g, '-')}.${kind === 'page' ? 'html' : kind === 'picture' ? 'png' : kind === 'table' ? 'csv' : kind === 'video' ? 'mp4' : 'md'}`, at: T + 1000, from: 'found', version: 1, ...more })
+const facts = (more: Partial<ThingFacts>): ThingFacts => ({ chatId: 'c', chat: 'A chat', busy: false, since: T, ended: T + 5000, status: 'done', request: '', said: 'Done.', shown: [], files: [], checks: [], review: 0, ...more })
+const bad = (kind: string): Finding[] => [{ kind } as unknown as Finding]
+
+export default async (c: Ctx): Promise<void> => {
+  const { check, same } = c
+
+  // ----- eight kinds of jobs, nothing handed over by an agent -----
+  const page = shown('page', 'Pricing page')
+  const doc = shown('document', 'Notes on the api')
+  const say = (f: Partial<ThingFacts>): string => { const t = thingOf(facts(f)); return t ? `${t.kind}|${t.headline}|${t.line}|${t.step.label}` : 'nothing' }
+  same('thing10: a page', say({ request: 'Build a pricing page', said: 'The page is there.\n\nIt has three plans and a switch for yearly prices.', shown: [page, doc], files: [page.full!, 'C:\\p\\site.css'] }), 'page|Your pricing page is ready|The page is there.|Change something')
+  same('thing10: a program', say({ shown: [doc, shown('app', 'Habit tracker', { full: undefined, url: 'http://localhost:5173/' })], files: ['a.ts'], said: 'It runs now.' }), 'app|Habit tracker is ready|It runs now.|Change something')
+  same('thing10: a report, though a page was made beside it', thingOf(facts({ request: 'Write me a report about ferries', shown: [page, shown('document', 'Ferry report')] }))!.name, 'Ferry report')
+  same('thing10: a table', say({ request: 'Make a table of all suppliers', shown: [doc, shown('table', 'Suppliers')] }), 'table|Suppliers are ready||Change something')
+  same('thing10: pictures of one request are one thing', thingOf(facts({ request: 'Draw four posters', shown: [1, 2, 3, 4].map((n) => shown('picture', `Poster ${n}`)) }))!.headline, 'Your 4 pictures are ready')
+  same('thing10: a video', thingOf(facts({ shown: [shown('video', 'Launch film')] }))!.full, 'C:\\p\\launch-film.mp4')
+  same('thing10: only code: what changed for the person, and what was checked', say({ said: '**The checkout no longer charges twice.** It now waits for the answer of the bank.', files: ['src/pay.ts', 'src/pay.test.ts'], checks: [{ what: 'Tests', passed: true }], shown: [doc] }), 'change|The checkout no longer charges twice.|The tests pass. 2 files changed.|Change something')
+  same('thing10: only an answer: the answer itself', say({ said: 'Take the night train. It leaves Zagreb at 23:35 and you wake up in Zurich.' }), 'answer|Take the night train.|It leaves Zagreb at 23:35 and you wake up in Zurich.|Ask more')
+  check('thing10: an answer comes with its own words on a sheet', thingOf(facts({ said: '## Trains\n\n- One\n- Two' }))!.sheet!.map((l) => l.t).join() === 'h,li,li')
+
+  // ----- honest -----
+  same('thing10: a failing check is said, and the next step is to have it fixed', say({ said: 'Moved the date code.', files: ['a.ts'], checks: [{ what: 'Tests', passed: false }] }), 'change|Moved the date code.|The tests fail. 1 file changed.|Have it fixed')
+  const v = (n: number, more: Partial<ShownVersion>): ShownVersion => ({ v: n, at: T + n, look: `look-${n}.jpg`, looked: T + n, found: [], ...more })
+  const broke = { ...page, version: 3, versions: [v(1, {}), v(2, {}), v(3, { found: bad('blank') })] }
+  same('thing10: a page that broke is shown as it last stood well', [goodVersion(broke).v?.v, thingOf(facts({ shown: [broke] }))!.older, thingOf(facts({ shown: [broke] }))!.looks, thingOf(facts({ shown: [broke] }))!.step.do], [2, true, ['look-2.jpg'], 'write'])
+  same('thing10: too wide on a phone is no reason to show an older one', [goodVersion({ ...page, versions: [v(1, {}), v(2, { found: bad('wide') })] }).v?.v, thingOf(facts({ shown: [{ ...page, versions: [v(2, { found: bad('wide') })] }] }))!.line], [2, 'On a phone it runs past the edge of the screen.'])
+  same('thing10: stopped, in part and still going on are not called ready', (['interrupted', 'error'] as const).map((status) => thingOf(facts({ status, shown: [page] }))!.headline).concat(thingOf(facts({ said: 'Outcome: partial\n\nThe rest is open.', shown: [page] }))!.headline, thingOf(facts({ busy: true, shown: [page] }))!.headline), ['Your pricing page, as far as it got', 'Your pricing page, as far as it got', 'Your pricing page is partly done', 'Your pricing page is taking shape'])
+  same('thing10: a word of thanks does not take its place, a long answer does', [thingOf(facts({ since: T + 9000, said: 'You are welcome.', shown: [page] }))!.kind, thingOf(facts({ since: T + 9000, said: 'Because yearly plans keep people longer. '.repeat(9), shown: [page] }))!.kind], ['page', 'answer'])
+  same('thing10: what waits for a look, and what was asked, come first', [thingOf(facts({ shown: [page], review: 3 }))!.step.label, thingOf(facts({ shown: [page], asked: 'Shall yearly be 20 % off?' }))!.step.label, thingOf(facts({ shown: [page], asked: 'Shall yearly be 20 % off?' }))!.line], ['Review 3 changes', 'Answer', 'Shall yearly be 20 % off?'])
+  same('thing10: nothing yet is nothing, not an empty frame', [thingOf(facts({ busy: true })), thingOf(facts({ said: '' }))], [null, null])
+
+  // ----- words -----
+  same('thing10: names of people and places keep their capital', [yours('Berlin guide'), yours('Landing page'), yours('The report'), headlineOf('Quarterly figures', 'ready'), headlineOf('Analysis', 'ready')], ['Berlin guide', 'Your landing page', 'Your report', 'Your quarterly figures are ready', 'Analysis is ready'])
+  same('thing10: the first sentence ends where it ends', ['It costs 3.50 euros. More below.', 'Changed `a.test.ts`. Fine.', '# Title\n\nHello there. Bye.', '**Done.** All good'].map((s) => sentences(s).first), ['It costs 3.50 euros.', 'Changed a.test.ts.', 'Hello there.', 'Done.'])
+  same('thing10: a table with quotes and semicolons', [tableOf('a;b\n"x;1";2\n', sepOf('a;b\n')), tableOf('n,t\n1,"two ""x""\nlines"\n', ',')], [[['a', 'b'], ['x;1', '2']], [['n', 't'], ['1', 'two "x" lines']]])
+  check('thing10: a request names what it wants', wantedKinds('Please make a landing page with a picture').has('page') && wantedKinds('Fix the tests').size === 0)
+  const t0 = performance.now()
+  for (const s of ['*'.repeat(60_000), '['.repeat(60_000), '`'.repeat(60_000), '<a '.repeat(20_000), '# '.repeat(30_000), '"'.repeat(60_000), '_a'.repeat(30_000)]) { sheetOf(s); sentences(s); tableOf(s, ',') }
+  check('thing10: words made to be slow are read as fast as any', performance.now() - t0 < 900, `${(performance.now() - t0).toFixed(0)} ms`)
+
+  // ----- from the disk, with 200 chats -----
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-thing10-')))
+  const store = new ShownStore((id) => path.join(dir, 'chats', id, 'result'))
+  const chats: Chat[] = []
+  const recs = new Map<string, TraceRecord[]>()
+  for (let n = 0; n < 200; n++) {
+    const id = `chat${n}`
+    const at = T + n * 60_000
+    const work = path.join(dir, 'work', id)
+    fs.mkdirSync(path.join(dir, 'chats', id), { recursive: true })
+    fs.mkdirSync(work, { recursive: true })
+    const kind = ['page', 'document', 'table', 'code'][n % 4]
+    const file = path.join(work, kind === 'page' ? 'index.html' : kind === 'document' ? 'report.md' : kind === 'table' ? 'list.csv' : 'a.ts')
+    fs.writeFileSync(file, kind === 'document' ? '# Ferries\n\nThey sail at eight.' : kind === 'table' ? 'Name,City\nAna,Split\nIvo,Zadar\n' : '<h1>Hi</h1>')
+    if (kind !== 'code') store.put(id, { kind: kind as Shown['kind'], title: `Thing ${n}`, full: file, from: 'found', at })
+    const rows = [{ kind: 'user', id: 'u', ts: at - 1000, text: 'Make it' }, ...Array.from({ length: 120 }, (_, i) => ({ kind: 'assistant', id: `x${i}`, ts: at, text: 'Working on it. '.repeat(20) })), { kind: 'assistant', id: 'a', ts: at, text: `The thing ${n} is made. Have a look.` }, { kind: 'turn', id: 't', ts: at, status: 'done' }]
+    fs.writeFileSync(path.join(dir, 'chats', id, 'lead.json'), JSON.stringify(rows))
+    chats.push({ id, title: `Chat ${n}`, cwd: work, createdAt: at, updatedAt: at, permission: 'auto', sessions: {} } as Chat)
+    recs.set(id, [{ t: 'turn-start', ts: at - 1000, agent: 'lead', name: 'Main', depth: 0, kind: 'user', permission: 'auto', provider: 'claude' }, { t: 'tool', ts: at - 500, agent: 'lead', id: 'w', name: 'Write', input: '', ok: true, paths: [file] }, { t: 'turn-end', ts: at, agent: 'lead', item: 't', status: 'done', said: 'The thing is made.' }] as TraceRecord[])
+  }
+  store.flush()
+  const heard: string[] = []
+  let read = 0
+  const fresh = new ShownStore((id) => path.join(dir, 'chats', id, 'result'))
+  const things = new Things({
+    dataDir: dir, emit: (ev) => { if (ev.type === 'thing') heard.push(ev.chatId) }, chats: () => chats, chat: (id) => chats.find((x) => x.id === id), busy: () => false, lead: () => ({ id: 'lead', name: 'Main' }), rows: () => undefined,
+    records: async (id) => { read++; return recs.get(id) || [] }, writtenAt: async () => 1, made: async (id) => fresh.list(id),
+  })
+  const t1 = performance.now()
+  const all = await things.of()
+  const cold = performance.now() - t1
+  same('thing10: the newest nine of 200 chats, each with its thing', [all.length, all.slice(0, 4).map((t) => t.kind)], [9, ['change', 'table', 'document', 'page']])
+  same('thing10: a table and a document come with their start', [all[1].table, all[2].sheet], [{ rows: [['Name', 'City'], ['Ana', 'Split'], ['Ivo', 'Zadar']], count: 2 }, [{ t: 'h', s: 'Ferries' }, { t: 'p', s: 'They sail at eight.' }]])
+  const t2 = performance.now()
+  await things.of()
+  const warm = performance.now() - t2
+  check('thing10: quick the first time and quicker after', cold < 250 && warm < 60 && read === 9, `${cold.toFixed(0)} ms, then ${warm.toFixed(1)} ms`)
+  same('thing10: a name that is no chat asks for nothing', await things.of(['../../x', 'nobody']), [])
+  things.observe({ type: 'item', chatId: 'chat3', accountId: 'lead', item: { kind: 'turn', id: 't', ts: T, status: 'done' } as Item })
+  things.observe({ type: 'item', chatId: 'chat3', accountId: 'lead', item: { kind: 'turn', id: 't', ts: T, status: 'done' } as Item })
+  await c.until(3000, () => heard.length > 0)
+  same('thing10: the window hears of it once', heard, ['chat3'])
+  things.dispose()
+  fs.rmSync(dir, { recursive: true, force: true })
+}

@@ -139,6 +139,16 @@ export class Results {
     return { chatId, shown: order(this.store.list(chatId).filter((s) => !away.has(s.id))), scripts: await this.dev.scripts(folders[0]), kept: this.kept.folder(chatId), ...(run ? { run } : {}) }
   }
 
+  /**
+   * What is on the list and still there, newest first, with nothing else asked: cheap enough for a page that lists many
+   * chats. Null for a chat from before there was a list; state() makes one, which reads the whole chat.
+   */
+  async made(chatId: string): Promise<Shown[] | null> {
+    if (!/^[\w-]+$/.test(chatId) || !this.store.known(chatId)) return null
+    const there = await Promise.all(this.store.list(chatId).map(async (s) => (!s.away && (!s.full || (await isFile(s.full))) ? s : null)))
+    return order(there.filter((s): s is Shown => !!s))
+  }
+
   /** A chat from before 9.0: what its agents wrote is read from its rows, once. */
   private fill(chatId: string): Promise<void> {
     if (this.store.known(chatId)) return Promise.resolve()
