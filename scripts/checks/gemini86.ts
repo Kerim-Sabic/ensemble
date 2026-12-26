@@ -45,13 +45,15 @@ function cli(o: { commands?: string[]; says?: string; reply?: Reply; signedIn?: 
   return { log, connect }
 }
 
-const LIST = `Models & Quota
+/** The list as Google's program prints it. The date is written out, so it has to lie ahead of the clock it is read with. */
+const list = (weekly: string): string => `Models & Quota
 Gemini models
-  Weekly limit      71% remaining   Resets Dec 26, 9:15 PM
+  Weekly limit      71% remaining   Resets ${weekly}
   Five-hour limit   88% remaining   Resets in 2h 40m
 Claude and GPT models
   Weekly limit      12% remaining   Resets in 3 days
   Five-hour limit   5% remaining    Resets in 1h`
+const LIST = list('Dec 26, 9:15 PM')
 
 const checks: Checks = async (c) => {
   const now = new Date(2026, 11, 22, 15, 0).getTime()
@@ -114,10 +116,12 @@ const checks: Checks = async (c) => {
   c.check('One that never answers ends by itself', /in time|abort/i.test(hung), hung)
 
   // Through the account manager: once a minute at most, into the place every other allowance is shown, gone after a sign-out.
+  // The account manager reads with the real clock: four days from today, whatever day that is.
+  const LIVE = list(new Date(Date.now() + 4 * 24 * H).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))
   const { hub, dataDir } = await c.freshHub('gemini-allowance')
   const events: HubEvent[] = []
   let asked = 0
-  let text = LIST
+  let text = LIVE
   let broken = false
   let away = false
   const m = new AccountManager({ demo: false, dataDir, claudePath: () => null, emit: (e: HubEvent) => events.push(e) } as unknown as ConstructorParameters<typeof AccountManager>[0], {
@@ -149,7 +153,7 @@ const checks: Checks = async (c) => {
       return [r.state, left(r.session), left(r.weekly), left(m.usage.get(a.id)?.session), left(m.usage.get(a.id)?.weekly)]
     }
     c.same('Both limits, then only one, then none: nothing of an older answer is left', [
-      await next(LIST),
+      await next(LIVE),
       await next('Gemini models\n  Five-hour limit   50% remaining   Resets in 4h'),
       await next('Signed in as somebody. No account quota summary is available.'),
     ], [['read', 0.12, 0.29, 0.12, 0.29], ['read', 0.5, null, 0.5, null], ['words', null, null, null, null]])
@@ -162,7 +166,7 @@ const checks: Checks = async (c) => {
     c.same('No answer leaves the last one, with its own time', [await next(null), m.usage.get(a.id)?.updatedAt === before], [['failed', null, null, 0.5, null], true])
     // Signed out in Google's own program, while the account still counts as ready here.
     away = true
-    c.same('A signed-out answer leaves no old figure anywhere', [await next(LIST), events.filter((e) => e.type === 'account-usage').at(-1)], [['signed-out', null, null, null, null], { type: 'account-usage', usage: { accountId: a.id, updatedAt: (events.filter((e) => e.type === 'account-usage').at(-1) as { usage: { updatedAt: number } }).usage.updatedAt } }])
+    c.same('A signed-out answer leaves no old figure anywhere', [await next(LIVE), events.filter((e) => e.type === 'account-usage').at(-1)], [['signed-out', null, null, null, null], { type: 'account-usage', usage: { accountId: a.id, updatedAt: (events.filter((e) => e.type === 'account-usage').at(-1) as { usage: { updatedAt: number } }).usage.updatedAt } }])
     away = false
     await next('Gemini models\n  Five-hour limit   50% remaining   Resets in 4h')
     const disk = JSON.parse(fs.readFileSync(path.join(dataDir, 'usage.json'), 'utf8')) as { accountId: string; weekly?: unknown }[]
