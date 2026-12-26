@@ -27,7 +27,7 @@ import '../live/live.css'
 import { WhereLine } from '../chat/composer/Where'
 import { DraftFolder } from './FolderPicker'
 import { FIRST, FIRST_EMPTY, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
-import { firstTime, pageOf, ROOM, type Part } from './order'
+import { firstSteps, firstTime, MOST, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
@@ -479,7 +479,21 @@ function Parts({ ways }: { ways: ReactNode }) {
   const beside = useRef(false)
   beside.current = wide && (beside.current || working.length > 0 || rested.length > 0)
 
-  if (firstTime(chats.length, elsewhere.length)) return <div className="home-parts">{ways || <FirstPart empty={!cwd || (facts ? facts.empty : settled || undefined)} />}</div>
+  if (firstTime(chats.length, elsewhere.length)) {
+    const begun = firstSteps(steps)
+    // Under the ways to start, and the line above them stands from the first paint on: steps that come in late move nothing.
+    return (
+      <div className="home-parts">
+        {ways || (
+          <>
+            <FirstPart empty={!cwd || (facts ? facts.empty : settled || undefined)} />
+            <button type="button" className="home-more home-elsewhere" onClick={() => useStore.getState().setModal({ kind: 'import' })}>Started something in another app? Go on with it here</button>
+            {begun.length > 0 && <NextPart steps={begun} show={MOST.next} where={cwd ? folderLabel(cwd, env.home) : ''} onDismiss={dismiss} />}
+          </>
+        )}
+      </div>
+    )
+  }
 
   const two = beside.current
   const page = pageOf({ needs: wants.length, work: working.length, next: steps.length, done: done.length || rows.length }, two ? ROOM + 3 : ROOM)

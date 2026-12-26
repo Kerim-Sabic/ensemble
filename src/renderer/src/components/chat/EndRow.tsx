@@ -200,6 +200,8 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   // Something was left behind: it closes with a card.
   const card = !compact && (!interim || undoable) && (undoable || things.length > 0 || (!item.eased && (waiting > 0 || (shown && (ev.changed.length > 0 || !!ev.runs?.length || ev.passed.length > 0 || ev.uncertain.length > 0)))))
   if (item.status === 'error' && !facts.length && !things.length && !undoable) return <div className="h-2" />
+  // The end of what another app was asked (Hub.importRun): nobody worked here, so there is no time to say.
+  if (status === 'done' && !item.durationMs && !item.steps && !things.length && !undoable) return <div className="h-2" />
   if (!late && wanted && !ev && !quiet && !things.length) return <div className="end-wait" />
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')

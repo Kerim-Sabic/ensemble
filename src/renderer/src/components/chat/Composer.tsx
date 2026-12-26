@@ -316,6 +316,8 @@ export function Composer() {
   const geminiFiles = gemini.sources.flatMap(s => s.path && gemini.picked.includes(s.key) ? [s.path] : [])
   const otherSounds = sounds.filter(s => !geminiFiles.includes(s.path))
   const wholes = otherSounds.some(s => wholeFile(s.path))
+  // A film the agent itself can be given: nothing then says that it only gets the file's name.
+  const takesFilm = (path: string): boolean => canHear && !!reach && shareable(path, reach)
   // Every clip native review can take, for one "review all" choice (10 clips need not be 10 ticks).
   const reviewable = offerReview ? attachments.filter(a => nativeClip(a.path) && !geminiFiles.includes(a.path)).map(a => a.path) : []
   const allApproved = reviewable.length > 0 && reviewable.every(p => approved.includes(p))
@@ -1365,13 +1367,14 @@ export function Composer() {
             </div>
           )
         })()}
-        {hasClips && attachments.some(f => videoFile(f.path) && !geminiFiles.includes(f.path)) && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
+        {hasClips && attachments.some(f => videoFile(f.path) && !geminiFiles.includes(f.path) && !(!videoAccount && takesFilm(f.path) && heardOk.includes(f.path))) && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
           <p role="status" className="min-w-0 flex-[1_1_260px]">
           {reviewing && reviewable.length > 1 && <span className="font-medium text-ink">{approved.length} of {reviewable.length} clips approved. </span>}
           {canChoose && oneOff && <span className="font-medium text-ink">{oneOff.label} for this review only. </span>}
           {offline ? 'Native review is off. The agent will be asked to inspect the clips locally.'
             : !supportsClips ? 'Native review accepts MP4 or WebM. The agent will be asked to use local tools.'
             : !single || limited || signedOut || gone || (videoAccount && !eligible) ? 'Native review requires a single message and an available account.'
+            : !videoAccount && attachments.every(f => !videoFile(f.path) || takesFilm(f.path)) ? 'A ChatGPT model with video support can review it too.'
             : !videoAccount ? 'File only. Choose a ChatGPT model with video support, such as GPT-6.3-Astra, for native review.'
             : videoState === 'unavailable' ? 'Video Understanding is unavailable on this account. The agent will be asked to use local tools.'
             : <>{videoState === 'checking' ? 'Checking video access… ' : videoState === 'unknown' ? 'Video access unconfirmed. ' : ''}
