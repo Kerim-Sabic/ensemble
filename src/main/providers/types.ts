@@ -208,6 +208,8 @@ export interface RuntimeOptions {
    * (a new role, a new team), so a provider that sends it as a message sends it again.
    */
   briefed?: boolean
+  /** The briefing holds for this one reply, inside a conversation that keeps the one it has (a quick answer, words only). */
+  passing?: boolean
   tools: TeamTool[]
   executable?: string | null
   /** URL of the local team-tools endpoint, for providers that reach tools over HTTP. */

@@ -2366,12 +2366,14 @@ export class Hub implements SessionHost {
       textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
       (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message briefly: a greeting or a short question in a sentence or two; a translation, a repeat or an explanation as fully as it needs. Use only the conversation. Take no action and never claim unverified progress.' : '')
       : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
-    // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
-    const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
+    // A conversation keeps the briefing it began with, whoever runs it, so one carried on is briefed again when that changed.
+    // Claude is told a quick answer's own short briefing for that reply only: what the conversation goes by stays the same.
+    const passing = !!textOnly && account.provider === 'claude' && !!kept?.providerSessionId
+    const brief = passing ? kept!.brief || '' : createHash('sha1').update(briefing).digest('hex').slice(0, 16)
     this.briefs.set(session.key, brief)
     const briefed = kept?.providerSessionId ? kept.brief === brief : undefined
     // One started while the person types has been told nothing yet: that counts once a message goes (session.dispatch).
-    if (!session.startsAhead) this.briefed(session)
+    if (!session.startsAhead && !passing) this.briefed(session)
     const options = {
       account,
       configDir: account.configDir,
@@ -2391,6 +2393,7 @@ export class Hub implements SessionHost {
       direct: session.direct,
       jsonOnly: textOnly,
       briefed,
+      passing: passing || undefined,
       tools,
       toolsUrl,
       geminiRelay: account.provider === 'gemini' ? this.host.geminiRelay : undefined,

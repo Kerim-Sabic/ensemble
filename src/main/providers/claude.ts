@@ -294,8 +294,19 @@ export class ClaudeRuntime implements AgentRuntime {
   /** A result that was not the reply's own arrived: how long the real one may still take. */
   private strayWait: ReturnType<typeof setTimeout> | null = null
 
+  /**
+   * A briefing this conversation has not been told. Claude Code keeps the system prompt a conversation began with until the
+   * conversation is compacted, and passes over a different one without a word (Options.systemPrompt, `snapshot`), so a new
+   * role or team has to be said. It goes with the next words that reach the model.
+   */
+  private untold = ''
+
   constructor(private o: RuntimeOptions) {
     this.level = o.permission
+    if (o.resumeId && o.briefing && (o.passing || o.briefed === false)) {
+      const why = o.passing ? 'For this reply only. After it, the briefing you already have holds again.' : 'Your role or the team has changed. This briefing replaces the one you were given earlier.'
+      this.untold = `<team-briefing>\n${why}\n\n${o.briefing}\n</team-briefing>\n\n`
+    }
     this.start()
   }
 
@@ -770,15 +781,16 @@ export class ClaudeRuntime implements AgentRuntime {
         /* unreadable attachment: skip it rather than fail the turn */
       }
     }
-    content.push({ type: 'text', text: input.text })
+    // A typed command (/compact) can rightly end with no model step and no text.
+    this.typed = input.origin.kind === 'human' && !content.length && input.text.trimStart().startsWith('/')
+    const text = this.typed ? input.text : this.untold + input.text
+    content.push({ type: 'text', text })
     this.inTurn = true
     this.sofar = null
     this.turnSeen = false
     this.interrupted = false
     this.edited = false
     this.moved = false
-    // A typed command (/compact) can rightly end with no model step and no text.
-    this.typed = input.origin.kind === 'human' && content.length === 1 && input.text.trimStart().startsWith('/')
     this.turnStart = Date.now()
     // Text on its own goes as a plain string, the form the agent expects for
     // typed commands such as /compact.
@@ -788,12 +800,15 @@ export class ClaudeRuntime implements AgentRuntime {
     const message: SDKUserMessage = {
       type: 'user',
       uuid: this.turnId as SDKUserMessage['uuid'],
-      message: { role: 'user', content: (plain ? input.text : content) as never },
+      message: { role: 'user', content: (plain ? text : content) as never },
       parent_tool_use_id: null,
       origin: input.origin.kind === 'human' ? { kind: 'human' } : { kind: 'peer', from: input.origin.name, name: input.origin.name },
     }
     const queue = this.input
-    const push = (): void => queue.push(message)
+    const push = (): void => {
+      if (!this.typed) this.untold = ''
+      queue.push(message)
+    }
     // A light turn lowers the effort of the running program, and the next ordinary one puts it back.
     const q = this.q
     if (!q || (input.effort || null) === this.lighter) return push()
