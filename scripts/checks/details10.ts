@@ -1,7 +1,7 @@
 // The small things of 10.0 that are felt every day. The rules are checked here; the screens with a step script.
 import fs from 'node:fs'
 import path from 'node:path'
-import { HeldAnswers, onePress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
+import { costlyModelChange, HeldAnswers, onePress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
 import { draggable } from '../../src/main/drag-out'
 import { helperModelEnv } from '../../src/main/providers/claude'
 import { CARRY_ON, QUIET_MS } from '../../src/shared/quiet'
@@ -66,4 +66,9 @@ export default async function details10({ check, same, pause, until, freshHub, w
       await hub.dispose()
     }
   }
+
+  // ───────────── a costly change of model ─────────────
+  same('model: an idle agent, or a short conversation, is changed without a word', [costlyModelChange('Main', 0), costlyModelChange('Main', 30_000)], [null, null])
+  check('model: in the middle of a long task it is asked about first, with the size', /Main is in the middle of a task.*about 190,000 tokens/.test(costlyModelChange('Main', 187_300) || ''))
+  check('model: the picker under the box and the account page both ask', src('renderer/src/components/chat/composer/ModelPill.tsx').includes('changeModel(account, patch)') && src('renderer/src/components/Accounts.tsx').includes('changeModel(account, { model:'))
 }

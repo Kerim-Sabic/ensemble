@@ -1104,17 +1104,18 @@ export function ConfirmDialog() {
   const modal = useStore((s) => (s.modal?.kind === 'confirm' ? s.modal : null))
   const setModal = useStore((s) => s.setModal)
   return (
-    <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.title || ''} description={modal?.body} width={420}>
+    <Modal open={!!modal} onClose={() => setModal(modal?.back ?? null)} title={modal?.title || ''} description={modal?.body} width={420}>
       <div className="flex justify-end gap-2 px-6 pt-4 pb-5">
-        <Button variant="ghost" onClick={() => setModal(null)}>
+        <Button variant="ghost" onClick={() => setModal(modal?.back ?? null)}>
           Cancel
         </Button>
         <Button
           autoFocus
-          className="bg-bad text-white hover:opacity-90"
+          variant={modal?.safe ? 'primary' : undefined}
+          className={modal?.safe ? undefined : 'bg-bad text-white hover:opacity-90'}
           onClick={() => {
             modal?.run()
-            setModal(null)
+            setModal(modal?.back ?? null)
           }}
         >
           {modal?.action}

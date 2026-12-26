@@ -74,3 +74,18 @@ export class HeldAnswers {
     for (const on of this.watchers) on()
   }
 }
+
+// ───────────── a costly change of model ─────────────
+
+/** From this much conversation on, having another model read it all again is worth a question. */
+export const COSTLY_TOKENS = 50_000
+
+/**
+ * What to ask before the model of an agent at work is changed, or null when it can simply be changed.
+ * `used` is the size of the largest conversation it is working in just now, in tokens; 0 when it is not working.
+ */
+export const costlyModelChange = (name: string, used: number): string | null => {
+  if (used < COSTLY_TOKENS) return null
+  const about = (Math.round(used / 10_000) * 10_000).toLocaleString('en-US')
+  return `${name} is in the middle of a task, and its conversation is about ${about} tokens. A different model reads all of it again, out of your allowance. If it can wait, change the model when the task is done.`
+}
