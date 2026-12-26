@@ -141,7 +141,7 @@ export function lookOver(i: LookInput): Look {
     own.push({ key: `part|${t.id}`, kind: 'part', what: clip(t.title, 80), count: 1 })
   }
   // Only looking, or nothing changed: whatever failed was found, not made.
-  const hands = onlyLooking(i.words) || (!i.changed && !own.some((t) => t.kind === 'part')) ? 'off' : 'free'
+  const hands = onlyLooking(i.words) || (!i.changed && !own.some((t) => t.kind === 'part' || t.kind === 'page')) ? 'off' : 'free'
   return { own, before, hands }
 }
 

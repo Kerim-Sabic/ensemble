@@ -1,6 +1,8 @@
 // A failed check repairs itself, and done means proven (10.0): the lead goes back to what its own work left failed
 // before the person is told that it is done, stops when it gets nowhere, and leaves alone what is not its own.
 // Scripted programs and invented names only.
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import type { AgentSession, RunSpec } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
@@ -120,6 +122,7 @@ function reading({ check, same }: Ctx): void {
   same('repair100: a real repair is no trick', weak([change('src/a.ts', 'a - b', 'a + b')]), [])
   same('repair100: a skipped test is seen', weak([change('src/a.test.ts', "it('adds', () => {", "it.skip('adds', () => {")]), ['a test in a.test.ts is skipped; 1 test fewer runs than when it failed'].map((t) => t.split(';')[0]))
   same('repair100: and a deleted one, by the shell and by ChatGPT', [weak([() => row('Bash', { command: 'rm -f src/a.test.ts' })])[0], weak([() => row('FileChange', { changes: [{ path: 'src/a.test.ts', kind: 'delete' }] })])[0]], ['the test file a.test.ts was deleted', 'the test file a.test.ts was deleted'])
+  same('repair100: put back, it is no trick any more', weak([() => row('Bash', { command: 'rm src/a.test.ts' }), () => row('Bash', { command: 'git checkout -- src/a.test.ts' }), change('src/a.ts', 'a - b', 'a + b')]), [])
   same('repair100: fewer tests that ran are seen without any file', weak([], F, 'Tests 5 passed (5)'), ['2 tests fewer run than when it failed'])
   same('repair100: an assertion taken out', weak([change('src/a.test.ts', 'expect(a).toBe(1)\nexpect(b).toBe(2)', 'expect(a).toBe(1)')]), ['1 assertion was taken out of a.test.ts'])
   same('repair100: a script that cannot fail', weak([change('package.json', '"test": "vitest run"', '"test": "vitest run || true"')]), ['package.json was changed so that it cannot fail there'])
@@ -320,7 +323,46 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
     h.unavailable = real
   }
 
-  // 11. A part that was handed out and failed, and a time that is over.
+  // 11. A page the app itself finds broken, with nothing else to show for it.
+  {
+    const file = path.join(c.work, 'offer.html')
+    const page = (body: string) => (): [string, unknown, string] => { writeFileSync(file, `<!doctype html><title>Offer</title>${body}`); return ['Write', { file_path: file, content: body }, 'ok'] }
+    h.results.draw = async (_kind: string, target: string) => ({ jpg: Buffer.from('x'), found: readFileSync(target, 'utf8').includes('broken') ? [{ kind: 'error', file: 'offer.js', line: 4, text: 'x is not defined' }] : [], used: [] })
+    const r = begin('Page', 'Make a page with our offer.', (t) => (t.includes('<repair') ? { do: [page('<h1>Offer</h1>')()], say: 'The page is right.\nRepair: done' } : { do: [page('<h1>broken</h1>')()], say: 'The page is there.' }))
+    await over(r, 'the page that opens right')
+    check('repair100: a page that does not open right goes back too', how(r) === 'repaired rounds 1' && /The page "Offer".*offer\.js/s.test(backs(r.s.key)[0] || '') && r.rows()[0].title === 'Repaired: the page', JSON.stringify([r.rep(), backs(r.s.key)]))
+    h.results.draw = undefined
+  }
+
+  // 12. A part that was handed out and failed, and nobody picked it up.
+  {
+    let given = false
+    const r = begin('Part', 'Build the totals module and its page.', (t, _n, w) => {
+      if (w.s.account.id !== w.s.chat.leadId && w.s.account.id !== h.lead(w.s.chat).id) return { say: 'Outcome: blocked\nI could not start.' }
+      if (t.includes('<repair')) return { do: [write('p', 'q', 'src/page.ts')], say: 'The page part is done by me.\nRepair: done' }
+      if (!given) {
+        given = true
+        const mate = hub.teamOf(w.s.chat).find((x) => x.provider === 'claude' && x.id !== w.s.account.id)!
+        h.assign(w.s.chat, w.s.account, { to: mate.name, title: 'Totals page', brief: 'Build the page of the totals module and check it in the browser.', worktree: false })
+      }
+      return { do: [write('x', 'y')], say: 'The module is built.' }
+    })
+    await until('the part has ended', () => (hub.tasksOf(r.chat.id) as Task[]).some((t) => t.status === 'failed' || t.status === 'done'), 8000)
+    await over(r, 'the part that was left')
+    const t = (hub.tasksOf(r.chat.id) as Task[])[0]
+    same('repair100: a part that was not finished is asked for once', [t.status, how(r), backs(r.s.key).length, /The part "Totals page"/.test(backs(r.s.key)[0] || '')], ['failed', 'repaired rounds 1', 1, true])
+  }
+
+  // 13. Somebody else leads in the middle of it.
+  {
+    const r = begin('Handed on', 'Build the totals module with its tests.', (t, _n, w) => (!t.includes('<repair') ? { do: [write('x', 'y'), test(false)], say: 'Built.' } : w.s.account.id === leads[0].id ? { do: [write('a', 'b')], hold: true } : { do: [change(w.s.account), test(true)], say: 'It passes.\nRepair: done' }), leads[0].id)
+    await until('the first lead is at it', () => backs(r.s.key).length === 1 && r.s.busy, 5000)
+    await hub.setChatLead(r.chat.id, leads[1].id)
+    await over(r, 'the repair the new lead ended')
+    same('repair100: a new lead goes on with it, in the same row', [r.rep()?.how, backs(`${r.chat.id}:${leads[1].id}`).length, r.rows().map((x) => x.event)], ['repaired', 1, ['met']])
+  }
+
+  // 14. A goal, and a time that is over.
   {
     const r = begin('Goal', '/goal the totals module works and its tests pass', () => ({ do: [write('x', 'y'), test(false)], say: 'Built.' }))
     await until('the goal is under way', () => (Played.read.get(r.s.key) || []).length >= 1, 5000)

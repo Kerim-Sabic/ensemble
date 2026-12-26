@@ -165,6 +165,7 @@ import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { Engine } from './engine'
 import { Repairs } from './repair'
+import { Points } from './engine/points'
 import type { EngineHost } from './engine/part'
 import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
@@ -590,6 +591,8 @@ export class Hub implements SessionHost {
   readonly next: NextSteps
   /** Sends the lead back by itself when its work left something failed behind (src/main/repair.ts). */
   readonly repairs: Repairs
+  /** What a larger job is held to, and its proof (src/main/engine/points.ts). Nothing of it is there while the engine is off. */
+  private readonly points: Points
   /** Carries a job to its end, whatever comes between (src/main/engine). */
   readonly engine: Engine
   private vault: Vault | null = null
@@ -615,6 +618,19 @@ export class Hub implements SessionHost {
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     this.engine = new Engine(!!host.engine, this.engineHost())
+    this.points = new Points(this.engine, {
+      checker: (chat, brief) => {
+        const lead = this.lead(chat)
+        const name = lead && this.freshHead(chat, lead, brief, 'opens and uses what was made, and did none of it', 'Check that every point holds')
+        const a = name && this.accounts.byName(name, chat.id)
+        return (a && this.tasksOf(chat.id).findLast((t) => t.to === a.id)?.id) || null
+      },
+      request: (chat, cause) => {
+        const asked = this.sessionsOf(chat.id).flatMap((s) => s.items.flatMap((i) => (i.kind === 'user' && !i.withdrawn && (!cause.length || cause.includes(i.id)) ? [i.text] : [])))
+        return asked.at(-1) || chat.title
+      },
+    })
+    this.engine.use({ proof: this.points })
     this.ledger = new UsageLedger(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
     this.spend = new Spend({
@@ -962,6 +978,8 @@ export class Hub implements SessionHost {
         const up = lead.model ? undefined : this.stronger(lead, this.sessions.get(`${chat.id}:${lead.id}`)?.state.model)
         return up ? { label: up.label, run: { model: up.value, why: `${up.label}, a step up: the last repairs did not help` } } : null
       },
+      held: (chat) => this.points.open(chat.id),
+      points: (chat) => this.points.next(chat),
       over: (session, title, body) => {
         this.clockwork.turnEnd(session, true)
         this.pace.turnEnd(session.chat, session.account.id, 'done', false)
@@ -7382,13 +7400,13 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
-  private freshHead(chat: Chat, lead: Account, brief: string): string | null {
+  private freshHead(chat: Chat, lead: Account, brief: string, role = 'repairs what still fails, with a fresh eye', title = 'Repair what still fails'): string | null {
     if (this.spawnRoom(chat, lead) <= 0) return null
     const before = new Set((chat.agents || []).map((a) => a.id))
-    this.spawn(chat, lead, { role: 'repairs what still fails, with a fresh eye' })
+    this.spawn(chat, lead, { role })
     const agent = (chat.agents || []).find((a) => !before.has(a.id))
     if (!agent) return null
-    this.assign(chat, lead, { to: agent.name, title: 'Repair what still fails', brief, worktree: false })
+    this.assign(chat, lead, { to: agent.name, title, brief, worktree: false })
     return this.tasksOf(chat.id).some((t) => t.to === agent.id && (t.status === 'running' || t.status === 'queued')) ? agent.name : null
   }
 

@@ -6,7 +6,7 @@
 
 import type { Account, Chat, Item, Repair, Settings, Task } from '@shared/types'
 import type { Finding } from '@shared/look'
-import type { Evidence, TraceRecord } from '@shared/trace'
+import { FILE_TOOLS, type Evidence, type TraceRecord } from '@shared/trace'
 import { backNote, endWords, freshBrief, LEAVE_IT, lookOver, Progress, repairAnswer, troubleWords, workingLine, type Ending, type Look, type Trouble } from '@shared/repair'
 import type { AgentSession, Pending, TurnEnd } from './session'
 import { demoTime, truncate, uid } from './util'
@@ -35,6 +35,10 @@ export interface RepairHost {
   fresh(chat: Chat, lead: Account, brief: string): string | null
   /** The next stronger model the lead's account has and the person allows. */
   stronger(chat: Chat, lead: Account): { run: Pending['run']; label: string } | null
+  /** The work is held to points that are not settled yet (src/main/engine/points.ts). */
+  held?(chat: Chat): boolean
+  /** Nothing fails. What the lead goes back with for its points, 'wait' while somebody checks them, null when all is settled. */
+  points?(chat: Chat): Promise<{ send: string } | 'wait' | null>
   /** The request is over: what follows from that, and the word to the person. */
   over(session: AgentSession, title: string, body: string): void
 }
@@ -130,7 +134,7 @@ export class Repairs {
     if (pending.auto?.of === 'repair' && !r) return false
     if (pending.auto?.of === 'loop' || pending.kind === 'ask') return !!r
     const from = r?.from ?? this.due.get(chat.id)?.from ?? this.began(chat, session, pending)
-    if (!from || !(r || this.worked(chat, from))) return false
+    if (!from || !(r || this.worked(chat, from) || this.host.held?.(chat))) return false
     this.due.set(chat.id, { from, cause: r?.cause || pending.cause || [], ev })
     if (goesOn || !this.host.quiet(chat, lead)) return !!r
     this.go(chat.id)
@@ -153,9 +157,9 @@ export class Repairs {
     }).sort((a, b) => a.ts - b.ts)
   }
 
-  /** Whether there is anything to look at: a plain answer is not held up for a moment. */
+  /** Whether there is anything to look at: something was changed, or a part failed. Anything else is not held up for a moment. */
   private worked(chat: Chat, from: number): boolean {
-    return this.since(chat, from).some((i) => i.kind === 'tool' && !!i.input && /^(?:Bash|PowerShell|Shell|Edit|Write|MultiEdit|NotebookEdit)$|shell|command|patch|edit|write/i.test(i.name)) || this.host.tasks(chat).some((t) => t.createdAt >= from && t.status === 'failed')
+    return this.since(chat, from).some((i) => i.kind === 'tool' && FILE_TOOLS.has(i.name)) || this.host.tasks(chat).some((t) => t.createdAt >= from && t.status === 'failed')
   }
 
   /** Looks at the record, once the chat is quiet. */
@@ -346,10 +350,33 @@ export class Repairs {
     const holder = this.host.sessions(chat).find((s) => s.account.id === r.by) || (lead ? this.host.session(chat, lead) : undefined)
     holder?.patch(r.row, { of: 'repair', ref: r.id, event: e.event, title: e.title, text: e.text, round: r.round || undefined })
     this.host.changed(chat)
-    if (tell && how !== 'stopped' && how !== 'closed' && lead) this.host.over(this.host.session(chat, lead), e.event === 'met' ? `${lead.name} finished` : `${lead.name} finished, but not everything holds`, e.event === 'met' ? live?.ev?.resultText || e.title : `${e.title}. ${e.text || ''}`)
+    if (tell && e.event === 'met' && lead && live?.ev && this.host.held?.(chat)) this.over(chat, lead, live.ev)
+    else if (tell && how !== 'stopped' && how !== 'closed' && lead) this.host.over(this.host.session(chat, lead), e.event === 'met' ? `${lead.name} finished` : `${lead.name} finished, but not everything holds`, e.event === 'met' ? live?.ev?.resultText || e.title : `${e.title}. ${e.text || ''}`)
   }
 
+  /** Nothing is left failed. Work that is held to points is over when those are settled. */
   private over(chat: Chat, lead: Account, ev: TurnEnd): void {
+    if (!this.host.points || !this.host.held?.(chat)) return this.done(chat, lead, ev)
+    const n = this.void(chat.id)
+    this.looking.add(chat.id)
+    void this.host.points(chat).then((next) => {
+      if (this.seq.get(chat.id) !== n || !this.host.chat(chat.id)) return
+      this.looking.delete(chat.id)
+      const now = this.host.lead(chat)
+      if (next === 'wait' || !now) return
+      if (!next) return this.done(chat, now, ev)
+      const pre = this.host.preface(chat, now)
+      const r = chat.repair
+      this.host.session(chat, now).enqueue({ kind: 'auto', auto: { of: 'points', ref: r?.id || chat.id }, text: pre.text + next.send, origin: { kind: 'human' }, itemIds: pre.itemIds })
+    }, (e) => {
+      console.error('[points]', (e as Error).message)
+      if (this.seq.get(chat.id) !== n) return
+      this.looking.delete(chat.id)
+      this.done(chat, lead, ev)
+    })
+  }
+
+  private done(chat: Chat, lead: Account, ev: TurnEnd): void {
     this.host.over(this.host.session(chat, lead), `${lead.name} finished`, ev.resultText || chat.title)
   }
 
