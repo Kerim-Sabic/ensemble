@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,17 +14,24 @@ const MB = 1024 * 1024
 const SIZES = [34, 28, 23, 21, 21, 20, 18, 17, 14, 13, 11, 8, 5, 0.2]
 const MINUTES = 12
 
-export default async function (c: Ctx): Promise<void> {
+/** What runs in here lives by the wound clock. Everything else in this process keeps the real one, and its timers. */
+const here = new AsyncLocalStorage<true>()
+export default (c: Ctx): Promise<void> => here.run(true, () => checks(c))
+
+async function checks(c: Ctx): Promise<void> {
   const { check, same } = c
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-disk901-'))
   const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, now: Date.now, io: { ...saveIo } }
+  // A budget of its own as well: whoever saves next in this process is not to find theirs hours ahead. (9.0 has none.)
+  const theirs = (Saver as unknown as { wholes?: object }).wholes
+  const mine = theirs && new (theirs.constructor as new () => object)()
+  if (theirs) Object.defineProperty(Saver, 'wholes', { configurable: true, get: () => (here.getStore() ? mine : theirs) })
   let now = real.now()
   let ids = 1
   const timers = new Map<number, { at: number; run: () => void }>()
   const turn = (): Promise<void> => new Promise((r) => setImmediate(r))
   let writing = 0
   let whole = 0
-  let biggest = 0
   const wrote = new Map<string, number>()
   const savers: { file: string; rows: R[]; saver: Saver }[] = []
   /** Everything that is on its way to disk lands before the clock goes on. */
@@ -46,19 +54,20 @@ export default async function (c: Ctx): Promise<void> {
     now = end
   }
   try {
-    Date.now = () => now
-    globalThis.setTimeout = ((run: () => void, ms = 0) => {
+    Date.now = () => (here.getStore() ? now : real.now())
+    globalThis.setTimeout = ((run: () => void, ms = 0, ...a: []) => {
+      if (!here.getStore()) return real.setTimeout(run, ms, ...a)
       const id = ids++
       timers.set(id, { at: now + ms, run })
       return { id, unref() { return this }, ref() { return this } }
     }) as unknown as typeof setTimeout
-    globalThis.clearTimeout = ((t: { id: number } | null) => { if (t) timers.delete(t.id) }) as unknown as typeof clearTimeout
+    globalThis.clearTimeout = ((t: { id: number } | null) => { if (!t || !timers.delete(t.id)) real.clearTimeout(t as never) }) as unknown as typeof clearTimeout
     // The disk itself is not what is measured.
-    saveIo.syncData = async () => undefined
+    saveIo.syncData = async (fh) => (here.getStore() ? undefined : real.io.syncData(fh))
     saveIo.renameAsync = async (from, to, current) => {
+      if (!here.getStore()) return real.io.renameAsync(from, to, current)
       const { size } = fs.statSync(from)
       whole += size
-      biggest = Math.max(biggest, size)
       wrote.set(to, (wrote.get(to) || 0) + 1)
       writing++
       try { await real.io.renameAsync(from, to, current) } finally { writing-- }
@@ -132,6 +141,7 @@ export default async function (c: Ctx): Promise<void> {
   } finally {
     Object.assign(globalThis, { setTimeout: real.setTimeout, clearTimeout: real.clearTimeout })
     Date.now = real.now
+    if (theirs) Object.defineProperty(Saver, 'wholes', { configurable: true, writable: true, value: theirs })
     Object.assign(saveIo, real.io)
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   }
