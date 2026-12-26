@@ -551,6 +551,18 @@ async function hooks(c: Ctx): Promise<void> {
   }
   const plain = c.hub.createChat({ cwd: c.work, title: 'Shop' })
   same('engine: a program is handed the three tools with the engine on, and none of them with it off', [handed(hub, chat), handed(c.hub, plain)], [['roster', 'run', 'runs', 'job'], ['roster']])
+  // They follow the rules of the light start (light10): `runs` begins as a name on Claude until there is a command to look at.
+  const onClaude = hub.accounts.accounts.find((a) => a.enabled && a.provider === 'claude')!
+  const quiet = hub.createChat({ cwd: c.work, title: 'Light' })
+  const s0 = hub['session'](quiet, onClaude)
+  hub.contextInDemo = true
+  const byName = (): string[] => hub['givenTo'](s0, hub['everyTool'](s0)).filter((t) => t.rare && ['run', 'runs', 'job'].includes(t.name)).map((t) => t.name)
+  const first = [byName(), hub.engine.jobOf(quiet.id)]
+  const own = hub.engine.jobFor(quiet.id)!
+  hub.engine.jobs.add(own.id, 'runs', 'r1')
+  same('engine: on Claude `runs` begins as a name and is at hand once a command was started; looking makes no job', [first, byName()], [[['runs'], null], []])
+  hub.contextInDemo = false
+  await hub.deleteChat(quiet.id)
   await c.hub.deleteChat(plain.id)
 
   hub.buildRuntime = (s: AgentSession) => new Fake(s)

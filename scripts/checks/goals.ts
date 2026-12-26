@@ -311,7 +311,7 @@ export default async function goals(c: Ctx): Promise<void> {
       check('the new lead is sent to the goal', /You lead this chat now, and its goal is in play/.test(sent) && /Goal: Ship the checkout/.test(sent), sent.slice(0, 200))
       same('which uses up no round', g.round, round)
       const brief = t.auto.brief(t.chat)
-      check('the handover tells the new lead the goal, its last check and how it is checked', /Ship the checkout/.test(brief) && /nothing shows the tests were run/.test(brief) && /goal_report/.test(brief), brief)
+      check('the handover tells the new lead the goal, its last check and how it is checked', /Ship the checkout/.test(brief) && /nothing shows the tests were run/.test(brief) && /call `goal` with state "met"/i.test(brief), brief)
       t.st.verdicts.push(MET)
       t.turn(t.b, { text: 'Ran the tests: all pass.', tools: [['Bash', { command: 'npm test' }, 'Tests  40 passed (40)']] })
       await t.settle()
