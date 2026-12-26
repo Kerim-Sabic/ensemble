@@ -1,12 +1,16 @@
 import path from 'node:path'
-import { isOver, jobView, mayStart, rightsNow, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
-import type { Account, Chat, Task } from '@shared/types'
+import { isOver, jobView, lowerLevel, mayStart, rightsNow, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
+import type { Account, Chat, PermissionLevel, Task } from '@shared/types'
 import type { RuntimeEvent, TeamTool } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import type { createWorktree } from '../worktrees'
 import { Jobs } from './jobs'
 import type { AwayPart, EngineHost, EnginePart, JoinPart, ProofPart, RunsPart } from './part'
+import { Away } from './resume'
 import { jobTools } from './tools'
+
+/** As the window calls them. */
+const PERMISSION_LABELS: Record<PermissionLevel, string> = { ask: 'Ask first', edits: 'Edit freely', auto: 'Ask if risky', full: 'Full access' }
 
 /**
  * The engine: carries a job to its end through a restart, an unanswered question or the end of a reply.
@@ -31,6 +35,7 @@ export class Engine {
 
   constructor(readonly on: boolean, readonly host: EngineHost) {
     this.jobs = new Jobs(path.join(host.dataDir, 'jobs'), (job) => this.tell(job))
+    if (on) this.use({ away: new Away(this) })
   }
 
   use(parts: { runs?: RunsPart; join?: JoinPart; proof?: ProofPart; away?: AwayPart }): void {
@@ -76,6 +81,41 @@ export class Engine {
       const tasks = this.host.cut(chat)
       if (goal || tasks.length) yield { chatId: chat.id, title: chat.title, goal, tasks, rights: this.host.rights(chat) }
     }
+  }
+
+  /** The accounts are known now. */
+  signedIn(): void {
+    if (this.on && !this.closed) this.away?.signedIn()
+  }
+
+  /** The person wrote in the chat. */
+  spoke(chatId: string): void {
+    if (this.on && !this.closed) this.away?.spoke(chatId)
+  }
+
+  goal(chat: Chat): void {
+    if (this.on && !this.closed) this.away?.goal(chat)
+  }
+
+  asked(chatId: string): void {
+    if (this.on && !this.closed) this.away?.asked(chatId)
+  }
+
+  /**
+   * The person gave the chat more in the window, with their own press: more access, or another lead. It counts for the
+   * job that runs, from now on. Nothing else may call this.
+   */
+  raised(chatId: string, account?: string): void {
+    const job = this.jobOf(chatId)
+    const chat = job && this.host.chat(chatId)
+    if (!job || !chat) return
+    const now = this.host.rights(chat)
+    const more = lowerLevel(job.rights.permission, now.permission) !== now.permission
+    const id = account && this.host.baseOf(account)
+    const joins = !!id && !job.rights.accounts.includes(id) && now.accounts.includes(id)
+    if (!more && !joins) return
+    const text = [more ? `You changed the access from “${PERMISSION_LABELS[job.rights.permission]}” to “${PERMISSION_LABELS[now.permission]}”.` : '', joins ? `You let ${this.host.account(id!)?.name || 'another account'} work on it.` : ''].filter(Boolean).join(' ')
+    this.jobs.raise(job.id, { ...job.rights, permission: more ? now.permission : job.rights.permission, accounts: joins ? [...job.rights.accounts, id!] : job.rights.accounts }, text)
   }
 
   /** The computer woke from sleep. */
@@ -216,6 +256,17 @@ export class Engine {
     return on && ev.status !== 'interrupted'
   }
 
+  /** A failed reply that is tried again by itself, and when. */
+  failed(session: AgentSession, pending: Pending, ev: TurnEnd): { at: number; why: string } | undefined {
+    return this.each((p) => p.failed?.(session, pending, ev, this.jobs.of(session.chat.id)))
+  }
+
+  /** The chat waits for something that comes by itself: a goal in it is not adrift. */
+  waits(chatId: string): boolean {
+    const on = this.jobOf(chatId)?.waiting?.on
+    return !!on && on !== 'person'
+  }
+
   shell(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined {
     return this.each((p) => p.shell?.(session, call))
   }
@@ -225,16 +276,21 @@ export class Engine {
     return Math.min(cap, this.each((p) => p.agents?.(chat)) ?? cap)
   }
 
-  /** Whether the computer has to stay awake: a job is on its way and not waiting for the person. */
+  /**
+   * Whether the computer has to stay awake: something is being done, or the person handed it over and it goes on within
+   * the night. Waiting for days, or for the person, is no reason.
+   */
   get awake(): boolean {
     if (!this.on) return false
-    return this.jobs.list().some((j) => mayStart(j.state) && j.waiting?.on !== 'person') || !!this.each((p) => p.awake?.())
+    const soon = Date.now() + 12 * 3600e3
+    return this.jobs.list().some((j) => j.state === 'working' || (j.state === 'waiting' && !!j.away && j.waiting?.on !== 'person' && (j.waiting?.until || 0) < soon)) || !!this.each((p) => p.awake?.())
   }
 
   tools(session: AgentSession): TeamTool[] {
     // Without its part `run` would be a shell the guard does not know: not in a chat nobody is watching.
     if (!this.on || session.account.spawned?.parallel || session.account.provider === 'operator' || this.host.gate({ chatId: session.chat.id, agentId: session.account.id })) return []
-    return jobTools(this, session)
+    const has = { run: !!this.runs && this.runs.offered?.(session) !== false, job: !!this.proof }
+    return jobTools(this, session).filter((t) => (t.name === 'job' ? has.job : has.run))
   }
 
   // ───────────── the window ─────────────
@@ -244,14 +300,21 @@ export class Engine {
       const job = this.on ? this.jobs.lastOf(String(chatId)) : null
       return job && jobView(job)
     },
-    jobHandOver: (id, until) => this.press(id, (job) => this.away?.handOver(job, typeof until === 'number' ? until : null)),
+    jobCheck: async (chatId) => (this.on && (await this.away?.check(String(chatId)))) || [],
+    jobHandOver: (id, until) => {
+      const job = this.on ? this.jobs.get(String(id)) ?? this.jobFor(String(id)) : null
+      return this.press(job?.id ?? id, (j) => this.away?.handOver(j, typeof until === 'number' && until > Date.now() ? until : null))
+    },
     jobHandBack: (id) => this.press(id, (job) => this.away?.handBack(job)),
     jobResume: (id) => this.press(id, (job) => this.away?.resume(job)),
+    jobPause: (id) => this.press(id, (job) => this.away?.pause(job)),
+    jobAskOther: (id) => this.press(id, (job) => this.away?.askOther(job)),
     jobStop: (id) =>
-      this.press(id, (job) => {
+      this.press(id, async (job) => {
         if (job.state === 'taken') return { ok: false, why: 'This job is taken. Nothing changes it any more.' }
         this.jobs.stop(job.id, 'You stopped it.')
         this.all((p) => p.stopped?.(this.jobs.get(job.id)!))
+        await this.jobs.sure(job.id)
         return { ok: true, value: undefined }
       }),
     jobTake: (id) => this.press(id, (job) => this.join?.take(job)),
