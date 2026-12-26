@@ -71,4 +71,10 @@ export default async function details10({ check, same, pause, until, freshHub, w
   same('model: an idle agent, or a short conversation, is changed without a word', [costlyModelChange('Main', 0), costlyModelChange('Main', 30_000)], [null, null])
   check('model: in the middle of a long task it is asked about first, with the size', /Main is in the middle of a task.*about 190,000 tokens/.test(costlyModelChange('Main', 187_300) || ''))
   check('model: the picker under the box and the account page both ask', src('renderer/src/components/chat/composer/ModelPill.tsx').includes('changeModel(account, patch)') && src('renderer/src/components/Accounts.tsx').includes('changeModel(account, { model:'))
+
+  // ───────────── looks ─────────────
+  check('looks: the Library waits and stands empty on the same ground as the pictures', (src('renderer/src/components/LibraryView.tsx').match(/page-ground[^"]*bg-surface-2/g) || []).length === 3)
+  check('looks: the phone page lets the browser draw dark scroll bars in dark mode', fs.readFileSync(path.join(process.cwd(), 'resources/remote/index.html'), 'utf8').includes('color-scheme: light dark;'))
+  check('looks: Sources has no letter tiles', !/SiteLetter/.test(src('renderer/src/components/sources/SourcesView.tsx') + src('renderer/src/components/sources/SourceMark.tsx')))
+  check('words: the graph says notes without links, not orphans', src('renderer/src/components/cortex/GraphTab.tsx').includes("'note' : 'notes'} without links"))
 }
