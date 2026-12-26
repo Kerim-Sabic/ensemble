@@ -105,7 +105,8 @@ import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { OwnWork } from './own-work'
 import { Side, SIDE_NO, SIDE_TOOLS } from './side'
-import { lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
+import { asideMessage, lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
+import { Asides } from './aside'
 import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
@@ -213,8 +214,8 @@ const NEW_TITLE = 'New chat'
 /** What the lead is told about the Operator in the roster. */
 const OPERATOR_ROSTER_LINE =
   'the Operator: runs errands on the web (find, compare, fill in forms, book, buy) with a computer and browser of its own, one errand at a time. Hand it errands by name with assign_task, with what "done" means and any limit (a price, a date). It asks the person before anything that pays, sends, signs in or deletes, and its report says what it did, where, what was approved and what it cost. Never for code or files'
-/** How long someone who asked a teammate a question waits for the answer. */
-const ASK_WAIT_MS = 8 * 60 * 1000
+/** How long someone who asked a teammate a question stands still for the answer. Later it reaches them as a note. */
+const ASK_WAIT_MS = 2 * 60 * 1000
 /** How long a report or a note may wait to be read with the reader's next piece of work before they are woken for it. */
 const HOLD_MS = 12 * 60 * 1000
 /** Reports that finish this close together reach an idle reader as one, where a later one could not join the reply the first set off. */
@@ -1664,6 +1665,7 @@ export class Hub implements SessionHost {
   async deleteChat(id: string): Promise<void> {
     this.quiet.set(id, Symbol())
     this.side.forget(id)
+    this.dropAsks(id)
     this.history.forget(id)
     this.rooms.forget(id)
     this.guard.forget(id)
@@ -2473,7 +2475,7 @@ export class Hub implements SessionHost {
   }
 
   /** The program that answers: set up as the lead's own is, so what its conversation has read is read again cheaply, and only reading. */
-  private sideRuntime(chat: Chat, lead: Account, host: RuntimeHost, copy: boolean): AgentRuntime {
+  private sideRuntime(chat: Chat, lead: Account, host: RuntimeHost, copy: boolean, key?: string): AgentRuntime {
     const session = this.session(chat, lead)
     const ran = session.items.findLast((it) => it.kind === 'turn' && it.model)
     const known = this.convModel.get(session.key)
@@ -2483,6 +2485,7 @@ export class Hub implements SessionHost {
     const model = chosen ?? (known && known !== 'default' ? known : undefined) ?? lead.model ?? (ran?.kind === 'turn' && !this.host.demo ? ran.model : undefined)
     const effective = selectedModel(this.choices(lead), model)
     const gated = this.guard.unattended(chat)
+    const trusted = chat.permission === 'auto' || chat.permission === 'full'
     const alone = lead.provider === 'gemini'
     const tools = alone ? [] : this.toolsFor(session, model || effective?.value).map((t) => (SIDE_TOOLS.has(t.name) ? t : { ...t, run: async () => ({ text: SIDE_NO, isError: true }) }))
     const base = this.accounts.get(this.accounts.baseId(lead.id)) || lead
@@ -2505,8 +2508,10 @@ export class Hub implements SessionHost {
       briefed: copy,
       jsonOnly: alone || undefined,
       tools,
-      toolsUrl: lead.provider === 'chatgpt' && !this.host.demo ? this.toolServer.register(`side:${chat.id}`, tools) : undefined,
-      side: { tools: SIDE_TOOLS, web: !gated },
+      toolsUrl: lead.provider === 'chatgpt' && !this.host.demo ? this.toolServer.register(key || `side:${chat.id}`, tools) : undefined,
+      // Asked by a teammate (`key`), a copy reaches no further than the agent itself may without asking the person.
+      extraDirs: key && lead.provider === 'claude' ? this.worktreeDirs(chat, lead) : undefined,
+      side: { tools: SIDE_TOOLS, web: !gated && (!key || trusted), ...(key && !trusted ? { within: [chat.cwd, ...this.worktreeDirs(chat, lead)] } : {}) },
       host,
     }
     if (this.host.demo) return new DemoSide(options)
@@ -4883,6 +4888,7 @@ ${task.brief}`.slice(0, 3000)
     for (const [id, r] of this.awaitingBrief) {
       if (r.chatId === chatId && (!accountId || id === accountId || r.by === accountId)) this.awaitingBrief.delete(id)
     }
+    this.dropAsks(chatId, accountId)
     const targets = this.sessionsOf(chatId).filter((s) => !accountId || s.account.id === accountId)
     const quiet = Symbol('stop')
     if (!accountId) this.quiet.set(chatId, quiet)
@@ -7324,6 +7330,7 @@ ${task.brief}`.slice(0, 3000)
     if (!agent?.spawned) return 'There is no such agent in this chat.'
     if (agent.spawned.gone) return `${agent.name} was already sent home.`
     if (by && this.lead(chat)?.id !== by.id && agent.spawned.by !== by.id) return `${agent.name} was started by someone else. Only they or the lead can send it home.`
+    this.dropAsks(chatId, agentId)
     // Anyone it started goes first.
     for (const sub of this.agentsOf(chat, agent)) await this.removeAgent(chatId, sub.id)
     const s = this.sessions.get(`${chatId}:${agentId}`)
@@ -8067,8 +8074,13 @@ ${task.brief}`.slice(0, 3000)
     this.chatter.set(chat.id, recent)
 
     this.session(chat, from).add({ id: uid('o'), kind: 'outgoing', ts: now, to: to.id, text })
+    return this.leaveNote(chat, from, to, text)
+  }
+
+  /** Puts a note from one teammate in front of another, now or with what reaches them next. Says how it went. */
+  private leaveNote(chat: Chat, from: Account, to: Account, text: string): string {
     const target = this.session(chat, to)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'message', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
+    const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'message', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
     const dry = this.accounts.limitedUntil(to.id)
     if (dry) {
       item.queued = true
@@ -8096,7 +8108,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Puts a question to a teammate and waits for their answer, which comes back as the tool's result. */
-  private consult(chat: Chat, from: Account, args: { to: string; question: string; depth?: string }): Promise<string> | string {
+  private consult(chat: Chat, from: Account, args: { to: string; question: string; depth?: string }, signal?: AbortSignal): Promise<string> | string {
     const to = this.accounts.byName(args.to || '', chat.id)
     if (!to || !to.enabled || to.spawned?.gone) return `There is no teammate called "${args.to}". Call roster to see who is on the team.`
     if (to.id === from.id) return 'That is you.'
@@ -8122,42 +8134,116 @@ ${task.brief}`.slice(0, 3000)
     const card: Item = { id: uid('k'), kind: 'ask', ts: now, to: to.id, text, status: 'waiting' }
     asker.add(card)
     asker.note(`Waiting for ${to.name}'s answer`)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'question', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
-    target.add(item)
     this.asking.set(me, them)
-    // A quick question does not need the teammate's heaviest model. A careful one does.
-    const light = this.settings.lightTalk && args.depth !== 'careful' ? this.lightModel(to) : undefined
-    const run = light ? this.fits(to, target, { model: light }) : undefined
-    const pre = this.takeWaiting(chat, to)
+    const task = asker.currentTaskId
     return new Promise<string>((resolve) => {
-      let settled = false
-      const finish = (answer: string, ok: boolean): void => {
-        if (settled) return
-        settled = true
+      /** No answer yet, and the asker stands still for it. */
+      let open = true
+      let held = true
+      let row = ''
+      let copy: { stop(): void } | undefined
+      const letGo = (words: string): void => {
+        if (!held) return
+        held = false
         clearTimeout(timer)
         if (this.asking.get(me) === them) this.asking.delete(me)
-        asker.patch(card.id, { status: ok ? 'answered' : 'failed', answer: truncate(answer, 12000), durationMs: Date.now() - now })
-        resolve(ok ? `<answer from="${esc(to.name)}">\n${untagged(answer)}\n</answer>` : answer)
+        resolve(words)
       }
-      const timer = setTimeout(() => finish(`${to.name} has not answered after ${Math.round(ASK_WAIT_MS / 60000)} minutes and may be deep in other work. Carry on with your best judgment and say what you assumed.`, false), this.wait(ASK_WAIT_MS))
-      target.enqueue(
-        {
-          kind: 'ask',
-          study: this.studies.of(this.session(chat, from).key),
-          text: `${pre.text}<question from="${esc(from.name)}">\n${untagged(text)}\n</question>\n\n${from.name} has paused their work to wait for your answer. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
-          origin: { kind: 'peer', name: from.name },
-          itemIds: [...pre.itemIds, item.id],
-          run: run?.model ? run : undefined,
-          onDone: (ev) =>
-            ev.status === 'done' && ev.resultText.trim()
-              ? finish(ev.resultText.trim(), true)
-              : finish(`${to.name} could not answer${ev.reason === 'limit' ? ' (out of allowance)' : ev.status === 'interrupted' ? ' (they were stopped)' : ''}. Carry on with your best judgment and say what you assumed.`, false),
+      const finish = (answer: string, ok: boolean): void => {
+        if (!open) return
+        open = false
+        this.openAsks.delete(card.id)
+        asker.patch(card.id, { status: ok ? 'answered' : 'failed', answer: truncate(answer, 12000), durationMs: Date.now() - now })
+        if (held) letGo(ok ? `<answer from="${esc(to.name)}">\n${untagged(answer)}\n</answer>` : answer)
+        // The asker went on without it: it reaches them as a note, unless what they asked it for was called off.
+        else if (ok && !from.spawned?.gone && (!task || this.findTask(chat.id, task)?.status !== 'cancelled')) this.leaveNote(chat, to, from, `The answer to your question “${truncate(text.replace(/\s+/g, ' '), 160)}”:\n\n${answer}`)
+      }
+      const cannot = (why = ''): void => finish(`${to.name} could not answer${why}. Carry on with your best judgment and say what you assumed.`, false)
+      this.openAsks.set(card.id, {
+        chatId: chat.id, from: from.id, to: to.id,
+        stop: (words) => {
+          finish(words, false)
+          copy?.stop()
+          if (row) target.dequeueAsk(row)
         },
-        // A question goes ahead of work that has not started: someone is standing still for it.
-        true,
-      )
+      })
+      signal?.addEventListener('abort', () => { if (held) this.openAsks.get(card.id)?.stop('Stopped before the answer came.') }, { once: true })
+      const timer = setTimeout(() => {
+        if (!open) return
+        asker.patch(card.id, { status: 'failed', answer: `${to.name} has not answered yet. The answer comes as a note.`, durationMs: Date.now() - now })
+        letGo(`${to.name} has not answered yet and may be deep in other work. Carry on with your best judgment and say what you assumed. The question stays with them: if an answer comes, it reaches you as a note, so do not ask again.`)
+      }, this.wait(ASK_WAIT_MS))
+      /** To the teammate: at once when they are free, otherwise when their reply ends. */
+      const line = (): void => {
+        const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'question', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
+        row = item.id
+        target.add(item)
+        // A quick question does not need the teammate's heaviest model. A careful one does.
+        const light = this.settings.lightTalk && args.depth !== 'careful' ? this.lightModel(to) : undefined
+        const run = light ? this.fits(to, target, { model: light }) : undefined
+        const pre = this.takeWaiting(chat, to)
+        target.enqueue(
+          {
+            kind: 'ask',
+            study: this.studies.of(asker.key),
+            text: `${pre.text}<question from="${esc(from.name)}">\n${untagged(text)}\n</question>\n\n${from.name} ${held ? 'has paused their work to wait for your answer' : 'has gone on meanwhile and reads your answer as a note'}. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
+            origin: { kind: 'peer', name: from.name },
+            itemIds: [...pre.itemIds, item.id],
+            run: run?.model ? run : undefined,
+            onDone: (ev) =>
+              ev.status === 'done' && ev.resultText.trim()
+                ? finish(ev.resultText.trim(), true)
+                : cannot(ev.reason === 'limit' ? ' (out of allowance)' : ev.status === 'interrupted' ? ' (they were stopped)' : ''),
+          },
+          // A question goes ahead of work that has not started: someone is standing still for it.
+          true,
+        )
+      }
+      if (!target.busy || !this.mayCopy(chat, to)) return line()
+      // They are in the middle of a reply that can go on for an hour: a copy of their conversation answers beside it.
+      const st = target.state
+      const asked = this.asides.ask(chat, to, asideMessage({
+        name: to.name, by: from.name, question: text, task: (st.taskId && this.findTask(chat.id, st.taskId)?.title) || undefined,
+        minutes: st.turnStartedAt ? Math.round((now - st.turnStartedAt) / 60_000) : undefined, doing: st.activity, steps: lastSteps(target.items),
+      }))
+      copy = asked
+      void asked.done.then((r) => {
+        if (!open) return
+        if ('answer' in r) finish(`${r.answer}\n\n(From a copy of ${to.name}'s conversation, because ${to.name} is at work: they have not seen the question.)`, true)
+        else if (r.why === 'failed') line()
+        else cannot(r.why === 'limit' ? ' (out of allowance)' : ' (they were stopped)')
+      })
     })
   }
+
+  /** Questions between teammates with no answer yet, by the asker's card. */
+  private openAsks = new Map<string, { chatId: string; from: string; to: string; stop(words: string): void }>()
+
+  /** Whoever asks, or is asked, is stopped or gone: the question ends there, wherever it stands. */
+  private dropAsks(chatId?: string, accountId?: string): void {
+    for (const a of [...this.openAsks.values()]) {
+      if (chatId && a.chatId !== chatId) continue
+      if (accountId && a.from !== accountId && a.to !== accountId) continue
+      a.stop(!chatId ? 'The app closed before the answer came.' : accountId === a.to ? `${this.accounts.get(a.to)?.name || 'They'} could not answer (they were stopped). Carry on with your best judgment and say what you assumed.` : 'Stopped before the answer came.')
+    }
+  }
+
+  /**
+   * Whether a copy of this agent's conversation can answer for it. Not in a run nobody is watching, which has rules of its
+   * own for every step; not where there is nothing to copy, or a program that cannot.
+   */
+  private mayCopy(chat: Chat, a: Account): boolean {
+    if ((a.provider !== 'claude' && a.provider !== 'chatgpt') || a.spawned?.parallel || this.guard.unattended(chat) || this.guard.gateFor(chat.id, a.id)) return false
+    if (chat.handoff && this.lead(chat)?.id === a.id) return false
+    return !!chat.sessions[a.id]?.providerSessionId
+  }
+
+  private readonly asides = new Asides({
+    runtime: (chat, of, host, key) => this.sideRuntime(chat, of, host, true, key),
+    closed: (key) => this.toolServer.unregister(key),
+    used: (chat, of, ev, model) => this.sideUsed(chat, of, ev, model, true),
+    allowance: (of, usage) => this.onUsage(of.id, usage),
+  })
 
   async cancelTask(chatId: string, taskId: string, byUser = true, by?: Account): Promise<string> {
     const task = this.findTask(chatId, taskId)
@@ -8280,7 +8366,7 @@ ${task.brief}`.slice(0, 3000)
       {
         name: 'ask',
         description:
-          "Put a question to a teammate and get their answer back as the result of this call, without ending your turn. Use it for something they know or can judge and you need now: a second opinion on an approach, a fact about the part they built, a choice only they can make. They answer when their current step ends, so it can take a few minutes; if they cannot answer you are told, and carry on with your best judgment. It costs their allowance, so ask what you really need. For work to be done, use a task instead.",
+          "Put a question to a teammate and get their answer back as the result of this call, without ending your turn. Use it for something they know or can judge and you need now: a second opinion on an approach, a fact about the part they built, a choice only they can make. Someone at work is not disturbed: a copy of their conversation, which knows what they know so far and can only read, usually answers within a minute. If there is no answer after two minutes you are told and carry on with your best judgment; one that comes later reaches you as a note. It costs their allowance, so ask what you really need. For work to be done, use a task instead.",
         schema: {
           to: z.string().describe("The teammate's name, as shown in the roster"),
           question: z.string().describe('The question, with enough context that it can be answered without seeing your conversation'),
@@ -8289,7 +8375,7 @@ ${task.brief}`.slice(0, 3000)
             .optional()
             .describe('quick (the default): a fact or a yes-or-no, answered on their lightest model to save allowance. careful: an answer that needs their full judgment, such as an opinion on a design or a subtle bug, answered on the model they normally run'),
         },
-        run: async (a) => this.consult(chat, me, a as { to: string; question: string; depth?: string }),
+        run: async (a, signal) => this.consult(chat, me, a as { to: string; question: string; depth?: string }, signal),
       },
     ]
     if (canSpawn) {
@@ -9506,6 +9592,8 @@ ${task.brief}`.slice(0, 3000)
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
     this.side.dispose()
+    this.dropAsks()
+    this.asides.dispose()
     this.away.dispose()
     this.spare.drop()
     for (const s of this.sessions.values()) {
