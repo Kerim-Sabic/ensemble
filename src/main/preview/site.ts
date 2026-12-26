@@ -27,6 +27,8 @@ export interface Site {
   asked: Set<string>
   /** An older version: the copies that stand in for the files on disk, by their place in the folder, lower case. */
   kept?: Map<string, string>
+  /** As it was at a moment: the bytes of the files that were otherwise, by their place, lower case. Null: not there then. */
+  then?: Map<string, () => Buffer | null>
 }
 
 /** What a page is made of. Anything else in the folder is not the page's business. */
@@ -190,7 +192,13 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
   if (req.method !== 'GET' && req.method !== 'HEAD') return words(405, 'Not available here')
   const parts = siteParts(u.pathname)
   if (!parts) return words(404, 'This is not part of the page')
+  let past: Buffer | null = null
   const find = async (at: string[]): ReturnType<typeof locate> => {
+    const was = site.then?.get(at.join('/').toLowerCase())
+    if (was) {
+      past = was()
+      return past && TYPES[extOf(at.at(-1) || '')] ? { file: path.join(site.root, ...at), dir: false, size: past.length, mtime: 0 } : null
+    }
     const copy = site.kept?.get(at.join('/').toLowerCase())
     const st = copy && (await fs.promises.stat(copy).catch(() => null))
     return st ? { file: copy, dir: false, size: st.size, mtime: st.mtimeMs } : locate(site.root, at)
@@ -214,7 +222,7 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
   const ext = extOf(hit.file)
   const headers: Record<string, string> = { ...HEADERS, 'Content-Type': TYPES[ext], 'Content-Security-Policy': siteCsp(site.online), 'Connection-Allowlist': site.online ? REACH_ONLINE : REACH }
   if (/^x?html?$/.test(ext) && hit.size <= SITE_LIMITS.page) {
-    const text = await fs.promises.readFile(hit.file, 'utf8').catch(() => null)
+    const text = past ? (past as Buffer).toString('utf8') : await fs.promises.readFile(hit.file, 'utf8').catch(() => null)
     if (text === null) return words(404, 'This page could not be read')
     return new Response(req.method === 'HEAD' ? null : ext === 'xhtml' ? text : withPrelude(text), { status: 200, headers })
   }
@@ -231,6 +239,7 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
   headers['Content-Length'] = String(Math.max(0, end - start + 1))
   const status = headers['Content-Range'] ? 206 : 200
   if (req.method === 'HEAD' || hit.size === 0) return new Response(null, { status, headers })
+  if (past) return new Response(new Uint8Array((past as Buffer).subarray(start, end + 1)), { status, headers })
   return new Response(Readable.toWeb(fs.createReadStream(hit.file, { start, end })) as unknown as ReadableStream<Uint8Array>, { status, headers })
 }
 

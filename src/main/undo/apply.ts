@@ -15,7 +15,10 @@ export interface Journal {
   op: string
   chatId: string
   reqId: string
-  kind: 'undo' | 'redo'
+  /** `go`: to a moment of the line (`to`), from another (`was`). `reqId` is then the record it makes. */
+  kind: 'undo' | 'redo' | 'go'
+  to?: string
+  was?: string
   root: string
   /** Folders made since then may be removed when they are left empty. */
   since: number
