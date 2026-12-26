@@ -55,6 +55,9 @@ Claude and GPT models
   Five-hour limit   5% remaining    Resets in 1h`
 const LIST = list('Dec 26, 9:15 PM')
 
+/** The same with a day that is still to come, for the parts that run on today's clock. */
+const LIVE = LIST.replace('Dec 26', new Date(Date.now() + 4 * 86_400_000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))
+
 const checks: Checks = async (c) => {
   const now = new Date(2026, 11, 22, 15, 0).getTime()
   const H = 3_600_000

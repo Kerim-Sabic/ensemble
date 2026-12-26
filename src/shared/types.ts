@@ -911,6 +911,8 @@ export interface Task {
   usage?: UsageTotal
   /** Tool steps over all of the task's turns, for its limit (src/shared/runaway.ts). */
   steps?: number
+  /** Time really worked on it over all of its turns and owners, for the same limit (src/shared/workclock.ts). Absent on tasks from before 9.0.1. */
+  workedMs?: number
   /**
    * The owner was told, once, that the task is close to its limit (src/shared/limit-report.ts): when, what it was
    * told, and the steps taken by then. `past`: it was already over when its turn began, so it has a few steps to report.
