@@ -115,6 +115,15 @@ export async function outside({ check, same }: Ctx): Promise<void> {
   const kept = await store.list()
   same('what is kept is listed for the disk budget', [kept.length, kept.every((k) => k.again === 'costly' && k.until > Date.now() && k.chatId === 'c1')], [2, true])
   for (const bad of ['../../x/y.txt', 'c1/a1/..', 'c1/a1/x.exe', '..\\..\\a/b/c.txt', 'c1/a1', 'c1/../c.txt']) same(`a key that leaves the folder is refused: ${bad}`, await store.drop(bad), false)
+  check('it is part of the app’s disk budget', kept.every((k) => fs.statSync(k.at).size === k.bytes))
+  let budget: { id: string; drop(key: string): Promise<boolean> } | undefined
+  let level: 'ok' | 'full' = 'ok'
+  const full = new OutsideStore(path.join(dir, 'other'))
+  full.attach({ keeper: (k) => (budget = k), level: () => level })
+  check('with room it keeps', full.keepFor('c', 'a')('x', 'text'))
+  level = 'full'
+  same('on a full drive nothing is written, and so nothing is shortened', outsideOf('Bash', { command: 'pnpm build' }, bash, full.keepFor('c', 'a')), null)
+  same('the budget can delete one', [budget?.id, await budget?.drop('c/a/x.txt')], ['outside', true])
   same('nothing recent is tidied away', await store.tidyUp(), 0)
   same('a clock that jumps a year ahead takes at most half', await store.tidyUp(Date.now() + 365 * 86_400_000), 1)
   await store.forget('c1')

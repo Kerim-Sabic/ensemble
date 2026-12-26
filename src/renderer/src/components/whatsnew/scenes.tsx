@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Copy, CornerUpLeft, FileCode2, GitMerge, Minus, MousePointer2, PanelTop, Play, Plus, Redo2, Undo2, X } from 'lucide-react'
+import { ArrowRight, ArrowUp, Check, ChevronDown, CircleCheck, CircleHelp, Copy, CornerUpLeft, FileCode2, GitMerge, Minus, MousePointer2, PanelTop, Play, Plus, Undo2, X } from 'lucide-react'
 import type { ChapterId } from './tries'
 import { Keys, Line, Moved, On, OrderPage, PAGE, Pointer, Typed, Who } from './parts'
 
@@ -37,7 +37,7 @@ const Watch: Scene = () => (
           })}
         </div>
         <div className="wn-replay">
-          <span className="wn-replay-head"><Play />Replay</span>
+          <span className="wn-replay-head"><Play />Play</span>
           {([['Main', 'clay', [['think', 0, 9], ['look', 10, 14], ['write', 25, 74]]], ['Scout', 'blue', [['look', 14, 34], ['write', 49, 12]]]] as const).map(([name, accent, parts]) => (
             <div key={name} className="wn-lane"><Who name={name} accent={accent} size={14} /><span>{parts.map(([k, x, w]) => <i key={x} data-kind={k} style={{ left: `${x}%`, width: `${w}%` }} />)}</span></div>
           ))}
@@ -90,7 +90,7 @@ const Card: Scene = () => (
         </div>
         <On at={1.7} className="wn-fact"><CircleCheck className="wn-ok" /><b>Done in 4m 12s</b><span className="wn-ok">Tests passed</span><span>Reviewed by Claude 2</span><ChevronDown /></On>
         <On at={2.9} className="wn-fact wn-doubt"><CircleHelp /><p><b>Not verified:</b> no test covers an order with nothing in it</p><span className="wn-btn wn-btn-sm">Fix it</span></On>
-        <On at={3.9} className="wn-acts"><span className="wn-btn wn-btn-first"><GitMerge />Review 3 changes</span><span className="wn-btn wn-btn-quiet"><Undo2 />Undo changes</span></On>
+        <On at={3.9} className="wn-acts"><span className="wn-btn wn-btn-first"><GitMerge />Review 3 changes</span><span className="wn-btn wn-btn-quiet"><Undo2 />Go back</span></On>
       </On>
     </div>
     <Pointer x={512} y={259} legs={[{ at: 4.6, for: 0.9, x: 100, y: 70 }]} />
@@ -124,32 +124,23 @@ const Side: Scene = ({ mac }) => (
 
 // ───────────── 5 ─────────────
 
-const FILES = [['order.html', 'Main', '+6', '−4'], ['style.css', 'Claude 2', '+31', '−28'], ['menu.js', 'ChatGPT', '+3', '−3']]
+const MOMENTS = ['Before you began', 'Order page built', 'Menu added', 'Make the whole page dark']
 const Undo: Scene = () => (
   <>
     <div className="wn-app" style={{ inset: '36px 36px 34px' }}>
-      <div className="wn-chat" style={{ width: 256 }}>
+      <div className="wn-chat" style={{ width: 236 }}>
         <Ask>Make the whole page dark</Ask>
         <Who name="Main" accent="clay" note="Lead" />
         <p>The page is dark now.</p>
-        <div className="wn-card wn-card-flat">
-          <div className="wn-fact"><CircleCheck className="wn-ok" /><b>Done in 48s</b><ChevronDown /></div>
-          <p>3 files changed</p>
-          <div className="wn-acts"><Swap at={4.4} from={<span className="wn-btn wn-btn-quiet"><Undo2 />Undo changes</span>} to={<span className="wn-btn wn-btn-quiet"><Redo2 />Bring changes back</span>} /></div>
-        </div>
       </div>
-      <div className="wn-view wn-view-side"><OrderPage /><On to={4.7} at={0} still className="wn-over"><OrderPage dark /></On></div>
+      <div className="wn-view wn-view-side" style={{ bottom: 46 }}><OrderPage /><On to={1.7} at={0} still className="wn-over"><OrderPage dark /></On></div>
+      <div className="wn-time">
+        {MOMENTS.map((m, i) => <span key={m} data-on={i === 2 || undefined}><i />{m}</span>)}
+      </div>
     </div>
-    <On at={1.6} to={4.1} className="wn-dialog">
-      <h5>Undo changes<X /></h5>
-      <p>The files you tick go back to how they were before “Make the whole page dark”. The conversation stays.</p>
-      <div className="wn-dialog-line">3 files changed in your project<b>What changed</b></div>
-      <ul>{FILES.map(([f, who, a, r]) => <li key={f}><span className="wn-tick"><Check strokeWidth={3} /></span><ChevronRight /><p><b>{f}</b>{who}</p><em className="wn-ok">{a}</em><em className="wn-bad">{r}</em></li>)}</ul>
-      <div className="wn-dialog-line">Not covered: files your project ignores. Commits stay.</div>
-      <div><span className="wn-btn wn-btn-quiet">Cancel</span><span className="wn-btn wn-btn-first"><Undo2 />Undo 3 files</span></div>
-    </On>
-    <On at={5.4} className="wn-toast"><Check />3 files are as they were before.<b>Bring them back</b></On>
-    <Pointer x={537} y={306} legs={[{ at: 2.8, for: 0.9, x: -395, y: -87 }, { at: 0.4, for: 0.8, x: 150, y: 60 }]} press={[1.3, 3.85]} />
+    <On at={1.8} to={4.3} className="wn-time-acts"><b>Menu added</b>14:32<span className="wn-btn wn-btn-first">Go back to here</span></On>
+    <On at={4.6} className="wn-toast"><Check />Everything is as it was: Menu added.<b>Take that back</b></On>
+    <Pointer x={537} y={306} legs={[{ at: 0.6, for: 0.9, x: -20, y: 88 }, { at: 2.6, for: 0.8, x: 40, y: 38 }]} press={[1.6, 3.95]} />
   </>
 )
 

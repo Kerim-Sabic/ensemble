@@ -58,7 +58,7 @@ const made90: Checks = async (c) => {
     const thing = (over: Partial<Shown>, versions?: ShownVersion[]): Shown => ({ id: over.title || 'x', chatId: 'c', kind: 'page', title: 'x', at: 100, from: 'shown', version: versions?.at(-1)?.v || 1, ...over, ...(versions ? { versions } : {}) })
     const page = thing({ title: 'Page' }, [{ v: 1, at: 100_000, by: 'Ada', note: 'First' }, { v: 2, at: 200_000, by: 'Bo' }, { v: 3, at: 300_000, by: 'Ada' }])
     const one = madeIn([page], 50_000, 250_000)
-    same('made90: an answer shows the version it left, and says that it is not the newest', [one[0].at.v, one[0].newest, madeLine(one[0])], [2, false, 'Version 2 · Bo'])
+    same('made90: an answer shows the version it left, and says that it is not the newest', [one[0].at.v, one[0].newest, madeLine(one[0])], [2, false, 'Changed since · Bo'])
     same('made90: an answer before it was made shows nothing', madeIn([page], 1, 90_000), [])
     same('made90: in a teammate\'s own chat only what that teammate made', madeIn([page], 50_000, 250_000, 'Ada').map((m) => m.at.v), [1])
     same('made90: a file written as the answer ended still belongs to it', madeIn([page], 299_000, 299_500).map((m) => m.at.v), [3])
@@ -68,7 +68,7 @@ const made90: Checks = async (c) => {
     same('made90: a paper on its own is what was made', madeIn([mix[1]], 0, 200).map((m) => m.shown.title), ['plan'])
     const looks = { ...page, title: 'Prices', path: 'site/a.html', versions: [{ v: 1, at: 100, look: 'one.png' }, { v: 2, at: 200 }, { v: 3, at: 300, look: 'three.png' }] } as typeof page
     same('made90: how a thing put on show looked: that version, or the next one with a picture', [{ ts: 90, input: { path: 'site\\a.html' } }, { ts: 150, input: { title: 'Prices' } }, { ts: 90, input: { title: 'Other' } }].map((it) => pictureOf([looks], it)), ['one.png', 'three.png', undefined])
-    same('made90: the words', [madeLine(madeIn([thing({ by: 'Ada' })], 0, 200)[0]), madeLine(madeIn([thing({})], 0, 200)[0]), madeLine(madeIn([page], 50_000, 150_000)[0]), CARDS], ['First version · Ada', 'First version', 'Version 1 · Ada', 3])
+    same('made90: the words', [madeLine(madeIn([thing({ by: 'Ada' })], 0, 200)[0]), madeLine(madeIn([thing({})], 0, 200)[0]), madeLine(madeIn([page], 50_000, 150_000)[0]), CARDS], ['Ada', '', 'Changed since · Ada', 3])
 
     // ───────────── pictures, one after another, once it is still ─────────────
     const events: HubEvent[] = []

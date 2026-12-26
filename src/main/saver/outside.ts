@@ -1,10 +1,12 @@
 // Long output stays outside the conversation: the agent is given its short form (shorten.ts), the whole is a file it
 // can look into. Nothing is shortened unless the whole is safely on the disk.
 //
-// Kept in <data>/outside/<chat>/<agent>/<step>.txt, at most a week. The disk budget of the whole app decides what goes
-// earlier (Storage contract: `keeper`); until it is attached, this folder keeps itself under 300 MB.
+// Kept in <data>/outside/<chat>/<agent>/<step>.txt, at most a week and 300 MB. The disk budget of the whole app decides
+// what goes earlier (src/main/storage), and on a full drive nothing is written here: long output is then given whole.
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Kept, Level } from '@shared/storage'
+import type { Keeper } from '../storage/storage'
 import { kindOf, LIMITS, shorten, tidy, type Kind } from './shorten'
 
 /** Saves a whole text and says where, or null when it could not be saved. */
@@ -21,6 +23,8 @@ export interface Outside {
 const SHELLS = new Set(['Bash', 'PowerShell', 'BashOutput', 'TaskOutput'])
 /** The program cuts a shell's output here by itself and keeps the whole in a file of its own. */
 const LARGEST = 4 * 1024 * 1024
+/** What is written here without asking the disk budget first (its rule); a longer text is given as the program gives it. */
+const UNASKED = 1024 * 1024
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const wayTo = (file: string): string => `The whole output is in ${file} (line numbers as here). To see more, read those lines there instead of running the command again.`
@@ -111,20 +115,18 @@ const WEEK = 7 * 86_400_000
 const SURE = 3 * 86_400_000
 const MOST = 300 * 1024 * 1024
 
-export interface KeptText {
-  key: string
-  at: string
-  bytes: number
-  used: number
-  until: number
-  again: 'costly'
-  chatId: string
-}
-
 export class OutsideStore {
   private root: string
+  private level: (folder: string) => Level = () => 'ok'
   constructor(dataDir: string) {
     this.root = path.join(dataDir, 'outside')
+  }
+
+  /** Joins the disk budget of the app, and tidies up once the start is over. */
+  attach(storage: { keeper(k: Keeper): unknown; level(folder: string): Level }): void {
+    this.level = (folder) => storage.level(folder)
+    storage.keeper({ id: 'outside', what: 'long output of commands', list: () => this.list(), drop: (key) => this.drop(key) })
+    setTimeout(() => void this.tidyUp(), 45_000).unref?.()
   }
 
   folder(chatId: string, agentId: string): string {
@@ -135,7 +137,9 @@ export class OutsideStore {
     const dir = this.folder(chatId, agentId)
     return (name, text) => {
       try {
-        if (text.length > LARGEST) return null
+        // Characters are at most three bytes here.
+        if (text.length * 3 > UNASKED && Buffer.byteLength(text) > UNASKED) return null
+        if (this.level(dir) === 'full') return null
         fs.mkdirSync(dir, { recursive: true })
         const file = path.join(dir, `${name.replace(SAFE, '_').slice(-120)}.txt`)
         fs.writeFileSync(file, text, 'utf8')
@@ -147,8 +151,8 @@ export class OutsideStore {
   }
 
   /** What is kept, for the app's disk budget (Storage contract, `list`). */
-  async list(): Promise<KeptText[]> {
-    const out: KeptText[] = []
+  async list(): Promise<(Kept & { chatId: string })[]> {
+    const out: (Kept & { chatId: string })[] = []
     const names = async (dir: string, kind: 'dir' | 'file'): Promise<string[]> => {
       try {
         return (await fs.promises.readdir(dir, { withFileTypes: true })).filter((e) => (kind === 'dir' ? e.isDirectory() : e.isFile() && e.name.endsWith('.txt'))).map((e) => e.name)
