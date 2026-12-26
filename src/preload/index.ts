@@ -84,6 +84,7 @@ const METHODS = [
   'usageSpendHistory',
 
   'setChatLead',
+  'setYouDecide',
   'dequeue',
   'sendNow',
   'remoteInfo',

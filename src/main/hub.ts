@@ -172,13 +172,16 @@ import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { Engine } from './engine'
-import type { EngineHost } from './engine/part'
+import type { AskNow, ChatNow, EngineHost } from './engine/part'
+import { leaveCheck } from './engine/leave-check'
+import { clock as jobClock, pace } from './engine/resume'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { Storage, type StorageHost } from './storage/storage'
 import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
+import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
@@ -230,6 +233,8 @@ export interface HubHost {
   operator?: { engine: OperatorEngine; computer?: OperatorSandbox; roots?: string[]; openExternal?(url: string): void }
   /** The engine that carries jobs to their end (src/main/engine). Off until it is finished: then nothing of it is done, written or shown. */
   engine?: boolean
+  /** What only the system knows: whether it runs on its battery, whether a new version waits. */
+  outside?(): { battery?: boolean; update?: boolean }
 }
 
 const NEW_TITLE = 'New chat'
@@ -266,6 +271,10 @@ const LIGHT_LIMIT = 110_000
 const REVIEW_TALK = /\b(?:clips?|videos?|references?|footage|review(?:s|ed|ing)?|re-?attach\w*|natively?|full timeline|pictures?|frames?|sound|audio|continue|carry on|go on|keep going|resume|proceed|next(?: one)?|the rest|remaining|nastavi)\b/i
 const CONTINUE = /^\s*(?:please[ ,]+)?(?:continue|carry on|go on|keep going|resume|proceed|pick (?:it )?up|go ahead|nastavi)(?:\s+(?:where (?:you|we|they) left off|the (?:work|tasks)))?(?:[ ,]+please)?[.!\s]*$/i
 /** Signs that an agent's process died, as opposed to the agent failing at its work. */
+/** What the lead is told when the person hands its work over. */
+const awayNote = (until: number | null): string =>
+  `<away>\nThe person has handed this work over and is not here${until ? ` until about ${jobClock(until)}` : ' for now'}. Finish it without them. When you ask something, put the choice you recommend first and mark it as recommended: it is taken if nobody answers and it can be changed later. What costs money, sends, deletes or opens something waits for them: go on with the rest, and list at the end what waits.\n</away>`
+
 const DIED = /stopped unexpectedly|process exited|exited with code|terminated|ECONNRESET|EPIPE|spawn /i
 
 /**
@@ -536,7 +545,7 @@ export class Hub implements SessionHost {
   /** Accounts whose strongest model hit its own limit, and until when to stay off it. */
   private capped = new Map<string, number>()
   /** Tasks waiting for an account's allowance to refill, by task key. */
-  private parked = new Map<string, NodeJS.Timeout>()
+  private parked = new Map<string, { at: number; run(): void; timer: NodeJS.Timeout }>()
   /** Since when each running task has had nobody working on it, by chat and task id. */
   private staleSince = new Map<string, number>()
   /** Chats whose vault note is due to be brought up to date. */
@@ -921,7 +930,12 @@ export class Hub implements SessionHost {
       unavailable: (a) => this.unavailable(a),
       session: (chat, a) => this.session(chat, a),
       out: (chat, a) => this.outFrom(chat, a).length,
-      under: (chat, a) => this.underWay(chat, a),
+      under: (chat, a) => {
+        const u = this.underWay(chat, a)
+        // It waits for a provider, a refill or the minute after a restart: that is not nothing.
+        return this.engine.waits(chat.id) ? { ...u, tasks: Math.max(1, u.tasks) } : u
+      },
+      started: (chat) => this.engine.goal(chat),
       sweep: (chat) => this.sweepStale(chat),
       changed: (chat, checkpoint) => {
         // A goal that kept Go crazy going and is now over takes it with it.
@@ -1068,6 +1082,8 @@ export class Hub implements SessionHost {
     this.checkClaudeUpdate()
     void this.accounts.refresh().then(
       () => {
+        // After the chats have adopted a new version, below.
+        setImmediate(() => { if (!this.closing) this.engine.signedIn() })
         if (!updated && !restarted) return
         try {
           this.recalibrate({ spread: updated && olderThan(before, SPREAD_SINCE), resume: restarted })
@@ -1076,7 +1092,7 @@ export class Hub implements SessionHost {
           console.error('[recalibrate]', (e as Error).message)
         }
       },
-      () => {},
+      () => { if (!this.closing) this.engine.signedIn() },
     )
     // Keep plan usage fresh without spending any of it.
     this.failover.sweep(this.accounts.accounts.map((a) => a.id))
@@ -2439,7 +2455,7 @@ export class Hub implements SessionHost {
       configDir: account.configDir,
       saver,
       cwd: group?.worktree?.path || chat.cwd,
-      permission: chat.permission,
+      permission: session.level,
       model,
       effort: unsupported ? undefined : requested,
       speed,
@@ -3063,37 +3079,47 @@ export class Hub implements SessionHost {
   private park(task: Task, from: Account): boolean {
     const chat = this.chats.get(task.chatId)
     if (!chat) return false
+    // Work with a job waits for whichever suitable account refills first, however long that takes.
+    const job = this.engine.jobOf(chat.id)
     const times = this.accounts.accounts
-      .filter((a) => a.enabled && a.provider === from.provider && this.accounts.statuses.get(a.id)?.state === 'ready')
+      .filter((a) => a.enabled && (a.provider === from.provider || (!!job && this.settings.handover)) && this.engine.mayUse(chat, a) && this.accounts.statuses.get(a.id)?.state === 'ready')
       .map((a) => this.accounts.limitedUntil(a.id))
       .filter((t): t is number => !!t)
     const until = times.length ? Math.min(...times) : this.accounts.limitedUntil(from.id)
-    if (!until || until - Date.now() > 8 * 3600e3) return false
-    task.parkedUntil = until
-    this.setTask(task, 'queued')
-    const key = `${task.chatId}:${task.id}`
-    clearTimeout(this.parked.get(key))
-    this.parked.set(
-      key,
-      setTimeout(() => {
-        this.parked.delete(key)
-        const t = this.findTask(task.chatId, task.id)
-        if (!t || t.status !== 'queued' || !t.parkedUntil || !this.chats.has(task.chatId)) return
-        t.parkedUntil = undefined
-        // Whoever refilled first takes it, the same model where they have it.
-        const base = this.accounts.get(this.accounts.baseId(t.to))
-        if (base && this.accounts.limitedUntil(base.id)) {
-          const next = this.pick(chat, { exclude: [t.from], provider: base.provider })
-          if (next && !this.accounts.get(t.to)?.spawned) t.to = next.id
-        }
-        this.begin(t, 'the usage allowance ran out while this was under way, and it has refilled now. Some of it may already be done: check what exists before redoing anything.')
-      }, until - Date.now() + 60_000),
-    )
+    if (!until || (!job && until - Date.now() > 8 * 3600e3)) return false
+    this.putOff(task, until, 'the usage allowance ran out while this was under way, and it has refilled now. Some of it may already be done: check what exists before redoing anything.', pace.wait(60_000))
     const assigner = this.accounts.get(task.from)
     if (assigner) {
       this.session(chat, assigner).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `Nobody has allowance left right now, so "${task.title}" waits and starts by itself at ${clock(until)}.` })
     }
     return true
+  }
+
+  /** A task waits until `at` and then starts by itself: for an account that refills, or a provider that answers again. */
+  private putOff(task: Task, at: number, note: string, more = 0): void {
+    task.parkedUntil = at
+    task.holding = undefined
+    this.setTask(task, 'queued')
+    const key = `${task.chatId}:${task.id}`
+    clearTimeout(this.parked.get(key)?.timer)
+    const run = (): void => {
+      this.parked.delete(key)
+      const t = this.findTask(task.chatId, task.id)
+      const chat = this.chats.get(task.chatId)
+      if (!t || t.status !== 'queued' || !t.parkedUntil || !chat || this.closing) return
+      t.parkedUntil = undefined
+      // Whoever refilled first takes it, the same model where they have it.
+      const base = this.accounts.get(this.accounts.baseId(t.to))
+      if (base && this.accounts.limitedUntil(base.id)) {
+        const next = this.pick(chat, { exclude: [t.from], provider: base.provider }) || (this.engine.jobOf(chat.id) && this.settings.handover ? this.pick(chat, { exclude: [t.from] }) : null)
+        if (next && !this.accounts.get(t.to)?.spawned) {
+          t.to = next.id
+          if (next.provider !== base.provider) t.model = t.modelLabel = t.effort = t.modelWhy = undefined
+        }
+      }
+      this.begin(t, note)
+    }
+    this.parked.set(key, { at: at + more, run, timer: setTimeout(run, Math.min(2 ** 31 - 1, Math.max(1, at - Date.now() + more))) })
   }
 
   /** Whoever handed a task out says whether the model that did it was right for it. */
@@ -3875,7 +3901,7 @@ export class Hub implements SessionHost {
    * The Operator's spending and sending still go to the person, unless they turned that off.
    */
   decideForYou(session: AgentSession, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto: true }> | null {
-    if (session.chat.permission !== 'full') return null
+    if (session.level !== 'full') return null
     const input = (ask.input && typeof ask.input === 'object' ? ask.input : {}) as { what?: string; action?: string[]; errand?: string; site?: string }
     if (ask.toolName === OPERATOR_TOOL && operatorStillAsks(operatorStep({ title: ask.title, what: input.what, action: input.action }), this.settings.fullAccessAsk)) return null
     const summary = ask.title || ask.detail || `Use ${ask.toolName}`
@@ -3952,8 +3978,13 @@ ${task.brief}`.slice(0, 3000)
     return this.guard.stands(requestId)
   }
 
+  levelOf(chat: Chat): Chat['permission'] {
+    return this.engine.level(chat)
+  }
+
   registerAsk(requestId: string, ask: OpenAsk): void {
     this.asks.set(requestId, ask)
+    this.engine.asked(ask.session.chat.id)
   }
 
   dropAsk(requestId: string): void {
@@ -4511,6 +4542,9 @@ ${task.brief}`.slice(0, 3000)
         this.warmed = null
       }
     }
+    // "Finish this overnight": the work gets a goal, and is handed over with it (src/main/engine/resume.ts).
+    const handing = !goalIn && !loopIn && !cmd && !words && !scope && !control && !studying && !channel && !chat.watchId && !chat.shared && this.engine.on && this.lead(chat)?.id === account.id && handsOver(text)
+    if (handing && chat.goal?.status !== 'active') goalIn = { text }
     const eligible = !spots && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
@@ -4556,6 +4590,7 @@ ${task.brief}`.slice(0, 3000)
     // Signal the accepted explicit send before recovery or provider startup.
     if (launch && this.settings.launchAnimation !== false) this.emit({ type: 'crazy-launch', chatId: chat.id })
     // The team was cut short and you say "continue": everything that was under way is picked up.
+    if (!control) this.engine.spoke(chat.id)
     if (mode !== 'direct' && cut && toLead && !attachments.length && !goalIn && !control && text.length < 160 && CONTINUE.test(text)) {
       void this.resumeChat(chat.id, { said: { text: body, images, item } })
       this.touch(chat, text, true)
@@ -4653,8 +4688,13 @@ ${task.brief}`.slice(0, 3000)
     if (studying) body = studyNote({ topic: topicLine(studying), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, lead: toLead }) + body
     // A goal set in Ultra or Go crazy keeps that way of working for every round (Goal.mode).
     if (goalIn && toLead) body = this.auto.setGoal(chat, { ...goalIn, text: goalIn.text?.trim() || text + files, mode: mode === 'ultra' || mode === 'gocrazy' ? mode : undefined }, false, [item.id]).intro + body
+    if (handing) {
+      this.handedIn.add(chat.id)
+      body = `${awayNote(null)}\n\n${body}`
+      void this.engine.api.jobHandOver(chat.id).finally(() => this.handedIn.delete(chat.id))
+    }
     // A goal that was waiting on the user has its answer now.
-    else if (toLead) body = this.auto.userSpoke(chat) + body
+    else if (toLead && !goalIn) body = this.auto.userSpoke(chat) + body
     if (cut && toLead && !cut.told) {
       cut.told = true
       this.saveChats()
@@ -5928,10 +5968,10 @@ ${task.brief}`.slice(0, 3000)
           if (!this.chats.has(chat.id) || !this.accounts.get(account.id)) return
           // Waking an agent with no allowance left only turns the reports into an error: wait for the refill.
           const until = this.accounts.limitedUntil(account.id)
-          if (until) return this.wakeIn(chat, account, until - Date.now() + 30_000)
+          if (until) return this.wakeIn(chat, account, until - Date.now() + pace.wait(30_000))
           this.deliverWaiting(chat, account)
         },
-        Math.max(1000, ms),
+        Math.min(2 ** 31 - 1, Math.max(pace.wait(1000), ms)),
       ),
     )
   }
@@ -5961,7 +6001,7 @@ ${task.brief}`.slice(0, 3000)
    */
   private holdDry(chat: Chat, account: Account, entry: Waiting, until: number | null, decide = true): void {
     this.hold(chat, account, entry, false)
-    if (!this.waitTimers.has(`${chat.id}:${account.id}`)) this.wakeIn(chat, account, until ? until - Date.now() + 30_000 : this.wait(HOLD_MS))
+    if (!this.waitTimers.has(`${chat.id}:${account.id}`)) this.wakeIn(chat, account, until ? until - Date.now() + pace.wait(30_000) : this.wait(HOLD_MS))
     const lead = this.lead(chat)
     if (!decide || lead?.id !== account.id) return
     // The best placed teammate takes over by itself and gets all of it, or the chat is told once that everyone is out.
@@ -6552,12 +6592,26 @@ ${task.brief}`.slice(0, 3000)
       )
       return
     }
+    // The connection or the provider failed, not the work: with a job, what it was given is kept and tried again.
+    const again = ev.status === 'error' && mayRetry && !assignment?.handoff && pending.kind !== 'ask' && this.chats.has(chat.id) && !this.quiet.has(chat.id) ? this.engine.failed(session, pending, ev) : undefined
+    if (again?.why === 'outage' && !pending.taskId) {
+      const rows = [...new Set([...pending.itemIds, ...(pending.about || [])])]
+      for (const id of rows) session.patch(id, { queued: true })
+      const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: rows, user: pending.kind === 'user' }]
+      const kept = pieces.filter((x) => x.text.trim())
+      // Together with anything that comes meanwhile, as one message once it answers again.
+      const list = this.waiting.get(session.key) || []
+      const note = '<recovery>\nThe connection was lost partway through this. Look at what is already done before redoing anything, then carry on.\n</recovery>'
+      this.waiting.set(session.key, [...(list.some((w) => w.text === note) ? [] : [{ text: note, itemIds: [] }]), ...list, ...kept.map((x) => ({ text: x.text, itemIds: x.itemIds, user: x.user }))])
+      this.wakeIn(chat, session.account, again.at - Date.now())
+    }
     // Out of allowance while reading reports or the user's message: what it was given waits for
     // the refill, or for whoever takes over, rather than being lost with the failed reply.
     if (mayRetry && ev.status === 'error' && ev.reason === 'limit' && !pending.taskId && (pending.kind === 'team' || pending.kind === 'user') && this.chats.has(chat.id) && !this.quiet.has(chat.id)) {
-      for (const id of pending.itemIds) session.patch(id, { queued: true })
+      const rows = [...new Set([...pending.itemIds, ...(pending.about || [])])]
+      for (const id of rows) session.patch(id, { queued: true })
       // Kept piece by piece, so a message among them can still be taken back on its own.
-      const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: pending.itemIds, user: pending.kind === 'user' }]
+      const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: rows, user: pending.kind === 'user' }]
       const until = this.accounts.limitedUntil(session.account.id)
       const kept = pieces.filter((x) => x.text.trim())
       // Everything is held first, then it is decided once whether someone else takes it all.
@@ -6629,12 +6683,17 @@ ${task.brief}`.slice(0, 3000)
           this.setTask(task, 'cancelled', by ? `Stopped by ${by} before it finished.` : 'Stopped by the user before it finished.')
           // Whoever stopped it knows already.
           if (!by && !this.quiet.has(chat.id)) this.reportBack(task)
+        } else if (again?.why === 'outage') {
+          this.putOff(task, again.at, 'the connection was lost while this was under way, and is back. Some of it may already be done: check what exists before redoing anything.')
         } else if (mayRetry && ev.reason === 'limit' && this.moveTask(task, session.account, pending)) {
           // Someone with allowance left has picked it up; the assigner need not be woken.
         } else if (mayRetry && !task.handoff && ev.reason === 'other' && (task.modelWhy || task.model) && !task.escalated && this.escalate(task, session)) {
           // The cheaper model the app or the lead picked could not finish it: one more go, a step up.
         } else if (mayRetry && ev.reason === 'limit' && this.park(task, session.account)) {
           // It waits for the allowance to refill and starts by itself.
+        } else if (again) {
+          // Nobody knows when it refills: it is looked at again in a while.
+          this.putOff(task, again.at, 'the usage allowance ran out while this was under way. Some of it may already be done: check what exists before redoing anything.')
         } else {
           const why = !mayRetry ? 'Delivery uncertain. Check what was done before retrying.' :
             ev.reason === 'limit'
@@ -6664,7 +6723,7 @@ ${task.brief}`.slice(0, 3000)
     if (ev.status === 'done' && !session.account.spawned) this.reviewer.soon(chat, session.account.id)
     if (session.account.id === lead?.id && ev.status === 'done' && this.ultraRun.has(chat.id) && !goesOn && !session.busy && !session.state.queued && !this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')) this.markUltra(chat, null)
     // A goal in play, or a loop's run, brings its own news: the check's verdict, the loop ending.
-    const ownNews = this.auto.afterTurn(session, pending, ev) || pending.auto?.of === 'loop'
+    const ownNews = again?.why === 'outage' || this.auto.afterTurn(session, pending, ev) || pending.auto?.of === 'loop'
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn)
     const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
@@ -6896,7 +6955,8 @@ ${task.brief}`.slice(0, 3000)
       // Cut by the app's own "restart to update" (never by an ordinary quit): only the tasks cut at this start go again.
       const cutNow = this.cutNow.get(chat.id)
       // And only work that was under way shortly before that restart: a chat that last moved long ago was not cut by it.
-      const cut = opts.resume && !!chat.recovery && !!cutNow && Date.now() - cutNow.at < UPDATE_RESUME_MS
+      // A job goes on through its own door (src/main/engine/resume.ts), and only there.
+      const cut = opts.resume && !this.engine.jobOf(chat.id) && !!chat.recovery && !!cutNow && Date.now() - cutNow.at < UPDATE_RESUME_MS
       const moved = opts.spread && (chat.agents || []).some((a) => !a.spawned?.gone) ? this.respread(chat) : 0
       if (!moved && !cut) continue
       this.openChat(chat.id)
@@ -10015,9 +10075,174 @@ ${task.brief}`.slice(0, 3000)
       evidence: (chatId, ref) => this.evidence(chatId, ref),
       results: () => this.results,
       storage: () => this.storage,
-      times: () => this.times,
+      times: () => this.commandTimes(),
       rows: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.items || [],
+
+      now: (chat) => this.chatNow(chat),
+      relevel: (chatId) => { for (const x of this.sessionsOf(chatId)) void x.setPermission() },
+      updating: () => {
+        const at = readJson<{ at?: number } | null>(this.file('update-restart.json'), null)?.at
+        return !!at && Date.now() - at < UPDATE_RESUME_MS
+      },
+      bootedAfter: (at) => at > 0 && Date.now() - os.uptime() * 1000 > at,
+      resume: async (chatId, tasks, pressed) => {
+        const chat = this.chats.get(chatId)
+        if (!chat) return ''
+        let said = ''
+        // A task can be on disk as finished a moment before its report is: what nobody was told is told now.
+        for (const t of this.tasksOf(chatId)) {
+          if (!tasks.includes(t.id) || t.handoff || (t.status !== 'done' && t.status !== 'failed')) continue
+          if (!this.sessionsOf(chatId).some((x) => x.items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id))) this.reportBack(t)
+        }
+        if (chat.recovery) {
+          const mine = chat.recovery.tasks.filter((t) => tasks.includes(t))
+          const locked = this.tasksOf(chatId).some((t) => t.handoff && t.status === 'interrupted' && !t.recoveryDismissed)
+          // What needs the person's own look first is theirs to continue: the offer stays in the chat.
+          if (locked || this.blockedHandoff(chatId)) said = 'A protected assignment was cut short. Look at what it did, then press Continue in the chat.'
+          else await this.resumeChat(chatId, { only: mine, agents: [...chat.recovery.agents] })
+        }
+        if (!said) this.auto.goOn(chat, pressed)
+        // Nothing was cut in the middle, but it was not over either: the lead takes it up again.
+        const now = this.chatNow(chat)
+        if (!said && !now.busy && !now.open && !now.held && chat.goal?.status !== 'active' && (now.unread || (now.last && now.last !== 'done'))) this.takeUp(chat)
+        return said
+      },
+      takeUp: (chat) => this.takeUp(chat),
+      overdue: () => {
+        for (const [, p] of [...this.parked]) if (p.at <= Date.now()) { clearTimeout(p.timer); p.run() }
+        for (const [key, at] of [...this.waitDue]) {
+          const s = this.sessions.get(key)
+          if (s && at <= Date.now()) this.wakeIn(s.chat, s.account, 0)
+        }
+        this.failover.sweep(this.accounts.accounts.map((a) => a.id))
+      },
+      dropHeld: (chatId) => {
+        for (const [key, p] of [...this.parked]) if (key.startsWith(`${chatId}:`)) { clearTimeout(p.timer); this.parked.delete(key) }
+        for (const [key, t] of [...this.waitTimers]) if (key.startsWith(`${chatId}:`)) { clearTimeout(t); this.waitTimers.delete(key); this.waitDue.delete(key) }
+      },
+      providerName: (a) => PROVIDER_NAMES[a.provider],
+      other: (chat) => {
+        const lead = this.lead(chat)
+        const next = lead && this.pick(chat, { exclude: this.accounts.accounts.filter((a) => a.provider === lead.provider).map((a) => a.id) })
+        return next ? { id: next.id, name: next.name } : undefined
+      },
+      hand: (chat, accountId) => {
+        const next = this.accounts.get(accountId)
+        const lead = this.lead(chat)
+        if (!next?.enabled || !this.accounts.isReady(next.id)) return 'They cannot take it right now. Look at the accounts.'
+        const text = lead ? this.session(chat, lead).lastUserText() : ''
+        void this.setChatLead(chat.id, next.id).then(() => { if (text) this.send({ chatId: chat.id, to: next.id, text }) }).catch((e) => console.error('[ask someone else]', (e as Error).message))
+        return undefined
+      },
+      leaving: async (chat) => {
+        const team = this.teamOf(chat).filter((a) => !a.spawned && a.provider !== 'operator' && this.engine.mayUse(chat, a))
+        const lead = this.lead(chat)
+        const asks = this.chatNow(chat).asks
+        const count = (kind: string): number => asks.filter((a) => a.kind === kind).length
+        const disk = await fs.promises.statfs(chat.cwd).then((x) => ({ free: x.bavail * x.bsize, need: 5 * 1024 ** 3 }), () => undefined)
+        const out = this.host.outside?.() || {}
+        return leaveCheck({
+          accounts: team.map((a) => {
+            const s = this.accounts.supply(a.id)
+            const until = this.accounts.limitedUntil(a.id)
+            return { id: a.id, name: a.name, signedIn: this.accounts.isReady(a.id), lead: a.id === lead?.id, ...(until || s.state === 'out' ? { out: until || s.until || 0 } : {}) }
+          }),
+          disk, permission: chat.permission, asks: { questions: count('question'), permissions: count('permission'), signins: count('signin') },
+          ...(this.host.demo ? {} : { startsItself: this.settings.launchAtLogin, stays: this.settings.keepRunning }), ...out, clock: jobClock,
+        })
+      },
+      finish: (chat, until, job) => {
+        const lead = this.lead(chat)
+        if (!lead) return
+        const s = this.session(chat, lead)
+        // Said in the message itself: the lead has read it there.
+        if (this.handedIn.delete(chat.id)) return
+        const note = awayNote(until)
+        const g = chat.goal
+        if (g?.status === 'active') return void (s.busy && !s.nudge(note) && this.hold(chat, lead, { text: note, itemIds: [] }, false))
+        if (g?.status === 'paused' || g?.status === 'blocked') return void this.auto.goalAction(chat, 'resume').then(() => this.hold(chat, lead, { text: note, itemIds: [] }, false))
+        const text = s.lastUserText().trim()
+        if (text) this.auto.finish(chat, { text, doneWhen: 'Everything that was asked for is done and was checked.' }, note, job.cause)
+      },
+      answer: (ask, answers, how, note) => {
+        const s = this.asks.get(ask.requestId)?.session
+        s?.patch(ask.itemId, { decided: how })
+        if (ask.kind === 'permission') this.respondPermission(ask.requestId, 'deny', note)
+        else this.respondQuestion(ask.requestId, answers)
+      },
+      tell: (chatId, title, body) => {
+        const chat = this.chats.get(chatId)
+        if (chat) this.tell(title, body, chat, this.lead(chat)?.id)
+      },
     }
+  }
+
+  /** Chats whose hand-over was said in a message: that message carries the note. */
+  private handedIn = new Set<string>()
+
+  /** The lead goes on after a restart, with whatever it had not read yet. */
+  private takeUp(chat: Chat): void {
+    const lead = this.lead(chat)
+    if (!lead) return
+    const left = this.takeWaiting(chat, lead)
+    this.session(chat, lead).enqueue({ kind: 'team', text: `<recovery>\nEnsemble was closed before this work was finished, and is open again. Look at what is already done before redoing anything, then carry on from where it stopped.${left.text ? ' What follows reached you before that, and you had not read it.' : ''}\n</recovery>\n\n${left.text}`.trimEnd(), origin: { kind: 'peer', name: 'Ensemble' }, itemIds: left.itemIds })
+  }
+
+  /** What is going on in a chat at this moment (engine/part.ts), read from what is there. */
+  private chatNow(chat: Chat): ChatNow {
+    const asks: AskNow[] = []
+    for (const [requestId, a] of this.asks) {
+      if (a.session.chat.id !== chat.id || (a.kind !== 'question' && a.kind !== 'permission')) continue
+      const it = a.session.items.findLast((i) => i.id === a.itemId)
+      if (it?.kind !== 'question' && it?.kind !== 'permission' && it?.kind !== 'signin') continue
+      asks.push({
+        requestId, itemId: it.id, agentId: a.session.account.id, taskId: a.session.currentTaskId, kind: it.kind, at: it.ts,
+        what: it.kind === 'question' ? it.questions.map((q) => q.question).join(' ') : it.kind === 'permission' ? it.title : `Sign in to ${it.site}`,
+        ...(it.kind === 'question' ? { questions: it.questions } : {}),
+      })
+    }
+    const sessions = this.sessionsOf(chat.id)
+    const asking = new Set(asks.map((a) => a.agentId))
+    let gathering = false
+    let held = false
+    for (const s of sessions) {
+      const due = this.waitDue.get(s.key)
+      if (due === undefined || !(this.waiting.get(s.key) || []).length) continue
+      // What gathers for a few seconds before it is read is on its way.
+      if (due - Date.now() > this.wait(GATHER_MS) + 1000 || this.accounts.limitedUntil(s.account.id) || this.engine.waits(chat.id)) held = true
+      else gathering = true
+    }
+    const tasks = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
+    if (tasks.some((t) => t.parkedUntil)) held = true
+    const open = tasks.some((t) => !t.parkedUntil && !t.waitingOn?.length)
+    const lead = this.lead(chat)
+    const rows = lead ? this.sessions.get(`${chat.id}:${lead.id}`)?.items || [] : []
+    const last = rows.findLast((i) => i.kind === 'turn')
+    const bad = last?.kind === 'turn' && last.status === 'error' ? rows.findLast((i) => i.kind === 'notice' && i.level === 'error') : undefined
+    const refills = [...tasks.map((t) => t.parkedUntil), ...this.teamOf(chat).filter((a) => !a.spawned && this.engine.mayUse(chat, a)).map((a) => this.accounts.limitedUntil(a.id))].filter((t): t is number => !!t)
+    return {
+      busy: gathering || sessions.some((s) => (s.busy || s.state.queued > 0) && !asking.has(s.account.id)),
+      asks, held, open: open || (tasks.length > 0 && !held),
+      refill: refills.length ? Math.min(...refills) : undefined,
+      commands: sessions.some((s) => this.own.waits(s.key)),
+      // Fixer's repair queue, once it is in (10.0, part D).
+      repairing: !!(this as { repairs?: { busy(chatId: string): boolean } }).repairs?.busy(chat.id),
+      cut: !!chat.recovery?.tasks.length,
+      unread: !!lead && this.waitDue.get(`${chat.id}:${lead.id}`) === undefined && (this.waiting.get(`${chat.id}:${lead.id}`) || []).length > 0,
+      last: last?.kind === 'turn' ? last.status : undefined,
+      error: bad?.kind === 'notice' ? bad.text : undefined,
+    }
+  }
+
+  /** "You decide": questions in this chat that can be changed later are answered by the app, and listed. */
+  setYouDecide(chatId: string, on: boolean): Chat {
+    const chat = this.need(chatId)
+    if (on) chat.youDecide = true
+    else delete chat.youDecide
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
+    if (on) this.engine.asked(chatId)
+    return chat
   }
 
   private closing?: Promise<void>
@@ -10067,7 +10292,7 @@ ${task.brief}`.slice(0, 3000)
     void this.connectors.colab.close()
     if (this.timer) clearInterval(this.timer)
     for (const t of this.waitTimers.values()) clearTimeout(t)
-    for (const t of this.parked.values()) clearTimeout(t)
+    for (const p of this.parked.values()) clearTimeout(p.timer)
     for (const t of this.sweeps.values()) clearTimeout(t)
     // Notes that were due are written now rather than lost.
     for (const [id, t] of this.noteTimers) {

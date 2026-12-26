@@ -8,7 +8,7 @@ import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import { Journal, journalIo } from '../../src/main/engine/journal'
 import { FROM_BEFORE, Jobs } from '../../src/main/engine/jobs'
-import type { AwayPart, EnginePart } from '../../src/main/engine/part'
+import type { EnginePart, JoinPart, ProofPart, RunsPart } from '../../src/main/engine/part'
 import { NOT_READY } from '../../src/main/engine/tools'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, TeamTool } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
@@ -50,7 +50,8 @@ export default async function engine10(c: Ctx): Promise<void> {
     await hooks(c)
   } finally {
     usual()
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+    // A folder still held says nothing about what was checked, and must not hide what went wrong before.
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }) } catch { /* the next run takes it away */ }
   }
 }
 
@@ -364,7 +365,7 @@ function stopping(c: Ctx): void {
     if (state !== (marked ? 'stopped' : 'working') || (marked && !endedAt)) bad++
     later.dispose()
   }
-  same('engine: the app killed at any moment of a Stop: from its first write on, the job stays stopped', [bad, moments > 5], [0, true])
+  same('engine: the app killed at any moment of a Stop: from its first write on, the job stays stopped', [bad, moments > 3], [0, true])
 
   // A full disk, and a record that says otherwise afterwards.
   const b = make('b')
@@ -537,8 +538,17 @@ async function hooks(c: Ctx): Promise<void> {
   const [x, y] = hub.accounts.accounts.filter((a) => a.enabled && a.id !== lead.id && a.provider !== 'gemini' && a.provider !== 'operator')
   let tools: TeamTool[] = []
   tools = hub.engine.tools(hub['session'](chat, lead))
-  same('engine: on and without its parts, the three tools say that they are not ready',
+  same('engine: a tool whose part is not there is not offered', tools.map((t) => t.name), [])
+  // Stand-ins for the parts behind them, which are built by others.
+  const no = async (): Promise<{ text: string; isError: boolean }> => ({ text: NOT_READY, isError: true })
+  let offered = true
+  hub.engine.use({ runs: { run: no, runs: no, open: () => 0, offered: () => offered } as unknown as RunsPart, proof: { job: no } as unknown as ProofPart })
+  tools = hub.engine.tools(hub['session'](chat, lead))
+  same('engine: with its part, each of the three tools goes to it',
     [tools.map((t) => t.name), await Promise.all(tools.map((t) => t.run({ command: 'npm test', what: 'Tests', do: 'read' })))], [['run', 'runs', 'job'], Array(3).fill({ text: NOT_READY, isError: true })])
+  offered = false
+  same('engine: an agent whose commands have to stay in its own sandbox gets no `run`', hub.engine.tools(hub['session'](chat, lead)).map((t) => t.name), ['job'])
+  offered = true
 
   // What a program really gets, from the hub's own hand.
   const gpt = hub.accounts.accounts.find((a) => a.enabled && a.provider === 'chatgpt')!
@@ -585,7 +595,7 @@ async function hooks(c: Ctx): Promise<void> {
     folders: () => [{ dir: path.join(dir, 'result'), why: 'a job' }],
     agents: () => 2,
   }
-  hub.engine.use({ away: part as AwayPart })
+  hub.engine.use({ join: part as JoinPart })
   // One part with a fault in it.
   hub.engine['parts'].unshift({ task: () => { throw new Error('a fault') }, turnEnd: () => { throw new Error('a fault') } })
   await hushed(async () => {

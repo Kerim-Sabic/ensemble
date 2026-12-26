@@ -11,6 +11,7 @@ import { Orb } from '../Orb'
 import { Inspector } from '../Inspector'
 import { Transcript } from './Transcript'
 import { Composer } from './Composer'
+import { JobLine } from '../job/JobLine'
 import { AutoBar } from './AutoBar'
 import { NetworkStrip, UltraEdge, UltraMark } from '../ultra/Ultra'
 import { OverflowChip, usePhases, working } from '../ultra/Team'
@@ -170,6 +171,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
 const Tabs = memo(AgentTabs)
 const Strip = memo(NetworkStrip)
 const Bar = memo(AutoBar)
+const Job = memo(JobLine)
 const Box = memo(Composer)
 const Panel = memo(Inspector)
 
@@ -196,6 +198,7 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
         <div className={chatId ? 'contents' : 'launchpad calm'}>
           {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : <EmptyState />}
+          {chatId && <Job key={'job' + chatId} chatId={chatId} />}
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}

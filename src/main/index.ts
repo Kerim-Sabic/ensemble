@@ -810,7 +810,12 @@ function registerIpc(): void {
     },
     openChatPart: (key: string) => parts.next(key),
     checkActivity: (chatId: string, accountId: string, includeSettled?: boolean) => hub.checkActivity(chatId, accountId, includeSettled === true),
-    updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
+    updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => {
+      const chat = hub.updateChat(id, patch)
+      // The person's own press in the window is the one thing that gives a running job more access.
+      if (patch.permission !== undefined) hub.engine.raised(chat.id)
+      return chat
+    },
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),
     usageLedger: async (days?: number) => hub.usageLedger(typeof days === 'number' ? days : 90),
@@ -833,7 +838,13 @@ function registerIpc(): void {
     },
     usageSpendHistory: async (action: 'read' | 'cancel') => hub.spend.history(action === 'cancel' ? 'cancel' : 'read'),
 
-    setChatLead: (id: string, accountId: string, retry?: boolean) => hub.setChatLead(id, accountId, !!retry),
+    setChatLead: async (id: string, accountId: string, retry?: boolean) => {
+      const chat = await hub.setChatLead(id, accountId, !!retry)
+      // Their own press: whoever they put in charge may work on the job that runs.
+      hub.engine.raised(chat.id, accountId)
+      return chat
+    },
+    setYouDecide: (id: string, on: boolean) => hub.setYouDecide(String(id), on === true),
     dequeue: async (chatId: string, accountId: string, itemId: string) => hub.takeBack(String(chatId), String(accountId), String(itemId)),
     sendNow: async (chatId: string, accountId: string, itemId: string, allowStop?: boolean) => hub.sendNow(String(chatId), String(accountId), String(itemId), allowStop === true),
     remoteInfo: async () => hub.remote.info(),
@@ -1328,7 +1339,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       version: app.getVersion(),
       demo: DEMO,
       // Only to build against: the scripted team, asked for by hand.
-      engine: DEMO && process.env.ENSEMBLE_ENGINE === '1',
+      engine: process.env.ENSEMBLE_ENGINE !== '0',
+      outside: () => ({ ...(process.platform === 'win32' || process.platform === 'darwin' ? { battery: powerMonitor.isOnBatteryPower() } : {}), update: updateStatus?.state === 'ready' }),
       trial: TRIAL,
       mica: MICA,
       emit: send,
