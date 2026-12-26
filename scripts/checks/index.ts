@@ -156,9 +156,11 @@ import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import engine10 from './engine10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
+import { attack as storageAttack, inApp as storageInApp, room as storageRoom } from './storage10'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
 import backAgain from './cleanup82-back'
@@ -340,4 +342,8 @@ export const CHECKS: [string, Checks][] = [
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
+  ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
+  ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
+  ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
 ]
