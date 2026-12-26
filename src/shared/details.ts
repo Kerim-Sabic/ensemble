@@ -1,0 +1,76 @@
+// Small everyday things (10.0): the rules behind them, kept apart from the screen so they can be checked.
+
+// ───────────── just start typing ─────────────
+
+/** Whether a key pressed with nothing chosen is the first letter of a message. Space is for buttons and scrolling. */
+export const startsMessage = (e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; altGraph?: boolean }): boolean => {
+  if (e.key === ' ' || (e.key.length !== 1 && e.key !== 'Dead')) return false
+  // AltGr writes letters on many keyboards, and Windows reports it as Ctrl and Alt together.
+  return !!e.altGraph || (!e.ctrlKey && !e.metaKey && !e.altKey)
+}
+
+// ───────────── one press answers ─────────────
+
+/** How long a pressed answer can still be taken back. */
+export const TAKE_BACK_MS = 5000
+
+/** Words about things that cannot be taken back once an agent has done them. */
+const FINAL = /\b(delete|erase|remove|drop|wipe|purge|destroy|overwrite|replace|reset|discard|uninstall|revoke|publish|post|send|e-?mail|deploy|release|push|force|merge|migrate|pay|buy|purchase|order|book|charge|spend|subscribe|cancel|submit|sign|transfer|go live|permanent(ly)?|irreversibl[ey]|cannot be undone)(s|d|ed|ing)?\b/i
+
+export interface Asked {
+  question: string
+  multiSelect?: boolean
+  options: { label: string; description?: string }[]
+}
+
+/**
+ * Whether one press may answer: one question with one choice, and nothing in it that sounds final. Anything else
+ * is picked first and sent with the button. Approvals are another card and never come here.
+ */
+export const onePress = (questions: Asked[]): boolean => {
+  const [q] = questions
+  if (questions.length !== 1 || !q || q.multiSelect || !q.options.length) return false
+  return !FINAL.test([q.question, ...q.options.flatMap((o) => [o.label, o.description || ''])].join('\n'))
+}
+
+/** Answers on their way: pressed, and not yet given. Lives outside the card, which may scroll away meanwhile. */
+export class HeldAnswers {
+  private held = new Map<string, { label: string; until: number; timer: ReturnType<typeof setTimeout> }>()
+  private watchers = new Set<() => void>()
+
+  constructor(private readonly ms = TAKE_BACK_MS) {}
+
+  /** Holds `label` for this request; a second press takes the place of the first and starts the time again. */
+  hold(id: string, label: string, give: () => void): void {
+    this.drop(id)
+    const timer = setTimeout(() => {
+      this.held.delete(id)
+      this.tell()
+      give()
+    }, this.ms)
+    this.held.set(id, { label, until: Date.now() + this.ms, timer })
+    this.tell()
+  }
+
+  /** Taken back: nothing is given. */
+  takeBack = (id: string): void => {
+    if (this.drop(id)) this.tell()
+  }
+
+  get = (id: string): { label: string; until: number } | undefined => this.held.get(id)
+
+  watch = (on: () => void): (() => void) => {
+    this.watchers.add(on)
+    return () => void this.watchers.delete(on)
+  }
+
+  private drop(id: string): boolean {
+    const was = this.held.get(id)
+    if (was) clearTimeout(was.timer)
+    return this.held.delete(id)
+  }
+
+  private tell(): void {
+    for (const on of this.watchers) on()
+  }
+}

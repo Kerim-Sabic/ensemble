@@ -8,6 +8,7 @@ import { ReviewEstimate } from './composer/ReviewEstimate'
 import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestResult'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
+import { startsMessage } from '@shared/details'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { soundFile, type SoundReach } from '@shared/media'
 import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
@@ -903,6 +904,21 @@ export function Composer() {
     const onKey = (e: KeyboardEvent): void => {
       const s = useStore.getState()
       if (s.modal || s.viewer || keys.current.choosing || e.defaultPrevented) return
+      // Just start typing: with no box chosen, the first letter opens the message box and lands in it.
+      if (startsMessage({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, altGraph: e.getModifierState('AltGraph') })) {
+        const el = ref.current
+        const t = e.target as HTMLElement | null
+        if (!el || t === el || !s.settings.onboarded || e.isComposing) return
+        if (t?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"], .ws-stage') || document.querySelector(OVER)) return
+        // B and P already do something while a result is on show.
+        if (/^[bp]$/i.test(e.key) && document.querySelector('[data-rv]')) return
+        // Only a box that can be seen: not under a page that covers the window, and not in a view that is hidden.
+        const at = el.getBoundingClientRect()
+        if (document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2) !== el) return
+        el.focus()
+        el.setSelectionRange(el.value.length, el.value.length)
+        return
+      }
       // Esc stops the work from anywhere in the chat, as the Stop button does. Not while a menu or
       // dialog is open (Esc is theirs), not mid-way through composing a character, and not from
       // another text field, which uses Esc for itself.
@@ -1447,6 +1463,7 @@ export function Composer() {
             rows={1}
             autoFocus
             data-asks-side
+            data-composer
             readOnly={enhancing}
             aria-busy={enhancing || undefined}
             disabled={!target || gone}

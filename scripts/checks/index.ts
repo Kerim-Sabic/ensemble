@@ -2,6 +2,7 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
+import details10 from './details10'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
 import side90 from './side90'
@@ -334,4 +335,5 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
 ]
