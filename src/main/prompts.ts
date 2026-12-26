@@ -1214,7 +1214,7 @@ export function memberBriefing(ctx: BriefingContext): string {
       : ''
   const tools = ctx.hasTools
     ? `
-- Before a task that touches something shared, read the team board (\`board_read\`): it holds what the team has agreed. Pin what you settle for others with \`board_post\`.
+- Before a task that touches something shared, look at the team board (\`board_read\`; with a title, that note in full): it holds what the team has agreed. Pin what you settle for others with \`board_post\`.
 - Go straight to whoever owns what you need, whoever started them, not through the lead: \`roster\` says what each is for. \`ask\` puts a question and waits for the answer. Use it when a choice would change the work and only they can settle it, or when they know something you need.
 - When you find something another agent's part depends on (a changed interface, a bug in their area), tell them right away with \`message\`. Skip acknowledgements and thanks.`
     : ''

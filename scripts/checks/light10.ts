@@ -119,8 +119,35 @@ async function services(c: Ctx): Promise<void> {
   } finally { await hub.dispose() }
 }
 
+/** 3. The board: a list first, then the note that is wanted. */
+async function board(c: Ctx): Promise<void> {
+  const { hub } = await c.freshHub('light10-board')
+  try {
+    const h = hub as unknown as { session(chat: unknown, a: unknown): AgentSession; lead(chat: unknown): { id: string }; toolsFor(s: AgentSession): TeamTool[]; boardHint(chat: unknown): string; boardOf(id: string): { title: string; ts: number }[] }
+    const chat = hub.createChat({ cwd: c.work })
+    const tools = h.toolsFor(h.session(chat, h.lead(chat)))
+    const call = async (name: string, args: object): Promise<string> => String(await tools.find((t) => t.name === name)!.run(args as Record<string, unknown>))
+    c.same('An empty board says so', await call('board_read', {}), 'The team board is empty.')
+    const long = `The port is 4117.\n${'A detail nobody else needs. '.repeat(120)}`
+    for (let i = 1; i <= 14; i++) await call('board_post', { title: `Note ${i}`, text: long })
+    await call('board_post', { title: 'API contract', text: '\n# \nPOST /orders returns 201.\nThe body is JSON.' })
+    h.boardOf(chat.id).forEach((n, i) => { n.ts = Date.now() - (20 - i) * 60_000 })
+    const list = await call('board_read', {})
+    c.check('Without a title: every note in a line, with who, when and its first words, the latest first', list.split('\n').length === 16 && /^- "API contract" \(.+ago\): POST \/orders returns 201\.$/m.test(list) && list.indexOf('API contract') < list.indexOf('Note 14') && !list.includes('The body is JSON') && list.length < 1800, list.slice(0, 400))
+    const one = await call('board_read', { title: ' "api Contract" ' })
+    c.check('With a title: that note in full and no other', one.includes('The body is JSON.') && !one.includes('4117'))
+    c.check('Note 1 is Note 1, not Note 10 to 14', (await call('board_read', { title: 'Note 1' })).split('## ').length === 2)
+    const several = await call('board_read', { title: 'note' })
+    c.check('A word that fits many gives the latest three and names the rest', several.split('## ').length === 4 && several.includes('Also: "Note 11"'))
+    c.check('A title that is not there gives the list', /^Nothing is pinned as "Ports"\.\n\nPinned/.test(await call('board_read', { title: 'Ports' })))
+    const hint = h.boardHint(chat)
+    c.check('A task points at the titles, the latest twelve', hint.includes('"API contract"') && hint.includes('and 3 older') && !hint.includes('4117') && hint.length < 420, hint)
+  } finally { await hub.dispose() }
+}
+
 const light10: Checks = async (c) => {
   await briefings(c)
   await services(c)
+  await board(c)
 }
 export default light10

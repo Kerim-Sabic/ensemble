@@ -7771,18 +7771,30 @@ ${task.brief}`.slice(0, 3000)
     return `${had ? 'Updated' : 'Pinned'} "${title}" on the team board. Everyone in this chat sees it with their next task and can read it with board_read.`
   }
 
-  private boardText(chat: Chat): string {
-    const list = this.boardOf(chat.id)
+  /** Without a title: what is pinned, a line each, the latest first. With one: that note in full. */
+  private boardText(chat: Chat, title = ''): string {
+    const list = [...this.boardOf(chat.id)].sort((a, b) => b.ts - a.ts)
     if (!list.length) return 'The team board is empty.'
-    const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
-    return list.map((n) => `## ${n.title}\n(${name(n.author)}, ${ago(n.ts)})\n${n.text}`).join('\n\n')
+    const by = (n: BoardNote): string => `${this.accounts.get(n.author)?.name || 'a teammate'}, ${ago(n.ts)}`
+    const plain = (s: string): string => s.trim().replace(/^["'“]+|["'”.]+$/g, '').replace(/\s+/g, ' ').toLowerCase()
+    const want = plain(title)
+    const lines = `Pinned on the team board, the latest first. board_read with a title gives that note in full.\n${list
+      .map((n) => `- "${n.title}" (${by(n)}): ${truncate((n.text.split(/\r?\n/).find((l) => /[\p{L}\p{N}]/u.test(l)) || '').trim(), 120)}`).join('\n')}`
+    if (!want) return lines
+    const exact = list.filter((n) => plain(n.title) === want)
+    const hits = exact.length ? exact : list.filter((n) => plain(n.title).includes(want))
+    if (!hits.length) return `Nothing is pinned as "${truncate(title.trim(), 80)}".\n\n${lines}`
+    // Several that fit: the latest three in full, the rest by title.
+    const rest = hits.slice(3).map((n) => `"${n.title}"`).join(', ')
+    return hits.slice(0, 3).map((n) => `## ${n.title}\n(${by(n)})\n${n.text}`).join('\n\n') + (rest ? `\n\nAlso: ${rest}.` : '')
   }
 
   /** What is pinned, in one line, to go with a task so the agent knows to look. */
   private boardHint(chat: Chat): string {
-    const list = this.boardOf(chat.id)
+    const list = [...this.boardOf(chat.id)].sort((a, b) => b.ts - a.ts)
     if (!list.length) return ''
-    return `\n\nPinned on the team board (read with board_read before you start): ${list.map((n) => `"${n.title}"`).join(', ')}.`
+    const shown = list.slice(0, 12)
+    return `\n\nPinned on the team board, the latest first (board_read with a title gives one in full; read those your work touches before you start): ${shown.map((n) => `"${n.title}"`).join(', ')}${list.length > shown.length ? ` and ${list.length - shown.length} older` : ''}.`
   }
 
   // ----- chats brought in from Claude Code -----
@@ -8378,9 +8390,9 @@ ${task.brief}`.slice(0, 3000)
       },
       {
         name: 'board_read',
-        description: "Read this chat's team board: what the team has pinned as agreed (interfaces, names, file ownership, decisions). Read it before starting a task that touches something shared.",
-        schema: {},
-        run: async () => this.boardText(chat),
+        description: "Read this chat's team board: what the team has pinned as agreed (interfaces, names, file ownership, decisions). Without a title: the list, a line each. With a title: that note in full.",
+        schema: { title: z.string().optional().describe('The note to read in full') },
+        run: async (a) => this.boardText(chat, String(a.title || '')),
       },
       {
         name: 'ask',
