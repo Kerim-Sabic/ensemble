@@ -131,14 +131,19 @@ function Title({ result, current, tiny, onPick }: { result: ResultState; current
   const { shown, kept } = result
   const Icon = KIND_ICON[current.kind]
   const now = Date.now()
-  const inner = (
-    <>
-      {!tiny && <Icon className="size-4 shrink-0 text-ink-3" strokeWidth={1.75} />}
-      <span className="min-w-0 truncate text-[13px] font-semibold text-ink">{current.title}</span>
-    </>
+  // The file's own mark is also its handle: dragging it takes a copy out, to the desktop or into a mail.
+  const mark = tiny ? null : current.full ? (
+    <span draggable data-drag-path={current.full} title="Drag to take a copy" className="no-drag -mr-1 ml-1 grid size-6 shrink-0 cursor-grab place-items-center rounded-[6px] hover:bg-hover">
+      <Icon className="size-4 text-ink-3" strokeWidth={1.75} />
+    </span>
+  ) : (
+    <Icon className="ml-2 size-4 shrink-0 text-ink-3" strokeWidth={1.75} />
   )
-  if (shown.length < 2) return <div className="flex h-7 min-w-0 items-center gap-2 px-2" data-rv-title title={current.title}>{inner}</div>
+  const inner = <span className="min-w-0 truncate text-[13px] font-semibold text-ink">{current.title}</span>
+  if (shown.length < 2) return <>{mark}<div className="flex h-7 min-w-0 items-center gap-2 px-2" data-rv-title title={current.title}>{inner}</div></>
   return (
+    <>
+    {mark}
     <List trigger={
       <button className="rv-focus no-drag flex h-7 min-w-0 items-center gap-2 rounded-[8px] pr-1.5 pl-2 hover:bg-hover data-[state=open]:bg-hover" data-rv-title title={current.title} aria-label={`${current.title}. ${shown.length} things on show`}>
         {inner}
@@ -150,6 +155,7 @@ function Title({ result, current, tiny, onPick }: { result: ResultState; current
         return <Row key={s.id} picture={versionPicture(s, v, kept)} icon={KIND_ICON[s.kind]} title={s.title} line="" note={versionLine(s, now)} on={s.id === current.id} onSelect={() => onPick(s.id)} />
       })}
     </List>
+    </>
   )
 }
 

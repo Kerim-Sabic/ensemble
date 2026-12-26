@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { HeldAnswers, onePress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
+import { draggable } from '../../src/main/drag-out'
 import type { Ctx } from './ctx'
 
 const src = (f: string): string => fs.readFileSync(path.join(process.cwd(), 'src', f), 'utf8')
@@ -29,4 +30,10 @@ export default async function details10({ check, same, pause }: Ctx): Promise<vo
   same('answers: nothing is sent at once, and a second press takes the place of the first', [given.length, held.get('q1')?.label, held.get('q2')], [0, 'Green', undefined])
   await pause(200)
   same('answers: after the wait only the last press is sent, once, and what was taken back never is', [given, held.get('q1')], [['Green'], undefined])
+
+  // ───────────── drag a result out ─────────────
+  const there = path.join(process.cwd(), 'package.json')
+  same('drag: a file that is there goes out; a missing one, a name that is not a full path and nothing at all do not', [draggable(there), draggable(path.join(process.cwd(), 'no-such-file.png')), draggable('package.json'), draggable(''), draggable({ file: there })], [there, null, null, null, null])
+  check('drag: only the main window may start one', /ipcMain\.on\('drag-out'[\s\S]{0,200}senderFrame !== win\.webContents\.mainFrame/.test(src('main/index.ts')))
+  check('drag: the file list, the result bar and the viewer name their file to drag', ['components/DeliverablesList.tsx', 'components/result/Bar.tsx', 'components/Viewer.tsx'].every((f) => src(`renderer/src/${f}`).includes('data-drag-path')))
 }

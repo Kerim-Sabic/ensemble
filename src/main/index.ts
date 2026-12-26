@@ -17,6 +17,7 @@ import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
 import { drawLook } from './preview/look'
+import { draggable } from './drag-out'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -1193,6 +1194,17 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       if (child.reason !== 'clean-exit' && !quitting) note('child', { type: child.type, reason: child.reason, code: child.exitCode })
     })
   }
+  // A result dragged out of the window: the system takes the drag over, with a copy of the file, never a move.
+  ipcMain.on('drag-out', (e, named: unknown) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return
+    const file = draggable(named)
+    if (!file) return
+    const picture = IMAGE_EXT.test(file) ? nativeImage.createFromPath(file) : null
+    const icon = picture && !picture.isEmpty() ? picture.resize({ width: 96, quality: 'good' }) : nativeImage.createFromPath(ICON).resize({ width: 48, quality: 'best' })
+    // A step script has no hand on the mouse: a real drag would hold the app until somebody pressed it.
+    if (process.env.ENSEMBLE_SCRIPT) return console.log('[script]', `drag ${file}`)
+    e.sender.startDrag({ file, icon })
+  })
   ipcMain.on('frame-seen', (_e, key: string) => {
     unseen.delete(key)
     // A picture was held back while the last one was being drawn: send the current one now.

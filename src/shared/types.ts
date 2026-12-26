@@ -1986,5 +1986,7 @@ export interface EnsembleApi extends OperatorBridge {
   copyImage(path: string): Promise<void>
   openExternal(url: string): Promise<void>
   fileUrl(path: string): string
+  /** Start dragging this file out of the window, onto the desktop or into another program. */
+  dragOut(path: string): void
   pathForFile(file: File): string
 }
