@@ -434,9 +434,9 @@ export class DemoRuntime implements AgentRuntime {
       return false
     }
     const words = JSON.stringify(input) || ''
-    // Writing takes as long as there is to write. A command is short to write and then runs.
+    // Writing takes as long as there is to write, a file written over again not: it was seen before. A command is short to write and then runs.
     const file = /^(?:Write|Edit|MultiEdit)$/.test(name)
-    const writes = file ? Math.max(ms, Math.min(5200, words.length * 2.3)) : /^(?:Bash|PowerShell)$/.test(name) ? 380 : 0
+    const writes = file ? Math.max(ms, Math.min(output === 'File updated' ? 700 : 5200, words.length * 2.3)) : /^(?:Bash|PowerShell)$/.test(name) ? 380 : 0
     if (writes / SPEED < 150) {
       this.emit({ type: 'tool-start', id, name, input })
       await this.pause(file ? writes : ms)
