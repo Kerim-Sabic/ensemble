@@ -186,7 +186,7 @@ export class OperatorRuntime implements AgentRuntime {
 
     // One errand at a time: the engine has one conversation per owner.
     const ahead = service.ahead()
-    if (ahead > 0) host.emit({ type: 'status', text: `Waiting its turn: another errand is under way${ahead > 1 ? ` and ${ahead - 1} more ${ahead - 1 === 1 ? 'is' : 'are'} lined up` : ''}` })
+    if (ahead > 0) host.emit({ type: 'status', text: `Waiting its turn: another errand is under way${ahead > 1 ? ` and ${ahead - 1} more ${ahead - 1 === 1 ? 'is' : 'are'} lined up` : ''}`, waiting: true })
     try {
       await service.turn(chatId, title, abort.signal)
     } catch {
