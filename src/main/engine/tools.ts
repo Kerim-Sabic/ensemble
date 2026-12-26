@@ -14,13 +14,13 @@ export function jobTools(engine: Engine, session: AgentSession): TeamTool[] {
     {
       name: 'run',
       description:
-        'Run a command that takes longer than a few seconds: a build, a test, a render, a download. It goes on when your reply ends and when the app restarts. If it ends within `wait` you get the result at once; otherwise you get its id and are called when it ends, so go on with something else or end your reply. Never wait for it with sleep.',
+        'Run a command that takes more than a few seconds (a build, tests, a render, a download). It goes on when your reply ends and when the app restarts. Over within `wait`: you get the result at once. Otherwise you get its id and are called when it ends: do something else or end your reply, never sleep. `runs` shows or stops it.',
       schema: {
-        command: z.string().describe('The command, as you would type it in your shell'),
-        what: z.string().describe('What it does, in a few plain words. The person sees this'),
-        cwd: z.string().optional().describe('The folder to run it in. Leave out for the one you work in'),
-        again: z.boolean().optional().describe('true when running it twice does no harm: it may then be started again by itself if it was cut off'),
-        wait: z.number().optional().describe('How many seconds to wait for its end before you get the id: 20, at most 60'),
+        command: z.string().describe('As you would type it in your shell'),
+        what: z.string().describe('What it does, in a few plain words, for the person'),
+        cwd: z.string().optional().describe('Folder (default: the one you work in)'),
+        again: z.boolean().optional().describe('true when running it twice does no harm: it is then started again if it was cut off'),
+        wait: z.number().optional().describe('Seconds to wait for its end (default 20, at most 60)'),
       },
       run: (a, signal) => engine.runs?.run(session, a as unknown as RunCall, signal) ?? notReady(),
     },
