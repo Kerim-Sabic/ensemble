@@ -20,7 +20,7 @@
   --hover: rgba(24, 20, 12, 0.045); --line: rgba(24, 20, 12, 0.09); --line-2: rgba(24, 20, 12, 0.15);
   --ink: #1b1a17; --ink-2: #5c5a54; --ink-3: #8f8c85; --ink-4: #bab7b0; --inverse: #ffffff;
   --ok: #1c9a55; --warn: #b97509; --bad: #d0382d; --warn-soft: #fbf3e2; --bad-soft: #fceeec;
-  --vh: 100dvh;
+  --vh: 100dvh; color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -127,6 +127,28 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .note { align-self: center; max-width: 92%; padding: 6px 12px; border-radius: 12px; font-size: 13px; color: var(--ink-3); text-align: center; }
 .note.warn { background: var(--warn-soft); color: var(--warn); }
 .note.error { background: var(--bad-soft); color: var(--bad); }
+/* what a job made: the thing itself, one sentence, one next step */
+.thing { align-self: stretch; margin-top: 6px; border-radius: 18px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); overflow: hidden; }
+.thing .shot { position: relative; display: block; width: 100%; max-height: 46vh; overflow: hidden; background: var(--surface-2); border-bottom: 1px solid var(--line); text-align: left; }
+.thing .shot img { display: block; width: 100%; }
+.thing .words { padding: 14px 16px 16px; }
+.thing h2 { margin: 0; font-size: 20px; line-height: 1.22; font-weight: 650; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.thing .line { margin: 5px 0 0; font-size: 15px; color: var(--ink-2); overflow-wrap: anywhere; }
+.thing .step { display: block; width: 100%; min-height: 48px; margin-top: 14px; border-radius: 13px; background: var(--ink); color: var(--inverse); font-weight: 600; }
+.sheet-in { padding: 16px 18px 0; max-height: 210px; overflow: hidden; font-size: 13.5px; color: var(--ink-2); -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.sheet-in div { margin-bottom: 7px; overflow-wrap: anywhere; }
+.sheet-in .h { font-weight: 650; font-size: 15.5px; color: var(--ink); }
+.sheet-in table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.sheet-in td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-in tr:first-child td { font-weight: 600; color: var(--ink); }
+.about { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 12px; text-align: left; }
+.about img { width: 104px; height: 68px; object-fit: cover; object-position: top; border-radius: 9px; box-shadow: 0 0 0 1px var(--line-2); flex: none; }
+.about span { min-width: 0; font-size: 13.5px; color: var(--ink-3); }
+.about b { display: block; font-size: 15px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#large { position: fixed; inset: 0; z-index: 40; display: none; overflow: auto; background: var(--window); padding: calc(env(safe-area-inset-top) + 8px) 0 24px; }
+#large.on { display: block; }
+#large img { display: block; width: 100%; }
+#large button { display: block; margin: 0 8px 8px auto; min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--surface-3); font-weight: 600; }
 .card { align-self: stretch; padding: 14px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); }
 .card .who { font-size: 12.5px; color: var(--ink-3); margin-bottom: 2px; }
 .card .what { font-weight: 600; }
@@ -220,6 +242,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
   </section>
 </div>
 
+<div id="large" role="dialog" aria-label="The picture, large"></div>
 <div class="sheet" id="sheet">
   <div class="box">
     <h3>New chat</h3>
@@ -443,6 +466,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 
   function inboxCard(it) {
     const card = el('div', 'card')
+    if (it.approval && it.approval.chatId) card.append(aboutOf(it.approval.chatId))
     card.append(el('div', 'what', it.title))
     const op = it.operator
     if (op) {
@@ -578,7 +602,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
     if (i >= 0) chats[i] = c
     else chats.unshift(c)
     chats.sort((a, b) => b.updatedAt - a.updatedAt)
-    if (current === c.id) drawHead(c)
+    if (current === c.id) { drawHead(c); drawSoon() }
     else if (!current) drawList()
   }
 
@@ -706,11 +730,93 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
   // The words of a reply without its marks, for one line in the list.
   const flat = (s) => String(s || '').replace(/```[\s\S]*?(```|$)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^\s*([-*+]|\d{1,3}[.)])\s+/gm, '').replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim()
 
+  // ----- what a job made -----
+  // One still picture or the first lines, from the computer. An OK is never asked for without it: where there is
+  // nothing yet, the card says so.
+
+  const things = new Map()
+  async function loadThing(id) {
+    try {
+      const r = await api('GET', `/chat/${id}/thing`)
+      things.set(id, r.thing || null)
+    } catch (e) { if (!things.has(id)) things.set(id, null) }
+    if (current === id) drawRows()
+    else if (!current) drawInbox()
+  }
+
+  function large(src, name) {
+    const box = $('large')
+    const close = el('button', '', 'Close')
+    close.addEventListener('click', () => { box.classList.remove('on'); box.replaceChildren() })
+    const img = el('img')
+    img.src = src
+    img.alt = name
+    box.replaceChildren(close, img)
+    box.classList.add('on')
+    close.focus()
+  }
+
+  function sheetIn(t) {
+    const box = el('div', 'sheet-in')
+    if (t.table) {
+      const table = el('table')
+      for (const r of t.table) { const tr = el('tr'); for (const c of r) tr.append(el('td', '', c)); table.append(tr) }
+      box.append(table)
+    } else for (const l of t.sheet || []) box.append(el('div', l.t === 'h' ? 'h' : '', l.t === 'li' ? `• ${l.s}` : l.s))
+    return box
+  }
+
+  function aboutOf(id) {
+    const t = things.get(id)
+    if (t === undefined) { things.set(id, null); setTimeout(() => loadThing(id), 0); return el('div', 'about') }
+    if (!t) return el('div', 'done', 'There is nothing to look at from this job yet.')
+    if (!t.picture) return el('div', 'done', `About: ${t.name}`)
+    const b = el('button', 'about')
+    const img = el('img')
+    img.src = t.picture
+    img.alt = ''
+    const words = el('span')
+    words.append(el('b', '', t.name), document.createTextNode(t.state === 'growing' ? 'As it stands now' : 'Tap to see it large'))
+    b.append(img, words)
+    b.addEventListener('click', () => large(t.picture, t.name))
+    return b
+  }
+
+  /** At the end of a finished chat: the thing itself. */
+  function thingCard(t) {
+    const card = el('div', 'thing')
+    if (t.picture) {
+      const shot = el('button', 'shot')
+      shot.setAttribute('aria-label', `See ${t.name} large`)
+      const img = el('img')
+      img.src = t.picture
+      img.alt = t.name
+      shot.append(img)
+      shot.addEventListener('click', () => large(t.picture, t.name))
+      card.append(shot)
+    } else if (t.kind !== 'answer' && t.kind !== 'change' && (t.table || (t.sheet || []).length)) card.append(sheetIn(t))
+    const words = el('div', 'words')
+    words.append(el('h2', '', t.headline))
+    if (t.line) words.append(el('p', 'line', t.line))
+    if (t.step.do === 'review') words.append(el('p', 'line', `${t.step.label} at your computer. Nothing goes into your project before that.`))
+    else {
+      const go = el('button', 'step', t.step.label)
+      go.addEventListener('click', () => {
+        if (t.step.text && !text.value.trim()) { text.value = t.step.text; grow() }
+        text.focus()
+      })
+      words.append(go)
+    }
+    card.append(words)
+    return card
+  }
+
   const STATUS = { allowed: 'Allowed', denied: 'Denied', expired: 'No longer waiting', answered: 'Answered' }
 
   function approval(r) {
     const card = el('div', 'card')
     if (r.who) card.append(el('div', 'who', `${r.who} asks`))
+    if (r.st === 'pending' && !(r.exp && r.exp < Date.now())) card.append(aboutOf(current))
     card.append(el('div', 'what', r.text))
     if (r.detail) card.append(el('div', 'detail', r.detail))
     // Asked in a run nobody is watching: why, line by line, and until when it waits.
@@ -739,6 +845,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
   function question(r) {
     const card = el('div', 'card')
     if (r.who) card.append(el('div', 'who', `${r.who} asks`))
+    if (r.st === 'pending' && things.get(current)) card.append(aboutOf(current))
     if (r.st !== 'pending') {
       for (const q of r.questions || []) card.append(el('div', 'what', q.question))
       card.append(el('div', 'done', STATUS[r.st] || r.st))
@@ -832,6 +939,12 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       else if (r.k === 'notice') box.append(el('div', `note${r.st === 'warn' ? ' warn' : r.st === 'error' ? ' error' : ''}`, r.text))
     }
     flush()
+    const c = chats.find((x) => x.id === current)
+    const t = things.get(current)
+    // An answer stands right there, in its own words. Everything else is shown.
+    if (t && t.state !== 'growing' && t.kind !== 'answer' && c && !c.working && !rows.some((r) => !r.gone && r.st === 'pending')) {
+      box.append(thingCard(t))
+    }
     if (stick) toEnd()
   }
 
@@ -857,6 +970,8 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       putChat(d.chat)
       drawRows()
       toEnd()
+      // Its picture takes room once it is there: the end stays the end.
+      loadThing(id).then(() => { if (current === id) requestAnimationFrame(toEnd) })
     } catch (e) { fail(e) }
   }
 
@@ -973,6 +1088,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       else if (!current) drawList()
       return
     }
+    if (ev.t === 'thing') { if (things.has(ev.chatId) || ev.chatId === current) loadThing(ev.chatId); return }
     if (ev.chatId !== current) return
     if (ev.t === 'row') {
       const i = rows.findIndex((r) => r.id === ev.row.id)

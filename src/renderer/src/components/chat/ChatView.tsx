@@ -19,7 +19,7 @@ import { AnimatePresence } from 'motion/react'
 import { BrainPanel } from '../brain/BrainView'
 import { useBrainMode } from '../brain/hooks'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
-import { EmptyState, Shortcuts } from '../home/Home'
+import { EmptyState, Front, Shortcuts, useFront } from '../home/Home'
 import './launchpad.css'
 
 
@@ -183,6 +183,7 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   const setFocus = useStore((s) => s.setFocus)
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
+  const front = useFront()
   const inspector = useStore((s) => s.settings.inspector)
   const wide = useWide(1180)
   // Beside the stage there is no room for a third column, and what the panel says is on the stage.
@@ -194,14 +195,14 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
         {chatId && <Tabs canInspect={wide && !beside} />}
         {chatId && ultra && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
-        <div className={chatId ? 'contents' : 'launchpad calm'}>
-          {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : <EmptyState />}
+        <div className={chatId ? 'contents' : cn('launchpad calm', front && 'front')}>
+          {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : front ? <Front /> : <EmptyState />}
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
           {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside)} />}
           <Box />
-          {!chatId && <Shortcuts />}
+          {!chatId && <Shortcuts front={front} />}
         </div>
       </div>
       {showPanel && chatId && <Panel chatId={chatId} />}

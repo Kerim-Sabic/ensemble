@@ -91,7 +91,11 @@ export function useOpensItself(chatId: string | null, area: number): void {
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
   const looking = useLiveUi((s) => s.at !== null || s.who !== null || s.tab !== null)
-  const shown = worthShowing(result, since)
+  // What the job made, as the engine says (shared/thing.ts): also a document, a table, or what changed. Of this request, and finished.
+  const thing = useStore((s) => (chatId ? s.things[chatId] : undefined))
+  const made = thing && thing.state !== 'growing' && thing.at >= since && since > 0 ? thing : undefined
+  const found = worthShowing(result, since)
+  const shown = useMemo(() => (made && made.kind !== 'answer' ? { at: made.at } : found), [made, found])
   const sourced = useSourced(chatId, on && !working && !shown && view === 'live')
 
   // Looking at the result is seeing it.
@@ -116,6 +120,7 @@ export function useOpensItself(chatId: string | null, area: number): void {
       result: shown && shown.at > START ? shown : undefined,
       seen,
       sourced,
+      answered: made?.kind === 'answer' && !shown && made.at > START,
       looking,
     }
     const touching = !!document.querySelector('.ws-stage:hover, .ws-stage:focus-within')
@@ -130,5 +135,5 @@ export function useOpensItself(chatId: string | null, area: number): void {
     if (!touching || !nextStage({ ...facts, touching: false })) return
     const t = setTimeout(() => setFree((n) => n + 1), 2500)
     return () => clearTimeout(t)
-  }, [on, chatId, view, area, full, held, working, worth, opened, looking, since, shown, seen, sourced, setView, set, free])
+  }, [on, chatId, view, area, full, held, working, worth, opened, looking, since, shown, made, seen, sourced, setView, set, free])
 }

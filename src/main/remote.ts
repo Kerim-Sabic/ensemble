@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Account, AgentState, Bootstrap, Chat, ChatSnapshot, HubEvent, Item, PermissionDecision, RemoteDevice, RemoteInfo, SendRequest } from '@shared/types'
+import type { Thing } from '@shared/thing'
 import { goalLine } from '@shared/auto'
 import { purposeOf, toolLine } from '@shared/tools'
 import { readJson, uid, writeJson } from './util'
@@ -22,6 +23,21 @@ import type { RemoteReach, RemoteReachPatch } from '@shared/types'
 import type { Sealer } from './connectors'
 
 /** Everything of the hub that can be reached from a phone. Nothing outside this list is callable. */
+/** What a job made, for the phone. */
+export interface RemoteThing {
+  kind: Thing['kind']
+  name: string
+  headline: string
+  line: string
+  at: number
+  state: Thing['state']
+  step: { do: string; label: string; text?: string }
+  /** A small still picture as a data: address. */
+  picture?: string
+  sheet?: { t: string; s: string }[]
+  table?: string[][]
+}
+
 export interface RemoteHub {
   dataDir: string
   chats: Map<string, Chat>
@@ -37,6 +53,8 @@ export interface RemoteHub {
   respondQuestion(requestId: string, answers: Record<string, string> | null): void
   resumeChat(chatId: string): Promise<string>
   createChat(input: { cwd?: string | null; folderId?: string | null }): Chat
+  /** What a chat's job made (src/main/preview/things.ts), the one thing to put in front of the person. */
+  things?: { one(chatId: string): Promise<Thing | null> }
   /** The inbox (src/main/watches.ts): what needs the user and what watches found, newest first. */
   watches?: { inbox(): InboxItem[]; mark(id: string, patch: { read?: boolean; done?: boolean }): InboxItem[] }
   /** The same, as plain hub methods (kept for a hub that offers them that way). */
@@ -54,6 +72,8 @@ export const REMOTE_LIMITS = {
    */
   drain: 1024 * 1024,
   drainMs: 3_000,
+  /** A still picture of what was made, in bytes. Twice in base64 it still fits a frame of the relay. */
+  picture: 240 * 1024,
   /** A message typed on the phone, in characters. */
   text: 20_000,
   /** How long a request may take to arrive, and to be answered. */
@@ -881,12 +901,14 @@ export class RemoteServer {
       this.say(chat, text)
       return ok({ chat: this.summary(chat) })
     }
-    const m = /^\/chat\/([\w-]{1,40})(?:\/(send|stop|resume|answer))?$/.exec(p)
+    const m = /^\/chat\/([\w-]{1,40})(?:\/(send|stop|resume|answer|thing))?$/.exec(p)
     if (!m) throw new Refused(404, 'Not found.')
     const chat = this.hub.chats.get(m[1])
     if (!chat) throw new Refused(404, 'That chat no longer exists.')
     const action = m[2]
     if (get && !action) return ok(this.detail(chat))
+    if (get && action === 'thing') return ok({ thing: await this.thing(chat.id) })
+    if (action === 'thing') throw new Refused(405, 'Not supported.')
     if (get || !action) throw new Refused(405, 'Not supported.')
     const body = await readBody()
     if (action === 'send') {
@@ -1081,6 +1103,32 @@ export class RemoteServer {
     return this.names.map.get(id) || 'a teammate'
   }
 
+  /**
+   * What the chat's job made, as it looks: words, and one small still picture inside the answer, so it takes the same way
+   * as everything else, over the relay too. The phone never gets the page itself, a path, or a file it could ask for.
+   */
+  private async thing(chatId: string): Promise<RemoteThing | null> {
+    const t = await this.hub.things?.one(chatId).catch(() => null)
+    if (!t) return null
+    let picture: string | undefined
+    for (const file of t.looks) {
+      const type = /\.(jpe?g|png|webp)$/i.exec(file)?.[1].toLowerCase()
+      const st = type && (await fs.promises.stat(file).catch(() => null))
+      if (!st || !st.isFile() || st.size > REMOTE_LIMITS.picture) continue
+      const data = await fs.promises.readFile(file).catch(() => null)
+      if (data) picture = `data:image/${type === 'png' ? 'png' : type === 'webp' ? 'webp' : 'jpeg'};base64,${data.toString('base64')}`
+      if (picture) break
+    }
+    const { kind, name, headline, line, at, state, step } = t
+    return {
+      kind, name: clip(name, 120), headline: clip(headline, 200), line: clip(line, 300), at, state,
+      step: { do: step.do, label: step.label, ...(step.do === 'write' ? { text: clip(step.text, 600) } : {}) },
+      ...(picture ? { picture } : {}),
+      ...(!picture && t.sheet ? { sheet: t.sheet.slice(0, 6).map((l) => ({ t: l.t, s: clip(l.s, 300) })) } : {}),
+      ...(!picture && t.table ? { table: t.table.rows.slice(0, 5).map((r) => r.slice(0, 4)) } : {}),
+    }
+  }
+
   private detail(chat: Chat): { chat: RemoteChat; lead: { id: string; name: string } | null; rows: RemoteRow[]; more: boolean } {
     const lead = this.hub.lead(chat)
     const snap = this.hub.openChat(chat.id)
@@ -1200,6 +1248,9 @@ export class RemoteServer {
       }
       case 'chat':
         if (this.streams.size) this.push(null, { t: 'chat', chat: this.summary(ev.chat) })
+        return
+      case 'thing':
+        this.push(ev.chatId, { t: 'thing', chatId: ev.chatId })
         return
       case 'chat-removed':
         this.states.delete(ev.chatId)

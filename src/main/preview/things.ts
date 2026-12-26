@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Chat, HubEvent, Item } from '@shared/types'
-import type { TraceRecord } from '@shared/trace'
+import { codeFile, runOf, runSummary, runVerdict, type TraceRecord } from '@shared/trace'
 import type { Shown } from '@shared/preview'
 import { askedOf } from '@shared/next-steps'
 import { sepOf, sheetOf, tableOf, thingOf, type Thing } from '@shared/thing'
@@ -86,7 +86,12 @@ export class Things {
       if (r.ts < last.since) continue
       if (r.t === 'tool') {
         for (const p of r.paths || []) files.add(p)
-        if (r.run) checks.set(r.run.what, r.run.passed)
+        // A check that passed says nothing about what was changed after it.
+        if (r.paths?.some(codeFile)) for (const [what, passed] of checks) if (passed) checks.delete(what)
+        // Told as the finish card tells it, so the two never say different things.
+        const what = r.command && runOf(r.command)
+        const state = what && runVerdict(r.command!, r.ok, r.run?.summary || (r.tail ? runSummary(r.tail) : undefined)).state
+        if (what && (state === 'passed' || state === 'failed')) checks.set(what, state === 'passed')
       } else if (r.t === 'turn-end' && (!lead || r.agent === lead.id)) ended = { at: r.ts, status: r.status }
     }
     const thing = thingOf({

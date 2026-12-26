@@ -31,7 +31,11 @@ import { firstTime, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
+import { frontOf } from './front'
+import { About, Also, Lead } from './Lead'
+import { useThing, useThings } from './things'
 import './home.css'
+import './front.css'
 
 // The start page (9.0): the page of a new chat. Above the message box, the one sentence that matters most right now,
 // with the one step it leads to (say.ts). Under the box, only what is true and useful, in this order, each part absent
@@ -121,8 +125,9 @@ function readCollapsed(): boolean {
 // ───────────── what needs the person ─────────────
 
 /** A row, and under it the question itself with its buttons: answered here, nobody has to go and look. */
-function NeedHere({ want }: { want: Want }) {
+function NeedHere({ want, front }: { want: Want; /** With the thing it is about (10.0). */ front?: boolean }) {
   const chatId = want.kind === 'chat' && want.why === 'ok' ? want.chatId : ''
+  const thing = useThing(front ? chatId : '')
   const only = want.kind === 'chat' ? want.accountId : undefined
   const loaded = useStore((s) => !chatId || !!s.loaded[chatId])
   useEffect(() => {
@@ -141,13 +146,14 @@ function NeedHere({ want }: { want: Want }) {
   return (
     <>
       <NeedsYouRow want={want} dense named={(waits || !!card) && !(want.kind === 'chat' && want.more)} />
+      {front && !!chatId && <About thing={thing} onOpen={() => goWant(want)} />}
       {waits ? <div className="home-answer home-answer-wait" aria-hidden /> : card && <div className="home-answer">{card}</div>}
     </>
   )
 }
 
 /** What needs the person, answerable here. The sentence above the box has said how many; one that is said there in full is not said again. */
-function NeedsPart({ wants, show }: { wants: Want[]; show: number }) {
+function NeedsPart({ wants, show, front }: { wants: Want[]; show: number; front?: boolean }) {
   const count = needCount(wants)
   const only = wants.length === 1
   return (
@@ -156,7 +162,7 @@ function NeedsPart({ wants, show }: { wants: Want[]; show: number }) {
       <ul className="home-card home-needs" aria-label="Needs you">
         {wants.slice(0, show).map((w, i) => (
           <li key={wantKey(w)}>
-            {i === 0 ? <NeedHere want={w} /> : <NeedsYouRow want={w} dense />}
+            {i === 0 || (front && w.kind === 'chat' && w.why === 'ok') ? <NeedHere want={w} front={front} /> : <NeedsYouRow want={w} dense />}
           </li>
         ))}
       </ul>
@@ -385,7 +391,7 @@ const onWide = (f: () => void): (() => void) => {
 const useWide = (): boolean => useSyncExternalStore(onWide, () => window.matchMedia(WIDE).matches)
 
 /** `ways`: the ways to start, while they are open. They take the place of what is under the box, not of the column beside it. */
-function Parts({ ways }: { ways: ReactNode }) {
+function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what was made (10.0): the thing on the left, the rest beside it. */ front?: boolean }) {
   const chats = useStore((s) => s.chats)
   const cwd = useStore((s) => s.draftCwd)
   const folder = useStore((s) => s.draftFolder)
@@ -450,6 +456,11 @@ function Parts({ ways }: { ways: ReactNode }) {
   const below = (settled && (done.length > 0 || rows.length > 0)) || elsewhere.length > 0
   grow.current = !below
 
+  const { things, ready: thingsReady } = useThings()
+  const top = useMemo(() => {
+    const asks = new Set(wants.flatMap((w) => (w.kind === 'chat' && w.why === 'ok' ? [w.chatId] : [])))
+    return frontOf(folder ? things.filter((t) => byId.get(t.chatId)?.folderId === folder) : things, { unread, asks, busy })
+  }, [things, wants, unread, busy, folder, byId])
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const dismiss = useCallback((s: NextStep) => {
     setGone((g) => new Set([...g, s.id]))
@@ -509,6 +520,41 @@ function Parts({ ways }: { ways: ReactNode }) {
         </section>
     ),
   }
+  if (front) {
+    if (!thingsReady) return null
+    // What stands large already says that its chat has changes to look at, or a reply: its row would say it twice.
+    const beside = wants.filter((w) => !(w.kind === 'chat' && w.why !== 'ok' && w.chatId === top.lead?.chatId))
+    const nexts = steps.filter((s) => s.chatId !== top.lead?.chatId)
+    const aside = beside.length + working.length + nexts.length > 0
+    return (
+      <div className="front-in" data-two={(aside && !!top.lead) || undefined} data-asks={beside.length > 0 || undefined}>
+        <h1 className="sr-only">{top.lead ? 'What was made, and what needs you' : 'What needs you'}</h1>
+        {(top.lead || elsewhere.length > 0 || !aside) && (
+          <div className="front-main">
+            {top.lead && <Lead key={top.lead.chatId} thing={top.lead} fresh={unread.has(top.lead.chatId)} />}
+            {top.also.length > 0 && <Also things={top.also} unread={unread} />}
+            {!top.lead && !elsewhere.length && part.done}
+            {elsewhere.length > 0 && <div className="mt-5">{elsewhere.map(([slotId, d]) => (
+              <button key={slotId} className="continue-row" data-draft={slotId} title={'An unsent message for a new chat in ' + tildify(d.cwd!, env.home)} onClick={() => openDraft(d.cwd!)}>
+                <PenLine size={15} strokeWidth={1.7} />
+                <span className="truncate text-ink">{draftLine(d)}</span>
+                <span className="truncate">{folderLabel(d.cwd!, env.home)}</span>
+                <span className="text-right text-link">{d.at ? 'Draft · ' + relative(d.at) : 'Draft'}</span>
+                <ArrowUpRight size={14} />
+              </button>
+            ))}</div>}
+          </div>
+        )}
+        {aside && (
+          <div className="front-aside" role="complementary" aria-label="What needs you, and what goes on">
+            {beside.length > 0 && <NeedsPart wants={beside} show={3} front />}
+            {working.length > 0 && <WorkPart chats={working} live={live} show={2} />}
+            {settled && nexts.length > 0 && <NextPart steps={nexts} show={beside.length || working.length ? 1 : 2} where="" onDismiss={dismiss} />}
+          </div>
+        )}
+      </div>
+    )
+  }
   if (two) {
     return (
       <>
@@ -522,7 +568,17 @@ function Parts({ ways }: { ways: ReactNode }) {
   return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}{part.next}{part.done}</div>
 }
 
-export function Shortcuts() {
+/** Whether the start page opens on what was made: from the first chat on. Before that it shows the ways to start. */
+export const useFront = (): boolean => {
+  const chats = useStore((s) => !s.chatId && s.chats.length > 0)
+  return useTeam().length > 0 && chats
+}
+
+export function Front() {
+  return <div className="front-page"><Parts front /></div>
+}
+
+export function Shortcuts({ front }: { front?: boolean } = {}) {
   const team = useTeam()
   const env = useStore((s) => s.env)
   const settings = useStore((s) => s.settings)
@@ -538,6 +594,7 @@ export function Shortcuts() {
   }
   return (
     <div className="shortcuts">
+      {front && <DraftFolder />}
       <div className="workspace-row">
         <WhereLine />
         <button className="lp-quiet ml-auto" aria-expanded={more} aria-controls="lp-starters" onClick={() => setMore(!more)}>
@@ -546,8 +603,8 @@ export function Shortcuts() {
           <ChevronDown className="lp-chev size-3 text-ink-4 transition-transform" />
         </button>
       </div>
-      <Parts
-        ways={more && (
+      {(() => {
+        const ways = more && (
           <div className="home-ways animate-rise">
             <div id="lp-starters" className="lp-starters">
               {starters.map((s) => (
@@ -581,8 +638,9 @@ export function Shortcuts() {
               <JoinStarter />
             </div>
           </div>
-        )}
-      />
+        )
+        return front ? ways || null : <Parts ways={ways} />
+      })()}
     </div>
   )
 }

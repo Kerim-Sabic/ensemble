@@ -15,7 +15,7 @@ import './result.css'
 
 const SIZE_KEY = 'ensemble.result.size'
 
-export function ResultView({ chatId }: { chatId: string }) {
+export function ResultView({ chatId, onShows }: { chatId: string; /** Which thing is on show, when that changes. */ onShows?(id: string): void }) {
   const [result, setResult] = useState<ResultState | null>(null)
   const [wanted, setWanted] = useState<string | null>(null)
   const [size, setSize] = useState<SizeKey>(() => {
@@ -43,6 +43,8 @@ export function ResultView({ chatId }: { chatId: string }) {
   const spot = usePins((s) => s.spot)
   const want = usePins((s) => s.want)
   const current = result ? pick(result.shown, wanted) : null
+  const showing = current?.id || ''
+  useEffect(() => onShows?.(showing), [showing, onShows])
   const versions = useMemo(() => (current ? versionsOf(current) : []), [current])
   const old = (oldV !== null && versions.slice(1).find((v) => v.v === oldV)) || null
   // What the one of now is held against: the older one on show, or the one before while B is held.
@@ -150,7 +152,7 @@ export function ResultView({ chatId }: { chatId: string }) {
     setWanted(want.shownId)
     setAim(want.point ? want.shownId : null)
     setChip(null)
-    setOldV(null)
+    setOldV(want.v ?? null)
   }, [want, chatId, result])
 
   // Hold B to see the version before. Escape leaves an older one.

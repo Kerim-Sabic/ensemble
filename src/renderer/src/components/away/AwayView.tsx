@@ -16,6 +16,11 @@ import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
 import { useAtWork } from '../home/needs'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
+import { About } from '../home/Lead'
+import { useThing } from '../home/things'
+import { openThing } from '../thing/act'
+import { ThingPicture } from '../thing/ThingPicture'
+import '../home/front.css'
 import { Orb } from '../Orb'
 import { Button, Segmented } from '../ui'
 import { viewFrom } from '../Viewer'
@@ -330,6 +335,7 @@ function Need({ want, story, first }: { want: Want; story?: AwayStory; first: bo
   const run = useStore((s) => s.run)
   const [busy, setBusy] = useState(false)
   const inline = want.kind === 'chat' && want.why === 'ok'
+  const thing = useThing(want.kind === 'chat' && inline ? want.chatId : '')
   // The offer to continue as it stands in the chat: it says what was cut short, and what the person was being asked.
   const offer = useStore((s) => (want.kind === 'chat' && want.why === 'resume' ? s.items[agentKey(want.chatId, leadOf(s, want.chatId)?.id || '')]?.findLast((i): i is Of<'notice'> => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done) : undefined))
   useEffect(() => {
@@ -350,6 +356,7 @@ function Need({ want, story, first }: { want: Want; story?: AwayStory; first: bo
     return (
       <div data-story={chat.id} className="scroll-mt-4">
         <Title size="small" chatId={chat.id} title={chat.title} agent={want.accountId} item={want.itemId} meta={project} />
+        <div className="-mx-1.5 mt-2"><About thing={thing} onOpen={() => (thing ? void openThing(thing) : openAt(chat.id))} /></div>
         {loaded && rows.length ? rows.map(([a, id]) => <Pending key={id} want={want} accountId={a} itemId={id} />) : <div className="mt-2"><NeedsYouRow want={want} dense /></div>}
       </div>
     )
@@ -516,15 +523,23 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
 
 function Story({ story, names, lead }: { story: AwayStory; names: Names; lead: boolean }) {
   const project = useProject(story.cwd)
+  // The thing itself first, as it looks. Only of this stretch: what the chat has made since is not what is told here.
+  const made = useThing(story.chatId)
+  const thing = made?.shownId && !story.later && made.state !== 'growing' ? made : null
   return (
-    <article data-story={story.chatId} className="scroll-mt-4 py-8 first:pt-0 last:pb-0">
+    <article data-story={story.chatId} data-thing={thing?.kind} className="scroll-mt-4 py-8 first:pt-0 last:pb-0">
+      {thing && (
+        <button type="button" onClick={() => void openThing(thing)} aria-label={`Open ${thing.name}`} className="front-pic mb-4" style={lead ? undefined : { maxWidth: 380 }}>
+          <ThingPicture thing={thing} size={lead ? 'lead' : 'small'} />
+        </button>
+      )}
       <Title
         size={lead ? 'big' : 'mid'}
         chatId={story.chatId}
-        title={story.title}
+        title={thing ? thing.headline : story.title}
         agent={story.words?.agent || story.place?.agent}
         item={story.words?.item || story.place?.item}
-        meta={`${project} · ${story.short ? 'finished in part' : 'finished'} at ${clock(story.at)} · ${awayFor(story.worked)} of work`}
+        meta={`${thing ? `${story.title} · ` : ''}${project} · ${story.short ? 'finished in part' : 'finished'} at ${clock(story.at)} · ${awayFor(story.worked)} of work`}
       />
       {story.short && <Short story={story} ids={story.short} names={names} />}
       {story.goal?.status === 'met' && (
@@ -567,7 +582,9 @@ function Body({ story, names, lead, before }: { story: AwayStory; names: Names; 
 
 /** The pictures, sound and video they made: pictures as pictures, side by side, with a plain word for one that is gone. */
 function Made({ story, lead }: { story: AwayStory; lead?: boolean }) {
-  const pictures = story.made.filter((m) => mediaKind(m.path) === 'image')
+  // Pictures that already stand large above the story are not shown a second time.
+  const above = useStore((s) => (s.things[story.chatId]?.kind === 'picture' ? s.things[story.chatId]!.name : ''))
+  const pictures = above ? [] : story.made.filter((m) => mediaKind(m.path) === 'image')
   const there = pictures.filter((m) => !m.gone)
   const gone = pictures.length - there.length
   const others = story.made.filter((m) => !m.gone && ['audio', 'video'].includes(mediaKind(m.path) || '')).slice(0, 3)

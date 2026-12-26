@@ -1,0 +1,58 @@
+/* The start page once there is something to show (10.0): the thing itself large on the left, what needs the person on the
+   right, the message box at the foot, where it is in a chat. No boxes around boxes: the page is the paper. */
+.launchpad.calm.front { overflow: hidden; }
+.launchpad.calm.front::before, .launchpad.calm.front::after { content: none; }
+.front-page { flex: 1 1 0; min-height: 0; overflow-y: auto; container: front / inline-size; scrollbar-gutter: stable; }
+.front-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; width: min(100%, 1320px); margin: 0 auto; padding: clamp(18px, 3.6vh, 40px) clamp(24px, 3.4cqi, 48px) 26px; }
+.front-main, .front-aside { min-width: 0; }
+.front-aside { display: flex; flex-direction: column; gap: 22px; font-size: 13px; color: var(--ink-3); }
+.front-aside .home-label { margin: 0 0 6px 2px; height: 22px; }
+.front-aside .home-works { grid-template-columns: minmax(0, 1fr); }
+@container front (min-width: 860px) {
+  .front-in[data-two] { grid-template-columns: minmax(0, 1.72fr) minmax(290px, 1fr); gap: 40px; }
+}
+/* Alone it has its words beside it, also on a small window: then what was made before is in sight without scrolling. */
+@container front (min-width: 660px) { .front-in:not([data-two]) .front-lead { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr); gap: 32px; align-items: end; } }
+@container front (min-width: 860px) { .front-in:not([data-two]) .front-lead { grid-template-columns: minmax(0, 1.72fr) minmax(290px, 1fr); gap: 40px; } }
+/* On a narrow page what needs the person comes first. */
+@container front (max-width: 859px) { .front-in[data-asks] .front-aside { order: -1; } }
+
+.front-pic { display: block; width: 100%; border-radius: 14px; }
+.front-pic .th-pic { width: 100%; max-height: max(220px, calc(100vh - 520px)); transition: box-shadow 0.18s; }
+.front-pic:hover .th-pic { box-shadow: 0 0 0 1px var(--line-2), 0 18px 44px -26px rgba(24, 20, 12, 0.45); }
+.front-pic:focus-visible, .front-also > button:focus-visible .th-pic, .front-about:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+.front-also > button:focus-visible { outline: none; }
+.front-words { padding: 16px 2px 0; }
+.front-words h2 { font-size: clamp(22px, 2.5cqi, 31px); line-height: 1.16; font-weight: 620; letter-spacing: -0.032em; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere; }
+.front-words h2 button { text-align: left; }
+.front-words p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 6px; max-width: 68ch; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); text-wrap: pretty; }
+.front-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 14px; }
+.front-when { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.front-foot .front-when { margin-left: 8px; }
+.front-when b { margin-right: 7px; font-weight: 560; color: var(--link); }
+
+.front-also { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
+/* Low enough that every name stands above the message box. */
+.front-also .th-pic { width: 100%; max-height: clamp(104px, 21vh, 270px); }
+.front-also > button { display: block; min-width: 0; text-align: left; }
+.front-also > button:hover .front-name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.front-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 9px; font-size: 13px; line-height: 18px; font-weight: 540; color: var(--ink); }
+.front-also .front-when { display: block; margin-top: 1px; }
+
+.front-about { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 54px; padding: 6px; border-radius: 10px; text-align: left; }
+button.front-about:hover { background: var(--hover); }
+.front-about b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; color: var(--ink); }
+.front-about b + span { display: block; font-size: 12px; color: var(--ink-3); }
+.front-about-none { padding: 4px 10px 8px; font-size: 12.5px; color: var(--ink-3); }
+.front-aside .home-answer { padding: 2px 4px 6px; }
+
+.launchpad.front .prompt-wrap { flex: none; padding-top: 10px; }
+.launchpad.front .composer textarea { min-height: 44px; font-size: 15px; }
+.launchpad.front .shortcuts { position: relative; flex: none; padding-top: 4px; padding-bottom: 8px; }
+.launchpad.front .home-ways { position: absolute; right: 22px; bottom: 100%; left: 22px; z-index: 30; max-height: 60vh; overflow-y: auto; margin-bottom: 8px; padding: 10px; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-pop); }
+.launchpad.front .home-ways .lp-starters { margin-top: 0; box-shadow: none; }
+@media (prefers-reduced-motion: no-preference) { .front-in { animation: home-in 0.2s ease-out both; } }
+/* Alone on the page there is room to show it larger. */
+.front-in:not([data-two]):not(:has(.front-also)) .front-pic .th-pic { max-height: max(230px, calc(100vh - 330px)); }
+/* On the page after being away the picture leaves its own name in sight. */
+[data-away-page] .front-pic .th-pic[data-size='lead'] { max-height: clamp(200px, 38vh, 360px); }
