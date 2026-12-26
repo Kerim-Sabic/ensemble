@@ -10,11 +10,17 @@ export const HOUR = 3_600_000
 
 export function used(dir: string): number {
   let n = 0
-  for (const d of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
+  let list: fs.Dirent[] = []
+  try {
+    list = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    /* gone meanwhile: git makes and removes files while it works */
+  }
+  for (const d of list) {
     const at = path.join(dir, d.name)
     if (d.isSymbolicLink()) continue
     if (d.isDirectory()) n += used(at)
-    else if (d.isFile()) n += fs.statSync(at).size
+    else if (d.isFile()) n += fs.statSync(at, { throwIfNoEntry: false })?.size ?? 0
   }
   return n
 }

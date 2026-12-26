@@ -96,6 +96,7 @@ export class Storage {
   private readonly listeners = new Set<(level: Level, drive: string) => void>()
   private readonly promises = new Set<{ id: string; bytes: number; at: number }>()
   private readonly keepers = new Map<string, Keeper>()
+  private copiesAt = -Infinity
   private total: { bytes: number; at: number } | null = null
   private last: Promise<unknown> = Promise.resolve()
   private cleaning: Promise<Freed> | null = null
@@ -215,6 +216,8 @@ export class Storage {
 
   /** The built-in drive with the most room, when it stays comfortable with this on it. A fast one before a slow one. */
   private async roomier(not: string, bytes: number): Promise<{ root: string; free: number; done: () => void } | null> {
+    // The scripted team leaves no folder on a real drive.
+    if (this.host.demo && !this.host.io) return null
     const all = await Promise.all((await this.io.drives()).map(async (d) => ({ ...d, s: await this.space(d.root) })))
     const good = all.filter((d) => d.s && d.s.id !== not).sort((a, b) => Number(b.ssd) - Number(a.ssd) || b.s!.free - a.s!.free)
     for (const d of good) {
@@ -266,9 +269,12 @@ export class Storage {
       () => this.tidy(id, tight, asked, out),
       () => (tight ? this.shed(id, ['costly', 'no'], asked, out) : Promise.resolve(0)),
       async () => {
-        if (!tight || !this.host.copies || this.host.demo) return 0
+        // Every copy is looked at for it: not again within the hour when there was nothing to take away.
+        if (!tight || !this.host.copies || this.host.demo || Math.abs(this.up() - this.copiesAt) < HOUR) return 0
+        this.copiesAt = this.up()
         const r = await soon(this.host.copies((freed) => freed >= short || this.closed || late()), late)
         out.copies += r?.removed ?? 0
+        if (r?.removed) this.copiesAt = -Infinity
         return r?.bytes ?? 0
       },
     ]

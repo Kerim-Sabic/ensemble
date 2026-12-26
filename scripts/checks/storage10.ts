@@ -140,6 +140,31 @@ export async function room(c: Ctx): Promise<void> {
       await s.dispose()
     }
 
+    {
+      // Finished work copies come last, stop when there is enough, and are not looked through again and again.
+      const drive = path.join(root, 'copies')
+      const clock = start()
+      const at = [1, 2, 3].map((n) => put(drive, `copy${n}/a.bin`, 10 * MB))
+      let asked = 0
+      const { s } = engine(path.join(drive, 'data'), [{ root: drive, size: 34 * MB }], clock, {
+        copies: async (enough) => {
+          asked++
+          let n = 0
+          for (const x of at) if (fs.existsSync(x) && !enough(n * 10 * MB)) n += (fs.rmSync(x), 1)
+          return { removed: n, bytes: n * 10 * MB }
+        },
+      })
+      const r = await s.room({ at: drive, bytes: 12 * MB, what: 'the render' })
+      same('finished work copies go one by one until there is enough', [r.ok, r.ok && /cleaned up 1 finished work copy of its own and freed 10 MB\.$/.test(r.said || ''), at.map((x) => fs.existsSync(x))], [true, true, [false, true, true]])
+      const big = async () => (await s.room({ at: drive, bytes: 900 * MB, what: 'x' })).ok
+      const all = [await big(), await big(), await big()]
+      check('and when nothing is left there it does not look again within the hour', !all.some(Boolean) && asked === 3, String(asked))
+      pass(clock, 2 * HOUR)
+      await big()
+      same('after that it does', asked, 4)
+      await s.dispose()
+    }
+
     // ───── what other parts keep ─────
     {
       const drive = path.join(root, 'kept')
@@ -224,6 +249,11 @@ export async function attack(c: Ctx): Promise<void> {
       const was = picture(t.dir)
       await t.s.dispose()
       same(`the app ended while a folder was "${step}"`, await child(`clean-${step}`, { dataDir: t.data, drives: t.drives, clock: t.clock, act: 'clean', step, at: t.drive, bytes: 20 * MB }), 'killed')
+      if (step === 'deleting') {
+        // As if it had been ended a moment later: a part of it is gone already.
+        const gone = path.join(t.data, 'work', fs.readdirSync(path.join(t.data, 'work')).find((x) => x.endsWith('.gone'))!)
+        fs.rmSync(path.join(gone, 'poster-render', 'frames'), { recursive: true })
+      }
       const again = engine(t.data, t.drives, t.clock)
       await again.s.recover()
       const left = fs.readdirSync(path.join(t.data, 'work')).filter((x) => x !== 'README.txt')
@@ -412,6 +442,82 @@ export async function attack(c: Ctx): Promise<void> {
       await s.dispose()
     }
   } finally {
+    clear(root)
+  }
+}
+
+/** The same in the app itself: a task is handed out on a drive without room, by the scripted team. */
+export async function inApp(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const root = yard('app')
+  const { hub, dataDir } = await c.freshHub('storage10')
+  try {
+    const H = hub as unknown as { storageOf?: unknown; sessions: Map<string, { items: { kind: string; text: string }[] }>; assign(chat: unknown, from: unknown, a: object): string; tasksOf(id: string): { id: string; status: string; result?: string; worktree?: { path: string; state: string } }[] }
+    const near = path.join(root, 'near')
+    const far = path.join(root, 'far')
+    fs.mkdirSync(far)
+    const shop = path.join(near, 'shop')
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?!CEILING)/.test(k)))
+    const sh = (...a: string[]): string => execFileSync('git', ['-c', 'user.name=Check', '-c', 'user.email=check@localhost', ...a], { cwd: shop, windowsHide: true, encoding: 'utf8', stdio: 'pipe', env })
+    put(shop, 'README.md', '# Shop\n')
+    put(shop, 'media/film.bin', 20 * MB)
+    sh('init', '-q', '-b', 'main')
+    sh('config', 'core.autocrlf', 'false')
+    sh('add', '-A')
+    sh('commit', '-q', '-m', 'start')
+    // The small drive: the project's, and the one the app keeps its desk on.
+    let size = 0
+    const nearUsed = (): number => used(near) + used(path.join(dataDir, 'work'))
+    let farSize = 0
+    await hub.storage.dispose()
+    H.storageOf = undefined
+    hub.storageWith = {
+      reserveBytes: 1024,
+      io: {
+        space: async (at) => (path.resolve(at).startsWith(far) ? { free: Math.max(0, farSize - used(far)), size: farSize, id: 'far' } : { free: Math.max(0, size - nearUsed()), size, id: 'near' }),
+        drives: async () => (farSize ? [{ root: far, ssd: true }] : []),
+      },
+    }
+    const clock = start()
+    size = nearUsed() + 500 * MB
+    hub.storage.now = () => clock.wall
+    hub.storage.up = () => clock.up
+    const old = await hub.storage.place({ kind: 'temporary', name: 'old build', chatId: 'a chat that is gone' })
+    if (!old.ok) throw new Error(old.why)
+    put(old.dir, 'out.bin', 40 * MB)
+    await hub.storage.tick()
+    pass(clock, 2 * HOUR)
+    size = nearUsed() + 12 * MB
+
+    const lead = hub.accounts.accounts.find((a) => a.enabled && !a.spawned)!
+    const member = hub.accounts.accounts.find((a) => a.id !== lead.id && a.enabled && !a.spawned)!
+    const chat = hub.createChat({ cwd: shop })
+    const task = (id: string) => H.tasksOf(chat.id).find((t) => t.id === id)!
+    const notices = (): string[] => (H.sessions.get(`${chat.id}:${lead.id}`)?.items ?? []).flatMap((i) => (i.kind === 'notice' ? [i.text] : [])).filter((t) => /room|full|free/.test(t))
+    const hand = async (title: string): Promise<string> => {
+      const id = /Task (t\d+) is with/.exec(H.assign(chat, lead, { to: member.name, title, brief: `${title}, with three tiers.`, worktree: true }))![1]
+      await c.until(`${id} to be finished`, () => ['done', 'failed'].includes(task(id).status), 60_000)
+      return id
+    }
+    const t1 = task(await hand('Build the pricing page'))
+    check('the task gets its own copy on a drive that had 12 MB for its 20, and is done', t1.status === 'done' && path.dirname(t1.worktree!.path) === near && fs.statSync(path.join(t1.worktree!.path, 'media/film.bin')).size === 20 * MB, JSON.stringify(t1.worktree))
+    check('because the app’s own old folder went first', !fs.existsSync(old.dir))
+    same('and the chat has one sentence about it', notices(), [`${driveName(near)} was getting full, so Ensemble cleaned up 1 finished temporary folder of its own and freed 40 MB.`])
+
+    size = nearUsed() + 12 * MB
+    farSize = 2000 * MB
+    const t2 = task(await hand('Build the checkout page'))
+    check('with nothing left to clean the next copy is on the other drive, and is done', t2.status === 'done' && t2.worktree!.path.startsWith(path.join(far, 'Ensemble', 'copies')) && /is nearly full, so the work copy of “Build the checkout page” is on /.test(notices()[1] || ''), JSON.stringify([t2.worktree, notices()]))
+    size = nearUsed() + 500 * MB
+    const merged = await hub.worktreeMerge(chat.id, t2.id)
+    check('its work comes back into the project, and the copy goes', merged.ok && !fs.existsSync(t2.worktree!.path), JSON.stringify(merged))
+
+    size = nearUsed() + 12 * MB
+    farSize = 0
+    const t3 = task(await hand('Build the contact page'))
+    check('with no room anywhere the task is done in the project folder, and it is said why', t3.status === 'done' && !t3.worktree && /works in the project folder: Only \d+ MB is free on .* needs about 26 MB, so it was not made\.$/.test(notices()[2] || ''), JSON.stringify([t3.status, t3.worktree, notices()]))
+  } finally {
+    await hub.dispose()
     clear(root)
   }
 }
