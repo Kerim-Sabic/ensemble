@@ -540,6 +540,19 @@ async function hooks(c: Ctx): Promise<void> {
   same('engine: on and without its parts, the three tools say that they are not ready',
     [tools.map((t) => t.name), await Promise.all(tools.map((t) => t.run({ command: 'npm test', what: 'Tests', do: 'read' })))], [['run', 'runs', 'job'], Array(3).fill({ text: NOT_READY, isError: true })])
 
+  // What a program really gets, from the hub's own hand.
+  const gpt = hub.accounts.accounts.find((a) => a.enabled && a.provider === 'chatgpt')!
+  const handed = (h: Hub, at: Chat): string[] => {
+    const given: string[] = []
+    const was = h['toolServer'].register
+    h['toolServer'].register = (_key: string, list: TeamTool[]) => { given.push(...list.map((t) => t.name)); return 'http://127.0.0.1:1/x' }
+    try { h.buildRuntime(h['session'](at, h.accounts.get(gpt.id) || c.hub.accounts.accounts.find((a) => a.provider === 'chatgpt')!)).dispose() } finally { h['toolServer'].register = was }
+    return given.filter((x) => x === 'run' || x === 'runs' || x === 'job' || x === 'roster')
+  }
+  const plain = c.hub.createChat({ cwd: c.work, title: 'Shop' })
+  same('engine: a program is handed the three tools with the engine on, and none of them with it off', [handed(hub, chat), handed(c.hub, plain)], [['roster', 'run', 'runs', 'job'], ['roster']])
+  await c.hub.deleteChat(plain.id)
+
   hub.buildRuntime = (s: AgentSession) => new Fake(s)
   const program = (a: Account): Fake => programs.get(`${chat.id}:${a.id}`)!
   const seen: string[] = []
