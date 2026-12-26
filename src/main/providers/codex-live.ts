@@ -565,7 +565,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       }
       case 'error':
         // The turn's own end carries the error that ended it. This one is only a try that failed.
-        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again' })
+        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again', waiting: true })
         return
       case 'thread/tokenUsage/updated': {
         const u = p.tokenUsage as { total: TokenCount; last: TokenCount; modelContextWindow?: number | null }

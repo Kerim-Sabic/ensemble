@@ -652,7 +652,7 @@ export class ClaudeRuntime implements AgentRuntime {
         } else if (m.subtype === 'status') {
           if (m.status === 'compacting') this.emit({ type: 'status', text: 'Tidying up the conversation' })
         } else if (m.subtype === 'api_retry') {
-          this.emit({ type: 'status', text: `Connection hiccup, retrying (${m.attempt}/${m.max_retries})` })
+          this.emit({ type: 'status', text: `Connection hiccup, retrying (${m.attempt}/${m.max_retries})`, waiting: true })
         } else if (m.subtype === 'compact_boundary') {
           this.emit({ type: 'notice', level: 'info', text: 'Earlier messages were summarized to free up room.' })
         } else if (m.subtype === 'model_refusal_no_fallback') {

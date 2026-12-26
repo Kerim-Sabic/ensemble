@@ -221,6 +221,8 @@ const HOLD_MS = 12 * 60 * 1000
 const GATHER_MS = 20_000
 /** A note that asks nothing waits for the reader's next turn at most this long while they are idle. */
 const NOTE_MS = 60_000
+/** The time worked on a task is saved each time so much more of it has come together; the end of a turn saves it anyway. */
+const WORK_SAVE_MS = 5 * 60_000
 /** How long a task may be marked as under way with nobody working on it before it is closed as not finished. */
 const STALE_TASK_MS = 2 * 60 * 1000
 /** In Ultra, an agent the lead started that has sat this long with nothing to do is sent home. */
@@ -2585,6 +2587,7 @@ export class Hub implements SessionHost {
   overLimit(session: AgentSession, pending: Pending, inner = false): string | null {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
+    this.countWork(task, session)
     const used = this.usedOf(task, session)
     const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
     // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
@@ -2603,8 +2606,15 @@ export class Hub implements SessionHost {
     return session.takesNotes && session.stepRunning && wait() ? null : over
   }
 
-  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
-    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
+  /** Adds what the agent worked since the last time to its task, and saves it now and then: a crash loses minutes, not hours. */
+  private countWork(task: Task, session: AgentSession): void {
+    const before = task.workedMs || 0
+    task.workedMs = before + session.takeWorked()
+    if (Math.floor(task.workedMs / WORK_SAVE_MS) > Math.floor(before / WORK_SAVE_MS)) this.commitTask(task)
+  }
+
+  private usedOf(task: Task, session: AgentSession): { steps: number; workedMs?: number; usd: number; paid: string } {
+    return { steps: (task.steps || 0) + (session.state.steps || 0), workedMs: task.workedMs, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
   }
 
   /**
@@ -2616,6 +2626,7 @@ export class Hub implements SessionHost {
     this.clockwork.step(session)
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
+    this.countWork(task, session)
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
     if (near && session.nudge(wrapUpNote(near))) this.toldNear(session, task, near)
   }
@@ -2701,6 +2712,7 @@ export class Hub implements SessionHost {
     if (!session.busy || session.takesNotes) return ''
     const task = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return ''
+    this.countWork(task, session)
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
     if (!near) return ''
     this.toldNear(session, task, near)
@@ -5563,6 +5575,8 @@ ${task.brief}`.slice(0, 3000)
           t.result = t.result || 'The app closed before this finished. It can be picked up again.'
           t.finishedAt = t.finishedAt || Date.now()
           cut = true
+          // Told by a version that counted waiting as work (before 9.0.1): its clock starts anew, and so does the telling.
+          if (t.workedMs === undefined && /\bminutes\b/.test(t.nearLimit?.what || '')) t.nearLimit = undefined
         }
       }
       this.tasks.set(chatId, list)
@@ -6345,6 +6359,8 @@ ${task.brief}`.slice(0, 3000)
     // The task's tool steps over all its turns, for its step limit.
     const stepsOf = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (stepsOf && ev.tools) stepsOf.steps = (stepsOf.steps || 0) + ev.tools
+    // And the time it worked on it, for its time limit. Kept through a restart, a new try and a move to another account.
+    if (stepsOf && ev.workedMs) stepsOf.workedMs = (stepsOf.workedMs || 0) + ev.workedMs
     // The agent's process died under it, which is not the agent failing: give the same work one more go.
     // A live correction or a lost receipt may already have taken effect.
     // Only a person can decide whether to try that work again.
@@ -9492,7 +9508,14 @@ ${task.brief}`.slice(0, 3000)
     this.side.dispose()
     this.away.dispose()
     this.spare.drop()
-    for (const s of this.sessions.values()) s.closeForApp()
+    for (const s of this.sessions.values()) {
+      const task = s.currentTaskId ? this.findTask(s.chat.id, s.currentTaskId) : undefined
+      if (task) {
+        this.countWork(task, s)
+        this.commitTask(task)
+      }
+      s.closeForApp()
+    }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.results.dispose()

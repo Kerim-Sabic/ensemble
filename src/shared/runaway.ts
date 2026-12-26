@@ -13,13 +13,13 @@ export interface TaskLimits {
   failuresInRow: number
   /** Tool steps over all of the task's turns. */
   steps: number
-  /** Minutes since the task started, counted while its owner is working on it. */
+  /** Minutes its owner really worked on it (src/shared/workclock.ts): waiting does not count, and one step counts for 2 minutes at most. */
   minutes: number
   /** The provider's cost estimate for the task in US dollars, at API prices. 0: no limit. */
   usd: number
 }
 
-export const TASK_LIMITS: TaskLimits = { repeats: 3, failuresInRow: 8, steps: 400, minutes: 120, usd: 25 }
+export const TASK_LIMITS: TaskLimits = { repeats: 3, failuresInRow: 8, steps: 400, minutes: 240, usd: 25 }
 
 /** Limits as stored in settings, with anything missing or nonsensical taken from the defaults. */
 export function limitsOf(set?: Partial<TaskLimits> | null): TaskLimits {
@@ -136,20 +136,21 @@ export class LoopWatch {
 export const NEAR_LIMIT = 0.8
 
 /** The limit a task is closest to, once it has used most of it: what it says for the agent and the person. Null with room left. */
-export function nearLimits(t: { steps: number; startedAt?: number; usd: number; paid?: string }, limits: TaskLimits, now = Date.now()): string | null {
-  const ran = t.startedAt ? (now - t.startedAt) / 60_000 : 0
+export function nearLimits(t: { steps: number; workedMs?: number; usd: number; paid?: string }, limits: TaskLimits): string | null {
+  const worked = (t.workedMs || 0) / 60_000
   const near = [
     { share: t.steps / limits.steps, text: `${t.steps} of ${limits.steps} tool steps used` },
-    { share: ran / limits.minutes, text: `${Math.floor(ran)} of ${limits.minutes} minutes used` },
+    { share: worked / limits.minutes, text: `${Math.floor(worked)} of ${limits.minutes} minutes of work used` },
     { share: limits.usd > 0 ? t.usd / limits.usd : 0, text: `about $${t.usd.toFixed(2)} of $${limits.usd} used, estimated at API prices${t.paid ? ` (${t.paid})` : ''}` },
   ].filter((n) => n.share >= NEAR_LIMIT).sort((a, b) => b.share - a.share)
   return near[0]?.text ?? null
 }
 
 /** Whether a task has gone past its limits on steps, time or cost; the reason, or null. */
-export function overLimits(t: { steps: number; startedAt?: number; usd: number; paid?: string }, limits: TaskLimits, now = Date.now()): string | null {
+export function overLimits(t: { steps: number; workedMs?: number; usd: number; paid?: string }, limits: TaskLimits): string | null {
   if (t.steps >= limits.steps) return `it took ${t.steps} tool steps (the limit is ${limits.steps})`
-  if (t.startedAt && now - t.startedAt >= limits.minutes * 60_000) return `it ran for ${Math.round((now - t.startedAt) / 60_000)} minutes (the limit is ${limits.minutes})`
+  const worked = (t.workedMs || 0) / 60_000
+  if (worked >= limits.minutes) return `it worked for ${Math.round(worked)} minutes (the limit is ${limits.minutes} minutes of work)`
   if (limits.usd > 0 && t.usd >= limits.usd) return `it used about $${t.usd.toFixed(2)} at API prices${t.paid ? `, ${t.paid}` : ''} (the limit is $${limits.usd})`
   return null
 }
