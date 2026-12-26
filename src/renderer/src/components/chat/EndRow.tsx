@@ -20,6 +20,7 @@ import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
 import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
+import { repairMove } from '@shared/repair'
 import { UndoUnder } from '../undo/UndoDialog'
 import './rows.css'
 
@@ -133,10 +134,14 @@ const JUST_NOW = 4_000
 /** How long the end waits for the record, so that it comes in once and in one piece. */
 const WAIT = 1_100
 
-export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, due, compact, by }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string }) {
+export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: on, from, due, compact, by }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string }) {
   rendered('EndRow')
   const latest = useStore((s) => s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'turn')?.id === item.id)
   const isLead = useStore((s) => leadOf(s, chatId)?.id === accountId)
+  // Something failed is being repaired: the work is not over, though nobody may be at it for a moment. Then, how that ended.
+  const repair = useStore((s) => (latest && isLead ? s.chats.find((c) => c.id === chatId)?.repair : undefined))
+  const interim = on || repair?.state === 'active'
+  const mended = repair && repair.state !== 'active' && (repair.at || 0) >= item.ts ? repair : undefined
   // Something newer was asked: what this one offers next is over. The message it answered, for what a doubt leads to.
   const newer = useStore((s) => latest && !!s.items[agentKey(chatId, accountId)]?.some((i) => i.kind === 'user' && i.ts > item.ts && !i.withdrawn && !i.unsent))
   const asked = useStore((s) => (latest && isLead ? s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'user' && i.ts <= item.ts && !i.withdrawn && !i.unsent) : undefined))
@@ -176,6 +181,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
     return () => clearTimeout(t)
   }, [late])
 
+  const now = latest && !newer
   // Stopped while others were still at it: the lead's own last reply had ended well, the work had not.
   const cut = useStore((s) => {
     const at = isLead && !interim ? stoppedAfter(item, s.tasks[chatId] || []) : 0
@@ -204,6 +210,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
   const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
+  const go = now && asked?.kind === 'user' && mended ? repairMove(mended.how) : null
   const time = duration(took)
   // Said only of work the person gave a time. "About": a minute more is still in time.
   const kept = !due ? '' : item.ts <= due + 60_000 ? ', in time' : `, ${minutes(item.ts - due)} late`
@@ -218,7 +225,6 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
       <button type="button" className={className} onClick={show}>{said}</button>
     </Tip>
   )
-  const now = latest && !newer
   const detail = (
     <AnimatePresence initial={false}>
       {open && shown && (
@@ -236,7 +242,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   if (card) {
     return (
       <FinishCard
-        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
+        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} repair={mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
         move={!now || asked?.kind !== 'user' ? undefined : (d) => {
           const m = moveFor(d, onlyLooking([asked.text]))
           return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }

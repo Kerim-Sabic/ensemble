@@ -155,6 +155,7 @@ import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import repair100 from './repair100'
 import engine10 from './engine10'
 import iui85 from './iui85'
 import sources90 from './sources90'
@@ -338,6 +339,7 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['repair100: a failed check repairs itself and done means proven', repair100],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],

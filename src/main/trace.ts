@@ -424,6 +424,8 @@ export class Tracer {
       if (o) o.input = patch.input
       if (o && typeof patch.wroteMs === 'number') o.wrote = patch.wroteMs
     }
+    // A repair is one row that changes as it goes: each change is a line of the record.
+    if (patch.of === 'repair') this.write(chatId, { t: 'auto', ts: Date.now(), agent, of: 'repair', ref: String(patch.ref), event: String(patch.event), title: clip(String(patch.title || ''), 200), text: patch.text ? clip(redact(String(patch.text)), 600) : undefined, round: typeof patch.round === 'number' ? patch.round : undefined })
     const status = patch.status
     if (status === 'done' || status === 'error') {
       const o = this.open.get(id)

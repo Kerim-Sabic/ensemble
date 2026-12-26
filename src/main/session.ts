@@ -54,8 +54,8 @@ export interface Pending {
    * app sends by itself on the user's standing instruction: the next round of a goal, a loop's run.
    */
   kind: 'user' | 'task' | 'team' | 'ask' | 'auto'
-  /** For an 'auto' turn that belongs to a loop: which one. */
-  auto?: { of: 'goal' | 'loop'; ref: string }
+  /** For an 'auto' turn that belongs to a loop, or to the repair of something that failed: which one. */
+  auto?: { of: 'goal' | 'loop' | 'repair'; ref: string }
   /** One self-contained user request. Never inherited by later turns. */
   jsonOnly?: boolean
   /** Narrower lead briefing only. Permissions and available tools do not change. */

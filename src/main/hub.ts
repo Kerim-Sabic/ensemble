@@ -164,6 +164,7 @@ import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { Engine } from './engine'
+import { Repairs } from './repair'
 import type { EngineHost } from './engine/part'
 import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
@@ -587,6 +588,8 @@ export class Hub implements SessionHost {
   private times: CommandTimes
   /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
   readonly next: NextSteps
+  /** Sends the lead back by itself when its work left something failed behind (src/main/repair.ts). */
+  readonly repairs: Repairs
   /** Carries a job to its end, whatever comes between (src/main/engine). */
   readonly engine: Engine
   private vault: Vault | null = null
@@ -927,6 +930,44 @@ export class Hub implements SessionHost {
       judge: (system, prompt, cwd, signal) => this.askLight(system, prompt, { model: 'sonnet', cwd, signal }),
       loopRun: (a, model) => this.loopRun(a, model),
     })
+    this.repairs = new Repairs({
+      demo: host.demo,
+      settings: () => this.settings,
+      chats: () => this.chats.values(),
+      chat: (id) => this.chats.get(id),
+      lead: (chat) => this.lead(chat),
+      unavailable: (a) => this.unavailable(a),
+      session: (chat, a) => this.session(chat, a),
+      sessions: (chat) => this.sessionsOf(chat.id),
+      tasks: (chat) => this.tasksOf(chat.id),
+      quiet: (chat, a) => {
+        const s = this.sessions.get(`${chat.id}:${a.id}`)
+        const u = this.underWay(chat, a)
+        return !u.tasks && !u.agents && !s?.busy && !s?.state.queued && !(this.waiting.get(`${chat.id}:${a.id}`) || []).length
+      },
+      unattended: (chat) => this.guard.unattended(chat),
+      changed: (chat) => {
+        this.saveChats()
+        this.emit({ type: 'chat', chat })
+      },
+      preface: (chat, a) => {
+        const pre = this.takeWaiting(chat, a)
+        return { text: this.catchUp(chat, a) + pre.text, itemIds: pre.itemIds }
+      },
+      records: async (chatId, from) => (await this.tracer.recent(chatId, from)).recs,
+      evidence: (chatId, from) => this.evidence(chatId, { kind: 'since', from }),
+      pages: (chatId, from) => this.results.broken(chatId, from),
+      fresh: (chat, lead, brief) => this.freshHead(chat, lead, brief),
+      stronger: (chat, lead) => {
+        const up = lead.model ? undefined : this.stronger(lead, this.sessions.get(`${chat.id}:${lead.id}`)?.state.model)
+        return up ? { label: up.label, run: { model: up.value, why: `${up.label}, a step up: the last repairs did not help` } } : null
+      },
+      over: (session, title, body) => {
+        this.clockwork.turnEnd(session, true)
+        this.pace.turnEnd(session.chat, session.account.id, 'done', false)
+        if (this.settings.notifications && !this.host.isFocused()) this.host.notify(title, truncate(body.replace(/\s+/g, ' '), 160), { chatId: session.chat.id, accountId: session.account.id })
+      },
+    })
     this.failover = new Failover({
       settings: () => this.settings,
       chats: () => this.chats.values(),
@@ -936,7 +977,7 @@ export class Hub implements SessionHost {
       busy: (chat, a) => !!this.sessions.get(`${chat.id}:${a.id}`)?.busy,
       underWay: (chat, a) => {
         const s = this.sessions.get(`${chat.id}:${a.id}`)
-        return this.outFrom(chat, a).length > 0 || (this.waiting.get(`${chat.id}:${a.id}`) || []).length > 0 || (s?.state.queued || 0) > 0 || chat.goal?.status === 'active'
+        return this.outFrom(chat, a).length > 0 || (this.waiting.get(`${chat.id}:${a.id}`) || []).length > 0 || (s?.state.queued || 0) > 0 || chat.goal?.status === 'active' || this.repairs.busy(chat.id)
       },
       successor: (chat, lead, strict) => this.successor(chat, lead, strict),
       handOver: (chat, from, to, why, until) => this.handOverDry(chat, from, to, why, until),
@@ -998,6 +1039,7 @@ export class Hub implements SessionHost {
     this.clockwork.resume(this.chats.values())
     this.pace.resume(this.chats.values())
     this.auto.start()
+    this.repairs.start()
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
     this.rooms.start()
@@ -1231,6 +1273,7 @@ export class Hub implements SessionHost {
       const next = chat ? this.lead(chat) : null
       if (!chat || !prev || !next || prev.id === next.id) continue
       this.auto.leadChanged(chat, next)
+      this.repairs.leadChanged(chat, next)
       const old = this.sessions.get(`${chatId}:${prev.id}`)
       for (const t of this.tasksOf(chatId)) {
         if (t.from === prev.id && (t.status === 'running' || t.status === 'queued')) {
@@ -1711,6 +1754,7 @@ export class Hub implements SessionHost {
     for (const a of this.chats.get(id)?.agents || []) this.accounts.unregister(a.id)
     const gone = this.chats.get(id)
     if (gone) this.auto.drop(gone)
+    this.repairs.drop(id)
     this.chats.delete(id)
     this.movesWithout(id)
     this.moveStep?.('unlinked')
@@ -3517,7 +3561,7 @@ export class Hub implements SessionHost {
   causeOf(session: AgentSession, p: Pending): string[] {
     const chat = session.chat
     const own = (id: string, cause: string[] | undefined): string[] => (cause?.length ? cause : [id])
-    if (p.auto) return own(p.auto.ref, (p.auto.of === 'goal' ? (chat.goal?.id === p.auto.ref ? chat.goal : undefined) : chat.loops?.find((l) => l.id === p.auto!.ref))?.cause)
+    if (p.auto) return own(p.auto.ref, (p.auto.of === 'repair' ? chat.repair : p.auto.of === 'goal' ? (chat.goal?.id === p.auto.ref ? chat.goal : undefined) : chat.loops?.find((l) => l.id === p.auto!.ref))?.cause)
     if (p.kind === 'task' && p.taskId) return own(p.taskId, this.findTask(chat.id, p.taskId)?.cause)
     const asked = new Set<string>()
     const rest = new Set<string>()
@@ -4581,6 +4625,7 @@ ${task.brief}`.slice(0, 3000)
     if (goalIn && toLead) body = this.auto.setGoal(chat, { ...goalIn, text: goalIn.text?.trim() || text + files, mode: mode === 'ultra' || mode === 'gocrazy' ? mode : undefined }, false, [item.id]).intro + body
     // A goal that was waiting on the user has its answer now.
     else if (toLead) body = this.auto.userSpoke(chat) + body
+    if (toLead) this.repairs.userSpoke(chat, text, item.id)
     if (cut && toLead && !cut.told) {
       cut.told = true
       this.saveChats()
@@ -4950,6 +4995,7 @@ ${task.brief}`.slice(0, 3000)
     if (!accountId && stopped?.protectedHistory) this.stopProtectedBatch(stopped)
     // The goal is paused here, whatever the lead is doing, and a stop of the whole chat holds its loops too.
     if (stopped) this.auto.userStopped(stopped, accountId)
+    if (stopped) this.repairs.userStopped(stopped, accountId)
     if (stopped && accountId && this.lead(stopped)?.id === accountId) this.clockwork.halted(chatId)
     // Stopping the lead in the middle of a reply also takes back what that reply set off: the
     // tasks it handed out since it began, and whatever those agents handed on. A swarm left
@@ -6582,9 +6628,12 @@ ${task.brief}`.slice(0, 3000)
     if (ev.status === 'done' && !session.account.spawned) this.reviewer.soon(chat, session.account.id)
     if (session.account.id === lead?.id && ev.status === 'done' && this.ultraRun.has(chat.id) && !goesOn && !session.busy && !session.state.queued && !this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')) this.markUltra(chat, null)
     // A goal in play, or a loop's run, brings its own news: the check's verdict, the loop ending.
-    const ownNews = this.auto.afterTurn(session, pending, ev) || pending.auto?.of === 'loop'
-    this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
-    if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn)
+    const byGoal = this.auto.afterTurn(session, pending, ev)
+    // Something its work left failed goes back to it first: the end of the work is then told by that (src/main/repair.ts).
+    const mending = this.repairs.afterTurn(session, pending, ev, goesOn)
+    const ownNews = byGoal || mending || pending.auto?.of === 'loop'
+    this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && !mending && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
+    if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn || (mending && ev.status === 'done'))
     const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(
@@ -7332,6 +7381,17 @@ ${task.brief}`.slice(0, 3000)
     return `${started} ${handed}`
   }
 
+  /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
+  private freshHead(chat: Chat, lead: Account, brief: string): string | null {
+    if (this.spawnRoom(chat, lead) <= 0) return null
+    const before = new Set((chat.agents || []).map((a) => a.id))
+    this.spawn(chat, lead, { role: 'repairs what still fails, with a fresh eye' })
+    const agent = (chat.agents || []).find((a) => !before.has(a.id))
+    if (!agent) return null
+    this.assign(chat, lead, { to: agent.name, title: 'Repair what still fails', brief, worktree: false })
+    return this.tasksOf(chat.id).some((t) => t.to === agent.id && (t.status === 'running' || t.status === 'queued')) ? agent.name : null
+  }
+
   /** A wait in the engine's own time: stretched or squeezed with the demo team's speed in demo mode, unchanged otherwise. */
   wait(ms: number): number {
     return demoTime(ms, this.host.demo)
@@ -8009,6 +8069,7 @@ ${task.brief}`.slice(0, 3000)
       // A goal under way waits for the user rather than going on with a lead in the middle of changing,
       // unless the app is the one changing it: then the goal and loops carry on with the new lead.
       this.auto.leadChanged(chat, next, auto ? prev : undefined)
+      this.repairs.leadChanged(chat, next)
       const old = this.sessions.get(`${id}:${prev.id}`)
       if (old?.busy) await old.stop()
       // A command it still waited for is no reason to start it again: the work is the new lead's.
@@ -8107,7 +8168,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   private undoQuiet(chatId: string): boolean {
-    return !this.sessionsOf(chatId).some((s) => s.busy || s.state.queued) && !this.tasksOf(chatId).some((t) => t.status === 'running')
+    return !this.repairs.busy(chatId) && !this.sessionsOf(chatId).some((s) => s.busy || s.state.queued) && !this.tasksOf(chatId).some((t) => t.status === 'running')
   }
 
   /** What the chat's record says was done since then: who edited which file, which commands ran and when. */
@@ -9805,6 +9866,7 @@ ${task.brief}`.slice(0, 3000)
     await this.pace.log.settled()
     await this.operator.dispose()
     this.auto.dispose()
+    this.repairs.dispose()
     this.guard.dispose()
     this.fullAccess.flush()
     this.reviewer.dispose()

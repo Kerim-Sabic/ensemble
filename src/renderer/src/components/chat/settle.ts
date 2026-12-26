@@ -176,7 +176,11 @@ function staying(blocks: Block[], from: number, to: number): Set<number> {
     for (let i = turn - 1; i >= from && kindOf(blocks[i]) === 'notice'; i--) keep.add(i)
     for (let i = turn + 1; i < to; i++) if (kindOf(blocks[i]) === 'notice') keep.add(i)
   }
+  // An answer given before the app sent the lead back to a failure is given again in full after it.
+  let mended = -1
+  for (let i = from; i < to; i++) if (blocks[i].type === 'item' && (blocks[i] as { item: Item }).item.kind === 'auto' && ((blocks[i] as { item: Item }).item as { of?: string }).of === 'repair') mended = i
   for (const i of said) {
+    if (i < mended && last > mended) continue
     const b = blocks[i]
     if (i !== last && !(b.type === 'item' && b.item.kind === 'assistant' && b.item.text.length >= LONG)) continue
     // An answer in several parts, with nothing done between them, stays whole.

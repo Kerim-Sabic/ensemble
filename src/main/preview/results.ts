@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { lookAnswer } from '@shared/look'
+import { lookAnswer, type Finding } from '@shared/look'
 import { untagged } from '@shared/tags'
 import { pointedWords, type BackResult, type OpenPreview, type ResultState, type Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
@@ -260,6 +260,14 @@ export class Results {
     const kept = seen?.used?.length && s.full ? await this.kept.take(chatId, s.full, seen.used, begun).catch(() => null) : null
     // A page that shows nothing is written down as looked at, so it is not opened again until it changes.
     return this.store.drawn(chatId, s.id, s.version, file, begun, seen?.found, kept || undefined) && !!(file || seen?.found || kept)
+  }
+
+  /** What is wrong with the pages that were made or changed since then, once each has been opened. Used before work is called done (src/main/repair.ts). */
+  async broken(chatId: string, since: number): Promise<{ id: string; title: string; found: Finding[] }[]> {
+    if (!this.draw) return []
+    const pages = (): Shown[] => order(this.store.list(chatId)).filter((s) => s.kind === 'page' && !s.away && (s.versions?.at(-1)?.at ?? 0) >= since).slice(0, 4)
+    for (const s of pages()) if (!s.versions?.at(-1)?.looked) await this.lookNow(chatId, s)
+    return pages().map((s) => ({ id: s.id, title: s.title, found: s.versions?.at(-1)?.found || [] }))
   }
 
   /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
