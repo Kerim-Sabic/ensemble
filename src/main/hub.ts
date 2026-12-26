@@ -161,11 +161,16 @@ import { GrokBot } from './grok-bot'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
+import { Engine } from './engine'
+import type { EngineHost } from './engine/part'
 import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
+import { copyNeeds } from './storage/copy-needs'
+import { Storage, type StorageHost } from './storage/storage'
+import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
-import { asideWords, reviewsIn } from '@shared/work-copies'
+import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
 import { findCodeTool } from './code/tool'
@@ -210,6 +215,8 @@ export interface HubHost {
   sealer?: Sealer
   /** The Operator's real engine (src/main/operator). Absent in the demo and in terminal tests, which get the scripted stand-in. */
   operator?: { engine: OperatorEngine; computer?: OperatorSandbox; roots?: string[]; openExternal?(url: string): void }
+  /** The engine that carries jobs to their end (src/main/engine). Off until it is finished: then nothing of it is done, written or shown. */
+  engine?: boolean
 }
 
 const NEW_TITLE = 'New chat'
@@ -574,6 +581,8 @@ export class Hub implements SessionHost {
   private times: CommandTimes
   /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
   readonly next: NextSteps
+  /** Carries a job to its end, whatever comes between (src/main/engine). */
+  readonly engine: Engine
   private vault: Vault | null = null
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
@@ -596,6 +605,7 @@ export class Hub implements SessionHost {
 
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
+    this.engine = new Engine(!!host.engine, this.engineHost())
     this.ledger = new UsageLedger(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
     this.spend = new Spend({
@@ -977,6 +987,7 @@ export class Hub implements SessionHost {
     } catch (e) {
       console.error('[recover]', (e as Error).message)
     }
+    this.engine.start()
     this.finishMoves()
     this.clockwork.resume(this.chats.values())
     this.pace.resume(this.chats.values())
@@ -988,6 +999,7 @@ export class Hub implements SessionHost {
     this.watches.start()
     this.operator.start()
     this.copies.start()
+    this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
     if (!this.host.demo) this.resources.start(() => [...this.sessions.values()].some((x) => x.busy))
@@ -1666,6 +1678,7 @@ export class Hub implements SessionHost {
   }
 
   async deleteChat(id: string): Promise<void> {
+    this.engine.stop(id)
     this.quiet.set(id, Symbol())
     this.side.forget(id)
     this.history.forget(id)
@@ -1706,6 +1719,7 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
+    await this.engine.forget(id)
     this.undo.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
     this.emit({ type: 'chat-removed', chatId: id })
@@ -1928,7 +1942,7 @@ export class Hub implements SessionHost {
   agentCap(chat: Chat): number {
     const usual = this.maxAgents()
     const ultra = this.ultraOf(chat)
-    return ultra === 'gocrazy' ? Math.max(usual, Math.min(SPAWN_CAP_GOCRAZY, this.machineCap(chat))) : ultra ? Math.max(usual, SPAWN_CAP_ULTRA) : usual
+    return this.engine.agents(chat, ultra === 'gocrazy' ? Math.max(usual, Math.min(SPAWN_CAP_GOCRAZY, this.machineCap(chat))) : ultra ? Math.max(usual, SPAWN_CAP_ULTRA) : usual)
   }
 
   /**
@@ -2340,7 +2354,7 @@ export class Hub implements SessionHost {
     const effective = selectedModel(this.choices(account), model)
     // Advertise sound against the actual selection, including a one-message or automatic choice.
     const textOnly = session.jsonOnly || session.briefReply
-    const tools = textOnly || group ? [] : this.toolsFor(session, model || effective?.value)
+    const tools = textOnly || group ? [] : [...this.toolsFor(session, model || effective?.value), ...this.engine.tools(session)]
     const toolsUrl = !textOnly && !group && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = !textOnly && !group && (account.provider === 'claude' || !!toolsUrl)
     this.sessionTools.set(session.key, hasTools)
@@ -3315,7 +3329,7 @@ export class Hub implements SessionHost {
   private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string; spareLead?: boolean }): Account | null {
     const scored = this.accounts.accounts
       // The Operator takes errands named for it, never work handed to "auto".
-      .filter((a) => a.enabled && a.provider !== 'operator' && !(attendedOnly(a.provider) && this.guard.unattended(chat)) && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
+      .filter((a) => a.enabled && a.provider !== 'operator' && !(attendedOnly(a.provider) && this.guard.unattended(chat)) && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider) && this.engine.mayUse(chat, a))
       .filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
       // roomy: only accounts that are not running low.
       .filter((a) => !opts.roomy || (this.accounts.supply(a.id).state === 'ok' && !this.staleUsage(a)))
@@ -3356,7 +3370,7 @@ export class Hub implements SessionHost {
   private successor(chat: Chat, lead: Account, strict = false): Account | null {
     const open = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
     const scored = this.accounts.accounts
-      .filter((a) => a.enabled && a.id !== lead.id && this.accounts.isReady(a.id) && !(attendedOnly(a.provider) && this.guard.unattended(chat)) && !(a.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)))
+      .filter((a) => a.enabled && a.id !== lead.id && this.engine.mayUse(chat, a) && this.accounts.isReady(a.id) && !(attendedOnly(a.provider) && this.guard.unattended(chat)) && !(a.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)))
       .map((a) => ({ a, supply: this.accounts.supply(a.id) }))
       .filter(({ supply }) => supply.state !== 'out' && (!strict || supply.state === 'ok'))
       .map(({ a, supply }) => {
@@ -4884,6 +4898,8 @@ ${task.brief}`.slice(0, 3000)
   }
 
   async stop(chatId: string, accountId?: string): Promise<void> {
+    // On disk before anything is ended: whatever happens next, it stays stopped.
+    this.engine.stop(chatId, accountId)
     for (const [id, r] of this.awaitingBrief) {
       if (r.chatId === chatId && (!accountId || id === accountId || r.by === accountId)) this.awaitingBrief.delete(id)
     }
@@ -5625,6 +5641,7 @@ ${task.brief}`.slice(0, 3000)
 
   /** A task ended: start whatever was lined up behind it, or call that off if it did not succeed. */
   private settle(ended: Task): void {
+    if (ended.status === 'done' && this.engine.holdNext(ended)) return
     for (const t of this.tasksOf(ended.chatId)) {
       if (t.status !== 'queued' || !t.waitingOn?.includes(ended.id)) continue
       if (ended.status === 'done') {
@@ -5654,7 +5671,7 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(task.chatId)
     const from = this.accounts.get(task.from)
     let to = this.accounts.get(task.to)
-    if (!chat || !from || !to) return
+    if (!chat || !from || !to || this.engine.holdTask(task, note)) return
     if (task.parallel && (!this.parallelOwnerReady(task,to) || !verifiedCheckout(task))) {
       this.holdHandoff(task,'The approved worker or checkout is unavailable. No substitute was started.')
       return
@@ -6030,6 +6047,7 @@ ${task.brief}`.slice(0, 3000)
     }
     this.emit({ type: 'task', task })
     this.countReviews(chatId)
+    this.engine.task(task)
     return true
   }
 
@@ -6054,6 +6072,7 @@ ${task.brief}`.slice(0, 3000)
   // ----- studies as they happen (src/main/live-study.ts) -----
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
+    this.engine.step(session, ev)
     this.studies.step(session.key, ev)
     if (ev.type === 'tool-start' || ev.type === 'tool-input') {
       // One that works side by side with others has a copy of its own: the same name there is not the project's file.
@@ -6190,6 +6209,7 @@ ${task.brief}`.slice(0, 3000)
 
   onTurnStart(session: AgentSession, pending: Pending): false | void {
     const goes = this.beginTurn(session, pending)
+    if (goes !== false) this.engine.turnStart(session, pending)
     if (goes !== false) this.clockwork.turnStart(session, pending)
     if (goes !== false && pending.kind !== 'ask') this.pace.turnStart(session.chat, session.account.id, pending.itemIds)
     if (goes !== false) this.studies.turnStart(session.key, this.studyFacts(session, pending), pending)
@@ -6438,8 +6458,9 @@ ${task.brief}`.slice(0, 3000)
     pending.onDone?.(ev)
     if (!this.chats.has(chat.id)) return
     // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
-    const goesOn = this.own.turnEnded(session, pending, ev)
-    if (goesOn) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
+    const own = this.own.turnEnded(session, pending, ev)
+    const goesOn = this.engine.turnEnd(session, pending, ev) || own
+    if (own) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
     if (pending.taskId) {
       const task = this.findTask(chat.id, pending.taskId)
       if (task && session.state.model) task.ranOn = session.state.model
@@ -6794,6 +6815,7 @@ ${task.brief}`.slice(0, 3000)
     this.taskWrites.flush()
     this.fullAccess.flush()
     this.studies.flush()
+    this.engine.flush()
   }
 
   /**
@@ -8935,8 +8957,14 @@ ${task.brief}`.slice(0, 3000)
   /** Makes a task's worktree and then starts the task, in it when that worked and in the project folder when not. */
   private async prepareWorktree(chat: Chat, task: Task, note?: string): Promise<void> {
     this.wtTried.add(`${chat.id}:${task.id}`)
+    let room: Room | undefined
     try {
-      task.worktree = await createWorktree({ cwd: chat.cwd, taskId: task.id, title: task.title, root: this.settings.worktreeRoot })
+      // Room first (storage/): the app's own finished things go, or it is made on a drive with more room.
+      room = await this.storage.room({ at: this.settings.worktreeRoot || path.dirname(chat.cwd), bytes: await copyNeeds(chat.cwd), what: `the work copy of “${truncate(task.title, 60)}”`, elsewhere: 'copies' })
+      if (!room.ok) throw new Error(room.why)
+      task.worktree = await createWorktree({ cwd: chat.cwd, taskId: task.id, title: task.title, root: room.moved ? room.at : this.settings.worktreeRoot, ...this.engine.copyFrom(chat, task) })
+      const from = room.said && this.accounts.get(task.from)
+      if (from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: room.said! })
       this.commitTask(task)
       // The teammate's program is told which folders it may work in when it starts: it starts again, carrying on the same conversation.
       if (this.sessions.has(`${chat.id}:${task.to}`)) this.sessions.get(`${chat.id}:${task.to}`)?.recycle()
@@ -8947,6 +8975,8 @@ ${task.brief}`.slice(0, 3000)
         const from = this.accounts.get(task.from)
         if (from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `"${task.title}" works in the project folder: ${why}` })
       }
+    } finally {
+      if (room?.ok) room.done()
     }
     // Stopped while the worktree was being made: it stays stopped.
     if (task.status === 'queued') this.begin(task, note)
@@ -9054,6 +9084,8 @@ ${task.brief}`.slice(0, 3000)
     const wt = task.worktree
     if (wt.state !== 'active') return { ok: false, error: `It was ${wt.state} already.` }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: `${this.accounts.get(task.to)?.name || 'The teammate'} is still working on it.` }
+    const held = this.engine.holdMerge(task)
+    if (held) return { ok: false, error: held }
     if (task.parallel) {
       const key = task.parallel.repo
       if (this.parallelReviews.has(key)) return { ok:false,error:'Another review is changing this project. Check again when it finishes.' }
@@ -9484,6 +9516,30 @@ ${task.brief}`.slice(0, 3000)
     },
   })
 
+  /** Room on the drives, and where new folders go (src/main/storage/). */
+  get storage(): Storage {
+    return (this.storageOf ??= new Storage({
+      dataDir: this.host.dataDir,
+      demo: this.host.demo,
+      owner: ({ chatId, taskId }) => {
+        const chat = chatId ? this.chats.get(chatId) : undefined
+        if (!chat) return 'ended'
+        const t = taskId ? this.findTask(chat.id, taskId) : undefined
+        if (t) return t.status === 'running' || t.status === 'queued' || chat.recovery?.tasks.includes(t.id) ? 'working' : awaitsReview(t) ? 'open' : 'ended'
+        return this.sessionsOf(chat.id).some((s) => s.busy || s.state.queued > 0) || this.tasksOf(chat.id).some((x) => x.status === 'running' || x.status === 'queued') ? 'working' : 'open'
+      },
+      uses: () => this.foldersInUse(),
+      folders: () => [...new Set([...[...this.chats.values()].sort((a, b) => b.updatedAt - a.updatedAt).map((c) => c.cwd), ...[...this.tasks.values()].flat().flatMap((t) => (t.worktree && !t.worktree.cleanedAt ? [t.worktree.path] : []))])].filter(Boolean),
+      busy: () => [...this.sessions.values()].some((s) => s.busy) || [...this.tasks.values()].flat().some((t) => t.status === 'running'),
+      toast: (level, text) => this.emit({ type: 'toast', level, text }),
+      copies: (enough) => this.copies.forRoom(enough),
+      ...this.storageWith,
+    }))
+  }
+  private storageOf?: Storage
+  /** Checks put drives of an invented size here, before anything asks. */
+  storageWith: Partial<StorageHost> = {}
+
   /** Where repositories of this app's work can be: the chats' folders and the projects tasks were made from. */
   private copyFolders(): string[] {
     const out = new Set<string>()
@@ -9506,7 +9562,74 @@ ${task.brief}`.slice(0, 3000)
     add(this.dataDir, 'Ensemble itself')
     add(process.cwd(), 'Ensemble itself')
     add(path.dirname(process.execPath), 'Ensemble itself')
+    out.push(...this.engine.folders())
     return out
+  }
+
+  // ----- the engine (src/main/engine): what it can ask of the app -----
+
+  private engineHost(): EngineHost {
+    type Who = import('./engine/part').Who
+    const at = ({ chatId, agentId }: Who): { chat: Chat; a: Account; key: string } | null => {
+      const chat = this.chats.get(chatId)
+      const a = this.accounts.get(agentId)
+      return chat && a && !a.spawned?.gone ? { chat, a, key: `${chatId}:${agentId}` } : null
+    }
+    return {
+      dataDir: this.dataDir,
+      demo: this.host.demo,
+      emit: (ev) => this.emit(ev),
+      chat: (id) => this.chats.get(id),
+      chats: () => this.chats.values(),
+      lead: (chat) => this.lead(chat),
+      account: (id) => this.accounts.get(id),
+      baseOf: (id) => this.accounts.baseId(id),
+      tasks: (chatId) => this.tasksOf(chatId),
+      rights: (chat) => ({ permission: chat.permission, accounts: this.teamOf(chat).filter((a) => !a.spawned).map((a) => a.id), folder: path.resolve(chat.cwd) }),
+      cut: (chat) => chat.recovery?.tasks || [],
+      atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
+      wake: (who, text, more = {}) => {
+        const w = at(who)
+        const job = w && this.engine.jobOf(who.chatId)
+        if (!w || !job || this.quiet.has(who.chatId) || this.guard.halted(who.chatId)) return false
+        // Asked at the last moment: what was allowed when the work began may not be now.
+        const may = this.engine.may(job.id)
+        if (typeof may === 'string' || !may.accounts.includes(this.accounts.baseId(w.a.id))) return false
+        const task = more.taskId ? this.findTask(who.chatId, more.taskId) : undefined
+        if (more.taskId && (task?.status !== 'running' || task.to !== w.a.id)) return false
+        const dry = task ? null : this.accounts.limitedUntil(w.a.id)
+        if (dry) this.holdDry(w.chat, w.a, { text, itemIds: [] }, dry)
+        else this.session(w.chat, w.a).enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], taskId: task?.id, cause: more.cause ?? task?.cause ?? job.cause, run: task && this.runOfTask(w.a, task) })
+        return true
+      },
+      notice: (who, text, level = 'info') => {
+        const w = at(who)
+        if (w) this.session(w.chat, w.a).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level, text })
+      },
+      ask: async (who, ask) => {
+        const w = at(who)
+        return w ? this.session(w.chat, w.a).askPermission(ask) : { decision: 'deny', note: 'This agent is not in the chat any more.' }
+      },
+      gate: (who) => this.guard.gateFor(who.chatId, who.agentId),
+      waitsFor: (who, what) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.inform({ waitsFor: what.length ? what : undefined }),
+      runtime: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.program ?? null,
+      begin: (chatId, taskId, note) => {
+        const task = this.findTask(chatId, taskId)
+        if (task?.status === 'queued' && !task.waitingOn?.length) this.begin(task, note)
+      },
+      next: (chatId, taskId) => {
+        const task = this.findTask(chatId, taskId)
+        if (task) this.settle(task)
+      },
+      sendBack: (chatId, taskId, what) => this.worktreeChanges(chatId, taskId, what),
+      saveTask: (task) => this.commitTask(task),
+      judge: (system, prompt, o) => this.askLight(system, prompt, o),
+      evidence: (chatId, ref) => this.evidence(chatId, ref),
+      results: () => this.results,
+      storage: () => this.storage,
+      times: () => this.times,
+      rows: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.items || [],
+    }
   }
 
   private closing?: Promise<void>
@@ -9518,6 +9641,7 @@ ${task.brief}`.slice(0, 3000)
 
   private async closeHub(): Promise<void> {
     // First: what is stopped from here on was stopped by closing the app, not by the person.
+    this.engine.dispose()
     this.studies.close()
     this.side.dispose()
     this.away.dispose()
@@ -9527,6 +9651,7 @@ ${task.brief}`.slice(0, 3000)
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.results.dispose()
     await this.copies.dispose()
+    await this.storage.dispose()
     await this.pace.log.settled()
     await this.operator.dispose()
     this.auto.dispose()
