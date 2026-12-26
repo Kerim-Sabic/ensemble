@@ -223,9 +223,9 @@ export interface RuntimeOptions {
   /**
    * A question on the side (src/main/side.ts): with `resumeId` and `forkSession` it carries on a copy of that conversation.
    * It may only read, whatever the chat's access level, and nothing of it is kept by the provider's program.
-   * `tools`: the team tools it may use. `web`: whether it may look things up.
+   * `tools`: the team tools it may use. `web`: whether it may look things up. `within`: the only folders it may read files in.
    */
-  side?: { tools: ReadonlySet<string>; web: boolean }
+  side?: { tools: ReadonlySet<string>; web: boolean; within?: string[] }
   host: RuntimeHost
 }
 

@@ -806,6 +806,18 @@ export class AgentSession implements RuntimeHost {
     return true
   }
 
+  /** Takes a teammate's question back before it is read. */
+  dequeueAsk(itemId: string): void {
+    const i = this.queue.findIndex((q) => q.kind === 'ask' && q.itemIds.at(-1) === itemId)
+    if (i < 0) return
+    const [p] = this.queue.splice(i, 1)
+    // Notes that were to ride along with it are still to be read.
+    const notes = p.itemIds.slice(0, -1)
+    if (notes.length) this.host.keepUnread(this, { ...p, kind: 'team', itemIds: notes, text: p.text.slice(0, p.text.indexOf('<question from=')).trimEnd(), onDone: undefined })
+    this.patch(itemId, { queued: false })
+    this.setState({})
+  }
+
   private readonly resumeAfterRestore = (): void => this.pump()
 
   private pump(): void {
