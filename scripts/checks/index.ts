@@ -149,6 +149,7 @@ import ready180 from './ready180'
 import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
+import clock901 from './clock901'
 import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
@@ -332,4 +333,5 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['clock901: the time limit of a task counts the work and not the waiting', clock901],
 ]

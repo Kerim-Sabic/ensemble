@@ -56,7 +56,8 @@ export type RuntimeEvent =
   | { type: 'session'; sessionId: string; model?: string }
   /** What the agent said it takes, when it says (Gemini's ACP agent, at start): kept to show how it can take media. */
   | { type: 'capabilities'; audio?: boolean; image?: boolean }
-  | { type: 'status'; text: string }
+  /** `waiting`: nothing is being worked on meanwhile (a lost connection, another errand first). */
+  | { type: 'status'; text: string; waiting?: true }
   | { type: 'progress'; kind: 'accepted' | 'thinking' | 'writing' | 'tool' }
   | { type: 'tool-heartbeat'; id: string }
   | { type: 'text-start'; id: string }
@@ -99,6 +100,8 @@ export type RuntimeEvent =
       steps?: number
       /** Top-level tool steps the session counted this turn (set by the session, not the provider). */
       tools?: number
+      /** Time the agent worked since it was last counted to its task (set by the session, not the provider). */
+      workedMs?: number
       /** Tokens the model wrote this turn. */
       tokens?: number
       /**
