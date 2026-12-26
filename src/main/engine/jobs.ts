@@ -237,7 +237,12 @@ export class Jobs {
 
   /** Everything on disk as whole files. */
   flush(): void {
-    for (const j of this.all.values()) j.close()
+    for (const j of this.all.values()) j.flush()
+  }
+
+  /** Resolves once all that was decided about it would outlive a power cut: before anything starts that cannot be taken back. */
+  async sure(id: string): Promise<void> {
+    await this.all.get(id)?.sure()
   }
 
   /** The chat was deleted: its jobs end, and their folders go. */
@@ -261,6 +266,6 @@ export class Jobs {
     this.again()
     if (this.retry) clearInterval(this.retry)
     this.retry = null
-    this.flush()
+    for (const j of this.all.values()) j.close()
   }
 }

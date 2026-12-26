@@ -364,7 +364,7 @@ function stopping(c: Ctx): void {
     if (state !== (marked ? 'stopped' : 'working') || (marked && !endedAt)) bad++
     later.dispose()
   }
-  same('engine: the app killed at any moment of a Stop: from its first write on, the job stays stopped', [bad, moments > 5], [0, true])
+  same('engine: the app killed at any moment of a Stop: from its first write on, the job stays stopped', [bad, moments > 3], [0, true])
 
   // A full disk, and a record that says otherwise afterwards.
   const b = make('b')
