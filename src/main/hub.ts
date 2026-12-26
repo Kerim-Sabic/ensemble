@@ -136,7 +136,7 @@ import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@sha
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TeamTool, ToolOutput } from './providers/types'
 import { recoveryPlan } from './recovery-plan'
 import { projectRequest, type ReadProject } from './project-context'
-import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
+import { ENHANCE_SYSTEM, directBriefing, directNote, pictureNote, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import { Away } from './away'
 import { NextSteps } from './next-steps'
@@ -2186,6 +2186,19 @@ export class Hub implements SessionHost {
     return fit.size === 'small' && STAYS_CODING.has(fit.kind) && !codingSupplement(this.briefingContext(chat, account, true), text, false)
   }
 
+  /** What a teammate's briefing leaves for when it is needed: how to draw for the user, and the picture method. Once each in a conversation. */
+  private memberNotes(session: AgentSession, text: string, fromUser: boolean): string {
+    const { chat, account } = session
+    if (this.lead(chat)?.id === account.id || account.spawned || session.direct || (this.host.demo && !this.contextInDemo)) return ''
+    const told = this.methodsTold.get(session) || new Set<string>()
+    const live = fromUser && !told.has('live') ? directNote() : ''
+    const pictures = told.has('pictures') ? '' : pictureNote(this.briefingContext(chat, account, true), text)
+    if (live) told.add('live')
+    if (pictures) told.add('pictures')
+    if (live || pictures) this.methodsTold.set(session, told)
+    return live + pictures
+  }
+
   private brief(chat: Chat, account: Account, hasTools: boolean, coding = false): string {
     const ctx = this.briefingContext(chat, account, hasTools)
     return this.lead(chat)?.id === account.id ? leadBriefing(ctx, coding) : memberBriefing(ctx)
@@ -3947,7 +3960,7 @@ ${task.brief}`.slice(0, 3000)
     const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
     const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? markPictures(req.marks!) : [])]
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
-    const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
+    const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : this.memberNotes(session, text, true)
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
@@ -4529,6 +4542,7 @@ ${task.brief}`.slice(0, 3000)
     // A small follow-up goes without the team's notes: one line that it needs none.
     else if (followUp) body = LIGHT_NOTE + body
     if (req.thorough) body = THINK_NOTE + body
+    if (!toLead && !jsonOnly && !brief && !cmd && !text.startsWith('/')) body = this.memberNotes(session, text, true) + body
     // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
     if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
       const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
@@ -5732,7 +5746,7 @@ ${task.brief}`.slice(0, 3000)
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
+      text: `${pre.text}${task.parallel ? '' : this.memberNotes(target, `${task.title}\n${task.brief}`, false)}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],

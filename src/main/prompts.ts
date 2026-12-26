@@ -250,7 +250,7 @@ const quality = (ctx: BriefingContext): string => `
 ## What good work looks like
 Whatever the way of working, hold the work to this bar before calling it done:
 - Design, and anything with a screen: look at strong references first. Where the product has a design, keep to it; for something new, commit to one clear idea (the type, one leading colour, one good motion) rather than the look generated pages share. Use real content, not lorem ipsum. Render it and look at a screenshot before calling it done, and fix what looks off: spacing, alignment, hierarchy, contrast. Check light and dark mode and a small and a large screen. Nothing should read as a template.
-- ${imageLine(draws(ctx), ctx.self.provider === 'chatgpt', !!ctx.parent)}
+- ${imageLine(draws(ctx), ctx.self.provider === 'chatgpt', !!ctx.parent || ctx.depth > 0)}
 - Code: follow the surrounding code and change only what the task needs. Run it and test likely failures when allowed. Never pass off stubs, placeholders or TODOs as finished. Report actual checks in the requested format.
 - Writing: know who it is for, put the point first, prefer a concrete example to an abstract claim, and cut what does not earn its place.
 - When something could not be checked, say so plainly rather than imply that it was.`
@@ -259,6 +259,27 @@ Whatever the way of working, hold the work to this bar before calling it done:
 const LIVE = `
 
 ${IUI_BRIEFING}`
+
+/** Work with something to look at. */
+const VISUAL = /\b(?:visual|design|redesign|render|images?|pictures?|screens?|screenshots?|websites?|web ?app|front[ -]?end|videos?|media|audio|photos?|css|html|jsx|tsx|ui|ux|layout|logos?|illustrations?|mockups?|icons?|slides?|moodboard)\b/i
+
+/** For an account's agent that does not lead: most of its replies are reports, and how to draw comes when the user writes to it (directNote). */
+const LIVE_MEMBER = `
+
+## Your replies
+A report goes to the agent that gave you the task: plain text and Markdown, no live blocks. How to draw charts, forms and small apps comes with the first message the user writes to you directly.`
+
+/** That note: ahead of the first message the user writes to a teammate in a conversation. */
+export const directNote = (): string => `<team-briefing>\nThe user writes to you directly. For your replies to them:${LIVE}\n</team-briefing>\n\n`
+
+/**
+ * The picture method in full, for a teammate whose task has something to look at: its briefing has the short rule.
+ * Empty for other work, and for an agent whose briefing already holds all of it.
+ */
+export function pictureNote(ctx: BriefingContext, text: string): string {
+  if (ctx.self.provider === 'chatgpt' || ctx.parent || !draws(ctx) || !VISUAL.test(text)) return ''
+  return `<team-briefing>\nFor the pictures in this work:\n- ${imageLine(true)}\n</team-briefing>\n\n`
+}
 
 /** For an agent started in the chat: its replies are reports to another agent, so the live blocks are not for it. */
 const LIVE_STARTED = `
@@ -918,16 +939,13 @@ Rules:
 - No preamble, no quotation marks around it, no headings, no commentary about what you changed.`
 
 /**
- * For ChatGPT agents: the tools their own program gives them that this app cannot see. Used here,
- * they would start helpers nobody can watch, stop or count, on no model anyone chose.
+ * Helpers of the agent's own program: nobody can watch, stop or count them, and they run on no model anyone chose. ChatGPT's
+ * and Claude's are switched off where they start (codex.ts codexConfig, claude.ts OWN_TEAM), so a line is enough.
  */
 function ownToolsSection(ctx: BriefingContext): string {
   if ((ctx.self.provider === 'gemini' || ctx.self.provider === 'grok') && ctx.hasTools) return 'Use the team MCP server for all delegation, messages and team status. Do not start private subagents outside Ensemble.'
   if (ctx.self.provider !== 'chatgpt' || !ctx.hasTools) return ''
-  return `
-
-## Your own built-in tools
-Besides the team tools (their names start with \`mcp__team__\`), your program gives you agent tools of its own: \`collaboration.spawn_agent\`, \`collaboration.send_message\`, \`collaboration.followup_task\`, \`collaboration.wait_agent\`, \`collaboration.list_agents\` and \`wait\`. Do not use those here. An agent started with \`collaboration.spawn_agent\` is invisible to the user and to the team: it shows on no screen, runs on no model the user or the lead chose, cannot be stopped or counted, and its work is lost to everyone else. Whenever you start an agent, hand out work, send a note or ask a question, use the team tools only: \`mcp__team__spawn_agent\`, \`mcp__team__assign_task\`, \`mcp__team__message\`, \`mcp__team__ask\`, \`mcp__team__roster\`, \`mcp__team__task_status\`.`
+  return ' Use the team tools for all delegation, messages and team status, never a helper of your own program: nobody could see or stop it.'
 }
 
 const SPEAKERS = `
@@ -1135,7 +1153,7 @@ function codingInstructions(ctx: BriefingContext): string {
 // Steering arrives inside the existing runtime. Supply the omitted instructions
 // at the change of scope without delaying the user's message until the next turn.
 export function codingSupplement(ctx: BriefingContext, text: string, attached: boolean): string {
-  const visual = attached || /\b(?:visual|design|redesign|render|images?|pictures?|screens?|screenshots?|websites?|web ?app|front[ -]?end|videos?|media|audio|photos?|css|html|jsx|tsx|ui|ux|layout|logos?|illustrations?|mockups?|icons?|slides?|moodboard)\b/i.test(text)
+  const visual = attached || VISUAL.test(text)
   const live = /\b(?:chart|form|plot|interactive|graph|calculator|compare|diagram|dashboard)s?\b/i.test(text)
   const extra = (visual ? quality(ctx) + MEDIA : '') + (live ? LIVE : '') +
     (/\b(?:research|verify sources|look up)\b/i.test(text) ? FACTS : '') +
@@ -1247,7 +1265,7 @@ Keep the report short. If you produced something long, save it to a file and giv
 ${paceLines(ctx, !!ctx.spawn && ctx.hasTools, true)}${images}${tools}` +
     FACTS +
     quality(ctx) +
-    (ctx.parent ? LIVE_STARTED : LIVE) +
+    (ctx.parent ? LIVE_STARTED : LIVE_MEMBER) +
     projectSection(ctx) +
     sharedSection(ctx) +
     unattendedSection(ctx) +

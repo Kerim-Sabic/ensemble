@@ -20,12 +20,30 @@ const MODE: Record<PermissionLevel, PermissionMode> = {
   full: 'bypassPermissions',
 }
 
+/**
+ * Claude Code's own helpers, team, timers and review list. Ensemble has all of these where the person can see and stop
+ * them (spawn_agent, message, loop, goal), and what these made was on no screen: with both, an agent had two sets of rules
+ * for one thing. The reader of web pages stays (Agent with web-fetch): it stands in for a tool some accounts do not have.
+ */
+const OWN_TEAM = ['Workflow', 'ListAgents', 'SendMessage', 'TeamCreate', 'TeamDelete', 'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'ReportFindings', 'ShareOnboardingGuide',
+  ...['claude', 'general-purpose', 'Explore', 'Plan', 'fork', 'statusline-setup'].map((n) => `Agent(${n})`)]
+
 export function claudeEnv(configDir: string | null): Record<string, string> {
   return cleanEnv({
     CLAUDE_CONFIG_DIR: configDir ?? undefined,
     CLAUDE_AGENT_SDK_CLIENT_APP: 'ensemble/3.4.3',
     CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1',
   })
+}
+
+/**
+ * With a model picked by hand, the helpers Claude starts on its own (searching, reading web pages) run on the
+ * agent's model too, never on a smaller one of Claude's choosing. Forced, because the built-in search helpers
+ * ignore the plain variable: https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model
+ */
+export function helperModelEnv(picked: string | null | undefined, running: string | null | undefined): Record<string, string> {
+  const model = picked ? running || picked : ''
+  return model && model !== 'default' ? { CLAUDE_CODE_SUBAGENT_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' } : {}
 }
 
 /** How much of each skill's description an agent begins with (characters). Claude Code's own limit is 1536. */
@@ -325,7 +343,7 @@ export class ClaudeRuntime implements AgentRuntime {
     this.servers = { ...((o.connectors || {}) as Record<string, McpServerConfig>), ...(o.tools.length ? { team: teamServer(o.tools) } : {}) }
     const options: Options = {
       cwd: o.cwd,
-      env: claudeEnv(o.configDir),
+      env: { ...claudeEnv(o.configDir), ...helperModelEnv(o.account.model, o.model) },
       includePartialMessages: true,
       permissionMode: MODE[this.level],
       allowDangerouslySkipPermissions: this.level === 'full',
@@ -396,7 +414,9 @@ export class ClaudeRuntime implements AgentRuntime {
       options.mcpServers = {}
       options.strictMcpConfig = true
     }
-    if (o.direct) options.disallowedTools = [...(options.disallowedTools || []), 'Agent', 'Task', 'TeamCreate', 'SendMessage']
+    if (o.tools.length || o.direct) options.disallowedTools = [...(options.disallowedTools || []), ...OWN_TEAM]
+    // Full access asks nothing mid-step (canUseTool above refuses it), so the tool only took room.
+    if (this.level === 'full' && !o.guard) options.disallowedTools = [...(options.disallowedTools || []), 'AskUserQuestion']
     const social = claudeSocialBlocks(o)
     if (social.length) options.disallowedTools = [...(options.disallowedTools || []), ...social]
     if (o.executable) options.pathToClaudeCodeExecutable = o.executable
