@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { redact } from '@shared/trace'
 import type { Item } from '@shared/types'
 import { readJson, uid } from './util'
 
@@ -51,7 +52,8 @@ interface GroupScope {
 }
 
 /** Where the desktop app keeps its data on this computer, newest layout first. */
-function appRoots(): string[] {
+function appRoots(where?: string): string[] {
+  const at = where === os.homedir() ? undefined : where
   const out: string[] = []
   const add = (dir: string): void => {
     try {
@@ -60,7 +62,8 @@ function appRoots(): string[] {
       /* not there */
     }
   }
-  const local = process.env.LOCALAPPDATA
+  const home = at || os.homedir()
+  const local = at ? path.join(at, 'AppData', 'Local') : process.env.LOCALAPPDATA
   if (local) {
     try {
       for (const d of fs.readdirSync(path.join(local, 'Claude-Data'), { withFileTypes: true })) if (d.isDirectory()) add(path.join(local, 'Claude-Data', d.name))
@@ -68,9 +71,10 @@ function appRoots(): string[] {
       /* no such folder on this computer */
     }
   }
-  if (process.env.APPDATA) add(path.join(process.env.APPDATA, 'Claude'))
-  add(path.join(os.homedir(), 'Library', 'Application Support', 'Claude'))
-  add(path.join(os.homedir(), '.config', 'Claude'))
+  const roaming = at ? path.join(at, 'AppData', 'Roaming') : process.env.APPDATA
+  if (roaming) add(path.join(roaming, 'Claude'))
+  add(path.join(home, 'Library', 'Application Support', 'Claude'))
+  add(path.join(home, '.config', 'Claude'))
   return out
 }
 
@@ -78,8 +82,8 @@ function appRoots(): string[] {
 const slug = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, '-')
 
 /** Every account folder on this computer that has Claude Code conversations in it. */
-function configDirs(): string[] {
-  const home = os.homedir()
+function configDirs(at?: string): string[] {
+  const home = at || os.homedir()
   const out: string[] = []
   try {
     for (const n of fs.readdirSync(home)) {
@@ -110,10 +114,28 @@ function allFiles(dir: string, depth: number, out: string[] = []): string[] {
   return out
 }
 
-export function scanClaudeCode(): Found {
-  const roots = appRoots()
+/** How the desktop app names the conversations it lists, by Claude Code's own id, and which of them were put away there. */
+export async function desktopNames(at?: string): Promise<Map<string, { id: string; title: string; archived: boolean }>> {
+  const out = new Map<string, { id: string; title: string; archived: boolean }>()
+  for (const root of appRoots(at)) {
+    const files = (await fs.promises.readdir(path.join(root, 'claude-code-sessions'), { recursive: true }).catch(() => [] as string[])).filter((f) => /(^|[\\/])local_[\w-]+\.json$/.test(f))
+    for (let i = 0; i < files.length; i += 24) await Promise.all(files.slice(i, i + 24).map(async (f) => {
+      try {
+        const s = JSON.parse(await fs.promises.readFile(path.join(root, 'claude-code-sessions', f), 'utf8')) as SessionFile
+        if (s.sessionId && s.cliSessionId) out.set(s.cliSessionId, { id: s.sessionId, title: (s.title || '').trim(), archived: !!s.isArchived })
+      } catch {
+        /* one that is being written right now */
+      }
+    }))
+  }
+  return out
+}
+
+/** `at`: another home folder to look in, for checks and the demo. */
+export function scanClaudeCode(at?: string): Found {
+  const roots = appRoots(at)
   if (!roots.length) return { found: false, sections: [], loose: [] }
-  const dirs = configDirs()
+  const dirs = configDirs(at)
   const sections = new Map<string, FoundSection>()
   const order: string[] = []
   const loose: FoundSession[] = []
@@ -138,7 +160,7 @@ export function scanClaudeCode(): Found {
       seen.add(s.sessionId)
       const places = [s.cwd, s.originCwd].filter((p): p is string => !!p)
       let transcript: FoundSession['transcript']
-      let cwd = places[0] || os.homedir()
+      let cwd = places[0] || at || os.homedir()
       // The conversation is resumable from the folder its file is filed under, so that is the folder to work in.
       find: for (const configDir of dirs) {
         for (const p of places) {
@@ -178,12 +200,12 @@ export function scanClaudeCode(): Found {
 const TAIL_BYTES = 28 * 1024 * 1024
 /** Lines that are not part of the conversation (request records) can be enormous. They are skipped unread. */
 const MAX_LINE = 400_000
-const MAX_ROWS = 360
+export const MAX_ROWS = 360
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+export const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 /** Reads a file's lines from near the end, without holding the whole file in memory. */
-function tailLines(file: string, each: (line: string) => void): void {
+export function tailLines(file: string, each: (line: string) => void): void {
   const fd = fs.openSync(file, 'r')
   try {
     const size = fs.fstatSync(fd).size
@@ -230,16 +252,16 @@ function tailLines(file: string, each: (line: string) => void): void {
 }
 
 /** Things the app writes into a conversation for the model, which the person never typed. */
-const NOT_SAID = /^\s*(<(system-reminder|command-name|command-message|local-command-stdout|local-command-caveat|task-notification|ci-monitor-event|side-sessions-event|user-prompt-submit-hook)\b|Caveat: |\[Request interrupted)/
+export const NOT_SAID = /^\s*(<(system-reminder|command-name|command-message|local-command-stdout|local-command-caveat|task-notification|ci-monitor-event|side-sessions-event|user-prompt-submit-hook)\b|Caveat: |\[Request interrupted)/
 
-function clean(text: string): string {
+export function clean(text: string): string {
   return text
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<pasted_content[^>]*>|<\/pasted_content[^>]*>/g, '')
     .trim()
 }
 
-function smallInput(input: unknown): unknown {
+export function smallInput(input: unknown): unknown {
   if (!input || typeof input !== 'object') return undefined
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
@@ -287,7 +309,16 @@ export function importTranscript(file: string): Item[] {
   } catch {
     /* an unreadable conversation comes in as a chat with no history */
   }
-  rows = rows.slice(-MAX_ROWS)
+  return tidyRows(rows)
+}
+
+/** The rows a chat begins with: the recent ones, and nothing in them that looks like a key or a password. */
+export function tidyRows(all: Item[]): Item[] {
+  const rows = all.slice(-MAX_ROWS).map((r): Item => {
+    if (r.kind === 'user' || r.kind === 'assistant') return { ...r, text: redact(r.text) }
+    if (r.kind !== 'tool' || !r.input || typeof r.input !== 'object') return r
+    return { ...r, input: Object.fromEntries(Object.entries(r.input).map(([k, v]) => [k, typeof v === 'string' ? redact(v) : v])) }
+  })
   // Begin at something the person said, so the first thing on screen makes sense.
   const first = rows.findIndex((r) => r.kind === 'user')
   return first > 0 ? rows.slice(first) : rows
