@@ -165,6 +165,7 @@ import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from '.
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { Storage, type StorageHost } from './storage/storage'
+import { newFolderTool } from './storage/tool'
 import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
@@ -2387,6 +2388,7 @@ export class Hub implements SessionHost {
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
       extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
+      temp: this.storage.tempFor(chat.id),
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
@@ -8643,6 +8645,7 @@ ${task.brief}`.slice(0, 3000)
         run: async (a) => this.skills.propose({ name: String(a.name || ''), description: String(a.description || ''), body: String(a.body || ''), sources: Array.isArray(a.sources) ? a.sources.map(String) : [], lesson: !!a.lesson }, this.studies.proposing(session.key, chat.id, { id: me.id, name: me.name, provider: me.provider }, String(a.name || '').trim())),
       },
     )
+    tools.push(newFolderTool(() => this.storage, () => ({ chatId: chat.id, taskId: session.currentTaskId || undefined, project: chat.cwd })))
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
       tools.push(findCodeTool(this.map, () => (session.currentTaskId && this.findTask(chat.id, session.currentTaskId)?.worktree?.state === 'active' && this.findTask(chat.id, session.currentTaskId)?.worktree?.path) || chat.cwd))
@@ -9504,6 +9507,10 @@ ${task.brief}`.slice(0, 3000)
     }))
   }
   private storageOf?: Storage
+  untilRoom(session: AgentSession, signal: AbortSignal, say: (words: string) => void): Promise<string | undefined> {
+    const chat = this.chats.get(session.chat.id) || session.chat
+    return this.storage.untilRoom([chat.cwd, ...this.storage.tempOf(chat.id)], { signal, say })
+  }
   /** Checks put drives of an invented size here, before anything asks. */
   storageWith: Partial<StorageHost> = {}
 

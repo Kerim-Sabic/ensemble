@@ -13,7 +13,7 @@ import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './ty
 
 export type AcpEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
 export type AcpCaps = NonNullable<InitializeResponse['agentCapabilities']>
-export type AcpConnect = (exe: string, cwd: string, app: ClientApp) => ClientConnection
+export type AcpConnect = (exe: string, cwd: string, app: ClientApp, temp?: string) => ClientConnection
 type OpenTool = { id: string; call: ToolCallUpdate }
 
 export type ActiveTurn = {
@@ -308,7 +308,7 @@ export abstract class AcpRuntime implements AgentRuntime {
             this.update(params.update)
         })
         .onRequest('session/request_permission', ({ params, signal }) => this.permission(params, AbortSignal.any([signal, stop.signal]))), stop)
-      const connection = this.connect(this.o.executable!, this.o.cwd, app)
+      const connection = this.connect(this.o.executable!, this.o.cwd, app, this.o.temp)
       const active: ActiveTurn = { stop, connection, prompting: false, accepting: false, media: new AbortController() }
       this.active = active
       const { agent } = connection

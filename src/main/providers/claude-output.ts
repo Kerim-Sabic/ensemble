@@ -16,10 +16,10 @@ const READ_BYTES = 24_000
 const FIRST_LOOK_MS = 450
 
 /** The folders the program may keep its temp files in, most likely first. */
-export function tempRoots(env: Record<string, string | undefined> = process.env): string[] {
+export function tempRoots(env: Record<string, string | undefined> = process.env, temp?: string): string[] {
   const own = env.CLAUDE_CODE_TMPDIR
   const uid = typeof process.getuid === 'function' ? process.getuid() : null
-  const roots = [own, os.tmpdir(), uid === null ? undefined : '/tmp'].filter((x): x is string => !!x)
+  const roots = [own, temp, os.tmpdir(), uid === null ? undefined : '/tmp'].filter((x): x is string => !!x)
   return [...new Set(roots.map((r) => path.join(r, uid === null ? 'claude' : `claude-${uid}`)))]
 }
 
@@ -44,7 +44,7 @@ export class CommandOutput {
   constructor(
     private session: () => string | null,
     private show: (id: string, text: string) => void,
-    private roots: string[] = tempRoots(),
+    private roots: string[] | (() => string[]) = tempRoots(),
   ) {}
 
   /** A command has all of its input: it runs now, or after the ones before it. */
@@ -125,7 +125,7 @@ export class CommandOutput {
     }
     // Not there after a good many looks: this version keeps it somewhere else.
     if (this.looks++ > 40) return null
-    for (const root of this.roots) {
+    for (const root of typeof this.roots === 'function' ? this.roots() : this.roots) {
       const projects = await fs.promises.readdir(root).catch(() => [] as string[])
       for (const p of projects) {
         const dir = path.join(root, p, session, 'tasks')

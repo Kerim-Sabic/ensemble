@@ -158,6 +158,8 @@ export interface SessionHost {
   /** How long commands take in each project (src/main/command-times.ts); null when the person has that off. */
   commandTimes?(): CommandTimes | null
   deferForRestore?(cwd: string, resume: () => void): boolean
+  /** Answers once the drives this agent writes to have room (src/main/storage/). `say` gets the sentence while it waits. */
+  untilRoom?(session: AgentSession, signal: AbortSignal, say: (words: string) => void): Promise<string | undefined>
   emit(ev: HubEvent): void
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): false | void
@@ -1266,6 +1268,17 @@ export class AgentSession implements RuntimeHost {
         if (!found || !outlasts(found.usual, timeoutMs) || this.heldOnce.has(found.key)) return
         this.heldOnce.add(found.key)
         return holdWords(found.usual, timeoutMs)
+      },
+      untilRoom: async (signal) => {
+        if (!this.host.untilRoom || lifetime !== this.turnSignal || lifetime.aborted || !this.current) return
+        let held = false
+        const no = await this.host.untilRoom(this, AbortSignal.any([signal, lifetime]), (words) => {
+          held = true
+          this.signal('status')
+          this.setState({ activity: words })
+        })
+        if (held && !lifetime.aborted) this.setState({ activity: 'Working' })
+        return no
       },
     }
   }

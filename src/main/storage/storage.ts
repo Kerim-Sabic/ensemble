@@ -3,7 +3,7 @@ import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, noRoomWords, tidyName, tightAt, tightWords,
+  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, heldWords, noRoomWords, stillFullWords, tidyName, tightAt, tightWords, waitsWords,
   type Freed, type Kept, type Level, type PlaceAsk, type Placed, type Room, type RoomAsk,
 } from '@shared/storage'
 import { finish, keyOf, there, warmKeys, within } from '../copy-base'
@@ -14,6 +14,9 @@ import { carry, recoverCarry, type Carried, type Carry } from './carry'
 import { clearFolder, clearLeft, leftIn, lostIn, makeFolder, openArea, putRight, wellFormed, wrapperOf } from './desk'
 import { systemDrives, Watch, type DriveIo, type Space } from './drives'
 import { see } from './guard'
+import { clearPart, closeTemp, makeTemp, partsOf, rightPart, seePart, tempArea, tempId, TEMP_NAME, type Part } from './temp'
+import { HOLD_MS } from './hold'
+import { existing, inStyle, projectsAmong, projectsHome } from './projects'
 import { Reserve } from './reserve'
 
 // Room on the drives, looked after: who asks for room gets it, or is told in one sentence why not, before anything is
@@ -29,6 +32,8 @@ const PATIENCE_MS = MINUTE
 /** A promise nobody took back. */
 const PROMISE_MS = 2 * HOUR
 const TOTALS_MS = 5 * MINUTE
+/** What programs leave in the temp folder of a chat that is still there. Agents go back to what they put there. */
+const TEMP_DAYS = 14
 
 export type Owner =
   /** Its task or chat is at work. */
@@ -53,6 +58,8 @@ export interface StorageHost {
   copies?(enough: (freed: number) => boolean): Promise<{ removed: number; bytes: number }>
   io?: DriveIo
   temp?: string
+  /** The person's home folder; checks put one of their own here. */
+  home?: string
   reserveBytes?: number
 }
 
@@ -71,9 +78,11 @@ export interface Keeping {
   end(): void
 }
 
-interface Entry { id: string; dir: string; name: string; kind: 'temporary' | 'big'; chatId?: string; taskId?: string; at: number; days: number; bytes?: number; mark?: string; /** Why it stays although its time is over. */ why?: string; aged?: number; trusted?: number; step?: 'aside' | 'deleting' }
+interface Entry { id: string; dir: string; name: string; kind: 'temporary' | 'big' | 'temp'; chatId?: string; taskId?: string; at: number; days: number; bytes?: number; /** What lies in the temp folder of a chat's commands. */ parts?: Part[]; mark?: string; /** Why it stays although its time is over. */ why?: string; aged?: number; trusted?: number; step?: 'aside' | 'deleting' }
 interface Left { dir: string; mark: string; aged?: number; trusted?: number }
-interface Saved { v: 1; clock?: Counted; date?: Believed; desk: Entry[]; left: Left[]; moves: Carry[]; areas: string[] }
+/** What a clean-up of its own came to. */
+export interface Did { at: number; bytes: number; folders: number; copies: number; kept: number }
+interface Saved { did?: Did[]; v: 1; clock?: Counted; date?: Believed; desk: Entry[]; left: Left[]; moves: Carry[]; areas: string[] }
 
 const list = <T>(x: unknown, ok: (v: T) => boolean): T[] => (Array.isArray(x) ? (x as T[]).filter((v) => !!v && ok(v)) : [])
 /** The answer, or null once it is late: what goes on by itself is not waited for. */
@@ -120,6 +129,7 @@ export class Storage {
       left: list<Left>(raw.left, (e) => typeof e.dir === 'string' && typeof e.mark === 'string'),
       moves: list<Carry>(raw.moves, (m) => [m.key, m.from, m.to].every((x) => typeof x === 'string')),
       areas: list<string>(raw.areas, (a) => typeof a === 'string'),
+      did: list<Did>(raw.did, (d) => [d.at, d.bytes].every(Number.isFinite)),
     }
   }
 
@@ -133,7 +143,7 @@ export class Storage {
     return path.join(path.resolve(this.host.dataDir), 'work')
   }
   private areas(): string[] {
-    return [this.area, ...this.saved.areas]
+    return [this.area, tempArea(this.host.temp), ...this.saved.areas]
   }
   /** Cleaning, moving and putting right: one at a time. */
   private alone<T>(f: () => Promise<T>): Promise<T> {
@@ -152,6 +162,7 @@ export class Storage {
     const level = levelOf(s.free, s.size, this.watch.rate(s.id, this.up()))
     if ((this.levels.get(s.id) ?? 'ok') !== level) {
       this.levels.set(s.id, level)
+      if (level === 'ok' || level === 'soon') this.saidFull.delete(s.id)
       for (const f of this.listeners) f(level, driveName(at))
     }
     return s
@@ -214,6 +225,72 @@ export class Storage {
     return { ok: false, why: noRoomWords(at, Math.max(0, s.free - this.promised(id)), need, what), free: s.free }
   }
 
+  /** Full, or full within the next minutes at the speed of the last hour. */
+  private filling(s: Space, spare = 1): boolean {
+    const left = s.free - this.promised(s.id) - floorOf(s.size) * spare
+    const rate = this.watch.rate(s.id, this.up())
+    return left < 0 || (rate > 0 && left / rate < 3 / 60)
+  }
+
+  /**
+   * Answers at once when these places have room. When a drive is full its clean-up runs first; if that is not enough the
+   * caller waits here until somebody made room, or is told in words after hours. Never fails: a question that cannot be
+   * answered does not hold up work.
+   */
+  async untilRoom(places: readonly string[], o: { signal?: AbortSignal; say?: (words: string) => void; every?: number; most?: number } = {}): Promise<string | undefined> {
+    if (this.host.demo && !this.host.io) return undefined
+    const begun = this.up()
+    let spare = 1
+    for (;;) {
+      let full: { at: string; s: Space } | null = null
+      try {
+        for (const at of places) {
+          let s = await this.space(at)
+          if (!s || !this.filling(s, spare)) continue
+          if (this.up() - (this.triedAt.get(s.id) ?? -Infinity) > 10 * MINUTE) {
+            this.triedAt.set(s.id, this.up())
+            const { size } = s
+            const f = await this.make(s.id, floorOf(size) * 1.25)
+            if (f.bytes > 0) this.host.toast('info', cleanedWords(at, f))
+            s = (await this.space(at)) ?? s
+          }
+          if (this.filling(s, spare)) {
+            full = { at, s }
+            break
+          }
+        }
+      } catch {
+        return undefined
+      }
+      if (!full || this.closed || o.signal?.aborted) return undefined
+      if (this.up() - begun > (o.most ?? HOLD_MS)) return stillFullWords(full.at, full.s.free)
+      o.say?.(waitsWords(full.at, full.s.free))
+      // One sentence for the person, however many commands wait.
+      if (!this.saidFull.has(full.s.id)) {
+        this.saidFull.add(full.s.id)
+        this.host.toast('warn', heldWords(full.at, full.s.free))
+      }
+      // A little more than the least, so it does not stop again at the next write.
+      spare = 1.2
+      await new Promise<void>((next) => {
+        const go = (): void => {
+          clearTimeout(timer)
+          o.signal?.removeEventListener('abort', go)
+          next()
+        }
+        const timer = setTimeout(go, o.every ?? 10_000)
+        o.signal?.addEventListener('abort', go, { once: true })
+      })
+    }
+  }
+  private readonly triedAt = new Map<string, number>()
+  private readonly saidFull = new Set<string>()
+
+  /** The temp folder of a chat, when it has one. */
+  tempOf(chatId: string): string[] {
+    return this.temps().filter((e) => e.chatId === chatId).map((e) => e.dir)
+  }
+
   /** The built-in drive with the most room, when it stays comfortable with this on it. A fast one before a slow one. */
   private async roomier(not: string, bytes: number): Promise<{ root: string; free: number; done: () => void } | null> {
     // The scripted team leaves no folder on a real drive.
@@ -267,6 +344,7 @@ export class Storage {
       () => (this.host.demo ? Promise.resolve(0) : this.leftovers(tight, out)),
       () => (tight ? this.shed(id, ['yes'], asked, out) : Promise.resolve(0)),
       () => this.tidy(id, tight, asked, out),
+      () => this.tidyTemps(id, tight, asked, out),
       () => (tight ? this.shed(id, ['costly', 'no'], asked, out) : Promise.resolve(0)),
       async () => {
         // Every copy is looked at for it: not again within the hour when there was nothing to take away.
@@ -291,6 +369,7 @@ export class Storage {
     for (const [drive, free] of after) shown += Math.max(0, free - (before.get(drive) ?? free))
     out.bytes = Math.min(deleted, shown)
     if (deleted) for (const drive of after.keys()) this.watch.anew(drive)
+    if (out.bytes > 0) this.saved.did = [{ at: this.now(), bytes: out.bytes, folders: out.folders, copies: out.copies, kept: out.kept }, ...(this.saved.did || [])].slice(0, 50)
     this.save()
     return out
   }
@@ -404,6 +483,98 @@ export class Storage {
     return null
   }
 
+  // ───────────── the temp folders of the chats' commands ─────────────
+
+  /** Where the commands of a chat put their temporary files; there when it returns. Nothing: they use the computer's own. */
+  tempFor(chatId: string): string | undefined {
+    if (this.closed || (this.host.demo && !this.host.temp)) return undefined
+    const id = tempId(this.owner, chatId)
+    const about = { v: 1 as const, owner: this.owner, id, name: TEMP_NAME, kind: 'temp' as const, chatId, days: TEMP_DAYS, at: this.now() }
+    const dir = makeTemp(tempArea(this.host.temp), about)
+    if (!dir) return undefined
+    if (!this.saved.desk.some((e) => e.id === id)) {
+      this.saved.desk.push({ id, dir, name: TEMP_NAME, kind: 'temp', chatId, at: about.at, days: TEMP_DAYS, parts: [] })
+      // Should the app end before this is saved, the note beside the folder says it all.
+      setTimeout(() => !this.closed && this.save(), 1000).unref?.()
+    }
+    return dir
+  }
+
+  private temps(): Entry[] {
+    return this.saved.desk.filter((e) => e.kind === 'temp' && wellFormed(e.dir, this.areas()))
+  }
+
+  /** How long nothing may have changed in it. */
+  private tempQuiet(e: Entry, tight: boolean): number {
+    if (this.host.owner(e) === 'ended') return tight ? HOUR : DAY
+    return (tight ? 3 : e.days) * DAY
+  }
+
+  private readonly tempsAt = new Map<string, number>()
+  /** How what is in them looks: once an hour, names and sizes only. */
+  private async lookTemps(stop: () => boolean, every = HOUR): Promise<void> {
+    for (const e of this.temps()) {
+      if (stop()) return
+      if (this.up() - (this.tempsAt.get(e.id) ?? -Infinity) < every) continue
+      this.tempsAt.set(e.id, this.up())
+      const was = new Map((e.parts || []).map((p) => [p.rel, p]))
+      const parts: Part[] = (e.parts || []).filter((p) => p.step)
+      for (const rel of (await there(e.dir)) ? await partsOf(e.dir) : []) {
+        if (stop()) return
+        const p = was.get(rel) ?? { rel, aged: 0 }
+        if (p.step) continue
+        const seen = await seePart(path.join(e.dir, rel), stop).catch(() => null)
+        if (!seen) continue
+        if (p.mark !== seen.mark) Object.assign(p, { aged: 0, trusted: 0 })
+        parts.push(Object.assign(p, { mark: seen.mark, bytes: seen.bytes, why: seen.why ?? undefined }))
+      }
+      e.parts = parts
+      e.bytes = parts.reduce((n, p) => n + (p.bytes || 0), 0)
+      if (!parts.length && this.host.owner(e) === 'ended' && (!(await there(path.dirname(e.dir))) || (await closeTemp(e.dir, this.owner)))) this.forget(e)
+    }
+    this.save()
+  }
+
+  private async tidyTemps(id: string | null, tight: boolean, enough: () => Promise<boolean>, out: Freed): Promise<number> {
+    const ripe = this.temps().flatMap((e) => (e.parts || []).filter((p) => !p.step && !p.why && p.mark && surely(p, this.tempQuiet(e, tight))).map((p) => ({ e, p }))).sort((a, b) => (b.p.bytes || 0) - (a.p.bytes || 0))
+    if (!ripe.length) return 0
+    let n = 0
+    const needs = new Needs({ main: '', common: '', worktrees: [] }, { tasks: [], uses: this.host.uses(), folders: this.host.folders(), days: 0, now: 0 }, this.saved.desk.map((e) => e.dir))
+    for (const { e, p } of ripe) {
+      if (await enough()) break
+      if (id && (await this.io.space(e.dir))?.id !== id) continue
+      const at = path.join(e.dir, p.rel)
+      if (!(await there(at))) {
+        e.parts = e.parts!.filter((x) => x !== p)
+        continue
+      }
+      // A link goes as an entry; who uses what it leads to does not matter.
+      const by = p.mark!.startsWith('l:') ? null : (await needs.now({ path: at } as Parameters<Needs['of']>[0])) ?? (await needs.of({ path: at } as Parameters<Needs['of']>[0]))
+      const r = by ? { why: `${by} uses files in it`, changed: false } : await clearPart(e.dir, p, this.owner, {
+        still: () => (this.closed ? 'the app is closing' : surely(p, this.tempQuiet(e, tight)) ? this.useOf(at) : 'somebody works with it again'),
+        journal: (step) => {
+          const was = p.step
+          p.step = step ?? undefined
+          if (this.save()) return true
+          p.step = was
+          return false
+        },
+        stop: () => this.closed,
+        between: this.between,
+      }).catch((x: Error) => ({ why: x.message, changed: false }))
+      if (r) {
+        if (r.changed) Object.assign(p, { aged: 0, trusted: 0, mark: undefined })
+        out.left.push({ dir: at, why: r.why })
+        continue
+      }
+      e.parts = e.parts!.filter((x) => x !== p)
+      n += p.bytes || 0
+      out.folders++
+      this.total = null
+    }
+    return n
+  }
+
   private forget(e: Entry): void {
     this.saved.desk = this.saved.desk.filter((x) => x !== e)
     this.save()
@@ -495,6 +666,43 @@ export class Storage {
     const home = finish(os.homedir())
     return homeIn(name, this.host.folders().filter((f) => finish(path.resolve(f)) !== home && !this.areas().some((a) => within(finish(path.resolve(f)), finish(a)))))
   }
+
+  /** Where the person's projects are. */
+  projectsAt(): Promise<string> {
+    return projectsHome(this.projects(), this.host.home)
+  }
+  private projects(): string[] {
+    const home = finish(this.host.home ?? os.homedir())
+    return projectsAmong(this.host.folders(), (f) => {
+      const at = finish(path.resolve(f))
+      return at === home || within(at, finish(path.resolve(this.host.dataDir))) || this.areas().some((a) => within(at, finish(a))) || /[\\/]ensemble[\\/](?:copies|work)(?:[\\/]|$)/i.test(f)
+    })
+  }
+
+  /** The folder of a project: the one it has, or a new one beside the person's others. Never a second. */
+  project(ask: { name: string; bytes?: number }): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }> {
+    // One at a time: two that ask for the same project get the same folder.
+    const mine = this.making.then(async () => {
+      try {
+        const known = this.projects()
+        const home = await projectsHome(known, this.host.home)
+        const have = await existing(ask.name, known, home)
+        if (have) return { ok: true as const, dir: have, existed: true }
+        const room = await this.room({ at: home, bytes: ask.bytes || 0, what: `the project “${ask.name.slice(0, 60)}”` })
+        if (!room.ok) return room
+        room.done()
+        const dir = path.join(home, await inStyle(ask.name, home))
+        await fsp.mkdir(home, { recursive: true })
+        await fsp.mkdir(dir)
+        return { ok: true as const, dir, existed: false }
+      } catch (e) {
+        return { ok: false as const, why: `No folder could be made for it: ${(e as Error).message}` }
+      }
+    })
+    this.making = mine.catch(() => undefined)
+    return mine
+  }
+  private making: Promise<unknown> = Promise.resolve()
 
   async place(ask: PlaceAsk): Promise<Placed> {
     const bytes = Math.max(0, ask.bytes || 0)
@@ -604,7 +812,7 @@ export class Storage {
 
   private count(): void {
     const [wall, up] = [this.now(), this.up()]
-    this.saved.clock = countTime(this.saved.clock, wall, up, [...this.saved.desk, ...this.saved.left])
+    this.saved.clock = countTime(this.saved.clock, wall, up, [...this.saved.desk, ...this.saved.desk.flatMap((e) => e.parts || []), ...this.saved.left])
     this.saved.date = believe(this.saved.date, wall, up)
   }
 
@@ -623,6 +831,15 @@ export class Storage {
         this.save()
       }
     }
+    for (const e of this.temps()) {
+      for (const p of (e.parts || []).filter((x) => x.step)) {
+        const r = await rightPart(e.dir, p, this.owner, () => this.closed)
+        if ('why' in r) p.why = r.why
+        else if (r.gone) e.parts = e.parts!.filter((x) => x !== p)
+        else Object.assign(p, { step: undefined, mark: undefined, aged: 0, trusted: 0 })
+        this.save()
+      }
+    }
     for (const m of [...this.saved.moves]) {
       if (this.closed) return
       const r = await recoverCarry(m, () => this.closed)
@@ -634,7 +851,7 @@ export class Storage {
     }
     if (!first) return
     // Made just before the app ended, or lost from the list with it.
-    for (const e of [...this.saved.desk]) if (!e.step && wellFormed(e.dir, this.areas()) && (await there(path.dirname(wrapperOf(e.dir)))) && !(await there(wrapperOf(e.dir)))) this.forget(e)
+    for (const e of [...this.saved.desk]) if (!e.step && e.kind !== 'temp' && wellFormed(e.dir, this.areas()) && (await there(path.dirname(wrapperOf(e.dir)))) && !(await there(wrapperOf(e.dir)))) this.forget(e)
     const known = new Set(this.saved.desk.map((e) => e.id))
     for (const area of this.areas()) {
       for (const { about: a, dir } of await lostIn(area, this.owner, known)) {
@@ -684,9 +901,17 @@ export class Storage {
       // Said once, when it gets that far, not at every look.
       if (after && ['tight', 'full'].includes(this.level(at)) && was !== is && !(was === 'full' && is === 'tight')) this.host.toast('warn', tightWords(at, after.free, rate, after.size))
     }
+    await this.alone(() => this.temporary())
     if (!busy) await this.alone(() => this.look())
     if (this.level(this.host.dataDir) === 'ok' && !this.host.demo) await this.reserve.make()
     return wait
+  }
+
+  /** Whether somebody works or not: some chats work for days. */
+  private async temporary(): Promise<void> {
+    if (this.host.demo && !this.host.temp) return
+    await this.lookTemps(() => this.closed)
+    if (this.temps().some((e) => (e.parts || []).some((p) => !p.step && !p.why && surely(p, this.tempQuiet(e, false))))) await this.free(null, Infinity, false, () => this.closed)
   }
 
   /** While nobody works: how each folder of the desk looks, and the ones whose days are over go. */
@@ -694,15 +919,15 @@ export class Storage {
     const stop = (): boolean => this.closed || this.host.busy()
     for (const e of this.saved.desk) {
       if (stop()) return
-      if (!e.step && this.host.owner(e) !== 'working' && wellFormed(e.dir, this.areas())) await this.note(e).catch(() => undefined)
+      if (!e.step && e.kind !== 'temp' && this.host.owner(e) !== 'working' && wellFormed(e.dir, this.areas())) await this.note(e).catch(() => undefined)
     }
     this.save()
     await this.free(null, Infinity, false, stop)
   }
 
   /** For the window and for checks. */
-  view(): { desk: readonly Entry[]; moves: readonly Carry[]; drives: { at: string; name: string; free: number; size: number; level: Level }[] } {
-    return { desk: this.saved.desk, moves: this.saved.moves, drives: this.watch.all().map((d) => ({ at: d.at, name: driveName(d.at), free: d.free, size: d.size, level: this.levels.get(d.id) ?? 'ok' })) }
+  view(): { did: readonly Did[]; desk: readonly Entry[]; moves: readonly Carry[]; drives: { at: string; name: string; free: number; size: number; level: Level }[] } {
+    return { did: this.saved.did || [], desk: this.saved.desk, moves: this.saved.moves, drives: this.watch.all().map((d) => ({ at: d.at, name: driveName(d.at), free: d.free, size: d.size, level: this.levels.get(d.id) ?? 'ok' })) }
   }
 
   async dispose(): Promise<void> {

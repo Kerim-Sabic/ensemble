@@ -135,6 +135,11 @@ export function tightWords(at: string, free: number, perHour: number, size: numb
   return `${driveName(at)} has only ${sizeWords(free)} left.${left} Ensemble has nothing more of its own to clean up there.`
 }
 
+/** While a command waits. */
+export const waitsWords = (at: string, free: number): string => `Waiting for room: ${driveName(at)} has ${sizeWords(free)} left. It goes on by itself.`
+export const heldWords = (at: string, free: number): string => `${driveName(at)} is full (${sizeWords(free)} left), so commands that write a lot are waiting. They go on by themselves once there is room.`
+export const stillFullWords = (at: string, free: number): string => `Not run: ${driveName(at)} has only ${sizeWords(free)} left and nobody made room for hours. Do what needs no room, and tell the person in one sentence that ${driveName(at)} is full.`
+
 // ───────────── names ─────────────
 
 const FILLER = new Set(['a', 'an', 'the', 'of', 'for', 'and', 'to', 'in', 'on', 'my', 'our', 'new', 'old', 'final', 'temp', 'tmp', 'temporary', 'folder', 'files', 'stuff', 'copy', 'test', 'untitled', 'please', 'with'])

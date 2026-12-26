@@ -10,7 +10,9 @@ import { NO_QUESTION_WORDS } from '@shared/fullaccess'
 import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { PartialInput } from '@shared/partial-input'
-import { CommandOutput } from './claude-output'
+import { holdBack } from '../storage/hold'
+import { withTemp } from '../storage/temp'
+import { CommandOutput, tempRoots } from './claude-output'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
@@ -269,6 +271,7 @@ export class ClaudeRuntime implements AgentRuntime {
   private terminal = new CommandOutput(
     () => this.o.resumeId || null,
     (id, text) => this.emit({ type: 'tool-live', id, live: { kind: 'output', text } }),
+    () => tempRoots(process.env, this.o.temp),
   )
   private level: PermissionLevel
   /** True once the current turn has touched a file, so there is something to undo. */
@@ -307,7 +310,7 @@ export class ClaudeRuntime implements AgentRuntime {
     const { o } = this
     const options: Options = {
       cwd: o.cwd,
-      env: claudeEnv(o.configDir),
+      env: withTemp(claudeEnv(o.configDir), o.temp),
       includePartialMessages: true,
       permissionMode: MODE[this.level],
       allowDangerouslySkipPermissions: this.level === 'full',
@@ -365,6 +368,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.guard) guarded(options, o.guard)
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
+    if (!o.side && !o.jsonOnly && o.host.untilRoom) holdBack(options, o.host.untilRoom)
     if (o.jsonOnly) {
       options.tools = []
       options.allowedTools = []

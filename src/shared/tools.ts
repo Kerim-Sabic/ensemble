@@ -161,6 +161,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'memory', doing: 'Recalling', done: 'Recalled', target: oneLine(str(i.query), 60) }
       case 'memory_delete':
         return { icon: 'memory', doing: 'Forgetting', done: 'Forgot', target: '' }
+      case 'new_folder':
+        return { icon: 'write', doing: 'Finding the right folder', done: 'Found the right folder', target: oneLine(str(i.name), 60) }
       case 'find_code':
         return { icon: 'search', doing: 'Finding the code', done: 'Found the code', target: oneLine(str(i.question) || str(i.about), 60) }
       case 'chat_history_search':
