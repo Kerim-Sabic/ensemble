@@ -51,7 +51,7 @@ const ADRIFT_MS = 30_000
 
 type RepairRow = Extract<Item, { kind: 'auto' }>
 /** What is known of a repair while it runs. The chat keeps only what the window and a restart need. */
-interface Live { progress: Progress; first: Trouble[]; own: Trouble[]; told: Set<string>; adrift: number; errors: number; retryAt: number; ev?: TurnEnd }
+interface Live { progress: Progress; first: Trouble[]; own: Trouble[]; told: Set<string>; adrift: number; errors: number; retryAt: number; spoke?: boolean; ev?: TurnEnd }
 
 export class Repairs {
   private live = new Map<string, Live>()
@@ -235,7 +235,9 @@ export class Repairs {
     }
     live.own = look.own
     r.keys = look.own.map((t) => t.key)
-    const better = live.progress.take(look.own)
+    // What the person wrote in between went first: that reply was no try at the repair.
+    const better = live.progress.take(look.own) || !!live.spoke
+    live.spoke = false
     const answer = repairAnswer(due.ev.resultText)
     if (answer?.how === 'blocked') return this.end(chat, 'blocked', true, answer.note)
     // "It failed before" is taken only where the record has not seen it pass.
@@ -412,7 +414,10 @@ export class Repairs {
     if (r.state !== 'active') return
     r.wait = undefined
     const live = this.live.get(chat.id)
-    if (live) live.retryAt = 0
+    if (live) {
+      live.retryAt = 0
+      live.spoke = true
+    }
     if (!r.cause.includes(itemId)) r.cause = [...r.cause, itemId]
     this.host.changed(chat)
   }

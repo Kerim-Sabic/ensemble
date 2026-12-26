@@ -68,6 +68,6 @@ export interface Finding { id: string; how: 'holds' | 'fails' | 'unsure'; note: 
 /** The checker's last line for each point. */
 export function readChecker(report: string): Finding[] {
   const out = new Map<string, Finding>()
-  for (const m of report.matchAll(/^[\s>*_-]*(p\d+)[*_]*\s*:\s*[*_]*\s*(holds|fails|unsure)\b[*_]*[.:,;\s\u2013\u2014-]*(.*)$/gim)) out.set(m[1].toLowerCase(), { id: m[1].toLowerCase(), how: m[2].toLowerCase() as Finding['how'], note: clip(m[3], 240) })
+  for (const m of report.matchAll(/^[\s>*_-]*(p\d+)[*_]*\s*:\s*[*_]*\s*(holds|fails|unsure)\b[*_.:,;\s\u2013\u2014-]*(.*)$/gim)) out.set(m[1].toLowerCase(), { id: m[1].toLowerCase(), how: m[2].toLowerCase() as Finding['how'], note: clip(m[3], 240) })
   return [...out.values()]
 }

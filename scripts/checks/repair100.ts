@@ -132,7 +132,7 @@ function reading({ check, same }: Ctx): void {
 // ───────────── start to finish ─────────────
 
 /** What a scripted agent does in one reply. */
-interface Play { do?: [string, unknown, string, boolean?][]; say?: string; hold?: boolean; end?: 'limit' }
+interface Play { do?: [string, unknown, string, boolean?][]; say?: string; hold?: boolean; end?: 'limit'; takes?: number }
 
 class Played implements AgentRuntime {
   static script = new Map<string, (text: string, turn: number, who: Played) => Play>()
@@ -160,7 +160,7 @@ class Played implements AgentRuntime {
       this.say({ type: 'text-start', id })
       this.say({ type: 'text-end', id, text: plan.say || 'Done.' })
       this.say({ type: 'turn-end', status: 'done', resultText: plan.say || 'Done.', durationMs: 5 })
-    }, 5)
+    }, plan.takes || 5)
   }
   private say(ev: RuntimeEvent): void { if (!this.gone) this.host.emit(ev) }
   async interrupt(): Promise<void> { this.say({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 5 }) }
@@ -284,7 +284,7 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
     await c.pause(300)
     same('repair100: Stop ends it at once and nothing starts again', [r.rep()?.state, r.rep()?.how, backs(r.s.key).length, r.rows().map((x) => x.event)], ['paused', 'stopped', 1, ['paused']])
 
-    const w = begin('Between', 'Build the totals module with its tests.', (t, n) => (n === 1 ? { do: [write('x', 'y'), test(false)], say: 'Built.' } : t.includes('Make the heading blue') ? { do: [write('red', 'blue', 'src/head.ts')], say: 'It is blue.' } : t.includes('<repair') && n > 3 ? { do: [write(), test(true)], say: 'Blue, and the tests pass.\nRepair: done' } : { do: [test(false)], say: 'Not yet.\nRepair: done' }))
+    const w = begin('Between', 'Build the totals module with its tests.', (t, n) => (n === 1 ? { do: [write('x', 'y'), test(false)], say: 'Built.' } : t.includes('Make the heading blue') ? { do: [write('red', 'blue', 'src/head.ts')], say: 'It is blue.' } : t.includes('<repair') && n > 3 ? { do: [write(), test(true)], say: 'Blue, and the tests pass.\nRepair: done' } : { do: [test(false)], say: 'Not yet.\nRepair: done', takes: 200 }))
     await until('the first round is out', () => backs(w.s.key).length === 1, 5000)
     hub.send({ chatId: w.chat.id, to: w.lead.id, text: 'Make the heading blue' })
     await over(w, 'both')

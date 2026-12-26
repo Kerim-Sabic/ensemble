@@ -180,6 +180,7 @@ export class Points implements ProofPart {
 
   private async page(chatId: string, ref: string): Promise<Seen> {
     const results = this.engine.host.results()
+    await results.upToDate(chatId)
     const base = ref.replace(/\\/g, '/').replace(/^file:\/+/, '')
     const find = async () => (await results.state(chatId)).shown.find((s) => (s.kind === 'page' || s.kind === 'app') && (s.url === ref || s.id === ref || [s.full, s.path].some((f) => f && f.replace(/\\/g, '/').toLowerCase() === base.toLowerCase())))
     let s = await find()

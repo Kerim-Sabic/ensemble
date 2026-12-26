@@ -537,8 +537,10 @@ async function hooks(c: Ctx): Promise<void> {
   const [x, y] = hub.accounts.accounts.filter((a) => a.enabled && a.id !== lead.id && a.provider !== 'gemini' && a.provider !== 'operator')
   let tools: TeamTool[] = []
   tools = hub.engine.tools(hub['session'](chat, lead))
-  same('engine: on and without its parts, the three tools say that they are not ready',
-    [tools.map((t) => t.name), await Promise.all(tools.map((t) => t.run({ command: 'npm test', what: 'Tests', do: 'read' })))], [['run', 'runs', 'job'], Array(3).fill({ text: NOT_READY, isError: true })])
+  const answers = await Promise.all(tools.map((t) => t.run({ command: 'npm test', what: 'Tests', do: 'read' })))
+  same('engine: on and without their part, run and runs say that they are not ready',
+    [tools.map((t) => t.name), answers.slice(0, 2)], [['run', 'runs', 'job'], Array(2).fill({ text: NOT_READY, isError: true })])
+  check('engine: the points of a job are there from the start', !!answers[2] && answers[2].text !== NOT_READY, answers[2]?.text)
 
   // What a program really gets, from the hub's own hand.
   const gpt = hub.accounts.accounts.find((a) => a.enabled && a.provider === 'chatgpt')!
