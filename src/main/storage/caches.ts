@@ -1,0 +1,148 @@
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { win } from '../copy-base'
+import { endTree } from '../preview/dev'
+import { cleanEnv } from '../util'
+
+// What other programs keep so as not to fetch or build it twice. Each is cleaned by the program's own command and by
+// nothing else: nothing in these folders is ever deleted by hand. A kind is only here when the maker's documentation says
+// what its command removes; `doc` is that page, and `removes` says it in plain words.
+
+export interface Cache {
+  id: string
+  title: string
+  /** Folders it is in, for the size. Looking is all that is done there. */
+  dirs(env: NodeJS.ProcessEnv, home: string): string[]
+  /** The maker's command. */
+  command: [string, ...string[]]
+  removes: string
+  cost: string
+  doc: string
+  /** An install that runs at the same time could fail. */
+  waits: boolean
+  /** The room is given back inside a file of its own, which may stay as large. */
+  inside?: boolean
+}
+
+const local = (env: NodeJS.ProcessEnv, home: string): string => env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
+const cache = (home: string): string => (process.platform === 'darwin' ? path.join(home, 'Library', 'Caches') : path.join(home, '.cache'))
+const AGAIN = 'Comes back by itself: the next installs download again and take longer once.'
+
+export const CACHES: readonly Cache[] = [
+  {
+    id: 'npm', title: 'Downloads npm keeps', command: ['npm', 'cache', 'clean', '--force'], waits: true,
+    dirs: (e, h) => [e.npm_config_cache || (win ? path.join(local(e, h), 'npm-cache') : path.join(h, '.npm'))],
+    removes: 'all downloaded packages in npm’s cache folder', cost: AGAIN, doc: 'https://docs.npmjs.com/cli/v11/commands/npm-cache',
+  },
+  {
+    id: 'pnpm', title: 'Packages pnpm keeps that no project uses', command: ['pnpm', 'store', 'prune'], waits: true,
+    dirs: (e, h) => [win ? path.join(local(e, h), 'pnpm', 'store') : process.platform === 'darwin' ? path.join(h, 'Library', 'pnpm', 'store') : path.join(h, '.local', 'share', 'pnpm', 'store')],
+    removes: 'packages in the store that no project refers to, and what pnpm knows about packages', cost: 'Only what no project uses goes. ' + AGAIN, doc: 'https://pnpm.io/cli/store',
+  },
+  {
+    id: 'yarn', title: 'Downloads Yarn keeps', command: ['yarn', 'cache', 'clean'], waits: true,
+    dirs: (e, h) => [win ? path.join(local(e, h), 'Yarn', 'Cache') : process.platform === 'darwin' ? path.join(cache(h), 'Yarn') : path.join(cache(h), 'yarn')],
+    removes: 'the global cache of downloaded packages', cost: AGAIN, doc: 'https://classic.yarnpkg.com/lang/en/docs/cli/cache/',
+  },
+  {
+    id: 'pip', title: 'Downloads pip keeps', command: ['pip', 'cache', 'purge'], waits: true,
+    dirs: (e, h) => [e.PIP_CACHE_DIR || (win ? path.join(local(e, h), 'pip', 'cache') : path.join(cache(h), 'pip'))],
+    removes: 'all files in pip’s download and wheel caches', cost: AGAIN + ' Packages without a ready-made file are built again.', doc: 'https://pip.pypa.io/en/stable/cli/pip_cache/',
+  },
+  {
+    id: 'uv', title: 'Packages uv keeps', command: ['uv', 'cache', 'clean'], waits: true,
+    dirs: (e, h) => [e.UV_CACHE_DIR || (win ? path.join(local(e, h), 'uv', 'cache') : path.join(h, '.cache', 'uv'))],
+    removes: 'all entries in uv’s cache', cost: AGAIN + ' Environments of single scripts are made again.', doc: 'https://docs.astral.sh/uv/concepts/cache/',
+  },
+  {
+    id: 'nuget', title: 'Packages .NET keeps', command: ['dotnet', 'nuget', 'locals', 'all', '--clear'], waits: true,
+    dirs: (e, h) => [e.NUGET_PACKAGES || path.join(h, '.nuget', 'packages'), win ? path.join(local(e, h), 'NuGet', 'v3-cache') : path.join(h, '.local', 'share', 'NuGet', 'http-cache')],
+    removes: 'the downloaded packages, the web cache and the temporary folder of NuGet', cost: 'Comes back by itself: the next build of each .NET project downloads its packages again.', doc: 'https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-nuget-locals',
+  },
+  {
+    id: 'go', title: 'Build results Go keeps', command: ['go', 'clean', '-cache'], waits: false,
+    dirs: (e, h) => [e.GOCACHE || (win ? path.join(local(e, h), 'go-build') : path.join(cache(h), 'go-build'))],
+    removes: 'the whole build cache of Go', cost: 'Comes back by itself: the next build of each Go project takes longer once.', doc: 'https://pkg.go.dev/cmd/go',
+  },
+  {
+    id: 'conda', title: 'Downloads conda keeps', command: ['conda', 'clean', '--index-cache', '--tarballs', '--yes'], waits: true,
+    dirs: (_e, h) => ['Miniconda3', 'miniconda3', 'Anaconda3', 'anaconda3', 'miniforge3'].map((x) => path.join(h, x, 'pkgs')),
+    removes: 'the index and the downloaded archives, not the packages environments may link to', cost: AGAIN, doc: 'https://docs.conda.io/projects/conda/en/stable/commands/clean.html',
+  },
+  {
+    id: 'docker', title: 'What Docker keeps from builds', command: ['docker', 'builder', 'prune', '--force'], waits: false, inside: true,
+    dirs: () => [],
+    removes: 'build cache that no build refers to any more', cost: 'Comes back by itself: the next image build takes longer once. Images, containers and their data stay.', doc: 'https://docs.docker.com/reference/cli/docker/builder/prune/',
+  },
+  {
+    id: 'brew', title: 'Old downloads Homebrew keeps', command: ['brew', 'cleanup'], waits: false,
+    dirs: (_e, h) => (process.platform === 'darwin' ? [path.join(cache(h), 'Homebrew')] : []),
+    removes: 'old versions and downloads older than 120 days', cost: 'Can be downloaded again.', doc: 'https://docs.brew.sh/Manpage',
+  },
+]
+
+/** Where the program is. The working folder never counts: a file of that name in a project is not the program. */
+export function programAt(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const dir of (env.PATH || env.Path || '').split(path.delimiter)) {
+    if (!dir || !path.isAbsolute(dir)) continue
+    for (const end of win ? ['.exe', '.cmd', '.bat'] : ['']) {
+      const at = path.join(dir, name + end)
+      if (fs.statSync(at, { throwIfNoEntry: false })?.isFile()) return at
+    }
+  }
+  return null
+}
+
+export interface Said { ok: boolean; out: string; why?: string }
+export type RunProgram = (command: readonly [string, ...string[]], cwd: string, ms: number) => Promise<Said>
+
+/** Runs a program with fixed words, in a folder of the app's own, so no project's settings change what it does. */
+export const runProgram: RunProgram = (command, cwd, ms) => new Promise((done) => {
+  const exe = programAt(command[0])
+  if (!exe) return done({ ok: false, out: '', why: `${command[0]} is not on this computer.` })
+  const args = command.slice(1)
+  // A .cmd has to go through cmd. Every word is written in this file, none comes from outside.
+  const shell = win && /\.(?:cmd|bat)$/i.test(exe)
+  const child = shell
+    ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${[`"${exe}"`, ...args].join(' ')}"`], { cwd, env: cleanEnv({ CI: '1' }), windowsHide: true, windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    : spawn(exe, args, { cwd, env: cleanEnv({ CI: '1' }), windowsHide: true, detached: !win, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  let err = ''
+  let late = false
+  let over = false
+  const end = (r: Said): void => {
+    if (over) return
+    over = true
+    clearTimeout(timer)
+    done(r)
+  }
+  const timer = setTimeout(() => {
+    late = true
+    void endTree(child).then(() => end({ ok: false, out, why: `${command[0]} did not finish and was stopped.` }))
+  }, ms)
+  child.stdout?.on('data', (d: Buffer) => void (out = (out + d).slice(-200_000)))
+  child.stderr?.on('data', (d: Buffer) => void (err = (err + d).slice(-4000)))
+  child.on('error', (e) => end({ ok: false, out, why: e.message }))
+  child.on('close', (code) => {
+    if (late) return
+    const last = err.trim().split('\n').filter((l) => /\S/.test(l) && !/^npm (?:warn|notice)/i.test(l)).pop()?.trim().slice(0, 200)
+    end(code === 0 ? { ok: true, out } : { ok: false, out, why: last || `${command[0]} ended with ${code}.` })
+  })
+})
+
+export const cacheRoot = (c: Cache, env = process.env, home = os.homedir()): string[] => c.dirs(env, home).filter((d) => path.isAbsolute(d) && path.resolve(d) !== path.parse(d).root)
+
+/** "12.3GB" as Docker writes it. */
+export function dockerBytes(text: string): number | null {
+  for (const line of text.split('\n')) {
+    try {
+      const r = JSON.parse(line) as { Type?: string; Reclaimable?: string; Size?: string }
+      if (r.Type !== 'Build Cache') continue
+      const m = /^([\d.]+)\s*([kMGT]?)B/.exec(r.Reclaimable || r.Size || '')
+      return m ? Math.round(Number(m[1]) * { '': 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12 }[m[2]]!) : null
+    } catch { /* not a line of the answer */ }
+  }
+  return null
+}
