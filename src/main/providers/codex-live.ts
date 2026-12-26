@@ -252,7 +252,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const { o } = this
     try {
       await wire.call('initialize', {
-        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.0' },
+        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.1' },
         // For thread/backgroundTerminals/clean: stopping a turn leaves its commands running otherwise.
         capabilities: { experimentalApi: true },
       }, CodexLiveRuntime.helloMs)
@@ -298,10 +298,17 @@ export class CodexLiveRuntime implements AgentRuntime {
     }
     // A question on the side: a copy that is never written down, and the original is only read.
     const opened = o.side ? await wire.call<{ thread: { id: string } }>(this.threadId ? 'thread/fork' : 'thread/start', { ...params, ...(this.threadId ? { threadId: this.threadId, excludeTurns: true } : {}), ephemeral: true }, CodexLiveRuntime.openMs)
+      // A conversation from Codex itself: carried on in a copy, so the one in Codex stays as it is.
+      : this.threadId && o.forkSession ? await wire.call<{ thread: { id: string } }>('thread/fork', { ...params, threadId: this.threadId, excludeTurns: true }, CodexLiveRuntime.openMs)
       : this.threadId ? await this.resume(wire, { ...params, threadId: this.threadId, excludeTurns: true })
       : await wire.call<{ thread: { id: string } }>('thread/start', params, CodexLiveRuntime.openMs)
     if (this.wire !== wire) throw new Error('Closed.')
     this.openId = opened.thread.id
+    if (o.forkSession && this.threadId && this.openId !== this.threadId) {
+      o.forkSession = false
+      this.threadId = this.openId
+      o.host.emit({ type: 'session', sessionId: this.openId })
+    }
   }
 
   /** Another program may have held this conversation a moment ago; only one can at a time, so it gets a little while to leave. */
@@ -565,7 +572,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       }
       case 'error':
         // The turn's own end carries the error that ended it. This one is only a try that failed.
-        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again' })
+        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again', waiting: true })
         return
       case 'thread/tokenUsage/updated': {
         const u = p.tokenUsage as { total: TokenCount; last: TokenCount; modelContextWindow?: number | null }
@@ -864,6 +871,8 @@ export class CodexLiveRuntime implements AgentRuntime {
   // ---- The older way ----
 
   private async runOld(input: TurnInput, work: Work): Promise<void> {
+    // It cannot copy a conversation: it would write into the one in Codex.
+    if (this.o.forkSession && this.threadId) return this.finish(work, { error: 'The conversation from Codex could not be copied just now, so nothing was sent. It is unchanged in Codex. Send your message again in a moment.' })
     this.starting = null
     await this.letGo()
     if (this.disposed) return

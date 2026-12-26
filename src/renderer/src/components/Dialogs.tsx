@@ -257,7 +257,7 @@ const LIMIT_ROWS: { key: keyof TaskLimits; label: string; hint: string; min: num
   { key: 'repeats', label: 'Same step repeated', hint: 'Stops a task that makes the same failing call, or leaves a file with the same contents, this many times in one turn. Raise it if the work really needs the repeats.', min: 2, unit: 'times', words: 'loop looping stuck circles retry retries runaway guard' },
   { key: 'failuresInRow', label: 'Steps failing in a row', hint: 'Stops a task when this many steps in a row fail.', min: 2, unit: 'steps', words: 'errors failures stuck retry retries runaway guard' },
   { key: 'steps', label: 'Steps in one task', hint: 'Tool steps over all of a task’s turns.', min: 1, unit: 'steps', words: 'maximum max tool calls long runaway guard' },
-  { key: 'minutes', label: 'Time for one task', hint: 'Counted while its teammate is working on it.', min: 1, unit: 'minutes', words: 'timeout time limit duration maximum max long runaway guard' },
+  { key: 'minutes', label: 'Time for one task', hint: 'Minutes of real work. Waiting for you, for others or for allowance does not count, and one step counts for 2 minutes at most.', min: 1, unit: 'minutes', words: 'timeout time limit duration maximum max long runaway guard' },
   { key: 'usd', label: 'Cost of one task', hint: 'Counted at API prices, also for work your plan covers. A cap on use, not a bill. 0 means no limit.', min: 0, unit: 'dollars', words: 'budget money price spend spending cap maximum max guard' },
 ]
 
@@ -1284,8 +1284,8 @@ export function Palette() {
           <Command.Item className={itemClass} value="set up browser plugin extension brave chrome connect pairing tabs" onSelect={() => setModal({ kind: 'browser-setup' })}>
             <Plug /> Browser extension
           </Command.Item>
-          <Command.Item className={itemClass} value="import claude code sections folders conversations bring in" onSelect={() => setModal({ kind: 'import' })}>
-            <FolderInput /> Bring chats in from Claude Code
+          <Command.Item className={itemClass} value="import claude code codex gemini grok conductor sections folders projects conversations bring in elsewhere other apps" onSelect={() => setModal({ kind: 'import' })}>
+            <FolderInput /> Go on with something from another app
           </Command.Item>
           <Command.Item className={itemClass} value="library pictures images gallery" onSelect={go(() => setView('library'))}>
             <Images /> Library

@@ -7,6 +7,7 @@ import type { SocialHost } from './social'
 import type { ParallelPreview } from '@shared/parallel'
 import { LIVE_GAP_MS, type StepLive } from '@shared/live'
 import { LoopWatch, type TaskLimits } from '@shared/runaway'
+import { WorkClock } from '@shared/workclock'
 import { roomToRetry } from '@shared/circles'
 import { heldStep, holdWords, outlasts } from '@shared/command-times'
 import { SHELL_TOOLS } from '@shared/trace'
@@ -149,6 +150,9 @@ function listenInput(name: string, input: unknown): unknown {
   return { file: typeof i.file === 'string' ? path.basename(i.file) : undefined, from: i.from, to: i.to }
 }
 
+/** Asks another agent and waits for the answer. */
+const ASK_TOOL = 'mcp__team__ask'
+
 /** What a program says only while a turn is under way. Outside one it is late, and is not shown. */
 const LIVE_EVENTS = new Set<RuntimeEvent['type']>(['progress', 'status', 'steered', 'text-start', 'text-delta', 'text-end', 'thinking-start', 'thinking-delta', 'thinking-end', 'tool-start', 'tool-input', 'tool-end', 'tool-heartbeat', 'image'])
 
@@ -206,6 +210,8 @@ export interface SessionHost {
    * turn row and added to the task and chat totals. Absent in hosts that keep no account of cost.
    */
   meter?(session: AgentSession, ev: TurnEnd): TurnUsage | undefined
+  /** The agent's conversation was summarised to make room (src/main/saver). */
+  onSummarised?(session: AgentSession, ev: Extract<RuntimeEvent, { type: 'summarised' }>): void
   /** What to add to a turn about what changed since its conversation was last told, or nothing. */
   turnContext?(session: AgentSession): string | undefined
   /** What a program started ahead of time was built from outside the chat: the files it read as it started, the sign-in, settings. */
@@ -347,6 +353,8 @@ export class AgentSession implements RuntimeHost {
   private readonly restoreGuard = new RestoreGuard()
   private restoring = false
   private openAsks = new Map<string, { itemId: string; activity: string }>()
+  /** How long it really works, for the time limit of its task. */
+  private readonly worked = new WorkClock()
   private underAsk?: Pick<AgentState, 'phase' | 'activity'>
   private liveTools = new Map<string, { activity: string; heartbeat?: number; plan?: boolean }>()
   /** A silent program (src/shared/quiet.ts): when it was last heard, and what was already done about it. */
@@ -595,6 +603,11 @@ export class AgentSession implements RuntimeHost {
     return this.current?.taskId
   }
 
+  /** Time worked in this turn since the last call. Whoever asks counts it to the task. */
+  takeWorked(): number {
+    return this.worked.take(Date.now())
+  }
+
   get canPlanParallel(): boolean {
     return this.current?.kind === 'user' && !this.refusesWork && !this.jsonOnly && !this.briefReply && !this.direct
   }
@@ -689,6 +702,8 @@ export class AgentSession implements RuntimeHost {
   private signal(kind: AgentState['signalKind'], heartbeat?: number): void {
     if (!this.current || this.ended) return
     if (kind) {
+      // A step that says something of itself is counted by its start and end (tool-start, tool-input, tool-end).
+      if (kind !== 'tool' && kind !== 'tool-end' && kind !== 'status') this.worked.alive(Date.now())
       this.state.lastSignalAt = Date.now()
       this.state.signalKind = kind
     } else {
@@ -817,6 +832,18 @@ export class AgentSession implements RuntimeHost {
     return true
   }
 
+  /** Takes a teammate's question back before it is read. */
+  dequeueAsk(itemId: string): void {
+    const i = this.queue.findIndex((q) => q.kind === 'ask' && q.itemIds.at(-1) === itemId)
+    if (i < 0) return
+    const [p] = this.queue.splice(i, 1)
+    // Notes that were to ride along with it are still to be read.
+    const notes = p.itemIds.slice(0, -1)
+    if (notes.length) this.host.keepUnread(this, { ...p, kind: 'team', itemIds: notes, text: p.text.slice(0, p.text.indexOf('<question from=')).trimEnd(), onDone: undefined })
+    this.patch(itemId, { queued: false })
+    this.setState({})
+  }
+
   private readonly resumeAfterRestore = (): void => this.pump()
 
   private pump(): void {
@@ -907,6 +934,7 @@ export class AgentSession implements RuntimeHost {
     this.lastCause = next.cause
     this.lastStudy = next.study
     this.current = next
+    this.worked.start(Date.now())
     this.recordReview = next.kind === 'user' && next.origin.kind === 'human' && this.account.provider === 'chatgpt' &&
       !this.chat.shared && !this.chat.watchId && this.host.reviewCheckpoints?.() === true
     this.afterStop = false
@@ -1749,6 +1777,8 @@ export class AgentSession implements RuntimeHost {
         if (!this.current || this.ended) return
         const first = !this.state.lastSignalAt
         this.signal(ev.kind)
+        // The model is writing a step.
+        if (ev.kind === 'tool') this.worked.alive(Date.now())
         if (ev.kind === 'tool' || (this.liveTools.size && ev.kind === 'accepted')) return
         const phase = ev.kind === 'writing' ? 'responding' : 'thinking'
         const activity = ev.kind === 'writing' ? 'Writing' : ev.kind === 'accepted' ? 'Working' : 'Thinking'
@@ -1764,6 +1794,8 @@ export class AgentSession implements RuntimeHost {
 
       case 'status':
         this.signal('status')
+        if (ev.waiting) this.worked.waits(Date.now())
+        else this.worked.status(Date.now())
         this.setState({ activity: ev.text })
         return
 
@@ -1809,6 +1841,8 @@ export class AgentSession implements RuntimeHost {
 
       case 'tool-start': {
         this.signal('tool')
+        this.worked.step(ev.id, Date.now(), ev.parentId)
+        if (ev.name === ASK_TOOL && ev.input) this.worked.waits(Date.now())
         if (!ev.parentId || HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name))
           this.liveTools.set(ev.id, { activity: toolLine(ev.name, ev.input), plan: ev.name === 'Todo' || undefined })
         // These show up as their own cards (a handoff, a step on a screen), not as a tool row.
@@ -1830,6 +1864,9 @@ export class AgentSession implements RuntimeHost {
 
       case 'tool-input': {
         this.signal('tool')
+        // Written in full. What another agent is asked is that agent's work from here on, not this one's.
+        if (this.hidden.get(ev.id) === ASK_TOOL) this.worked.waits(Date.now())
+        else this.worked.runs(ev.id, Date.now())
         if (this.hidden.has(ev.id)) return
         const it = this.byId.get(ev.id)
         if (it?.kind !== 'tool') return
@@ -1855,6 +1892,7 @@ export class AgentSession implements RuntimeHost {
 
       case 'tool-end': {
         this.signal('tool-end')
+        this.worked.ended(ev.id, Date.now())
         this.endLive(ev.id)
         if (this.hidden.delete(ev.id)) {
           this.toolDone(ev.id)
@@ -1898,12 +1936,16 @@ export class AgentSession implements RuntimeHost {
         this.setState({ context: { used: ev.used, max: ev.max } })
         return
 
+      case 'summarised':
+        this.host.onSummarised?.(this, ev)
+        return
+
       case 'suggestion':
         if (!this.current) this.setState({ suggestion: ev.text })
         return
 
       case 'capabilities':
-        this.host.onCapabilities?.(this, { audio: ev.audio, image: ev.image })
+        this.host.onCapabilities?.(this, { audio: ev.audio, image: ev.image, ...(ev.files === undefined ? {} : { files: ev.files }) })
         return
 
       case 'turn-end': {
@@ -1966,6 +2008,8 @@ export class AgentSession implements RuntimeHost {
         const failed = ev.status === 'error' && retry === null
         // The tool steps counted during the turn, kept before the state below forgets them.
         ev.tools = this.state.steps || 0
+        this.worked.stop(Date.now())
+        ev.workedMs = this.worked.take(Date.now())
         // Tokens by kind and this turn's share of the conversation's running cost (src/shared/usage.ts).
         if (this.host.meter) ev.usage = this.host.meter(this, ev)
         this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model, requestedEffort: ev.requestedEffort, inputIds: pending?.itemIds, ...(pending?.eased && ev.status === 'done' && retry === null ? { eased: pending.eased } : {}) })
@@ -2126,6 +2170,7 @@ export class AgentSession implements RuntimeHost {
     // It is shown and can be answered all the same; only its copy for after a crash is missing.
     if (!kept) this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'The disk would not save this request, so it may not survive a crash. Answer it while Ensemble is open, and check the free space.' })
     this.openAsks.set(item.requestId, { itemId: item.id, activity })
+    this.worked.asked(true, Date.now())
     this.setState({})
     this.host.onAttention(this, attention)
   }
@@ -2140,6 +2185,7 @@ export class AgentSession implements RuntimeHost {
 
   /** How a request ended: on disk before the agent hears it. Its own file goes once the transcript has it. */
   private settleAsk(itemId: string, how: { status: string; answers?: Record<string, string> }): void {
+    if (!this.openAsks.size) this.worked.asked(false, Date.now())
     const item = this.byId.get(itemId)
     if (!item || !isAsk(item)) return
     // Ended by closing the app, not by the person or a stop: the next start says so.
