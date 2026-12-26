@@ -1853,7 +1853,7 @@ export class AgentSession implements RuntimeHost {
         return
 
       case 'capabilities':
-        this.host.onCapabilities?.(this, { audio: ev.audio, image: ev.image })
+        this.host.onCapabilities?.(this, { audio: ev.audio, image: ev.image, ...(ev.files === undefined ? {} : { files: ev.files }) })
         return
 
       case 'turn-end': {

@@ -63,6 +63,7 @@ class Program extends EventEmitter {
       'windowsSandbox/readiness': () => ({ status: 'ready' }),
       'thread/start': () => ({ thread: { id: 'thread-1' } }),
       'thread/resume': () => ({ thread: { id: m.params.threadId } }),
+      'thread/fork': () => ({ thread: { id: 'thread-1' } }),
       'turn/start': () => ({ turn: { id: `turn-${++this.turns}` } }),
       'turn/steer': () => ({ turnId: m.params.expectedTurnId }),
     }
@@ -187,6 +188,22 @@ export default async function codexlive90(c: Ctx): Promise<void> {
       const r = q.made('thread/resume')[0]
       same('codexlive90: a conversation carried on is told model, effort and standard speed, whatever it last ran with', [r.model, r.config.model_reasoning_effort, r.serviceTier], ['own-model', 'low', null])
       b.rt.dispose()
+      // One begun in Codex itself (elsewhere10): a copy goes on, the one in Codex is never opened for writing.
+      const f = agent({ resumeId: 'theirs', forkSession: true })
+      const g = await f.go('on')
+      same('codexlive90: a conversation from Codex goes on in a copy', [g.made('thread/fork').map((x) => [x.threadId, x.ephemeral ?? false]), g.made('thread/resume').length, f.of('session')[0]?.sessionId, g.made('turn/start')[0].threadId], [[['theirs', false]], 0, 'thread-1', 'thread-1'])
+      f.rt.dispose()
+      const kept0 = CodexRuntime.prototype.send
+      let older = 0
+      CodexRuntime.prototype.send = function () { older++ }
+      Program.next = { on2: (m: string) => (m === 'thread/fork' ? new Error('no rollout found') : undefined) } as never
+      const h = agent({ resumeId: 'theirs', forkSession: true })
+      h.rt.send(h.human('on'))
+      await h.ends(1)
+      Program.next = {} as never
+      CodexRuntime.prototype.send = kept0
+      check('codexlive90: and where no copy can be made nothing is sent, instead of writing into the one in Codex', older === 0 && /could not be copied/.test(JSON.stringify(h.of('turn-end'))), JSON.stringify(h.of('turn-end')))
+      h.rt.dispose()
       const c = agent({ jsonOnly: true, permission: 'full' })
       const s = (await c.go('{}')).made('thread/start')[0]
       same('codexlive90: a reply without actions stays read-only, offline and without search', [Program.all.at(-1)!.made('turn/start')[0].sandboxPolicy.type, s.config.sandbox_workspace_write.network_access, s.config.web_search], ['readOnly', false, 'disabled'])

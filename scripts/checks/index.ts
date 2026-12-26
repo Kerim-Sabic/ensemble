@@ -152,6 +152,7 @@ import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
 import light10 from './light10'
+import elsewhere10 from './elsewhere10'
 import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
@@ -315,6 +316,7 @@ export const CHECKS: [string, Checks][] = [
   ['Keep 8.2: requests survive a crash, work near its limit is reported, costs in plain words', keep82],
   ['A light app: only what changed is saved, and nothing is lost by it', light90],
   ['Every agent starts light and knows its current role (light10)', light10],
+  ['elsewhere10: what was begun in another app goes on here, and nothing changes there', elsewhere10],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],

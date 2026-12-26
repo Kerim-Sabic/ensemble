@@ -55,7 +55,7 @@ export interface PermissionAsk {
 export type RuntimeEvent =
   | { type: 'session'; sessionId: string; model?: string }
   /** What the agent said it takes, when it says (Gemini's ACP agent, at start): kept to show how it can take media. */
-  | { type: 'capabilities'; audio?: boolean; image?: boolean }
+  | { type: 'capabilities'; audio?: boolean; image?: boolean; /** Files as they are, a video or a PDF (ACP embedded resources). */ files?: boolean }
   | { type: 'status'; text: string }
   | { type: 'progress'; kind: 'accepted' | 'thinking' | 'writing' | 'tool' }
   | { type: 'tool-heartbeat'; id: string }

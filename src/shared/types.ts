@@ -405,10 +405,10 @@ export interface Chat {
   /** Agents that were started inside this chat by the lead or by a teammate. */
   agents?: Account[]
   /**
-   * Set on a chat brought in from Claude Code. `resumed` means the lead picks up the very same
+   * Set on a chat begun in another app on this computer. `app` is its name for the person. `resumed` means the lead picks up the very same
    * conversation; otherwise it is told what was said, once, with the first message (`told`).
    */
-  imported?: { from: 'claude-code'; sessionId: string; resumed: boolean; told?: boolean; at: number }
+  imported?: { from: ImportFrom; app?: string; sessionId: string; resumed: boolean; told?: boolean; at: number }
   /** What the team keeps working towards in this chat until it is met, when one was set. */
   goal?: Goal | null
   /** Messages that repeat by themselves in this chat. */
@@ -1210,12 +1210,17 @@ export interface VaultNote {
   lines?: number
 }
 
-// ───────────── bringing chats in from Claude Code ─────────────
+// ───────────── bringing chats in from other apps on this computer ─────────────
 
-/** One conversation found in the Claude desktop app's Code tab. */
+export type ImportFrom = 'claude-code' | 'codex' | 'gemini' | 'grok'
+
+/** One conversation found in another app. */
 export interface ImportSession {
-  /** The desktop app's own id for it. */
+  /** The app's own id for it. */
   id: string
+  from: ImportFrom
+  /** The app, as a person calls it: "Codex", "Claude Code in Conductor". */
+  app: string
   title: string
   cwd: string
   updatedAt: number
@@ -1225,18 +1230,20 @@ export interface ImportSession {
   imported: boolean
 }
 
-/** A sidebar section of the Code tab, with the conversations filed under it. */
+/** A sidebar section of the Claude desktop app, or a project, with its conversations from every app. */
 export interface ImportSection {
   id: string
   name: string
+  /** The project's folder. Absent for a section of the Claude desktop app. */
+  project?: string
   sessions: ImportSession[]
 }
 
 export interface ImportScan {
-  /** False when no Claude desktop app data was found on this computer. */
+  /** False when nothing was found on this computer. */
   found: boolean
   sections: ImportSection[]
-  /** Conversations that are not in any section. */
+  /** Conversations whose folder is not known. */
   loose: ImportSession[]
 }
 
@@ -1244,6 +1251,8 @@ export interface ImportResult {
   chats: number
   folders: number
   skipped: number
+  /** The chat of the last one asked for, new or brought in earlier. */
+  chatId?: string
 }
 
 export interface SearchHit {
@@ -1576,13 +1585,13 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   /** Removes the folder. Its chats are kept and go back to the unfiled list. */
   deleteFolder(id: string): Promise<void>
 
-  /** Looks for the Claude desktop app's Code conversations and the sections they are filed under. */
+  /** Looks for conversations in the other apps on this computer (src/main/elsewhere.ts, importer.ts). Reads only. */
   importScan(): Promise<ImportScan>
   /**
-   * Brings the chosen conversations in, each under a folder named after its section. 'continue'
-   * has the lead carry on in a copy of the conversation itself; 'summary' tells it what was said.
+   * Brings the chosen conversations in. `file`: each under a folder named after its section or project. 'continue'
+   * has the lead carry on in a copy of the conversation itself where its program can; 'summary' tells it what was said.
    */
-  importRun(sessionIds: string[], mode?: 'continue' | 'summary'): Promise<ImportResult>
+  importRun(sessionIds: string[], mode?: 'continue' | 'summary', file?: boolean): Promise<ImportResult>
 
   /** Outside services every agent can use, how to add one, and what other apps on this computer already have. */
   connectors(): Promise<ConnectorView[]>
