@@ -415,6 +415,9 @@ const cases = {
   },
   async 'uninstall'() {
     await reset()
+    // The case before took it away.
+    assert.equal(run(one, ['/S']), 0)
+    whole('9.1.0')
     startsWithWindows()
     fs.mkdirSync(app + '.old')
     fs.writeFileSync(app + '.old/x', 'x')
