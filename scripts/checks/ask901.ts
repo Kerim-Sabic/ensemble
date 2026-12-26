@@ -214,6 +214,12 @@ export default async function ask901(c: Ctx): Promise<void> {
     await can('Read', { file_path: '../out/key.txt' }), await can('Read', { file_path: path.join(place, 'out', 'key.txt') }), await can('Grep', { pattern: 'x', path: '..' }), await can('Glob', { pattern: '../out/*' }), await can('Glob', { pattern: `${path.join(place, 'out')}/*` }), await can('WebFetch', { url: 'https://example.com' }), await can('Bash', { command: 'ls' }),
   ], ['allow', 'allow', 'allow', 'allow', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny'])
 
+  fs.symlinkSync(path.join(place, 'out'), path.join(place, 'in', 'link'), 'junction')
+  fs.writeFileSync(path.join(place, 'out', 'key.txt'), 'x')
+  same('ask901: nor through the home folder or a link', [
+    await can('Read', { file_path: '~/.ssh/id' }), await can('Grep', { pattern: 'x', path: '~' }), await can('Glob', { pattern: '*', path: '~/x' }), await can('Read', { file_path: 'link/key.txt' }), await can('Grep', { pattern: 'x', path: 'link' }), await can('Read', { file_path: '~notes.md'.slice(1) }),
+  ], ['deny', 'deny', 'deny', 'deny', 'deny', 'allow'])
+
   // ───── a restart in the middle ─────
   b = await bench()
   a = b.ask('Shall I wait for you?')

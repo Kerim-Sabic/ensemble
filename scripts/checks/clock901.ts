@@ -178,6 +178,23 @@ export default async function clock901(c: Ctx): Promise<void> {
       await hub.stop(a.chat.id)
     }
 
+    // What was worked is written now and then. That is no news: a disk that is full just then pauses nobody.
+    {
+      const a = await give()
+      a.task().handoff = { attempt: 1 } as unknown as Task['handoff']
+      const writes = hub as unknown as { handoffStore: { save(): boolean; snapshot(): boolean } }
+      const { save, snapshot } = writes.handoffStore
+      Object.assign(writes.handoffStore, { save: () => false, snapshot: () => false })
+      try {
+        for (let i = 0; i < 12; i++) { a.think(1); a.step() }
+        check('a full disk while the time worked is written pauses no protected task', a.fine() && minutes(a.task()) >= 12, a.state())
+      } finally {
+        Object.assign(writes.handoffStore, { save, snapshot })
+        delete a.task().handoff
+      }
+      await hub.stop(a.chat.id)
+    }
+
     // And through a restart, also when the app is closed in the middle of a reply.
     const a = await give()
     a.think(60)
@@ -185,7 +202,14 @@ export default async function clock901(c: Ctx): Promise<void> {
     a.think(20)
     const old = await give()
     old.step()
+    const cut = await give()
     await hub.dispose()
+    // Cut off under 9.0.0 already, and not picked up again before the update.
+    const cutFile = path.join(dataDir, 'chats', cut.chat.id, 'tasks.json')
+    const cutList = JSON.parse(fs.readFileSync(cutFile, 'utf8')) as Task[]
+    delete cutList[0].workedMs
+    Object.assign(cutList[0], { status: 'interrupted', nearLimit: { to: mate.id, at: Date.now(), what: '97 of 120 minutes used', steps: 3 } })
+    fs.writeFileSync(cutFile, JSON.stringify(cutList))
     const file = path.join(dataDir, 'chats', old.chat.id, 'tasks.json')
     const list = JSON.parse(fs.readFileSync(file, 'utf8')) as Task[]
     // As 9.0.0 left one behind: no time worked, and told by the clock on the wall.
@@ -213,6 +237,7 @@ export default async function clock901(c: Ctx): Promise<void> {
     const o = await again(old.chat.id)
     o.step()
     check('a task saved by 9.0.0 loads, starts its clock anew and is neither stopped nor taken for told', o.fine() && minutes(o.task()) <= 3, o.state())
+    same('one that 9.0.0 had told and cut off is told anew as well', h2.tasksOf(cut.chat.id)[0].nearLimit, undefined)
     same('240 minutes of work are the usual limit', TASK_LIMITS.minutes, 240)
   } finally {
     for (const h of hubs) await h.dispose()

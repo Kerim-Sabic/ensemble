@@ -249,6 +249,8 @@ function staysIn(folders: string[], input: unknown, cwd = process.cwd()): boolea
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const real = (p: string): string => { try { return fs.realpathSync.native(p) } catch { return p } }
   const win = process.platform === 'win32'
+  // The program reads ~ as the home folder.
+  if ([i.file_path, i.notebook_path, i.path].some((p) => typeof p === 'string' && p.trim().startsWith('~'))) return false
   const base = typeof i.path === 'string' && i.path ? path.resolve(cwd, i.path) : cwd
   const places = [i.file_path, i.notebook_path, i.path].filter((x): x is string => typeof x === 'string' && !!x).map((p) => path.resolve(cwd, p))
   // A pattern can lead out of the folder as well: what comes before its first wildcard counts.

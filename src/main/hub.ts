@@ -2615,7 +2615,15 @@ export class Hub implements SessionHost {
   private countWork(task: Task, session: AgentSession): void {
     const before = task.workedMs || 0
     task.workedMs = before + session.takeWorked()
-    if (Math.floor(task.workedMs / WORK_SAVE_MS) > Math.floor(before / WORK_SAVE_MS)) this.commitTask(task)
+    if (Math.floor(task.workedMs / WORK_SAVE_MS) > Math.floor(before / WORK_SAVE_MS)) this.saveWork(task)
+  }
+
+  /** The clock alone is no news and no reason to pause anything: a disk that cannot take it now takes it with the next save. */
+  private saveWork(task: Task): void {
+    if (!this.chats.has(task.chatId) || !this.tasks.get(task.chatId)?.includes(task)) return
+    const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
+    this.handoffStore.ordinaryEdit(file)
+    this.taskWrites.put(file, () => this.tasksOf(task.chatId))
   }
 
   private usedOf(task: Task, session: AgentSession): { steps: number; workedMs?: number; usd: number; paid: string } {
@@ -5576,13 +5584,13 @@ ${task.brief}`.slice(0, 3000)
       list = this.handoffStore.read(file, chatId)
       let cut = false
       for (const t of list) {
+        // Told by a version that counted waiting as work (before 9.0.1): its clock starts anew, and so does the telling.
+        if (t.workedMs === undefined && /\bminutes\b/.test(t.nearLimit?.what || '')) t.nearLimit = undefined
         if (t.status === 'running' || t.status === 'queued') {
           t.status = 'interrupted'
           t.result = t.result || 'The app closed before this finished. It can be picked up again.'
           t.finishedAt = t.finishedAt || Date.now()
           cut = true
-          // Told by a version that counted waiting as work (before 9.0.1): its clock starts anew, and so does the telling.
-          if (t.workedMs === undefined && /\bminutes\b/.test(t.nearLimit?.what || '')) t.nearLimit = undefined
         }
       }
       this.tasks.set(chatId, list)
@@ -9600,7 +9608,7 @@ ${task.brief}`.slice(0, 3000)
       const task = s.currentTaskId ? this.findTask(s.chat.id, s.currentTaskId) : undefined
       if (task) {
         this.countWork(task, s)
-        this.commitTask(task)
+        this.saveWork(task)
       }
       s.closeForApp()
     }
