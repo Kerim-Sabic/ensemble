@@ -16,7 +16,7 @@ class Slow implements AgentRuntime {
   private host: RuntimeHost
   constructor(s: AgentSession) { this.host = s.runtimeHost(); Slow.last = this }
   send(_: TurnInput): void { this.host.emit({ type: 'progress', kind: 'thinking' }) }
-  done(): void { this.host.emit({ type: 'turn-end', ok: true }) }
+  done(): void { this.host.emit({ type: 'turn-end', status: 'done', resultText: 'Hello', durationMs: 5 }) }
   async interrupt(): Promise<void> { this.done() }
   async setPermission(): Promise<void> { /* the same */ }
   dispose(): void { /* nothing runs */ }
@@ -100,7 +100,8 @@ const checks: Checks = async (c) => {
     try {
       same('team: nobody at work is nothing under way', hub.underWayNow(), { agents: 0, asks: 0, errand: false })
       const chat = hub.createChat({ cwd: c.work, title: 'Busy for the update' })
-      hub.send({ chatId: chat.id, text: 'Say hello' })
+      const lead = (hub as unknown as { lead(chat: unknown): { id: string } }).lead(chat)
+      hub.send({ chatId: chat.id, to: lead.id, text: 'Say hello' })
       await c.until('somebody is at work', () => !!Slow.last && hub.underWayNow().agents > 0)
       same('team: a reply under way counts', hub.underWayNow(), { agents: 1, asks: 0, errand: false })
       Slow.last!.done()
