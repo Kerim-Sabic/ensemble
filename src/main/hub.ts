@@ -163,9 +163,12 @@ import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
+import { copyNeeds } from './storage/copy-needs'
+import { Storage, type StorageHost } from './storage/storage'
+import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
-import { asideWords, reviewsIn } from '@shared/work-copies'
+import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
 import { findCodeTool } from './code/tool'
@@ -988,6 +991,7 @@ export class Hub implements SessionHost {
     this.watches.start()
     this.operator.start()
     this.copies.start()
+    this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
     if (!this.host.demo) this.resources.start(() => [...this.sessions.values()].some((x) => x.busy))
@@ -8922,8 +8926,14 @@ ${task.brief}`.slice(0, 3000)
   /** Makes a task's worktree and then starts the task, in it when that worked and in the project folder when not. */
   private async prepareWorktree(chat: Chat, task: Task, note?: string): Promise<void> {
     this.wtTried.add(`${chat.id}:${task.id}`)
+    let room: Room | undefined
     try {
-      task.worktree = await createWorktree({ cwd: chat.cwd, taskId: task.id, title: task.title, root: this.settings.worktreeRoot })
+      // Room first (storage/): the app's own finished things go, or it is made on a drive with more room.
+      room = await this.storage.room({ at: this.settings.worktreeRoot || path.dirname(chat.cwd), bytes: await copyNeeds(chat.cwd), what: `the work copy of “${truncate(task.title, 60)}”`, elsewhere: 'copies' })
+      if (!room.ok) throw new Error(room.why)
+      task.worktree = await createWorktree({ cwd: chat.cwd, taskId: task.id, title: task.title, root: room.moved ? room.at : this.settings.worktreeRoot })
+      const from = room.said && this.accounts.get(task.from)
+      if (from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: room.said! })
       this.commitTask(task)
       // The teammate's program is told which folders it may work in when it starts: it starts again, carrying on the same conversation.
       if (this.sessions.has(`${chat.id}:${task.to}`)) this.sessions.get(`${chat.id}:${task.to}`)?.recycle()
@@ -8934,6 +8944,8 @@ ${task.brief}`.slice(0, 3000)
         const from = this.accounts.get(task.from)
         if (from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `"${task.title}" works in the project folder: ${why}` })
       }
+    } finally {
+      if (room?.ok) room.done()
     }
     // Stopped while the worktree was being made: it stays stopped.
     if (task.status === 'queued') this.begin(task, note)
@@ -9471,6 +9483,30 @@ ${task.brief}`.slice(0, 3000)
     },
   })
 
+  /** Room on the drives, and where new folders go (src/main/storage/). */
+  get storage(): Storage {
+    return (this.storageOf ??= new Storage({
+      dataDir: this.host.dataDir,
+      demo: this.host.demo,
+      owner: ({ chatId, taskId }) => {
+        const chat = chatId ? this.chats.get(chatId) : undefined
+        if (!chat) return 'ended'
+        const t = taskId ? this.findTask(chat.id, taskId) : undefined
+        if (t) return t.status === 'running' || t.status === 'queued' || chat.recovery?.tasks.includes(t.id) ? 'working' : awaitsReview(t) ? 'open' : 'ended'
+        return this.sessionsOf(chat.id).some((s) => s.busy || s.state.queued > 0) || this.tasksOf(chat.id).some((x) => x.status === 'running' || x.status === 'queued') ? 'working' : 'open'
+      },
+      uses: () => this.foldersInUse(),
+      folders: () => [...new Set([...[...this.chats.values()].sort((a, b) => b.updatedAt - a.updatedAt).map((c) => c.cwd), ...[...this.tasks.values()].flat().flatMap((t) => (t.worktree && !t.worktree.cleanedAt ? [t.worktree.path] : []))])].filter(Boolean),
+      busy: () => [...this.sessions.values()].some((s) => s.busy) || [...this.tasks.values()].flat().some((t) => t.status === 'running'),
+      toast: (level, text) => this.emit({ type: 'toast', level, text }),
+      copies: (enough) => this.copies.forRoom(enough),
+      ...this.storageWith,
+    }))
+  }
+  private storageOf?: Storage
+  /** Checks put drives of an invented size here, before anything asks. */
+  storageWith: Partial<StorageHost> = {}
+
   /** Where repositories of this app's work can be: the chats' folders and the projects tasks were made from. */
   private copyFolders(): string[] {
     const out = new Set<string>()
@@ -9514,6 +9550,7 @@ ${task.brief}`.slice(0, 3000)
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.results.dispose()
     await this.copies.dispose()
+    await this.storage.dispose()
     await this.pace.log.settled()
     await this.operator.dispose()
     this.auto.dispose()
