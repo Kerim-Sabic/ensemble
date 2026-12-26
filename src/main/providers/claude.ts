@@ -28,6 +28,16 @@ export function claudeEnv(configDir: string | null): Record<string, string> {
   })
 }
 
+/**
+ * With a model picked by hand, the helpers Claude starts on its own (searching, reading web pages) run on the
+ * agent's model too, never on a smaller one of Claude's choosing. Forced, because the built-in search helpers
+ * ignore the plain variable: https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model
+ */
+export function helperModelEnv(picked: string | null | undefined, running: string | null | undefined): Record<string, string> {
+  const model = picked ? running || picked : ''
+  return model && model !== 'default' ? { CLAUDE_CODE_SUBAGENT_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' } : {}
+}
+
 /** Tools that change files, which is what makes a turn worth an undo point. */
 const EDITING = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 /** Commands, whose output the live view follows while they run. */
@@ -307,7 +317,7 @@ export class ClaudeRuntime implements AgentRuntime {
     const { o } = this
     const options: Options = {
       cwd: o.cwd,
-      env: claudeEnv(o.configDir),
+      env: { ...claudeEnv(o.configDir), ...helperModelEnv(o.account.model, o.model) },
       includePartialMessages: true,
       permissionMode: MODE[this.level],
       allowDangerouslySkipPermissions: this.level === 'full',

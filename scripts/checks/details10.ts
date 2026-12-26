@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { HeldAnswers, onePress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
 import { draggable } from '../../src/main/drag-out'
+import { helperModelEnv } from '../../src/main/providers/claude'
 import type { Ctx } from './ctx'
 
 const src = (f: string): string => fs.readFileSync(path.join(process.cwd(), 'src', f), 'utf8')
@@ -36,4 +37,10 @@ export default async function details10({ check, same, pause }: Ctx): Promise<vo
   same('drag: a file that is there goes out; a missing one, a name that is not a full path and nothing at all do not', [draggable(there), draggable(path.join(process.cwd(), 'no-such-file.png')), draggable('package.json'), draggable(''), draggable({ file: there })], [there, null, null, null, null])
   check('drag: only the main window may start one', /ipcMain\.on\('drag-out'[\s\S]{0,200}senderFrame !== win\.webContents\.mainFrame/.test(src('main/index.ts')))
   check('drag: the file list, the result bar and the viewer name their file to drag', ['components/DeliverablesList.tsx', 'components/result/Bar.tsx', 'components/Viewer.tsx'].every((f) => src(`renderer/src/${f}`).includes('data-drag-path')))
+
+  // ───────────── the person's model for hidden helpers ─────────────
+  same('helpers: with a model picked by hand they run on the agent\u2019s model, forced', helperModelEnv('opus', 'sonnet'), { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' })
+  same('helpers: with nothing named for the run it is the picked model', helperModelEnv('opus', undefined), { CLAUDE_CODE_SUBAGENT_MODEL: 'opus', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' })
+  same('helpers: with no model picked by hand Claude chooses as before', [helperModelEnv(null, 'opus'), helperModelEnv(undefined, undefined), helperModelEnv('default', 'default')], [{}, {}, {}])
+  check('helpers: a conversation is started with it', src('main/providers/claude.ts').includes('...helperModelEnv(o.account.model, o.model)'))
 }
