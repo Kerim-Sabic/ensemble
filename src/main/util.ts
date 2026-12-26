@@ -34,7 +34,10 @@ export const saveIo = {
   },
   /** Brings a transcript's temp copy to the disk before its checksum is committed (a slow disk can be imitated here). */
   syncData: (fh: fs.promises.FileHandle): Promise<void> => fh.sync(),
+  /** The drive is full: whoever keeps room back for saves gives it up (storage/reserve.ts). True when trying again makes sense. */
+  full: (): boolean => false,
 }
+const isFull = (e: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((e as NodeJS.ErrnoException)?.code || '')
 
 /** What the reader had to do to give back a whole state, newest last (at most 50). Shown loudly in the log as well. */
 export const integrityLog: { file: string; what: 'recovered' | 'lost'; from?: string; at: number }[] = []
@@ -385,7 +388,7 @@ function keepLastGood(file: string, trusted: boolean): void {
  * the swap keeps failing, the new state stays beside the file as `.pending`, which the reader
  * prefers, and the live file is left untouched. A save never takes the app down with it.
  */
-export function writeJson(file: string, data: unknown, text?: string): boolean {
+export function writeJson(file: string, data: unknown, text?: string, again = false): boolean {
   const tmp = `${file}.${process.pid}.tmp`
   try {
     const dir = path.dirname(file)
@@ -418,6 +421,7 @@ export function writeJson(file: string, data: unknown, text?: string): boolean {
       }
     }
   } catch (e) {
+    if (!again && isFull(e) && saveIo.full()) return writeJson(file, data, text, true)
     console.error('[save failed]', file, (e as Error).message)
     return false
   }
@@ -685,6 +689,7 @@ export class Saver {
       if (epoch !== this.epoch) return
       this.dirty = true
       this.log?.lose()
+      if (isFull(e) && saveIo.full()) this.urgent = true
       console.error('[save failed]', this.file, (e as Error).message)
     } finally {
       if (epoch !== this.epoch) await fs.promises.rm(tmp, { force: true }).catch(() => undefined)

@@ -1,0 +1,159 @@
+import type { Job, JobCall, JobReply, Rights, RoomView, Run, RunCall, RunsCall, RunView } from '@shared/job'
+import type { Evidence, EvidenceRef } from '@shared/trace'
+import type { Account, Chat, Item, PermissionDecision, Task } from '@shared/types'
+import type { AgentRuntime, PermissionAsk, RuntimeEvent, ToolGate, ToolOutput } from '../providers/types'
+import type { AgentSession, Pending, TurnEnd } from '../session'
+import type { createWorktree } from '../worktrees'
+
+// What the engine is made of. A part is an object with the hooks it needs; the engine asks them in the order they are
+// plugged in (engine.use). Nothing here is called while the engine is off.
+
+/** Someone's agent in a chat. */
+export interface Who { chatId: string; agentId: string }
+
+/** What the engine can ask of the app. The hub gives it (hub.ts, "the engine"). */
+export interface EngineHost {
+  dataDir: string
+  demo: boolean
+  emit(ev: import('@shared/job').JobEvent): void
+  chat(id: string): Chat | undefined
+  chats(): Iterable<Chat>
+  lead(chat: Chat): Account | null
+  account(id: string): Account | undefined
+  /** The account an agent works on; an account is its own. */
+  baseOf(id: string): string
+  tasks(chatId: string): Task[]
+  /** The chat's rights as they are now. */
+  rights(chat: Chat): Rights
+  /** Tasks the last close of the app cut short, still waiting to be picked up. */
+  cut(chat: Chat): string[]
+  /** How many agents are at work, over all chats. */
+  atWork(): number
+
+  /**
+   * Wakes an agent, or lines it up behind the reply under way. With `taskId` the reply belongs to that task, which
+   * stays open meanwhile. False: it is not to be woken (stopped, gone, or the job may not go on).
+   */
+  wake(who: Who, text: string, more?: { taskId?: string; cause?: string[] }): boolean
+  /** One quiet line in the agent's transcript. */
+  notice(who: Who, text: string, level?: 'info' | 'warn'): void
+  /** Asks the person exactly as the agent's own shell would, Full access and its second model included. */
+  ask(who: Who, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string }>
+  /** Set in a chat nobody is watching: every command goes through its `check` first, as a shell does. */
+  gate(who: Who): ToolGate | undefined
+  /** What the agent's row says it waits for, and since when, or nothing. */
+  waitsFor(who: Who, what: { what: string; since: number }[]): void
+  /** The agent's running program, for what only it can do (Codex's `command/exec`). */
+  runtime(who: Who): AgentRuntime | null
+
+  /** Puts a queued task in front of its owner. Asks holdTask() again first. */
+  begin(chatId: string, taskId: string, note?: string): void
+  /** Starts what was lined up behind a finished task. Asks holdNext() again first. */
+  next(chatId: string, taskId: string): void
+  /** Sends a finished task back to its author, in their own copy. */
+  sendBack(chatId: string, taskId: string, what: string): Promise<{ ok: boolean; error?: string }>
+  /** Writes a changed task down (its work copy, for example). */
+  saveTask(task: Task): boolean
+
+  /** A fresh conversation that knows nothing of the chat. */
+  judge(system: string, prompt: string, o?: { model?: string; cwd?: string; signal?: AbortSignal; account?: Account }): Promise<string>
+  /** The app's own record of what a task ran and looked at. */
+  evidence(chatId: string, ref: EvidenceRef): Promise<Evidence>
+  /** What the chat has to show: opening a page and looking at it. */
+  results(): import('../preview/results').Results
+  /** Asked before anything big is written, and where temporary things go. */
+  storage(): import('../storage/storage').Storage
+  /** How long commands take in a project. */
+  times(): import('../command-times').CommandTimes
+  /** The chat's rows of an agent. */
+  rows(who: Who): Item[]
+}
+
+/** The hooks. Each is optional. Where something comes back, the first part with an answer decides. */
+export interface EnginePart {
+  /** The jobs are read; accounts and chats are known. Nothing has been started yet. */
+  start?(): void | Promise<void>
+  /** The computer woke from sleep. */
+  woke?(): void
+  /** The app closes: write down what is not yet, end nothing. */
+  dispose?(): void
+
+  /** The job was stopped, and that is on disk. End everything of it now. */
+  stopped?(job: Job): void
+  /** One agent of the chat was stopped (not the lead): only what is theirs ends. */
+  agentStopped?(who: Who): void
+  /** The chat goes. Its jobs are stopped and still readable. */
+  forget?(chatId: string): void
+
+  /** A task was made or changed, and that is written down. */
+  task?(task: Task, job: Job | null): void
+  /** A task is about to be put in front of its owner. True: not now; the part calls host.begin() later. */
+  holdTask?(task: Task, job: Job | null, note?: string): boolean
+  /** A task is done and others wait for it. True: not yet; the part calls host.next() later. */
+  holdNext?(task: Task, job: Job | null): boolean
+  /** Where a task's own copy is made from. */
+  copyFrom?(chat: Chat, task: Task, job: Job | null): Partial<Parameters<typeof createWorktree>[0]> | undefined
+  /** The person presses Merge on one task. A sentence: not on its own. */
+  holdMerge?(task: Task, job: Job | null): string | undefined
+  /** Folders that are in use and not to be cleaned up. */
+  folders?(): { dir: string; why: string }[]
+
+  /** Everything an agent's program reports, before it is shown. */
+  step?(session: AgentSession, ev: RuntimeEvent): void
+  /** A reply starts. */
+  turnStart?(session: AgentSession, pending: Pending, job: Job | null): void
+  /**
+   * A reply ended, before its task is settled. True: the work goes on (a command still runs, the agent was asked
+   * "Is this finished?"), so the task stays open and nobody is told that it is over. For a reply that was stopped the
+   * answer does not count.
+   */
+  turnEnd?(session: AgentSession, pending: Pending, ev: TurnEnd, job: Job | null): boolean
+  /** An agent's own shell is about to run a command. Words: it is turned away with them. */
+  shell?(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined
+
+  /** How many agents may be at work at once over all chats, when less than the chat's own limit. */
+  agents?(chat: Chat): number | undefined
+  /** Something still runs that the computer has to stay awake for. */
+  awake?(): boolean
+}
+
+type Answer = Promise<string | ToolOutput>
+
+/** Part A, the engine room. */
+export interface RunsPart extends EnginePart {
+  /** The agents' tools. */
+  run(session: AgentSession, call: RunCall, signal?: AbortSignal): Answer
+  runs(session: AgentSession, call: RunsCall): Answer
+  /** For the other parts: a command of the app's own (a check before a join), and its end. */
+  check(job: Job, call: { command: string; cwd: string; what: string }, signal?: AbortSignal): Promise<{ run: Run; tail: string }>
+  get(runId: string): Run | null
+  /** How many of a job's commands are not over. */
+  open(jobId: string): number
+  room(): RoomView
+  stop(runId: string): JobReply<RunView>
+  first(runId: string): JobReply<RunView>
+  watch(runId: string, on: boolean): JobReply<{ text: string; at: number }>
+}
+
+/** Part C, one result. */
+export interface JoinPart extends EnginePart {
+  /** "Take it": puts the result on the person's branch. */
+  take(job: Job): Promise<JobReply>
+}
+
+/** Part D, proof. */
+export interface ProofPart extends EnginePart {
+  /** The agents' `job` tool. */
+  job(session: AgentSession, call: JobCall): Answer
+  setPoint(job: Job, point: { id?: string; text?: string; proven?: boolean }): JobReply
+  /** Part C joined something: points that covered these files are open again. */
+  joined(job: Job, taskId: string, files: string[] | null): void
+}
+
+/** Part B's own: going on after a restart, and the person who left. */
+export interface AwayPart extends EnginePart {
+  handOver(job: Job, until: number | null): Promise<JobReply>
+  handBack(job: Job): Promise<JobReply>
+  resume(job: Job): Promise<JobReply>
+  answer(job: Job, itemId: string, answer: string): Promise<JobReply>
+}
