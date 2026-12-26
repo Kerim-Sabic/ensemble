@@ -109,6 +109,8 @@ export type RuntimeEvent =
       usage?: TurnUsage
       /** `usage` is the conversation's running total, not this turn's own (Codex reports it so): the session takes the difference from the last one kept. */
       usageRunning?: boolean
+      /** What the reply did to the agent's conversation, when the provider says (src/shared/saver.ts). */
+      context?: import('@shared/saver').TurnContext
       /** The provider's running cost total for the whole conversation, in US dollars, when it reports one. */
       costTotal?: number
       /** Set when the turn changed files and the provider can put them back. */
@@ -124,6 +126,8 @@ export type RuntimeEvent =
   /** The provider acknowledged the follow-up. This cannot prove the model followed it. */
   | { type: 'steered'; ref: string }
   | { type: 'steer-unconfirmed'; ref: string }
+  /** The conversation was summarised to make room: tokens before, and after when the program says. */
+  | { type: 'summarised'; trigger: 'auto' | 'manual'; pre: number; post?: number }
   | { type: 'exit'; error?: string }
 
 export interface RuntimeHost {
@@ -222,6 +226,8 @@ export interface RuntimeOptions {
    * strictest settings and asks nobody: every tool call it can see first goes through `check`.
    */
   guard?: ToolGate
+  /** Long output in short form, and what matters handed back after a summary (src/main/saver). Absent: neither. */
+  saver?: import('../saver/claude-hooks').SaverHost
   /**
    * A question on the side (src/main/side.ts): with `resumeId` and `forkSession` it carries on a copy of that conversation.
    * It may only read, whatever the chat's access level, and nothing of it is kept by the provider's program.

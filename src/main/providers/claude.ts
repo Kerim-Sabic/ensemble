@@ -11,6 +11,8 @@ import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { PartialInput } from '@shared/partial-input'
 import { CommandOutput } from './claude-output'
+import { saverHooks } from '../saver/claude-hooks'
+import { StepMeter } from '../saver/meter'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
@@ -264,6 +266,8 @@ export class ClaudeRuntime implements AgentRuntime {
   private pendingThinking: string[] = []
   private blocks = new Map<number, { id: string; kind: 'text' | 'thinking' }>()
   private seenTools = new Set<string>()
+  /** Steps that look into a text kept outside the conversation. */
+  private looks = new Set<string>()
   /** Steps the model is writing right now, by their place in its message. */
   private writing = new Map<number, { id: string; input: PartialInput; at: number }>()
   private terminal = new CommandOutput(
@@ -293,6 +297,8 @@ export class ClaudeRuntime implements AgentRuntime {
   private typed = false
   /** A result that was not the reply's own arrived: how long the real one may still take. */
   private strayWait: ReturnType<typeof setTimeout> | null = null
+  /** What each step does to the conversation (src/main/saver/meter.ts). */
+  private meter = new StepMeter()
 
   constructor(private o: RuntimeOptions) {
     this.level = o.permission
@@ -365,6 +371,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.guard) guarded(options, o.guard)
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
+    if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
     if (o.jsonOnly) {
       options.tools = []
       options.allowedTools = []
@@ -495,10 +502,12 @@ export class ClaudeRuntime implements AgentRuntime {
       case 'assistant': {
         if (m.error) this.lastError = m.error
         const sub = m.parent_tool_use_id
+        if (!sub) this.meter.step(m.message as unknown as Parameters<StepMeter['step']>[0])
         for (const b of m.message.content as unknown as Record<string, unknown>[]) {
           if (b.type === 'tool_use' || b.type === 'server_tool_use' || b.type === 'mcp_tool_use') {
             const id = b.id as string
             if (EDITING.has(b.name as string)) this.edited = true
+            if (!sub && this.o.saver && JSON.stringify(b.input || '').replace(/\\\\|\\/g, '/').includes(this.o.saver.folder.replace(/\\/g, '/'))) this.looks.add(id)
             if (!this.seenTools.has(id)) {
               this.seenTools.add(id)
               this.emit({ type: 'tool-start', id, name: b.name as string, input: b.input, parentId: sub || undefined })
@@ -533,10 +542,13 @@ export class ClaudeRuntime implements AgentRuntime {
         for (const b of content as unknown as Record<string, unknown>[]) {
           if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
             this.terminal.end(b.tool_use_id)
+            const text = resultText(b.content)
+            if (!m.parent_tool_use_id) this.meter.result(text.length)
+            if (this.looks.delete(b.tool_use_id)) this.meter.lookedUp(text.length)
             this.emit({
               type: 'tool-end',
               id: b.tool_use_id,
-              output: clip(resultText(b.content), 16000),
+              output: clip(text, 16000),
               isError: b.is_error === true,
             })
           }
@@ -613,6 +625,7 @@ export class ClaudeRuntime implements AgentRuntime {
           tokens: (before?.tokens || 0) + (m.usage?.output_tokens || 0) || undefined,
           // The main loop's tokens for this turn (the SDK reports them per turn), and the running cost total for the conversation.
           usage: paidExtra(sumUsage(before?.usage, claudeUsage(m.usage as Parameters<typeof claudeUsage>[0])), this.extra),
+          context: this.meter.take(),
           costTotal: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined,
           checkpoint: this.edited ? m.user_message_uuid || this.turnId || undefined : undefined,
           reason: failed ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
@@ -655,6 +668,9 @@ export class ClaudeRuntime implements AgentRuntime {
           this.emit({ type: 'status', text: `Connection hiccup, retrying (${m.attempt}/${m.max_retries})` })
         } else if (m.subtype === 'compact_boundary') {
           this.emit({ type: 'notice', level: 'info', text: 'Earlier messages were summarized to free up room.' })
+          this.meter.summarised()
+          const sum = m.compact_metadata
+          if (typeof sum?.pre_tokens === 'number') this.emit({ type: 'summarised', trigger: sum.trigger === 'manual' ? 'manual' : 'auto', pre: sum.pre_tokens, post: sum.post_tokens })
         } else if (m.subtype === 'model_refusal_no_fallback') {
           this.emit({ type: 'notice', level: 'warn', text: m.content || 'The model declined this request.' })
         }

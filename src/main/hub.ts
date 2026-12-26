@@ -173,6 +173,8 @@ import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shar
 import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
+import { betterFresh, HubSaver } from './saver'
+import { noteSections, type NotesInput } from './saver/notes'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
 import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
@@ -585,6 +587,8 @@ export class Hub implements SessionHost {
 
   readonly dataDir: string
   private ledger: UsageLedger
+  /** Long output outside the conversation, and what matters kept when one gets shorter (src/main/saver). */
+  readonly saver: HubSaver
   /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
@@ -597,6 +601,7 @@ export class Hub implements SessionHost {
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     this.ledger = new UsageLedger(this.dataDir)
+    this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
     this.spend = new Spend({
       dataDir: this.dataDir,
@@ -981,6 +986,8 @@ export class Hub implements SessionHost {
     this.clockwork.resume(this.chats.values())
     this.pace.resume(this.chats.values())
     this.auto.start()
+    // Whole texts of long output: what is old goes (the app's disk budget decides the rest).
+    setTimeout(() => void this.saver.outside.tidyUp(), 45_000).unref?.()
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
     this.rooms.start()
@@ -1682,6 +1689,7 @@ export class Hub implements SessionHost {
       this.own.forget(s.key)
     }
     this.quiet.delete(id)
+    void this.saver.outside.forget(id)
     this.clockwork.forget(id)
     this.pace.forget(id)
     this.colabOk.delete(id)
@@ -2372,9 +2380,12 @@ export class Hub implements SessionHost {
     const briefed = kept?.providerSessionId ? kept.brief === brief : undefined
     // One started while the person types has been told nothing yet: that counts once a message goes (session.dispatch).
     if (!session.startsAhead) this.briefed(session)
+    // Long output in short form and what matters handed back after a summary: a Claude agent at real work.
+    const saver = account.provider === 'claude' && !this.host.demo && !group && !textOnly && !process.env.ENSEMBLE_NO_SAVER && !this.guard.unattended(chat) ? this.saver.hostFor(chat.id, account.id, () => this.recordOf(session)) : undefined
     const options = {
       account,
       configDir: account.configDir,
+      saver,
       cwd: group?.worktree?.path || chat.cwd,
       permission: chat.permission,
       model,
@@ -2382,7 +2393,7 @@ export class Hub implements SessionHost {
       speed,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
-      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
+      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account), ...(saver ? [saver.folder] : [])],
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
@@ -2580,12 +2591,38 @@ export class Hub implements SessionHost {
     if (!session.chat.sessions[session.account.id]?.providerSessionId) return undefined
     const was = this.convModel.get(key)
     const target = next.run?.model
-    if (!was || !target || was === target) return undefined
+    const moved = !!was && !!target && was !== target
+    // On the same model only when the old conversation would be written again whole and has nothing to do with the task (src/main/saver).
+    const task = this.findTask(session.chat.id, next.taskId)
+    const cold = !moved && !!task && !task.retried && session.account.provider === 'claude' && betterFresh({ items: session.items, tokens: session.state.context?.used, next: task, earlier: this.tasksOf(session.chat.id).filter((t) => t.to === session.account.id && t.id !== task.id) })
+    if (!moved && !cold) return undefined
+    const kept = this.saver.before(this.recordOf(session))
     delete session.chat.sessions[session.account.id]
     this.contextSent.delete(key)
     this.methodsTold.delete(session)
     this.saveChats()
-    return this.handover(session.chat, session.account, next.taskId)
+    return this.handover(session.chat, session.account, next.taskId, moved ? 'on another model' : 'because the earlier one was about something else', kept)
+  }
+
+  /** What the app knows of an agent's work in a chat, for the notes that outlast its conversation (src/main/saver/notes.ts). */
+  private recordOf(session: AgentSession): NotesInput {
+    const chat = session.chat
+    const lead = this.lead(chat)
+    const task = this.tasksOf(chat.id).find((t) => t.to === session.account.id && t.status === 'running')
+    const person = this.sessionsOf(chat.id)
+      .filter((s) => s === session || s.account.id === lead?.id)
+      .flatMap((s) => s.items)
+      .flatMap((it) => (it.kind === 'user' && !it.withdrawn && !it.copyOf && !it.queued && it.text.trim() ? [it] : []))
+      .sort((a, b) => a.ts - b.ts)
+      .map((it) => it.text)
+    return { items: session.items, person, task: task && { id: task.id, title: task.title, brief: task.brief }, goal: chat.goal && chat.goal.status !== 'met' && chat.goal.status !== 'stopped' ? { text: chat.goal.text, doneWhen: chat.goal.doneWhen } : undefined }
+  }
+
+  /** A conversation was summarised to make room: written down, so that it can be counted, and the chat's note in Cortex is brought up to date. */
+  onSummarised(session: AgentSession, ev: Extract<RuntimeEvent, { type: 'summarised' }>): void {
+    const chat = session.chat
+    this.ledger.add({ ts: Date.now(), kind: 'summary', chatId: chat.id, accountId: session.account.id, model: session.state.model || undefined, taskId: this.tasksOf(chat.id).find((t) => t.to === session.account.id && t.status === 'running')?.id, trigger: ev.trigger, pre: ev.pre, ...(typeof ev.post === 'number' ? { post: ev.post } : {}) })
+    if (this.lead(chat)?.id === session.account.id) this.noteSoon(chat)
   }
 
   /** The limits every task is held to: the person's settings over the defaults (src/shared/runaway.ts). */
@@ -2749,13 +2786,13 @@ export class Hub implements SessionHost {
   }
 
   /** What a fresh conversation is told about the agent's earlier work in this chat: its last few tasks and how they ended. */
-  private handover(chat: Chat, account: Account, now: string): string {
+  private handover(chat: Chat, account: Account, now: string, why: string, kept: string): string {
     const done = this.tasksOf(chat.id)
       .filter((t) => t.to === account.id && t.id !== now && (t.status === 'done' || t.status === 'failed'))
       .slice(-5)
-    if (!done.length) return ''
+    if (!done.length && !kept) return ''
     const lines = done.map((t) => `- ${t.id} "${truncate(t.title, 80)}" (${t.status}): ${truncate((t.result || '').replace(/\s+/g, ' '), 240) || 'no report'}`)
-    return `<handover>\nThis task starts a fresh conversation on another model, so your earlier conversation in this chat is not carried over. Your earlier tasks here:\n${lines.join('\n')}\nThe files are as you left them. Read them, or ask the teammate concerned, if you need more.\n</handover>`
+    return `<handover>\nThis task starts a fresh conversation ${why}, so your earlier conversation in this chat is not carried over.${lines.length ? ` Your earlier tasks here:\n${lines.join('\n')}` : ''}${kept ? `\n\nFrom the app's own record of it:\n${untagged(kept)}\n` : ''}\nThe files are as you left them. Read them, or ask the teammate concerned, if you need more.\n</handover>`
   }
 
   /** Every turn that reported usage in the last `days` days, for the usage page. */
@@ -6352,7 +6389,7 @@ ${task.brief}`.slice(0, 3000)
       chat.usage = addUsage(chat.usage, ev.usage)
       const owner = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
       if (owner) owner.usage = addUsage(owner.usage, ev.usage)
-      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}) })
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}), ...(ev.context ? { ctx: ev.context } : {}) })
 
       this.saveChats()
     } else if (attendedOnly(session.account.provider) && ev.status !== 'interrupted' && (ev.resultText || ev.steps)) {
@@ -7465,6 +7502,8 @@ ${task.brief}`.slice(0, 3000)
       ...(tasks.length ? ['', '## Work handed out', ...tasks.slice(-30).map((t) => `- ${t.title} (${name(t.to)}${t.ranOn ? `, ${familyOf(t.ranOn)?.name || t.ranOn}` : ''}): ${t.status}`)] : []),
       ...(board.length ? ['', '## Agreed', ...board.map((b) => `- **${b.title}**: ${truncate(b.text.replace(/\s+/g, ' '), 300)}`)] : []),
       ...(files.size ? ['', '## Files changed', ...[...files].slice(-30).map((f) => `- \`${f}\``)] : []),
+      // Rules, checks and dead ends, so that later work does not have to find them again.
+      ...(lead ? noteSections(this.saver.notes({ ...this.recordOf(this.session(chat, lead)), items: this.sessionsOf(chat.id).flatMap((s) => s.items).sort((a, b) => a.ts - b.ts) })) : []),
       '',
     ]
       .filter((l, i, all) => (l !== '' || all[i - 1] !== '') && !(l === '' && all.indexOf('---', 1) > i))
