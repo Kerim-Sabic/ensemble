@@ -168,6 +168,12 @@ const checkGrok: Checks = async (c) => {
   same('Every one of them with a card', asked2.asks.length, risky.length)
   const both = await tries([write('src/a.ts', { target_file: '../outside.txt' }), write('src/a.ts', { edits: [{ path: '.env' }] }), { title: 'write_file', kind: 'edit', input: { content: 'x' } }, { title: 'apply_patch', kind: 'edit', input: { patch: '*** Update File: ../x' } }])
   same('Every path a request names counts, and one that names none is asked about', both.how, Array(4).fill('reject-once'))
+  const at = [path.join(work, 'src/a.ts')]
+  const strange = await tries([
+    { title: 'apply_patch', kind: 'edit', input: { patch: '*** Update File: src/a.ts\n*** Add File: .git/hooks/pre-commit' }, at }, { title: 'rename_thing', kind: 'edit', input: { file_path: 'src/a.ts', new_name: '.git/hooks/pre-commit' }, at },
+    { title: 'files__edit', kind: 'edit', input: { path: 'src/a.ts' }, at }, { title: 'write_file', kind: 'edit', input: { file_path: 'src/a.ts', content: 'x' }, at, silent: true }, { title: 'write_file', kind: 'delete', input: { file_path: 'src/a.ts' }, at },
+  ])
+  same('Only Grok’s own two ways to edit go through, once announced: another tool may name its files where nobody looks', strange.how, Array(5).fill('reject-once'))
   if (process.platform === 'win32') {
     const names = await tries([write('.husky./pre-commit'), write('.env '), write('.env::$DATA'), write('.GIT/config')])
     same('Nor do names that Windows reads as another one get through', names.how, Array(4).fill('reject-once'))

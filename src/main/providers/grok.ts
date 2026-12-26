@@ -193,7 +193,8 @@ export class GrokRuntime extends AcpRuntime {
     // The team's own tools carry their own rules; the hub decides there who is asked. Only those given to this
     // conversation, and only a step that Grok announced by that name: a title alone can say anything.
     if (name?.startsWith('mcp__team__')) return this.o.tools.some((t) => name === 'mcp__team__' + t.name) ? 'allow' : undefined
-    if (this.o.permission !== 'edits' || !(call.kind === 'edit' || (!call.kind && (name === 'Edit' || name === 'Write')))) return undefined
+    // Only its own two ways to edit: xAI can give it others from afar, and those may name their files where nobody looks.
+    if (this.o.permission !== 'edits' || !(name === 'Edit' || name === 'Write') || (call.kind && call.kind !== 'edit')) return undefined
     return plainEdit(call, this.o.cwd, this.o.extraDirs, [...(this.o.configDir ? [this.o.configDir] : []), ...(this.o.accountDirs || [])]) ? 'allow' : undefined
   }
 
