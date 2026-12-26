@@ -180,8 +180,8 @@ export default async function (c: Ctx): Promise<void> {
   const compact = leadBriefing(tech, true)
   const codingTeam = leadBriefing(ctx(gale, { lead: gale, spawn: 8, depth: 0, worktrees: true }), true)
   c.check('coding: a solo turn avoids at least 70% of general instructions', compact.length <= leadBriefing(tech).length * 0.3 && !/moodboard|Charts, forms/.test(compact), String(compact.length))
-  c.check('coding: keeps context, vault and consent rules', ['AGENTS.md', 'vault_context', 'skill_read', 'memory_search', 'approval before spending', 'pasted text', 'goal_set'].every(x => compact.includes(x)))
-  c.check('coding: team handoffs, provider rules and project protections survive', ['task_status', 'worktree', 'rate_work', 'mcp__team__', 'When to hand work off', 'approval before spending', 'sign_in'].every(x => codingTeam.includes(x)) && /VAT/.test(leadBriefing(ctx(ada, { project: { name: 'Store', text: 'Prices include VAT' } }), true)))
+  c.check('coding: keeps context, vault and consent rules', ['AGENTS.md', 'vault_context', 'skill_read', 'memory_search', 'approval before spending', 'pasted text', 'use goal or loop'].every(x => compact.includes(x)))
+  c.check('coding: team handoffs, provider rules and project protections survive', ['`roster` for one', 'worktree', 'mcp__team__', 'When to hand work off', 'approval before spending', 'sign_in'].every(x => codingTeam.includes(x)) && /VAT/.test(leadBriefing(ctx(ada, { project: { name: 'Store', text: 'Prices include VAT' } }), true)))
   c.check('coding: visual and live steering bring the relevant instructions immediately', /moodboard/.test(codingSupplement(ctx(ada), 'Design a logo', false)) && /Charts, forms/.test(codingSupplement(ctx(ada), 'Make it an interactive chart', false)) && codingSupplement(ctx(ada), 'Use a shorter name', false) === '')
   c.check('coding: only plain programming work qualifies', taskProfile('Implement the SQL module').coding && taskProfile('Fix this failing Python test').coding && ['Build a new website with JavaScript', 'Fix the CSS layout', 'Create a chart using Python', 'Research the API', 'Build a script and monitor the job overnight'].every(t => !taskProfile(t).coding))
   const lead = leadBriefing(ctx(ada))
@@ -193,7 +193,7 @@ export default async function (c: Ctx): Promise<void> {
   // Measured on the base this was built on (bfd451c3), the same team: lead 30,827, member account 17,987, started agent 18,067, deepest 16,608, direct 7,712.
   // Since 9.0 all of them also say how to work without wasting time ("How to work", about 1,600 characters) and what an answer looks like.
   c.check('briefing: the lead\'s is at least a fifth shorter than 5.5 (30,827 characters on this team)', lead.length <= 30_827 * 0.8, String(lead.length))
-  c.check('briefing: an agent started for one part gets at least a quarter less than an account member (it was 18,067 and 16,608)', started.length <= member.length * 0.75 && started.length <= 13_000 && deepest.length <= 11_800, `${started.length} against ${member.length}; deepest ${deepest.length}`)
+  c.check('briefing: neither an account member nor an agent started for one part gets more than it needs (10.0)', started.length < member.length && member.length <= 14_300 && started.length <= 13_000 && deepest.length <= 11_800, `${started.length} against ${member.length}; deepest ${deepest.length}`)
   c.check('briefing: an account member\'s is not longer than it was (17,987 characters), the direct one by no more than how to work and how to answer', member.length <= 17_987 && directBriefing(ctx(ada)).length <= 7_712 + 1_400, `${member.length}, ${directBriefing(ctx(ada)).length}`)
   // Time: what makes the person wait longest is said to everyone, in every kind of turn, in the terms of their own program.
   const everyone = { lead, member, started, deepest, direct: directBriefing(ctx(ada)), coding: compact, codingTeam }

@@ -94,7 +94,6 @@ function teamServer(tools: TeamTool[]) {
   return createSdkMcpServer({
     name: 'team',
     version: '1.0.0',
-    alwaysLoad: true,
     tools: tools.map((t) =>
       tool(
         t.name,
@@ -113,7 +112,7 @@ function teamServer(tools: TeamTool[]) {
             return { content: [{ type: 'text' as const, text: `Failed: ${(e as Error).message}` }], isError: true }
           }
         },
-        { alwaysLoad: true },
+        { alwaysLoad: !t.rare },
       ),
     ),
   })

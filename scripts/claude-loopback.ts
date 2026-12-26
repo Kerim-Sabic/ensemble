@@ -16,8 +16,8 @@ const binary = process.env.ENSEMBLE_CLAUDE || path.resolve('node_modules/@anthro
 assert.ok(fs.existsSync(binary), 'Run this check on Windows x64 with the bundled Claude Code installed')
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-loopback-'))
 const work = path.join(root, 'work')
-const config = path.join(root, 'config')
-for (const d of [work, config]) fs.mkdirSync(d)
+fs.mkdirSync(work)
+let config = ''
 
 interface Req { path: string; body: any; text: string }
 const requests: Req[] = []
@@ -52,11 +52,17 @@ const server = http.createServer((req, res) => {
 })
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
 const port = (server.address() as { port: number }).port
-fs.writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ env: {
-  ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: 'sk-ant-loopback', HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1',
-  DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-} }))
-fs.writeFileSync(path.join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ['ant-loopback'], rejected: [] } }))
+/** An account of its own for each part: a program that is still ending writes its settings file once more. */
+function account(name: string): void {
+  plan = []
+  config = path.join(root, `config-${name}`)
+  fs.mkdirSync(config)
+  fs.writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ env: {
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: 'sk-ant-loopback', HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1',
+    DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  } }))
+  fs.writeFileSync(path.join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ['ant-loopback'], rejected: [] } }))
+}
 
 class Agent {
   events: RuntimeEvent[] = []
@@ -151,12 +157,62 @@ const parts: Record<string, () => Promise<void>> = {
     again.runtime.dispose()
     assert.ok(/MANUAL-mine/.test(later!.text) && /mcp__mine__look/.test(later!.text), "the account's own server is there after a restart that opens it")
   },
+  /** One system of helpers: Claude Code's own is gone, and the reader of web pages runs on the model the person chose. */
+  async helpers() {
+    const agents = path.join(config, 'agents')
+    fs.mkdirSync(agents, { recursive: true })
+    // Stands in for the page reader, which this program only has on accounts without WebFetch: it names a model of its own.
+    fs.writeFileSync(path.join(agents, 'web-fetch.md'), '---\nname: web-fetch\ndescription: Reads a page\nmodel: haiku\ntools: Read\n---\nREADER\n')
+    const agent = new Agent({ briefing: 'B', tools: [note('spawn_agent')], model: 'claude-sonnet-5-6', account: { id: 'a', name: 'A', provider: 'claude', model: 'claude-sonnet-5-6' } as RuntimeOptions['account'] })
+    plan = [{ tool: 'Agent', input: { subagent_type: 'web-fetch', description: 'Read', prompt: 'Read it', model: 'haiku' } }, {}, {}]
+    const all = await agent.say('Read that page')
+    agent.runtime.dispose()
+    const names = (all[0]!.body.tools as { name: string }[]).map((t) => t.name)
+    for (const n of ['Workflow', 'ListAgents', 'ScheduleWakeup', 'ReportFindings', 'AskUserQuestion']) assert.ok(!names.includes(n), `${n} is gone`)
+    assert.ok(!/\n(?:SendMessage|CronCreate)\b|- (?:Explore|general-purpose|Plan|claude): /.test(JSON.parse(JSON.stringify(all[0]!.text)).replace(/\\n/g, '\n')), 'its other helpers are gone')
+    assert.ok(names.includes('Agent') && names.includes('mcp__team__spawn_agent'), 'the page reader and our own helpers stay')
+    const reader = all.find((r) => system(r).includes('READER'))
+    assert.equal(reader?.body.model, 'claude-sonnet-5-6', 'the reader runs on the chosen model')
+  },
+  /** A seldom used team tool is a name until the agent looks it up; the others are there from the first request. */
+  async rare() {
+    const agent = new Agent({ briefing: 'B', tools: [note('often'), { ...note('seldom'), rare: true }] })
+    plan = [{ tool: 'ToolSearch', input: { query: 'select:mcp__team__seldom' } }, { tool: 'mcp__team__seldom', input: { text: 'x' } }, {}]
+    const all = await agent.say('Hello')
+    agent.runtime.dispose()
+    assert.ok(all[0]!.text.includes('mcp__team__seldom') && !all[0]!.text.includes('The seldom tool'), 'only its name at first')
+    assert.ok((all[0]!.body.tools as { name: string; defer_loading?: boolean }[]).some((t) => t.name === 'mcp__team__often'), 'the usual ones at once')
+    assert.ok(all[1]!.text.includes('The seldom tool'), 'all of it once looked up')
+    assert.ok(all[2]!.text.includes('seldom ran'), 'and it runs')
+  },
 }
+
+/**
+ * The whole first request of the real program for each role that scripts/start-size.ts wrote down, for counting:
+ *   pnpm start-size out.json && pnpm claude:loopback size out.json requests.json
+ */
+async function size(from: string, to: string): Promise<void> {
+  const roles = JSON.parse(fs.readFileSync(from, 'utf8')) as Record<string, { brief: string; tools: { name: string; description: string; rare?: boolean; input_schema: { properties?: Record<string, unknown> } }[] }>
+  const out: Record<string, unknown> = {}
+  for (const [role, r] of Object.entries(roles)) {
+    if (!/^claude|^started/.test(role)) continue
+    // The input forms are counted in start-size.ts; here only their place matters.
+    const agent = new Agent({ briefing: r.brief, tools: r.tools.map((t) => ({ ...note(t.name.slice(11)), description: t.description, rare: t.rare })), shelved: { deny: [], cloud: true } })
+    const [first] = await agent.say('Hello')
+    agent.runtime.dispose()
+    out[role] = { system: system(first!), tools: first!.body.tools, messages: first!.body.messages }
+  }
+  fs.writeFileSync(to, JSON.stringify(out))
+}
+const [what, from, to] = process.argv.slice(2)
+if (what === 'size') { account('size'); await size(from!, to!); process.exit(0) }
 
 const chosen = process.argv.slice(2).filter((a) => parts[a])
 let failed = 0
 for (const name of chosen.length ? chosen : Object.keys(parts)) {
+  account(name)
   try { await parts[name]!(); console.log(`ok   ${name}`) } catch (e) { failed++; console.log(`FAIL ${name}: ${(e as Error).message}`) }
+  await new Promise((r) => setTimeout(r, 1200)) // what the last program still says does not count for the next part
 }
 server.close()
 await new Promise((r) => setTimeout(r, 500))

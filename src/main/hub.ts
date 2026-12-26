@@ -89,6 +89,7 @@ import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
+import { fewer } from './fewer-tools'
 import { accountServices, asked, named, shelved, toolPrefix, type Service } from './shelf'
 import { builtIn, socialService, teamServed } from '@shared/connectors'
 import { CLOSED, colabTools, OFF, type Leave } from './colab'
@@ -501,6 +502,8 @@ export class Hub implements SessionHost {
   private sessionTools = new Map<string, boolean>()
   /** Per session: the services opened before its conversation has an id to keep them under (openIn). */
   private opened = new Map<string, string[]>()
+  /** Per session: seldom used tools its work asks for (wants). */
+  private asksFor = new Map<string, Set<string>>()
   /** Who is in the middle of a reply right now. Kept on disk, so a crash leaves a trace of what was cut short. */
   private running = new Map<string, Set<string>>()
   private saveRunning = debounce(() => writeJson(this.file('running.json'), Object.fromEntries([...this.running].map(([k, v]) => [k, [...v]]))), 250)
@@ -2357,7 +2360,7 @@ export class Hub implements SessionHost {
     const effective = selectedModel(this.choices(account), model)
     // Advertise sound against the actual selection, including a one-message or automatic choice.
     const textOnly = session.jsonOnly || session.briefReply
-    const tools = textOnly || group ? [] : this.toolsFor(session, model || effective?.value)
+    const tools = textOnly || group ? [] : this.givenTo(session, this.toolsFor(session, model || effective?.value))
     const toolsUrl = !textOnly && !group && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = !textOnly && !group && (account.provider === 'claude' || !!toolsUrl)
     this.sessionTools.set(session.key, hasTools)
@@ -2514,7 +2517,7 @@ export class Hub implements SessionHost {
     const effective = selectedModel(this.choices(lead), model)
     const gated = this.guard.unattended(chat)
     const alone = attendedOnly(lead.provider)
-    const tools = alone ? [] : this.toolsFor(session, model || effective?.value).map((t) => (SIDE_TOOLS.has(t.name) ? t : { ...t, run: async () => ({ text: SIDE_NO, isError: true }) }))
+    const tools = alone ? [] : this.givenTo(session, this.toolsFor(session, model || effective?.value).map((t) => (SIDE_TOOLS.has(t.name) ? t : { ...t, run: async () => ({ text: SIDE_NO, isError: true }) })))
     const base = this.accounts.get(this.accounts.baseId(lead.id)) || lead
     // Lighter thinking, except on a Claude model where that change alone would have the whole conversation read again.
     const light = !copy || lead.provider !== 'claude' || keepsCacheAcrossEffort(session.state.model || (ran?.kind === 'turn' ? ran.model : undefined) || model)
@@ -3963,6 +3966,7 @@ ${task.brief}`.slice(0, 3000)
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : this.memberNotes(session, text, true)
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
+    if (channel) this.wants(session, 'channel_study')
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
     const nativeClips = this.timelineClips(session, attachments, text, approval, item.id)
@@ -4460,6 +4464,7 @@ ${task.brief}`.slice(0, 3000)
     if (back) body += `\n\n${back}`
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
+    if (channel || studying) this.wants(this.session(chat, account), 'channel_study')
     // Signal the accepted explicit send before recovery or provider startup.
     if (launch && this.settings.launchAnimation !== false) this.emit({ type: 'crazy-launch', chatId: chat.id })
     // The team was cut short and you say "continue": everything that was under way is picked up.
@@ -5740,6 +5745,7 @@ ${task.brief}`.slice(0, 3000)
     const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'task', text: task.brief, taskId: task.id, title: task.title, queued: target.busy }
     target.add(item)
     const pre = this.takeWaiting(chat, to)
+    if (/channel_study|\byoutube\b/i.test(`${task.title} ${task.brief}`)) this.wants(target, 'channel_study')
     // A ChatGPT agent makes pictures from what it can see: the pictures the brief names go with it as
     // images, so its image tool can use them as references. Named by path alone, they were never looked at.
     const refs = !task.parallel && to.provider === 'chatgpt' ? this.picturesFor(`${task.brief}\n${reports}`) : []
@@ -7127,7 +7133,7 @@ ${task.brief}`.slice(0, 3000)
     const after = [...new Set((Array.isArray(args.after) ? args.after : String(args.after || '').split(/[\s,]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean))]
     for (const id of after) {
       const dep = list.find((t) => t.id === id)
-      if (!dep) return `There is no task ${id} in this chat to wait for. task_status lists the tasks.`
+      if (!dep) return `There is no task ${id} in this chat to wait for. \`roster\` lists the tasks.`
       if (dep.status === 'interrupted') return `Task ${id} was interrupted. Resume it before lining up work behind it.`
       if (dep.status === 'failed' || dep.status === 'cancelled') return `Task ${id} did not finish (${dep.status}), so nothing can be lined up behind it. Hand it out again first, or give this task without waiting for it.`
     }
@@ -8356,7 +8362,7 @@ ${task.brief}`.slice(0, 3000)
     const room = this.spawnRoom(chat, me)
     const spawn = this.maySpawn(chat, me) ? `\n\nYou can start ${room} more ${room === 1 ? 'agent' : 'agents'} in this chat with spawn_agent. ${this.capWhy(chat)}` : ''
     const learnt = this.depthOf(chat, me) < this.maxDepth(chat) ? this.learning.summary() : ''
-    const lessons = learnt ? `\n\nWhat the team has learned about its models so far (from finished tasks and from rate_work):\n${learnt}` : ''
+    const lessons = learnt ? `\n\nWhat the team has learned about its models so far (from finished tasks):\n${learnt}` : ''
     const menus = this.depthOf(chat, me) < this.maxDepth(chat) ? [this.menu('claude') && `A Claude teammate can run:\n${this.menu('claude')}`, this.menu('chatgpt') && `A ChatGPT teammate can run:\n${this.menu('chatgpt')}`, !this.guard.unattended(chat) && this.menu('gemini') && 'A Gemini teammate can run:\n' + this.menu('gemini'), !this.guard.unattended(chat) && this.menu('grok') && `A Grok teammate can run:\n${this.menu('grok')}`].filter(Boolean).join('\n') : ''
     return `${self}\n\nTeammates:\n${accounts.join('\n') || '(none)'}${agents.length ? `\n\nAgents started in this chat:\n${agents.join('\n')}` : ''}${spawn}${lessons}${menus ? `\n\n${menus}` : ''}`
   }
@@ -8373,6 +8379,26 @@ ${task.brief}`.slice(0, 3000)
         return id && t.result ? `${head}\n\n${t.result}` : head
       })
       .join('\n')
+  }
+
+  /** The team tools as an agent gets them: few, with what this chat is about at hand (src/main/fewer-tools.ts). */
+  private givenTo(session: AgentSession, tools: TeamTool[]): TeamTool[] {
+    // The scripted team plays its parts by their first names.
+    if (this.host.demo && !this.contextInDemo) return tools
+    const { chat, account } = session
+    const kept = chat.sessions[account.id]
+    const wanted = new Set([...(this.asksFor.get(session.key) || []), ...(chat.goal ? ['goal'] : []), ...(chat.loops?.length ? ['loop'] : [])])
+    // Only Claude's program can look a tool up. For the others one that a single kind of work uses comes with that work (wants).
+    const list = account.provider === 'claude' || wanted.has('channel_study') ? tools : tools.filter((t) => t.name !== 'channel_study')
+    return fewer(list, { before: !!kept?.providerSessionId && !kept.services, wanted })
+  }
+
+  /** This conversation's work needs a tool its program may have been started without. */
+  private wants(session: AgentSession, tool: string): void {
+    const has = this.asksFor.get(session.key) || new Set<string>()
+    if (has.has(tool)) return
+    this.asksFor.set(session.key, has.add(tool))
+    if (session.account.provider !== 'claude') session.recycle()
   }
 
   private toolsFor(session: AgentSession, runModel?: string): TeamTool[] {
@@ -8583,7 +8609,7 @@ ${task.brief}`.slice(0, 3000)
             const text = String(a.goal || '').trim()
             if (!text) return 'Say what the goal is.'
             const { goal } = this.auto.setGoal(chat, { text, doneWhen: a.done_when ? String(a.done_when) : undefined, maxRounds: typeof a.max_rounds === 'number' ? a.max_rounds : undefined, minutes: typeof a.minutes === 'number' ? a.minutes : undefined, mode: this.ultraRun.get(chat.id) }, true, this.causeNow(chat.id, me.id).cause)
-            return `The goal is set (up to ${goal.maxRounds} rounds). Tell the user in a line, then work on it now and keep going until it is done. End each reply with what is done, the evidence, and what is left of the goal (say 'nothing' when it is done); call goal_report with "met" and the evidence when it is, or with "blocked" if only the user can unblock it.`
+            return `The goal is set (up to ${goal.maxRounds} rounds). Tell the user in a line, then work on it now and keep going until it is done. End each reply with what is done, the evidence, and what is left of the goal (say 'nothing' when it is done); call \`goal\` with state "met" and the evidence when it is, or "blocked" if only the user can unblock it.`
           },
         },
         {
@@ -8592,7 +8618,7 @@ ${task.brief}`.slice(0, 3000)
             'Start a loop when the user asks for something to be done again and again ("check the deploy every ten minutes", "watch for replies and tell me", "each morning summarise..."): the message is sent to you again by itself, at a fixed pace or whenever you say the next run is due, until its stop condition is met. Do the first run yourself in this reply; the loop takes over from the second. Loops run while Ensemble is open.',
           schema: {
             prompt: z.string().describe('What to do on each run, written so it makes sense on its own every time'),
-            every_minutes: z.number().optional().describe('Minutes between runs (at least 5). Leave out to set the pace yourself after each run with loop_update'),
+            every_minutes: z.number().optional().describe('Minutes between runs (at least 5). Leave out to set the pace yourself after each run'),
             until: z.string().optional().describe('The condition that ends the loop, when there is one, for example "the deploy is live"'),
             max_runs: z.number().optional().describe('Stop after this many runs. Leave out for 20'),
           },
@@ -8753,7 +8779,7 @@ ${task.brief}`.slice(0, 3000)
         name: 'skill_read',
         description: 'Read one skill in full: the method the team learned for a kind of work, with its sources. Read the matching one before you start that kind of work, follow it, and say in your report which skill you used.',
         schema: { name: z.string().describe('The skill name from skill_list or your briefing') },
-        run: async (a) => this.skills.read(String(a.name || '').trim(), { chatId: chat.id, accountId: me.id }) || `No skill in use is called "${String(a.name)}". skill_list shows the ones there are.`,
+        run: async (a) => this.skills.read(String(a.name || '').trim(), { chatId: chat.id, accountId: me.id }) || `No skill in use is called "${String(a.name)}". Without a name, skill_read lists the ones there are.`,
       },
       {
         name: 'skill_propose',

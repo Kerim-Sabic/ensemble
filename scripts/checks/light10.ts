@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { accountServices, asked, named, shelved, type Service } from '../../src/main/shelf'
 import type { TeamTool } from '../../src/main/providers/types'
+import { describeTool } from '../../src/shared/tools'
 
 type Opts = Partial<RuntimeOptions>
 
@@ -145,9 +146,71 @@ async function board(c: Ctx): Promise<void> {
   } finally { await hub.dispose() }
 }
 
+/** 4. and 5. Text where it is used, and fewer tools: every ability is still there, and an old name still answers. */
+async function tools(c: Ctx): Promise<void> {
+  const { hub } = await c.freshHub('light10-tools')
+  try {
+    const h = hub as unknown as { session(chat: unknown, a: unknown): AgentSession; lead(chat: unknown): { id: string; provider: string }; toolsFor(s: AgentSession): TeamTool[]; givenTo(s: AgentSession, t: TeamTool[]): TeamTool[]; memberNotes(s: AgentSession, text: string, user: boolean): string; wants(s: AgentSession, t: string): void; brief(...a: unknown[]): string; assign(...a: unknown[]): unknown }
+    hub.contextInDemo = true
+    const chat = hub.createChat({ cwd: c.work })
+    const lead = h.lead(chat)
+    const s = h.session(chat, lead)
+    const all = h.toolsFor(s)
+    const given = h.givenTo(s, all)
+    const get = (list: TeamTool[], n: string): TeamTool => list.find((t) => t.name === n)!
+    const run = async (n: string, a: Record<string, unknown>, list = given): Promise<string> => { const r = await get(list, n).run(a); return typeof r === 'string' ? r : r.text }
+    c.check('A lead reads at least eight tools fewer', given.length <= all.length - 8, `${all.length} -> ${given.length}: ${given.map((t) => t.name).join(' ')}`)
+    const kept = new Set(['task_status', 'chat_history_search', 'skill_list', 'goal_set', 'goal_report', 'loop_start', 'loop_update', 'watch_start', 'watch_list', 'watch_stop', 'rate_work'])
+    c.same('Nothing else went', all.filter((t) => !given.some((g) => g.name === t.name) && !kept.has(t.name)).map((t) => t.name), [])
+    // Every input of every part is still there, by its name (a task's id is `task` now).
+    const lost = [['roster', 'task_status'], ['memory_search', 'chat_history_search'], ['skill_read', 'skill_list'], ['goal', 'goal_set', 'goal_report'], ['loop', 'loop_start', 'loop_update'], ['watch', 'watch_start', 'watch_stop']]
+      .flatMap(([m, ...of]) => of.flatMap((p) => Object.keys(get(all, p!).schema).filter((k) => !(k in get(given, m!).schema) && !(p === 'task_status' && k === 'id')).map((k) => `${p}.${k}`)))
+    c.same('And no input of a part', lost, [])
+    c.check('The roster names what is still out', /## Tasks\nNothing is out\./.test(await run('roster', {})))
+    const mate = hub.accounts.accounts.find((a) => a.id !== lead.id && hub.accounts.isReady(a.id))!
+    h.assign(chat, lead, { to: mate.name, title: 'Totals', brief: 'Add up the totals.', worktree: false })
+    const id = hub.tasksOf(chat.id)[0]!.id
+    c.check('With a task: that one', (await run('roster', { task: id })).includes('Totals') && /Still out:\n.*Totals/.test(await run('roster', {})))
+    hub.cancelTask(chat.id, id)
+    c.check('A goal is set and reported with one tool', /The goal is set/.test(await run('goal', { goal: 'Every test passes' })) && !!chat.goal && !/needs/.test(await run('goal', { state: 'working', note: 'Going' })))
+    c.check('A form filled in halfway is answered, not run', /Not done: goal needs note/.test(await run('goal', { state: 'met' })))
+    c.check('A loop starts, lists and ends with one tool', /^Loop \S+ is going/.test(await run('loop', { prompt: 'Look again', every_minutes: 10 })) && chat.loops?.length === 1 && /Look again/.test(await run('loop', {})))
+    await run('loop', { id: chat.loops![0]!.id, stop: true, reason: 'Done' })
+    c.check('And it ended', !chat.loops?.some((l) => l.status === 'running'), JSON.stringify(chat.loops))
+    c.same('Watches list with nothing given; an unknown one is said', [await run('watch', {}), await run('watch', { id: 'none' })], [await run('watch_list', {}, all), 'No watch has that id.'])
+    c.same('Notes and chats are one search', [await run('memory_search', { query: 'zzzz' }), await run('memory_search', { query: 'zzzz', in: 'chats' })], ['Nothing in memory matches that.', 'No earlier chat mentions that.'])
+    c.check('Skills: the list, or one', await run('skill_read', {}) === await run('skill_list', {}, all) && /No skill in use is called "x"/.test(await run('skill_read', { name: 'x' })))
+    c.same('The app shows a merged tool as what it did', [describeTool('mcp__team__loop', { stop: true }).done, describeTool('mcp__team__goal', { state: 'met' }).done, describeTool('mcp__team__roster', { task: 't1' }).done], ['Ended the loop', 'Reported the goal as met', 'Checked tasks'])
+
+    chat.sessions[lead.id] = { providerSessionId: 'before-10' }
+    const old = h.givenTo(s, all)
+    c.same('A conversation from before keeps every name it knows', all.filter((t) => !old.some((g) => g.name === t.name)).map((t) => t.name), [])
+    c.check('And an old name does what it did', (await run('task_status', { id }, old)).includes('Totals') && /It still works/.test(get(old, 'task_status').description) && !get(old, 'task_status').rare)
+    delete chat.sessions[lead.id]
+
+    const gpt = hub.accounts.accounts.find((a) => a.provider === 'chatgpt')!
+    const g = h.session(chat, gpt)
+    const names = (): string[] => h.givenTo(g, h.toolsFor(g)).map((t) => t.name)
+    const before = names().includes('channel_study')
+    h.wants(g, 'channel_study')
+    c.same('The channel figures come with work on a channel', [before, names().includes('channel_study')], [false, true])
+
+    // Text for a kind of work comes with that work.
+    const member = h.brief(chat, gpt, true)
+    const claude = hub.accounts.accounts.find((a) => a.provider === 'claude' && a.id !== lead.id)!
+    const m = h.session(chat, claude)
+    const brief = h.brief(chat, claude, true)
+    c.check('A teammate is not given the drawing of charts or tools it does not have', ![member, brief].some((b) => /Charts, forms and small apps in a reply|collaboration\.|rate_work|task_status/.test(b)) && /never a helper of your own program/.test(member))
+    const first = h.memberNotes(m, 'Which one is better?', true)
+    c.check('It comes when the person writes to it, once', /## Charts, forms and small apps in a reply/.test(first) && h.memberNotes(m, 'And now?', true) === '')
+    c.check('And the picture method with work to look at, once', /moodboard/.test(h.memberNotes(m, 'Redesign the landing page', false)) && h.memberNotes(m, 'Redesign the other page', false) === '' && h.memberNotes(s, 'Redesign the page', true) === '')
+  } finally { await hub.dispose() }
+}
+
 const light10: Checks = async (c) => {
   await briefings(c)
   await services(c)
   await board(c)
+  await tools(c)
 }
 export default light10

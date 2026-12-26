@@ -158,6 +158,8 @@ export interface TeamTool {
   name: string
   description: string
   schema: z.ZodRawShape
+  /** Seldom needed: an agent whose program can look tools up begins with its name only (src/main/fewer-tools.ts). */
+  rare?: boolean
   run(args: Record<string, unknown>, signal?: AbortSignal): Promise<string | ToolOutput>
 }
 
