@@ -209,6 +209,8 @@ export interface SessionHost {
    * turn row and added to the task and chat totals. Absent in hosts that keep no account of cost.
    */
   meter?(session: AgentSession, ev: TurnEnd): TurnUsage | undefined
+  /** The agent's conversation was summarised to make room (src/main/saver). */
+  onSummarised?(session: AgentSession, ev: Extract<RuntimeEvent, { type: 'summarised' }>): void
   /** What to add to a turn about what changed since its conversation was last told, or nothing. */
   turnContext?(session: AgentSession): string | undefined
   /** What a program started ahead of time was built from outside the chat: the files it read as it started, the sign-in, settings. */
@@ -1876,6 +1878,10 @@ export class AgentSession implements RuntimeHost {
 
       case 'context':
         this.setState({ context: { used: ev.used, max: ev.max } })
+        return
+
+      case 'summarised':
+        this.host.onSummarised?.(this, ev)
         return
 
       case 'suggestion':

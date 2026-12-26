@@ -94,6 +94,8 @@ export const MODEL_PRICES: ModelPrice[] = [
   claude('claude-mythos-5-1', 'Claude Mythos 5.1', c('mythos', '5.1'), [10, 12.5, 20, 0.25, 50]),
   claude('claude-fable-5', 'Claude Fable 5', /fable-5(?![-.]?\d(?!\d{5}))/, [10, 12.5, 20, 1, 50]),
   claude('claude-mythos-5', 'Claude Mythos 5', /mythos-5(?![-.]?\d(?!\d{5}))/, [10, 12.5, 20, 1, 50]),
+  // The two 5.6 rows were read on 2026-12-27.
+  claude('claude-opus-5-6', 'Claude Opus 5.6', c('opus', '5.6'), [4, 5, 8, 0.2, 20], { fast: { input: 8, output: 40 }, read: '2026-12-27' }),
   claude('claude-opus-5-5', 'Claude Opus 5.5', c('opus', '5.5'), [4, 5, 8, 0.2, 20], { fast: { input: 8, output: 40 } }),
   claude('claude-opus-5', 'Claude Opus 5', /opus-5(?![-.]?\d(?!\d{5}))/, [5, 6.25, 10, 0.5, 25], { fast: { input: 10, output: 50 } }),
   claude('claude-opus-4-8', 'Claude Opus 4.8', c('opus', '4.8'), [5, 6.25, 10, 0.5, 25]),
@@ -102,6 +104,7 @@ export const MODEL_PRICES: ModelPrice[] = [
   claude('claude-opus-4-5', 'Claude Opus 4.5', c('opus', '4.5'), [5, 6.25, 10, 0.5, 25]),
   claude('claude-opus-4-1', 'Claude Opus 4.1', c('opus', '4.1'), [15, 18.75, 30, 1.5, 75]),
   claude('claude-opus-4', 'Claude Opus 4', /opus-4(?![-.]?\d(?!\d{5}))/, [15, 18.75, 30, 1.5, 75]),
+  claude('claude-sonnet-5-6', 'Claude Sonnet 5.6', c('sonnet', '5.6'), [2, 2.5, 4, 0.1, 10], { read: '2026-12-27' }),
   claude('claude-sonnet-5-5', 'Claude Sonnet 5.5', c('sonnet', '5.5'), [2, 2.5, 4, 0.1, 10]),
   claude('claude-sonnet-5', 'Claude Sonnet 5', /sonnet-5(?![-.]?\d(?!\d{5}))/, [2, 2.5, 4, 0.2, 10]),
   claude('claude-sonnet-4-6', 'Claude Sonnet 4.6', c('sonnet', '4.6'), [3, 3.75, 6, 0.3, 15]),
