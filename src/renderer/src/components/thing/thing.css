@@ -2,6 +2,8 @@
 .th-pic { position: relative; display: block; overflow: hidden; min-width: 0; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); color: var(--ink-3); text-align: left; }
 .dark .th-pic { background: #12151b; }
 .th-pic[data-size='lead'] { border-radius: 14px; aspect-ratio: 16 / 10; }
+/* Nothing but its name to show (sound, or a picture that was cleared away): a line, not an empty frame. */
+.th-pic[data-size='lead'][data-shows='name'] { aspect-ratio: auto; height: 104px; }
 .th-pic[data-size='small'] { aspect-ratio: 16 / 10; }
 .th-pic[data-size='tiny'] { width: 64px; height: 42px; border-radius: 7px; flex: none; }
 .th-looks { display: grid; width: 100%; height: 100%; gap: 2px; }

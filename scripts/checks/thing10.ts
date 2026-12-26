@@ -110,6 +110,21 @@ export default async (c: Ctx): Promise<void> => {
   things.observe({ type: 'item', chatId: 'chat3', accountId: 'lead', item: { kind: 'turn', id: 't', ts: T, status: 'done' } as Item })
   await c.until(3000, () => heard.length > 0)
   same('thing10: the window hears of it once', heard, ['chat3'])
+  // Old pictures are cleared away to save room: the newest one still there stands in, and with none left the thing goes by its name.
+  const pageId = 'chat196'
+  const pic = (n: number): string => path.join(dir, `look-${n}.jpg`)
+  const real = fresh.list(pageId) as Shown[]
+  const pictured = (found2: ShownVersion['found'] = []): Shown[] => [{ ...real[0], versions: [{ v: 1, at: T, look: pic(1), found: [] }, { v: 2, at: T + 1, look: pic(2), found: found2 }, { v: 3, at: T + 2, look: pic(3), found: [] }] }]
+  const lookOf = async (shown: Shown[]): Promise<string[]> => {
+    const one = new Things({ dataDir: dir, emit: () => {}, chats: () => chats, chat: (id) => chats.find((x) => x.id === id), busy: () => false, lead: () => ({ id: 'lead', name: 'Main' }), rows: () => undefined, records: async (id) => recs.get(id) || [], writtenAt: async () => 1, made: async () => shown })
+    const looks = (await one.one(pageId))?.looks.map((x) => path.basename(x)) || ['no thing']
+    one.dispose()
+    return looks
+  }
+  for (const n of [1, 2]) fs.writeFileSync(pic(n), 'x')
+  const without3 = [await lookOf(pictured()), await lookOf(pictured([{ kind: 'blank' }] as ShownVersion['found']))]
+  for (const n of [1, 2]) fs.rmSync(pic(n))
+  same('thing10: a picture that was cleared away is stood in for by the last good one, and never by an empty frame', [...without3, await lookOf(pictured())], [['look-2.jpg'], ['look-1.jpg'], []])
   things.dispose()
   fs.rmSync(dir, { recursive: true, force: true })
 }

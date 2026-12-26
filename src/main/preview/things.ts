@@ -36,6 +36,16 @@ const HEAD = 12 * 1024
 const COUNT_MAX = 4 * 1024 * 1024
 const MONTH = 30 * 24 * 3600_000
 
+/** Its pictures that are still on this computer. When none is, the newest older one of the same thing: old pictures are cleared away, and a thing should still be recognised. */
+async function onDisk(looks: string[], shown?: Shown): Promise<string[]> {
+  const there = (file: string): Promise<boolean> => fs.promises.stat(file).then((s) => s.isFile(), () => false)
+  const kept = await Promise.all(looks.map(there))
+  const left = looks.filter((_, i) => kept[i])
+  if (left.length || shown?.kind === 'picture') return left
+  for (const v of [...(shown?.versions || [])].reverse()) if (v.look && !looks.includes(v.look) && !v.found?.length && (await there(v.look))) return [v.look]
+  return []
+}
+
 interface Kept { key: string; thing: Thing | null }
 
 export class Things {
@@ -110,6 +120,7 @@ export class Things {
       checks: [...checks].map(([what, passed]) => ({ what, passed })),
       review: chat.toReview?.n || 0,
     })
+    if (thing?.looks.length) thing.looks = await onDisk(thing.looks, shown.find((s) => s.id === thing.shownId))
     if (thing?.full && thing.kind === 'document') Object.assign(thing, await sheetFrom(thing.full))
     if (thing?.full && thing.kind === 'table') Object.assign(thing, await tableFrom(thing.full))
     this.kept.set(chatId, { key, thing })

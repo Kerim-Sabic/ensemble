@@ -17,7 +17,7 @@ import { AudioPlayer, VideoPlayer } from '../Media'
 import { useAtWork } from '../home/needs'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { About } from '../home/Lead'
-import { useThing } from '../home/things'
+import { useThing, useThings } from '../home/things'
 import { openThing } from '../thing/act'
 import { ThingPicture } from '../thing/ThingPicture'
 import '../home/front.css'
@@ -96,6 +96,7 @@ export function AwayView() {
 
   const needs = useNeeds(digest)
   const [every, setEvery] = useState(false)
+  const { things } = useThings()
 
   // The button that opened the page is gone by now. Its keys go on here: Tab to the first action, Page Down to read.
   const page = useRef<HTMLDivElement>(null)
@@ -128,6 +129,9 @@ export function AwayView() {
   const running = stories.filter((s) => ends.get(s.chatId) === 'running')
   const waits = needs.fresh.length + needs.chats.size > 0
   const laid = every || done.length <= AT_ONCE + 2 ? done : done.slice(0, AT_ONCE)
+  // Nothing waits and nothing broke: then the newest thing to look at opens the page, and the list comes after it (10.0).
+  const front = !waits && !broke.length && done[0] && things.some((t) => t.chatId === done[0].chatId && t.shownId) ? done[0] : null
+  const rest = laid.filter((s) => s !== front)
   const nothing = !waits && !broke.length && !done.length
   const title = absence || !nothing || running.length ? headline(counts, !!absence) : 'A quiet day. No work finished in the last 24 hours.'
   const gone = awayFor(digest.to - digest.from)
@@ -192,6 +196,12 @@ export function AwayView() {
               {aside}
             </div>
           )}
+          {front && (
+            <div className={columns}>
+              <div className="min-w-0"><Story story={front} names={names} lead /></div>
+              {aside}
+            </div>
+          )}
         </Note>
 
         {nothing && !running.length ? (
@@ -208,11 +218,11 @@ export function AwayView() {
                   </div>
                 </Section>
               )}
-              {done.length > 0 && (
-                <Section title="Finished">
+              {rest.length > 0 && (
+                <Section title={front ? 'Also finished' : 'Finished'}>
                   <div className="divide-y divide-line">
-                    {laid.map((s, k) => (
-                      <Story key={s.chatId} story={s} names={names} lead={k === 0} />
+                    {rest.map((s, k) => (
+                      <Story key={s.chatId} story={s} names={names} lead={!front && k === 0} />
                     ))}
                   </div>
                   {laid.length < done.length && (
@@ -222,7 +232,7 @@ export function AwayView() {
               )}
               {!waits && !broke.length && !done.length && <p className="text-[14px] text-ink-2">Nothing has finished yet, and nothing needs you.</p>}
             </div>
-            {!waits && aside}
+            {!waits && !front && aside}
           </div>
         )}
       </div>
@@ -584,6 +594,8 @@ function Body({ story, names, lead, before }: { story: AwayStory; names: Names; 
 function Made({ story, lead }: { story: AwayStory; lead?: boolean }) {
   // Pictures that already stand large above the story are not shown a second time.
   const above = useStore((s) => (s.things[story.chatId]?.kind === 'picture' ? s.things[story.chatId]!.name : ''))
+  // Under a thing that stands there as it looks they are what was made on the way: small.
+  const under = useStore((s) => !!s.things[story.chatId]?.looks.length)
   const pictures = above ? [] : story.made.filter((m) => mediaKind(m.path) === 'image')
   const there = pictures.filter((m) => !m.gone)
   const gone = pictures.length - there.length
@@ -595,15 +607,16 @@ function Made({ story, lead }: { story: AwayStory; lead?: boolean }) {
   const shown = there.slice(0, there.length === room + 1 && story.madeCount === story.made.length ? room + 1 : room)
   const rest = there.length - shown.length + (story.madeCount - story.made.length)
   const one = shown.length === 1 && !rest
+  const high = under ? 104 : one ? 300 : lead ? 172 : 136
   return (
     <div className="mt-4 space-y-2.5">
       {shown.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {shown.map((m) => (
-            <Shot key={m.path} made={m} height={one ? 300 : lead ? 172 : 136} />
+            <Shot key={m.path} made={m} height={high} />
           ))}
           {rest > 0 && (
-            <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="flex min-w-20 items-center justify-center rounded-[10px] bg-surface-2 px-3 text-[12.5px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[inset_0_0_0_2px_var(--link)]" style={{ height: lead ? 172 : 136 }}>
+            <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="flex min-w-20 items-center justify-center rounded-[10px] bg-surface-2 px-3 text-[12.5px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[inset_0_0_0_2px_var(--link)]" style={{ height: under ? 104 : lead ? 172 : 136 }}>
               {rest} more
             </button>
           )}
