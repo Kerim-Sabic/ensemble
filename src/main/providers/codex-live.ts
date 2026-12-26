@@ -11,7 +11,7 @@ import {
   allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions,
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
-import { CodexWire, WireError, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
+import { CodexWire, WireError, WireGone, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
 
 // ChatGPT agents over a lasting program (`codex app-server`): it starts once and stays between replies, words join
@@ -793,6 +793,18 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 
   // ---- Stop, access, the end ----
+
+  async answers(ms: number): Promise<boolean | undefined> {
+    const wire = this.wire
+    if (this.old || !wire) return undefined
+    try {
+      await wire.call('model/list', {}, ms)
+      return true
+    } catch (e) {
+      // A refusal is an answer; only silence, or a program that is gone, is not.
+      return !(e instanceof WireGone)
+    }
+  }
 
   async interrupt(): Promise<void> {
     if (this.old) {

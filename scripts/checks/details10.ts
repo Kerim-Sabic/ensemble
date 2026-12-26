@@ -4,6 +4,8 @@ import path from 'node:path'
 import { HeldAnswers, onePress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
 import { draggable } from '../../src/main/drag-out'
 import { helperModelEnv } from '../../src/main/providers/claude'
+import { CARRY_ON, QUIET_MS } from '../../src/shared/quiet'
+import type { AgentSession } from '../../src/main/session'
 import type { Ctx } from './ctx'
 
 const src = (f: string): string => fs.readFileSync(path.join(process.cwd(), 'src', f), 'utf8')
@@ -11,7 +13,7 @@ const press = (key: string, more: object = {}): boolean => startsMessage({ key, 
 
 const ask = (question: string, labels: string[] = ['Blue', 'Green'], more: object = {}): Parameters<typeof onePress>[0] => [{ question, options: labels.map((label) => ({ label })), ...more }]
 
-export default async function details10({ check, same, pause }: Ctx): Promise<void> {
+export default async function details10({ check, same, pause, until, freshHub, work }: Ctx): Promise<void> {
   // ───────────── just start typing ─────────────
   same('typing: a letter, a digit, a slash, a letter with a mark and a dead key all start a message', ['a', 'B', '7', '/', 'č', 'Dead'].map((k) => press(k)), [true, true, true, true, true, true])
   same('typing: space, Enter, Tab, arrows and Escape do not', [' ', 'Enter', 'Tab', 'ArrowDown', 'Escape'].map((k) => press(k)), [false, false, false, false, false])
@@ -43,4 +45,25 @@ export default async function details10({ check, same, pause }: Ctx): Promise<vo
   same('helpers: with nothing named for the run it is the picked model', helperModelEnv('opus', undefined), { CLAUDE_CODE_SUBAGENT_MODEL: 'opus', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' })
   same('helpers: with no model picked by hand Claude chooses as before', [helperModelEnv(null, 'opus'), helperModelEnv(undefined, undefined), helperModelEnv('default', 'default')], [{}, {}, {}])
   check('helpers: a conversation is started with it', src('main/providers/claude.ts').includes('...helperModelEnv(o.account.model, o.model)'))
+
+  // ───────────── a silent program ─────────────
+  {
+    const { hub } = await freshHub('details10-quiet')
+    try {
+      const lead = hub.lead()!
+      const chat = hub.createChat({ cwd: work, title: 'Quiet' })
+      hub.send({ chatId: chat.id, to: lead.id, text: 'Please stop answering' })
+      const session = hub['session'](chat, lead) as AgentSession
+      const notices = (): string[] => (hub.openChat(chat.id).items[lead.id] || []).flatMap((i) => (i.kind === 'notice' ? [i.text] : []))
+      await until('the hung turn is under way', () => !!session['current'])
+      await session.lookAtSilence(Date.now() + QUIET_MS - 60_000)
+      same('silent: nothing happens before the wait is over', notices().filter((t) => /stopped answering|still answers/.test(t)), [])
+      await session.lookAtSilence(Date.now() + QUIET_MS + 1000)
+      check('silent: a program that does not answer is started again, and the person is told', notices().some((t) => /stopped answering\. It was started again/.test(t)), notices().join(' | '))
+      await until('the turn ends by itself', () => !session['current'])
+      check('silent: it carries on in the same turn, told to look before repeating anything', (hub.openChat(chat.id).items[lead.id] || []).some((i) => i.kind === 'assistant' && /carrying on/.test(i.text)) && /Before you repeat any step/.test(CARRY_ON))
+    } finally {
+      await hub.dispose()
+    }
+  }
 }

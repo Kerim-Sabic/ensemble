@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type { Account, AgentState, Chat, HubEvent, Item, PermissionDecision, PermissionLevel, QuestionSpec, RewindPreview } from '@shared/types'
 import type { TurnUsage } from '@shared/usage'
+import { ANSWER_MS, CARRY_ON, LOOK_MS, QUIET_MS } from '@shared/quiet'
 import { SOCIAL_DEADLINE, SOCIAL_NAMES, socialAction, type SocialReview } from '@shared/social'
 import type { SocialHost } from './social'
 import type { ParallelPreview } from '@shared/parallel'
@@ -344,6 +345,12 @@ export class AgentSession implements RuntimeHost {
   private openAsks = new Map<string, { itemId: string; activity: string }>()
   private underAsk?: Pick<AgentState, 'phase' | 'activity'>
   private liveTools = new Map<string, { activity: string; heartbeat?: number; plan?: boolean }>()
+  /** A silent program (src/shared/quiet.ts): when it was last heard, and what was already done about it. */
+  private heardAt = Date.now()
+  private quietTimer?: NodeJS.Timeout
+  private askingAlive = false
+  private saidQuiet?: Pending
+  private restartedFor?: Pending
   private signalTimer?: NodeJS.Timeout
   /** Media already put on show, by path and when it was written, so a file is shown once per version. */
   private shown = new Set<string>()
@@ -1035,6 +1042,9 @@ export class AgentSession implements RuntimeHost {
         nativeClips: video ? clips : undefined,
         audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
       this.joinWaiting()
+      this.heardAt = Date.now()
+      this.quietTimer ??= setInterval(() => void this.lookAtSilence(), LOOK_MS)
+      this.quietTimer.unref?.()
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
@@ -1600,6 +1610,7 @@ export class AgentSession implements RuntimeHost {
     this.stoppingDone?.()
     clearTimeout(this.signalTimer)
     this.signalTimer = undefined
+    clearInterval(this.quietTimer)
     this.abandonPreparation()
     if (this.idleTimer) clearTimeout(this.idleTimer)
     // The program goes first: what it says on the way out (a native review's checkpoint) is then saved with the rest.
@@ -1633,9 +1644,54 @@ export class AgentSession implements RuntimeHost {
     this.dispose()
   }
 
+  /**
+   * A turn that has been silent for a long time, with no command running and nothing asked of the person: the
+   * program is asked whether it still answers. If it does, it is left to go on and the person is told once. If it
+   * does not, it is started again in the same turn, once; a second time, the turn is ended.
+   */
+  async lookAtSilence(now = Date.now()): Promise<void> {
+    const cur = this.current
+    if (!cur) return
+    if (this.ended || this.preparing || this.stopping || this.openAsks.size || this.liveTools.size || this.jobs.length || this.state.phase === 'waiting') {
+      this.heardAt = now
+      return
+    }
+    const runtime = this.runtime
+    if (!runtime?.answers || this.askingAlive || now - this.heardAt < QUIET_MS) return
+    const since = this.heardAt
+    this.askingAlive = true
+    const answered = await runtime.answers(ANSWER_MS).catch(() => undefined)
+    this.askingAlive = false
+    if (this.current !== cur || this.runtime !== runtime || this.heardAt !== since || this.ended || this.stopping) return
+    const say = (level: 'info' | 'warn', text: string): void => this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level, text })
+    const minutes = Math.round((now - since) / 60_000)
+    if (answered !== false) {
+      if (answered && this.saidQuiet !== cur) say('info', `Nothing heard from ${this.account.name} for ${minutes} minutes. Its program still answers, so it is left to go on. Stop ends the wait.`)
+      this.saidQuiet = cur
+      return
+    }
+    if (this.restartedFor === cur) {
+      say('warn', `${this.account.name}’s program stopped answering again, so the reply was ended. Send “carry on” to try once more.`)
+      this.settleStopped(cur)
+      return
+    }
+    this.restartedFor = cur
+    this.runtime = null
+    try { runtime.dispose() } catch { /* it may already be gone */ }
+    say('warn', `${this.account.name}’s program stopped answering. It was started again and carries on.`)
+    try {
+      this.runtime = this.host.buildRuntime(this, cur.run)
+      this.heardAt = Date.now()
+      this.runtime.send({ text: CARRY_ON, origin: cur.origin })
+    } catch (e) {
+      this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
+    }
+  }
+
   // ----- RuntimeHost -----
 
   emit(ev: RuntimeEvent): void {
+    this.heardAt = Date.now()
     // Activity with no turn under way is from a program that already ended (or was stopped): it is not
     // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
     // A study still hears what its helpers do after the reply that started them (src/main/live-study.ts).
@@ -1907,6 +1963,8 @@ export class AgentSession implements RuntimeHost {
         this.unfinished = null
         this.saver.now()
         this.current = null
+        clearInterval(this.quietTimer)
+        this.quietTimer = undefined
         this.setState({
           phase: failed ? 'error' : 'idle',
           activity: undefined,
