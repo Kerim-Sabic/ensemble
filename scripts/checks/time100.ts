@@ -9,7 +9,8 @@ import { outsideOf } from '../../src/main/undo/outside'
 import type { Work } from '../../src/main/undo/record'
 import { sha } from '../../src/main/undo/store'
 import { SLACK_MS } from '../../src/main/undo/take'
-import { doneWords, planWords, wentBackNote, type TimePlan } from '../../src/shared/time'
+import { doneWords, momentBefore, planWords, wentBackNote, type Moment, type TimePlan, type Timeline } from '../../src/shared/time'
+import { blocksOf, linesOf } from '../../src/renderer/src/components/time/blocks'
 import type { Ctx } from './ctx'
 
 // One line of time (10.0): every moment can be gone back to, byte for byte, and gone back on. What the person wrote
@@ -440,6 +441,19 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const [page, css, js, later, env, exe, part] = [await get('index.html'), await get('css/a.css'), await get('same.js'), await get('later.png'), await get('.env'), await get('run.exe'), await get('css/a.css', 'bytes=0-3')]
       same('the page then: its files of then, the rest as it is, and what was not there is not there', [page[0], page[1].includes('Then'), css, js, later[0], part], [200, true, [200, 'then{}'], [200, 'same()'], 404, [206, 'then']])
       same('the page then: nothing a page may not have now', [env[0], exe[0]], [404, 404])
+    }
+
+    // ───────────── what the screen works out ─────────────
+    {
+      const m = (id: string, kind: Moment['kind'], aside = false): Moment => ({ id, kind, title: id, at: 1, ...(aside ? { aside } : {}) })
+      const line = { here: 'b', moments: [m('a~0', 'start'), m('a~1', 'part'), m('a', 'asked'), m('x', 'asked', true), m('b~1', 'part'), m('b', 'asked')] } as Timeline
+      same('screen: going back on a request leads to the moment before it, past its own pieces and what was gone back on', ['a', 'b', 'x', 'nobody'].map((id) => momentBefore(line, id)), ['a~0', 'a', 'a', null])
+      same('screen: a document paragraph by paragraph, with code in one piece', blocksOf('One\n\nTwo\n\n```\na\n\nb\n```', 'One\n\nTwo, now\n\n```\na\n\nb\n```\n\nNew'), [{ is: 'same', text: 'One' }, { is: 'gone', text: 'Two' }, { is: 'new', text: 'Two, now' }, { is: 'same', text: '```\na\n\nb\n```' }, { is: 'new', text: 'New' }])
+      same('screen: a table row by row', blocksOf('a,1\nb,2', 'a,1\nb,3', true).map((b) => b.is), ['same', 'gone', 'new'])
+      const long = Array.from({ length: 2000 }, (_, i) => `r${i}`).join('\n')
+      same('screen: a very long table is not compared row by row', blocksOf(long, long + '\nx', true).map((b) => b.is), ['gone', 'new'])
+      same('screen: the exact text, with its lines counted on both sides', linesOf({ before: 'a\r\nb\nc\n', after: 'a\nB\nc\n' }), [{ kind: 'ctx', text: 'a', a: 1, b: 1 }, { kind: 'del', text: 'b', a: 2 }, { kind: 'add', text: 'B', b: 2 }, { kind: 'ctx', text: 'c', a: 3, b: 3 }])
+      same('screen: a new file is all new', linesOf({ before: '', after: 'x\ny\n' }).map((l) => l.kind), ['add', 'add'])
     }
 
     // ───────────── words ─────────────

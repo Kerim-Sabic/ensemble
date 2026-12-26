@@ -1,0 +1,83 @@
+/* The one line of time. Quiet until it is touched: a hairline, a notch for each moment, and its name where there is room. */
+.tm { position: relative; flex: none; min-width: 0; border-top: 1px solid var(--line); background: var(--surface); container-type: inline-size; }
+.tm-strip { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; }
+.tm-wide .lr { border-top: 0; }
+
+.tm-box { position: relative; flex: 1; min-width: 0; height: 44px; }
+.tm-track { height: 44px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; cursor: pointer; touch-action: none; outline: none; border-radius: 8px; }
+.tm-track:focus-visible { box-shadow: inset 0 0 0 2px var(--link); }
+.tm-cells { display: flex; height: 100%; }
+.tm-cell { position: relative; flex: none; height: 100%; }
+/* The line itself, drawn from notch to notch. */
+.tm-cell::before { content: ''; position: absolute; top: 21px; left: 0; right: 0; height: 2px; background: var(--ink-4); opacity: 0.55; }
+.tm-cell:first-child::before { left: 50%; }
+.tm-cell:last-child::before { right: 50%; }
+.tm-cell[data-aside]::before { background: repeating-linear-gradient(90deg, var(--ink-4) 0 3px, transparent 3px 7px); opacity: 0.5; }
+.tm-cell[data-live]::before { background: var(--link); opacity: 0.6; }
+.tm-notch { position: absolute; z-index: 1; top: 18px; left: 50%; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--ink-3); box-shadow: 0 0 0 3px var(--surface); transition: scale 0.16s var(--ease-out), background 0.16s; }
+.tm-cell[data-kind='part'] .tm-notch { scale: 0.75; }
+.tm-cell[data-aside] .tm-notch { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--ink-4), 0 0 0 3px var(--surface); }
+.tm-cell[data-gap] .tm-notch { border-radius: 2px; }
+.tm-cell[data-here] .tm-notch { background: var(--ink); }
+.tm-cell[data-over] .tm-notch { scale: 1.2; }
+.tm-cell[data-on] .tm-notch { scale: 1.5; background: var(--link); }
+.tm-cell[data-live] .tm-notch { background: var(--link); animation: tm-live 1.8s ease-in-out infinite; }
+@keyframes tm-live { 50% { opacity: 0.35; } }
+.tm-track[data-named] .tm-cell::before { top: 12px; }
+.tm-track[data-named] .tm-notch { top: 9px; }
+.tm-name { position: absolute; left: 5px; right: 5px; bottom: 5px; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 16px; color: var(--ink-3); }
+.tm-cell[data-over] .tm-name, .tm-cell[data-here] .tm-name { color: var(--ink); }
+.tm-cell[data-on] .tm-name { color: var(--ink); font-weight: 600; }
+.tm-one { position: absolute; bottom: 1px; max-width: 160px; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; color: var(--ink-3); pointer-events: none; }
+.tm-one[data-over] { color: var(--ink); }
+
+.tm-more { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 8px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.tm-more:hover { background: var(--hover); color: var(--ink); }
+@container (max-width: 560px) { .tm-more-word { display: none; } }
+
+/* What is on show and what to do with it, over the thing. */
+.tm-acts { position: absolute; width: max-content; z-index: 45; bottom: calc(100% + 12px); left: 50%; display: flex; align-items: center; gap: 4px; max-width: calc(100% - 24px); padding: 5px 5px 5px 14px; border-radius: 14px; background: var(--raised); box-shadow: var(--shadow-pop); transform: translateX(-50%); animation: tm-up 0.16s var(--ease-out) both; }
+@keyframes tm-up { from { opacity: 0; translate: 0 6px; } }
+.tm-what { display: flex; align-items: baseline; column-gap: 8px; min-width: 0; margin-right: 8px; font-size: 13px; line-height: 18px; color: var(--ink-3); }
+.tm-what b { min-width: 0; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
+.tm-when { flex: none; font-size: 12px; white-space: nowrap; }
+.tm-about { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; white-space: nowrap; }
+.tm-beside { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; font-weight: 500; white-space: nowrap; color: var(--ink-2); }
+.tm-beside:hover { background: var(--hover); color: var(--ink); }
+.tm-beside[aria-pressed='true'] { background: var(--active); color: var(--ink); }
+.tm-check { flex: none; width: 15px; height: 15px; margin-right: 4px; color: var(--ok); }
+.tm-close { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-3); }
+.tm-close:hover { background: var(--hover); color: var(--ink); }
+@container (max-width: 560px) { .tm-beside span { display: none; } .tm-acts { width: calc(100% - 24px); } .tm-what { flex: 1; flex-direction: column; row-gap: 0; line-height: 16px; } .tm-what b { max-width: 100%; } }
+.tm :is(button):focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+
+.tm-card { z-index: 70; width: 380px; max-width: calc(100vw - 24px); max-height: min(560px, var(--radix-popover-content-available-height)); overflow-y: auto; padding: 16px; border-radius: 14px; background: var(--raised); box-shadow: var(--shadow-pop); font-size: 13px; line-height: 1.5; color: var(--ink); outline: none; }
+.tm-card-text { width: 640px; }
+.tm-card-head { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.tm-says { display: grid; gap: 6px; margin-top: 6px; color: var(--ink-2); overflow-wrap: anywhere; }
+.tm-not { color: var(--warn-ink); }
+.tm-maybe { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 12.5px; color: var(--ink-2); }
+.tm-maybe input { flex: none; margin-top: 3px; }
+.tm-card-end { display: flex; align-items: center; gap: 6px; margin-top: 14px; }
+.tm-link { font-size: 12.5px; color: var(--link); border-radius: 4px; }
+.tm-link:hover { text-decoration: underline; }
+.tm-files { margin: 12px 0 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.tm-files > li + li { border-top: 1px solid var(--line); }
+.tm-file { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 12px; text-align: left; font-size: 12.5px; }
+.tm-file:hover { background: var(--hover); }
+.tm-diff { max-height: 300px; overflow: auto; border-top: 1px solid var(--line); }
+.tm-quiet { padding: 8px 12px; font-size: 12px; color: var(--ink-3); }
+
+/* What is different, on a document itself. */
+.tm-gone, .tm-new { display: block; margin: 4px -12px; padding: 1px 12px; border-radius: 6px; text-decoration: none; }
+del.tm-gone { background: var(--bad-soft); color: var(--ink-2); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--bad) 45%, transparent); }
+ins.tm-new { background: var(--ok-soft); }
+tr.tm-gone, tr.tm-new { display: table-row; }
+tr.tm-gone { background: var(--bad-soft); text-decoration: line-through; }
+tr.tm-new { background: var(--ok-soft); }
+
+.tm-code { height: 100%; overflow-y: auto; padding: 28px max(24px, calc(50% - 380px)) 84px; font-size: 13px; color: var(--ink-2); }
+.tm-code h2 { font-size: 17px; font-weight: 600; color: var(--ink); }
+.tm-code .tm-diff { max-height: none; }
+
+@media (prefers-reduced-motion: reduce) { .tm-acts, .tm-cell[data-live] .tm-notch { animation: none; } .tm-notch { transition: none; } }

@@ -139,3 +139,17 @@ export function wentBackNote(title: string, files: string[]): string {
   const said = title ? `an earlier moment, "${title.length > 120 ? `${title.slice(0, 119).trimEnd()}…` : title}"` : 'an earlier moment'
   return `(From Ensemble, not from the person.) The person went back to ${said}. These files are as they were then: ${list}. Go on from there, and read a file again before you edit it.`
 }
+
+/** The moment before a request, on the way to it. */
+export function momentBefore(line: Timeline, requestId: string): string | null {
+  const i = line.moments.findIndex((m) => m.id === requestId)
+  if (i < 0) return null
+  const aside = !!line.moments[i].aside
+  for (let k = i - 1; k >= 0; k--) {
+    const m = line.moments[k]
+    if (m.kind === 'start') return m.id
+    if (m.id.startsWith(`${requestId}~`) || (!aside && m.aside)) continue
+    return m.id
+  }
+  return null
+}
