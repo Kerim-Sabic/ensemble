@@ -538,7 +538,7 @@ function ChatList() {
         <div className="flex h-6 items-center justify-between pr-1 pl-2.5">
           <span className="text-[11px] font-medium text-ink-3">Folders</span>
           <span className="flex items-center">
-            <IconButton label="Bring chats in from Claude Code" side="top" className="size-6" onClick={() => setModal({ kind: 'import' })}>
+            <IconButton label="Bring in from other apps" side="top" className="size-6" onClick={() => setModal({ kind: 'import' })}>
               <FolderInput className="size-3.5" />
             </IconButton>
             <IconButton label="New folder" side="top" className="size-6" onClick={() => void addFolder()}>

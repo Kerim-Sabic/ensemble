@@ -119,11 +119,11 @@ export abstract class AcpRuntime implements AgentRuntime {
   }
   /** The conversation is open: anything the chat has to be told about it. */
   protected opened(_caps: AcpCaps | undefined, _fresh: boolean): void {}
-  protected takes(caps: AcpCaps | undefined): { audio: boolean; image: boolean } {
+  protected takes(caps: AcpCaps | undefined): { audio: boolean; image: boolean; files?: boolean } {
     return { audio: !!caps?.promptCapabilities?.audio, image: !!caps?.promptCapabilities?.image }
   }
   /** The message as the program gets it. */
-  protected blocks(input: TurnInput, can: { audio: boolean; image: boolean }, _model: string, _turn: ActiveTurn): Promise<ContentBlock[]> {
+  protected blocks(input: TurnInput, can: { audio: boolean; image: boolean; files?: boolean }, _model: string, _turn: ActiveTurn): Promise<ContentBlock[]> {
     return this.prompt(input, can.image)
   }
   protected meta(): PromptRequest['_meta'] {

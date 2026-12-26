@@ -754,7 +754,7 @@ function registerIpc(): void {
     updateFolder: (id: string, patch: Parameters<typeof hub.updateFolder>[1]) => hub.updateFolder(id, patch || {}),
     deleteFolder: (id: string) => hub.deleteFolder(id),
     importScan: () => hub.importScan(),
-    importRun: (ids: string[], mode?: 'continue' | 'summary') => hub.importRun(Array.isArray(ids) ? ids.map(String) : [], mode === 'summary' ? 'summary' : 'continue'),
+    importRun: (ids: string[], mode?: 'continue' | 'summary', file?: boolean) => hub.importRun(Array.isArray(ids) ? ids.map(String) : [], mode === 'summary' ? 'summary' : 'continue', file !== false),
     connectors: () => hub.connectorViews(),
     connectorsFound: () => hub.connectorsFound(),
     connectorSave: (input: Parameters<typeof hub.connectorSave>[0]) => hub.connectorSave(input),

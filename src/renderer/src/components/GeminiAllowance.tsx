@@ -15,7 +15,7 @@ const clock = (at: number): string => new Date(at).toLocaleString([], new Date(a
 
 /**
  * Gemini's allowance. Google does not let apps watch it, but its own program answers "/usage" when asked, so it is asked
- * when somebody opens this card or presses Refresh, and never in the background. Next to it: what Ensemble counted itself.
+ * when somebody opens this card or presses Refresh, and after a reply when the last answer is ten minutes old. Next to it: what Ensemble counted itself.
  *
  * What is shown is always one answer, with its time: an older one only while a new one is awaited or did not come.
  */
@@ -34,6 +34,11 @@ export function GeminiAllowance({ account, usage }: { account: Account; usage?: 
     void ask(false)
     void api.usageLedger(8).then(setRows).catch(() => {})
   }, [ask])
+  // Asked meanwhile, after a reply: that answer is shown here too.
+  const newer = usage?.updatedAt || 0
+  useEffect(() => {
+    if (said?.state === 'read' && newer > said.at + 1000) void ask(false)
+  }, [newer, said, ask])
   const now = Date.now()
   const live = (w: AccountUsage['session']) => (w && (!w.resetsAt || w.resetsAt > now) ? w : undefined)
   const named = (from: { session?: AccountUsage['session']; weekly?: AccountUsage['session'] }, at: number) => {
@@ -63,7 +68,7 @@ export function GeminiAllowance({ account, usage }: { account: Account; usage?: 
         <dd className="tabular text-right text-ink-2">{counted(now - 7 * 24 * HOUR)}</dd>
       </dl>
       <div className="flex items-center justify-between gap-3 pt-0.5 text-[11.5px] text-ink-3">
-        <span>Asked only when you open this or press Refresh. It uses no model turn. Google does not report tokens per reply.</span>
+        <span>Asked when you open this and now and then after a reply. It uses no model turn. Google does not report tokens per reply.</span>
         <button className="flex shrink-0 items-center gap-1 font-medium hover:text-ink disabled:opacity-60" disabled={asking} onClick={() => void ask(true)}>
           <RefreshCw className={cn('size-3', asking && 'animate-spin')} /> Refresh
         </button>
