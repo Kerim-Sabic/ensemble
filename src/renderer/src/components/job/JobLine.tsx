@@ -1,0 +1,141 @@
+// One quiet line above the message box: what becomes of the chat's work when nobody is watching, and the one press that
+// belongs to it. Ordinary work shows nothing for its first minutes, and never more than "Hand it over" after that.
+import { useEffect, useState, type ReactNode } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { ChevronDown, Moon } from 'lucide-react'
+import type { Check, JobView } from '@shared/job'
+import { useStore } from '@/store'
+import { api, cn } from '@/lib/util'
+import { useNow } from '../auto/shared'
+import { Button, Modal } from '../ui'
+import { JobMorning, waitsFor } from './JobMorning'
+import { press, settle, useJob } from './state'
+
+const EASE = [0.22, 1, 0.36, 1] as const
+/** Work that is over within this time never offers to be handed over. */
+const SHORT = 2 * 60_000
+
+const time = (at: number): string => new Date(at).toLocaleString([], Math.abs(at - Date.now()) > 20 * 3600e3 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
+
+export function JobLine({ chatId }: { chatId: string }) {
+  const job = useJob(chatId)
+  const [checks, setChecks] = useState<Check[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [open, setOpen] = useState(false)
+  const decides = useStore((s) => !!s.chats.find((c) => c.id === chatId)?.youDecide)
+  const live = !!job && (job.state === 'working' || job.state === 'waiting')
+  const now = useNow(live && (job.waiting?.on === 'start' || (!job.away && Date.now() - job.createdAt < SHORT)))
+  const act = (what: Promise<unknown>): void => {
+    setBusy(true)
+    void what.finally(() => setBusy(false))
+  }
+  /** One press when nothing is in the way; otherwise what is in the way, in one short list. */
+  const leave = (): void => act((async () => {
+    const found = await api.jobCheck(chatId).catch((): Check[] => [])
+    if (found.every((c) => c.ok) || (decides && found.some((c) => c.id === 'accounts' && c.ok))) return void (await press(api.jobHandOver(chatId)))
+    setChecks(found)
+  })())
+
+  const done = !!job?.away && job.state === 'ready'
+  const take = (): void => { if (job) act(press(api.jobTake(job.id))) }
+  // Alt+Enter takes it, wherever the person is in the chat.
+  useEffect(() => {
+    if (!done) return
+    const key = (e: KeyboardEvent): void => {
+      if (e.key !== 'Enter' || !e.altKey || e.ctrlKey || e.metaKey || e.repeat || document.documentElement.dataset.modal) return
+      e.preventDefault()
+      take()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+
+  const row = job && line(job, now, { act, leave, take, busy })
+  const morning = !!job?.away && (job.asides.length > 0 || job.log.length > 1)
+  return (
+    <div className="ws-side mx-auto w-full max-w-[780px] px-7">
+      <AnimatePresence initial={false}>
+        {row && (
+          <motion.div key="job" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: EASE }} className="-mx-1.5 -mt-1.5 overflow-hidden px-1.5 pt-1.5">
+            <section aria-label="This work" data-job={job.state} className={cn('mb-2 rounded-[12px]', row.quiet ? 'text-ink-3' : 'bg-surface shadow-card')}>
+              <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5', row.quiet ? 'justify-end px-1' : 'py-2 pr-2 pl-3')}>
+                {!row.quiet && job.away && <Moon aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />}
+                <p role="status" className={cn('min-w-0 text-[12.5px] leading-[18px] [overflow-wrap:anywhere]', !row.quiet && 'flex-1 basis-[180px]')}>
+                  {row.title && <span className="font-medium text-ink">{row.title}</span>}
+                  {row.title && row.says && ' '}
+                  {row.says && <span className="text-ink-2">{row.says}</span>}
+                </p>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {morning && (
+                    <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+                      {waitsFor(job).length ? `${waitsFor(job).length} for you` : 'What happened'} <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-200', open && 'rotate-180')} />
+                    </Button>
+                  )}
+                  {row.buttons}
+                </div>
+              </div>
+              {morning && open && <div className="max-h-[38vh] overflow-y-auto border-t border-line px-3 py-3 [scrollbar-width:thin]"><JobMorning chatId={chatId} bare /></div>}
+            </section>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <Leave chatId={chatId} checks={checks} onChecks={setChecks} />
+    </div>
+  )
+}
+
+interface Row { title?: string; says?: string; buttons?: ReactNode; /** No frame: an offer, not news. */ quiet?: boolean }
+
+function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void; leave(): void; take(): void; busy: boolean }): Row | null {
+  const { act, busy } = o
+  const button = (label: string, run: () => void, variant: 'soft' | 'ghost' | 'primary' = 'soft', kbd?: string): ReactNode => (
+    <Button key={label} size="sm" variant={variant} disabled={busy} onClick={run} aria-keyshortcuts={kbd} title={kbd?.replace('+', ' ')}>{label}</Button>
+  )
+  const back = job.away && button('Take it back', () => act(press(api.jobHandBack(job.id))), 'ghost')
+  const w = job.waiting
+  if (job.state === 'paused') return { title: 'Paused.', says: job.why, buttons: <>{button('Stop', () => act(press(api.jobStop(job.id))), 'ghost')}{button('Resume', () => act(press(api.jobResume(job.id))))}</> }
+  if (job.state === 'waiting' && w?.on === 'start') {
+    const left = Math.max(0, Math.ceil(((w.until || 0) - now) / 1000))
+    return { says: w.what, title: left ? `Going on in ${left} s.` : 'Going on.', buttons: <>{button('Not now', () => act(press(api.jobPause(job.id))), 'ghost')}{button('Go on now', () => act(press(api.jobResume(job.id))))}</> }
+  }
+  const other = w?.other && button(`Ask ${w.other.name} instead`, () => act(press(api.jobAskOther(job.id))))
+  if (job.state === 'waiting' && (w?.on === 'refill' || w?.on === 'outage')) {
+    const at = w.until && w.until > now ? ` ${w.on === 'refill' ? 'Goes on' : 'Next try'} at ${time(w.until)}.` : ''
+    return { title: w.on === 'refill' ? 'Waits for allowance.' : w.what, says: at.trim(), buttons: <>{back}{other}</> }
+  }
+  // A question or an OK stands in the chat itself; a line that says so again is one too many, unless they come back to it.
+  if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { title: 'Needs you.', says: w.what, buttons: <>{back}{other}</> }
+  if (job.away && job.state === 'ready') return { title: 'Finished.', says: waitsFor(job).length ? 'A few things were left for you.' : undefined, buttons: button('Take it', o.take, 'primary', 'Alt+Enter') }
+  if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? w.what : 'You can leave. It goes on by itself.', buttons: back }
+  if (job.state === 'working' && now - job.createdAt > SHORT) return { quiet: true, buttons: button('Hand it over', o.leave, 'ghost') }
+  return null
+}
+
+/** What is in the way, before the person goes. Only that: what is fine is not listed. */
+function Leave({ chatId, checks, onChecks }: { chatId: string; checks: Check[] | null; onChecks(c: Check[] | null): void }) {
+  const [busy, setBusy] = useState(false)
+  const open = checks?.filter((c) => !c.ok) || []
+  const none = !!checks?.some((c) => c.id === 'accounts' && !c.ok && /^No account/.test(c.says))
+  const fix = (does: string): void => {
+    setBusy(true)
+    void settle(chatId, does).then(async (settled) => onChecks(settled ? await api.jobCheck(chatId) : null)).finally(() => setBusy(false))
+  }
+  return (
+    <Modal open={!!checks} onClose={() => onChecks(null)} width={440} title={open.length ? 'Before you go' : 'You can go'} description={open.length ? 'Settle this now, or leave it: the rest goes on either way.' : 'It goes on by itself, and tells you here what came out.'}>
+      {open.length > 0 && (
+        <ul className="mt-3 divide-y divide-line px-6">
+          {open.map((c) => (
+            <li key={c.id} className="flex items-center gap-4 py-3">
+              <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink">{c.says}</p>
+              {c.fix && <Button size="sm" variant="soft" disabled={busy} onClick={() => fix(c.fix!.does)}>{c.fix.label}</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex justify-end gap-2 px-6 pt-4 pb-5">
+        <Button onClick={() => onChecks(null)}>Not now</Button>
+        <Button variant="primary" disabled={busy || none} onClick={() => { onChecks(null); void press(api.jobHandOver(chatId)) }}>Hand it over</Button>
+      </div>
+    </Modal>
+  )
+}

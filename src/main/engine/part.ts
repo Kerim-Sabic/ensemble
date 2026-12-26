@@ -31,6 +31,8 @@ export interface ChatNow {
   repairing: boolean
   /** Work the last close cut short has not gone on. */
   cut: boolean
+  /** The lead has something it was left and has not read, and nothing brings it to them by itself. */
+  unread: boolean
   /** How the lead's last reply ended. */
   last?: 'done' | 'interrupted' | 'error'
   error?: string
@@ -95,12 +97,16 @@ export interface EngineHost {
 
   // Going on, and the person who left (resume.ts).
   now(chat: Chat): ChatNow
+  /** The access changed: the programs that run are told. */
+  relevel(chatId: string): void
   /** The app's own "restart to update" ended it last time. */
   updating(): boolean
   /** The computer was started after this moment. */
   bootedAfter(at: number): boolean
   /** Picks up what the last close cut short of these tasks, and a goal. Words: it needs the person. */
   resume(chatId: string, tasks: string[], pressed: boolean): Promise<string>
+  /** The lead goes on, with what it had not read yet. */
+  takeUp(chat: Chat): void
   /** Timers that fell due while the computer slept. */
   overdue(): void
   /** What waits for allowance or a provider in a chat that was stopped is not sent any more. */

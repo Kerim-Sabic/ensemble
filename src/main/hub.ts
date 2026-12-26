@@ -2428,7 +2428,7 @@ export class Hub implements SessionHost {
       account,
       configDir: account.configDir,
       cwd: group?.worktree?.path || chat.cwd,
-      permission: chat.permission,
+      permission: session.level,
       model,
       effort: unsupported ? undefined : requested,
       speed,
@@ -3827,7 +3827,7 @@ export class Hub implements SessionHost {
    * The Operator's spending and sending still go to the person, unless they turned that off.
    */
   decideForYou(session: AgentSession, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto: true }> | null {
-    if (session.chat.permission !== 'full') return null
+    if (session.level !== 'full') return null
     const input = (ask.input && typeof ask.input === 'object' ? ask.input : {}) as { what?: string; action?: string[]; errand?: string; site?: string }
     if (ask.toolName === OPERATOR_TOOL && operatorStillAsks(operatorStep({ title: ask.title, what: input.what, action: input.action }), this.settings.fullAccessAsk)) return null
     const summary = ask.title || ask.detail || `Use ${ask.toolName}`
@@ -3902,6 +3902,10 @@ ${task.brief}`.slice(0, 3000)
 
   askStands(requestId: string): boolean {
     return this.guard.stands(requestId)
+  }
+
+  levelOf(chat: Chat): Chat['permission'] {
+    return this.engine.level(chat)
   }
 
   registerAsk(requestId: string, ask: OpenAsk): void {
@@ -6509,8 +6513,9 @@ ${task.brief}`.slice(0, 3000)
     // The connection or the provider failed, not the work: with a job, what it was given is kept and tried again.
     const again = ev.status === 'error' && mayRetry && !assignment?.handoff && pending.kind !== 'ask' && this.chats.has(chat.id) && !this.quiet.has(chat.id) ? this.engine.failed(session, pending, ev) : undefined
     if (again?.why === 'outage' && !pending.taskId) {
-      for (const id of pending.itemIds) session.patch(id, { queued: true })
-      const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: pending.itemIds, user: pending.kind === 'user' }]
+      const rows = [...new Set([...pending.itemIds, ...(pending.about || [])])]
+      for (const id of rows) session.patch(id, { queued: true })
+      const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: rows, user: pending.kind === 'user' }]
       const kept = pieces.filter((x) => x.text.trim())
       // Together with anything that comes meanwhile, as one message once it answers again.
       const list = this.waiting.get(session.key) || []
@@ -6521,9 +6526,10 @@ ${task.brief}`.slice(0, 3000)
     // Out of allowance while reading reports or the user's message: what it was given waits for
     // the refill, or for whoever takes over, rather than being lost with the failed reply.
     if (mayRetry && ev.status === 'error' && ev.reason === 'limit' && !pending.taskId && (pending.kind === 'team' || pending.kind === 'user') && this.chats.has(chat.id) && !this.quiet.has(chat.id)) {
-      for (const id of pending.itemIds) session.patch(id, { queued: true })
+      const rows = [...new Set([...pending.itemIds, ...(pending.about || [])])]
+      for (const id of rows) session.patch(id, { queued: true })
       // Kept piece by piece, so a message among them can still be taken back on its own.
-      const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: pending.itemIds, user: pending.kind === 'user' }]
+      const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: rows, user: pending.kind === 'user' }]
       const until = this.accounts.limitedUntil(session.account.id)
       const kept = pieces.filter((x) => x.text.trim())
       // Everything is held first, then it is decided once whether someone else takes it all.
@@ -9835,6 +9841,7 @@ ${task.brief}`.slice(0, 3000)
       rows: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.items || [],
 
       now: (chat) => this.chatNow(chat),
+      relevel: (chatId) => { for (const x of this.sessionsOf(chatId)) void x.setPermission() },
       updating: () => {
         const at = readJson<{ at?: number } | null>(this.file('update-restart.json'), null)?.at
         return !!at && Date.now() - at < UPDATE_RESUME_MS
@@ -9844,6 +9851,11 @@ ${task.brief}`.slice(0, 3000)
         const chat = this.chats.get(chatId)
         if (!chat) return ''
         let said = ''
+        // A task can be on disk as finished a moment before its report is: what nobody was told is told now.
+        for (const t of this.tasksOf(chatId)) {
+          if (!tasks.includes(t.id) || t.handoff || (t.status !== 'done' && t.status !== 'failed')) continue
+          if (!this.sessionsOf(chatId).some((x) => x.items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id))) this.reportBack(t)
+        }
         if (chat.recovery) {
           const mine = chat.recovery.tasks.filter((t) => tasks.includes(t))
           const locked = this.tasksOf(chatId).some((t) => t.handoff && t.status === 'interrupted' && !t.recoveryDismissed)
@@ -9852,16 +9864,12 @@ ${task.brief}`.slice(0, 3000)
           else await this.resumeChat(chatId, { only: mine, agents: [...chat.recovery.agents] })
         }
         if (!said) this.auto.goOn(chat, pressed)
-        const lead = this.lead(chat)
-        const now = this.chatNow(chat)
-        const unread = lead ? this.session(chat, lead).unread.length : 0
         // Nothing was cut in the middle, but it was not over either: the lead takes it up again.
-        if (!said && lead && !now.busy && !now.open && !now.held && chat.goal?.status !== 'active' && (unread || (now.last && now.last !== 'done'))) {
-          const left = this.takeWaiting(chat, lead)
-          this.session(chat, lead).enqueue({ kind: 'team', text: `<recovery>\nEnsemble was closed before this work was finished, and is open again. Look at what is already done before redoing anything, then carry on from where it stopped.\n</recovery>\n\n${left.text}`.trimEnd(), origin: { kind: 'peer', name: 'Ensemble' }, itemIds: left.itemIds })
-        }
+        const now = this.chatNow(chat)
+        if (!said && !now.busy && !now.open && !now.held && chat.goal?.status !== 'active' && (now.unread || (now.last && now.last !== 'done'))) this.takeUp(chat)
         return said
       },
+      takeUp: (chat) => this.takeUp(chat),
       overdue: () => {
         for (const [, p] of [...this.parked]) if (p.at <= Date.now()) { clearTimeout(p.timer); p.run() }
         for (const [key, at] of [...this.waitDue]) {
@@ -9934,6 +9942,14 @@ ${task.brief}`.slice(0, 3000)
   /** Chats whose hand-over was said in a message: that message carries the note. */
   private handedIn = new Set<string>()
 
+  /** The lead goes on after a restart, with whatever it had not read yet. */
+  private takeUp(chat: Chat): void {
+    const lead = this.lead(chat)
+    if (!lead) return
+    const left = this.takeWaiting(chat, lead)
+    this.session(chat, lead).enqueue({ kind: 'team', text: `<recovery>\nEnsemble was closed before this work was finished, and is open again. Look at what is already done before redoing anything, then carry on from where it stopped.${left.text ? ' What follows reached you before that, and you had not read it.' : ''}\n</recovery>\n\n${left.text}`.trimEnd(), origin: { kind: 'peer', name: 'Ensemble' }, itemIds: left.itemIds })
+  }
+
   /** What is going on in a chat at this moment (engine/part.ts), read from what is there. */
   private chatNow(chat: Chat): ChatNow {
     const asks: AskNow[] = []
@@ -9974,6 +9990,7 @@ ${task.brief}`.slice(0, 3000)
       // Fixer's repair queue, once it is in (10.0, part D).
       repairing: !!(this as { repairs?: { busy(chatId: string): boolean } }).repairs?.busy(chat.id),
       cut: !!chat.recovery?.tasks.length,
+      unread: !!lead && this.waitDue.get(`${chat.id}:${lead.id}`) === undefined && (this.waiting.get(`${chat.id}:${lead.id}`) || []).length > 0,
       last: last?.kind === 'turn' ? last.status : undefined,
       error: bad?.kind === 'notice' ? bad.text : undefined,
     }

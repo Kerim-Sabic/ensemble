@@ -15,6 +15,7 @@ import { CutAskList } from '../chat/CutAsk'
 import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
 import { useAtWork } from '../home/needs'
+import { JobMorning } from '../job/JobMorning'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { Orb } from '../Orb'
 import { Button, Segmented } from '../ui'
@@ -533,6 +534,7 @@ function Story({ story, names, lead }: { story: AwayStory; names: Names; lead: b
         </p>
       )}
       <Body story={story} names={names} lead={lead} />
+      <JobMorning chatId={story.chatId} />
     </article>
   )
 }

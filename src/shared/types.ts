@@ -708,6 +708,8 @@ export type Item =
   | (ItemBase & {
       kind: 'peer'
       from: string
+      /** Given to a reply that has not ended: a restart gives it again. */
+      awaitingReply?: boolean
       tag: 'message' | 'task' | 'result' | 'question'
       /** The person's messages its sender was at work on (Hub.causeOf). */
       cause?: string[]
