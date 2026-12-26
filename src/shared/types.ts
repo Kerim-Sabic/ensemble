@@ -1447,6 +1447,8 @@ export interface SendRequest {
   fromControl?: boolean
   /** "Think longer" on a quick reply: the same words again, never run light. */
   thorough?: boolean
+  /** A new person's very first request, from the first-start screen (src/shared/first.ts). */
+  first?: true
   /** The person wants this ready in about so many minutes (Chat.timeBox). */
   readyIn?: number
 }

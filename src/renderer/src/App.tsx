@@ -28,7 +28,7 @@ import { UndoDialog } from './components/undo/UndoDialog'
 import { DeliverablesDialog } from './components/DeliverablesDialog'
 import { StudioDialog } from './components/studio/StudioDialog'
 import { FilmPlanner } from './components/studio/FilmPlanner'
-import { Onboarding } from './components/Onboarding'
+import { First } from './components/first/First'
 import { Viewer } from './components/Viewer'
 import { DropFiles } from './components/DropFiles'
 import { rendered } from '@/lib/perf'
@@ -149,7 +149,7 @@ export function App() {
           <Workspace />
         </div>
       </div>
-      {!onboarded && <Onboarding />}
+      {!onboarded && <First />}
       <AddAccountDialog />
       <AccountSheet />
       <GrokBotDialog />

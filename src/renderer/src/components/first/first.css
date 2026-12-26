@@ -1,0 +1,68 @@
+/* The first start (10.0): one question, large, and room to answer it. The type carries it; colour is kept for what is pressed. */
+.first { display: block; }
+.first-main { position: relative; box-sizing: border-box; min-height: 100%; width: min(1080px, 100%); margin: 0 auto; padding: 52px clamp(28px, 5vw, 56px) 32px; display: flex; flex-direction: column; }
+.first-brand { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.first-main > h1, .first-main h1 { margin-top: clamp(28px, 9vh, 104px); font-size: clamp(32px, 4.2vw, 54px); line-height: 1.06; letter-spacing: -0.038em; text-wrap: balance; }
+.first-main:not([data-first='ask']) h1 { margin-top: clamp(20px, 5vh, 56px); font-size: clamp(28px, 3vw, 36px); }
+.first-lede { margin-top: 10px; max-width: 60ch; font-size: 14.5px; line-height: 1.55; color: var(--ink-2); }
+.first-quiet { font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+
+.first-cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: clamp(28px, 4vw, 56px); margin-top: clamp(22px, 4vh, 38px); }
+.first-box { border-radius: 18px; background: var(--surface); box-shadow: 0 0 0 1px var(--line-2), 0 18px 44px -30px rgba(24, 20, 12, 0.35); transition: box-shadow 0.15s; }
+.first-box:focus-within { box-shadow: 0 0 0 2px var(--ink), 0 18px 44px -30px rgba(24, 20, 12, 0.35); }
+.first-box textarea { display: block; width: 100%; resize: none; border: 0; background: transparent; outline: none; padding: 20px 22px 6px; font-size: 19px; line-height: 1.45; letter-spacing: -0.012em; color: var(--ink); }
+.first-box textarea::placeholder { color: var(--ink-3); }
+.first-go { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 12px 12px 22px; }
+.first-who { margin-top: 14px; min-height: 42px; padding: 0 22px; font-size: 13px; line-height: 1.6; color: var(--ink-2); max-width: 68ch; }
+.first-who strong { font-weight: 600; color: var(--ink); }
+.first-others { margin: 6px 22px 0; border: 0; padding: 0; display: grid; justify-items: start; gap: 2px; font-size: 13px; }
+.first-others label { display: flex; align-items: center; gap: 9px; min-height: 30px; max-width: 100%; cursor: pointer; }
+.first-others input { accent-color: var(--ink); width: 15px; height: 15px; }
+.first-others .onb-link { margin-top: 4px; }
+.first .onb-link { border-radius: 4px; }
+.first .onb-link:focus-visible, .first h1:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.first h1:focus-visible { outline: none; }
+
+.first-eg { margin-bottom: 6px; font-size: 12.5px; font-weight: 500; color: var(--ink-3); }
+.first-sample { width: 100%; padding: 13px 0; text-align: left; font-size: 14.5px; line-height: 1.45; color: var(--ink-2); border-top: 1px solid var(--line-2); transition: color 0.12s, padding 0.16s; }
+.first-sample:hover:not(:disabled), .first-sample.is-on { color: var(--ink); }
+.first-sample.is-on { font-weight: 500; }
+.first-sample:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
+.first-foot { margin-top: auto; padding-top: 34px; display: flex; gap: 20px; font-size: 13px; }
+
+.first-alert { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 11px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--ink); font-size: 13px; line-height: 1.5; }
+.first-alert svg { color: var(--warn); }
+.first-ask { margin: 14px 0 0; padding: 2px 0 2px 14px; border-left: 2px solid var(--ink-4); font-size: 15px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; max-height: 92px; overflow: auto; }
+.first-row + .first-row { border-top: 1px solid var(--line); }
+
+/* The example: paper, and its label stays on it. */
+.first-paper { position: relative; margin-top: 22px; min-height: 420px; padding: 44px clamp(24px, 6vw, 60px) 40px; border-radius: 6px; background: #fffdf8; color: #24211b; font-family: Georgia, 'Times New Roman', serif; box-shadow: 0 0 0 1px rgba(36, 33, 27, 0.1), 0 26px 60px -38px rgba(24, 20, 12, 0.55); }
+.first-badge { position: absolute; top: 14px; right: 16px; padding: 3px 9px; border-radius: 999px; background: #24211b; color: #fffdf8; font: 500 11.5px/1.4 var(--font-sans, 'Segoe UI', sans-serif); }
+.first-title { font-size: 32px; line-height: 1.12; letter-spacing: -0.02em; font-weight: 700; }
+.first-sub { margin-bottom: 20px; font-size: 15px; color: #6b6457; }
+.first-head { margin: 18px 0 4px; font: 600 13px/1.4 var(--font-sans, 'Segoe UI', sans-serif); }
+.first-text { font-size: 16px; line-height: 1.5; }
+.first-line { display: block; width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border-radius: 6px; text-align: left; font: inherit; letter-spacing: inherit; color: inherit; cursor: text; }
+.first-line:hover { background: rgba(36, 33, 27, 0.07); }
+.first-line:focus-visible { outline: 2px solid #1f5fd0; }
+.first-field { display: block; width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border: 0; border-radius: 6px; resize: none; font: inherit; letter-spacing: inherit; color: inherit; background: #fff; outline: 2px solid #1f5fd0; field-sizing: content; }
+.first-turn { margin-top: 16px; font-size: 15px; font-weight: 500; color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .first-paper h2, .first-paper h3, .first-paper p { animation: first-in 0.26s ease-out; }
+  @keyframes first-in { from { opacity: 0; transform: translateY(5px); } }
+}
+
+.your-turn { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 7px 8px 7px 13px; border-radius: 12px; background: var(--surface-2); font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.your-turn b { font-weight: 600; color: var(--ink); }
+.your-turn-act { flex: none; min-height: 28px; padding: 3px 11px; border-radius: 8px; font-weight: 500; color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); }
+.your-turn-act:hover, .your-turn-x:hover { background: var(--hover); }
+.your-turn-x { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 7px; color: var(--ink-3); }
+.your-turn button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+
+@media (max-width: 900px) {
+  .first-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 760px) {
+  .first-main { padding-top: 40px; }
+  .first-main > h1 { margin-top: 26px; }
+}

@@ -227,6 +227,8 @@ export interface SendOptions {
   readyIn?: number
   /** What the person pointed at in a page of this chat (SendRequest.marks). */
   marks?: PageMarks
+  /** A new person's very first request (SendRequest.first). */
+  first?: true
   /** A Live answers control sent this (a choice, a form, a mini app's offer), not the person typing. */
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
@@ -933,6 +935,7 @@ export const useStore = create<State>((set, get) => {
         if (opts?.marks?.marks.length) req.marks = opts.marks
         if (opts?.fromControl) req.fromControl = true
         if (opts?.thorough) req.thorough = true
+        if (opts?.first) req.first = true
         if (opts?.readyIn && !req.fromControl) req.readyIn = opts.readyIn
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
