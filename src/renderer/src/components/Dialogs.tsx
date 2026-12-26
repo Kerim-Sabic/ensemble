@@ -13,6 +13,7 @@ import { openWork } from './live/open'
 import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
+import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
 import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
 import { CLEAN_DAYS, cleanDays } from '@shared/work-copies'
@@ -660,6 +661,9 @@ export function SettingsDialog() {
           </SRow>
           <SRow label="Notifications" keywords="notify alerts desktop ping banner tell me" hint="Tells you when work ends or needs you while you are elsewhere.">
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
+          </SRow>
+          <SRow label="Notice sounds" keywords="sound audio chime mute quiet silent beep notice finished needs you" hint="A soft sound with a notice: one when work is finished, another when it needs you.">
+            <Toggle checked={settings.sounds !== false} onChange={(sounds) => { set({ sounds }); if (sounds) chime('done') }} label="Notice sounds" />
           </SRow>
           {launch && (
             <SRow label="Sound" keywords="audio mute volume noise quiet silent sfx launch sound go crazy" hint="Plays when a Go crazy job starts and fills the screen.">

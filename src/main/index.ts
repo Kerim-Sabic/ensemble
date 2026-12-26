@@ -18,7 +18,7 @@ import { projectSignals } from './project-signals'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
 import { drawLook } from './preview/look'
 import { draggable } from './drag-out'
-import { taskbarProgress } from '@shared/details'
+import { chimeFor, taskbarProgress } from '@shared/details'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -1187,7 +1187,10 @@ function startUpdates(): void {
 function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {
   if (quick.told(target.chatId)) return
   if (!Notification.isSupported() || HIDDEN) return
-  const n = new Notification({ title, body, silent: false })
+  // Our own soft sound, played by the window, in place of the system's; with sounds off the notice is silent.
+  const soft = !!win && !win.isDestroyed()
+  const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false })
+  if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', chimeFor(title))
   n.on('click', () => {
     if (!win) return
     reveal()

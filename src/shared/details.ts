@@ -154,3 +154,16 @@ export function cleanAnswer(text: string): string {
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
+
+// ───────────── two soft sounds ─────────────
+
+export type Chime = 'done' | 'needs'
+
+/** Which sound goes with a notice, from its title: finished work has its own, everything else is for you to look at. */
+export const chimeFor = (title: string): Chime => (/( finished|^goal met|^loop ended)$/i.test(title.trim()) ? 'done' : 'needs')
+
+/** The notes, as [pitch in Hz, seconds after the start]. Finished rises; needs you knocks twice. */
+export const CHIMES: Record<Chime, [number, number][]> = {
+  done: [[523.25, 0], [783.99, 0.14]],
+  needs: [[880, 0], [880, 0.22]],
+}

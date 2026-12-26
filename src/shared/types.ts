@@ -214,6 +214,8 @@ export interface Settings {
   taskLimits?: Partial<TaskLimits>
   smartTitles: boolean
   notifications: boolean
+  /** A soft sound with a notice: one for finished work, one for when it needs you. Unset: on. */
+  sounds?: boolean
   /** The daily limits on work nobody is watching (watches, memory reviews). Unset: DEFAULT_CAPS in watches.ts. */
   unattended?: import('./watches').UnattendedCaps
   /** Even at Full access, ask before the Operator spends money or sends messages in the person's name. Both on unless turned off. */
@@ -1988,5 +1990,7 @@ export interface EnsembleApi extends OperatorBridge {
   fileUrl(path: string): string
   /** Start dragging this file out of the window, onto the desktop or into another program. */
   dragOut(path: string): void
+  /** A notice went up: play its soft sound. */
+  onChime(cb: (kind: import('./details').Chime) => void): () => void
   pathForFile(file: File): string
 }

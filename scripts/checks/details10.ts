@@ -1,7 +1,7 @@
 // The small things of 10.0 that are felt every day. The rules are checked here; the screens with a step script.
 import fs from 'node:fs'
 import path from 'node:path'
-import { cleanAnswer, costlyModelChange, HeldAnswers, onePress, taskbarProgress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
+import { chimeFor, CHIMES, cleanAnswer, costlyModelChange, HeldAnswers, onePress, taskbarProgress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
 import { draggable } from '../../src/main/drag-out'
 import { helperModelEnv } from '../../src/main/providers/claude'
 import { CARRY_ON, QUIET_MS } from '../../src/shared/quiet'
@@ -89,4 +89,9 @@ export default async function details10({ check, same, pause, until, freshHub, w
   same('copy: a live chart leaves only its title, code stays exactly as written', cleanAnswer('Sales:\n```ui\n{"type":"chart","title":"Sales by month","x":[1]}\n```\n```js\nconst a = `**x**` // [b](c)\n# not a heading\n```'), 'Sales:\n[Sales by month]\nconst a = `**x**` // [b](c)\n# not a heading')
   same('copy: plain words are untouched', cleanAnswer('Hello,\n\nall three tiers are on the page.'), 'Hello,\n\nall three tiers are on the page.')
   check('copy: the answer and the side answer are copied this way, the person\u2019s own words as written', src('renderer/src/components/chat/Transcript.tsx').includes('side="left" clean') && src('renderer/src/components/side/SideSheet.tsx').includes('className="size-7" clean'))
+
+  // ───────────── two soft sounds ─────────────
+  same('sounds: finished work has one, everything that wants a look the other', ['Main finished', 'Goal met', 'Loop ended', 'Main stopped with a problem', 'Main has a question', 'The goal needs you', 'Goal stopped before it was met', 'Loop paused'].map(chimeFor), ['done', 'done', 'done', 'needs', 'needs', 'needs', 'needs', 'needs'])
+  check('sounds: the two are different, and short', JSON.stringify(CHIMES.done) !== JSON.stringify(CHIMES.needs) && [...CHIMES.done, ...CHIMES.needs].every(([, at]) => at < 0.5))
+  check('sounds: a notice plays ours instead of the system\u2019s, and there is a switch', /silent: soft \|\| hub\.settings\.sounds === false/.test(src('main/index.ts')) && src('renderer/src/components/Dialogs.tsx').includes('label="Notice sounds"'))
 }
