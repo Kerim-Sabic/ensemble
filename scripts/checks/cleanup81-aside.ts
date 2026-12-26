@@ -660,6 +660,33 @@ export async function killed(c: Ctx): Promise<void> {
     }
     await Promise.all([0, 1, 2, 3].map(lane))
     same('real kills', done, kills.length)
+
+    // The app is gone, and the git it had started is still taking the copy off its list while the next start looks.
+    for (const [ends, what] of [[true, 'is through a moment later: finished, without a word'], [false, 'never gets through: said, and nothing is lost']] as const) {
+      const p = project(path.join(root, `lane-git-${ends}`), 'shop')
+      const a = await copy(p, 'late')
+      const noted = furnish(a.at, path.join(root, `lane-git-${ends}`))
+      const tracked = listed(a.at)
+      const was = picture(a.at, tracked, noted)
+      const admin = fs.readFileSync(path.join(a.at, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim()
+      const name = `kill-git-${ends}`
+      const said = await child({ dataDir: path.join(root, name), project: p, tasks: [note(a)], act: 'clean', step: 'noted' }, name)
+      const kept = fs.readFileSync(path.join(admin, 'commondir'))
+      fs.rmSync(path.join(admin, 'commondir'))
+      const through = ends && setTimeout(() => fs.rmSync(admin, { recursive: true, force: true }), 300)
+      const w = app(name, p, () => [note(a)])
+      await w.recover()
+      if (through) clearTimeout(through)
+      const trouble = w.view().trouble
+      if (!ends) {
+        fs.writeFileSync(path.join(admin, 'commondir'), kept)
+        await w.recover()
+      }
+      const got = await w.back(w.view().history[0]?.id)
+      const diff = got.ok ? differences(was, picture(got.path, tracked, noted)) : [JSON.stringify(got)]
+      check(`a git that outlived the app and ${what}`, said === 'killed' && !!trouble === !ends && !diff.length, `${said} | ${trouble ?? ''} | ${diff.slice(0, 5).join('; ')}`)
+      await w.dispose()
+    }
   } finally {
     clear()
   }
