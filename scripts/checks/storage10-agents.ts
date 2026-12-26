@@ -7,7 +7,7 @@ import path from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { CodexWire } from '../../src/main/providers/codex-wire'
 import { tempRoots } from '../../src/main/providers/claude-output'
-import { holdBack, writesMuch } from '../../src/main/storage/hold'
+import { FullNotes, holdBack, writesMuch } from '../../src/main/storage/hold'
 import { seePart, withTemp } from '../../src/main/storage/temp'
 import { newFolderTool } from '../../src/main/storage/tool'
 import { DAY, drivesOf, engine, HOUR, link, MB, pass, picture, put, type Clocked } from './storage10-kit'
@@ -235,6 +235,25 @@ export async function holding(c: Ctx): Promise<void> {
     same('Stop ends the wait', (await stopped).out, {})
     // Nobody makes room for hours.
     const long = s.untilRoom([path.join(drive, 'work')], { say: () => pass(clock, HOUR), every: 5 })
+    // Programs without such a question are told in the running reply: once, and never in the middle of a step.
+    const notes = new FullNotes(() => s.fullNote([path.join(drive, 'work')]))
+    const given: string[] = []
+    let inStep = true
+    const who = { key: 'c:x', chatId: 'c', nudge: (t: string) => !inStep && given.push(t) > 0 }
+    const begins = (command: string): Promise<void> => notes.step(who, { type: 'tool-start', name: 'Bash', input: { command } })
+    await begins('git status')
+    await begins('npm run build')
+    same('ChatGPT, Gemini and Grok: nothing is said into a step', given.length, 0)
+    inStep = false
+    await notes.step(who, { type: 'tool-end' })
+    await begins('npm ci')
+    await notes.step(who, { type: 'tool-end' })
+    check('after it they are told once that the drive is full', given.length === 1 && /is full, only .* left\..*delete nothing to make room/.test(given[0]), JSON.stringify(given))
+    drives[0].size = 1000 * MB
+    await begins('npm ci')
+    drives[0].size = 100 * MB
+    await begins('npm ci')
+    same('and again only when there was room in between', given.length, 2)
     check('after hours it is told in words that it was not run', /^Not run: .* has only .* left and nobody made room for hours\./.test((await long) || ''))
     const gone = engine(path.join(root, 'data2'), [], clock)
     same('a drive that cannot be asked holds nothing up', await gone.s.untilRoom(['q:\\x']), undefined)

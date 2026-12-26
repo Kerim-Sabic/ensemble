@@ -1,4 +1,5 @@
 import type { HookCallbackMatcher, Options } from '@anthropic-ai/claude-agent-sdk'
+import { commandOf } from '../../shared/trace'
 
 // A command that may write a lot waits while its drive is full, and goes on by itself once there is room. What only
 // reads, and what makes room, is never held.
@@ -40,4 +41,37 @@ export function holdBack(options: Options, room: (signal: AbortSignal) => Promis
     ],
   }
   options.hooks = { ...options.hooks, PreToolUse: [...(options.hooks?.PreToolUse || []), hook] }
+}
+
+/**
+ * ChatGPT, Gemini and Grok do not ask before a command, so theirs cannot wait. They are told in the running reply
+ * instead, between two steps, and once until there was room again.
+ */
+export class FullNotes {
+  private told = new Set<string>()
+  private waiting = new Map<string, string>()
+  constructor(private ask: (chatId: string) => Promise<string | undefined>) {}
+
+  async step(who: { key: string; chatId: string; nudge(text: string): boolean }, ev: { type: string; name?: string; input?: unknown }): Promise<void> {
+    if (ev.type === 'turn-end') return void this.waiting.delete(who.key)
+    if (ev.type === 'tool-end') {
+      // Told before the session counts the step as over.
+      await null
+      return this.give(who)
+    }
+    if (ev.type !== 'tool-start' || !ev.name) return
+    const command = commandOf(ev.name, ev.input)
+    if (!command || !writesMuch(command)) return
+    const words = await this.ask(who.chatId).catch(() => undefined)
+    if (!words) return void this.told.delete(who.key)
+    if (this.told.has(who.key)) return
+    this.told.add(who.key)
+    this.waiting.set(who.key, words)
+    this.give(who)
+  }
+  /** Where the words would cut the step short, they wait for its end. */
+  private give(who: { key: string; nudge(text: string): boolean }): void {
+    const words = this.waiting.get(who.key)
+    if (words && who.nudge(words)) this.waiting.delete(who.key)
+  }
 }

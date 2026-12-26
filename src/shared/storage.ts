@@ -135,6 +135,9 @@ export function tightWords(at: string, free: number, perHour: number, size: numb
   return `${driveName(at)} has only ${sizeWords(free)} left.${left} Ensemble has nothing more of its own to clean up there.`
 }
 
+/** For an agent whose program cannot be made to wait. */
+export const fullNoteWords = (at: string, free: number, enough: number): string => `Note from Ensemble: ${driveName(at)} is full, only ${sizeWords(free)} left. If the command you just started writes a lot, stop it. Start no build, install, download or export there until ${sizeWords(enough)} are free. Go on with what needs no room, delete nothing to make room, and tell the person in one sentence.`
+
 /** While a command waits. */
 export const waitsWords = (at: string, free: number): string => `Waiting for room: ${driveName(at)} has ${sizeWords(free)} left. It goes on by itself.`
 export const heldWords = (at: string, free: number): string => `${driveName(at)} is full (${sizeWords(free)} left), so commands that write a lot are waiting. They go on by themselves once there is room.`

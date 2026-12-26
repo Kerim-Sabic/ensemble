@@ -254,6 +254,15 @@ export class DiskMap {
     return { id, name: path.basename(b.at), bytes: b.bytes, at: b.at, changed: b.changed || undefined, offer, ...more }
   }
 
+  /** What the piles do not explain: not looked at yet, and in the end what no program is let into. */
+  private unseen(used: number, piles: Pile[]): Pile[] {
+    // Docker's share lies in a file that is counted with the programs.
+    const left = used - piles.reduce((n, p) => n + (p.id === 'cache:docker' ? 0 : p.bytes), 0)
+    if (left < GB) return []
+    const yet = this.looking || this.kept.at === null
+    return [{ id: 'unseen', cls: 'rest', title: yet ? 'Not looked at yet' : win ? 'Windows, and what only it may open' : 'The system, and what only it may open', bytes: left, cost: yet ? 'Large things are looked for first, so this gets smaller while you wait.' : 'Its own files, its restore points and other people’s folders. Its own settings can make them smaller.', pieces: [] }]
+  }
+
   private piles(): Pile[] {
     const f = this.kept.found
     const out: Pile[] = []
@@ -342,13 +351,16 @@ export class DiskMap {
   async view(again = false): Promise<DiskView> {
     if (this.scripted) return structuredClone(this.scripted)
     const s = this.host.storage
-    await s.glance([this.host.dataDir, this.home, ...this.host.folders()])
+    const disks = this.host.roots ? [] : (await s.drives()).map(finish)
+    await s.glance([this.host.dataDir, this.home, ...disks, ...this.host.folders()])
     const { drives, did } = s.view()
     if (again || this.kept.at === null || this.now() - this.kept.at > DAY) void this.look().catch((e: Error) => console.error('[storage]', e.message))
     const fills = drives.some((d) => d.perHour > GB || d.level === 'tight' || d.level === 'full')
     if (fills) void this.asking()
+    const piles = this.piles()
+    piles.push(...this.unseen(drives.filter((d) => disks.includes(finish(d.at))).reduce((n, d) => n + d.size - d.free, 0), piles))
     return {
-      drives: drives.map(({ at, name, free, size, level, perHour }) => ({ at, name, free, size, level, perHour })), did: did.map((d) => ({ at: d.at, bytes: d.bytes, words: d.words })), piles: this.piles(),
+      drives: drives.map(({ at, name, free, size, level, perHour }) => ({ at, name, free, size, level, perHour })), did: did.map((d) => ({ at: d.at, bytes: d.bytes, words: d.words })), piles,
       others: (await s.roomyDrives()).map((d) => ({ name: driveName(d.root), at: d.root, free: d.free })), lookedAt: this.kept.at, looking: this.looking, seen: this.kept.found.seen, writer: fills ? this.who : null,
     }
   }
@@ -403,10 +415,12 @@ export class DiskMap {
     } else p.bytes = 0
     if (!p.bytes || (x && !p.pieces.length)) v.piles = v.piles.filter((y) => y !== p)
     if (!x || to) v.drives[0].free += bytes
+    const there = v.drives.find((d) => d.at === to)
+    if (there) there.free -= bytes
     if (!x) v.did.unshift({ at: Date.now(), bytes, words: `${p.title}: cleaned with its own command` })
     this.host.changed()
     if (!x) return { ok: true, words: `Freed ${sizeWords(bytes)}.` }
-    return { ok: true, words: to ? `“${x.name}” is now on ${driveName(to)}. ${sizeWords(bytes)} is free on C:.` : `“${x.name}” is in the recycle bin. The ${sizeWords(bytes)} are free once you empty it.` }
+    return { ok: true, words: to ? `“${x.name}” is now on ${driveName(to)}. C: has ${sizeWords(bytes)} more room.` : `“${x.name}” is in the recycle bin. The ${sizeWords(bytes)} are free once you empty it.` }
   }
 
   private async cleanNow(c: Cache): Promise<Result> {
@@ -521,7 +535,7 @@ export class DiskMap {
       const r = await this.host.storage.moveFile(m.b.at, path.join(dir, name))
       if (!r.ok) return { ok: false, words: r.why }
       this.dropped(m.b.at)
-      return { ok: true, words: `“${name}” is now in ${dir}. ${sizeWords(r.bytes)} is free on ${driveName(m.b.at)}.` }
+      return { ok: true, words: `“${name}” is now in ${dir}. ${driveName(m.b.at)} has ${sizeWords(r.bytes)} more room.` }
     })
   }
 
@@ -554,6 +568,6 @@ export function demoView(): DiskView {
       { id: 'programs', cls: 'rest', title: 'Programs, games and their data', bytes: 412 * GB, cost: 'Goes when you remove the program in the system’s own settings.', more: 21, pieces: [] },
       { id: 'folders', cls: 'rest', title: 'Everything else in your folders', bytes: 118 * GB, cost: 'Many smaller files.', more: 6, pieces: [] },
     ],
-    lookedAt: at - 12 * 60_000, looking: false, seen: 184_203, writer: { name: 'node', perMinute: 0.9 * GB, folder: 'C:\\Projects\\northwind-shop\\tmp' },
+    lookedAt: at - 12 * 60_000, looking: false, seen: 184_203, writer: { name: 'node', perMinute: 0.05 * GB, folder: 'C:\\Projects\\northwind-shop\\tmp' },
   }
 }

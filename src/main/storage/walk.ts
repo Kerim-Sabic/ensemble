@@ -70,6 +70,10 @@ export interface WalkHooks {
 const key = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p).replace(/[\\/]+$/, '')
 /** Folders asked for at a time. */
 const BATCH = 48
+/** As far down every folder of every drive is looked at before any goes deeper: large things lie near the top, and the millions of small files below. */
+const NEAR = 5
+
+interface Next { dir: string; depth: number; area: { at: string; bytes: number } | null; project: string | null }
 
 export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found> {
   const out = nothingFound()
@@ -120,9 +124,21 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
   }
 
   /** Sorts what it meets. `area`: the folder a person would name for what is only counted. */
-  const sort = async (top: string): Promise<void> => {
-    const next: { dir: string; depth: number; area: { at: string; bytes: number } | null; project: string | null }[] = [{ dir: top, depth: 0, area: null, project: null }]
-    while (next.length && going) {
+  const sort = async (tops: readonly string[]): Promise<void> => {
+    const near: Next[][] = Array.from({ length: NEAR + 1 }, () => [])
+    const deep: Next[] = []
+    /** Folders a tool made, counted once the large things are found. */
+    const made: { dir: string; name: string; project: string; packages: boolean }[] = []
+    near[0].push(...tops.map((dir) => ({ dir, depth: 0, area: null, project: null })).reverse())
+    while (going) {
+      const next = near.find((x) => x.length) ?? (made.length ? null : deep)
+      if (!next) {
+        const m = made.shift()!
+        const t = await sum(m.dir)
+        if (t.bytes > MB) out.made.push({ project: m.project, name: m.name, bytes: t.bytes, changed: t.changed, packages: m.packages })
+        continue
+      }
+      if (!next.length) break
       for (const [{ dir, depth, area, project }, list] of await take(next)) {
         if (!going) return
         const names = list.map((e) => e.name)
@@ -133,8 +149,7 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
             if (!depth && SYSTEM.test(e.name)) continue
             const kind = madeBy(e.name, names)
             if (kind) {
-              const t = await sum(p)
-              if (t.bytes > MB) out.made.push({ project: mine ?? dir, name: e.name, bytes: t.bytes, changed: t.changed, packages: kind === 'packages' })
+              made.push({ dir: p, name: e.name, project: mine ?? dir, packages: kind === 'packages' })
               continue
             }
             let to = area
@@ -142,7 +157,7 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
               to = { at: p, bytes: 0 }
               out.areas.push(to)
             }
-            next.push({ dir: p, depth: depth + 1, area: to, project: mine })
+            ;(near[depth + 1] ?? deep).push({ dir: p, depth: depth + 1, area: to, project: mine })
             continue
           }
           if (cloud(e)) continue
@@ -165,13 +180,13 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
 
   for (const r of roots) {
     if (!going) break
-    if (r.how === 'sum') {
-      const t = await sum(r.dir)
-      const have = out.sums[r.id] ?? { bytes: 0, files: 0 }
-      out.sums[r.id] = { bytes: have.bytes + t.bytes, files: have.files + t.files }
-    } else await sort(r.dir)
+    if (r.how !== 'sum') continue
+    const t = await sum(r.dir)
+    const have = out.sums[r.id] ?? { bytes: 0, files: 0 }
+    out.sums[r.id] = { bytes: have.bytes + t.bytes, files: have.files + t.files }
     h.progress(out)
   }
+  await sort(roots.filter((r) => r.how === 'sort').map((r) => r.dir))
   // As large as each other: by name, so the list does not jump from look to look.
   const order = <T extends { bytes: number }>(list: T[], name: (x: T) => string): T[] => list.sort((a, b) => b.bytes - a.bytes || (name(a) < name(b) ? -1 : 1))
   order(out.big, (x) => x.at)

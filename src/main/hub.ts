@@ -174,6 +174,7 @@ import { Engine } from './engine'
 import type { EngineHost } from './engine/part'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
+import { FullNotes } from './storage/hold'
 import { Storage, type StorageHost } from './storage/storage'
 import { DiskMap, type MapHost } from './storage/map'
 import { newFolderTool } from './storage/tool'
@@ -6126,6 +6127,7 @@ ${task.brief}`.slice(0, 3000)
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.engine.step(session, ev)
     this.studies.step(session.key, ev)
+    if (session.account.provider !== 'claude') void this.fullNotes.step({ key: session.key, chatId: session.chat.id, nudge: (text) => session.nudge(text) }, ev)
     if (ev.type === 'tool-start' || ev.type === 'tool-input') {
       // One that works side by side with others has a copy of its own: the same name there is not the project's file.
       const own = this.tasksOf(session.chat.id).find((t) => t.parallel?.worker === session.account.id)?.worktree?.path
@@ -9798,6 +9800,7 @@ ${task.brief}`.slice(0, 3000)
   private diskOf?: DiskMap
   diskWith: Partial<MapHost> = {}
   private storageOf?: Storage
+  private readonly fullNotes = new FullNotes((id) => this.storage.fullNote([this.chats.get(id)?.cwd || '', ...this.storage.tempOf(id)].filter(Boolean)))
   untilRoom(session: AgentSession, signal: AbortSignal, say: (words: string) => void): Promise<string | undefined> {
     const chat = this.chats.get(session.chat.id) || session.chat
     return this.storage.untilRoom([chat.cwd, ...this.storage.tempOf(chat.id)], { signal, say })

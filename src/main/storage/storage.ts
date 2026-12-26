@@ -3,7 +3,7 @@ import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, heldWords, noRoomWords, stillFullWords, thingsWords, tidyName, tightAt, tightWords, waitsWords,
+  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, fullNoteWords, heldWords, noRoomWords, stillFullWords, thingsWords, tidyName, tightAt, tightWords, waitsWords,
   type Freed, type Kept, type Level, type PlaceAsk, type Placed, type Room, type RoomAsk,
 } from '@shared/storage'
 import type { Writer } from '@shared/disk-map'
@@ -251,26 +251,7 @@ export class Storage {
     const begun = this.up()
     let spare = 1
     for (;;) {
-      let full: { at: string; s: Space } | null = null
-      try {
-        for (const at of places) {
-          let s = await this.space(at)
-          if (!s || !this.filling(s, spare)) continue
-          if (this.up() - (this.triedAt.get(s.id) ?? -Infinity) > 10 * MINUTE) {
-            this.triedAt.set(s.id, this.up())
-            const { size } = s
-            const f = await this.make(s.id, floorOf(size) * 1.25)
-            if (f.bytes > 0) this.host.toast('info', cleanedWords(at, f))
-            s = (await this.space(at)) ?? s
-          }
-          if (this.filling(s, spare)) {
-            full = { at, s }
-            break
-          }
-        }
-      } catch {
-        return undefined
-      }
+      const full = await this.firstFull(places, spare)
       if (!full || this.closed || o.signal?.aborted) return undefined
       if (this.up() - begun > (o.most ?? HOLD_MS)) return stillFullWords(full.at, full.s.free)
       o.say?.(waitsWords(full.at, full.s.free))
@@ -291,6 +272,31 @@ export class Storage {
         o.signal?.addEventListener('abort', go, { once: true })
       })
     }
+  }
+  /** The first of these places without room, once its drive's own clean-up has had its try. */
+  private async firstFull(places: readonly string[], spare: number): Promise<{ at: string; s: Space } | null> {
+    try {
+      for (const at of places) {
+        let s = await this.space(at)
+        if (!s || !this.filling(s, spare)) continue
+        if (this.up() - (this.triedAt.get(s.id) ?? -Infinity) > 10 * MINUTE) {
+          this.triedAt.set(s.id, this.up())
+          const f = await this.make(s.id, floorOf(s.size) * 1.25)
+          if (f.bytes > 0) this.host.toast('info', cleanedWords(at, f))
+          s = (await this.space(at)) ?? s
+        }
+        if (this.filling(s, spare)) return { at, s }
+      }
+    } catch {
+      /* a drive that cannot be asked holds nothing up */
+    }
+    return null
+  }
+  /** What to tell an agent whose program cannot be made to wait; nothing while there is room. */
+  async fullNote(places: readonly string[]): Promise<string | undefined> {
+    if (this.host.demo && !this.host.io) return undefined
+    const full = await this.firstFull(places, 1)
+    return full ? fullNoteWords(full.at, full.s.free, floorOf(full.s.size) * 1.2) : undefined
   }
   private readonly triedAt = new Map<string, number>()
   private readonly saidFull = new Set<string>()
