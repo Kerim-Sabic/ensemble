@@ -29,6 +29,8 @@ export interface EngineHost {
   cut(chat: Chat): string[]
   /** How many agents are at work, over all chats. */
   atWork(): number
+  /** Whether the agent is in the middle of a reply. */
+  busy(who: Who): boolean
 
   /**
    * Wakes an agent, or lines it up behind the reply under way. With `taskId` the reply belongs to that task, which

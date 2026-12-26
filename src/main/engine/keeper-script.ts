@@ -11,6 +11,7 @@
 //             it lives. Made by the app: "0", and the command never starts. So a start that was cut short is certain.
 //   out.log   what it said. Past the first part: out.1, out.2 …, of which the last are kept and added at the end
 //   stop      the app wants it ended, with everything it started
+//   swept     another keeper has cleared up after one that was killed
 //   exit      written last, by a rename: "<code> <ended, ms> <ended|stopped|left>"
 export const KEEPER = String.raw`use strict; use warnings; use POSIX qw(:sys_wait_h setsid); use Fcntl; use Time::HiRes qw(time);
 my $dir = $ENV{ENSEMBLE_RUN_DIR} or exit 2; delete $ENV{ENSEMBLE_RUN_DIR};
@@ -18,6 +19,49 @@ my $win = $^O =~ /^(msys|cygwin)$/;
 chdir '/'; $SIG{HUP} = $SIG{INT} = $SIG{TERM} = 'IGNORE'; $SIG{PIPE} = 'IGNORE';
 sub slurp { my ($f) = @_; open(my $h, '<', $f) or return undef; binmode $h; local $/; my $t = <$h>; close $h; $t }
 sub ms { int(time() * 1000) }
+my ($mark, $child) = ('', 0);
+# Everything of the command: what carries its mark or is in a session of what does, and what those started (on Windows by
+# the system's own list, for programs that are not the shell's own).
+sub tree {
+  my (%in, %sid); $sid{$child} = 1 if $child;
+  if ($win) {
+    opendir(my $d, '/proc') or return; my @all = grep { /^\d+$/ && $_ != $$ } readdir $d; closedir $d;
+    my %of; for my $p (@all) { my $s = slurp("/proc/$p/sid"); next unless defined $s; chomp $s; $of{$p} = $s }
+    for my $p (keys %of) { my $e = slurp("/proc/$p/environ"); $sid{$of{$p}} = $in{$p} = 1 if defined $e && index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 }
+    for my $p (keys %of) { $in{$p} = 1 if $sid{$of{$p}} }
+    return keys %in;
+  }
+  my %kids; my @todo;
+  for (split /\n/, ${"`"}ps -A -o pid=,ppid=,pgid=${"`"}) { my ($p, $pp, $g) = split ' '; push @{$kids{$pp}}, $p; $in{$p} = 1 if $g == $child }
+  if (opendir(my $d, '/proc')) { for my $p (grep { /^\d+$/ && $_ != $$ } readdir $d) { my $e = slurp("/proc/$p/environ"); $in{$p} = 1 if defined $e && index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 } closedir $d }
+  @todo = keys %in; push @todo, $child if $child; while (defined(my $p = shift @todo)) { for (@{$kids{$p} || []}) { push @todo, $_ unless $in{$_}++ } }
+  return keys %in;
+}
+sub end_all {
+  for (1 .. 5) {
+    my @p = tree() or last; my @far; my $kid;
+    if ($win) {
+      # Only these can have children the shell knows nothing of. The system's own way to find them can take seconds.
+      for my $p (@p) { my $x = slurp("/proc/$p/exename"); next if defined $x && $x =~ m{^/(?:usr|bin)/}; my $w = slurp("/proc/$p/winpid"); if (defined $w) { chomp $w; push @far, $p, $w } }
+      my %far = @far; my $k = ($ENV{SYSTEMROOT} || 'C:/Windows') . '/System32/taskkill.exe';
+      if (%far) {
+        $kid = fork();
+        if (defined $kid && !$kid) { $ENV{MSYS2_ARG_CONV_EXCL} = '*'; open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null'); exec { $k } $k, '/T', '/F', map { ('/PID', $_) } values %far or POSIX::_exit(1) }
+        @p = grep { !$far{$_} } @p;
+      }
+    }
+    kill 'KILL', @p if @p;
+    waitpid $kid, 0 if $kid;
+    select undef, undef, undef, 0.1;
+    # What has ended stays in the list until it is asked after.
+    1 while waitpid(-1, WNOHANG) > 0;
+  }
+}
+
+# The command's mark: every program it starts has it. A keeper that somebody else ended leaves the command running; the app
+# sends another then, only to clear up.
+($mark) = $dir =~ m{([^/]+/[^/]+)$};
+if (delete $ENV{ENSEMBLE_RUN_SWEEP}) { end_all(); open(my $h, '>', "$dir/swept"); exit 0 }
 my $me = $win ? slurp("/proc/$$/winpid") : $$; chomp $me;
 sysopen(my $claim, "$dir/pid", O_CREAT | O_EXCL | O_WRONLY) or exit 3;
 syswrite $claim, "1 $me " . ms() . "\n"; close $claim;
@@ -25,9 +69,9 @@ my ($shell, $cwd, $hours, $alive, $first, $last) = split /\n/, slurp("$dir/spec"
 my $chunk = 1024 * 1024; $chunk = $first if $first < $chunk;
 
 pipe(my $r, my $w) or exit 4;
-my $child = fork(); defined $child or finish(126, 'ended');
+$child = fork(); defined $child or finish(126, 'ended');
 if (!$child) {
-  close $r; setsid();
+  close $r; setsid(); $ENV{ENSEMBLE_RUN} = $mark;
   open(STDIN, '<', '/dev/null'); open(STDOUT, '>&', $w); open(STDERR, '>&', $w); close $w;
   $SIG{$_} = 'DEFAULT' for qw(HUP INT TERM PIPE);
   if (!chdir $cwd) { syswrite STDERR, "The folder $cwd cannot be opened: $!\n"; POSIX::_exit(126) }
@@ -54,37 +98,6 @@ sub put {
   }
 }
 
-# Everything of the command: what is in its session, and what those started (on Windows by the system's own list).
-sub tree {
-  my @p;
-  if ($win) {
-    opendir(my $d, '/proc') or return; my @all = grep { /^\d+$/ } readdir $d; closedir $d;
-    for my $p (@all) {
-      my $s = slurp("/proc/$p/sid"); next unless defined $s; chomp $s; next unless $s eq $child;
-      my $x = slurp("/proc/$p/winpid"); if (defined $x) { chomp $x; push @p, $x }
-    }
-    return @p;
-  }
-  my (%kids, %in);
-  for (split /\n/, ${"`"}ps -A -o pid=,ppid=,pgid=${"`"}) { my ($p, $pp, $g) = split ' '; push @{$kids{$pp}}, $p; $in{$p} = 1 if $g == $child }
-  my @todo = ($child, keys %in); while (defined(my $p = shift @todo)) { for (@{$kids{$p} || []}) { push @todo, $_ unless $in{$_}++ } }
-  return keys %in;
-}
-sub end_all {
-  for (1 .. 5) {
-    my @p = tree() or last;
-    if ($win) {
-      my $k = ($ENV{SYSTEMROOT} || 'C:/Windows') . '/System32/taskkill.exe';
-      my $pid = fork();
-      if (defined $pid && !$pid) { $ENV{MSYS2_ARG_CONV_EXCL} = '*'; open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null'); exec { $k } $k, '/T', '/F', map { ('/PID', $_) } @p or POSIX::_exit(1) }
-      waitpid $pid, 0 if $pid;
-    }
-    else { kill 'KILL', @p }
-    kill 'KILL', -$child; select undef, undef, undef, 0.15;
-  }
-  waitpid $child, WNOHANG;
-}
-
 sub finish {
   my ($code, $how) = @_;
   if ($n) {
@@ -98,13 +111,16 @@ sub finish {
   my $text = "$code " . ms() . " $how\n";
   for (1 .. 1200) {
     if (open(my $h, '>', "$dir/exit.tmp")) { my $ok = syswrite $h, $text; close $h; exit 0 if $ok && $ok == length $text && rename "$dir/exit.tmp", "$dir/exit" }
+    exit 6 unless -e "$dir/spec";
     utime undef, undef, "$dir/pid"; select undef, undef, undef, 0.5;
   }
   exit 5;
 }
 
-my ($code, $quiet, $beat, $away) = (undef, 0, 0, 0);
+my ($code, $quiet, $beat, $away, $lost) = (undef, 0, 0, 0, 0);
 while (1) {
+  # Whether it had ended before this look at its output: only then is an empty look the last one.
+  my $ended = defined $code;
   my $in = ''; vec($in, fileno($r), 1) = 1 unless $eof;
   my $got = $eof ? do { select undef, undef, undef, 0.1; 0 } : select($in, undef, undef, 0.2);
   if ($got) {
@@ -114,7 +130,7 @@ while (1) {
   }
   if (!defined $code && waitpid($child, WNOHANG) == $child) { $code = WIFSIGNALED($?) ? 128 + WTERMSIG($?) : WEXITSTATUS($?); $quiet = time() }
   # It ended. Something it left behind may still hold its output open: that is not waited for.
-  if (defined $code && ($eof || !$got || time() - $quiet > 3)) { finish($code, 'ended') }
+  if (defined $code && ($eof || ($ended && !$got) || time() - $quiet > 3)) { finish($code, 'ended') }
   if (time() - $beat >= 2) {
     # Counted, not read off a clock: a computer that slept was not without the app.
     my $t = $beat; $beat = time(); utime undef, undef, "$dir/pid";
@@ -122,6 +138,9 @@ while (1) {
     $away = $beat - $seen > 90 ? $away + ($t ? 2 : 0) : 0;
     if ($hours && $away > $hours * 3600) { end_all(); finish(130, 'left') }
   }
+  # Its folder was deleted with the chat: whoever did that wants it ended as well.
+  $lost = -e "$dir/spec" ? 0 : $lost + 1;
+  if ($lost > 2) { end_all(); exit 6 }
   if (-e "$dir/stop") { end_all(); finish(130, 'stopped') }
 }
 `

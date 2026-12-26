@@ -1,0 +1,410 @@
+// The engine room (10.0): commands that belong to the app. Real commands in throwaway folders: they outlive the app,
+// end with Stop, and their record says what is certain. Agents are scripted.
+import { execFileSync, spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Hub } from '../../src/main/hub'
+import { claim, findShell, lifeOf, prepare } from '../../src/main/engine/keeper'
+import { limitsFor, Room } from '../../src/main/engine/room'
+import type { Runs } from '../../src/main/engine/runs'
+import { mayUseShell, shellRules } from '../../src/main/engine/shell-rights'
+import type { AgentRuntime, RuntimeEvent, RuntimeHost, TeamTool, ToolOutput } from '../../src/main/providers/types'
+import type { AgentSession } from '../../src/main/session'
+import type { Run } from '../../src/shared/job'
+import { lastLines, lineUp, sizeOf, UP_EVERY_MS } from '../../src/shared/runs'
+import type { Account, Chat, HubEvent, Task } from '../../src/shared/types'
+import type { Ctx } from './ctx'
+import { folderOf, put, small, type Small } from './runner10-kit'
+
+// A space, an accent and an ampersand in every path, as people have them.
+const root = path.join(os.tmpdir(), `ensemble-auto-runner10 Büro & Söhne ${process.pid}`)
+let n = 0
+const fresh = (name: string): string => {
+  const dir = path.join(root, `${name}-${++n}`)
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const slash = (p: string): string => p.replace(/\\/g, '/')
+const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
+const lines = (file: string): number => read(file).split('\n').filter(Boolean).length
+/** Whether a process is there, by its own number. */
+const there = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+const over = (s: Small, id: string): boolean => !!s.runs['all'].get(id)?.closed
+const node = `"${slash(process.execPath)}"`
+
+async function clean(work: (c: Ctx) => Promise<void>, c: Ctx): Promise<void> {
+  try {
+    await work(c)
+  } finally {
+    // What a check that failed left running ends when its folder goes (keeper-script.ts).
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+  }
+}
+
+export async function rules(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const t0 = 1_000_000_000
+  const at = (id: string, min: number, more: { person?: number; behind?: number } = {}) => ({ id, queuedAt: t0 + min * 60_000, behind: 0, ...more })
+  same('runner: the one most tasks wait for goes first, then the oldest', lineUp([at('a', 0), at('b', 1), at('c', 2, { behind: 2 })], t0 + 3 * 60_000).map((x) => x.id), ['c', 'a', 'b'])
+  same('runner: what a person waits for goes before all, and a press before that', lineUp([at('a', 0, { behind: 9 }), at('b', 1, { person: 1 }), at('c', 2, { person: 2 })], t0 + 60 * 60_000).map((x) => x.id), ['c', 'b', 'a'])
+  // One that everybody overtakes comes to its turn all the same.
+  const line = [at('old', 0), ...Array.from({ length: 4 }, (_, i) => at(`n${i}`, 19, { behind: 5 }))]
+  same('runner: waiting moves up, so nothing waits for ever', [lineUp(line, t0 + 19 * 60_000).findIndex((x) => x.id === 'old'), lineUp(line, t0 + 4 * UP_EVERY_MS + 60_000).findIndex((x) => x.id === 'old')], [1, 0])
+  same('runner: heavy is what takes long here, or by its kind when nobody knows', [sizeOf('npm test'), sizeOf('npm test', 4000), sizeOf('node x.js', 90_000), sizeOf('git status'), sizeOf('npm run dev'), sizeOf('ffmpeg -i a.mov b.mp4'), sizeOf('ls -la')], ['heavy', 'light', 'heavy', 'light', 'light', 'heavy', 'light'])
+  same('runner: output reads as a person sees it', lastLines('\u001b[32mgreen\u001b[0m\n10%\r50%\r100%\ndone\r\n', 10), 'green\n100%\ndone')
+  same('runner: the limits of a big, a middle and a small computer', [limitsFor(32, 64), limitsFor(12, 32), limitsFor(8, 16), limitsFor(4, 8)], [{ heavy: 5, agents: 16 }, { heavy: 2, agents: 6 }, { heavy: 1, agents: 6 }, { heavy: 1, agents: 6 }])
+  let busy = 0
+  let free = 0.5
+  const r = new Room(() => ({ busy, all: 0 }), () => free)
+  r.limits = { heavy: 3, agents: 8 }
+  let all = 0
+  r['times' as never] = (() => ({ busy, all })) as never
+  for (let i = 0; i <= 12; i++) { all = i * 100; busy = i * 95; r.look(i * 1000) }
+  same('runner: a full processor or little memory starts nothing more, but one of ours always may', [r.full(0), r.full(1), r.full(3)], [undefined, 'the processor is busy', '3 heavy commands are running'])
+  for (let i = 13; i <= 30; i++) { all = i * 100; busy = 1140 + (i - 12) * 10; r.look(i * 1000) }
+  free = 0.1
+  same('runner: and goes on when there is room', [r.full(1), r.agents(), ((free = 0.5), r.full(1)), r.agents()], ['memory is short', 4, undefined, 8])
+
+  const dir = fresh('rules')
+  const who = (provider: string): Account => ({ id: 'a', provider, configDir: dir }) as unknown as Account
+  const chat = (permission: string): Chat => ({ id: 'c', cwd: dir, permission }) as unknown as Chat
+  const may = (p: string, now: string, job = now): string => { const x = mayUseShell(who(p), chat(now), job as never); return typeof x === 'string' ? 'own shell' : x.personOnly ? 'person' : x.ask ? 'ask' : 'yes' }
+  same('runner: never more than its own shell may: ChatGPT keeps its sandbox below Full, the others ask',
+    [may('claude', 'ask'), may('claude', 'full'), may('claude', 'full', 'ask'), may('chatgpt', 'full'), may('chatgpt', 'auto'), may('chatgpt', 'full', 'edits'), may('gemini', 'full'), may('gemini', 'auto'), may('grok', 'full', 'ask')],
+    ['yes', 'yes', 'person', 'yes', 'own shell', 'own shell', 'yes', 'ask', 'person'])
+  const rule = (o: unknown): boolean => { fs.writeFileSync(path.join(dir, 'settings.json'), typeof o === 'string' ? o : JSON.stringify(o)); return shellRules([dir], dir) }
+  same('runner: rules of the person’s own for Claude’s shell are not slipped past',
+    [rule({}), rule({ permissions: { deny: ['Bash(rm:*)'] } }), rule({ permissions: { ask: ['PowerShell'] } }), rule({ permissions: { deny: ['Read(.env)'], allow: ['Bash(ls)'] } }), rule({ hooks: { PreToolUse: [{ matcher: 'Bash' }] } }), rule({ hooks: { PreToolUse: [{ matcher: '*' }, { matcher: 'Edit|Write' }] } }), rule('{ broken')],
+    [false, true, true, false, true, false, true])
+  check('runner: this computer has a shell for it', !!findShell())
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, until }) => {
+  const data = fresh('data')
+  const work = fresh('Entwürfe')
+  const s = small(data, work)
+  s.runs.computer.limits = { heavy: 5, agents: 16 }
+  // Several at once, each of its own kind.
+  const plain = put(s, 'echo "Grüße aus $(basename "$PWD")"; echo oben >&2; exit 7')
+  const big = put(s, `head -c 200000000 /dev/zero | tr '\\0' 'x' | fold -w 99; echo; echo THE END; exit 3`)
+  const never = put(s, 'echo $$ > never.pid; while true; do echo tick; sleep 0.2; done')
+  const left = put(s, '(sleep 40; echo late) & echo $! > left.pid; echo done')
+  const missing = put(s, 'nosuchprogram --x')
+  const gone = put(s, 'echo hello', { cwd: path.join(work, 'nowhere') })
+  const quotes = put(s, `printf '%s|' "a b" 'c"d' "$((1+1))" 'x\\y' "ü"; cat <<'E'\nline "one" %PATH% ^& !x!\nE`)
+  await until('the short ones are over', () => [plain, left, missing, gone, quotes].every((x) => over(s, x)), 20_000)
+  const get = (id: string): Run => s.runs.get(id)!
+  const out = (id: string): string => read(path.join(folderOf(data, s.job(), id), 't1', 'out.log'))
+  same('runner: what it says on both sides and its exit code are kept, in a folder with spaces and accents', [get(plain).state, get(plain).code, out(plain)], ['ended', 7, `Grüße aus ${path.basename(work)}\noben\n`])
+  same('runner: something it leaves behind is not waited for', [get(left).state, get(left).code, (get(left).endedAt! - get(left).startedAt!) < 15_000], ['ended', 0, true])
+  same('runner: a program that is not there, and a folder that is not', [get(missing).code, /nosuchprogram/.test(out(missing)), get(gone).code, /cannot be opened/.test(out(gone))], [127, true, 126, true])
+  same('runner: quotes, signs of other shells and several lines arrive as they were typed', out(quotes), `a b|c"d|2|x\\y|ü|line "one" %PATH% ^& !x!\n`)
+  await until('200 MB are through', () => over(s, big), 60_000)
+  const kept = fs.statSync(path.join(folderOf(data, s.job(), big), 't1', 'out.log')).size
+  same('runner: 200 MB of output end up as its beginning and its end', [get(big).code, kept < 7_000_000 && kept > 2_000_000, /bytes left out here/.test(out(big)), out(big).trimEnd().endsWith('THE END'), fs.readdirSync(path.join(folderOf(data, s.job(), big), 't1')).filter((f) => /^out\.\d/.test(f))], [3, true, true, true, []])
+
+  check('runner: one that never ends is running, and says so with a sign of life', get(never).state === 'running' && !!get(never).pid && there(get(never).pid!))
+  const seen = s.runs.watch(never, true)
+  await until('live output', () => s.said.some((e) => e.type === 'run-out' && e.id === never))
+  check('runner: its output is shown while it runs, only while somebody looks', seen.ok && seen.value.text.includes('tick'))
+  s.runs.watch(never, false)
+  // The agents are told once each, several in one message.
+  await until('told', () => s.woken.length > 0)
+  same('runner: an end that could not be told in a reply wakes the agent', s.woken.every((w) => w.agentId === 'a'), true)
+  same('runner: nobody is called twice for the same command', [plain, left, missing, gone, quotes, big].map((id) => s.woken.filter((w) => w.text.includes(`id="${id}"`)).length), [1, 1, 1, 1, 1, 1])
+  // It goes on and on: asked about, not ended.
+  const usual = s.runs.times.tell
+  s.runs.times.tell = 1
+  await until('asked about', () => s.woken.some((w) => w.text.includes(never)))
+  await wait(700)
+  same('runner: a command that never ends is asked about once and not ended', [s.woken.filter((w) => w.text.includes(never)).length, get(never).state, /still running/.test(s.woken.find((w) => w.text.includes(never))!.text)], [1, 'running', true])
+  s.runs.times.tell = usual
+  const pid = get(never).pid!
+  const began = Date.now()
+  check('runner: the window’s Stop on it', s.runs.stop(never).ok && get(never).state === 'stopped')
+  await until('it is gone', () => over(s, never) && !there(pid), 12_000)
+  check('runner: it is gone within seconds, with all it started', Date.now() - began < 6000 && lines(path.join(folderOf(data, s.job(), never), 't1', 'out.log')) > 0, `${Date.now() - began} ms`)
+  const ticks = lines(path.join(folderOf(data, s.job(), never), 't1', 'out.log'))
+  await wait(700)
+  same('runner: and says nothing more', lines(path.join(folderOf(data, s.job(), never), 't1', 'out.log')), ticks)
+  same('runner: all of it is written down', s.engine.jobs.get(s.job())!.runs.length, 7)
+
+  // What the system kills behind the app's back is said as it is.
+  const cut = put(s, 'echo one; while true; do echo x >> on.txt; sleep 0.1; done')
+  const twice = put(s, 'echo x >> twice.txt; [ $(wc -l < twice.txt) -ge 2 ] && exit 0; sleep 60', { again: true })
+  await until('both run', () => !!get(cut).pid && !!get(twice).pid && lines(path.join(work, 'twice.txt')) === 1, 15_000)
+  for (const id of [cut, twice]) execFileSync('taskkill', ['/PID', String(get(id).pid), '/T', '/F'], { stdio: 'ignore' })
+  await until('both are noticed', () => over(s, cut) && over(s, twice), 20_000)
+  same('runner: cut off means lost, and only what does no harm twice is started again by itself', [get(cut).state, s.runs['all'].get(cut)!.t, get(twice).state, get(twice).code, lines(path.join(work, 'twice.txt'))], ['lost', 1, 'ended', 0, 2])
+  const on = lines(path.join(work, 'on.txt'))
+  await wait(600)
+  same('runner: what its killed keeper left running was ended first', lines(path.join(work, 'on.txt')), on)
+  await until('told of it', () => s.woken.some((w) => w.text.includes(cut)))
+  check('runner: the agent hears that part of it may have happened', /look before you repeat/i.test(s.woken.find((w) => w.text.includes(cut))!.text))
+  s.engine.dispose()
+}, c)
+
+export const limits = (c: Ctx): Promise<void> => clean(async ({ same, check, until }) => {
+  const s = small(fresh('data'), fresh('work'))
+  s.runs.computer.limits = { heavy: 2, agents: 3 }
+  s.runs.computer['memory' as never] = (() => 0.5) as never
+  s.runs.computer.load = () => ({ cpu: 0.1, free: 0.5 })
+  const heavy = (i: number): string => { const command = `echo ${i}; while [ ! -e go${i} ]; do sleep 0.1; done`; s.usual.set(command, 60_000); return command }
+  const go = (i: number): void => fs.writeFileSync(path.join(s.engine.host.chat('c1')!.cwd, `go${i}`), '')
+  s.tasks.push(...(['t1', 't2', 't3', 't4'].map((id) => ({ id, status: id === 't4' ? 'queued' : 'running', to: 'a', waitingOn: id === 't4' ? ['t3'] : undefined })) as unknown as Task[]))
+  const ids = [1, 2].map((i) => put(s, heavy(i), { taskId: 't1' }))
+  await until('two run', () => ids.every((id) => s.runs.get(id)!.state === 'running'), 15_000)
+  ids.push(...[3, 4, 5].map((i) => put(s, heavy(i), { taskId: i === 5 ? 't3' : 't1' })))
+  const light = put(s, 'echo quick')
+  const state = (): string => ids.map((id) => s.runs.get(id)!.state[0]).join('')
+  await until('the light one is over', () => state() === 'rrqqq' && over(s, light), 15_000)
+  same('runner: two heavy ones at a time, the others wait, a light one does not', [state(), s.runs.room()], ['rrqqq', { running: 2, queued: 3, why: '2 heavy commands are running' }])
+  go(1)
+  await until('the next one', () => /^er.*r/.test(state()), 10_000)
+  same('runner: the one another task waits for is next', state(), 'erqqr')
+  s.runs.first(ids[3]!)
+  go(2)
+  await until('the pressed one', () => s.runs.get(ids[3]!)!.state === 'running', 10_000)
+  same('runner: "first" puts one in front', state(), 'eeqrr')
+  s.level = 'full'
+  go(4); go(5)
+  await until('both over', () => over(s, ids[3]!) && over(s, ids[4]!), 10_000)
+  await wait(400)
+  same('runner: a full drive starts nothing heavy, and says why', [state(), s.runs.room().why], ['eeqee', 'this drive is full'])
+  s.level = 'ok'
+  await until('room again', () => s.runs.get(ids[2]!)!.state === 'running', 10_000)
+  // The chat may do less than when it was asked for.
+  const late = put(s, heavy(6))
+  const late2 = put(s, heavy(7))
+  await until('one waits', () => s.runs.get(late)!.state === 'running')
+  s.rights = { ...s.rights, permission: 'ask' }
+  go(3); go(6)
+  await until('it is not started', () => s.runs.get(late2)!.state === 'stopped', 10_000)
+  check('runner: with fewer rights than it was allowed with, it does not start', s.runs['all'].get(late2)!.t === 0 && /may do less/.test(s.runs['all'].get(late2)!.why || ''))
+
+  s.atWork = 3
+  const task = (id: string): Task => ({ id, chatId: 'c1', to: id, status: 'queued' }) as unknown as Task
+  s.tasks.push(task('x1'), task('x2'))
+  same('runner: more agents than there is room for wait', [s.runs.holdTask(task('x1'), null), s.runs.holdTask(task('x2'), null), s.runs.room().queued], [true, true, 2])
+  s.atWork = 2
+  s.begun.length = 0
+  await until('one may begin', () => s.begun.length > 0)
+  same('runner: and begin in their order when one is done', s.begun[0], 'x1')
+  s.engine.dispose()
+}, c)
+
+/** The app as a process of its own, ended by the system. */
+export const kills = (c: Ctx): Promise<void> => clean(async ({ same, check }) => {
+  const bundle = path.join(fresh('child'), 'child.mjs')
+  execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/runner10-child.ts'), '--platform', 'node', '--format', 'esm', '--tsconfig', path.join(process.cwd(), 'tsconfig.node.json'), '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+  const app = (args: string[]): Promise<string> => new Promise((done, no) => {
+    const p = spawn(process.execPath, [bundle, ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    let err = ''
+    const late = setTimeout(() => p.kill('SIGKILL'), 45_000)
+    p.stdout.on('data', (d: Buffer) => { out += d })
+    p.stderr.on('data', (d: Buffer) => { err += d })
+    p.on('error', no)
+    p.on('close', () => { clearTimeout(late); out ? done(out.trim()) : no(new Error(err.slice(0, 1500) || 'It said nothing.')) })
+  })
+  const command = path.join(fresh('command'), 'command.txt')
+  fs.writeFileSync(command, 'echo begin >> count.txt; for i in 1 2 3; do sleep 0.3; echo $i; done; echo end >> count.txt; exit 7')
+  const one = async (at: number): Promise<{ at: number; died: string; end: string; count: string }> => {
+    const [data, work] = [fresh(`kill${at}`), fresh('w')]
+    const died = await app(['start', data, work, String(at), command, 'no'])
+    const end = await app(['on', data, work])
+    return { at, died, end, count: read(path.join(work, 'count.txt')).split('\n').filter(Boolean).join(' ') }
+  }
+  const whole = await one(0)
+  const steps = Number(/steps (\d+)/.exec((await app(['start', fresh('count'), fresh('w'), '9999', command, 'no'])))?.[1])
+  same('runner: the app killed while the command runs: it finishes, and the next start has its end', [whole.end, whole.count], [JSON.stringify([{ state: 'ended', code: 7, t: 1, told: 1 }]), 'begin end'])
+  // Every step, eight at a time.
+  const todo = Array.from({ length: steps }, (_, i) => i + 1)
+  const got: Awaited<ReturnType<typeof one>>[] = []
+  await Promise.all(Array.from({ length: 8 }, async () => { for (let at = todo.shift(); at; at = todo.shift()) got.push(await one(at)) }))
+  const wrong = got.filter((g) => {
+    const runs = JSON.parse(g.end) as { state: string; code?: number }[]
+    // Not there at all: the agent never got an answer either, and nothing was run. Else: run once, whole, with its end.
+    return runs.length ? !(runs.length === 1 && runs[0]!.state === 'ended' && runs[0]!.code === 7 && g.count === 'begin end') : g.count !== ''
+  })
+  same(`runner: the app killed before each of ${steps} steps of a start: the command ran once and whole, or never`, wrong, [])
+  check('runner: both kinds were seen', steps > 15 && got.some((g) => g.end === '[]') && got.some((g) => g.end !== '[]'), `${steps} steps`)
+}, c)
+
+export const restarts = (c: Ctx): Promise<void> => clean(async ({ same, check, until }) => {
+  const [data, work] = [fresh('data'), fresh('work')]
+  const a = small(data, work)
+  const loop = 'echo $$; while [ ! -e go ]; do sleep 0.1; done; echo over; exit 4'
+  const long = put(a, loop)
+  await until('it runs', () => !!a.runs.get(long)!.pid, 15_000)
+  const job = a.job()
+  a.engine.dispose()
+  const b = small(data, work)
+  same('runner: the app closed and opened: the command runs on', [b.runs.get(long)!.state, there(b.runs.get(long)!.pid!), b.runs.open(job)], ['running', true, 1])
+  const second = put(b, `${loop} # 2`)
+  await until('the second runs', () => !!b.runs.get(second)!.pid, 15_000)
+  b.engine.dispose()
+
+  // A third app finds the keepers of two before it.
+  const s = small(data, work)
+  s.runs.computer.limits = { heavy: 1, agents: 4 }
+  await until('both are known', () => s.runs.room().running === 2)
+  fs.writeFileSync(path.join(work, 'go'), '')
+  await until('both end', () => over(s, long) && over(s, second), 15_000)
+  same('runner: a third start has the ends of the commands of two before it', [s.runs.get(long)!.code, s.runs.get(second)!.code], [4, 4])
+  await until('told', () => [long, second].every((id) => s.woken.some((w) => w.text.includes(id))))
+  s.engine.dispose()
+
+  // Ended while no app was there; the computer switched off; a number that belongs to somebody else now; never begun.
+  const d = small(data, work)
+  const [off, foreign, unborn, stopped] = [put(d, 'sleep 50'), put(d, 'sleep 51'), put(d, 'echo ran > unborn.txt'), put(d, 'echo $$; sleep 52')]
+  await until('they run', () => [off, foreign, stopped].every((id) => !!d.runs.get(id)!.pid) && over(d, unborn), 15_000)
+  d.engine.dispose()
+  const pids = [off, foreign, stopped].map((id) => d.runs.get(id)!.pid!)
+  for (const p of pids.slice(0, 2)) execFileSync('taskkill', ['/PID', String(p), '/T', '/F'], { stdio: 'ignore' })
+  const file = (id: string): string => path.join(folderOf(data, job, id), 't1', 'pid')
+  // This check's own process stands for the one that got the number.
+  fs.writeFileSync(file(foreign), `1 ${process.pid} 1000\n`)
+  const old = new Date(Date.now() - 3600_000)
+  fs.utimesSync(file(foreign), old, old)
+  // Written as running, but the app was gone before the keeper was started.
+  fs.rmSync(path.join(folderOf(data, job, unborn), 't1'), { recursive: true })
+  fs.rmSync(path.join(work, 'unborn.txt'))
+  const rec = path.join(folderOf(data, job, unborn), 'run.json')
+  for (const f of [rec, `${rec}.bak`]) if (fs.existsSync(f)) {
+    const saved = JSON.parse(read(f))
+    Object.assign(saved.run, { state: 'running', told: false, endedAt: undefined, code: undefined })
+    fs.writeFileSync(f, JSON.stringify(saved))
+  }
+  const e = small(data, work)
+  e.runs.stop(stopped)
+  await until('all are settled', () => [off, foreign, unborn, stopped].every((id) => over(e, id)), 40_000)
+  same('runner: after a restart each is what it is: cut off, not ours any more, never begun and so started now, stopped', [off, foreign, unborn, stopped].map((id) => e.runs.get(id)!.state), ['lost', 'lost', 'ended', 'stopped'])
+  check('runner: the one with somebody else’s number was left alone, and what was never begun ran once', there(process.pid) && read(path.join(work, 'unborn.txt')).trim() === 'ran')
+  same('runner: nothing is left behind', pids.map(there), [false, false, false])
+
+  // The job is over when the app comes back: what still runs is ended.
+  const f = put(e, 'echo $$; sleep 53')
+  await until('it runs', () => !!e.runs.get(f)!.pid, 15_000)
+  const pid = e.runs.get(f)!.pid!
+  e.engine.dispose()
+  e.engine.jobs.stop(job, 'You stopped it.')
+  const g = small(data, work)
+  await until('it is ended', () => over(g, f) && !there(pid), 15_000)
+  same('runner: a command of a job that was stopped while the app was closing ends at the next start, and nobody is called', [g.runs.get(f)!.state, g.woken.length], ['stopped', 0])
+  // The folder goes while it runs.
+  const h = put(g, 'echo $$; sleep 54')
+  await until('it runs', () => !!g.runs.get(h)!.pid, 15_000)
+  const last = g.runs.get(h)!.pid!
+  await g.engine.forget('c1')
+  await until('it ends with its chat', () => !there(last), 15_000)
+  same('runner: a deleted chat leaves neither process nor folder', fs.readdirSync(path.join(data, 'jobs')).filter((x) => x.startsWith('j')), [])
+  g.engine.dispose()
+
+  // Both want it in the same instant: only one gets it.
+  const dir = path.join(fresh('race'), 't1')
+  await prepare(dir, { command: 'true', cwd: work, alive: path.join(data, 'x'), shell: findShell()! })
+  same('runner: a start that was taken back cannot happen any more', [claim(dir), claim(dir), (await lifeOf(dir)).is], [true, false, 'never'])
+}, c)
+
+const programs = new Map<string, Fake>()
+class Fake implements AgentRuntime {
+  readonly host: RuntimeHost
+  heard: string[] = []
+  gone = false
+  constructor(readonly s: AgentSession) {
+    this.host = s.runtimeHost()
+    this.heard = programs.get(s.key)?.heard ?? []
+    programs.set(s.key, this)
+  }
+  say(ev: RuntimeEvent): void { if (!this.gone) this.host.emit(ev) }
+  send(i: { text: string }): void {
+    this.heard.push(i.text)
+    this.say({ type: 'session', sessionId: 'demo' })
+  }
+  finish(text: string): void { this.say({ type: 'turn-end', status: 'done', resultText: text, durationMs: 1 }) }
+  async interrupt(): Promise<void> { this.say({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 1 }) }
+  async setPermission(): Promise<void> {}
+  dispose(): void { this.gone = true }
+}
+
+export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, until, work }) => {
+  const dir = fresh('app')
+  const events: HubEvent[] = []
+  const open = async (): Promise<Hub> => {
+    const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: (ev) => void events.push(ev), engine: true })
+    hub.buildRuntime = (s: AgentSession) => new Fake(s)
+    ;(hub.engine.runs as Runs).times.tick = 150
+    await hub.start()
+    return hub
+  }
+  const hub = await open()
+  for (const a of await hub.accounts.discover()) if (a.signedIn) hub.accounts.add({ name: a.suggestedName, provider: a.provider, configDir: a.configDir })
+  await hub.accounts.refresh()
+  const chat = hub.createChat({ cwd: work, title: 'Northwind shop' })
+  const lead = hub['lead'](chat)!
+  const mate = hub.accounts.accounts.find((a) => a.enabled && a.id !== lead.id && a.provider === 'claude')!
+  const program = (a: Account): Fake => programs.get(`${chat.id}:${a.id}`)!
+  const tool = (h: Hub, a: Account, name: string): TeamTool => h.engine.tools(h['session'](h.chats.get(chat.id)!, a)).find((t) => t.name === name)!
+  const text = (r: string | ToolOutput): string => (typeof r === 'string' ? r : r.text)
+  const idIn = (r: string | ToolOutput): string => /\br[0-9a-f]{12}\b/.exec(text(r))![0]
+
+  hub.send({ chatId: chat.id, to: lead.id, text: 'Build the Northwind shop.' })
+  await until('the lead has it', () => !!program(lead)?.heard.length)
+  const quick = await tool(hub, lead, 'run').run({ command: 'echo "It works"; exit 2', what: 'Try it' })
+  check('runner: over in time, the agent gets the result at once', /state="ended"/.test(text(quick)) && /failed with code 2/.test(text(quick)) && /It works/.test(text(quick)), text(quick))
+  hub['assign'](chat, lead, { to: mate.name, title: 'Test the shop', brief: 'Test the shop. Say what you find.', worktree: false })
+  const task = hub.tasksOf(chat.id).find((t) => t.title === 'Test the shop')!
+  await until('the mate has it', () => !!program(mate)?.heard.length)
+  const mark = fresh('mark')
+  const slow = `while [ ! -e "${slash(mark)}/go" ]; do sleep 0.1; done; echo "All 12 prices are right"`
+  const first = await tool(hub, mate, 'run').run({ command: slow, what: 'The tests', wait: 0.2 })
+  const same2 = await tool(hub, mate, 'run').run({ command: slow, what: 'The tests again', wait: 0 })
+  same('runner: asked for twice while it runs, it runs once', idIn(first), idIn(same2))
+  check('runner: longer than that, it is told to go on and not to sleep', /You are called when it ends/.test(text(first)) && !/state=/.test(text(first)), text(first))
+  const id = idIn(first)
+  same('runner: the command belongs to its task and the job', [hub.engine.runs!.get(id)!.taskId, hub.engine.jobOf(chat.id)!.runs.includes(id)], [task.id, true])
+  program(mate).finish('The tests run. I wait for them.')
+  same('runner: the reply ends, the task stays open and nobody is told that it is over', [task.status, task.holding, hub['session'](chat, mate).state.waitsFor?.map((w) => w.what)], ['running', true, ['The tests']])
+  const before = program(mate).heard.length
+  fs.writeFileSync(path.join(mark, 'go'), '')
+  await until('it is woken', () => program(mate).heard.length > before, 15_000)
+  await wait(500)
+  same('runner: its end wakes the agent once, with the output, for that task', [program(mate).heard.length - before, /All 12 prices are right/.test(program(mate).heard.at(-1)!), hub['session'](chat, mate).currentTaskId, hub.engine.runs!.get(id)!.told], [1, true, task.id, true])
+  program(mate).finish('Outcome: done. All prices are right.')
+  await until('the task is over', () => task.status === 'done')
+
+  // The lead ends its reply with one that runs, and the app is closed over it.
+  const over_ = `while [ ! -e "${slash(mark)}/go2" ]; do sleep 0.1; done; echo "Built"; exit 0`
+  const second = idIn(await tool(hub, lead, 'run').run({ command: over_, what: 'The build', wait: 0 }))
+  program(lead).finish('It builds.')
+  await until('it runs', () => !!hub.engine.runs!.get(second)!.pid, 15_000)
+  const pid = hub.engine.runs!.get(second)!.pid!
+  await hub.dispose()
+  check('runner: the app is closed, the build goes on', there(pid))
+  fs.writeFileSync(path.join(mark, 'go2'), '')
+  await until('it ends without the app', () => !there(pid), 15_000)
+  const heard = program(lead).heard.length
+  const again = await open()
+  await again.accounts.refresh()
+  await until('the lead is woken', () => program(lead).heard.length > heard, 20_000)
+  check('runner: the next start brings the result to the agent', /Built/.test(program(lead).heard.at(-1)!) && again.engine.runs!.get(second)!.code === 0)
+
+  // Stop ends what runs, and wakes nobody.
+  const third = idIn(await tool(again, lead, 'run').run({ command: 'echo $$; sleep 300 & sleep 301', what: 'A long one', wait: 0 }))
+  await until('it runs', () => !!again.engine.runs!.get(third)!.pid, 15_000)
+  const p3 = again.engine.runs!.get(third)!.pid!
+  const told = program(lead).heard.length
+  await again.stop(chat.id)
+  same('runner: Stop is written at once', again.engine.runs!.get(third)!.state, 'stopped')
+  await until('it is gone', () => !there(p3), 12_000)
+  await wait(400)
+  same('runner: after Stop nobody is woken and nothing runs', [program(lead).heard.length - told, again.engine.runs!.room().running], [0, 0])
+  const list = text(await tool(again, lead, 'runs').run({}))
+  check('runner: the list says where each stands', list.includes('ended well') && list.includes('was stopped'), list)
+  check('runner: the window heard of each step', ['queued', 'running', 'ended', 'stopped'].every((st) => events.some((e) => e.type === 'run' && e.run.state === st)) && !events.some((e) => e.type === 'run' && 'pid' in e.run))
+  await again.dispose()
+}, c)

@@ -164,6 +164,7 @@ import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { Engine } from './engine'
+import { Runs } from './engine/runs'
 import type { EngineHost } from './engine/part'
 import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
@@ -612,6 +613,7 @@ export class Hub implements SessionHost {
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     this.engine = new Engine(!!host.engine, this.engineHost())
+    if (host.engine) this.engine.use({ runs: new Runs(this.engine) })
     this.ledger = new UsageLedger(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
     this.spend = new Spend({
@@ -9738,6 +9740,7 @@ ${task.brief}`.slice(0, 3000)
       rights: (chat) => ({ permission: chat.permission, accounts: this.teamOf(chat).filter((a) => !a.spawned).map((a) => a.id), folder: path.resolve(chat.cwd) }),
       cut: (chat) => chat.recovery?.tasks || [],
       atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
+      busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
       wake: (who, text, more = {}) => {
         const w = at(who)
         const job = w && this.engine.jobOf(who.chatId)
