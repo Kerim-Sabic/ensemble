@@ -34,8 +34,9 @@ function useParts(chatId: string): { parts: Part[]; since: number } {
       if (t.createdAt < since || t.status === 'cancelled') continue
       const a = team.find((x) => x.id === t.to)
       if (!a) continue
+      const f = facts.get(a.id)
       const state = t.status === 'running' ? 'on' : t.status === 'queued' ? 'next' : 'done'
-      out.push({ id: t.id, who: a.name, accent: a.accent, what: t.title, now: state === 'on' ? facts.get(a.id)?.now || '' : state === 'next' ? 'Next' : '', state })
+      out.push({ id: t.id, who: a.name, accent: a.accent, what: t.title, now: state === 'on' ? (f?.status === 'working' && f.taskId === t.id ? f.now : '') : state === 'next' ? 'Next' : '', state })
     }
     const lead = team.find((a) => a.id === leadId)
     if (lead && leadBusy && !out.some((p) => p.state === 'on')) out.unshift({ id: 'lead', who: lead.name, accent: lead.accent, what: out.length ? 'Putting it together' : facts.get(lead.id)?.now || 'Getting started', now: '', state: 'on' })
