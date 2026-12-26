@@ -1,5 +1,7 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { inside } from '@shared/guard'
 import { isLimitNotice, isLimitText } from '@shared/limits'
 import type { McpServerConfig, ModelInfo, Options, PermissionMode, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeSdk } from '../lazy'
@@ -240,12 +242,12 @@ const SIDE_WEB = new Set(['WebSearch', 'WebFetch'])
  * account's own rules allow. If the refusal itself fails, the call is blocked. Nothing is written to the account's history.
  */
 export function sideOnly(options: Options, side: NonNullable<RuntimeOptions['side']>): void {
-  const reads = (tool: string): boolean => SIDE_READS.has(tool) || (side.web && SIDE_WEB.has(tool)) || (tool.startsWith('mcp__team__') && side.tools.has(tool.slice(11)))
+  const reads = (tool: string, input: unknown): boolean => (SIDE_READS.has(tool) && (!side.within || staysIn(side.within, input, options.cwd))) || (side.web && SIDE_WEB.has(tool)) || (tool.startsWith('mcp__team__') && side.tools.has(tool.slice(11)))
   options.permissionMode = 'default'
   options.allowDangerouslySkipPermissions = false
   options.persistSession = false
   options.enableFileCheckpointing = false
-  options.canUseTool = async (tool, input) => (reads(tool) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: SIDE_REFUSED })
+  options.canUseTool = async (tool, input) => (reads(tool, input) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: SIDE_REFUSED })
   options.hooks = {
     ...options.hooks,
     PreToolUse: [
@@ -254,13 +256,29 @@ export function sideOnly(options: Options, side: NonNullable<RuntimeOptions['sid
         hooks: [
           async (input) => {
             if (input.hook_event_name !== 'PreToolUse') return {}
-            const ok = reads(input.tool_name)
+            const ok = reads(input.tool_name, input.tool_input)
             return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', permissionDecisionReason: ok ? 'Reading is allowed.' : SIDE_REFUSED } }
           },
         ],
       },
     ],
   }
+}
+/** Every place a reading tool is pointed at lies in one of these folders, links followed. */
+function staysIn(folders: string[], input: unknown, cwd = process.cwd()): boolean {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const real = (p: string): string => { try { return fs.realpathSync.native(p) } catch { return p } }
+  const win = process.platform === 'win32'
+  // The program reads ~ as the home folder.
+  if ([i.file_path, i.notebook_path, i.path].some((p) => typeof p === 'string' && p.trim().startsWith('~'))) return false
+  const base = typeof i.path === 'string' && i.path ? path.resolve(cwd, i.path) : cwd
+  const places = [i.file_path, i.notebook_path, i.path].filter((x): x is string => typeof x === 'string' && !!x).map((p) => path.resolve(cwd, p))
+  // A pattern can lead out of the folder as well: what comes before its first wildcard counts.
+  for (const g of [i.pattern, i.glob]) if (typeof g === 'string' && (path.isAbsolute(g) || /^~|(^|[\\/{,])\.\.([\\/]|$)/.test(g))) {
+    if (!path.isAbsolute(g) || g.includes('..')) return false
+    places.push(path.resolve(base, g.split(/[*?{[]/)[0]))
+  }
+  return places.every((p) => folders.some((f) => inside(real(p), real(path.resolve(f)), cwd, win)))
 }
 const SIDE_REFUSED = 'Not done: this is a question on the side, where nothing is changed, run or handed out. Answer the question.'
 
@@ -705,7 +723,7 @@ export class ClaudeRuntime implements AgentRuntime {
         } else if (m.subtype === 'status') {
           if (m.status === 'compacting') this.emit({ type: 'status', text: 'Tidying up the conversation' })
         } else if (m.subtype === 'api_retry') {
-          this.emit({ type: 'status', text: `Connection hiccup, retrying (${m.attempt}/${m.max_retries})` })
+          this.emit({ type: 'status', text: `Connection hiccup, retrying (${m.attempt}/${m.max_retries})`, waiting: true })
         } else if (m.subtype === 'compact_boundary') {
           this.emit({ type: 'notice', level: 'info', text: 'Earlier messages were summarized to free up room.' })
         } else if (m.subtype === 'model_refusal_no_fallback') {
