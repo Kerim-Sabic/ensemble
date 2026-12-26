@@ -28,7 +28,7 @@ export interface Cache {
 
 const local = (env: NodeJS.ProcessEnv, home: string): string => env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
 const cache = (home: string): string => (process.platform === 'darwin' ? path.join(home, 'Library', 'Caches') : path.join(home, '.cache'))
-const AGAIN = 'Comes back by itself: the next installs download again and take longer once.'
+const AGAIN = 'The next installs download again and take longer once.'
 
 export const CACHES: readonly Cache[] = [
   {
@@ -59,12 +59,12 @@ export const CACHES: readonly Cache[] = [
   {
     id: 'nuget', title: 'Packages .NET keeps', command: ['dotnet', 'nuget', 'locals', 'all', '--clear'], waits: true,
     dirs: (e, h) => [e.NUGET_PACKAGES || path.join(h, '.nuget', 'packages'), win ? path.join(local(e, h), 'NuGet', 'v3-cache') : path.join(h, '.local', 'share', 'NuGet', 'http-cache')],
-    removes: 'the downloaded packages, the web cache and the temporary folder of NuGet', cost: 'Comes back by itself: the next build of each .NET project downloads its packages again.', doc: 'https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-nuget-locals',
+    removes: 'the downloaded packages, the web cache and the temporary folder of NuGet', cost: 'The next build of each .NET project downloads its packages again.', doc: 'https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-nuget-locals',
   },
   {
     id: 'go', title: 'Build results Go keeps', command: ['go', 'clean', '-cache'], waits: false,
     dirs: (e, h) => [e.GOCACHE || (win ? path.join(local(e, h), 'go-build') : path.join(cache(h), 'go-build'))],
-    removes: 'the whole build cache of Go', cost: 'Comes back by itself: the next build of each Go project takes longer once.', doc: 'https://pkg.go.dev/cmd/go',
+    removes: 'the whole build cache of Go', cost: 'The next build of each Go project takes longer once.', doc: 'https://pkg.go.dev/cmd/go',
   },
   {
     id: 'conda', title: 'Downloads conda keeps', command: ['conda', 'clean', '--index-cache', '--tarballs', '--yes'], waits: true,
@@ -74,7 +74,7 @@ export const CACHES: readonly Cache[] = [
   {
     id: 'docker', title: 'What Docker keeps from builds', command: ['docker', 'builder', 'prune', '--force'], waits: false, inside: true,
     dirs: () => [],
-    removes: 'build cache that no build refers to any more', cost: 'Comes back by itself: the next image build takes longer once. Images, containers and their data stay.', doc: 'https://docs.docker.com/reference/cli/docker/builder/prune/',
+    removes: 'build cache that no build refers to any more', cost: 'The next image build takes longer once. Images, containers and their data stay.', doc: 'https://docs.docker.com/reference/cli/docker/builder/prune/',
   },
   {
     id: 'brew', title: 'Old downloads Homebrew keeps', command: ['brew', 'cleanup'], waits: false,

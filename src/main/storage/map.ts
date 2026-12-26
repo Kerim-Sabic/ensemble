@@ -113,8 +113,11 @@ export class DiskMap {
     const out: Root[] = [{ id: 'ours', dir: this.host.dataDir, how: 'sum' }]
     for (const a of this.host.storage.places()) out.push({ id: 'ours', dir: a, how: 'sum' })
     for (const c of this.caches) for (const dir of cacheRoot(c, env, home)) out.push({ id: `cache:${c.id}`, dir, how: 'sum' })
-    out.push({ id: 'claude-temp', dir: path.join(os.tmpdir(), 'claude'), how: 'sum' }, { id: 'temp', dir: os.tmpdir(), how: 'sum' })
     return out
+  }
+  /** Last: these hold the most files and tell a person the least. */
+  private temps(): Root[] {
+    return this.host.roots ? [] : [{ id: 'claude-temp', dir: path.join(os.tmpdir(), 'claude'), how: 'sum' }, { id: 'temp', dir: os.tmpdir(), how: 'sum' }]
   }
 
   private async slow(): Promise<Root[]> {
@@ -163,9 +166,16 @@ export class DiskMap {
       if (!first || this.closed) return
       part(first)
       const [roots, skip] = await later
-      const rest = await this.walkIt({ roots, skip: [...skip, ...this.quick().map((r) => finish(path.resolve(r.dir)))] }, (f) => part({ ...f, sums: first.sums }))
+      const rest = await this.walkIt({ roots, skip: [...skip, ...[...this.quick(), ...this.temps()].map((r) => finish(path.resolve(r.dir)))] }, (f) => part({ ...f, sums: first.sums }))
       if (!rest || this.closed) return
-      const found = { ...rest, sums: first.sums, seen: first.seen + rest.seen }
+      const most = { ...rest, sums: first.sums, seen: first.seen + rest.seen }
+      this.kept.found = most
+      this.kept.at = this.now()
+      this.save()
+      this.host.changed()
+      const last = await this.walkIt({ roots: this.temps(), skip: [] }, (f) => part({ ...most, sums: { ...first.sums, ...f.sums }, seen: most.seen + f.seen }))
+      if (!last || this.closed) return
+      const found = { ...most, sums: { ...first.sums, ...last.sums }, seen: most.seen + last.seen }
       this.kept.found = found
       this.kept.at = this.now()
       this.save()

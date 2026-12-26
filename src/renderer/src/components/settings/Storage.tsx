@@ -145,7 +145,7 @@ function PileRow({ p, others }: { p: Pile; others: DiskView['others'] }) {
       <span className="mt-0.5 block max-w-[66ch] text-[12px] leading-[1.5] font-normal text-ink-3">{p.cost}</span>
     </span>
   )
-  if (!p.pieces.length) return <li className="py-3 pl-[22px]">{words}</li>
+  if (!p.pieces.length) return <li className="py-3 pl-[1.375rem]">{words}</li>
   return (
     <li>
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-start gap-2 rounded-[8px] py-3 text-left outline-none focus-visible:shadow-[0_0_0_2px_var(--link)]">
@@ -153,7 +153,7 @@ function PileRow({ p, others }: { p: Pile; others: DiskView['others'] }) {
         {words}
       </button>
       {open && (
-        <div className="pb-2 pl-[22px]">
+        <div className="pb-2 pl-[1.375rem]">
           <ul aria-label={p.title} className="divide-y divide-line">{p.pieces.map((x) => <PieceRow key={x.id} x={x} others={others} />)}</ul>
           {!!p.more && <p className="py-1.5 text-[12px] text-ink-3">And {p.more} more, smaller.</p>}
         </div>
@@ -187,7 +187,7 @@ export function StoragePanel() {
     <div className="w-full min-w-0 py-3.5" data-storage>
       {main && (
         <p className="max-w-[60ch] text-[17px] leading-[1.45] font-medium tracking-[-0.01em] text-ink">
-          {sizeWords(main.free)} free on {main.name}.{' '}
+          {main.name} has {sizeWords(main.free)} free.{' '}
           <span className="text-ink-2">{lately.length ? `Ensemble freed ${sizeWords(total(lately))} in the last 30 days. ` : 'Ensemble had nothing to clean up yet. '}{win ? `${sizeWords(win)} more can be won with one press each.` : v.lookedAt ? 'Nothing more can be won with one press.' : ''}</span>
         </p>
       )}
@@ -213,7 +213,7 @@ export function StoragePanel() {
             What Ensemble cleaned up
           </button>
           {did && (
-            <ul aria-label="What Ensemble cleaned up" className="pb-2 pl-[22px]">
+            <ul aria-label="What Ensemble cleaned up" className="pb-2 pl-[1.375rem]">
               {v.did.slice(0, 12).map((d) => (
                 <li key={d.at} className="flex items-baseline gap-2 py-1.5 text-[12px] leading-[1.5]">
                   <Check aria-hidden className="size-3 shrink-0 translate-y-0.5 text-ok" />
