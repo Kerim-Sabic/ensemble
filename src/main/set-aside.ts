@@ -924,10 +924,11 @@ export interface Recovered {
  * Puts right what the app was closed in the middle of. A copy that was only moved goes back where it was; one that was
  * removed already is finished; one on its way back is finished or taken back to where it was set aside.
  */
-export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Recovered> {
+export async function recoverStep(j: Journal, stop?: () => boolean, again = false): Promise<Recovered> {
   if (j.step === 'returning' && !j.held) return returnBare(j)
   if (!HELD.test(j.held)) return {}
   const base = path.dirname(path.dirname(path.dirname(j.held)))
+  let listed = ''
   try {
     if (!(await there(base)) || !(await there(path.dirname(j.path)))) return { open: `The drive or folder ${(await there(base)) ? path.dirname(j.path) : base} is not there now. A work copy set aside on it is put right when it is back.` }
     if (j.step === 'dropping') {
@@ -962,6 +963,7 @@ export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Rec
     const admin = await pointer(j.held)
     let bytes = 0
     if (admin && (await there(path.join(admin, 'HEAD')))) {
+      listed = admin
       const env = { GIT_DIR: admin, GIT_WORK_TREE: j.held }
       const tracked = await listedByGit(j.held, env)
       const tree = await look(j.held, undefined, tracked)
@@ -981,6 +983,12 @@ export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Rec
     }
     return { gone: { bytes, held: heldFrom(j.held, await look(j.held, undefined, new Map()), [], about?.changed) ?? { dir: j.held, bytes: 0, files: 0, items: [], more: 0 } } }
   } catch (e) {
+    // A git that outlived the app may be taking the copy off its list at this very moment, which is what is left to do
+    // here too. Once that is through, what remains is looked at anew.
+    if (listed && !again) {
+      for (let k = 0; k < 8 && (await there(listed)); k++) await new Promise((r) => setTimeout(r, 250))
+      if (!(await there(listed))) return recoverStep(j, stop, true)
+    }
     return { open: `A work copy at ${j.step === 'returning' && !(await there(j.held)) ? j.path : j.held} could not be put right: ${(e as Error).message}` }
   }
 }
