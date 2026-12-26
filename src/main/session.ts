@@ -164,6 +164,8 @@ export interface SessionHost {
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
   /** Everything the agent's program reports, before it is shown. Between turns that is only what its helpers still do. */
   onStep?(session: AgentSession, ev: RuntimeEvent): void
+  /** The agent's own shell is about to run a command. Words: it is turned away with them (src/main/engine). */
+  engine?: { shell(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined }
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
   waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
@@ -1241,6 +1243,11 @@ export class AgentSession implements RuntimeHost {
 
   /** Stop disconnects the old provider even if its SDK already queued a callback.
    * While stopping, accept its final reply so the session can settle immediately. */
+  /** The agent's program, for what only it can do. */
+  get program(): AgentRuntime | null {
+    return this.runtime
+  }
+
   runtimeHost(): RuntimeHost {
     const lifetime = this.turnSignal
     return {
@@ -1267,6 +1274,7 @@ export class AgentSession implements RuntimeHost {
         this.heldOnce.add(found.key)
         return holdWords(found.usual, timeoutMs)
       },
+      shell: call => this.host.engine?.shell(this, call),
     }
   }
 
