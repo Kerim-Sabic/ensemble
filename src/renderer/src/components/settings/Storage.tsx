@@ -117,7 +117,7 @@ function PieceRow({ x, others }: { x: Piece; others: DiskView['others'] }) {
         {x.twin && <div className="mt-0.5 text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">Looks the same as {x.twin}</div>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <Button size="sm" variant="ghost" aria-label={`Show ${x.name} in its folder`} onClick={() => void api.showInFolder(x.at)}><FolderOpen aria-hidden className="size-3.5" /></Button>
+        <Button size="sm" variant="ghost" aria-label={`Show ${x.name} in its folder`} title="Show in its folder" onClick={() => void api.showInFolder(x.at)}><FolderOpen aria-hidden className="size-3.5" /></Button>
         {x.offer && to && (
           <Button size="sm" variant="ghost" disabled={!!busy} aria-label={`Move ${x.name} to ${to.name}`} onClick={() => void act('move', () => api.storageMove(x.id, to.at))}>
             {busy === 'move' ? <Spinner className="size-3" /> : <ArrowRight aria-hidden className="size-3.5" />} {busy === 'move' ? 'Moving…' : `To ${to.name}`}

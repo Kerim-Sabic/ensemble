@@ -23,9 +23,9 @@ export const logOf = (file: string): string => `${file}.log`
 export const oldLogOf = (file: string): string => `${file}.bak.log`
 
 const mark = (base: string, json: string): string => createHash('sha256').update(base).update(json).digest('hex').slice(0, 16)
-const head = (base: string, from?: string): string => JSON.stringify({ v: 1, base, from })
+export const head = (base: string, from?: string): string => JSON.stringify({ v: 1, base, from })
 /** A line of its own even when the one before it was cut off. */
-const pack = (base: string, json: string): string => `\n${mark(base, json)} ${json}\n`
+export const pack = (base: string, json: string): string => `\n${mark(base, json)} ${json}\n`
 
 function read(p: string): Log | null {
   let text: string

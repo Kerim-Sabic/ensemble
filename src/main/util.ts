@@ -53,7 +53,7 @@ interface Sum {
   cur: string
   prev?: string
 }
-const readSum = (file: string): Sum | null => {
+export const readSum = (file: string): Sum | null => {
   try {
     const v = JSON.parse(fs.readFileSync(`${file}.sum`, 'utf8')) as Sum
     return typeof v?.cur === 'string' && /^[0-9a-f]{64}$/.test(v.cur) ? v : null
@@ -68,7 +68,7 @@ interface Copy {
   mtime: number
 }
 /** Rows as the text of their file, each on a line of its own. It is the same JSON to every reader, and can be read a line at a time. */
-const LINE = ',\n'
+export const LINE = ',\n'
 const linesOf = (rows: unknown[]): string => `[${rows.map((r) => JSON.stringify(r)).join(LINE)}]`
 
 /** Transcripts read ahead of the moment they are needed (readAhead), each handed out once. */
