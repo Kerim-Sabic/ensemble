@@ -165,7 +165,13 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
           let changed = e.changed
           if (bytes >= least / 60 && (bytes >= least || INSTALLER.test(e.name))) {
             // A large one is asked for itself: it may take less than it is long, and its date has to be exact.
-            const st = fs.lstatSync(p, { throwIfNoEntry: false })
+            let st: fs.Stats | undefined
+            try {
+              st = fs.lstatSync(p, { throwIfNoEntry: false })
+            } catch {
+              // Windows does not answer for its page file. What may not be asked about is nobody's to clean either.
+              continue
+            }
             if (!st?.isFile() || cloud({ ...e, size: st.size, online: st.size > 4096 && st.blocks === 0 })) continue
             bytes = st.blocks ? st.blocks * 512 : st.size
             changed = st.mtimeMs

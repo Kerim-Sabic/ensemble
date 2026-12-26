@@ -8,7 +8,7 @@ import { minutesWords, winnable } from '../../src/shared/disk-map'
 import { CACHES, dockerBytes, programAt, runProgram, type Cache, type RunProgram } from '../../src/main/storage/caches'
 import { carryFile, recoverFile, type FileCarry } from '../../src/main/storage/carry'
 import { DiskMap, type MapHost } from '../../src/main/storage/map'
-import { windowsLister } from '../../src/main/storage/lister'
+import { windowsLister, type Ent } from '../../src/main/storage/lister'
 import { walk, type Root } from '../../src/main/storage/walk'
 import { folderIn, most, readRows } from '../../src/main/storage/writers'
 import { DAY, engine, link, MB, put, type Clocked } from './storage10-kit'
@@ -118,6 +118,47 @@ export async function explains(c: Ctx): Promise<void> {
       cut.end()
       check('a helper that is ended in the middle is no harm', (await half)[1].length === 1 && (await cut.list([path.join(y.home, 'Videos')]))[0].length === 1)
     }
+
+    // Many small folders, deep down, and a film near the top of the other drive.
+    const deep = new Map<string, Ent[]>()
+    const dir = (name: string): Ent => ({ name, dir: true, size: 0, changed: 0 })
+    const top = path.join(y.root, 'invented')
+    for (let i = 0, at = path.join(top, 'a'); i < 60; i++, at = path.join(at, 'x')) deep.set(at, [dir('x'), ...Array.from({ length: 40 }, (_, n) => dir(`s${n}`))])
+    deep.set(top, [dir('a')])
+    deep.set(path.join(top, 'other'), [dir('Videos')])
+    deep.set(path.join(top, 'other', 'Videos'), [dir('2025')])
+    const film = long(path.join(top, 'other', 'Videos'), '2025/long.mov', 2 * MB)
+    deep.set(path.dirname(film), [{ name: 'long.mov', dir: false, size: 2 * MB, changed: 1 }])
+    let when = 0
+    const wide = await walk([{ id: 'home', dir: top, how: 'sort' }, { id: 'drive', dir: path.join(top, 'other'), how: 'sort' }], { skip: new Set(), big: BIG, rest: async () => true, progress: (x) => void (when ||= x.big.length ? x.seen : 0), lister: { list: async (dirs) => dirs.map((d) => deep.get(d) ?? []), end: () => undefined } })
+    check('large things near the top of any drive are found before the many small folders below', wide.seen > 2000 && when > 0 && when < 400, `${when} of ${wide.seen}`)
+
+    // Windows does not even say how large its page file is.
+    const real = fs.lstatSync
+    const shut = long(top, 'pagefile.sys', 2 * MB)
+    const list = new Map([[top, [{ name: 'pagefile.sys', dir: false, size: 2 * MB, changed: 1 }, dir('other')]], ...[...deep].filter(([k]) => k !== top)])
+    fs.lstatSync = ((p: string, o: never) => {
+      if (p === shut) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+      return real(p, o)
+    }) as typeof fs.lstatSync
+    const past = await walk([{ id: 'drive', dir: top, how: 'sort' }], { skip: new Set(), big: BIG, rest: async () => true, progress: () => undefined, lister: { list: async (dirs) => dirs.map((d) => list.get(d) ?? []), end: () => undefined } }).finally(() => { fs.lstatSync = real })
+    same('a file the system keeps to itself does not end the look', past.big.map((b) => path.basename(b.at)), ['long.mov'])
+    let looks = 0
+    const halted = new DiskMap({ ...y.host, dataDir: path.join(y.root, 'broken'), changed: () => void looks++ })
+    ;(halted as unknown as { walkIt: () => Promise<null> }).walkIt = async () => null
+    await halted.look()
+    const once = looks
+    for (let i = 0; i < 3; i++) await halted.view()
+    check('a look that broke off is not begun again by every glance at the page', once > 0 && looks === once && !halted.looking, `${once} ${looks}`)
+    await halted.view(true)
+    check('but by a press on Look again', looks > once)
+    await halted.dispose()
+
+    let shown = 0
+    const demo = new DiskMap({ ...y.host, demo: true, roots: undefined, caches: undefined, run: undefined, writer: undefined, changed: () => void shown++ })
+    await demo.look()
+    check('the demo shows an invented computer and never looks at a real folder', !demo.looking && shown === 0 && (await demo.view(true)).piles.some((x) => x.title === 'Downloads npm keeps') && fs.existsSync(path.join(y.data, 'disk-map.json')) === false)
+    await demo.dispose()
 
     await y.map.look()
     const v = await y.map.view()

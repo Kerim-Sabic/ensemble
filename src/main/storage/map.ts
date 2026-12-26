@@ -69,7 +69,9 @@ function workerFile(): string | null {
 export class DiskMap {
   private kept: Kept
   private looking = false
-  private worker: Worker | null = null
+  private readonly workers = new Set<Worker>()
+  /** A look that broke off is not begun again by every glance at the page. */
+  private brokeAt = -Infinity
   private closed = false
   private who: Writer | null = null
   private whoAt = -Infinity
@@ -156,18 +158,24 @@ export class DiskMap {
     this.looking = true
     this.host.changed()
     try {
-      const later = Promise.all([this.slow(), this.onDemand()])
       void this.docker()
       const part = (found: Found): void => {
         this.kept.found = this.merge(found)
         this.host.changed()
       }
-      const first = await this.walkIt({ roots: this.quick(), skip: [] }, part)
-      if (!first || this.closed) return
-      part(first)
-      const [roots, skip] = await later
-      const rest = await this.walkIt({ roots, skip: [...skip, ...[...this.quick(), ...this.temps()].map((r) => finish(path.resolve(r.dir)))] }, (f) => part({ ...f, sums: first.sums }))
-      if (!rest || this.closed) return
+      // Side by side: what a press can win, and the large things near the top of every drive. Neither waits for the other.
+      const quick = this.quick()
+      let a = nothingFound()
+      let b = nothingFound()
+      const both = (): void => part({ ...b, sums: a.sums, seen: a.seen + b.seen })
+      const [first, rest] = await Promise.all([
+        this.walkIt({ roots: quick, skip: [] }, (f) => (a = f, both())),
+        Promise.all([this.slow(), this.onDemand()]).then(([roots, skip]) => this.walkIt({ roots, skip: [...skip, ...[...quick, ...this.temps()].map((r) => finish(path.resolve(r.dir)))] }, (f) => (b = f, both()))),
+      ])
+      if (!first || !rest || this.closed) {
+        this.brokeAt = performance.now()
+        return
+      }
       const most = { ...rest, sums: first.sums, seen: first.seen + rest.seen }
       this.kept.found = most
       this.kept.at = this.now()
@@ -202,7 +210,7 @@ export class DiskMap {
     }
     return new Promise((done) => {
       const w = new Worker(file, { workerData: job, resourceLimits: { maxOldGenerationSizeMb: 512 } })
-      this.worker = w
+      this.workers.add(w)
       w.unref()
       w.on('message', (m: FromMapWorker) => {
         if (m.ev === 'part') return part(m.found)
@@ -214,7 +222,7 @@ export class DiskMap {
         done(null)
       })
       w.on('exit', () => {
-        if (this.worker === w) this.worker = null
+        this.workers.delete(w)
         done(null)
       })
     })
@@ -354,7 +362,7 @@ export class DiskMap {
     const disks = this.host.roots ? [] : (await s.drives()).map(finish)
     await s.glance([this.host.dataDir, this.home, ...disks, ...this.host.folders()])
     const { drives, did } = s.view()
-    if (again || this.kept.at === null || this.now() - this.kept.at > DAY) void this.look().catch((e: Error) => console.error('[storage]', e.message))
+    if (again || ((this.kept.at === null || this.now() - this.kept.at > DAY) && performance.now() - this.brokeAt > 10 * 60_000)) void this.look().catch((e: Error) => console.error('[storage]', e.message))
     const fills = drives.some((d) => d.perHour > GB || d.level === 'tight' || d.level === 'full')
     if (fills) void this.asking()
     const piles = this.piles()
@@ -541,7 +549,7 @@ export class DiskMap {
 
   async dispose(): Promise<void> {
     this.closed = true
-    await this.worker?.terminate()
+    await Promise.all([...this.workers].map((w) => w.terminate()))
     await this.acting.catch(() => undefined)
   }
 }
