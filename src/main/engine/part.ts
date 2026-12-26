@@ -61,6 +61,8 @@ export interface EngineHost {
   evidence(chatId: string, ref: EvidenceRef): Promise<Evidence>
   /** What the chat has to show: opening a page and looking at it. */
   results(): import('../preview/results').Results
+  /** Asked before anything big is written, and where temporary things go. */
+  storage(): import('../storage/storage').Storage
   /** How long commands take in a project. */
   times(): import('../command-times').CommandTimes
   /** The chat's rows of an agent. */
