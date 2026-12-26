@@ -1,8 +1,8 @@
 // What the stage shows when it is not a page: nothing yet (and how to start the project), a picture, a video, a
 // sound, a document or a table. Built from the parts the chat already uses for the same things.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AppWindow, AudioLines, ExternalLink, FileText, Film, FolderOpen, GripVertical, Image as ImageIcon, MessageSquarePlus, PanelTop, Play, Square, Table2 } from 'lucide-react'
-import type { DevRun, ResultState, Shown, ShownKind, ShownVersion } from '@shared/preview'
+import type { ResultState, Shown, ShownKind } from '@shared/preview'
 import { api, baseName, cn } from '@/lib/util'
 import { useStore } from '@/store'
 import { AudioPlayer, claim } from '../Media'
@@ -11,7 +11,7 @@ import { viewFrom } from '../Viewer'
 import { seedComposer } from '../chat/Composer'
 import { Button, Spinner } from '../ui'
 import { engine } from './engine'
-import { fixRequest, parseTable, whyFailed, type Area } from './logic'
+import { fixRequest, parseTable, whyFailed } from './logic'
 
 export const KIND_ICON: Record<ShownKind, typeof PanelTop> = { page: PanelTop, app: AppWindow, picture: ImageIcon, video: Film, audio: AudioLines, document: FileText, table: Table2 }
 
@@ -138,7 +138,7 @@ export function Divider({ at, onMove, className, style }: { at: number; onMove(a
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(at * 100)}
-        aria-valuetext={`${Math.round(at * 100)}% of the older version`}
+        aria-valuetext={`${Math.round(at * 100)}% as it was then`}
         onKeyDown={(e) => {
           const d = e.key === 'ArrowLeft' ? -0.05 : e.key === 'ArrowRight' ? 0.05 : e.key === 'Home' ? -1 : e.key === 'End' ? 1 : 0
           if (d) { e.preventDefault(); e.stopPropagation(); onMove(clamp(at + d)) }
@@ -155,12 +155,12 @@ export function Divider({ at, onMove, className, style }: { at: number; onMove(a
   )
 }
 
-export function Sides({ at, before, now }: { at: number; before: number; now: number }) {
-  const tag = 'absolute top-2 rounded-[6px] bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white'
+export function Sides({ at, before }: { at: number; before: string }) {
+  const tag = 'absolute top-2 max-w-[45%] truncate rounded-[6px] bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white'
   return (
     <>
-      {at > 0.14 && <span className={cn(tag, 'left-2')}>Version {before}</span>}
-      {at < 0.86 && <span className={cn(tag, 'right-2')}>Now, version {now}</span>}
+      {at > 0.14 && <span className={cn(tag, 'left-2')}>{before}</span>}
+      {at < 0.86 && <span className={cn(tag, 'right-2')}>Now</span>}
     </>
   )
 }
@@ -188,51 +188,18 @@ function OpenCard({ shown, why }: { shown: Shown; why: string }) {
   )
 }
 
-function Picture({ shown, old, kept, compare, stage }: { shown: Shown; old: ShownVersion | null; kept?: string; compare: boolean; stage: Area }) {
-  const img = useRef<HTMLImageElement>(null)
-  const [at, setAt] = useState(0.5)
-  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
-  const then = old && (old.files?.[0] && kept ? `${kept}/${old.files[0].h}` : old.look)
-  const measure = (): void => {
-    const el = img.current
-    const host = el?.parentElement
-    if (!el || !host) return
-    const r = el.getBoundingClientRect()
-    const h = host.getBoundingClientRect()
-    setBox({ x: r.left - h.left, y: r.top - h.top, w: r.width, h: r.height })
-  }
-  const both = !!old && compare
-  useEffect(measure, [stage.w, stage.h, both])
-  const now = `${api.fileUrl(shown.full!)}?v=${shown.at}`
-  // An older one on its own stands in its own shape; held against now, both stand in the same place.
-  if (old && !compare)
-    return (
-      <div className="relative grid h-full place-items-center overflow-hidden bg-surface-2 p-5" data-rv-then={old.v}>
-        {then ? <img key={then} src={api.fileUrl(then)} alt={`${shown.title}, version ${old.v}`} draggable={false} className="max-h-full max-w-full rounded-[8px] object-contain shadow-float" /> : <p className="text-[13px] text-ink-3">Nothing was kept of this version.</p>}
-      </div>
-    )
+function Picture({ shown }: { shown: Shown }) {
   return (
     <div className="relative grid h-full place-items-center overflow-hidden bg-surface-2 p-5">
       <img
-        ref={img}
         key={shown.at}
-        src={now}
+        src={`${api.fileUrl(shown.full!)}?v=${shown.at}`}
         alt={shown.title}
         data-view-path={shown.full}
         draggable={false}
-        onLoad={measure}
-        onClick={(e) => !both && viewFrom(e.currentTarget, shown.full!)}
-        className={cn('rv-arrive max-h-full max-w-full rounded-[8px] object-contain shadow-float', !both && 'cursor-zoom-in')}
+        onClick={(e) => viewFrom(e.currentTarget, shown.full!)}
+        className="rv-arrive max-h-full max-w-full cursor-zoom-in rounded-[8px] object-contain shadow-float"
       />
-      {both && box && (
-        <>
-          <div className="pointer-events-none absolute overflow-hidden rounded-[8px]" style={{ left: box.x, top: box.y, width: box.w, height: box.h }}>
-            {then && <img src={api.fileUrl(then)} alt={`Version ${old.v}`} className="absolute inset-0 size-full bg-surface-2 object-contain" style={{ clipPath: `inset(0 ${(1 - at) * 100}% 0 0)` }} />}
-            <Sides at={at} before={old.v} now={shown.version} />
-          </div>
-          <Divider at={at} onMove={setAt} style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />
-        </>
-      )}
     </div>
   )
 }
@@ -277,19 +244,9 @@ function Reading({ chatId, shown }: { chatId: string; shown: Shown }) {
   )
 }
 
-/** A document, a table, a film or a sound: how an older one was is known by its picture alone, when there is one. */
-function OldFile({ shown, old }: { shown: Shown; old: ShownVersion }) {
-  return (
-    <div className="grid h-full place-items-center bg-surface-2 p-5" data-rv-then={old.v}>
-      {old.look ? <img src={api.fileUrl(old.look)} alt={`${shown.title}, version ${old.v}`} className="max-h-full max-w-full rounded-[8px] object-contain shadow-float" /> : <p className="text-[13px] text-ink-3">Nothing was kept of this version.</p>}
-    </div>
-  )
-}
-
-export function FileStage({ chatId, shown, old, kept, compare, stage }: { chatId: string; shown: Shown; /** An older version in its place, or beside it. */ old: ShownVersion | null; kept?: string; compare: boolean; stage: Area }) {
+export function FileStage({ chatId, shown }: { chatId: string; shown: Shown }) {
   if (!shown.full) return <OpenCard shown={shown} why="This file is no longer where it was." />
-  if (shown.kind === 'picture') return <Picture shown={shown} old={old} kept={kept} compare={compare} stage={stage} />
-  if (old) return <OldFile shown={shown} old={old} />
+  if (shown.kind === 'picture') return <Picture shown={shown} />
   if (shown.kind === 'video') {
     return (
       <div className="grid h-full place-items-center bg-surface-2 p-5">

@@ -30,6 +30,7 @@ import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
 import { openSide } from './side/thread'
+import { backInTime } from './time/state'
 import { plain } from './auto/plain'
 import { UltraGlyph } from './ultra/Ultra'
 import { RemoteSection } from './remote/RemoteSection'
@@ -1043,7 +1044,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
   {
     where: 'In Live',
     keys: [
-      { keys: ['Space'], what: 'Replay the work, or pause' },
+      { keys: ['Space'], what: 'Play the work, or pause' },
       { keys: ['←', '→'], what: 'The step before, or the next one' },
       { keys: ['1', '…', '9'], what: 'An agent’s window large' },
     ],
@@ -1361,8 +1362,8 @@ export function Palette() {
             <Command.Item className={itemClass} value="studio review video clip movie film markers timing animation" onSelect={() => setModal({ kind: 'studio', chatId })}>
               <Clapperboard /> Studio · Review video
             </Command.Item>
-            <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
-              <History /> Time machine
+            <Command.Item className={itemClass} value="go back to an earlier moment time machine history restore checkpoint changes undo versions compare replay files line of time" onSelect={go(() => void backInTime(chatId))}>
+              <History /> Go back to an earlier moment
             </Command.Item>
             <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
               <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['Alt', 'Enter']} />

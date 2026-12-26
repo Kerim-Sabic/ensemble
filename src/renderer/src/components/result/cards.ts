@@ -50,8 +50,7 @@ export function pictureOf(shown: Shown[], it: { ts: number; input?: unknown }): 
 /** What was found when the app opened it. An older version says nothing: a newer one took its place, and is the one to fix. */
 export const lookOf = (m: MadeThing): Finding[] | undefined => (m.newest ? m.at.found : undefined)
 
-/** "Version 2 · Main". An older one says what opening it leads to. */
+/** Who made it. An older one says that opening it shows a newer one. */
 export function madeLine(m: MadeThing): string {
-  const v = m.at.v > 1 ? `Version ${m.at.v}` : m.newest ? 'First version' : 'Version 1'
-  return [v, m.at.by].filter(Boolean).join(' · ')
+  return [m.newest ? '' : 'Changed since', m.at.by].filter(Boolean).join(' · ')
 }

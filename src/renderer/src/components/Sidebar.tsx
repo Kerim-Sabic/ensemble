@@ -7,6 +7,7 @@ import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '
 import { supplyNow, supplyWords } from '@shared/failover'
 import { leadOf, placedAt, useAccounts, useLiveByChat, useStore, isGlobalView, useWorkByAccount, useWorkSummary } from '@/store'
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
+import { backInTime } from './time/state'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from './ui'
 import { BudgetMeter, Orb, OrbStack } from './Orb'
 import { resetsTip } from './Resets'
@@ -232,9 +233,9 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
                 </MenuItem>
                 <MenuItem icon={<History className="size-3.5" />} onSelect={async () => {
                   await openChat(chat.id)
-                  if (useStore.getState().loaded[chat.id]) setModal({ kind: 'history', chatId: chat.id })
+                  if (useStore.getState().loaded[chat.id]) void backInTime(chat.id)
                 }}>
-                  Time machine
+                  Go back to an earlier moment
                 </MenuItem>
                 <MenuSeparator />
                 <MenuLabel>File under</MenuLabel>

@@ -380,13 +380,6 @@ export function linkParts(raw: string): LinkParts | null {
   }
 }
 
-/** The request that asks for an older version, for when its files were not kept or somebody is at work on them. */
-export function askForVersion(s: Shown, v: ShownVersion): string {
-  const d = new Date(v.at)
-  const at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  return `Please bring back version ${v.v} of "${quoted(s.title)}" (${s.path || s.url || s.title}), ${v.by ? `the one by ${v.by} ` : ''}from ${at}.${v.look ? ` This is how it looked: ${v.look}` : ''}`
-}
-
 /** Words out of an answer, as a quote with room for the person's own under it. A long one keeps its beginning and its end. */
 export function quoteOf(text: string, most = 900): string {
   const t = text.replace(/\r/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
@@ -406,9 +399,9 @@ export function ago(at: number, now: number): string {
   return d === 1 ? 'yesterday' : `${d} days ago`
 }
 
-/** "Version 2 · Main, just now". */
+/** "Updated · Main, just now". */
 export function versionLine(s: Pick<Shown, 'version' | 'by' | 'at'>, now: number): string {
-  return `${s.version > 1 ? `Version ${s.version}` : 'First version'} · ${s.by ? `${s.by}, ` : ''}${ago(s.at, now)}`
+  return `${s.version > 1 ? 'Updated' : 'New'} · ${s.by ? `${s.by}, ` : ''}${ago(s.at, now)}`
 }
 
 export type Arrival =
@@ -427,7 +420,7 @@ export function arrival(prev: Shown[] | null, next: Shown[], current: { id: stri
   const mine = next.find((s) => s.id === current.id)
   if (mine && mine.version > current.version) {
     const back = mine.versions?.find((v) => v.v === mine.version)?.back
-    const line = back ? `Version ${back} is back, as version ${mine.version}` : versionLine(mine, now)
+    const line = back ? 'It is as it was before' : versionLine(mine, now)
     return busy ? { kind: 'wait', shownId: mine.id, chip: 'Newer version', other: false } : { kind: 'show', shownId: mine.id, line, other: false }
   }
   const top = next[0]
