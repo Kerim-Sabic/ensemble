@@ -250,8 +250,8 @@ export function foldersOf(tracked: Iterable<string>): Set<string> {
   return out
 }
 
-/** Walks a folder without entering a single link. Reading only. `tracked`: the files git has; everything else is counted under `items`. */
-export async function look(root: string, stop?: () => boolean, tracked?: Tracked): Promise<Tree> {
+/** Walks a folder without entering a single link. Reading only. `tracked`: the files git has; everything else is counted under `items`. `each`: is shown every entry. */
+export async function look(root: string, stop?: () => boolean, tracked?: Tracked, each?: (rel: string, st: fs.Stats) => void): Promise<Tree> {
   const t: Tree = { bytes: 0, files: 0, newest: 0, mark: '', links: [], items: new Map(), seen: new Map(), nested: [], odd: null }
   const dirs = foldersOf(tracked?.keys() || [])
   // Order does not matter to the mark: entries are read side by side.
@@ -274,6 +274,7 @@ export async function look(root: string, stop?: () => boolean, tracked?: Tracked
         const at = path.join(dir, d.name)
         const r = rel ? `${rel}/${d.name}` : d.name
         const st = await fs.promises.lstat(at)
+        each?.(r, st)
         const h = createHash('md5').update(`${r}\0${st.isDirectory() ? 'd' : `${st.size}\0${st.mtimeMs}`}`).digest()
         for (let k = 0; k < 16; k++) sum[k] ^= h[k]
         if (st.isSymbolicLink() || d.isSymbolicLink()) {

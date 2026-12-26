@@ -7,6 +7,7 @@ import {
 } from '@shared/work-copies'
 import type { TaskWorktree } from '@shared/types'
 import { finish, git, keyOf, there } from './copy-base'
+import { countTime, isCounted, type Counted } from './sure-time'
 import { clearPlace, dropHeld, holdingOf, recoverStep, strays, unpin } from './set-aside'
 import { readJson, uid, writeJson } from './util'
 import {
@@ -27,8 +28,6 @@ const FIRST_MS = 8 * MINUTE
 /** With little room on the drive the next look comes after this long instead of a day. The rules stay the same. */
 const LOW_DISK_MS = 60 * MINUTE
 const HISTORY_KEPT = 1000
-/** Only this much of the time the computer was off is counted at once: the clock is the only witness of it. */
-const OFF_MS = DAY
 
 export interface CopiesHost {
   dataDir: string
@@ -59,7 +58,7 @@ interface Saved {
   offered?: boolean
   journals: Journal[]
   /** The clock and the time since the computer started, when time was last counted. */
-  clock?: { wall: number; up: number; gift: number }
+  clock?: Counted
   history: RemovedCopy[]
 }
 
@@ -103,7 +102,7 @@ export class WorkCopies {
     this.saved = {
       v: 2, lastRun: typeof raw.lastRun === 'number' ? raw.lastRun : undefined, lastLook: typeof raw.lastLook === 'number' ? raw.lastLook : undefined, offered: raw.offered === true || undefined,
       journals: (Array.isArray(raw.journals) ? raw.journals : []).filter(isJournal),
-      clock: raw.clock && [raw.clock.wall, raw.clock.up, raw.clock.gift].every((x) => Number.isFinite(x)) ? raw.clock : undefined,
+      clock: isCounted(raw.clock) ? raw.clock : undefined,
       history: Array.isArray(raw.history) ? raw.history.filter((r) => r && typeof r.path === 'string' && typeof r.sha === 'string') : [],
     }
   }
@@ -182,28 +181,9 @@ export class WorkCopies {
 
   // ───────────── the 30 days ─────────────
 
-  /**
-   * Counts the time that has surely passed. While the computer runs, its own running time says so, whatever happens to
-   * the clock. For the time it was off there is only the clock, so at most one day of that counts at once, and the
-   * longest such stretch is waited for once more. A clock that is wrong or was changed makes this late, never early.
-   */
+  /** Counts the time that has surely passed (sure-time.ts). */
   private count(): void {
-    const wall = this.now()
-    const up = this.up()
-    const was = this.saved.clock
-    const list = this.saved.history.filter(running)
-    this.saved.clock = { wall, up, gift: was?.gift ?? 0 }
-    if (!was || !list.length) return
-    const sure = up >= was.up ? up - was.up : up
-    const off = up >= was.up ? 0 : Math.min(OFF_MS, Math.max(0, wall - was.wall - sure))
-    if (up < was.up) this.saved.clock.gift = off
-    // The clock went back while the computer ran: it had been ahead, and what it was believed for is taken back.
-    const wrong = up >= was.up && wall - was.wall < sure - 3_600_000 ? was.gift : 0
-    if (wrong) this.saved.clock.gift = 0
-    for (const r of list) {
-      r.aged = Math.max(0, (r.aged || 0) - wrong) + sure + off
-      if (off) r.trusted = Math.max(r.trusted || 0, off)
-    }
+    this.saved.clock = countTime(this.saved.clock, this.now(), this.up(), this.saved.history.filter(running))
   }
 
   /** While nobody works: takes note of how each folder set aside looks, and deletes the ones whose time is over. */
@@ -548,14 +528,23 @@ export class WorkCopies {
    * and with the first button: the ones that are certain. `only`: folders the person saw listed as looking like the
    * app's, and chose to remove.
    */
-  clean(by: 'app' | 'button', only?: string[]): Promise<CopiesResult> {
-    return (this.run ??= this.cleanNow(by === 'app', only).finally(() => {
+  clean(by: 'app' | 'button', only?: string[], enough?: (freed: number) => boolean): Promise<CopiesResult> {
+    return (this.run ??= this.cleanNow(by === 'app', only, enough).finally(() => {
       this.run = undefined
       this.changed(true)
     }))
   }
 
-  private async cleanNow(auto: boolean, only?: string[]): Promise<CopiesResult> {
+  /**
+   * A drive is short and a job waits for room. By the same rules as every other clean-up, and like that one only once
+   * the person has agreed to it; it goes on while others work, as the button does. Asked before each copy whether there is `enough`.
+   */
+  async forRoom(enough: (freed: number) => boolean): Promise<CopiesResult> {
+    if (this.closed || this.host.demo || cleanDays(this.host.days()) === null) return { removed: 0, bytes: 0, later: 0, skipped: [] }
+    return this.clean('button', undefined, enough)
+  }
+
+  private async cleanNow(auto: boolean, only?: string[], enough?: (freed: number) => boolean): Promise<CopiesResult> {
     const out: CopiesResult = { removed: 0, bytes: 0, later: 0, skipped: [] }
     this.trouble = undefined
     await this.recover()
@@ -566,14 +555,14 @@ export class WorkCopies {
     const hold = (): string | null => (this.closed ? 'The app is closing.' : auto && this.host.busy() ? 'Somebody started working.' : auto && cleanDays(this.host.days()) === null ? 'Cleaning up was turned off.' : null)
     const needs = new Map<string, Needs>()
     for (const c of this.copies.filter((x) => (wanted ? x.code === 'unclaimed' && wanted.has(path.resolve(x.path)) : x.verdict === 'safe'))) {
-      if (hold()) break
+      if (hold() || enough?.(out.bytes)) break
       await this.prepared()
       let n = needs.get(c.repo)
       if (!n) {
         const [repo] = await repositories([c.repo])
         if (repo) needs.set(c.repo, (n = new Needs(repo, this.known(), this.copies.map((x) => x.path))))
       }
-      const r = await this.alone(() => this.one(c, wanted ? 'person' : 'app', hold, n, { auto }))
+      const r = await this.alone(() => this.one(c, wanted ? 'person' : 'app', hold, n, { auto: auto || !!enough }))
       if (r.ok) {
         out.removed++
         out.bytes += r.bytes

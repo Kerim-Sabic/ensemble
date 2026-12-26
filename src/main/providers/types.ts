@@ -142,6 +142,8 @@ export interface RuntimeHost {
    * a turn: it usually takes longer here (src/shared/command-times.ts).
    */
   slowCommand?(command: string, timeoutMs: number): string | undefined
+  /** The agent's own shell is about to run a command. Words back turn it away: it belongs in the team's `run` tool (src/main/engine). */
+  shell?(call: { command: string; background: boolean; timeoutMs?: number }): string | undefined
 }
 
 /** What a tool hands back: words, and sometimes pictures for the model to look at. */
