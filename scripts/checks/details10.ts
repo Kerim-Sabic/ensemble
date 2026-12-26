@@ -23,6 +23,10 @@ export default async function details10({ check, same, pause, until, freshHub, w
   // ───────────── one press answers ─────────────
   same('answers: one question with one choice takes one press; several choices and several questions do not', [onePress(ask('Which colour?')), onePress(ask('Which colours?', ['a', 'b'], { multiSelect: true })), onePress([...ask('Colour?'), ...ask('Size?')]), onePress(ask('Which?', []))], [true, false, false, false])
   same('answers: anything that sounds final is still picked first and then sent', [onePress(ask('Delete the old database?', ['Yes', 'No'])), onePress(ask('What next?', ['Publish it', 'Wait'])), onePress(ask('How should I go on?', ['Keep', 'Overwrites the file'])), onePress([{ question: 'Which plan?', options: [{ label: 'Plan A', description: 'sends the mail to everyone' }] }])], [false, false, false, false])
+  const final = ['Deleting the old rows is next, fine?', 'Is removing it right?', 'Was the order cancelled?', 'It is overwritten then, fine?', 'Can it be sent?', 'Dropping the table, yes?', 'Start the deployment?', 'This can’t be undone. Go on?', 'Datenbank löschen?', 'Izbriši bazu?']
+  same('answers: a word that sounds final counts in every form, and a text with letters English does not have is never judged', final.filter((q) => onePress(ask(q))), [])
+  const plain = ['Postgres or SQLite?', 'A dropdown or tabs?', 'Show the bookmarks “first”, or last?', 'Is the payload small – or large?', 'Which signal colour?']
+  same('answers: words that only begin like one of them still take one press', plain.filter((q) => !onePress(ask(q))), [])
   same('answers: the time to take it back is five seconds', TAKE_BACK_MS, 5000)
   const given: string[] = []
   const held = new HeldAnswers(60)

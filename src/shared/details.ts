@@ -14,8 +14,14 @@ export const startsMessage = (e: { key: string; ctrlKey: boolean; metaKey: boole
 /** How long a pressed answer can still be taken back. */
 export const TAKE_BACK_MS = 5000
 
-/** Words about things that cannot be taken back once an agent has done them. */
-const FINAL = /\b(delete|erase|remove|drop|wipe|purge|destroy|overwrite|replace|reset|discard|uninstall|revoke|publish|post|send|e-?mail|deploy|release|push|force|merge|migrate|pay|buy|purchase|order|book|charge|spend|subscribe|cancel|submit|sign|transfer|go live|permanent(ly)?|irreversibl[ey]|cannot be undone)(s|d|ed|ing)?\b/i
+/** Words about things that cannot be taken back once an agent has done them, in every form they are used in. */
+const FINAL = new RegExp(
+  String.raw`\b(?:(?:delet|eras|remov|wip|purg|overwrit|replac|revok|releas|forc|merg|migrat|purchas|charg|subscrib)(?:es?|ed|al|ing|ions?|ten)` +
+  String.raw`|(?:drop|destroy|reset|discard|uninstall|publish|post|send|e-?mail|deploy|push|pay|buy|order|book|spend|cancel|submit|sign|transfer)(?:e?s|[plrt]?(?:ed|ing)|ments?|lation)?` +
+  String.raw`|sent|paid|bought|spent|overwrote|submission|go(?:es|ing)? live|permanent(?:ly)?|irreversibl[ey]|(?:cannot|can not|can['’]t) be (?:undone|taken back))\b`, 'i')
+
+/** A letter English does not have: the words above say nothing about such a text, so it counts as final. */
+const FOREIGN = /(?![\x00-\x7f])\p{L}/u
 
 export interface Asked {
   question: string
@@ -30,7 +36,8 @@ export interface Asked {
 export const onePress = (questions: Asked[]): boolean => {
   const [q] = questions
   if (questions.length !== 1 || !q || q.multiSelect || !q.options.length) return false
-  return !FINAL.test([q.question, ...q.options.flatMap((o) => [o.label, o.description || ''])].join('\n'))
+  const words = [q.question, ...q.options.flatMap((o) => [o.label, o.description || ''])].join('\n')
+  return !FINAL.test(words) && !FOREIGN.test(words)
 }
 
 /** Answers on their way: pressed, and not yet given. Lives outside the card, which may scroll away meanwhile. */
