@@ -43,6 +43,11 @@ export interface EngineHost {
   ask(who: Who, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string }>
   /** Set in a chat nobody is watching: every command goes through its `check` first, as a shell does. */
   gate(who: Who): ToolGate | undefined
+  /**
+   * What a command would really touch, before it runs: a sentence when it may not. The person may be asked for it
+   * (src/shared/reach.ts).
+   */
+  reach?(who: Who, command: string, cwd: string): Promise<string | null | undefined>
   /** What the agent's row says it waits for, and since when, or nothing. */
   waitsFor(who: Who, what: { what: string; since: number }[]): void
   /** The agent's running program, for what only it can do (Codex's `command/exec`). */

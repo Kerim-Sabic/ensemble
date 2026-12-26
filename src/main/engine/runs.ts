@@ -194,9 +194,11 @@ export class Runs implements RunsPart {
       if (right.ask) {
         const r = await this.host.ask(who, { toolName: 'Bash', title: '', detail: what, input: { command, description: what, ...(cwd !== base ? { cwd } : {}) }, canRemember: false, signal: signal ?? new AbortController().signal, personOnly: right.personOnly })
         if (r.decision === 'deny') return no(r.note ? `Not started: ${r.note}` : 'The person said no to this command.')
-        const still = this.engine.may(job.id)
-        if (signal?.aborted || typeof still === 'string') return no(`Not started. ${typeof still === 'string' ? still : 'This work was stopped.'}`)
       }
+      const far = await this.host.reach?.(who, command, cwd)
+      if (far) return no(far)
+      const after = this.engine.may(job.id)
+      if (signal?.aborted || typeof after === 'string') return no(`Not started. ${typeof after === 'string' ? after : 'This work was stopped.'}`)
       const made = this.make(job, { by: who.agentId, taskId, command, cwd, what, again: call.again === true, level: may.permission })
       if (typeof made === 'string') return no(made)
       x = made

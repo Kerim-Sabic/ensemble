@@ -39,7 +39,15 @@ async function clean(work: (c: Ctx) => Promise<void>, c: Ctx): Promise<void> {
     await work(c)
   } finally {
     // What a check that failed left running ends when its folder goes (keeper-script.ts).
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+    for (let i = 0; ; i++) {
+      try {
+        await fs.promises.rm(root, { recursive: true, force: true })
+        break
+      } catch (e) {
+        if (i > 60) throw e
+        await wait(250)
+      }
+    }
   }
 }
 
