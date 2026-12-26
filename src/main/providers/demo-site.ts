@@ -224,7 +224,8 @@ export interface SiteFile { file: string; content: string }
 const reworded = new Map<string, [string, string][]>()
 
 /** The files of one version, written to disk. The first is the page itself. What the person asked for in between stays. */
-export function writeDemoSite(cwd: string, version: 1 | 2): SiteFile[] {
+/** `write` false: only says what it would write, for a step that then writes each file itself (`putDemoFile`). */
+export function writeDemoSite(cwd: string, version: 1 | 2, write = true): SiteFile[] {
   const dir = demoSiteDir(cwd)
   const files: SiteFile[] = [
     { file: path.join(dir, 'pricing.html'), content: page(version) },
@@ -240,18 +241,31 @@ export function writeDemoSite(cwd: string, version: 1 | 2): SiteFile[] {
     for (const [was, now] of reworded.get(dir) || []) files[0].content = files[0].content.replace(was, () => now)
   } else reworded.delete(dir)
   // The page last: what it links to is there when it is read again. What did not change is not touched: nobody wrote it.
-  for (const f of [...files].reverse()) if (!fs.existsSync(f.file) || fs.readFileSync(f.file, 'utf8') !== f.content) fs.writeFileSync(f.file, f.content, 'utf8')
+  if (write) for (const f of [...files].reverse()) putDemoFile(f)
   return files
+}
+export const putDemoFile = (f: SiteFile): void => { if (!fs.existsSync(f.file) || fs.readFileSync(f.file, 'utf8') !== f.content) fs.writeFileSync(f.file, f.content, 'utf8') }
+
+/** With ENSEMBLE_DEMO_WRITES, in a project made for trying things: a step that says it wrote a file has really written it. */
+export function landDemo(cwd: string, name: string, input: { file_path?: string; content?: string; old_string?: string; new_string?: string }): void {
+  if (process.env.ENSEMBLE_DEMO_WRITES !== '1' || !input.file_path || demoSiteDir(cwd) !== path.join(cwd, 'site')) return
+  const full = path.resolve(input.file_path)
+  const rel = path.relative(cwd, full)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return
+  const was = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null
+  const now = name === 'Write' ? input.content : was?.includes(input.old_string || '\0') ? was.replace(input.old_string!, () => input.new_string || '') : undefined
+  if (now === undefined) return
+  fs.mkdirSync(path.dirname(full), { recursive: true })
+  fs.writeFileSync(full, now, 'utf8')
 }
 
 /** Lets the plans stand below each other where there is no room beside. Null when they do already. */
-export function fitDemoSite(cwd: string): { file: string; old: string; new: string } | null {
+export function fitDemoSite(cwd: string): { file: string; old: string; new: string; put(): void } | null {
   const file = path.join(demoSiteDir(cwd), 'pricing.css')
   const style = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
   const [old, fits] = COLUMNS.map((c) => `grid-template-columns: ${c};`)
   if (!style.includes(old)) return null
-  fs.writeFileSync(file, style.replace(old, () => fits), 'utf8')
-  return { file, old, new: fits }
+  return { file, old, new: fits, put: () => fs.writeFileSync(file, style.replace(old, () => fits), 'utf8') }
 }
 
 export const demoSitePage = (cwd: string): string => path.join(demoSiteDir(cwd), 'pricing.html')
