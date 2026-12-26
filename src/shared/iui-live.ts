@@ -110,7 +110,7 @@ export function readArriving(src: string): Arriving {
   if (type === 'chart' && !o.x && !o.labels && !o.categories && text(o.kind) !== 'scatter') return { type, title }
   const body = PARTS.has(type) ? o : read(true)
   if (!body) return { type, title }
-  const r = parseBlock(JSON.stringify(body))
+  const r = parseBlock(JSON.stringify(body), true)
   return { type, title, block: r.ok ? r.block : undefined }
 }
 
