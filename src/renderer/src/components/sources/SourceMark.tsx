@@ -4,17 +4,9 @@
 import { useEffect, useRef, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import { Popover } from 'radix-ui'
 import { ExternalLink, ListTree } from 'lucide-react'
-import { requestedNote, siteLetter, sourcesLine, standingText, type Standing, type WebSource } from '@shared/sources'
+import { requestedNote, sourcesLine, standingText, type Standing, type WebSource } from '@shared/sources'
 import { api, cn } from '@/lib/util'
 import { haveChecked, showSources, type Cites, type Numbered } from './cites'
-
-export function SiteLetter({ site, className }: { site: string; className?: string }) {
-  return (
-    <span aria-hidden className={cn('inline-flex size-[17px] shrink-0 items-center justify-center rounded-[5px] text-[10px] font-semibold text-ink-3 shadow-[inset_0_0_0_1px_var(--line-2)] select-none', className)}>
-      {siteLetter(site)}
-    </span>
-  )
-}
 
 /** Words that are read, not watched: what else is known about a source, in one sentence each. */
 export function about(source: WebSource | undefined, standing: Standing, unnamed: boolean, name: (id: string) => string): string | null {
@@ -46,7 +38,6 @@ function Card({ cite, cites, close }: { cite: Numbered; cites: Cites; close(): v
     <div className="flex flex-col gap-2.5">
       <div>
         <div className="flex items-center gap-2 text-[11.5px] text-ink-3">
-          <SiteLetter site={cite.site} />
           <span className="min-w-0 truncate">{cite.site}</span>
           {s?.date && <span className="shrink-0">· {s.date}</span>}
         </div>
