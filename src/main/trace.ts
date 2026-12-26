@@ -8,7 +8,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
 import { heldStep } from '@shared/command-times'
-import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -462,7 +462,8 @@ export class Tracer {
     // A command held back with a warning did not run: it is no failed check.
     if (what && command && !(!ok && heldStep(output))) {
       const summary = output ? runSummary(output) : undefined
-      rec.run = { what, passed: runPassed(ok, summary, command), summary }
+      const says = output !== undefined ? runSays(command, output) : undefined
+      rec.run = { what, passed: runPassed(ok, summary, command) || (says === 'ok' && !summary), summary, ...(says ? { says } : {}) }
     }
     const url = urlOf(name, input)
     if (url) rec.url = url
@@ -528,9 +529,9 @@ export class Tracer {
   }
 
   /** Everything the team did since a moment (Work: since the person's request), marked partial when the records read do not reach back to it. */
-  private since(recs: TraceRecord[], from: number, partial: boolean): Evidence {
+  private since(chatId: string, recs: TraceRecord[], from: number, partial: boolean): Evidence {
     const nameOf = (id: string): string => this.host.who(id)?.name || id
-    const e = evidenceOf(recs, from, Date.now(), nameOf)
+    const e = evidenceOf(recs, from, Date.now(), nameOf, undefined, { cwd: this.host.chat(chatId)?.cwd })
     return partial ? { ...e, partial: true } : e
   }
 
@@ -600,7 +601,7 @@ export class Tracer {
     const recs = back.records()
     const partial = !back.reached && (back.cut || fs.existsSync(this.file(chatId, TRACE_KEEP_FILES)))
     if (!recs.length) return { ...NO_EVIDENCE, from: back.from, partial: partial || undefined }
-    return this.since(recs, back.from, partial)
+    return this.since(chatId, recs, back.from, partial)
   }
 
   /** An agent and whoever it started (and they started) in a stretch of the trace. */
@@ -645,7 +646,7 @@ export class Tracer {
       }
       if (!span.own) span.to = next >= 0 ? recs[next].ts - 1 : Math.max(span.to, recs[recs.length - 1].ts)
       // The lead's reply stands for the whole team's work; a teammate's stands for its own and its helpers'.
-      return evidenceOf(recs, span.from, span.to, nameOf, span.own ? this.family(recs, ref.accountId, span.from, span.to) : undefined, { reply: ref.itemId })
+      return evidenceOf(recs, span.from, span.to, nameOf, span.own ? this.family(recs, ref.accountId, span.from, span.to) : undefined, { reply: ref.itemId, cwd: this.host.chat(chatId)?.cwd })
     }
     if (ref.kind === 'task') {
       const mine = recs.filter((r) => r.t === 'task' && r.id === ref.taskId) as Extract<TraceRecord, { t: 'task' }>[]
@@ -655,13 +656,13 @@ export class Tracer {
       const start = Math.min(began ?? Infinity, mine.find((r) => r.status === 'running')?.ts ?? mine[0].ts)
       const end = [...mine].reverse().find((r) => r.status === 'done' || r.status === 'failed' || r.status === 'cancelled' || r.status === 'interrupted')?.ts ?? Date.now()
       // The owner, and whoever it started while the task ran.
-      return evidenceOf(recs, start, end, nameOf, this.family(recs, mine[mine.length - 1].to, start, end))
+      return evidenceOf(recs, start, end, nameOf, this.family(recs, mine[mine.length - 1].to, start, end), { cwd: this.host.chat(chatId)?.cwd })
     }
     // The goal: from the last time one was set.
     let from = 0
     for (const r of recs) if (r.t === 'auto' && r.of === 'goal' && r.event === 'set') from = r.ts
     if (!from) return NO_EVIDENCE
     const over = recs.find((r) => r.t === 'auto' && r.of === 'goal' && r.ts > from && (r.event === 'met' || r.event === 'stopped'))
-    return evidenceOf(recs, from, over ? over.ts : Date.now(), nameOf)
+    return evidenceOf(recs, from, over ? over.ts : Date.now(), nameOf, undefined, { cwd: this.host.chat(chatId)?.cwd })
   }
 }

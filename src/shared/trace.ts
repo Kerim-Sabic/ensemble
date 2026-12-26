@@ -3,6 +3,7 @@
 // what ran, what passed and what is still uncertain, which is what the window shows under a result
 // instead of somebody's word for it. Everything here is pure, so the engine and the checks share it.
 
+import { checkId, checkKey, coversCheck, folderOf, type CheckId } from './check-id'
 import type { PermissionLevel } from './types'
 import type { TurnUsage } from './usage'
 import { toolLine } from './tools'
@@ -73,7 +74,7 @@ export type TraceRecord =
       /** A short hash of each file after the step, in the order of `paths`, when it could be read. */
       hashes?: (string | null)[]
       /** A test or build run recognised from the command, and whether it passed. */
-      run?: { what: string; passed: boolean; summary?: string }
+      run?: { what: string; passed: boolean; summary?: string; /** Its exit code, or its silence where silence means that all is well, was read from the output (runSays). */ says?: 'ok' | 'bad' }
       /** A page it opened or searched. */
       url?: string
       /** The end of the output of a failed step, clipped. */
@@ -98,7 +99,7 @@ export type TraceRecord =
       /** A failed one the app itself stopped: past its limit, or going round in circles. */
       stopped?: 'limit' | 'loop'
     }
-  | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop'; /** Which goal or loop. */ ref?: string; event: string; title: string; text?: string; round?: number; max?: number }
+  | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop' | 'repair'; /** Which goal, loop or repair. */ ref?: string; event: string; title: string; text?: string; round?: number; max?: number }
   | { t: 'made'; ts: number; agent: string; path: string; media?: string }
   | { t: 'ask'; ts: number; agent: string; what: 'permission' | 'question'; title: string; answer?: string }
   | {
@@ -151,7 +152,7 @@ export interface Evidence {
   /** What was seen to pass: test and build runs, and a checker's verdict. Only what was observed. */
   passed: { what: string; detail?: string; by?: string; ts: number }[]
   /** What nobody showed: failed steps not put right, changes with no run after them, what the reply itself says was not checked. */
-  uncertain: { what: string; detail?: string }[]
+  uncertain: { what: string; detail?: string; /** Kept for the record, but no doubt about the result: a search that found nothing, a file that was not there. */ minor?: boolean }[]
   /**
    * Reviews of the work by someone who did not do it: a reviewer's or judge's task, and each round
    * of a goal's check. `ok`: nothing in it stands in the way. `earlier`: a later round settled it,
@@ -206,6 +207,7 @@ interface RunPart {
   text: string
   /** The running program and its words, wrappers peeled off ("vitest run src/a.test.ts"). */
   core: string
+  words: string[]
   /** Where the first check command ends in the whole line: what comes after decides whose exit code the line has. */
   end: number
   /** Started in the background (`&`, Start-Job, start /b): its result was not waited for. */
@@ -307,7 +309,7 @@ function pastFlags(ws: Word[], k: number, valued: Set<string> = new Set()): numb
   return k
 }
 
-interface Found { cands: string[]; text: string; core: string; start: number; end: number; background: boolean; fallback?: boolean; pipefail?: boolean }
+interface Found { cands: string[]; text: string; core: string; words: string[]; start: number; end: number; background: boolean; fallback?: boolean; pipefail?: boolean }
 
 /** What one command really runs, with its wrappers peeled off. Several when it hands a whole line to another shell. */
 function runsOf(piece: Piece, line: string, depth: number): Found[] {
@@ -390,7 +392,7 @@ function runsOf(piece: Piece, line: string, depth: number): Found[] {
       }
       if (test) {
         const rest = ws.slice(i + 1).map((w) => w.value).filter((v) => v !== '--test')
-        return [{ cands: [['node --test', ...rest].join(' ')], text: piece.text, core: ['node --test', ...rest].join(' '), start: piece.start, end: piece.end, background }]
+        return [{ cands: [['node --test', ...rest].join(' ')], text: piece.text, core: ['node --test', ...rest].join(' '), words: ['node --test', ...rest], start: piece.start, end: piece.end, background }]
       }
       if (k >= ws.length) break
       i = k // node path/to/jest.js: the script is the program
@@ -412,12 +414,12 @@ function runsOf(piece: Piece, line: string, depth: number): Found[] {
       }
       const rest = ws.slice(k).map((w) => w.value)
       const own = rest[0] === 'run' || rest[0] === 'run-script' ? rest.slice(1) : rest
-      return [{ cands: [[n, ...ws.slice(i + 1).map((w) => w.value)].join(' '), [n, ...rest].join(' '), own.join(' ')], text: piece.text, core: [n, ...rest].join(' '), start: piece.start, end: piece.end, background }]
+      return [{ cands: [[n, ...ws.slice(i + 1).map((w) => w.value)].join(' '), [n, ...rest].join(' '), own.join(' ')], text: piece.text, core: [n, ...rest].join(' '), words: [n, ...rest], start: piece.start, end: piece.end, background }]
     } else break
   }
   if (i >= ws.length) return []
   const core = [nameOf(ws[i].value), ...ws.slice(i + 1).map((w) => w.value)].join(' ')
-  return [{ cands: [core], text: piece.text, core, start: piece.start, end: piece.end, background }]
+  return [{ cands: [core], text: piece.text, core, words: [nameOf(ws[i].value), ...ws.slice(i + 1).map((w) => w.value)], start: piece.start, end: piece.end, background }]
 }
 
 function findRuns(line: string, offset: number, depth: number): Found[] {
@@ -449,7 +451,7 @@ function listsOnly(text: string, core = ''): boolean {
  * a commit message, a path or an install is not running it. When it runs several, the kind is told
  * in the order of RUNNERS (a type check, then tests, lint, build), as before.
  */
-function runPart(command: string): RunPart | null {
+function runPart(command: string, want?: string): RunPart | null {
   if (!command || !command.trim()) return null
   const found = findRuns(command, 0, 0)
   const kinds = found.map((f) => AT_START.find((r) => f.cands.some((c) => r.match.test(c)))?.what)
@@ -462,12 +464,14 @@ function runPart(command: string): RunPart | null {
     const rank = RUNNERS.findIndex((r) => r.what === what)
     const bestRank = best < 0 ? Infinity : RUNNERS.findIndex((r) => r.what === kinds[best])
     // The highest kind wins; within a kind, a command that really runs beats one that only lists.
-    if (rank < bestRank || (rank === bestRank && listsOnly(found[best].text, found[best].core) && !listsOnly(found[k].text, found[k].core))) best = k
+    if (want && what === want && kinds[best] !== want) best = k
+    else if (want && kinds[best] === want && what !== want) continue
+    else if (rank < bestRank || (rank === bestRank && listsOnly(found[best].text, found[best].core) && !listsOnly(found[k].text, found[k].core))) best = k
   }
   if (best < 0) return null
   const f = found[best]
   const optional = !!f.fallback || /(?:^|\s)--if-present(?:=true)?(?=\s|$)/i.test(f.text)
-  return { what: kinds[best] as string, text: f.text, core: f.core, end: found[first].end,
+  return { what: kinds[best] as string, text: f.text, core: f.core, words: f.words, end: found[first].end,
     background: f.background, optional, pipefail: !!found[first].pipefail }
 }
 
@@ -522,6 +526,8 @@ export interface CheckRun {
   summary?: string
   /** Why it is not a plain pass or fail, in words. */
   why?: string
+  /** It failed, code changed since, and it was not run again: nobody knows how it stands. */
+  since?: boolean
   by: string
   ts: number
 }
@@ -577,7 +583,7 @@ function commandExit(command: string, part: RunPart | null): 'direct' | 'piped' 
  * A pass needs a run that could have failed and did not: a zero exit that is the run's own (or,
  * when the exit was hidden, a count of passes in the output), no failures counted, and some tests run.
  */
-export function runVerdict(command: string, ok: boolean, summary?: string): { state: RunState; why?: string } {
+export function runVerdict(command: string, ok: boolean, summary?: string, says?: 'ok' | 'bad'): { state: RunState; why?: string } {
   const part = runPart(command)
   if (part ? listsOnly(part.text, part.core) : listsOnly(command)) return { state: 'not-run', why: 'It only listed, described or planned the checks; nothing was run.' }
   const s = summary || ''
@@ -595,6 +601,7 @@ export function runVerdict(command: string, ok: boolean, summary?: string): { st
   if (fails) return { state: 'failed', why: `The output says "${s}".` }
   if (none) return { state: 'unknown', why: `No tests ran ("${s}").` }
   if (!ok) return { state: 'failed' }
+  if (says) return says === 'ok' ? { state: 'passed', why: 'Read from its output: its exit code was not its own.' } : { state: 'failed', why: 'It said so itself, although the command ended without an error.' }
   if (part?.optional && !PASSES.test(s)) return { state: 'unknown', why: 'The command could have skipped this check. No pass count was recorded.' }
   if (exit === 'masked' && /(?:\|\||[;\n])\s*(?:echo|printf|write-(?:host|output))\b/i.test(command.slice(part?.end ?? 0))) {
     return { state: 'unknown', why: 'A later command could have printed the result and hidden a failure.' }
@@ -624,21 +631,65 @@ export function suiteOf(command: string): string {
     .trim()
 }
 
-/** A later passing run covers an earlier one when it is the same command with fewer narrowing words (the whole suite after one file). */
-function covers(broad: string, narrow: string): boolean {
-  const a = broad.split(' ')
-  const b = narrow.split(' ')
-  return a.length <= b.length && a.every((w, i) => w === b[i])
+/**
+ * A project's own script says the same of a narrower run of the tool behind it: green unit tests from before a change,
+ * and one that failed when code `changed` since. A failure on the code as it is stands, and so does anything the script
+ * may not run: another language, browser tests, another folder.
+ */
+function refreshes(o: { what: string; id: CheckId }, s: { what: string; id: CheckId }, changed: boolean): boolean {
+  if (!changed || o.id.dir !== s.id.dir || o.id.picks.length || o.id.only.length || o.id.targets.length) return false
+  const tool = o.what === 'Tests' && o.id.prog === 'script:test' ? /^(?:vitest|jest|mocha)$/ : o.what === 'Type check' && /^script:(?:typecheck|type-check|tsc)$/.test(o.id.prog) ? /^tsc$/ : o.what === 'Lint' && o.id.prog === 'script:lint' ? /^(?:eslint|biome.*)$/ : null
+  return !!tool && tool.test(s.id.prog)
 }
 
-// A package test script can refresh earlier green unit tests in the same project.
-// It cannot clear failures or cover Python, browser tests or another project.
-function refreshes(later: string, earlier: string): boolean {
-  const dir = (s: string) => s.match(/^cd \S+ && /)?.[0] || ''
-  const root = dir(later)
-  return root === dir(earlier) && /^(npm|pnpm|yarn|bun)( run)? test$/i.test(later.slice(root.length))
-    && /^(npx |pnpm exec |pnpm |yarn |bunx )?(vitest( run)?|jest|mocha)\s+\S/i.test(earlier.slice(root.length))
+/** Which of a line's checks a result line speaks of: "tsc; vitest run" that ends with "Tests  1 failed" failed its tests. */
+const spokenOf = (s: string | undefined): string | undefined =>
+  !s ? undefined : /^\s*(?:Tests?|Test Files|Test Suites)\b|^\s*FAIL\b.*\.(?:test|spec)\.|# (?:fail|pass) \d/.test(s) ? 'Tests' : /^\s*✖ \d+ problems?/.test(s) ? 'Lint' : /\berror TS\d+|^Found \d+ errors?\b/.test(s) ? 'Type check' : undefined
+
+/** What a command checks: its kind and its identity (check-id.ts), the same however it is written. null when it checks nothing. */
+export function checkOf(command: string, summary?: string): { what: string; id: CheckId } | null {
+  const part = runPart(command, spokenOf(summary))
+  return part ? { what: part.what, id: checkId(part.words, command) } : null
 }
+
+/** Every check a line runs one after another, each with its kind. */
+function partsOf(command: string): { what: string; id: CheckId }[] {
+  return findRuns(command, 0, 0).flatMap((f) => {
+    const what = AT_START.find((r) => f.cands.some((c) => r.match.test(c)))?.what
+    return what && !f.background && !f.fallback && !listsOnly(f.text, f.core) ? [{ what, id: checkId(f.words, command) }] : []
+  })
+}
+
+/**
+ * A run whose exit code was hidden, read from what it printed: the code itself where the command says it ("; echo $?"),
+ * or a type check or linter that said nothing at all, which is how both say that all is well.
+ */
+export function runSays(command: string, output: string): 'ok' | 'bad' | undefined {
+  const part = runPart(command)
+  if (!part || part.background || part.optional || listsOnly(part.text, part.core)) return undefined
+  const rest = command.slice(part.end)
+  const lines = output.replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  // The first thing after the check, so the code is the check's own. After a pipe it is the last program's.
+  const echo = /^(?:\s*\d?>&\d|\s*\d?>\s*[^\s;&|]+)*\s*;\s*(?:echo|printf|write-(?:host|output))\s+["']?([^"'$;|&\n]*)\$(?:\?|\{?LASTEXITCODE\}?)/i.exec(rest)
+  if (echo) {
+    const label = echo[1].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const code = lines.map((l) => new RegExp(`^${label}\\s*(\\d{1,10})\\b`).exec(l)).find((m) => !!m)
+    if (code) return Number(code[1]) === 0 ? 'ok' : 'bad'
+  }
+  if (part.what !== 'Type check' && part.what !== 'Lint') return undefined
+  // Said elsewhere (a file, nowhere): its silence here says nothing.
+  if (/[^\d&]>|^>|1>|&>|Out-Null|Out-File|2>\s*(?!&)\S/.test(rest.split(/[;\n]|&&|\|\|/)[0]) || !/^(?:tsc|eslint)\b/i.test(part.core)) return undefined
+  // Only an echo of the command's own may stand there.
+  const own = [...command.matchAll(/\b(?:echo|write-(?:host|output))\s+["']?([^"'$;|&\n]+)/gi)].map((m) => m[1].trim()).filter(Boolean)
+  return lines.every((l) => own.some((o) => l === o || l.startsWith(o))) && /^[^;\n]*(?:\||;\s*echo|\|\|)/.test(rest) ? 'ok' : undefined
+}
+
+/** Commands with an effect outside the files: one that failed is worth a word, unlike a search that found nothing. */
+const EFFECT = /(?:^|[;&|\n(]\s*)(?:git\s+(?:-C\s+\S+\s+)?(?:push|commit|merge|rebase|cherry-pick|apply|revert|tag|pull)|gh\s+(?:pr|release|issue|repo|workflow)\s+(?:create|merge|edit|close|upload|run|comment)|(?:npm|pnpm|yarn|cargo|twine|docker)\s+(?:publish|push)|vercel|netlify|wrangler|terraform\s+apply|kubectl\s+(?:apply|delete)|helm|firebase|supabase|flyctl|fly\s+deploy|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?\S*(?:deploy|migrat|publish|release)\S*|prisma\s+(?:migrate|db)|alembic|curl\s[^|;&]*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--data|\s-d\s)|make\s+(?:install|deploy))\b/i
+/** Running what was written, even where no test runner is involved: a script, a program, a page asked for or opened. */
+const TRIES = /(?:^|[;&|\n(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:npx|pnpm exec|poetry run|uv run)\s+)?(?:(?:node|tsx|ts-node|deno|bun|python[\d.]*|py|ruby|php|java|dotnet|perl|pwsh|powershell|bash|sh)\s+(?!-(?:v|V|e|c|p|-version|-help)\b)\S|go run|cargo run|curl\s|Invoke-WebRequest|iwr\s|\.\/\S|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?!i\b|install|add|remove|why|ls|list|view|init)\S)/i
+/** Folders where nothing is part of the project: notes and helpers on the way. */
+const ASIDE = /(?:^|[\\/])(?:temp|tmp|scratch[^\\/]*|scratchpad|\.shots|node_modules)[\\/]/i
 
 /** Files whose change does not make a test, build or lint run out of date: words and pictures. */
 const NOT_CODE = /\.(md|mdx|markdown|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico|pdf|log)$|(^|[\\/])(LICENSE|CHANGELOG|AUTHORS|NOTICE)$/i
@@ -812,12 +863,54 @@ function verdictOf(report: string): string {
   return sentence.length > 160 ? `${sentence.slice(0, 159)}…` : sentence
 }
 
+/** One run of a check, as recorded. `at`: its place in the record. */
+export interface RanCheck { what: string; id: CheckId; command: string; state: RunState; why?: string; summary?: string; tail?: string; /** Its step in one line, with the words the agent gave it. */ input: string; agent: string; ts: number; start: number; at: number }
+
+/** Every run of a check in a record, in order. Several from a line that ran several and passed. */
+export function checkRuns(recs: TraceRecord[]): RanCheck[] {
+  const out: RanCheck[] = []
+  /** Where each agent's shell stands, as far as its commands say. */
+  const dirs = new Map<string, string>()
+  for (let at = 0; at < recs.length; at++) {
+    const r = recs[at]
+    if (r.t !== 'tool' || !r.command) continue
+    // A shell stays where it was taken: a check written without its folder runs in the one gone to before.
+    const to = folderOf(r.command)
+    const was = dirs.get(r.agent) || ''
+    const dir = !to ? was : /^(?:[a-z]:|\/|~|\$)/.test(to) || !was ? to : `${was}/${to}`
+    dirs.set(r.agent, dir)
+    // Told from the command itself: a run recorded by an older reading of commands (r.run) that
+    // only named a runner is not one, and its recorded "passed" is decided again from the exit and output.
+    const summary = r.run?.summary || (r.tail ? runSummary(r.tail) : undefined)
+    const main = checkOf(r.command, summary)
+    if (!main) continue
+    const v = runVerdict(r.command, r.ok, summary, r.run?.says)
+    // A step is recorded when it ends; it began its duration earlier.
+    const one = { command: r.command, input: r.input, agent: r.agent, ts: r.ts, start: r.ts - Math.max(0, r.ms || 0), at }
+    const id = { ...main.id, dir }
+    // "tsc && vitest run" that passed, passed both.
+    if (v.state === 'passed' && exitOf(r.command) === 'direct') for (const p of partsOf(r.command)) {
+      const other = { ...p.id, dir }
+      if (checkKey(other) !== checkKey(id)) out.push({ ...one, what: p.what, id: other, state: 'passed' })
+    }
+    out.push({ ...one, what: main.what, id, summary, tail: r.tail, state: v.state, why: v.why })
+  }
+  return out
+}
+
 /**
  * The evidence in a stretch of a chat's trace. `records` are the chat's records in the order they
  * were written; `from` and `to` bound the stretch; `agents`, when given, keeps only what those did.
  * `nameOf` turns an agent's id into the name the person knows.
  */
-export function evidenceOf(records: TraceRecord[], from: number, to: number, nameOf: (id: string) => string = (id) => id, agents?: Set<string>, opts: { reply?: string } = {}): Evidence {
+export function evidenceOf(records: TraceRecord[], from: number, to: number, nameOf: (id: string) => string = (id) => id, agents?: Set<string>, opts: { reply?: string; /** The chat's folder: a helper file in a temporary folder outside it is no code of the project. */ cwd?: string } = {}): Evidence {
+  const home = opts.cwd ? `${opts.cwd.replace(/\\/g, '/').replace(/\/+$/, '')}/`.toLowerCase() : ''
+  const counts = (p: string): boolean => {
+    if (!codeFile(p)) return false
+    if (!home) return true
+    const f = p.replace(/\\/g, '/')
+    return !ASIDE.test(f.toLowerCase().startsWith(home) ? f.slice(home.length) : f)
+  }
   const inScope = (r: TraceRecord): boolean => r.ts >= from && r.ts <= to && (!agents || !('agent' in r) || !r.agent || agents.has(r.agent))
   const recs = records.filter(inScope)
   const changed: Evidence['changed'] = []
@@ -827,12 +920,12 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   const who = new Set<string>()
   const models = new Set<string>()
   /** The latest run of each check suite, and when code (not words or pictures) last changed, and which file. */
-  const lastRun = new Map<string, { what: string; ts: number; start: number; at: number; command: string; summary?: string; by: string; state: RunState; why?: string }>()
+  const lastRun = new Map<string, RanCheck & { by: string }>()
   // Code changes, in record order: a run is current only if none came after it, or while it ran.
   const codeChanges: { ts: number; at: number; path: string }[] = []
   let lastChangeAt = -1
   let latestChange = 0
-  const failedSteps: { name: string; input: string; tail?: string; by: string; agent: string; ts: number; command?: string }[] = []
+  const failedSteps: { at: number; paths?: string[]; name: string; input: string; tail?: string; by: string; agent: string; ts: number; command?: string }[] = []
   let lastSaid = ''
   /** Turns that were stopped, and tasks that did not finish: told together, after the records are read. */
   const stops: { agent: string; self: boolean; ts: number }[] = []
@@ -842,7 +935,11 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   /** Each round of a goal's check, in order. */
   const checks: { met: boolean; text?: string; round?: number; ts: number }[] = []
   /** Each reviewer's or judge's finished task, the last record of it. */
-  const reviews = new Map<string, { by: string; title: string; result: string; ts: number }>()
+  const reviews = new Map<string, { by: string; title: string; result: string; ts: number; at: number }>()
+  /** The last time something that was written was run or opened, and it went well. */
+  let triedAt = -1
+  const checked = new Map<number, RanCheck[]>()
+  for (const c of checkRuns(recs)) checked.set(c.at, [...(checked.get(c.at) || []), c])
 
   for (let at = 0; at < recs.length; at++) {
     const r = recs[at]
@@ -859,7 +956,7 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
     } else if (r.t === 'tool') {
       const by = nameOf(r.agent)
       if (r.paths?.length && r.ok) {
-        const code = r.paths.find(codeFile)
+        const code = r.paths.find(counts)
         if (code) {
           codeChanges.push({ ts: r.ts, at, path: code })
           lastChangeAt = at
@@ -878,16 +975,16 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
       if (r.command) {
         // Told from the command itself: a run recorded by an older reading of commands (r.run) that
         // only named a runner is not one, and its recorded "passed" is decided again from the exit and output.
-        const what = runOf(r.command)
-        if (what) {
-          const summary = r.run?.summary || (r.tail ? runSummary(r.tail) : undefined)
-          const v = runVerdict(r.command, r.ok, summary)
-          ran.push({ command: r.command, ok: r.ok, ms: r.ms, by, ts: r.ts, verdict: v.state })
-          // A step is recorded when it ends; it began its duration earlier.
-          lastRun.set(`${what}|${suiteOf(r.command)}`, { what, ts: r.ts, start: r.ts - Math.max(0, r.ms || 0), at, command: r.command, summary, by, state: v.state, why: v.why })
+        const here = checked.get(at)
+        const main = here?.[here.length - 1]
+        if (r.ok && !main && TRIES.test(r.command)) triedAt = at
+        if (main) {
+          ran.push({ command: r.command, ok: r.ok, ms: r.ms, by, ts: r.ts, verdict: main.state })
+          for (const c of here) lastRun.set(`${c.what}|${checkKey(c.id)}`, { ...c, by })
         } else ran.push({ command: r.command, ok: r.ok, ms: r.ms, by, ts: r.ts })
       }
-      if (!r.ok) failedSteps.push({ name: r.name, input: r.input, tail: r.tail, by, agent: r.agent, ts: r.ts, command: r.command })
+      else if (r.ok && r.url) triedAt = at
+      if (!r.ok) failedSteps.push({ at, paths: r.paths, name: r.name, input: r.input, tail: r.tail, by, agent: r.agent, ts: r.ts, command: r.command })
     } else if (r.t === 'auto' && r.of === 'goal') {
       if (r.event === 'met') checks.push({ met: true, text: r.text, round: r.round, ts: r.ts })
       else if (r.event === 'check' && r.text) checks.push({ met: false, text: r.text, round: r.round, ts: r.ts })
@@ -897,7 +994,7 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
       const i = unfinished.findIndex((u) => u.id === r.id)
       if (i >= 0) unfinished.splice(i, 1)
       if (r.status === 'failed' || r.status === 'interrupted' || r.status === 'cancelled') unfinished.push({ id: r.id, to: r.to, title: r.title, status: r.status })
-      else if (r.status === 'done' && r.result && REVIEW_TASK.test(r.title)) reviews.set(r.id, { by: nameOf(r.to), title: r.title, result: r.result, ts: r.ts })
+      else if (r.status === 'done' && r.result && REVIEW_TASK.test(r.title)) reviews.set(r.id, { by: nameOf(r.to), title: r.title, result: r.result, ts: r.ts, at })
     }
   }
 
@@ -915,12 +1012,14 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   for (const rv of reviews.values()) {
     const gaps = gapsIn(rv.result)
     reviewed.push({ by: rv.by, what: rv.title, verdict: verdictOf(rv.result), ok: !gaps.length, ts: rv.ts })
-    for (const g of gaps) uncertain.push({ what: `${rv.by}'s review named a gap`, detail: g })
+    // Work went on after it: what it named was read and acted on, or weighed. It stays in the record.
+    const after = lastChangeAt > rv.at || undefined
+    for (const g of gaps) uncertain.push({ what: `${rv.by}'s review named a gap`, detail: g, minor: after })
   }
 
   // Each suite on its own: a pass of one never hides a failure of another. A later passing run of the
   // same command with fewer narrowing words (the whole suite after one file) covers the narrower one.
-  const suites = [...lastRun.entries()].map(([key, r]) => ({ key: key.slice(r.what.length + 1), ...r }))
+  const suites = [...lastRun.values()]
   const runs: CheckRun[] = []
   // Code that changed after a run was recorded, or while it ran (it began before the change was made),
   // was not what it checked. Same timestamps are told apart by record order.
@@ -935,9 +1034,9 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   }
   for (const s of suites) {
     // A later pass that covers it settles it, as long as that pass itself was on the final code.
-    if (suites.some((o) => o !== s && o.what === s.what && o.state === 'passed' && o.at > s.at && !changedSince(o) && (covers(o.key, s.key) || (s.state === 'passed' && refreshes(o.key, s.key))))) continue
+    if (suites.some((o) => o !== s && o.what === s.what && o.state === 'passed' && o.at > s.at && !changedSince(o) && (coversCheck(o.id, s.id) || refreshes(o, s, s.state === 'passed' || codeChanges.some((c) => c.at > s.at))))) continue
     const stale = s.state === 'passed' && changedSince(s)
-    runs.push({ what: s.what, command: s.command, state: stale ? 'stale' : s.state, summary: s.summary, why: stale ? changeAfter(s) : s.why, by: s.by, ts: s.ts })
+    runs.push({ what: s.what, command: s.command, state: stale ? 'stale' : s.state, summary: s.summary, why: stale ? changeAfter(s) : s.why, ...(s.state === 'failed' && lastChangeAt > s.at ? { since: true } : {}), by: s.by, ts: s.ts })
   }
   runs.sort((a, b) => a.ts - b.ts)
   const several = (what: string): boolean => runs.filter((r) => r.what === what).length > 1
@@ -946,12 +1045,14 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
     const kind = r.what.toLowerCase()
     if (r.state === 'passed') passed.push({ what: `${r.what} passed`, detail: shown(r), by: r.by, ts: r.ts })
     else if (r.state === 'stale') uncertain.push({ what: `Files changed after the last ${kind} run`, detail: `${r.what} passed (${shown(r)}), then ${r.why}` })
+    else if (r.state === 'failed' && r.since) uncertain.push({ what: `Files changed after the last ${kind} run`, detail: `${r.what} failed (${shown(r)}), then files changed, and it was not run again.` })
     else if (r.state === 'failed') uncertain.push({ what: `${r.what} failed on the last run`, detail: r.why ? `${shown(r)}. ${r.why}` : shown(r) })
     else if (r.state === 'not-run') uncertain.push({ what: `${r.what} were not actually run`, detail: `${r.command}. ${r.why}` })
-    else uncertain.push({ what: `${r.what} ran, but did not show a result`, detail: `${r.command}. ${r.why}` })
+    // Another run of the same kind on the final code did show one: this one adds no doubt.
+    else uncertain.push({ what: `${r.what} ran, but did not show a result`, detail: `${r.command}. ${r.why}`, minor: runs.some((o) => o.what === r.what && o.state === 'passed') || undefined })
   }
   // Changes to code with nothing run after them. Words and pictures alone need no test.
-  if (changed.some((c) => codeFile(c.path)) && !runs.length) uncertain.push({ what: 'Files changed, and no test, build or check was run', detail: 'Nothing in the record shows the change working.' })
+  if (changed.some((c) => counts(c.path)) && !runs.length && triedAt < lastChangeAt) uncertain.push({ what: 'Files changed, and no test, build or check was run', detail: 'Nothing in the record shows the change working.' })
 
   // A step that was under way when its agent was stopped did not fail: it was cut short. It is told
   // with the stop ("while writing a.ts"), not as a failure.
@@ -968,9 +1069,11 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   // A task that did not finish says what it was; its owner's stop is then not said again.
   const told = new Set<string>()
   for (const u of unfinished) {
+    // Handed out again under the same name, and finished then.
+    if (recs.some((r) => r.t === 'task' && r.id !== u.id && r.status === 'done' && r.title === u.title)) continue
     const stopped = u.status === 'interrupted' || u.status === 'cancelled'
     if (stopped && !began.has(u.id)) {
-      uncertain.push({ what: `"${u.title}" was called off before it started (${nameOf(u.to)})` })
+      uncertain.push({ what: `"${u.title}" was called off before it started (${nameOf(u.to)})`, minor: true })
       continue
     }
     uncertain.push({ what: stopped ? `"${u.title}" was stopped before finishing (${nameOf(u.to)})` : `"${u.title}" did not finish (${nameOf(u.to)})`, detail: cut.get(u.to) })
@@ -988,7 +1091,11 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
     if (kind) continue // already said by the run lines above
     const retried = f.command ? ran.some((x) => x.ok && x.ts > f.ts && x.command === f.command) : false
     if (retried) continue
-    uncertain.push({ what: f.command ? `A command failed: ${f.command.length > 120 ? `${f.command.slice(0, 119)}…` : f.command}` : `A step failed: ${stepWords(f.name, f.input, true)}`, detail: f.tail })
+    // The same file was written after all.
+    if (f.paths?.length && f.paths.every((p) => recs.some((r, i) => i > f.at && r.t === 'tool' && r.ok && r.paths?.some((x) => same(x, p))))) continue
+    // A search that found nothing or a page that did not answer says nothing about the result. What acts on the world, or a file that never got written, does.
+    const minor = (f.command ? !EFFECT.test(f.command) : !f.paths?.length) || undefined
+    uncertain.push({ what: f.command ? `A command failed: ${f.command.length > 120 ? `${f.command.slice(0, 119)}…` : f.command}` : `A step failed: ${stepWords(f.name, f.input, true)}`, detail: f.tail, minor })
   }
   for (const s of admitted(lastSaid)) uncertain.push({ what: 'The reply says', detail: s })
 
@@ -1000,7 +1107,7 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
     seen.add(k)
     return true
   })
-  return { from, to, changed, ran, runs, passed: passed.sort((a, b) => a.ts - b.ts), uncertain: uniq.slice(0, 12), reviewed: reviewed.sort((a, b) => a.ts - b.ts), agents: [...who], models: [...models] }
+  return { from, to, changed, ran, runs, passed: passed.sort((a, b) => a.ts - b.ts), uncertain: [...uniq.filter((u) => !u.minor), ...uniq.filter((u) => u.minor)].slice(0, 12), reviewed: reviewed.sort((a, b) => a.ts - b.ts), agents: [...who], models: [...models] }
 }
 
 /**
@@ -1045,18 +1152,19 @@ export function factsOf(e: Evidence): Fact[] {
   // A green sub-suite must not give a failing group a green headline.
   const runs = e.runs || []
   const problems = new Set<string>()
-  for (const [state, tone, label] of [['failed', 'bad', 'failed'], ['stale', 'warn', 'not run again after changes'], ['unknown', 'warn', 'without a clear result']] as const) {
+  for (const [state, tone, label] of [['failed', 'bad', 'failed'], ['since', 'warn', 'not run again after changes'], ['stale', 'warn', 'not run again after changes'], ['unknown', 'warn', 'without a clear result']] as const) {
     for (const r of runs) {
-      if (r.state !== state || problems.has(r.what)) continue
+      if ((r.state === 'failed' && r.since ? 'since' : r.state) !== state || problems.has(r.what)) continue
       problems.add(r.what)
       add(tone, `${r.what.toLowerCase()} ${label}`)
     }
   }
   const untested = e.uncertain.some((u) => u.what.startsWith('Files changed, and no test')) || (runs.length > 0 && runs.every((r) => r.state === 'not-run'))
   if (untested) add('warn', 'not tested')
-  const undone = e.uncertain.filter((u) => isOpen(u.what)).length
+  const doubts = e.uncertain.filter((u) => !u.minor)
+  const undone = doubts.filter((u) => isOpen(u.what)).length
   if (undone) add('warn', `${undone} ${undone === 1 ? 'task' : 'tasks'} not finished`)
-  const open = e.uncertain.filter((u) => u.what !== 'Stopped before finishing' && !isOpen(u.what) && !SAID.test(u.what) && !(untested && NEVER_RAN.test(u.what))).length
+  const open = doubts.filter((u) => u.what !== 'Stopped before finishing' && !isOpen(u.what) && !SAID.test(u.what) && !(untested && NEVER_RAN.test(u.what))).length
   if (open) add('warn', `${open} ${open === 1 ? 'thing' : 'things'} not verified`)
   for (const p of e.passed) if (!problems.has(p.what.replace(/ passed$/, ''))) add('ok', p.what.charAt(0).toLowerCase() + p.what.slice(1))
   // Reviewers by name (the goal's checker is already said by "the goal was checked").
@@ -1080,13 +1188,14 @@ const FIRST: Doubt['kind'][] = ['unfinished', 'failed', 'gap', 'goal', 'said', '
 export function doubtsOf(e: Evidence): Doubt[] {
   const out: Doubt[] = []
   const end = (s: string): string => s.trim().replace(/[.;,]\s*$/, '')
-  const undone = e.uncertain.map((u) => TASK_OPEN.exec(u.what) || AGENT_OPEN.exec(u.what)).filter((m) => !!m).map((m) => (m[2] ? `“${m[1]}” (${m[2]})` : m[1]))
+  const real = e.uncertain.filter((u) => !u.minor)
+  const undone = real.map((u) => TASK_OPEN.exec(u.what) || AGENT_OPEN.exec(u.what)).filter((m) => !!m).map((m) => (m[2] ? `“${m[1]}” (${m[2]})` : m[1]))
   if (undone.length) {
     const said = undone.slice(0, undone.length === 3 ? 3 : 2)
     const more = undone.length - said.length
     out.push({ kind: 'unfinished', text: more ? `${said.join(', ')} and ${more} more` : said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0] })
   }
-  for (const u of e.uncertain) {
+  for (const u of real) {
     const more = u.detail ? end(u.detail) : ''
     let m: RegExpExecArray | null
     // The line above already says that it was stopped.
