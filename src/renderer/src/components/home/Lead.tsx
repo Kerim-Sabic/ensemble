@@ -47,7 +47,7 @@ export function About({ thing, onOpen }: { thing: Thing | null | undefined; onOp
   if (!thing) return <p className="front-about-none">There is nothing to look at from this job yet.</p>
   return (
     <button type="button" className="front-about" onClick={onOpen} aria-label={`About: ${thing.name}. Open it`}>
-      <ThingPicture thing={thing} size="tiny" />
+      <ThingPicture thing={thing} />
       <span className="min-w-0"><b>{thing.shownId ? thing.name : thing.headline}</b><span>{thing.state === 'growing' ? 'As it stands now' : relative(thing.at)}</span></span>
     </button>
   )

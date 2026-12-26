@@ -230,6 +230,9 @@ function saidLine(said: string): string {
   return EMPTY_WORDS.test(first) ? sentences(then, 160).first : first
 }
 
+/** A sentence that stands as a title ends without its full stop. */
+const titled = (s: string): string => s.replace(/(?<!\.)\.$/, '')
+
 /** What was checked, in a few words: "Tests pass", "The build fails". Empty when nothing was. */
 export function checkedLine(checks: { what: string; passed: boolean }[]): string {
   const bad = checks.filter((c) => !c.passed)
@@ -358,12 +361,14 @@ export function thingOf(f: ThingFacts): Thing | null {
     earlier = true
   }
   // Asked to change something: what stands there stays in sight until the change is in it, and is not called new.
-  if (!pick && f.busy && f.shown.length) {
-    pick = best(f.shown)
-    earlier = true
+  // So does the page that is to go online, though a picture was made since: it is what the request is about.
+  if (f.busy && f.shown.length && (!pick || (wants.size > 0 && !wants.has(pick.kind)))) {
+    const about = best(f.shown.filter((s) => wants.has(s.kind))) || pick || best(f.shown)
+    earlier ||= !fresh.includes(about!)
+    pick = about
   }
 
-  const step = (own: ThingStep): ThingStep => (f.review > 0 ? { do: 'review', label: f.review === 1 ? 'Review the change' : `Review ${f.review} changes` } : f.asked && !f.busy ? { do: 'answer', label: 'Answer' } : own)
+  const step = (own: ThingStep): ThingStep => (f.review > 0 ? { do: 'review', label: f.review === 1 ? 'Review the change' : `Review ${f.review} changes` } : f.asked && !f.busy ? { do: 'answer', label: 'Answer' } : state === 'stopped' && !earlier ? { do: 'write', label: 'Carry on', text: 'Please carry on where you stopped.' } : own)
   const base = { chatId: f.chatId, chat: f.chat, looks: [] as string[], state: earlier && !f.busy ? ('ready' as const) : state }
 
   if (pick) {
@@ -414,7 +419,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       ...base,
       kind: 'change',
       name: f.chat,
-      headline: done || (state === 'stopped' ? 'Stopped before it was finished' : `${count(names.length, 'file')} changed`),
+      headline: titled(done) || (state === 'stopped' ? 'Stopped before it was finished' : `${count(names.length, 'file')} changed`),
       line: f.asked || [checked, `${count(names.length, 'file')} changed`].filter(Boolean).join('. ') + '.',
       at: f.ended || f.since,
       files: names.slice(0, 6),
@@ -431,7 +436,7 @@ export function thingOf(f: ThingFacts): Thing | null {
     ...base,
     kind: 'answer',
     name: f.chat,
-    headline: first || f.chat,
+    headline: titled(first) || f.chat,
     line: f.asked && f.asked !== first ? f.asked : then,
     at: f.ended || f.since,
     sheet: sheetOf(f.said),

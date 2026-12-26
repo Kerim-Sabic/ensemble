@@ -146,8 +146,10 @@ function NeedHere({ want, front }: { want: Want; /** With the thing it is about 
   return (
     <>
       <NeedsYouRow want={want} dense named={(waits || !!card) && !(want.kind === 'chat' && want.more)} />
-      {front && !!chatId && <About thing={thing} onOpen={() => goWant(want)} />}
-      {waits ? <div className="home-answer home-answer-wait" aria-hidden /> : card && <div className="home-answer">{card}</div>}
+      <div className={front && chatId ? 'front-ask' : 'contents'}>
+        {front && !!chatId && <About thing={thing} onOpen={() => goWant(want)} />}
+        {waits ? <div className="home-answer home-answer-wait" aria-hidden /> : card && <div className="home-answer">{card}</div>}
+      </div>
     </>
   )
 }

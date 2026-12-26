@@ -34,13 +34,20 @@
 .front-also { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
 /* Low enough that every name stands above the message box. */
 .front-also .th-pic { width: 100%; max-height: clamp(104px, 21vh, 270px); }
+.front-also { align-items: start; }
 .front-also > button { display: block; min-width: 0; text-align: left; }
 .front-also > button:hover .front-name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .front-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 9px; font-size: 13px; line-height: 18px; font-weight: 540; color: var(--ink); }
 .front-also .front-when { display: block; margin-top: 1px; }
 
-.front-about { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 54px; padding: 6px; border-radius: 10px; text-align: left; }
-button.front-about:hover { background: var(--hover); }
+/* What an OK is about stands beside it, large enough to be judged; on a narrow page above it. */
+.front-aside { container: ask / inline-size; }
+.front-ask { display: grid; gap: 14px; padding: 4px 8px 8px; }
+.front-about { display: block; width: 100%; border-radius: 10px; text-align: left; }
+.front-about .th-pic { width: 100%; max-height: 230px; margin-bottom: 9px; }
+.front-ask .home-answer { padding: 0 !important; }
+@container ask (min-width: 640px) { .front-ask:has(.front-about) { grid-template-columns: minmax(230px, 34%) minmax(0, 1fr); gap: 20px; align-items: start; } }
+button.front-about:hover b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .front-about b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; color: var(--ink); }
 .front-about b + span { display: block; font-size: 12px; color: var(--ink-3); }
 .front-about-none { padding: 4px 10px 8px; font-size: 12.5px; color: var(--ink-3); }

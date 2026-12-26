@@ -44,7 +44,7 @@ function Plain({ thing, others, onOthers }: { thing: Thing; others: number; onOt
   // The headline and the line are the reply's own first words: the sheet goes on from there.
   const said = [thing.headline, thing.line].filter(Boolean)
   const rest = (thing.sheet || []).flatMap((l) => {
-    const s = said.reduce((t, x) => (t.startsWith(x) ? t.slice(x.length).trim() : t), l.s)
+    const s = said.reduce((t, x) => (t.startsWith(x) ? t.slice(x.length).replace(/^\.?\s+|^\.$/, '') : t), l.s)
     return s ? [{ ...l, s }] : []
   })
   return (

@@ -31,12 +31,12 @@ export default async (c: Ctx): Promise<void> => {
   same('thing10: a table', say({ request: 'Make a table of all suppliers', shown: [doc, shown('table', 'Suppliers')] }), 'table|Suppliers are ready||Change something')
   same('thing10: pictures of one request are one thing', thingOf(facts({ request: 'Draw four posters', shown: [1, 2, 3, 4].map((n) => shown('picture', `Poster ${n}`)) }))!.headline, 'Your 4 pictures are ready')
   same('thing10: a video', thingOf(facts({ shown: [shown('video', 'Launch film')] }))!.full, 'C:\\p\\launch-film.mp4')
-  same('thing10: only code: what changed for the person, and what was checked', say({ said: '**The checkout no longer charges twice.** It now waits for the answer of the bank.', files: ['src/pay.ts', 'src/pay.test.ts'], checks: [{ what: 'Tests', passed: true }], shown: [doc] }), 'change|The checkout no longer charges twice.|The tests pass. 2 files changed.|Change something')
-  same('thing10: only an answer: the answer itself', say({ said: 'Take the night train. It leaves Zagreb at 23:35 and you wake up in Zurich.' }), 'answer|Take the night train.|It leaves Zagreb at 23:35 and you wake up in Zurich.|Ask more')
+  same('thing10: only code: what changed for the person, and what was checked', say({ said: '**The checkout no longer charges twice.** It now waits for the answer of the bank.', files: ['src/pay.ts', 'src/pay.test.ts'], checks: [{ what: 'Tests', passed: true }], shown: [doc] }), 'change|The checkout no longer charges twice|The tests pass. 2 files changed.|Change something')
+  same('thing10: only an answer: the answer itself', say({ said: 'Take the night train. It leaves Zagreb at 23:35 and you wake up in Zurich.' }), 'answer|Take the night train|It leaves Zagreb at 23:35 and you wake up in Zurich.|Ask more')
   check('thing10: an answer comes with its own words on a sheet', thingOf(facts({ said: '## Trains\n\n- One\n- Two' }))!.sheet!.map((l) => l.t).join() === 'h,li,li')
 
   // ----- honest -----
-  same('thing10: a failing check is said, and the next step is to have it fixed', say({ said: 'Moved the date code.', files: ['a.ts'], checks: [{ what: 'Tests', passed: false }] }), 'change|Moved the date code.|The tests fail. 1 file changed.|Have it fixed')
+  same('thing10: a failing check is said, and the next step is to have it fixed', say({ said: 'Moved the date code.', files: ['a.ts'], checks: [{ what: 'Tests', passed: false }] }), 'change|Moved the date code|The tests fail. 1 file changed.|Have it fixed')
   const v = (n: number, more: Partial<ShownVersion>): ShownVersion => ({ v: n, at: T + n, look: `look-${n}.jpg`, looked: T + n, found: [], ...more })
   const broke = { ...page, version: 3, versions: [v(1, {}), v(2, {}), v(3, { found: bad('blank') })] }
   same('thing10: a page that broke is shown as it last stood well', [goodVersion(broke).v?.v, thingOf(facts({ shown: [broke] }))!.older, thingOf(facts({ shown: [broke] }))!.looks, thingOf(facts({ shown: [broke] }))!.step.do], [2, true, ['look-2.jpg'], 'write'])
@@ -47,6 +47,8 @@ export default async (c: Ctx): Promise<void> => {
   same('thing10: nothing yet is nothing, not an empty frame', [thingOf(facts({ busy: true })), thingOf(facts({ said: '' }))], [null, null])
 
   same('thing10: asked to change something, what stands there stays in sight and is not called new', [thingOf(facts({ busy: true, since: T + 9000, shown: [page] }))!.headline, thingOf(facts({ busy: true, since: T + 9000, shown: [page] }))!.state, thingOf(facts({ busy: true, since: T + 9000, files: ['a.css'], shown: [page] }))!.name], ['Your pricing page', 'growing', 'Pricing page'])
+  same('thing10: a page that is to go online is the page, though a picture was made since', (() => { const t = thingOf(facts({ busy: true, since: T + 100, request: 'Put the page online, and ask me before you deploy', shown: [{ ...page, at: T - 9000 }, shown('picture', 'Boat at night', { at: T + 500 })] }))!; return [t.name, t.headline, t.state] })(), ['Pricing page', 'Your pricing page', 'growing'])
+  same('thing10: what was cut short is carried on, what needs a look comes first', [thingOf(facts({ status: 'interrupted', shown: [page] }))!.step, thingOf(facts({ status: 'interrupted', shown: [page], review: 1 }))!.step.label], [{ do: 'write', label: 'Carry on', text: 'Please carry on where you stopped.' }, 'Review the change'])
   same('thing10: before there is anything, the request says what is coming, and only when it plainly does', ['Add a pricing page with a checkout flow, and a hero image for it.', 'Write me a guide for six days on the islands', 'Build a website about poster design', 'Make a list of our suppliers', 'Fix the login page', 'What makes a good website?', 'Create a plan. Then look at the page.', 'Napravi stranicu', ''].map(beingMade), ['Your page is being made', 'Your guide is being written', 'Your website is being made', 'Your table is being made', '', '', '', '', ''])
 
   // ----- which one opens the start page -----
