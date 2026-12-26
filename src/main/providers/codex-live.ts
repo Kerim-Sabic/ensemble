@@ -252,7 +252,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const { o } = this
     try {
       await wire.call('initialize', {
-        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.0' },
+        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.1' },
         // For thread/backgroundTerminals/clean: stopping a turn leaves its commands running otherwise.
         capabilities: { experimentalApi: true },
       }, CodexLiveRuntime.helloMs)
