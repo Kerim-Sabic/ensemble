@@ -68,7 +68,9 @@ export interface StageFacts {
   working: boolean
   /** Work of a size that makes it worth watching: a file written, a task handed out, a screen used, a plan. */
   worth: boolean
-  /** Live has already been opened once for the present request. */
+  /** An agent uses a screen now: that is something to watch. */
+  screen?: boolean
+  /** The stage has already been opened once for the present request. */
   opened: boolean
   /** Something came on show since this work began. */
   result: Pick<Shown, 'at'> | undefined
@@ -86,19 +88,23 @@ export interface StageFacts {
 
 /**
  * Where the stage goes by itself, or null to leave it. Two moves and no more:
- *   1. work starts, and Live opens beside the chat, once;
- *   2. the work has ended, and what came of it takes its place: the thing that was made or what changed, or the pages
- *      the answer stands on. Where there is only an answer, the chat has the whole room again.
+ *   1. work starts, and the bench opens beside the chat, once: who does which part, and in its place the thing itself
+ *      from its first version on (10.0). Where an agent uses a screen it is Live instead, which shows that screen;
+ *   2. the work has ended, and what came of it is there: the thing that was made or what changed, or the pages the
+ *      answer stands on. Where there is only an answer, the chat has the whole room again.
  * While the work goes on the view never changes by itself. A view the person picked is never taken from them.
  */
 export function nextStage(f: StageFacts): View | null {
   if (!f.both || f.touching || f.held) return null
-  if (f.working) return !f.opened && f.worth && (f.view === 'chat' || f.view === 'sources') ? 'live' : null
+  if (f.working) return !f.opened && f.worth && (f.view === 'chat' || f.view === 'sources') ? (f.screen ? 'live' : 'result') : null
   if (f.looking) return null
   const fresh = !!f.result && f.result.at > f.seen
   if (fresh && (f.view === 'chat' || f.view === 'live' || f.view === 'sources')) return 'result'
-  if (f.view === 'live' && f.sourced) return 'sources'
-  if (f.view === 'live' && f.answered) return 'chat'
+  if (fresh) return null
+  // The bench without a thing on it, or Live with nothing more to watch.
+  const idle = f.view === 'live' || (f.view === 'result' && f.opened)
+  if (idle && f.sourced) return 'sources'
+  if (idle && f.answered) return 'chat'
   return null
 }
 

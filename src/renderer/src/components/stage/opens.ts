@@ -56,7 +56,7 @@ function useSourced(chatId: string | null, over: boolean): boolean {
 const SETTLE = 1200
 
 /** Whether anything is under way in this chat, and stays so through the short gaps between one agent and the next. */
-function useWorking(chatId: string | null): boolean {
+export function useWorking(chatId: string | null): boolean {
   const states = useChatAgents(chatId)
   const out = useStore((s) => !!(chatId && s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued')))
   const ask = useAsk(chatId)
@@ -71,7 +71,7 @@ function useWorking(chatId: string | null): boolean {
 }
 
 /**
- * Opens the stage when work starts, and turns it to what came of it when the work has ended. The rules are nextStage's
+ * Opens the bench when work starts, and turns it to what came of it when the work has ended. The rules are nextStage's
  * (lib/stage.ts); this only gathers what they ask about. While the work goes on, nothing here moves the view.
  */
 export function useOpensItself(chatId: string | null, area: number): void {
@@ -90,13 +90,14 @@ export function useOpensItself(chatId: string | null, area: number): void {
   const opened = useStage((s) => !!chatId && s.opened[chatId] === since)
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
+  const screen = useStore((s) => Object.values(s.screens).some((x) => x.chatId === chatId && x.active))
   const looking = useLiveUi((s) => s.at !== null || s.who !== null || s.tab !== null)
   // What the job made, as the engine says (shared/thing.ts): also a document, a table, or what changed. Of this request, and finished.
   const thing = useStore((s) => (chatId ? s.things[chatId] : undefined))
   const made = thing && thing.state !== 'growing' && thing.at >= since && since > 0 ? thing : undefined
   const found = worthShowing(result, since)
   const shown = useMemo(() => (made && made.kind !== 'answer' ? { at: made.at } : found), [made, found])
-  const sourced = useSourced(chatId, on && !working && !shown && view === 'live')
+  const sourced = useSourced(chatId, on && !working && !shown && (view === 'live' || (view === 'result' && opened)))
 
   // Looking at the result is seeing it.
   useEffect(() => {
@@ -108,8 +109,8 @@ export function useOpensItself(chatId: string | null, area: number): void {
   useEffect(() => {
     if (!on || !chatId) return
     const had = (): void => set({ opened: { ...useStage.getState().opened, [chatId]: since } })
-    // Live is on screen while they work, so it has had its turn for this request.
-    if (working && view === 'live' && !opened) return had()
+    // Live or the bench is on screen while they work, so the stage has had its turn for this request.
+    if (working && (view === 'live' || view === 'result') && !opened) return had()
     const facts = {
       view,
       both: area >= ROOM_FOR_BOTH && !full,
@@ -117,6 +118,7 @@ export function useOpensItself(chatId: string | null, area: number): void {
       working,
       worth,
       opened,
+      screen,
       result: shown && shown.at > START ? shown : undefined,
       seen,
       sourced,
@@ -125,9 +127,9 @@ export function useOpensItself(chatId: string | null, area: number): void {
     }
     const touching = !!document.querySelector('.ws-stage:hover, .ws-stage:focus-within')
     const next = nextStage({ ...facts, touching })
-    if (next === 'live') {
-      // It opens on what is being done now, not on the page someone last read there.
-      useLiveUi.getState().set(freshLook)
+    if (working && next) {
+      // Live opens on what is being done now, not on the page someone last read there.
+      if (next === 'live') useLiveUi.getState().set(freshLook)
       had()
     }
     if (next) return setView(next)
@@ -135,5 +137,5 @@ export function useOpensItself(chatId: string | null, area: number): void {
     if (!touching || !nextStage({ ...facts, touching: false })) return
     const t = setTimeout(() => setFree((n) => n + 1), 2500)
     return () => clearTimeout(t)
-  }, [on, chatId, view, area, full, held, working, worth, opened, looking, since, shown, made, seen, sourced, setView, set, free])
+  }, [on, chatId, view, area, full, held, working, worth, screen, opened, looking, since, shown, made, seen, sourced, setView, set, free])
 }

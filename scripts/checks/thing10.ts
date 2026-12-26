@@ -4,9 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { goodVersion, headlineOf, sentences, sheetOf, tableOf, sepOf, thingOf, wantedKinds, yours, type ThingFacts } from '../../src/shared/thing'
+import { beingMade, goodVersion, headlineOf, sentences, sheetOf, tableOf, sepOf, thingOf, wantedKinds, yours, type Thing, type ThingFacts } from '../../src/shared/thing'
 import type { Shown, ShownVersion } from '../../src/shared/preview'
 import type { Finding } from '../../src/shared/look'
+import { frontOf } from '../../src/renderer/src/components/home/front'
 import { ShownStore } from '../../src/main/preview/shown'
 import { Things } from '../../src/main/preview/things'
 import type { Chat, Item } from '../../src/shared/types'
@@ -44,6 +45,16 @@ export default async (c: Ctx): Promise<void> => {
   same('thing10: a word of thanks does not take its place, a long answer does', [thingOf(facts({ since: T + 9000, said: 'You are welcome.', shown: [page] }))!.kind, thingOf(facts({ since: T + 9000, said: 'Because yearly plans keep people longer. '.repeat(9), shown: [page] }))!.kind], ['page', 'answer'])
   same('thing10: what waits for a look, and what was asked, come first', [thingOf(facts({ shown: [page], review: 3 }))!.step.label, thingOf(facts({ shown: [page], asked: 'Shall yearly be 20 % off?' }))!.step.label, thingOf(facts({ shown: [page], asked: 'Shall yearly be 20 % off?' }))!.line], ['Review 3 changes', 'Answer', 'Shall yearly be 20 % off?'])
   same('thing10: nothing yet is nothing, not an empty frame', [thingOf(facts({ busy: true })), thingOf(facts({ said: '' }))], [null, null])
+
+  same('thing10: asked to change something, what stands there stays in sight and is not called new', [thingOf(facts({ busy: true, since: T + 9000, shown: [page] }))!.headline, thingOf(facts({ busy: true, since: T + 9000, shown: [page] }))!.state, thingOf(facts({ busy: true, since: T + 9000, files: ['a.css'], shown: [page] }))!.name], ['Your pricing page', 'growing', 'Pricing page'])
+  same('thing10: before there is anything, the request says what is coming, and only when it plainly does', ['Add a pricing page with a checkout flow, and a hero image for it.', 'Write me a guide for six days on the islands', 'Build a website about poster design', 'Make a list of our suppliers', 'Fix the login page', 'What makes a good website?', 'Create a plan. Then look at the page.', 'Napravi stranicu', ''].map(beingMade), ['Your page is being made', 'Your guide is being written', 'Your website is being made', 'Your table is being made', '', '', '', '', ''])
+
+  // ----- which one opens the start page -----
+  const t = (chatId: string, at: number, more: Partial<Thing> = {}): Thing => ({ ...thingOf(facts({ shown: [page] }))!, chatId, at: T + at * 3600_000, ...more })
+  const set = (...x: string[]): ReadonlySet<string> => new Set(x)
+  const front = (l: Thing[], unread = set(), asks = set(), busy = set()): string => { const r = frontOf(l, { unread, asks, busy }); return [r.lead?.chatId, ...r.also.map((x) => x.chatId)].join() }
+  same('thing10: Home opens on the newest, on one not seen before one that was, and on a thing before words', [front([t('a', 0), t('b', 5)]), front([t('a', 0), t('b', 5)], set('a')), front([t('a', 0), t('b', 5, { kind: 'answer' })]), front([])], ['b,a', 'a,b', 'a', ''])
+  same('thing10: what waits for an OK stands with its question, what is still made in its own window, and three more at most', [front([t('a', 0), t('b', 5), t('c', 6)], set(), set('b'), set('c')), front([1, 2, 3, 4, 5, 6].map((n) => t(`c${n}`, n)))], ['a', 'c6,c5,c4,c3'])
 
   // ----- words -----
   same('thing10: names of people and places keep their capital', [yours('Berlin guide'), yours('Landing page'), yours('The report'), headlineOf('Quarterly figures', 'ready'), headlineOf('Analysis', 'ready')], ['Berlin guide', 'Your landing page', 'Your report', 'Your quarterly figures are ready', 'Analysis is ready'])

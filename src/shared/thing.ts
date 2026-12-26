@@ -116,6 +116,31 @@ export function wantedKinds(request: string): Set<ShownKind> {
   return new Set(WANTS.flatMap(([re, kinds]) => (re.test(text) ? kinds : [])))
 }
 
+const MAKES = /\b(?:make|create|build|write|draw|design|add|draft|prepare|generate|compose|plan|set up|put together|turn .{1,60} into)\b/i
+
+/** The one thing a request plainly asks to have made, in its own word, or null. */
+function asked(request: string): { word: string; kinds: ShownKind[] } | null {
+  const text = request.slice(0, 400)
+  const verb = MAKES.exec(text)
+  if (!verb) return null
+  const rest = text.slice(verb.index + verb[0].length)
+  const [first] = WANTS.flatMap(([re, kinds]) => { const m = re.exec(rest); return m ? [{ at: m.index, word: m[0].toLowerCase(), kinds }] : [] }).sort((a, b) => a.at - b.at)
+  // Far from the verb it is something the work is about, not what is made.
+  if (!first || first.at > 60 || /[.!?\n]/.test(rest.slice(0, first.at))) return null
+  return first
+}
+
+/** The kinds that thing may be. A picture made on the way to a page is not it. */
+export const askedKinds = (request: string): ShownKind[] => asked(request)?.kinds || []
+
+/** While there is nothing to see yet: "Your page is being made". Nothing where the request does not plainly say what. */
+export function beingMade(request: string): string {
+  const first = asked(request)
+  if (!first) return ''
+  const word = /^(?:bericht|dokument|izvje|tabelle|tablica|tabela|bild|slika|seite|stranica|list of)/.test(first.word) ? KIND_WORD[first.kinds[0]] : first.word === 'cv' ? 'CV' : first.word
+  return `Your ${word} ${/s$/.test(word) && word !== 'canvas' ? 'are' : 'is'} being ${first.kinds[0] === 'document' ? 'written' : 'made'}`
+}
+
 const nameOf = (p: string): string => p.replace(/\\/g, '/').split('/').at(-1) || p
 /** A name a program gave a picture ("image-3", "screenshot-2"): made on the way, more likely than asked for. */
 const BY_THE_WAY = /^(?:screenshot|screen|image|img|output|untitled|download|capture|shot|before|after)[\s_-]?\d*\.[a-z]+$/i
@@ -332,9 +357,14 @@ export function thingOf(f: ThingFacts): Thing | null {
     pick = best(f.shown)
     earlier = true
   }
+  // Asked to change something: what stands there stays in sight until the change is in it, and is not called new.
+  if (!pick && f.busy && f.shown.length) {
+    pick = best(f.shown)
+    earlier = true
+  }
 
   const step = (own: ThingStep): ThingStep => (f.review > 0 ? { do: 'review', label: f.review === 1 ? 'Review the change' : `Review ${f.review} changes` } : f.asked && !f.busy ? { do: 'answer', label: 'Answer' } : own)
-  const base = { chatId: f.chatId, chat: f.chat, looks: [] as string[], state: earlier ? ('ready' as const) : state }
+  const base = { chatId: f.chatId, chat: f.chat, looks: [] as string[], state: earlier && !f.busy ? ('ready' as const) : state }
 
   if (pick) {
     const { v, older } = goodVersion(pick)
@@ -352,7 +382,7 @@ export function thingOf(f: ThingFacts): Thing | null {
           : pick.note && !earlier
             ? pick.note
             : earlier || f.busy
-              ? pick.note || ''
+              ? (f.busy && earlier ? '' : pick.note || '')
               : saidLine(f.said)
     const name = pick.title
     return {
@@ -360,7 +390,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       kind: pick.kind,
       shownId: pick.id,
       name,
-      headline: headlineOf(name, base.state, group.length),
+      headline: earlier && f.busy ? yours(name.length > 70 ? `${name.slice(0, 69).trimEnd()}…` : name) : headlineOf(name, base.state, group.length),
       line,
       at: earlier ? pick.at : f.ended || pick.at,
       ...(v ? { version: v.v } : {}),

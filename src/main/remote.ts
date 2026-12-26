@@ -22,7 +22,6 @@ import { callOf, type InboxItem } from '@shared/watches'
 import type { RemoteReach, RemoteReachPatch } from '@shared/types'
 import type { Sealer } from './connectors'
 
-/** Everything of the hub that can be reached from a phone. Nothing outside this list is callable. */
 /** What a job made, for the phone. */
 export interface RemoteThing {
   kind: Thing['kind']
@@ -38,6 +37,7 @@ export interface RemoteThing {
   table?: string[][]
 }
 
+/** Everything of the hub that can be reached from a phone. Nothing outside this list is callable. */
 export interface RemoteHub {
   dataDir: string
   chats: Map<string, Chat>

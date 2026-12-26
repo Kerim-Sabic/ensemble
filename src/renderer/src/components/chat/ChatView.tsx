@@ -4,6 +4,7 @@ import { LiveDock } from '../live/Dock'
 import { WorkBar } from './WorkBar'
 import { StudyLine } from './StudyLine'
 import { agentKey, focusOf, leadOf, useStore, useTeam, type View } from '@/store'
+import { useStage } from '../stage/state'
 import { showsWork } from '@/lib/stage'
 import { accentVars, api, cn } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../ui'
@@ -52,6 +53,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
   const ultra = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.ultra)
   const focused = team.find((a) => a.id === focusId)
   const phases = usePhases(chatId, team)
+  const calm = useStage((s) => s.calm)
   const [rowRef, rowWidth] = useMeasured<HTMLDivElement>()
   // Who finished something you have not looked at, as one string: the tabs redraw when that changes, not on every event.
   const newSig = useStore((s) => (chatId ? team.filter((a) => s.unread[agentKey(chatId, a.id)]).map((a) => a.id).join('|') : ''))
@@ -60,8 +62,9 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
   const dots = useMemo(() => new Set([...news, ...team.filter((a) => working(phases.get(a.id))).map((a) => a.id)]), [news, team, phases])
   // The lead and the agents that matter now get tabs, as many as fit; the rest share one chip.
   const { shown, hidden } = useMemo(
-    () => fitTabs(team, rowWidth, { leadId, focusId, phases, dots }),
-    [team, rowWidth, leadId, focusId, phases, dots],
+    // While the bench beside it says who does what, the others share the one chip.
+    () => fitTabs(team, calm ? Math.min(rowWidth, 170) : rowWidth, { leadId, focusId, phases, dots }),
+    [team, rowWidth, calm, leadId, focusId, phases, dots],
   )
 
   if (!team.length) return null
@@ -113,7 +116,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
           align="end"
           width={248}
           trigger={
-            <button aria-label={`${focused.name} options`} className="no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+            <button data-steps-back aria-label={`${focused.name} options`} className="no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
               <SlidersHorizontal className="size-[15px]" />
             </button>
           }
@@ -184,6 +187,7 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
   const front = useFront()
+  const calm = useStage((s) => s.calm)
   const inspector = useStore((s) => s.settings.inspector)
   const wide = useWide(1180)
   // Beside the stage there is no room for a third column, and what the panel says is on the stage.
@@ -200,7 +204,7 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
-          {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside)} />}
+          {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside) || calm} />}
           <Box />
           {!chatId && <Shortcuts front={front} />}
         </div>

@@ -535,7 +535,7 @@ function ChatList() {
       <div>
         <div className="flex h-6 items-center justify-between pr-1 pl-2.5">
           <span className="text-[11px] font-medium text-ink-3">Folders</span>
-          <span className="flex items-center">
+          <span className="flex items-center" data-steps-back>
             <IconButton label="Bring chats in from Claude Code" side="top" className="size-6" onClick={() => setModal({ kind: 'import' })}>
               <FolderInput className="size-3.5" />
             </IconButton>
@@ -854,12 +854,14 @@ export function Sidebar() {
         <div className="drag flex h-11 shrink-0 items-center gap-2 pr-2 pl-4">
           <VersionMenu />
           <span className="flex-1 text-[16px] font-semibold tracking-[-0.04em]">Ensemble</span>
+          <span className="flex" data-steps-back>
           <IconButton label="Search" kbd="Ctrl K" onClick={() => setModal({ kind: 'palette' })}>
             <Search className="size-[15px]" />
           </IconButton>
           <IconButton label="Hide sidebar" kbd="Ctrl B" onClick={() => void api.updateSettings({ sidebarCollapsed: true })}>
             <PanelLeft className="size-[15px]" />
           </IconButton>
+          </span>
         </div>
 
         <div className="px-2 pt-1 pb-2.5">
@@ -882,7 +884,7 @@ export function Sidebar() {
           <ChatList />
         </div>
 
-        <div className="shrink-0 border-t border-line">
+        <div className="shrink-0 border-t border-line" data-steps-back>
           <TeamDock />
           <div className="grid grid-cols-2 gap-x-1 px-2 pt-1 pb-2" data-sidebar-foot>
             <Foot icon={LibraryBig} label="Cortex" on={view === 'memory'} onClick={() => setView(view === 'memory' ? 'chat' : 'memory')} />

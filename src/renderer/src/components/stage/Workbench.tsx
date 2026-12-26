@@ -1,22 +1,34 @@
 // The middle of the window once work has ended (10.0): the thing that was made, over it one sentence that says what it
 // is, and one next step. What it is comes from the engine (src/shared/thing.ts), so no agent has to hand it over. Work
 // that made nothing to look at shows what changed, or the answer, instead of an empty frame.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, FileText, X } from 'lucide-react'
-import type { Thing } from '@shared/thing'
+import { askedKinds, type Thing } from '@shared/thing'
 import { cn } from '@/lib/util'
 import { useStore } from '@/store'
 import { usePins } from '../result/engine'
 import { ResultView } from '../result/ResultView'
 import { takeStep } from '../thing/act'
 import { Sheet } from '../thing/ThingPicture'
+import { Crew, Start, useRequest } from './Growing'
+import { useWorking } from './opens'
+import { useStage } from './state'
 import '../thing/thing.css'
 
 /** A thing this new has just come. */
 const JUST = 6_000
 
-function Head({ thing }: { thing: Thing }) {
+function Head({ thing, working }: { thing: Thing; working: boolean }) {
   const [fresh] = useState(() => Date.now() - thing.at < JUST)
+  if (working)
+    return (
+      <header className="wb-head" data-wb-head="grows">
+        <div className="wb-words">
+          <h2 title={thing.headline} role="status">{thing.headline}</h2>
+          <Crew chatId={thing.chatId} />
+        </div>
+      </header>
+    )
   return (
     <header className="wb-head" data-fresh={fresh || undefined} data-wb-head>
       <div className="wb-words" role="status">
@@ -62,27 +74,48 @@ export function Workbench({ chatId }: { chatId: string }) {
   const others = useStore((s) => s.results[chatId]?.shown.length || 0)
   const want = usePins((s) => (s.want?.chatId === chatId ? s.want : null))
   const plain = !!thing && !thing.shownId
+  const working = useWorking(chatId)
+  const request = useRequest(chatId)
+  // A picture made on the way to the page that was asked for is a part of the work, not yet the thing.
+  const kinds = working && thing?.shownId ? askedKinds(request) : []
+  const onTheWay = kinds.length > 0 && !kinds.includes(thing!.kind as never)
+  const both = useStage((s) => s.both)
+  const calm = working && both
+  // Everything the work does not need steps back while it goes on, and is there again as soon as it is pointed at.
+  useLayoutEffect(() => {
+    if (!calm) return
+    useStage.getState().set({ calm: true })
+    document.documentElement.classList.add('wb-calm')
+    return () => {
+      useStage.getState().set({ calm: false })
+      document.documentElement.classList.remove('wb-calm')
+    }
+  }, [calm])
   // Asked for something else that is on show: that is what they see, until the next job ends.
   const [other, setOther] = useState('')
   const [shows, setShows] = useState('')
   const key = thing ? `${thing.shownId || thing.kind}|${thing.at}` : ''
-  useEffect(() => { if (want && plain) setOther(key) }, [want, plain, key])
+  useEffect(() => { if (want && (plain || onTheWay)) setOther(key) }, [want, plain, onTheWay, key])
 
   // The thing itself comes to the front once, when the work on it has ended. What the person picks after that stays.
   const front = useRef('')
   const over = !!thing && thing.state !== 'growing'
+  // Once when its first version is there, and once more when it is finished.
+  const turn = over ? key : `${thing?.shownId}|grows`
   useEffect(() => {
-    if (!thing?.shownId || !over || front.current === key) return
-    front.current = key
+    if (!thing?.shownId || onTheWay || front.current === turn) return
+    front.current = turn
     if (!usePins.getState().want) usePins.setState({ want: { chatId, shownId: thing.shownId, v: thing.older ? thing.version : undefined } })
-  }, [chatId, key, over, thing])
+  }, [chatId, turn, thing, onTheWay])
 
-  if (plain && other !== key) return <Plain key={key} thing={thing} others={others} onOthers={() => setOther(key)} />
+  if (working && (!thing?.shownId || onTheWay) && (!key || other !== key) && !want) return <Start chatId={chatId} request={request} part={onTheWay ? thing : null} />
+  if (plain && !working && other !== key) return <Plain key={key} thing={thing} others={others} onOthers={() => setOther(key)} />
   // Something else of the chat is looked at: the sentence is not about that one.
-  const head = !!thing?.shownId && over && (!shows || shows === thing.shownId)
+  const grows = working || !over
+  const head = !!thing?.shownId && (!shows || shows === thing.shownId)
   return (
-    <div className={cn('wb')} data-step={head ? (thing.step.do === 'change' ? 'change' : thing.step.do) : undefined}>
-      {head && <Head key={key} thing={thing} />}
+    <div className={cn('wb')} data-step={head ? (grows ? 'grows' : thing.step.do) : undefined}>
+      {head && <Head key={grows ? 'grows' : key} thing={thing} working={grows} />}
       <ResultView chatId={chatId} onShows={setShows} />
     </div>
   )
