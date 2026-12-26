@@ -350,7 +350,7 @@ export class Autopilot {
     return `<goal id="${goal.id}" rounds="${goal.maxRounds}">
 This chat has a goal in play, set by the user, and it is now yours to finish: ${goal.text}${goal.doneWhen ? `\nIt is done when: ${goal.doneWhen}` : ''}
 ${last ? `The last check (round ${last.round + 1} of ${goal.maxRounds}) found: ${untagged(last.note)}` : 'It has not been checked yet.'}
-Once the team's work is in and you have replied, ${check}; if it is not met you are sent back with what is missing. So keep going until it is done, do not end on a plan or a question, end every reply with what is done, the evidence, and what is left, and call \`goal_report\` with state "met" (with the evidence) when it is, or "blocked" if only the user can unblock it.
+Once the team's work is in and you have replied, ${check}; if it is not met you are sent back with what is missing. So keep going until it is done, do not end on a plan or a question, end every reply with what is done, the evidence, and what is left, and call \`goal\` with state "met" (with the evidence) when it is, or "blocked" if only the user can unblock it.
 </goal>
 
 `
@@ -369,7 +369,7 @@ The user made the message below the goal of this chat: it is to be finished, not
 After each of your replies ${check}. If it is not, you are sent back with what is missing, for up to ${goal.maxRounds} rounds${time}. So:
 - Keep going until it is done. Do not stop to ask whether to continue, and do not end on a plan or a list of options: make the routine calls yourself and carry on.
 - End every reply with a short status: what is done, the evidence that it works (what you ran or looked at, and what it showed), and what is left of the goal (say 'nothing' when it is done).
-- When you believe it is met, call \`goal_report\` with state "met" and the evidence. If the only thing in the way is something the user alone can give or decide, call \`goal_report\` with state "blocked" and say exactly what you need.
+- When you believe it is met, call \`goal\` with state "met" and the evidence. If the only thing in the way is something the user alone can give or decide, call \`goal\` with state "blocked" and say exactly what you need.
 </goal>
 
 `
@@ -388,7 +388,7 @@ After each of your replies ${check}. If it is not, you are sent back with what i
 The goal is not met yet, so you are back on it.
 Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
 What is missing: ${untagged(v.why)}${v.next ? `\nSuggested next step: ${untagged(v.next)}` : ''}
-Carry on from where things stand: do the work, check it, and end with what is now done and the evidence. If you are sure it is met and the check missed the evidence, show that evidence plainly and call \`goal_report\` with state "met". If only the user can unblock it, call \`goal_report\` with state "blocked".
+Carry on from where things stand: do the work, check it, and end with what is now done and the evidence. If you are sure it is met and the check missed the evidence, show that evidence plainly and call \`goal\` with state "met". If only the user can unblock it, call \`goal\` with state "blocked".
 </goal-check>`
   }
 
@@ -617,7 +617,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     for (const it of this.since(session, since)) {
       if (it.kind === 'tool' && !it.parentId) {
         // Looking at the team or the board is not work on the goal.
-        if (/^mcp__team__(roster|board_read|task_status|goal_report|memory_search|loop_update|skill_list|skill_read)$/.test(it.name)) continue
+        if (/^mcp__team__(roster|board_read|task_status|goal|goal_report|memory_search|loop|loop_update|skill_list|skill_read)$/.test(it.name)) continue
         const out = oneLine(it.output || '', 260)
         lines.push(`- ${toolLine(it.name, it.input, false)}${it.status === 'error' ? ' (failed)' : ''}${out ? ` -> ${out}` : ''}`)
       } else if (it.kind === 'screen' && it.status !== 'running') lines.push(`- ${it.label}${it.url ? ` (${it.url})` : ''}${it.status === 'error' ? ` (failed: ${oneLine(it.error || '', 120)})` : ''}`)
@@ -797,7 +797,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     this.host.changed(chat)
   }
 
-  /** What the lead says about the goal from inside a reply (the `goal_report` tool). */
+  /** What the lead says about the goal from inside a reply (the `goal` tool). */
   report(chat: Chat, me: Account, args: { state?: string; note?: string }): string {
     const goal = chat.goal
     if (!goal || goal.status !== 'active') return 'There is no goal being worked on in this chat right now, so there is nothing to report on.'
@@ -897,7 +897,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
       `${this.way(chat)}<goal-check round="${goal.round + 1}" of="${goal.maxRounds}">
 ${opening}
 Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
-Look at where things stand (what the user said since, what is already done), carry on, check your work, and end with what is now done and the evidence. Call \`goal_report\` with state "met" when it is, or "blocked" if only the user can unblock it.
+Look at where things stand (what the user said since, what is already done), carry on, check your work, and end with what is now done and the evidence. Call \`goal\` with state "met" when it is, or "blocked" if only the user can unblock it.
 </goal-check>`,
     )
   }
@@ -955,8 +955,8 @@ Look at where things stand (what the user said since, what is already done), car
   private loopText(chat: Chat, loop: Loop, to: Account): string {
     const lines = [
       `This message repeats by itself; this is run ${loop.runs}${loop.maxRuns ? ` of ${loop.maxRuns}` : ''}. Do it now and answer in a few lines, leading with what is new since the last run, or "No change" when nothing is.`,
-      loop.until ? `It ends when this is true: ${loop.until}. When it is, call \`loop_update\` with stop set and the reason.` : 'If it no longer serves its purpose, call `loop_update` with stop set and the reason.',
-      loop.every ? '' : 'It has no fixed pace: before you finish, call `loop_update` with next_in_minutes for when the next run is worth making.',
+      loop.until ? `It ends when this is true: ${loop.until}. When it is, call \`loop\` with stop set and the reason.` : 'If it no longer serves its purpose, call `loop` with stop set and the reason.',
+      loop.every ? '' : 'It has no fixed pace: before you finish, call `loop` with next_in_minutes for when the next run is worth making.',
       // Only the lead holds notify_user; anyone else tells the lead.
       this.host.lead(chat)?.id === to.id ? 'If the user should know something right away, call `notify_user`.' : 'If the user should know something right away, tell the lead with `message`.',
     ].filter(Boolean)
@@ -1163,7 +1163,7 @@ ${lines.join(' ')}
     this.fire(chat, loop)
   }
 
-  /** What an agent says about a loop from inside a run (the `loop_update` tool). */
+  /** What an agent says about a loop from inside a run (the `loop` tool). */
   loopUpdate(chat: Chat, me: Account, args: { id?: string; next_in_minutes?: number; stop?: boolean; reason?: string }): string {
     const live = (chat.loops || []).filter((l) => l.status === 'active')
     // Without an id only a loop that runs on the caller is meant: never someone else's.
