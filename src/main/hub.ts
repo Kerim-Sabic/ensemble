@@ -155,7 +155,7 @@ import { byAge } from '@shared/model-list'
 import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
-import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
+import { approvedSounds, soundContext, soundFile, shareable, soundReach, wholeFile, type SoundApproval, type SoundReach } from '@shared/media'
 import { ListenError, ListenStopped, listenWindow } from './audio'
 import { clock as secs } from '@shared/youtube'
 import { ClaudeUpdates, NEW_USER, installClaude, setupStatus } from './setup'
@@ -1365,7 +1365,7 @@ export class Hub implements SessionHost {
   private readonly videoChecks = new VideoChecks()
 
   /** What each Gemini agent said it takes when it last started, by account. Known only after it has run once. */
-  private takes = new Map<string, { audio?: boolean; image?: boolean }>()
+  private takes = new Map<string, { audio?: boolean; image?: boolean; files?: boolean }>()
 
   /** How an account's model (its own, or one chosen for this message) can take a sound. */
   soundReach(id: string, model?: string): SoundReach {
@@ -1385,11 +1385,11 @@ export class Hub implements SessionHost {
     return a.id === grant.accountId && this.accounts.baseId(a.id) === grant.baseId &&
       this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) &&
       !this.guard.unattended(session.chat) && !session.mediaOff && this.soundModel(a, grant.model)?.value === grant.model &&
-      this.soundReach(a.id, grant.model).route !== 'local'
+      ((reach) => grant.paths.some((p) => shareable(p, reach)))(this.soundReach(a.id, grant.model))
   }
 
   /** A runtime said what it takes (Gemini, when it starts). */
-  onCapabilities(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void {
+  onCapabilities(session: AgentSession, caps: { audio?: boolean; image?: boolean; files?: boolean }): void {
     this.takes.set(this.accounts.baseId(session.account.id), caps)
   }
 
@@ -1399,8 +1399,10 @@ export class Hub implements SessionHost {
    * quietly dropped (the notice goes in the chat).
    */
   private hearing(chat: Chat, account: Account, attachments: Attachment[], text: string, how: { control?: boolean; goal?: boolean; runModel?: string }): { audio?: SoundApproval; note: string; refused?: string } {
-    const sounds = attachments.filter((f) => soundFile(f.path))
+    // A video or a PDF counts only when somebody let Gemini have it: without that its path goes along, as for everyone.
+    const sounds = attachments.filter((f) => soundFile(f.path) || (wholeFile(f.path) && !!f.nativeAudioFor))
     if (!sounds.length) return { note: '' }
+    const thing = sounds.some((f) => wholeFile(f.path)) ? 'file' : 'sound'
     const asked = sounds.filter((f) => f.nativeAudioFor)
     const approved = how.control || how.goal || chat.recovery ? [] : approvedSounds(sounds, text, account.id)
     const choice = approved.find((f) => f.nativeAudioModel)?.nativeAudioModel
@@ -1410,16 +1412,17 @@ export class Hub implements SessionHost {
     const mismatch = !model || (how.runModel && how.runModel !== model.value) ||
       approved.some(f => f.nativeAudioModel && f.nativeAudioModel !== model.value)
     const offline = !!chat.videoOffline || localSourcesOnly(text)
-    const usable = ready && !mismatch && !offline && !this.guard.unattended(chat) && reach.route !== 'local' ? approved : []
+    const usable = ready && !mismatch && !offline && !this.guard.unattended(chat) ? approved.filter((f) => shareable(f.path, reach)) : []
     const note = soundContext(sounds, text, reach, usable.length ? account.id : undefined)
     const why = !asked.length || usable.length === asked.length ? ''
       : localVideoOnly(text) ? ''
-      : how.control || how.goal ? 'goals, loops and answers from a control do not send sound'
+      : how.control || how.goal ? `goals, loops and answers from a control do not send ${thing === 'file' ? 'files' : 'sound'}`
       : offline ? 'this chat is set to work offline'
       : asked.some((f) => f.nativeAudioFor !== account.id) ? `it was approved for another account, and this message went to ${account.name}`
       : !ready ? `${account.name} is not available right now`
       : chat.recovery || this.guard.unattended(chat) ? 'this review requires a new message in an attended chat'
-      : mismatch && reach.route !== 'local' ? 'the selected model does not match the sound approval'
+      : mismatch && (reach.route !== 'local' || reach.files) ? `the selected model does not match the ${thing} approval`
+      : thing === 'file' ? (account.provider === 'gemini' ? 'this Gemini agent does not take it' : `${account.name} does not take files this way`)
       : reach.why.replace(/\.$/, '')
     const audio = usable.length && model ? {
       accountId: account.id, baseId: this.accounts.baseId(account.id), model: model.value,
@@ -1428,7 +1431,7 @@ export class Hub implements SessionHost {
     return {
       audio,
       note: audio ? '' : note,
-      refused: why ? `The sound was not sent for this message: ${why}. The agent was told it cannot hear it, and nothing was sent.` : undefined,
+      refused: why ? thing === 'file' ? `Not everything you approved was sent with this message: ${why}. The agent was told.` : `The sound was not sent for this message: ${why}. The agent was told it cannot hear it, and nothing was sent.` : undefined,
     }
   }
 
@@ -6400,6 +6403,8 @@ ${task.brief}`.slice(0, 3000)
     this.hands.release(session)
     // ChatGPT and Grok accounts do not report their allowance as they work, so ask after each turn.
     if (session.account.provider === 'chatgpt' || (session.account.provider === 'grok' && ev.reason !== 'auth')) void this.accounts.refreshUsage(session.account.id)
+    // Google's program answers without a model turn, but it has to be started for it: now and then, not after each reply.
+    if (session.account.provider === 'gemini' && ev.reason !== 'auth') this.accounts.geminiAfterReply(session.account.id)
     if (session.account.provider === 'gemini' && ev.reason === 'auth') this.accounts.googleExpired(session.account.id)
     if (session.account.provider === 'grok' && ev.reason === 'auth') this.accounts.grokExpired(session.account.id)
     const set = this.running.get(chat.id)

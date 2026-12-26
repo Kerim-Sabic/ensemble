@@ -162,6 +162,25 @@ const checks: Checks = async (c) => {
       await next('No account quota summary is available.'),
       await next('Gemini models\n  Five-hour limit   50% remaining   Resets in 4h'),
     ], [['read', null, 0.2, null, null], ['words', null, null, null, null], ['read', 0.5, null, 0.5, null]])
+    // After a reply: asked again once the figure is ten minutes old, never by a program that does not tell.
+    const was = asked
+    const later = Date.now() + 11 * 60_000
+    m.geminiAfterReply(a.id)
+    const soon = asked
+    ;(m as unknown as { googleSaid?: unknown }).googleSaid = undefined
+    ;[text, broken] = ['Gemini models\n  Five-hour limit   30% remaining   Resets in 3h', false]
+    m.geminiAfterReply(a.id, later)
+    await c.until('the figure after a reply', () => Math.abs((m.usage.get(a.id)?.session?.utilization ?? 0) - 0.7) < 0.001)
+    c.same('After a reply the figure is asked again when it is ten minutes old, not before', [soon - was, asked - was], [0, 1])
+    text = 'No account quota summary is available.'
+    ;(m as unknown as { googleSaid?: unknown }).googleSaid = undefined
+    m.geminiAfterReply(a.id, later)
+    await c.until('an answer without figures', () => !!(m as unknown as { googleMute?: unknown }).googleMute)
+    ;(m as unknown as { googleSaid?: unknown }).googleSaid = undefined
+    m.geminiAfterReply(a.id, later + 11 * 60_000)
+    c.same('Where Google tells nothing it is not asked again after every reply', asked - was, 2)
+    ;(m as unknown as { googleMute?: unknown }).googleMute = undefined
+    await next('Gemini models\n  Five-hour limit   50% remaining   Resets in 4h')
     const before = m.usage.get(a.id)?.updatedAt
     c.same('No answer leaves the last one, with its own time', [await next(null), m.usage.get(a.id)?.updatedAt === before], [['failed', null, null, 0.5, null], true])
     // Signed out in Google's own program, while the account still counts as ready here.
