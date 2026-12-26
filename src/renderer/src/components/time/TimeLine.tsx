@@ -193,7 +193,7 @@ function Acts({ chatId, line, moment, beside, note }: { chatId: string; line: Ti
     window.addEventListener('keydown', down, true)
     return () => window.removeEventListener('keydown', down, true)
   }, [chatId])
-  const about = note || (moment.gap ? 'What this changed was not kept.' : first ? (line.thinned!.why === 'room' ? 'Older moments were cleared to make room.' : 'Older moments were cleared after two weeks.') : moment.aside ? 'You went back on this. It is kept.' : '')
+  const about = note || (moment.gap ? (/drive was full/.test(moment.gap) ? 'The drive was full, so what this changed was not kept.' : 'What this changed was not kept.') : first ? (line.thinned!.why === 'room' ? 'Older moments were cleared to make room.' : 'Older moments were cleared after two weeks.') : moment.aside ? 'You went back on this. It is kept.' : '')
   return (
     <div className="tm-acts" data-time-acts>
       <span className="tm-what" role="status">

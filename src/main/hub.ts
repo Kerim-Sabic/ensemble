@@ -1001,6 +1001,7 @@ export class Hub implements SessionHost {
     this.watches.start()
     this.operator.start()
     this.copies.start()
+    this.storage.keeper(this.undo.keeper())
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
@@ -7944,6 +7945,7 @@ ${task.brief}`.slice(0, 3000)
       dataDir: this.dataDir,
       workerFile: undoWorkerFile(),
       enabled: () => this.settings.keepUndo !== false,
+      full: () => this.storage.level(this.dataDir) === 'full',
       changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
       titleOf: (chatId, row) => this.undoTitle(chatId, row),
       taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || '',

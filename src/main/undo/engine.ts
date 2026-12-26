@@ -8,11 +8,13 @@ import type { StayReason, TimeFile, TimePlan, TimeResult } from '@shared/time'
 import { lineOf, type Mark, type RawMoment, sizesOf, wayTo } from './line'
 import { changes, inFolder, type RecFile, type Work } from './record'
 import { Store, type Hook } from './store'
-import { AFTER_BUDGET_MS, folderName, NoWayBack, type Picture, READING, take, TooSlow } from './take'
+import { AFTER_BUDGET_MS, folderName, NO_ROOM, NoWayBack, type Picture, READING, take, TooSlow } from './take'
 
 /** Copies and records are thrown away after this long unused, or when they grow past this much. */
 export const KEEP_MS = 14 * 86400e3
 export const CAP_BYTES = 1024 * 1024 * 1024
+/** A moment stays at least this long after its last use, however full the drive is. */
+export const LEAST_MS = 3 * 86400e3
 /** Once a folder took too long, its copies are filled in behind, so the next request has a way back. */
 const WARM_MS = 45_000
 const SHOWN = 400_000
@@ -50,8 +52,8 @@ interface Open { reqId: string; root: string; row?: string; startedAt: number; p
 /** `pre`: how it was right before work from a copy came in; `joined`: what came in so, as a step of whoever did that work. */
 /** `left` of Open: how it left each file it changed, by its bytes' name ('' for none), so that what changes before it is carried on is known. */
 
-export interface Opening { chatId: string; reqId: string; root: string; row?: string; at: number; carry: boolean; /** Work of this task comes in now, and nothing else happens. */ task?: string }
-export interface Joining { chatId: string; root: string; at: number; task: string }
+export interface Opening { chatId: string; reqId: string; root: string; row?: string; at: number; carry: boolean; /** Work of this task comes in now, and nothing else happens. */ task?: string; /** The drive has no room for copies. */ full?: boolean }
+export interface Joining { chatId: string; root: string; at: number; task: string; full?: boolean }
 /** `files`: what git says came in, as full paths. Null: nothing came in. */
 export interface Joined { chatId: string; task: string; agent: string; files: string[] | null; start: number; turnIds: string[] }
 export interface Marking { chatId: string; reqId: string; at: number; task?: string }
@@ -88,6 +90,11 @@ interface Thinned { at: number; why: 'room' | 'age' }
 const MARKS = 24
 /** A moment within a request is a picture taken while the team works: it is given up sooner. */
 const MARK_BUDGET_MS = 2_000
+/** Something of the copies, for the one budget of what the app keeps (src/main/storage). `again`: a folder can be read again, a moment is nowhere else. */
+export interface Held { key: string; bytes: number; used: number; until?: number; again: 'yes' | 'no'; chatId?: string }
+const idsOfMarks = (marks?: Mark[]): string[] => (marks || []).flatMap((m) => Object.values(m.files).filter((x): x is string => !!x))
+const idsOfRec = (r: Rec): string[] => [...r.files.flatMap((f) => [f.b?.id, f.a?.id].filter((x): x is string => !!x)), ...idsOfMarks(r.marks)]
+const idsOfFiles = (f?: Record<string, { id: string }>): string[] => Object.values(f || {}).map((e) => e.id)
 const FULL = 'The disk is full. Nothing was changed.'
 const STAYS: Record<StayReason, string> = { yours: 'it holds changes the team did not make', maybe: 'it may be yours', 'not-kept': 'no copy of it was kept', cleared: 'its copy was cleared' }
 const sorted = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)))
@@ -194,6 +201,7 @@ export class Engine {
     }
     const open: Open = { reqId: o.reqId, root: o.root, row: o.row, startedAt: o.at, between: [], ...(o.task ? { task: o.task } : {}) }
     try {
+      if (o.full) throw new NoWayBack(NO_ROOM)
       open.picture = await this.picture(o.root, o.at)
     } catch (e) {
       if (!(e instanceof NoWayBack)) throw e
@@ -272,7 +280,7 @@ export class Engine {
    */
   async joining(j: Joining): Promise<void> {
     const open = this.store.read<Open | null>(openName(j.chatId), null)
-    if (!open || open.closed || open.root !== j.root) return this.open({ chatId: j.chatId, reqId: `j${j.at.toString(36)}${Math.random().toString(36).slice(2, 6)}`, root: j.root, at: j.at, carry: false, task: j.task })
+    if (!open || open.closed || open.root !== j.root) return this.open({ chatId: j.chatId, reqId: `j${j.at.toString(36)}${Math.random().toString(36).slice(2, 6)}`, root: j.root, at: j.at, carry: false, task: j.task, full: j.full })
     if (!open.picture) return
     try { this.store.write(openName(j.chatId), { ...open, pre: marks(await this.picture(j.root, undefined, Object.keys(open.picture.files))) }) } catch (e) { if (!(e instanceof NoWayBack)) throw e }
   }
@@ -546,6 +554,70 @@ export class Engine {
     this.store.write(name, { at: Math.max(was?.at || 0, ...gone.map((r) => r.startedAt)), why } satisfies Thinned)
   }
 
+  /** Everything that names copies: the requests of each chat, the pictures of those under way or last closed, the folders as last read. */
+  private naming(): { recs: { name: string; r: Rec }[]; opens: { name: string; o: Open }[]; folders: { name: string; at: number; ids: string[] }[] } {
+    const chats = this.store.names('chats').filter((n) => n.endsWith('.json')).map((n) => `chats/${n}`)
+    return {
+      recs: chats.filter((n) => !n.endsWith('.before.json')).flatMap((name) => this.store.read<Rec[]>(name, []).map((r) => ({ name, r }))),
+      opens: chats.filter((n) => n.endsWith('.before.json')).flatMap((name) => { const o = this.store.read<Open | null>(name, null); return o ? [{ name, o }] : [] }),
+      folders: this.store.names('folders').flatMap((n) => { const c = this.store.read<{ at: number; files: Record<string, { id: string }> } | null>(`folders/${n}`, null); return c ? [{ name: `folders/${n}`, at: c.at, ids: idsOfFiles(c.files) }] : [] }),
+    }
+  }
+
+  /** What is kept, piece by piece. A copy several pieces name counts for the one that would go last, so the sizes add up to what is on the disk. */
+  held(): Held[] {
+    const sizes = this.store.sizes()
+    const take = (ids: Iterable<string>): number => {
+      let n = 0
+      for (const id of ids) { n += sizes.get(id) || 0; sizes.delete(id) }
+      return n
+    }
+    const { recs, opens, folders } = this.naming()
+    const its = (name: string): Open[] => opens.filter(({ o }) => folderName(o.root) === name).map(({ o }) => o)
+    const all = (f: { name: string; ids: string[] }): string[] => [...f.ids, ...its(f.name).flatMap((o) => [...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)])]
+    const inUse = (f: { name: string }): boolean => its(f.name).some((o) => !o.closed)
+    // A folder somebody is at work in goes after everything else.
+    const first = new Map(folders.filter(inUse).map((f) => [f.name, take(all(f))]))
+    const out: Held[] = recs.sort((a, b) => lastUse(b.r) - lastUse(a.r)).map(({ name, r }) => ({ key: `${name}|${r.id}`, bytes: take(idsOfRec(r)), used: lastUse(r), until: lastUse(r) + LEAST_MS, again: 'no', chatId: r.chatId }))
+    for (const f of folders.sort((a, b) => b.at - a.at)) {
+      out.push({ key: f.name, bytes: first.get(f.name) ?? take(all(f)), used: f.at, again: 'yes' })
+    }
+    return out
+  }
+
+  /** Room is needed: this piece goes now. A folder somebody is at work in stays, and so does a moment used in the last days. */
+  shed(key: string, at = Date.now()): { ok: boolean; chatId?: string } {
+    this.finish()
+    // A folder half read in the background has copies nothing names yet.
+    if (this.warming.size || fs.existsSync(path.join(this.store.dir, JOURNAL))) return { ok: false }
+    const { recs, opens, folders } = this.naming()
+    const [name, id] = key.split('|')
+    let ids: string[]
+    let chatId: string | undefined
+    if (id) {
+      const its = recs.filter((x) => x.name === name)
+      const r = its.find((x) => x.r.id === id)?.r
+      if (!r || lastUse(r) + LEAST_MS > at) return { ok: false }
+      const all = its.map((x) => x.r)
+      this.thin(name.slice('chats/'.length), all, [r], 'room')
+      const rest = all.filter((x) => x !== r)
+      rest.length ? this.store.write(name, rest) : this.store.drop(name)
+      ids = idsOfRec(r)
+      chatId = r.chatId
+    } else {
+      const f = folders.find((x) => x.name === name)
+      const its = opens.filter(({ o }) => folderName(o.root) === name)
+      if (!f || its.some(({ o }) => !o.closed)) return { ok: false }
+      for (const x of its) this.store.drop(x.name)
+      this.store.drop(name)
+      ids = [...f.ids, ...its.flatMap(({ o }) => [...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)])]
+    }
+    const left = this.naming()
+    const used = new Set([...left.recs.flatMap(({ r }) => idsOfRec(r)), ...left.opens.flatMap(({ o }) => [...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)]), ...left.folders.flatMap((f) => f.ids)])
+    this.store.remove(ids.filter((x) => !used.has(x)))
+    return { ok: true, chatId }
+  }
+
   sweep(at = Date.now()): void {
     this.finish()
     // A folder half read in the background has copies nothing names yet.
@@ -585,12 +657,9 @@ export class Engine {
     let total = 0
     const add = (ids: Iterable<string>): void => { for (const id of ids) { const n = uses.get(id) || 0; if (!n) total += sizes.get(id) || 0; uses.set(id, n + 1) } }
     const drop = (ids: Iterable<string>): void => { for (const id of ids) { const n = (uses.get(id) || 1) - 1; if (n) uses.set(id, n); else { uses.delete(id); total -= sizes.get(id) || 0 } } }
-    const ofMarks = (marks?: Mark[]): string[] => (marks || []).flatMap((m) => Object.values(m.files).filter((x): x is string => !!x))
-    const ofRec = (r: Rec): string[] => [...r.files.flatMap((f) => [f.b?.id, f.a?.id].filter((x): x is string => !!x)), ...ofMarks(r.marks)]
-    const ofFiles = (f?: Record<string, { id: string }>): string[] => Object.values(f || {}).map((e) => e.id)
-    for (const recs of chats.values()) for (const r of recs) add(ofRec(r))
-    for (const o of opens.values()) add([...ofFiles(o.picture?.files), ...ofMarks(o.marks)])
-    for (const c of folders.values()) add(ofFiles(c.files))
+    for (const recs of chats.values()) for (const r of recs) add(idsOfRec(r))
+    for (const o of opens.values()) add([...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)])
+    for (const c of folders.values()) add(idsOfFiles(c.files))
     const cap = this.opts.cap ?? CAP_BYTES
     // Too much: first whole folders, the one longest unused first, with the pictures of requests that are over. They can be read again.
     for (const [name, cache] of [...folders].sort((a, b) => a[1].at - b[1].at)) {
@@ -600,10 +669,10 @@ export class Engine {
       for (const [n, o] of its) {
         opens.delete(n)
         this.store.drop(`chats/${n}`)
-        drop([...ofFiles(o.picture?.files), ...ofMarks(o.marks)])
+        drop([...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)])
       }
       this.store.drop(name)
-      drop(ofFiles(cache.files))
+      drop(idsOfFiles(cache.files))
     }
     // Then requests, the one longest left alone first: a fresh one, or one just taken back, goes last.
     for (const { name, r } of [...chats].flatMap(([name, recs]) => recs.map((r) => ({ name, r }))).sort((a, b) => lastUse(a.r) - lastUse(b.r))) {
@@ -612,7 +681,7 @@ export class Engine {
       const rest = chats.get(name)!.filter((x) => x !== r)
       chats.set(name, rest)
       rest.length ? this.store.write(`chats/${name}`, rest) : this.store.drop(`chats/${name}`)
-      drop(ofRec(r))
+      drop(idsOfRec(r))
     }
     this.store.remove([...sizes.keys()].filter((id) => !uses.has(id)))
   }

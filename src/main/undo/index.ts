@@ -5,7 +5,8 @@ import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { GONE, undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, type UndoResult } from '@shared/undo'
 import { type Moment, type TimePlan, type TimeResult, type Timeline, doneWords, wentBackNote } from '@shared/time'
-import { type Closing, Engine, type Joined, type Joining, type Listed, type Marking, type Opening } from './engine'
+import type { Keeper } from '../storage/storage'
+import { type Closing, Engine, type Held, type Joined, type Joining, type Listed, type Marking, type Opening } from './engine'
 import { type RawMoment, wayTo } from './line'
 import { Store } from './store'
 import { type Evidence, Steps } from './steps'
@@ -36,6 +37,8 @@ export interface UndoHost {
   taskOf?(chatId: string, task: string): string
   /** What happened since then that no copy of files can take back, in a person's words. */
   outside?(chatId: string, since: number): string[]
+  /** The drive has no room for copies: a request goes on without a way back, and the line says so. */
+  full?(): boolean
   log?(line: string): void
   /** Only for checks. */
   quietMs?: number
@@ -131,6 +134,19 @@ export class Undo {
     for (const id of chats) this.host.changed(id, [])
   }
 
+  /** The copies, for the one budget of everything the app keeps. The oldest moments go first, and the line of their chat says so. */
+  keeper(): Keeper {
+    return {
+      id: 'undo', what: 'copies for going back',
+      list: async () => (fs.existsSync(this.dir) ? (await this.call<Held[]>('held')).map((h) => ({ ...h, at: this.dir })) : []),
+      drop: async (key) => {
+        const { ok, chatId } = await this.call<ReturnType<Engine['shed']>>('shed', key)
+        if (ok && chatId) void this.list(chatId).then((list) => this.host.changed(chatId, list), () => {})
+        return ok
+      },
+    }
+  }
+
   /** One job, after those asked before it. */
   private call<T>(op: string, ...args: unknown[]): Promise<T> {
     const run = async (): Promise<T> => {
@@ -168,7 +184,7 @@ export class Undo {
       t = { reqId: `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, root: chat.cwd, startedAt: Date.now(), closed: false, gather: about.gather }
       this.tracked.set(chat.id, t)
     }
-    const opening: Opening = { chatId: chat.id, reqId: t.reqId, root: chat.cwd, row: about.row, at: t.startedAt, carry: !about.fresh }
+    const opening: Opening = { chatId: chat.id, reqId: t.reqId, root: chat.cwd, row: about.row, at: t.startedAt, carry: !about.fresh, full: this.host.full?.() }
     void this.call('open', opening).catch(() => {})
   }
 
@@ -209,7 +225,7 @@ export class Undo {
     // The request before it is over: what it changed is written down before anything else changes.
     const t = this.tracked.get(chat.id)
     const alone = !t || t.closed
-    await this.call('joining', { chatId: chat.id, root: chat.cwd, at: start, task: about.task } satisfies Joining).catch(() => {})
+    await this.call('joining', { chatId: chat.id, root: chat.cwd, at: start, task: about.task, full: this.host.full?.() } satisfies Joining).catch(() => {})
     if (alone && this.tracked.get(chat.id) === t) this.tracked.delete(chat.id)
     let came: string[] | null = null
     try {

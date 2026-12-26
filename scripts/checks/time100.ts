@@ -443,6 +443,46 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       same('the page then: nothing a page may not have now', [env[0], exe[0]], [404, 404])
     }
 
+    // ───────────── one budget for what is kept ─────────────
+    {
+      const data = folder('budget-data', {})
+      const root = folder('budget', { 'a.txt': 'a0', 'same.txt': 'same' })
+      const engine = new Engine({ dir: path.join(data, 'undo'), data })
+      const turn = async (id: string, files: Record<string, string>, full = false): Promise<void> => {
+        rest()
+        await engine.open({ chatId: 'k', reqId: id, root, row: id, at: Date.now(), carry: false, full })
+        const start = Date.now()
+        const seen = Object.entries(files).map(([f, b]) => ({ path: path.join(root, f), from: fs.existsSync(path.join(root, f)) ? sha(fs.readFileSync(path.join(root, f))) : null, to: sha(Buffer.from(b)), sure: true }))
+        for (const [f, b] of Object.entries(files)) put(root, f, b)
+        await engine.close({ chatId: 'k', work: [{ agent: 'Bo', kind: 'edit', paths: seen.map((x) => x.path), start, end: Date.now(), saw: { seen, gone: [], names: [] } }], others: [], shared: false, turnIds: [] })
+      }
+      await turn('r1', { 'a.txt': 'a1', 'one.txt': 'one' })
+      await turn('r2', { 'a.txt': 'a2' })
+      await turn('r3', { 'a.txt': 'a3' })
+      const disk = (): number => [...engine.store.sizes().values()].reduce((n, x) => n + x, 0)
+      const held = engine.held()
+      same('budget: every copy counts once, so the pieces add up to what is on the disk', [held.reduce((n, h) => n + h.bytes, 0), held.map((h) => h.again).sort()], [disk(), ['no', 'no', 'no', 'yes']])
+      const now = Date.now()
+      same('budget: a moment of the last three days stays, whoever asks', held.filter((h) => h.again === 'no').map((h) => [engine.shed(h.key).ok, h.until! > now + 2 * 86400e3]), [[false, true], [false, true], [false, true]])
+      const late = now + 4 * 86400e3
+      const first = held.filter((h) => h.again === 'no').sort((a, b) => a.used - b.used)[0]
+      const cache = held.find((h) => h.again === 'yes')!
+      const whole = disk()
+      same('budget: a folder at rest goes first, for it is read again', [engine.shed(cache.key).ok, whole - disk()], [true, cache.bytes])
+      const was = disk()
+      same('budget: later the oldest goes, frees what it said, and the line says that it begins later', [engine.shed(first.key, late), was - disk(), engine.line('k').moments.map((m) => m.id), engine.line('k').thinned?.why], [{ ok: true, chatId: 'k' }, first.bytes, ['r2~0', 'r2', 'r3'], 'room'])
+      const back = await engine.go('k', 'r2~0', false)
+      same('budget: what is left still goes back whole', [back.error || back.ok, fs.readFileSync(path.join(root, 'a.txt'), 'utf8')], [true, 'a1'])
+      await engine.open({ chatId: 'k', reqId: 'r4', root, row: 'r4', at: Date.now(), carry: false })
+      same('budget: the folder somebody is at work in stays', engine.shed(cache.key, late), { ok: false })
+      await engine.close({ chatId: 'k', work: [], others: [], shared: false, turnIds: [] })
+      same('budget: a folder at rest can go, for it is read again', [engine.shed(cache.key, late).ok, engine.shed(cache.key, late).ok, engine.line('k').moments.every((m) => !m.gap)], [true, false, true])
+      same('budget: a name that is not ours takes nothing', [engine.shed('../../a.txt', late), engine.shed('chats/k.json|nobody', late), fs.existsSync(path.join(root, 'a.txt'))], [{ ok: false }, { ok: false }, true])
+      await turn('r5', { 'a.txt': 'a5' }, true)
+      const m = engine.line('k').moments.find((x) => x.id === 'r5')
+      same('a full drive: the work goes on, no copy is made, and the moment says why', [m?.gap, fs.readFileSync(path.join(root, 'a.txt'), 'utf8')], ['The drive was full.', 'a5'])
+    }
+
     // ───────────── what the screen works out ─────────────
     {
       const m = (id: string, kind: Moment['kind'], aside = false): Moment => ({ id, kind, title: id, at: 1, ...(aside ? { aside } : {}) })
