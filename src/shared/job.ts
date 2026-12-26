@@ -13,10 +13,14 @@ export interface Rights {
 }
 
 export interface Waits {
-  on: 'command' | 'refill' | 'outage' | 'person' | 'room'
+  /** 'start': the app was closed or restarted, and it goes on by itself at `until` unless the person says not now. */
+  on: 'command' | 'refill' | 'outage' | 'person' | 'room' | 'start'
+  /** One plain sentence. */
   what: string
   /** When it is looked at again. */
   until?: number
+  /** A provider refused, is down or blocked its account: who else could be asked. Only the person's press does it. */
+  other?: { id: string; name: string }
 }
 
 /** One line of the check before the person leaves (engine/leave-check.ts). */
@@ -55,8 +59,12 @@ export interface Job {
   /** Questions set aside, or answered by a default. */
   asides: Aside[]
   result?: { branch: string; copy: string; from: string; base: string; sha: string }
-  /** Restarts, to stop a crash loop. `step`: how far its record was then. */
-  starts: { at: number; step: number }[]
+  /** Times it went on after a restart, to stop a crash loop. `step`: what `did` was then. */
+  starts: { at: number; step: number; crash?: true }[]
+  /** Counts finished steps of work, noted now and then. */
+  did?: number
+  /** What it came through, a line each, and every time the person gave it more access. The last 60. */
+  log?: { at: number; text: string }[]
 }
 
 export interface Run {
@@ -109,6 +117,11 @@ export interface Aside {
   how: 'default' | 'set-aside'
   taskId?: string
   itemId: string
+  kind?: 'question' | 'permission' | 'signin'
+  /** What there was to choose from. */
+  options?: string[]
+  /** The person has answered it since. */
+  said?: true
 }
 
 // ───────────── states ─────────────
@@ -145,10 +158,11 @@ export function refusal(from: JobState, to: JobState, who: Mover): string | null
 }
 
 /** What still keeps a job from being ready, as one plain sentence, or null. The counts come from the task list and the runs. */
-export function notReady(job: Pick<Job, 'points' | 'parts'>, open: { tasks: number; runs: number }): string | null {
+export function notReady(job: Pick<Job, 'points' | 'parts'>, open: { tasks: number; runs: number; repairs?: boolean }): string | null {
   const n = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
   if (open.tasks) return `${n(open.tasks, 'task is', 'tasks are')} not finished.`
   if (open.runs) return `${n(open.runs, 'command is', 'commands are')} still running.`
+  if (open.repairs) return 'What was found missing is being put right.'
   const parts = job.parts.filter((p) => p.state !== 'joined').length
   if (parts) return `${n(parts, 'part is', 'parts are')} not in the result yet.`
   const points = job.points.filter((p) => p.state !== 'proven' && p.state !== 'unchecked').length
@@ -207,11 +221,13 @@ export interface JobView {
   result?: { branch: string; from: string }
   /** How often it went on after a restart. */
   restarts: number
+  /** What it came through, a line each. */
+  log: { at: number; text: string }[]
 }
 
 export function jobView(j: Job): JobView {
   const { id, chatId, title, state, waiting, why, createdAt, endedAt, away, points, parts, asides, tasks, runs } = j
-  return { id, chatId, title, state, waiting, why, createdAt, endedAt, away, points, parts, asides, tasks, runs, result: j.result && { branch: j.result.branch, from: j.result.from }, restarts: j.starts.length }
+  return { id, chatId, title, state, waiting, why, createdAt, endedAt, away, points, parts, asides, tasks, runs, result: j.result && { branch: j.result.branch, from: j.result.from }, restarts: j.starts.length, log: j.log || [] }
 }
 
 /** A command as the window sees it. */
@@ -240,9 +256,17 @@ export type JobReply<T = undefined> = { ok: true; value: T } | { ok: false; why:
 export interface JobApi {
   /** The chat's job: the open one, else the last. */
   jobOf(chatId: string): Promise<JobView | null>
-  jobHandOver(jobId: string, until?: number | null): Promise<JobReply<JobView>>
+  /** What could stop it while nobody is here. Only what needs a look has `ok: false`. */
+  jobCheck(chatId: string): Promise<Check[]>
+  /** With a chat's id its open job is meant, made now if there is none. */
+  jobHandOver(jobOrChatId: string, until?: number | null): Promise<JobReply<JobView>>
   jobHandBack(jobId: string): Promise<JobReply<JobView>>
+  /** Goes on: from paused, or at once instead of in a minute. */
   jobResume(jobId: string): Promise<JobReply<JobView>>
+  /** "Not now", after a restart. */
+  jobPause(jobId: string): Promise<JobReply<JobView>>
+  /** "Ask someone else": the one in `waiting.other` leads from here, and is given the request. */
+  jobAskOther(jobId: string): Promise<JobReply<JobView>>
   jobStop(jobId: string): Promise<JobReply<JobView>>
   jobTake(jobId: string): Promise<JobReply<JobView>>
   /** Adds a point (no id), changes its words, says yes to it (`proven`) or takes it away (`text: ''`). */
@@ -256,7 +280,7 @@ export interface JobApi {
   runLook(runId: string, on: boolean): Promise<JobReply<{ text: string; at: number }>>
 }
 
-export const JOB_METHODS = ['jobOf', 'jobHandOver', 'jobHandBack', 'jobResume', 'jobStop', 'jobTake', 'jobSetPoint', 'jobAnswer', 'runStop', 'runFirst', 'runLook'] as const satisfies readonly (keyof JobApi)[]
+export const JOB_METHODS = ['jobOf', 'jobCheck', 'jobHandOver', 'jobHandBack', 'jobResume', 'jobPause', 'jobAskOther', 'jobStop', 'jobTake', 'jobSetPoint', 'jobAnswer', 'runStop', 'runFirst', 'runLook'] as const satisfies readonly (keyof JobApi)[]
 
 /** The agents' three tools, as they are called. */
 export interface RunCall { command: string; what: string; cwd?: string; again?: boolean; wait?: number }
@@ -266,4 +290,18 @@ export interface JobCall {
   points?: { id?: string; text: string }[]
   prove?: { point: string; kind: NonNullable<Point['proof']>['kind']; ref: string }
   why?: string
+}
+
+// ───────────── words ─────────────
+
+/**
+ * Whether a message hands its work over: it asks for the work to be finished, and says that nobody will be there or by
+ * when it has to be done. Both have to be in it, so that "good night" or "finish the header" alone never does it.
+ */
+export function handsOver(text: string): boolean {
+  const t = text.toLowerCase().replace(/[’`]/g, "'")
+  if (/(?<!\p{L})(do not|don't|nicht|nemoj)(?!\p{L}).{0,30}\b(finish|over ?night|fertig|zavr)/u.test(t)) return false
+  const finish = /(?<!\p{L})(finish|complete|get (it|this|that|everything) done|have (it|this|that|everything) (done|ready|finished)|keep (going|working)|carry on|(mach|macht|bring).{0,40}(fertig|zu ende)|arbeite.{0,30}weiter|zavrsi|završi|dovrsi|dovrši|nastavi)/u.test(t)
+  const gone = /(?<!\p{L})(over ?night|while i('m| am)? (sleep|asleep|away|gone|out)|by (tomorrow|the) ?morning|by tomorrow|until (i am|i'm) back|before i('m| am)? (back|wake up)|i('m| am) (going|off) to (bed|sleep)|über nacht|bis morgen|während ich (schlafe|weg bin)|ich gehe (jetzt )?schlafen|preko noci|preko noći|do sutra|dok spavam|idem spavati)/u.test(t)
+  return finish && gone
 }

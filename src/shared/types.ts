@@ -378,6 +378,8 @@ export interface Chat {
   /** Whether other people were ever in it; it stays true after sharing stops. Absent: a chat from before this was kept, so nobody knows. */
   everShared?: boolean
   snippet?: string
+  /** "You decide": the app answers questions that can be changed later by itself, and lists what it chose. */
+  youDecide?: true
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
   /** Set when the lead changed mid-chat. The new lead is caught up with its next message. */
@@ -755,6 +757,8 @@ export type Item =
       /** A one-shot review that can only be answered from the desktop social card. */
       social?: import('./social').SocialReview
       status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       /** Asked by the guard in a run nobody is watching: it covers this one call only, "always" is not offered, and it lapses at `expiresAt`. */
       unattended?: boolean
       expiresAt?: number
@@ -770,6 +774,8 @@ export type Item =
       url: string
       why?: string
       status: 'pending' | 'done' | 'skipped' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       cut?: AskCut
     })
   | (ItemBase & {
@@ -778,6 +784,8 @@ export type Item =
       questions: QuestionSpec[]
       parallel?: ParallelPreview
       status: 'pending' | 'answered' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       answers?: Record<string, string>
       cut?: AskCut
     })
@@ -1636,6 +1644,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   usageSpendHistory(action: 'read' | 'cancel'): Promise<import('./spend-types').SpendHistory>
   /** Puts another teammate in charge of a chat and catches them up. `retry` resends your last message to them. */
   setChatLead(id: string, accountId: string, retry?: boolean): Promise<Chat>
+  /** "You decide" for this chat (Chat.youDecide). */
+  setYouDecide(id: string, on: boolean): Promise<Chat>
   /** Takes back a message of yours that is waiting and has not started. False when it already started or is gone. */
   dequeue(chatId: string, accountId: string, itemId: string): Promise<boolean>
   /**

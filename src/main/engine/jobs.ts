@@ -12,7 +12,9 @@ const DAMAGED = 'A part of this job’s record could not be read. Look at what i
 
 export type Moved = { ok: true; job: Job } | { ok: false; why: string }
 /** Fields anyone may write. State, rights and what a job belongs to have calls of their own. */
-export type JobPatch = Partial<Pick<Job, 'title' | 'cause' | 'away' | 'limits' | 'points' | 'parts' | 'asides' | 'result' | 'starts'>>
+export type JobPatch = Partial<Pick<Job, 'title' | 'cause' | 'away' | 'limits' | 'points' | 'parts' | 'asides' | 'result' | 'starts' | 'did' | 'log'>>
+
+const logged = (job: Job, text: string): NonNullable<Job['log']> => [...(job.log || []).slice(-59), { at: Date.now(), text }]
 
 const NO_ROOM = 'It could not be written down, so it was not done. Check the free space on this drive.'
 const failed = (e: unknown): string => {
@@ -144,7 +146,7 @@ export class Jobs {
   }
 
   /** Every change of state but Stop goes through here. `open`: what is still under way, needed for 'ready'. */
-  go(id: string, to: Exclude<JobState, 'stopped'>, who: Mover, more: { why?: string; waiting?: Waits; open?: { tasks: number; runs: number } } = {}): Moved {
+  go(id: string, to: Exclude<JobState, 'stopped'>, who: Mover, more: { why?: string; waiting?: Waits; open?: { tasks: number; runs: number; repairs?: boolean } } = {}): Moved {
     const job = this.get(id)
     if (!job) return { ok: false, why: 'There is no such job.' }
     if (job.state === to && to !== 'waiting') return { ok: true, job }
@@ -206,6 +208,22 @@ export class Jobs {
   }
 
   /**
+   * The person themselves gave the chat more while the job runs: the one way its rights grow. It is written into its
+   * log, and only a press in the window calls this (Engine.raised).
+   */
+  raise(id: string, rights: Rights, text: string): Moved {
+    const job = this.get(id)
+    if (!job || isOver(job.state)) return { ok: false, why: 'There is no such job.' }
+    return this.write(id, { rights, log: logged(job, text) })
+  }
+
+  /** One line of what it came through. */
+  note(id: string, text: string): Moved {
+    const job = this.get(id)
+    return job ? this.set(id, { log: logged(job, text) }) : { ok: false, why: 'There is no such job.' }
+  }
+
+  /**
    * 9.0's goals and cut-short tasks, once: each becomes a paused job that waits for Resume. Nobody agreed in 9.0 to
    * work going on by itself. Nothing of 9.0's own files is changed. A start cut short in the middle of it goes on with
    * the rest the next time: the ids are the chats'.
@@ -237,7 +255,12 @@ export class Jobs {
 
   /** Everything on disk as whole files. */
   flush(): void {
-    for (const j of this.all.values()) j.close()
+    for (const j of this.all.values()) j.flush()
+  }
+
+  /** Resolves once all that was decided about it would outlive a power cut: before anything starts that cannot be taken back. */
+  async sure(id: string): Promise<void> {
+    await this.all.get(id)?.sure()
   }
 
   /** The chat was deleted: its jobs end, and their folders go. */
@@ -261,6 +284,6 @@ export class Jobs {
     this.again()
     if (this.retry) clearInterval(this.retry)
     this.retry = null
-    this.flush()
+    for (const j of this.all.values()) j.close()
   }
 }
