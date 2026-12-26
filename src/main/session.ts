@@ -166,6 +166,8 @@ export interface SessionHost {
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
   /** Everything the agent's program reports, before it is shown. Between turns that is only what its helpers still do. */
   onStep?(session: AgentSession, ev: RuntimeEvent): void
+  /** The agent's own shell is about to run a command. Words: it is turned away with them (src/main/engine). */
+  engine?: { shell(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined }
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
   waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
@@ -216,6 +218,8 @@ export interface SessionHost {
    * to put ahead of the turn's own words, possibly empty. Null or undefined: carry on as before.
    */
   freshStart?(session: AgentSession, next: Pending): string | null | undefined
+  /** Opens the outside services the coming message names. True when the program has to start again for it. */
+  openNamed?(session: AgentSession, next: Pending): boolean
   /** The limits a task is held to (src/shared/runaway.ts). */
   taskLimits?(): TaskLimits
   /** Whether the task this turn belongs to has gone past its limits on steps, time or cost: the reason, or null. */
@@ -829,6 +833,8 @@ export class AgentSession implements RuntimeHost {
 
   /** What still runs in this agent's program that it started itself. */
   jobs: OwnJob[] = []
+  /** Services this agent opened in the reply under way that take a restart of its program: it goes on with them right after (hub settleTurn). */
+  opening: string[] = []
   /** The task each was started for, also once it has ended. */
   private jobTasks = new Map<string, string | undefined>()
   /** Those whose step is known, and with it the command and its time. The list can name one before that. */
@@ -972,6 +978,7 @@ export class AgentSession implements RuntimeHost {
         if (this.warm !== this.warmKey()) this.stale = true
         this.warm = null
       }
+      if (this.host.openNamed?.(this, next)) this.stale = true
       if (this.stale || (this.runtime && this.spec !== spec)) {
         this.stale = false
         this.dropProgram()
@@ -1049,6 +1056,11 @@ export class AgentSession implements RuntimeHost {
     if (!this.jobs.length) return
     this.jobs = []
     this.host.onStep?.(this, { type: 'background', helpers: [], gone: true })
+  }
+
+  /** The program at work, where it can take more services as it runs. */
+  get openServices(): AgentRuntime['openServices'] {
+    return this.runtime?.openServices?.bind(this.runtime)
   }
 
   private shapeKey(run?: RunSpec): string {
@@ -1243,6 +1255,11 @@ export class AgentSession implements RuntimeHost {
 
   /** Stop disconnects the old provider even if its SDK already queued a callback.
    * While stopping, accept its final reply so the session can settle immediately. */
+  /** The agent's program, for what only it can do. */
+  get program(): AgentRuntime | null {
+    return this.runtime
+  }
+
   runtimeHost(): RuntimeHost {
     const lifetime = this.turnSignal
     return {
@@ -1280,6 +1297,7 @@ export class AgentSession implements RuntimeHost {
         if (held && !lifetime.aborted) this.setState({ activity: 'Working' })
         return no
       },
+      shell: call => this.host.engine?.shell(this, call),
     }
   }
 

@@ -7,8 +7,7 @@ export function newFolderTool(storage: () => Storage, of: () => { chatId: string
   return {
     name: 'new_folder',
     description:
-      "Get the right folder before you make one outside this project. Give what it is for and a few words that name it; you get back a path that exists. A new project goes beside the person's other projects under a tidy name, and one that has a folder already gets that folder, so there is never a second. " +
-      'Something big (a render, a dataset, a download of many GB) goes to a drive with room, and is cleaned up some days after the work is over. Never make folders in the home folder yourself. Ordinary temporary files need no tool: use the temp folder of the environment. Results belong in the project.',
+      'The right folder for something new, made for you, before you make one outside this project. project: beside the person\'s other projects under a tidy name, or the folder the project has already. big (a render, a dataset): on a drive with room, deleted by itself some days after the work. Small temporary files need no tool: use the temp folder of the environment.',
     schema: {
       kind: z.enum(['project', 'big', 'temporary']).describe('project: a new project that stays. big or temporary: work files that go once the work is over'),
       name: z.string().describe('What it is, in two to five words, for example "bakery website"'),

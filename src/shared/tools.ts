@@ -57,6 +57,19 @@ function noteName(p: string): string {
   return oneLine(baseName(p.replace(/^\[\[|\]\]$/g, '').split('|')[0]).replace(/\.md$/i, ''), 60)
 }
 
+/** Which part of a merged team tool a call means, from its inputs (src/main/fewer-tools.ts). Any other name is itself. */
+export function teamPart(tool: string, i: Record<string, unknown>): string {
+  switch (tool) {
+    case 'roster': return i.task ? 'task_status' : tool
+    case 'memory_search': return i.in === 'chats' ? 'chat_history_search' : tool
+    case 'skill_read': return i.name ? tool : 'skill_list'
+    case 'goal': return i.state ? 'goal_report' : 'goal_set'
+    case 'loop': return i.prompt ? 'loop_start' : 'loop_update'
+    case 'watch': return i.id ? 'watch_stop' : i.prompt || i.kind ? 'watch_start' : 'watch_list'
+    default: return tool
+  }
+}
+
 export function describeTool(name: string, input: unknown): ToolSummary {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const file = str(i.file_path) || str(i.path) || str(i.notebook_path)
@@ -115,7 +128,7 @@ export function describeTool(name: string, input: unknown): ToolSummary {
   }
 
   if (name.startsWith('mcp__team__')) {
-    const t = name.slice('mcp__team__'.length)
+    const t = teamPart(name.slice('mcp__team__'.length), i)
     switch (t) {
       case 'social_connections':
         return { icon: 'team', doing: 'Checking social connections', done: 'Checked social connections', target: '' }
@@ -136,7 +149,9 @@ export function describeTool(name: string, input: unknown): ToolSummary {
       case 'show_result':
         return { icon: 'web', doing: 'Putting on show', done: 'Put on show', target: oneLine(str(i.title), 60) }
       case 'board_read':
-        return { icon: 'note', doing: 'Reading the team board', done: 'Read the team board', target: '' }
+        return { icon: 'note', doing: 'Reading the team board', done: 'Read the team board', target: oneLine(str(i.title), 60) }
+      case 'open_service':
+        return { icon: 'tool', doing: 'Opening a service', done: 'Opened a service', target: oneLine(str(i.name), 60) }
       case 'message':
         return { icon: 'team', doing: 'Messaging', done: 'Messaged', target: str(i.to) }
       case 'ask':

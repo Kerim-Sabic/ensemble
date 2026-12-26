@@ -8,6 +8,7 @@
 // honest text is not attempted anywhere here: detection keeps being bypassed, structure holds.
 import { DEFAULT_CAPS, type UnattendedCaps } from './watches'
 import type { PermissionLevel } from './types'
+import { teamPart } from './tools'
 
 /**
  * What a tool can do, which is all the rule goes by.
@@ -171,6 +172,7 @@ const TEAM: Record<string, ToolClass> = {
   plan_parallel_work: 'team',
   cancel_task: 'team',
   task_status: 'team',
+  open_service: 'team',
   spawn_agent: 'team',
   dismiss_agent: 'team',
   rate_work: 'team',
@@ -216,7 +218,7 @@ const pathOf = (input: Record<string, unknown>): string => String(input.file_pat
 export function sortTool(tool: string, input: unknown, w: Where): Sorted {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const team = /^mcp__team__(.+)$/.exec(tool)?.[1]
-  if (team !== undefined) return sortTeam(team, i)
+  if (team !== undefined) return sortTeam(teamPart(team, i), i)
   const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool)
   if (mcp) {
     const [, server, name] = mcp

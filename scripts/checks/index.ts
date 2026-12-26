@@ -150,10 +150,12 @@ import ready180 from './ready180'
 import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
+import light10 from './light10'
 import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import engine10 from './engine10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -311,6 +313,7 @@ export const CHECKS: [string, Checks][] = [
   ['Native review handoff under stress: 16 clips picked up across replies, orders, renamed twins, replaced files, older receipts, accounts, offline and a restart', stress189],
   ['Keep 8.2: requests survive a crash, work near its limit is reported, costs in plain words', keep82],
   ['A light app: only what changed is saved, and nothing is lost by it', light90],
+  ['Every agent starts light and knows its current role (light10)', light10],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],
@@ -336,6 +339,7 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 agents: their commands’ temporary files have a place of their own and an end', storageAgents],
