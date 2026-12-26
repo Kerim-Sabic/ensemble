@@ -1,7 +1,7 @@
 // The small things of 10.0 that are felt every day. The rules are checked here; the screens with a step script.
 import fs from 'node:fs'
 import path from 'node:path'
-import { costlyModelChange, HeldAnswers, onePress, taskbarProgress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
+import { cleanAnswer, costlyModelChange, HeldAnswers, onePress, taskbarProgress, startsMessage, TAKE_BACK_MS } from '../../src/shared/details'
 import { draggable } from '../../src/main/drag-out'
 import { helperModelEnv } from '../../src/main/providers/claude'
 import { CARRY_ON, QUIET_MS } from '../../src/shared/quiet'
@@ -83,4 +83,10 @@ export default async function details10({ check, same, pause, until, freshHub, w
   same('taskbar: with nothing handed out it only says that work goes on; earlier work does not count', [taskbarProgress([], 50), taskbarProgress([t('done', 10, 20)], 50)], [null, null])
   same('taskbar: three of four tasks over, failed ones included', taskbarProgress([t('done'), t('failed'), t('cancelled'), t('running')], 50), 0.75)
   same('taskbar: never empty and never full while the team works', [taskbarProgress([t('queued'), t('running')], 50), taskbarProgress([t('done')], 50)], [0.03, 0.97])
+
+  // ───────────── a copied answer ─────────────
+  same('copy: the outcome line, app notes and Markdown marks are gone', cleanAnswer('Outcome: done\n\n## Your plan\n\nThe **Team** plan is `$29`.\n\nNote from the app: this work is on branch `task/x`, not in the project.\n\nSee [the page](https://example.com/p) and [notes](docs/a.md).'), 'Your plan\n\nThe Team plan is $29.\n\nSee the page (https://example.com/p) and notes.')
+  same('copy: a live chart leaves only its title, code stays exactly as written', cleanAnswer('Sales:\n```ui\n{"type":"chart","title":"Sales by month","x":[1]}\n```\n```js\nconst a = `**x**` // [b](c)\n# not a heading\n```'), 'Sales:\n[Sales by month]\nconst a = `**x**` // [b](c)\n# not a heading')
+  same('copy: plain words are untouched', cleanAnswer('Hello,\n\nall three tiers are on the page.'), 'Hello,\n\nall three tiers are on the page.')
+  check('copy: the answer and the side answer are copied this way, the person\u2019s own words as written', src('renderer/src/components/chat/Transcript.tsx').includes('side="left" clean') && src('renderer/src/components/side/SideSheet.tsx').includes('className="size-7" clean'))
 }

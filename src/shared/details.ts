@@ -103,3 +103,54 @@ export const taskbarProgress = (tasks: { status: string; createdAt: number; fini
   const over = batch.filter((t) => t.status !== 'queued' && t.status !== 'running').length
   return Math.min(0.97, Math.max(0.03, over / batch.length))
 }
+
+// ───────────── a copied answer ─────────────
+
+/** A line of an answer, without the marks a mail would show as they are typed. */
+const plainLine = (line: string): string =>
+  line
+    .replace(/^ {0,3}#{1,6}\s+/, '')
+    // Code keeps its own stars and brackets: only what is between the back quotes is taken as it is.
+    .split(/(`[^`]+`)/)
+    .map((part) => part.startsWith('`') && part.length > 2 ? part.slice(1, -1)
+      : part
+        .replace(/\*\*(?=\S)([^*]+?)\*\*/g, '$1')
+        .replace(/!?\[([^\]]*)\]\(<?([^)>]+)>?\)/g, (_m, words: string, to: string) => (!/^(https?|mailto):/i.test(to) ? words || to : words && words !== to ? `${words} (${to})` : to)))
+    .join('')
+
+/**
+ * An agent's answer as it can be sent on: without the "Outcome:" line and notes meant for the team, without the
+ * data of live charts and forms (their title stays), and without Markdown's marks. Code is left exactly as it is.
+ */
+export function cleanAnswer(text: string): string {
+  const out: string[] = []
+  let fence: { mark: string; live: boolean } | null = null
+  let note = false
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    const bar = /^ {0,3}(`{3,}|~{3,})\s*([\w-]*)(.*)$/.exec(line)
+    if (fence) {
+      if (bar && bar[1].startsWith(fence.mark) && !bar[2] && !bar[3].trim()) fence = null
+      else if (!fence.live) out.push(line)
+      else {
+        const title = /"title"\s*:\s*"([^"\\]+)"/.exec(line)?.[1]
+        if (title && !out.includes(`[${title}]`)) out.push(`[${title}]`)
+      }
+      continue
+    }
+    if (bar) {
+      fence = { mark: bar[1], live: bar[2] === 'ui' || bar[2] === 'app' }
+      const title = fence.live ? /title="([^"]+)"/.exec(bar[3])?.[1] : undefined
+      if (title) out.push(`[${title}]`)
+      continue
+    }
+    // A note from the app runs to the next empty line.
+    if (/^\s*Note from the app:/.test(line)) note = true
+    if (note) {
+      if (!line.trim()) note = false
+      continue
+    }
+    if (!out.some((l) => l.trim()) && /^\s*\**Outcome:\**\s*(done|partial|blocked|failed)\b/i.test(line)) continue
+    out.push(plainLine(line))
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
