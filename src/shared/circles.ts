@@ -60,7 +60,7 @@ const WAIT_TOOLS = new Set(['BashOutput', 'TaskOutput', 'Monitor', 'KillShell', 
 const QUIET_TOOLS = new Set(['TodoWrite', 'update_plan', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'ToolSearch', 'EnterPlanMode', 'ExitPlanMode'])
 const LOOK_TOOLS = new Set(['Read', 'NotebookRead', 'ReadFile', 'Grep', 'Glob', 'LS', 'WebSearch', 'WebFetch', 'Skill'])
 /** Team tools with which it says something, hands something on or shows something. */
-const WORD_TOOLS = /^(?:message|ask|assign_task|spawn_agent|board_post|show_result|notify\w*|memory_save|skill_propose|goal_\w+|loop_update|cancel_task|vault_(?:write|save|note)\w*)$/
+const WORD_TOOLS = /^(?:message|ask|assign_task|spawn_agent|board_post|show_result|notify\w*|memory_save|skill_propose|goal(?:_\w+)?|loop(?:_update)?|cancel_task|vault_(?:write|save|note)\w*)$/
 /** Commands that only look. Anything else that worked may have changed something that matters. */
 const LOOKS = /^(?:cd|pushd|popd|ls|dir|cat|type|head|tail|less|more|nl|bat|sed\s+-n|awk|grep|egrep|rg|ag|findstr|find|fd|tree|wc|sort|uniq|diff|cmp|file|stat|du|df|pwd|echo|printf|which|where|whoami|env|printenv|test|\[|true|export|set|source|get-content|get-childitem|select-string|get-item|test-path|measure-object|git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|branch|rev-parse|blame|ls-files|grep|describe|remote|stash\s+list)|node\s+-v|\S+\s+(?:--version|-V|--help))\b/i
 const WRITES = /(?:^|[^0-9&>=-])>{1,2}\s*(?!\s*(?:\/dev\/null|nul\b|\$null|&))\S|\b(?:tee|out-file|set-content|add-content)\b|-delete\b|-exec\b|\bsed\s+(?:-\S+\s+)*-i/i
