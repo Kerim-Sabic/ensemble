@@ -1,5 +1,5 @@
 import { cannotOpen, closedEarly, opening, START_CHECK } from './first-start'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { clipSizes } from './clip-sizes'
 import { ReviewEstimator } from './review-estimator'
@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
-import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
+import type { Attachment, BraveStatus, HubEvent, UpdateStatus, UpdateWait, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
@@ -52,6 +52,8 @@ import { operatorHandlers } from './operator/ipc'
 import { packagedSelfTest, selfTestTarget } from './selftest'
 import { pageShows, startCheck } from './start-check'
 import { HeldBack, makeReady, opened, tidy } from './update-ready'
+import { QuietRestart } from './update-quiet'
+import { withRoom, type RoomKeeper } from './update-room'
 
 // `__dirname` is supplied by the bundler for the ESM build.
 
@@ -708,7 +710,7 @@ function registerIpc(): void {
     })),
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
-    bootstrap: () => ({ ...hub.bootstrap(), update: updateStatus }),
+    bootstrap: () => ({ ...hub.bootstrap(), update: updateSaid() }),
     checkUpdates: () => beginUpdates?.()?.check(),
     switchDemo: (on: boolean) => switchDemo(!!on),
     updateSettings: (patch: Partial<Settings>) => {
@@ -1051,7 +1053,11 @@ function registerIpc(): void {
       drawWindowButtons()
     },
     presentLaunch: (active: boolean) => presentScene(active === true),
-    installUpdate: () => updates?.install(),
+    installUpdate: (when?: 'now' | 'quiet' | 'stay') => {
+      if (when === 'quiet') return void (updateStatus?.state === 'ready' && quietRestart.ask())
+      quietRestart.forget()
+      return when === 'stay' ? undefined : updates?.install()
+    },
     openExternal: async (url: string) => {
       if (/^https?:\/\//.test(url)) await shell.openExternal(url)
     },
@@ -1106,6 +1112,24 @@ let updates: ReturnType<typeof startUpdateChecks> | undefined
 /** Starts the checks, once. They begin a moment after the window: their library takes a while to read, and the first look for a new version is 20 seconds away anyway. */
 let beginUpdates: (() => typeof updates) | undefined
 let updateStatus: UpdateStatus | undefined
+/** What the window is told of it: with what a restart at the next quiet moment waits for. */
+let updateWait: UpdateWait | null = null
+const updateSaid = (): UpdateStatus | undefined => (updateStatus?.state === 'ready' && updateWait ? { ...updateStatus, wait: updateWait } : updateStatus)
+/** "When the team is done" (update-quiet.ts). */
+const quietRestart = new QuietRestart({
+  now: () => ({ ...hub.underWayNow(), idle: powerMonitor.getSystemIdleTime() * 1000 }),
+  ready: () => updateStatus?.state === 'ready',
+  restart: () => {
+    note('update', 'nothing is at work: restarting into the new version, as asked')
+    return updates?.install()
+  },
+  show: (wait) => {
+    updateWait = wait
+    const said = updateSaid()
+    if (said) send({ type: 'update', ...said })
+  },
+  log: (error) => note('update', error),
+})
 /** Whether this start has told the installer that it opened. */
 let settled = false
 
@@ -1149,11 +1173,12 @@ function startUpdates(): void {
     verify: policy.verify ? info => checkDownloaded(UPDATE_PUBLIC_KEY, info) : undefined,
     ready: INSTALLED ? async info => {
       await tidied
+      let free = (): void => {}
       return makeReady({
         installer: info.downloadedFile, version: info.version, dir: INSTALLED,
-        room: async () => !(await room(info.downloadedFile)), log: what => note('update', what),
+        room: () => withRoom((hub as { storage?: RoomKeeper }).storage, () => room(info.downloadedFile), `getting Ensemble ${info.version} ready`, room => { free = room }), log: what => note('update', what),
         fs: originalFs, argv: process.argv,
-      })
+      }).finally(() => free())
     } : undefined,
     held,
     room: process.platform === 'win32' ? room : undefined,
@@ -1161,7 +1186,9 @@ function startUpdates(): void {
     current: () => send({ type: 'toast', level: 'info', text: 'Ensemble ' + app.getVersion() + ' is up to date.' }),
     show: status => {
       updateStatus = status
-      send({ type: 'update', ...status })
+      // A look at the feed in between, or a newer version on its way, leaves the person's wish as it is.
+      if (status.state === 'failed' || status.state === 'installing') quietRestart.forget()
+      send({ type: 'update', ...updateSaid()! })
     },
   })
   // On a clock of its own, whatever becomes of the window: a version whose window is broken must still find the next one.

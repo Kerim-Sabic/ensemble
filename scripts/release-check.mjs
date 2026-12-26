@@ -49,7 +49,18 @@ export function releaseNotes(text, tag) {
   const sections = text.replaceAll('\r\n', '\n').split(/^##[ \t]+/m).slice(1)
   const current = sections.find(s => s.split(/[ \t\n]/, 1)[0] === tag.slice(1))
   const body = current?.split('\n').slice(1).join('\n').trim()
-  return body && body.length < 30000 ? '## What’s new\n\n' + body : ''
+  return whichFile(tag) + (body && body.length < 30000 ? '\n\n## What’s new\n\n' + body : '')
+}
+
+/** The release page lists 14 files, of which each person needs one. These lines stand above everything else. */
+export function whichFile(tag) {
+  const v = tag.slice(1)
+  const file = (what, name) => `**${what}:** [${name}](https://github.com/Kerim-Sabic/ensemble/releases/download/${tag}/${name})`
+  return ['The one file you need. Everything else in the list below is for updates and checks.', '',
+    '- ' + file('Windows', `Ensemble-Setup-${v}.exe`),
+    '- ' + file('Mac with Apple silicon (M1 or newer)', `Ensemble-${v}-arm64.dmg`),
+    '- ' + file('Mac with Intel', `Ensemble-${v}-x64.dmg`), '',
+    'Ensemble already open? It updates by itself on Windows.'].join('\n')
 }
 
 // Publishing a maintenance fix on an older branch must not move stable users backwards.

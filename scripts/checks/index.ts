@@ -46,6 +46,7 @@ import gemini86 from './gemini86'
 import grok91 from './grok91'
 import colab86 from './colab86'
 import update86 from './update86'
+import setup100 from './setup100'
 import handoff8 from './handoff8'
 import live90 from './live90'
 import stage90 from './stage90'
@@ -202,6 +203,7 @@ export const CHECKS: [string, Checks][] = [
   ['Grok as a team member: turn, sign-in, accounts (grok91)', grok91],
   ['Google Colab, one notebook for the whole team', colab86],
   ['Updates made ready before the restart (update86)', update86],
+  ['Installer and updater: a restart that waits for the team (setup100)', setup100],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
   ['Native video repair of separate timestamped picture and sound gaps', mediaIntervals8],
   ['Connector browser sign-in and cancellation', signin65],
