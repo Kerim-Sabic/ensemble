@@ -162,6 +162,8 @@ export interface TeamTool {
   name: string
   description: string
   schema: z.ZodRawShape
+  /** Seldom needed: an agent whose program can look tools up begins with its name only (src/main/fewer-tools.ts). */
+  rare?: boolean
   run(args: Record<string, unknown>, signal?: AbortSignal): Promise<string | ToolOutput>
 }
 
@@ -200,6 +202,8 @@ export interface RuntimeOptions {
   resumeId?: string
   /** Outside services, by name, in the shape this provider takes them. */
   connectors?: Record<string, Record<string, unknown>>
+  /** Services the account's own program would load by itself, left closed until somebody names one (src/main/shelf.ts). */
+  shelved?: { deny: string[]; cloud: boolean }
   /** Carry the resumed conversation on in a copy of its own, leaving the original as it is. */
   forkSession?: boolean
   /** Role and team briefing appended to the agent's own instructions. */
@@ -212,6 +216,8 @@ export interface RuntimeOptions {
    * (a new role, a new team), so a provider that sends it as a message sends it again.
    */
   briefed?: boolean
+  /** The briefing holds for this one reply, inside a conversation that keeps the one it has (a quick answer, words only). */
+  passing?: boolean
   tools: TeamTool[]
   executable?: string | null
   /** URL of the local team-tools endpoint, for providers that reach tools over HTTP. */
@@ -256,6 +262,8 @@ export interface AgentRuntime {
   send(input: TurnInput): void
   /** If true, use turn-local receipt IDs and wait for a separate acknowledgement. */
   readonly confirmsSteers?: boolean
+  /** Give a running agent more outside services, between two of its steps. Resolves to what went wrong, or null. Absent where that takes a restart. */
+  openServices?(more: Record<string, Record<string, unknown>>): Promise<string | null>
   /**
    * Words for the turn under way, from the person, while the agent works. The runtime gets them
    * into this same turn (between its steps, or by stopping at a safe point and carrying on at once
