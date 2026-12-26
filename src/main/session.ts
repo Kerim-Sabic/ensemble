@@ -149,10 +149,10 @@ function listenInput(name: string, input: unknown): unknown {
   return { file: typeof i.file === 'string' ? path.basename(i.file) : undefined, from: i.from, to: i.to }
 }
 
-/** What a program says only while a turn is under way. Outside one it is late, and is not shown. */
 /** Asks another agent and waits for the answer. */
 const ASK_TOOL = 'mcp__team__ask'
 
+/** What a program says only while a turn is under way. Outside one it is late, and is not shown. */
 const LIVE_EVENTS = new Set<RuntimeEvent['type']>(['progress', 'status', 'steered', 'text-start', 'text-delta', 'text-end', 'thinking-start', 'thinking-delta', 'thinking-end', 'tool-start', 'tool-input', 'tool-end', 'tool-heartbeat', 'image'])
 
 export type TurnEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
