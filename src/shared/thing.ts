@@ -179,6 +179,14 @@ export function yours(name: string): string {
   return rest ? `Your ${/^[A-Z][a-z]/.test(rest) && rest !== name ? rest : rest[0].toLowerCase() + rest.slice(1)}` : name
 }
 
+/** A page is called after its title, which often ends in the name of the site: "Pricing · Storefront" is the pricing page. */
+export function calledFor(title: string, kind: ShownKind): string {
+  if (kind !== 'page' && kind !== 'app') return title
+  const [first, ...rest] = title.split(/\s+[·|–—-]\s+/)
+  const name = rest.length && first.trim().length > 2 ? first.trim() : title
+  return kind === 'page' && COMMON.test(name) && !/^(?:page|website|app|game|quiz|timer|calculator|dashboard|invoice|menu|list|table|report|letter|cv)$/i.test(name) ? `${name} page` : name
+}
+
 const many = (name: string): boolean => /[^siu]s$/i.test(name.trim()) && !/[·|:]/.test(name)
 const count = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`
 
@@ -389,7 +397,7 @@ export function thingOf(f: ThingFacts): Thing | null {
             : earlier || f.busy
               ? (f.busy && earlier ? '' : pick.note || '')
               : saidLine(f.said)
-    const name = pick.title
+    const name = calledFor(pick.title, pick.kind)
     return {
       ...base,
       kind: pick.kind,

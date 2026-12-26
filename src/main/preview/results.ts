@@ -687,6 +687,18 @@ export class Results {
     return pub(o)
   }
 
+  /** A page as it was at a moment of the line of time: `then` has the files that were otherwise, by their place below `root`. */
+  openThen(chatId: string, shown: Shown, moment: string, root: string, page: string, then: NonNullable<Site['then']>): OpenPreview {
+    const id = createHash('sha256').update(`${this.secret}|${shown.id}|${moment}`).digest('hex').slice(0, 24)
+    clearTimeout(this.closing.get(id))
+    this.closing.delete(id)
+    const online = [...this.open.values()].some((o) => o.shownId === shown.id && !o.v && o.online)
+    const site: Site = { id, root, page, online, asked: new Set(), then }
+    const o: Open = { id, chatId, shownId: shown.id, src: siteUrl(site), kind: 'page', asked: [], online, site, v: -1 }
+    this.open.set(id, o)
+    return pub(o)
+  }
+
   /** The window left the page. It goes a moment later, unless a frame with it is still there or it is opened again. */
   closePreview(id: string): void {
     if (!this.open.has(id) || this.closing.has(id)) return

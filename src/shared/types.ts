@@ -1725,6 +1725,16 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   undoDiff(chatId: string, reqId: string, file: string): Promise<import('./undo').UndoDiff>
   undoApply(chatId: string, reqId: string, paths: string[]): Promise<import('./undo').UndoResult>
   undoRedo(chatId: string, reqId: string): Promise<import('./undo').UndoResult>
+  /** The line of moments of a chat (src/shared/time.ts). It changed whenever an `undo` event of the chat arrives. */
+  timeLine(chatId: string): Promise<import('./time').Timeline>
+  /** What going back to a moment would do. Writes nothing. */
+  timePlan(chatId: string, moment: string): Promise<import('./time').TimePlan>
+  /** Goes back. `maybe`: also files that may be the person's own. */
+  timeGo(chatId: string, moment: string, maybe: boolean): Promise<import('./time').TimeResult>
+  /** A thing on show as it was at a moment. */
+  timeThing(chatId: string, moment: string, shownId: string): Promise<import('./time').TimeThing>
+  /** One file then and now, for those who want to read it. */
+  timeText(chatId: string, moment: string, file: string): Promise<import('./undo').UndoDiff>
 
   /** Ask for (or stop asking for) pictures of a screen while it is on show. `full` is every frame; otherwise an occasional one. */
   screenWatch(key: string, on: boolean, full?: boolean): Promise<void>

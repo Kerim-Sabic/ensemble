@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { beingMade, goodVersion, headlineOf, sentences, sheetOf, tableOf, sepOf, thingOf, wantedKinds, yours, type Thing, type ThingFacts } from '../../src/shared/thing'
+import { beingMade, calledFor, goodVersion, headlineOf, sentences, sheetOf, tableOf, sepOf, thingOf, wantedKinds, yours, type Thing, type ThingFacts } from '../../src/shared/thing'
 import type { Shown, ShownVersion } from '../../src/shared/preview'
 import type { Finding } from '../../src/shared/look'
 import { frontOf } from '../../src/renderer/src/components/home/front'
@@ -60,6 +60,7 @@ export default async (c: Ctx): Promise<void> => {
 
   // ----- words -----
   same('thing10: names of people and places keep their capital', [yours('Berlin guide'), yours('Landing page'), yours('The report'), headlineOf('Quarterly figures', 'ready'), headlineOf('Analysis', 'ready')], ['Berlin guide', 'Your landing page', 'Your report', 'Your quarterly figures are ready', 'Analysis is ready'])
+  same('thing10: a page is called what a person would call it', ([['Pricing · Storefront', 'page'], ['Pricing page', 'page'], ['Habit tracker - localhost', 'app'], ['Dashboard', 'page'], ['Rome in three days', 'page'], ['A | B', 'page'], ['Costs - 2026', 'table']] as const).map(([a, b]) => calledFor(a, b)), ['Pricing page', 'Pricing page', 'Habit tracker', 'Dashboard', 'Rome in three days', 'A | B', 'Costs - 2026'])
   same('thing10: the first sentence ends where it ends', ['It costs 3.50 euros. More below.', 'Changed `a.test.ts`. Fine.', '# Title\n\nHello there. Bye.', '**Done.** All good'].map((s) => sentences(s).first), ['It costs 3.50 euros.', 'Changed a.test.ts.', 'Hello there.', 'Done.'])
   same('thing10: a table with quotes and semicolons', [tableOf('a;b\n"x;1";2\n', sepOf('a;b\n')), tableOf('n,t\n1,"two ""x""\nlines"\n', ',')], [[['a', 'b'], ['x;1', '2']], [['n', 't'], ['1', 'two "x" lines']]])
   check('thing10: a request names what it wants', wantedKinds('Please make a landing page with a picture').has('page') && wantedKinds('Fix the tests').size === 0)

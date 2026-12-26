@@ -290,3 +290,10 @@ export async function mergeWorktree(wt: TaskWorktree, message: string): Promise<
   if (!moved.ok) return { ok: false, error: 'The base branch moved while merging. Try again.' }
   return { ok: true, sha, how: 'ref' }
 }
+
+/** The files a merge brought into the project, as full paths. Null when git would not say. */
+export async function broughtIn(folder: string, sha: string): Promise<string[] | null> {
+  const top = await runGit(folder, ['rev-parse', '--show-toplevel'])
+  const list = await runGit(folder, ['diff', '--name-only', '--no-renames', '-z', `${sha}^1`, sha])
+  return top.ok && list.ok ? list.out.split('\0').filter(Boolean).map((f) => path.join(top.out.trim(), f)) : null
+}

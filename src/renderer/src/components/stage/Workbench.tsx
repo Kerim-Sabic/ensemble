@@ -6,6 +6,7 @@ import { Check, FileText, X } from 'lucide-react'
 import { askedKinds, type Thing } from '@shared/thing'
 import { cn } from '@/lib/util'
 import { useStore } from '@/store'
+import { useTime } from '../time/state'
 import { usePins } from '../result/engine'
 import { ResultView } from '../result/ResultView'
 import { takeStep } from '../thing/act'
@@ -20,6 +21,9 @@ const JUST = 6_000
 
 function Head({ thing, working }: { thing: Thing; working: boolean }) {
   const [fresh] = useState(() => Date.now() - thing.at < JUST)
+  // The last good one is only spoken of while it is the one on show.
+  const then = !!useTime(thing.chatId).at
+  const line = thing.older && !then ? 'The newest version does not open well.' : thing.line
   if (working)
     return (
       <header className="wb-head" data-wb-head="grows">
@@ -33,7 +37,7 @@ function Head({ thing, working }: { thing: Thing; working: boolean }) {
     <header className="wb-head" data-fresh={fresh || undefined} data-wb-head>
       <div className="wb-words" role="status">
         <h2 title={thing.headline}>{thing.headline}</h2>
-        {thing.line && <p title={thing.line}>{thing.line}</p>}
+        {line && <p title={line}>{line}</p>}
       </div>
       <button type="button" className="th-step" onClick={() => void takeStep(thing)}>{thing.step.label}</button>
     </header>
@@ -74,7 +78,8 @@ export function Workbench({ chatId }: { chatId: string }) {
   const others = useStore((s) => s.results[chatId]?.shown.length || 0)
   const want = usePins((s) => (s.want?.chatId === chatId ? s.want : null))
   const plain = !!thing && !thing.shownId
-  const working = useWorking(chatId)
+  // Over as soon as the engine says so; the window itself waits a moment longer, for the gap between two agents.
+  const working = useWorking(chatId) && (!thing || thing.state === 'growing')
   const request = useRequest(chatId)
   // A picture made on the way to the page that was asked for is a part of the work, not yet the thing.
   const kinds = working && thing?.shownId ? askedKinds(request) : []
@@ -111,7 +116,7 @@ export function Workbench({ chatId }: { chatId: string }) {
   if (working && (!thing?.shownId || onTheWay) && (!key || other !== key) && !want) return <Start chatId={chatId} request={request} part={onTheWay ? thing : null} />
   if (plain && !working && other !== key) return <Plain key={key} thing={thing} others={others} onOthers={() => setOther(key)} />
   // Something else of the chat is looked at: the sentence is not about that one.
-  const grows = working || !over
+  const grows = !over
   const head = !!thing?.shownId && (!shows || shows === thing.shownId)
   return (
     <div className={cn('wb')} data-step={head ? (grows ? 'grows' : thing.step.do) : undefined}>
