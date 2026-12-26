@@ -158,6 +158,7 @@ import undo90 from './undo90'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
+import { attack as storageAttack, inApp as storageInApp, room as storageRoom } from './storage10'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
 import backAgain from './cleanup82-back'
@@ -336,4 +337,7 @@ export const CHECKS: [string, Checks][] = [
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
   ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
+  ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
+  ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
+  ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
 ]
