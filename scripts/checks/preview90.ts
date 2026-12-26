@@ -81,10 +81,12 @@ export default async (c: Ctx): Promise<void> => {
   const placed = (h: string): string => withPrelude(h).replace(/<script>[^]*?<\/script>/, '|')
   same('preview90: the first script stands right after the doctype, whatever the page has', ['<!doctype html><p>', '<html lang="en"><p>', '<p>x', '<!-- a --><!DOCTYPE html><HEAD profile="x"><title>', '\ufeff<!doctype html><p>'].map(placed), ['<!doctype html>|<p>', '|<html lang="en"><p>', '|<p>x', '<!-- a --><!DOCTYPE html>|<HEAD profile="x"><title>', '\ufeff<!doctype html>|<p>'])
   same('preview90: nor can a comment swallow it, however it ends', ['<!-- <head> --><!doctype html><p>', '<!doctype html><!-- <head> --><p>', '<!--><!doctype html><p>', '<!-- a --!><!doctype html><p>', '<!-- never closed <!doctype html><head>', `<!--${' '.repeat(70_000)}<head>--><!doctype html><p>`.slice(0, 40)].map(placed), ['<!-- <head> --><!doctype html>|<p>', '<!doctype html>|<!-- <head> --><p>', '<!--><!doctype html>|<p>', '<!-- a --!><!doctype html>|<p>', '|<!-- never closed <!doctype html><head>', `|<!--${' '.repeat(36)}`])
-  const quick = (f: () => unknown): number => { const t = performance.now(); f(); return performance.now() - t }
+  // The best of three: a computer that is busy for a moment says nothing about the reading.
+  const quick = (f: () => unknown): number => Math.min(...[1, 2, 3].map(() => { const t = performance.now(); f(); return performance.now() - t }))
   const nasty = ['<!--a-->'.repeat(40) + '<p>x', '<!--'.repeat(50_000), '<head '.repeat(34_000), '<script src="a.'.repeat(14_000), '<script'.repeat(29_000), `{{ ${' '.repeat(200_000)}`, '<title '.repeat(29_000), `<title${' '.repeat(200_000)}`, '{% '.repeat(60_000)]
+  // 0.1 s here, 0.25 s on GitHub's Mac; a rule without an end takes 2 to 7 s here.
   const slowest = Math.max(...nasty.flatMap((h) => [() => withPrelude(h), () => needsBuilding(h), () => titleOf('x.html', h)].map(quick)))
-  check('preview90: 200 KB made to be slow are read as fast as any page', slowest < 250, `${slowest.toFixed(0)} ms`)
+  check('preview90: 200 KB made to be slow are read as fast as any page', slowest < 900, `${slowest.toFixed(0)} ms`)
   same('preview90: every answer names whom a page may talk to: itself, and the web once allowed, never a call past it', [page.headers.get('connection-allowlist'), (await get('/css/a.css')).headers.get('connection-allowlist'), (await serveSite({ ...site, online: true }, { url: 'ensemble-site://abc/index.html', method: 'GET' })).headers.get('connection-allowlist')], ['(response-origin);webrtc=block', '(response-origin);webrtc=block', '(response-origin "https://*:*" "wss://*:*");webrtc=block;redirects=allow'])
   let handed = 0
   const flood = new Request('http://x/', { method: 'POST', duplex: 'half', body: new ReadableStream({ pull(c) { handed++; c.enqueue(new Uint8Array(1024 * 1024).fill(97)) } }) } as RequestInit)
@@ -136,7 +138,9 @@ export default async (c: Ctx): Promise<void> => {
   const tool = r.tool('c1', 'Ada')
   const say = async (a: Record<string, unknown>): Promise<string> => String(await tool.run(a))
   check('preview90: show_result puts a page on show', /version 1/.test(await say({ title: 'Landing page', path: 'landing.html', note: 'A first look' })))
-  check('preview90: again is the next version of the same thing', /version 2/.test(await say({ title: 'Landing page', path: path.join(work, 'landing.html').toUpperCase().replace(/\.HTML$/, '.html') })) || process.platform !== 'win32')
+  // Windows takes a path whatever its case; elsewhere other letters may be another file.
+  const landing = path.join(work, 'landing.html')
+  check('preview90: again is the next version of the same thing', /version 2/.test(await say({ title: 'Landing page', path: process.platform === 'win32' ? landing.toUpperCase().replace(/\.HTML$/, '.html') : landing })))
   const st = await r.state('c1')
   check('preview90: it stays one entry, named by the agent', st.shown.length === 1 && st.shown[0].title === 'Landing page' && st.shown[0].from === 'shown' && st.shown[0].id === found.id)
   const outside = path.join(base, 'outside.html')
