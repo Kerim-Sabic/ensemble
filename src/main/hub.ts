@@ -169,7 +169,9 @@ import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from '.
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { Storage, type StorageHost } from './storage/storage'
+import { DiskMap, type MapHost } from './storage/map'
 import { newFolderTool } from './storage/tool'
+import { writer } from './storage/writers'
 import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
@@ -210,6 +212,8 @@ export interface HubHost {
   emit(ev: HubEvent): void
   notify(title: string, body: string, target: { chatId: string; accountId?: string }): void
   isFocused(): boolean
+  /** Puts a file into the recycle bin; rejects when it cannot. Absent in terminal tests. */
+  trash?(at: string): Promise<void>
   /** What can touch a browser and the computer on this machine. Absent in terminal tests. */
   hands?: HandsDrivers
   /** A fresh picture of a screen an agent is using. */
@@ -9686,9 +9690,22 @@ ${task.brief}`.slice(0, 3000)
       busy: () => [...this.sessions.values()].some((s) => s.busy) || [...this.tasks.values()].flat().some((t) => t.status === 'running'),
       toast: (level, text) => this.emit({ type: 'toast', level, text }),
       copies: (enough) => this.copies.forRoom(enough),
+      writer: this.host.demo ? undefined : writer,
+      after: (short) => this.disk.tick(short),
+      changed: () => this.emit({ type: 'storage' }),
       ...this.storageWith,
     }))
   }
+  /** What fills the drives, and the presses that make room (src/main/storage/map.ts). */
+  get disk(): DiskMap {
+    return (this.diskOf ??= new DiskMap({
+      dataDir: this.host.dataDir, demo: this.host.demo, storage: this.storage, folders: () => [...new Set([...this.chats.values()].map((c) => c.cwd).filter(Boolean))], uses: () => this.foldersInUse(),
+      busy: () => [...this.sessions.values()].some((s) => s.busy) || [...this.tasks.values()].flat().some((t) => t.status === 'running'), changed: () => this.emit({ type: 'storage' }),
+      toast: (level, text) => this.emit({ type: 'toast', level, text }), trash: this.host.trash, usual: (cwd, command) => this.commandTimes()?.usual(cwd, command)?.usual.mid ?? null, ...this.diskWith,
+    }))
+  }
+  private diskOf?: DiskMap
+  diskWith: Partial<MapHost> = {}
   private storageOf?: Storage
   untilRoom(session: AgentSession, signal: AbortSignal, say: (words: string) => void): Promise<string | undefined> {
     const chat = this.chats.get(session.chat.id) || session.chat
@@ -9808,6 +9825,7 @@ ${task.brief}`.slice(0, 3000)
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.results.dispose()
     await this.copies.dispose()
+    await this.diskOf?.dispose()
     await this.storage.dispose()
     await this.pace.log.settled()
     await this.operator.dispose()

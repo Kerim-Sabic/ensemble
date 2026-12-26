@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { nodeLister, type Ent, type Lister } from './lister'
 
-// Looks through folders for what fills them. Names and sizes only: no file is opened, no link is entered, and a file that
-// is only online is counted as nothing, so looking downloads nothing. Runs in a thread of its own (map-worker.ts).
+// Looks through folders for what fills them. Names and sizes; only large files of the same length are opened, for a moment.
+// No link is entered, and a file that is only online is never touched, so looking downloads nothing. Runs in a thread of its own (map-worker.ts).
 
 export interface Root {
   /** 'cache:npm', 'home', 'drive'… */
@@ -23,11 +25,13 @@ export interface Found {
   installers: Big[]
   /** What else is in the drives, by a folder a person knows. */
   areas: { at: string; bytes: number }[]
+  /** Large files that look the same: as long, and the same at the start, the middle and the end. */
+  same: string[][]
   online: { bytes: number; files: number }
   seen: number
 }
 
-export const nothingFound = (): Found => ({ sums: {}, made: [], big: [], installers: [], areas: [], online: { bytes: 0, files: 0 }, seen: 0 })
+export const nothingFound = (): Found => ({ sums: {}, made: [], big: [], installers: [], areas: [], same: [], online: { bytes: 0, files: 0 }, seen: 0 })
 
 const MB = 1024 ** 2
 export const BIG = 300 * MB
@@ -58,61 +62,57 @@ export interface WalkHooks {
   progress(f: Found): void
   /** Folders of cloud programs that make their contents up while they are listed. */
   skip: ReadonlySet<string>
+  /** From this size a file is a line of its own. */
+  big?: number
+  lister?: Lister
 }
 
 const key = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p).replace(/[\\/]+$/, '')
+/** Folders asked for at a time. */
+const BATCH = 48
 
 export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found> {
   const out = nothingFound()
+  const least = h.big ?? BIG
+  const lister = h.lister ?? nodeLister
   /** Each folder once, however many roots lead to it. */
   const done = new Set<string>(h.skip)
-  let entries = 0
   let going = true
-  const breathe = async (): Promise<void> => {
-    if (!going || ++entries % 400) return
+  /** The next folders of a list, with what is in them. */
+  const take = async <T extends { dir: string }>(next: T[]): Promise<[T, Ent[]][]> => {
+    const some: T[] = []
+    while (next.length && some.length < BATCH) {
+      const x = next.pop()!
+      if (done.has(key(x.dir))) continue
+      done.add(key(x.dir))
+      some.push(x)
+    }
+    out.seen += some.length
+    const got = await lister.list(some.map((x) => x.dir))
+    h.progress(out)
     going = await h.rest()
+    return some.map((x, i) => [x, got[i]])
   }
-  const read = (dir: string): fs.Dirent[] => {
-    out.seen++
-    try {
-      return fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return []
-    }
+  const cloud = (e: Ent): boolean => {
+    if (!e.online) return false
+    out.online.bytes += e.size
+    out.online.files++
+    return true
   }
-  const sizeOf = (at: string): fs.Stats | null => {
-    const st = fs.lstatSync(at, { throwIfNoEntry: false })
-    if (!st || st.isSymbolicLink()) return null
-    if (st.isFile() && st.size > 4096 && st.blocks === 0) {
-      out.online.bytes += st.size
-      out.online.files++
-      return null
-    }
-    return st
-  }
-  const size = (st: fs.Stats): number => (st.nlink > 1 ? Math.round((st.blocks * 512 || st.size) / st.nlink) : st.blocks ? st.blocks * 512 : st.size)
 
   /** One number for a folder, and its newest change. */
   const sum = async (dir: string): Promise<{ bytes: number; files: number; changed: number }> => {
     const t = { bytes: 0, files: 0, changed: 0 }
-    const next = [dir]
+    const next = [{ dir }]
     while (next.length && going) {
-      const at = next.pop()!
-      if (done.has(key(at))) continue
-      done.add(key(at))
-      for (const d of read(at)) {
-        await breathe()
-        if (!going) break
-        if (d.isSymbolicLink()) continue
-        const p = path.join(at, d.name)
-        if (d.isDirectory()) next.push(p)
-        else {
-          let st: fs.Stats | null = null
-          try { st = sizeOf(p) } catch { /* in use or not allowed */ }
-          if (!st) continue
-          t.bytes += size(st)
-          t.files++
-          if (st.mtimeMs > t.changed) t.changed = st.mtimeMs
+      for (const [at, list] of await take(next)) {
+        for (const e of list) {
+          if (e.dir) next.push({ dir: path.join(at.dir, e.name) })
+          else if (!cloud(e)) {
+            t.bytes += e.size
+            t.files++
+            if (e.changed > t.changed) t.changed = e.changed
+          }
         }
       }
     }
@@ -123,41 +123,42 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
   const sort = async (top: string): Promise<void> => {
     const next: { dir: string; depth: number; area: { at: string; bytes: number } | null; project: string | null }[] = [{ dir: top, depth: 0, area: null, project: null }]
     while (next.length && going) {
-      const { dir, depth, area, project } = next.pop()!
-      if (done.has(key(dir))) continue
-      done.add(key(dir))
-      const list = read(dir)
-      const names = list.map((d) => d.name)
-      const mine = names.some((n) => n === '.git' || n === 'package.json' || n === 'Cargo.toml' || n === 'pyproject.toml' || n === 'go.mod' || n === 'pubspec.yaml' || /\.(?:sln|csproj)$/.test(n)) ? dir : project
-      for (const d of list) {
-        await breathe()
+      for (const [{ dir, depth, area, project }, list] of await take(next)) {
         if (!going) return
-        if (d.isSymbolicLink()) continue
-        const p = path.join(dir, d.name)
-        if (d.isDirectory()) {
-          if (!depth && SYSTEM.test(d.name)) continue
-          const kind = madeBy(d.name, names)
-          if (kind) {
-            const t = await sum(p)
-            if (t.bytes > MB) out.made.push({ project: mine ?? dir, name: d.name, bytes: t.bytes, changed: t.changed, packages: kind === 'packages' })
+        const names = list.map((e) => e.name)
+        const mine = names.some((n) => /^(?:\.git|package\.json|Cargo\.toml|pyproject\.toml|go\.mod|pubspec\.yaml)$|\.(?:sln|csproj)$/.test(n)) ? dir : project
+        for (const e of list) {
+          const p = path.join(dir, e.name)
+          if (e.dir) {
+            if (!depth && SYSTEM.test(e.name)) continue
+            const kind = madeBy(e.name, names)
+            if (kind) {
+              const t = await sum(p)
+              if (t.bytes > MB) out.made.push({ project: mine ?? dir, name: e.name, bytes: t.bytes, changed: t.changed, packages: kind === 'packages' })
+              continue
+            }
+            let to = area
+            if (!to) {
+              to = { at: p, bytes: 0 }
+              out.areas.push(to)
+            }
+            next.push({ dir: p, depth: depth + 1, area: to, project: mine })
             continue
           }
-          let to = area
-          if (!to) {
-            to = { at: p, bytes: 0 }
-            out.areas.push(to)
+          if (cloud(e)) continue
+          let bytes = e.size
+          let changed = e.changed
+          if (bytes >= least / 60 && (bytes >= least || INSTALLER.test(e.name))) {
+            // A large one is asked for itself: it may take less than it is long, and its date has to be exact.
+            const st = fs.lstatSync(p, { throwIfNoEntry: false })
+            if (!st?.isFile() || cloud({ ...e, size: st.size, online: st.size > 4096 && st.blocks === 0 })) continue
+            bytes = st.blocks ? st.blocks * 512 : st.size
+            changed = st.mtimeMs
+            if (INSTALLER.test(e.name)) out.installers.push({ at: p, bytes, changed })
+            else if (bytes >= least) out.big.push({ at: p, bytes, changed })
           }
-          next.push({ dir: p, depth: depth + 1, area: to, project: mine })
-          continue
+          if (area) area.bytes += bytes
         }
-        let st: fs.Stats | null = null
-        try { st = sizeOf(p) } catch { /* in use or not allowed */ }
-        if (!st) continue
-        const bytes = size(st)
-        const one = { at: p, bytes, changed: st.mtimeMs }
-        if (INSTALLER.test(d.name) && bytes > 5 * MB) out.installers.push(one)
-        else if (bytes >= BIG) out.big.push(one)
-        if (area) area.bytes += bytes
       }
     }
   }
@@ -171,9 +172,36 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
     } else await sort(r.dir)
     h.progress(out)
   }
-  out.big.sort((a, b) => b.bytes - a.bytes)
-  out.installers.sort((a, b) => b.bytes - a.bytes)
-  out.made.sort((a, b) => b.bytes - a.bytes)
-  out.areas.sort((a, b) => b.bytes - a.bytes)
+  // As large as each other: by name, so the list does not jump from look to look.
+  const order = <T extends { bytes: number }>(list: T[], name: (x: T) => string): T[] => list.sort((a, b) => b.bytes - a.bytes || (name(a) < name(b) ? -1 : 1))
+  order(out.big, (x) => x.at)
+  order(out.installers, (x) => x.at)
+  order(out.made, (x) => path.join(x.project, x.name))
+  order(out.areas, (x) => x.at)
+  out.same = twins(out.big.slice(0, 200))
   return out
+}
+
+/** Three short looks into files of the same length. They are on the drive: what is only online was left out before. */
+function twins(big: readonly Big[]): string[][] {
+  const by = new Map<string, string[]>()
+  const lengths = new Map<number, number>()
+  for (const b of big) lengths.set(b.bytes, (lengths.get(b.bytes) || 0) + 1)
+  for (const b of big) {
+    if (lengths.get(b.bytes)! < 2) continue
+    try {
+      const fd = fs.openSync(b.at, 'r')
+      try {
+        const length = fs.fstatSync(fd).size
+        const h = createHash('sha256').update(String(length))
+        const piece = Buffer.alloc(256 * 1024)
+        for (const from of [0, Math.floor(length / 2), Math.max(0, length - piece.length)]) h.update(piece.subarray(0, fs.readSync(fd, piece, 0, piece.length, from)))
+        const k = h.digest('hex')
+        by.set(k, [...(by.get(k) || []), b.at])
+      } finally {
+        fs.closeSync(fd)
+      }
+    } catch { /* in use: it is not called a copy */ }
+  }
+  return [...by.values()].filter((x) => x.length > 1)
 }

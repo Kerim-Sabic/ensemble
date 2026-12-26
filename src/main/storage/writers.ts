@@ -41,7 +41,7 @@ export function most(before: readonly Row[], after: readonly Row[], seconds: num
     const bytes = r.bytes - (old && old.name === r.name ? old.bytes : 0)
     if (bytes > (best?.bytes ?? 0)) best = { row: r, bytes }
   }
-  const perMinute = best ? (best.bytes / seconds) * 60 : 0
+  const perMinute = best ? Math.round((best.bytes / seconds) * 60) : 0
   return best && perMinute > 60 * 1024 ** 2 ? { name: best.row.name.replace(/\.exe$/i, ''), perMinute, folder: folderIn(best.row.line) } : null
 }
 

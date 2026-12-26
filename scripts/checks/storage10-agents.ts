@@ -11,7 +11,7 @@ import { holdBack, writesMuch } from '../../src/main/storage/hold'
 import { seePart, withTemp } from '../../src/main/storage/temp'
 import { newFolderTool } from '../../src/main/storage/tool'
 import { DAY, drivesOf, engine, HOUR, link, MB, pass, picture, put, type Clocked } from './storage10-kit'
-import type { Ctx } from './types'
+import type { Ctx } from './ctx'
 
 const start = (): Clocked => ({ wall: 1_800_000_000_000, up: 40 * DAY })
 const yard = (name: string): string => {

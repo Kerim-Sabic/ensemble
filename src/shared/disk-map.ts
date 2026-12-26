@@ -53,6 +53,9 @@ export interface DiskView {
   writer: Writer | null
 }
 
+/** The one line outside Settings, while a drive is short. */
+export interface StorageLine { name: string; free: number; level: Level; win: number }
+
 /** What can be won with one press each. */
 export const winnable = (v: Pick<DiskView, 'piles'>): number => v.piles.filter((p) => p.clean && !p.clean.waits).reduce((n, p) => n + p.bytes, 0)
 

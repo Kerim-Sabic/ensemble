@@ -120,13 +120,13 @@ export function driveName(at: string): string {
 }
 
 const listed = (x: string[]): string => (x.length < 2 ? x.join('') : `${x.slice(0, -1).join(', ')} and ${x[x.length - 1]}`)
-const things = (f: Freed): string => listed([
+export const thingsWords = (f: Pick<Freed, 'folders' | 'copies' | 'kept'>): string => listed([
   f.folders ? `${f.folders === 1 ? '1 finished temporary folder' : `${f.folders} finished temporary folders`}` : '',
   f.copies ? `${f.copies === 1 ? '1 finished work copy' : `${f.copies} finished work copies`}` : '',
   f.kept ? 'older files it can do without' : '',
 ].filter(Boolean))
 
-export const cleanedWords = (at: string, f: Freed): string => `${driveName(at)} was getting full, so Ensemble cleaned up ${things(f)} of its own and freed ${sizeWords(f.bytes)}.`
+export const cleanedWords = (at: string, f: Freed): string => `${driveName(at)} was getting full, so Ensemble cleaned up ${thingsWords(f)} of its own and freed ${sizeWords(f.bytes)}.`
 export const movedWords = (from: string, to: string, what: string, free: number): string => `${driveName(from)} is nearly full, so ${what} is on ${driveName(to)}, which has ${sizeWords(free)} free.`
 export const noRoomWords = (at: string, free: number, bytes: number, what: string): string => `Only ${sizeWords(free)} is free on ${driveName(at)} and ${what} needs about ${sizeWords(bytes)}, so it was not made.`
 export function tightWords(at: string, free: number, perHour: number, size: number): string {

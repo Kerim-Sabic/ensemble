@@ -3,14 +3,15 @@ import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, heldWords, noRoomWords, stillFullWords, tidyName, tightAt, tightWords, waitsWords,
+  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, heldWords, noRoomWords, stillFullWords, thingsWords, tidyName, tightAt, tightWords, waitsWords,
   type Freed, type Kept, type Level, type PlaceAsk, type Placed, type Room, type RoomAsk,
 } from '@shared/storage'
+import type { Writer } from '@shared/disk-map'
 import { finish, keyOf, there, warmKeys, within } from '../copy-base'
 import { believe, countTime, isBelieved, isCounted, surely, type Believed, type Counted } from '../sure-time'
 import { readJson, saveIo, writeJson } from '../util'
 import { Needs } from '../worktree-clean'
-import { carry, recoverCarry, type Carried, type Carry } from './carry'
+import { carry, carryFile, recoverCarry, recoverFile, type Carried, type Carry, type FileCarry } from './carry'
 import { clearFolder, clearLeft, leftIn, lostIn, makeFolder, openArea, putRight, wellFormed, wrapperOf } from './desk'
 import { systemDrives, Watch, type DriveIo, type Space } from './drives'
 import { see } from './guard'
@@ -57,6 +58,12 @@ export interface StorageHost {
   /** The clean-up of finished work copies, by its own rules, until there is enough. */
   copies?(enough: (freed: number) => boolean): Promise<{ removed: number; bytes: number }>
   io?: DriveIo
+  /** Who writes most this moment (writers.ts). */
+  writer?(): Promise<Writer | null>
+  /** After each look at the drives. `short`: one of them is. */
+  after?(short: boolean): Promise<void>
+  /** A drive got short, or is not any more. */
+  changed?(): void
   temp?: string
   /** The person's home folder; checks put one of their own here. */
   home?: string
@@ -81,8 +88,8 @@ export interface Keeping {
 interface Entry { id: string; dir: string; name: string; kind: 'temporary' | 'big' | 'temp'; chatId?: string; taskId?: string; at: number; days: number; bytes?: number; /** What lies in the temp folder of a chat's commands. */ parts?: Part[]; mark?: string; /** Why it stays although its time is over. */ why?: string; aged?: number; trusted?: number; step?: 'aside' | 'deleting' }
 interface Left { dir: string; mark: string; aged?: number; trusted?: number }
 /** What a clean-up of its own came to. */
-export interface Did { at: number; bytes: number; folders: number; copies: number; kept: number }
-interface Saved { did?: Did[]; v: 1; clock?: Counted; date?: Believed; desk: Entry[]; left: Left[]; moves: Carry[]; areas: string[] }
+export interface Did { at: number; bytes: number; words: string }
+interface Saved { did?: Did[]; v: 1; clock?: Counted; date?: Believed; desk: Entry[]; left: Left[]; moves: Carry[]; files?: FileCarry[]; areas: string[] }
 
 const list = <T>(x: unknown, ok: (v: T) => boolean): T[] => (Array.isArray(x) ? (x as T[]).filter((v) => !!v && ok(v)) : [])
 /** The answer, or null once it is late: what goes on by itself is not waited for. */
@@ -129,7 +136,8 @@ export class Storage {
       left: list<Left>(raw.left, (e) => typeof e.dir === 'string' && typeof e.mark === 'string'),
       moves: list<Carry>(raw.moves, (m) => [m.key, m.from, m.to].every((x) => typeof x === 'string')),
       areas: list<string>(raw.areas, (a) => typeof a === 'string'),
-      did: list<Did>(raw.did, (d) => [d.at, d.bytes].every(Number.isFinite)),
+      did: list<Did>(raw.did, (d) => [d.at, d.bytes].every(Number.isFinite) && typeof d.words === 'string'),
+      files: list<FileCarry>(raw.files, (m) => [m.key, m.from, m.to].every((x) => typeof x === 'string')),
     }
   }
 
@@ -164,6 +172,7 @@ export class Storage {
       this.levels.set(s.id, level)
       if (level === 'ok' || level === 'soon') this.saidFull.delete(s.id)
       for (const f of this.listeners) f(level, driveName(at))
+      this.host.changed?.()
     }
     return s
   }
@@ -369,9 +378,68 @@ export class Storage {
     for (const [drive, free] of after) shown += Math.max(0, free - (before.get(drive) ?? free))
     out.bytes = Math.min(deleted, shown)
     if (deleted) for (const drive of after.keys()) this.watch.anew(drive)
-    if (out.bytes > 0) this.saved.did = [{ at: this.now(), bytes: out.bytes, folders: out.folders, copies: out.copies, kept: out.kept }, ...(this.saved.did || [])].slice(0, 50)
+    if (out.bytes > 0) this.wrote(out.bytes, thingsWords(out))
     this.save()
     return out
+  }
+
+  /** What was cleaned, for the person to read later. */
+  wrote(bytes: number, words: string): void {
+    this.saved.did = [{ at: this.now(), bytes, words: words[0].toUpperCase() + words.slice(1) }, ...(this.saved.did || [])].slice(0, 50)
+    this.save()
+  }
+
+  /** Where the app keeps things besides its own folder. */
+  places(): string[] {
+    return this.areas().slice(1)
+  }
+  async drives(): Promise<string[]> {
+    return (await this.io.drives()).map((d) => d.root)
+  }
+  async freeAt(at: string): Promise<number> {
+    return (await this.io.space(at))?.free ?? 0
+  }
+  /** Reads the drives these places are on, so `view` has them. */
+  async glance(places: readonly string[]): Promise<void> {
+    const roots = new Map(places.filter((x) => x && !/^[\\/]{2}/.test(x)).map((x) => [finish(path.parse(path.resolve(x)).root), x]))
+    for (const at of roots.values()) await this.space(at)
+  }
+  /** Built-in drives with room to spare that hold neither this computer's system nor the fullest of its work. */
+  async roomyDrives(): Promise<{ root: string; free: number }[]> {
+    const own = (await this.io.space(this.host.home ?? os.homedir()))?.id
+    const out: { root: string; free: number }[] = []
+    for (const d of await this.io.drives()) {
+      const s = await this.io.space(d.root)
+      if (s && s.id !== own && s.free > tightAt(s.size) * 1.5) out.push({ root: d.root, free: s.free })
+    }
+    return out.sort((a, b) => b.free - a.free)
+  }
+
+  /** One file to another drive: copied, compared, and only then taken away from its old place. */
+  moveFile(from: string, to: string): Promise<Carried> {
+    return this.alone(async () => {
+      await fsp.mkdir(path.dirname(to), { recursive: true })
+      let mine: FileCarry | null = null
+      return carryFile(from, to, {
+        journal: (j) => {
+          const was = this.saved.files || []
+          this.saved.files = [...was.filter((x) => x !== mine), ...(j ? [j] : [])]
+          if (this.save()) {
+            mine = j
+            return true
+          }
+          this.saved.files = was
+          return false
+        },
+        room: async (at) => {
+          const s = await this.space(at)
+          return s ? s.free - this.promised(s.id) - tightAt(s.size) : 0
+        },
+        still: () => (this.closed ? 'The app is closing.' : this.useOf(from)),
+        stop: () => this.closed,
+        between: this.between,
+      })
+    })
   }
 
   private async freeNow(): Promise<Map<string, number>> {
@@ -849,6 +917,15 @@ export class Storage {
       }
       if (r.why && first) this.host.toast('warn', `Moving “${path.basename(m.from)}” was cut off. ${r.why}`)
     }
+    for (const m of [...(this.saved.files || [])]) {
+      if (this.closed) return
+      const r = await recoverFile(m)
+      if (r.done) {
+        this.saved.files = this.saved.files!.filter((x) => x !== m)
+        this.save()
+      }
+      if (r.why && first) this.host.toast('warn', `Moving “${path.basename(m.from)}” was cut off. ${r.why}`)
+    }
     if (!first) return
     // Made just before the app ended, or lost from the list with it.
     for (const e of [...this.saved.desk]) if (!e.step && e.kind !== 'temp' && wellFormed(e.dir, this.areas()) && (await there(path.dirname(wrapperOf(e.dir)))) && !(await there(wrapperOf(e.dir)))) this.forget(e)
@@ -899,12 +976,18 @@ export class Storage {
       if (f.bytes > 0) this.host.toast('info', cleanedWords(at, f))
       const after = await this.space(at)
       // Said once, when it gets that far, not at every look.
-      if (after && ['tight', 'full'].includes(this.level(at)) && was !== is && !(was === 'full' && is === 'tight')) this.host.toast('warn', tightWords(at, after.free, rate, after.size))
+      if (after && ['tight', 'full'].includes(this.level(at)) && was !== is && !(was === 'full' && is === 'tight')) this.host.toast('warn', tightWords(at, after.free, rate, after.size) + (await this.writerWords()))
     }
     await this.alone(() => this.temporary())
     if (!busy) await this.alone(() => this.look())
     if (this.level(this.host.dataDir) === 'ok' && !this.host.demo) await this.reserve.make()
+    await this.host.after?.([...this.levels.values()].some((l) => l === 'tight' || l === 'full'))
     return wait
+  }
+
+  private async writerWords(): Promise<string> {
+    const w = await this.host.writer?.().catch(() => null)
+    return w ? ` Right now “${w.name}” writes the most${w.folder ? `, into ${w.folder}` : ''}.` : ''
   }
 
   /** Whether somebody works or not: some chats work for days. */
@@ -926,8 +1009,8 @@ export class Storage {
   }
 
   /** For the window and for checks. */
-  view(): { did: readonly Did[]; desk: readonly Entry[]; moves: readonly Carry[]; drives: { at: string; name: string; free: number; size: number; level: Level }[] } {
-    return { did: this.saved.did || [], desk: this.saved.desk, moves: this.saved.moves, drives: this.watch.all().map((d) => ({ at: d.at, name: driveName(d.at), free: d.free, size: d.size, level: this.levels.get(d.id) ?? 'ok' })) }
+  view(): { did: readonly Did[]; desk: readonly Entry[]; moves: readonly Carry[]; drives: { at: string; name: string; free: number; size: number; level: Level; perHour: number }[] } {
+    return { did: this.saved.did || [], desk: this.saved.desk, moves: this.saved.moves, drives: this.watch.all().map((d) => ({ at: d.at, name: driveName(d.at), free: d.free, size: d.size, level: this.levels.get(d.id) ?? 'ok', perHour: this.watch.rate(d.id, this.up()) })) }
   }
 
   async dispose(): Promise<void> {
