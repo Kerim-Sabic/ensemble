@@ -21,8 +21,8 @@ import {
 
 export interface Reveal { n: number; selector: string; area?: Box }
 
-/** Another version, laid over the one of now: the page as it was where its files were kept, else a picture of it. */
-export interface Other { v: number; open: OpenPreview | null; opens: boolean; picture?: string }
+/** How it was at another moment, laid over the one of now: the page itself where its files were kept, else a picture of it. */
+export interface Other { key: string; name: string; open: OpenPreview | null; /** It is still being looked up. */ opens: boolean; /** It was not there yet. */ none?: boolean; picture?: string }
 
 /** The strip under the page while there is something to point at or to send. */
 export const DOCK = 48
@@ -618,14 +618,14 @@ export function PageStage({
           </div>
         )}
         {other && (
-          <div className="absolute inset-0" data-rv-then={other.v} style={{ clipPath: `inset(0 ${(1 - cut) * 100}% 0 0)` }}>
+          <div className="absolute inset-0" data-rv-then={other.key} style={{ clipPath: `inset(0 ${(1 - cut) * 100}% 0 0)` }}>
             {other.open ? (
               <iframe
                 key={other.open.src}
                 ref={thenFrame}
                 data-preview={other.open.id}
                 src={other.open.src}
-                title={`${shown.title}, version ${other.v}`}
+                title={`${shown.title}, ${other.name}`}
                 sandbox={engine().sandbox}
                 referrerPolicy="no-referrer"
                 onLoad={() => setThenOn(true)}
@@ -634,12 +634,12 @@ export function PageStage({
               />
             ) : !other.opens && (
               <div className="absolute inset-0 overflow-hidden bg-surface-2">
-                {other.picture ? <img src={api.fileUrl(other.picture)} alt={`Version ${other.v}`} draggable={false} className="block w-full" /> : <p className="grid h-full place-items-center text-[13px] text-ink-3">Nothing was kept of this version.</p>}
+                {other.picture && !other.none ? <img src={api.fileUrl(other.picture)} alt={other.name} draggable={false} className="block w-full" /> : <p className="grid h-full place-items-center px-6 text-center text-[13px] text-ink-3">{other.none ? 'This page was not there yet.' : 'How this looked then was not kept.'}</p>}
               </div>
             )}
           </div>
         )}
-        {other && compare && <Sides at={cut} before={other.v} now={shown.version} />}
+        {other && compare && <Sides at={cut} before={other.name} />}
       </div>
 
       <div className="pointer-events-none absolute inset-0 z-10" data-rv-overlay>

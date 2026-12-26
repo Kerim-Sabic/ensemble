@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { exampleFor, type FirstExample } from '../../shared/first'
-import { besideDir } from './demo-site'
+import { demoSiteDir } from './demo-site'
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -18,12 +18,12 @@ main p { margin: 0 0 14px; }
 @media print { .note { display: none; } body { background: #fff; } }
 `
 
-export const firstPage = (cwd: string): string => path.join(besideDir(cwd), 'first', 'index.html')
+export const firstPage = (cwd: string): string => path.join(demoSiteDir(cwd), 'first.html')
 
 export function firstHtml(x: FirstExample): string {
   const body = x.parts.flatMap((p) => [...(p.head ? [`<h2>${esc(p.head)}</h2>`] : []), ...p.lines.map((l) => `<p>${esc(l)}</p>`)])
   return ['<!doctype html>', '<html lang="en">', '<meta charset="utf-8">', '<meta name="viewport" content="width=device-width, initial-scale=1">', `<title>${esc(x.title)}</title>`,
-    '<link rel="stylesheet" href="page.css">', '<div class="note">Example. Written beforehand for the demo, not made by an AI just now.</div>', '<main>',
+    '<link rel="stylesheet" href="first.css">', '<div class="note">Example. Written beforehand for the demo, not made by an AI just now.</div>', '<main>',
     `<h1>${esc(x.title)}</h1>`, `<p class="lede">${esc(x.lede)}</p>`, ...body, '</main>', '</html>', ''].join('\n')
 }
 
@@ -34,7 +34,7 @@ export function writeFirst(cwd: string, text: string): { file: string; html: str
   const file = firstPage(cwd)
   const html = firstHtml(example)
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(path.join(path.dirname(file), 'page.css'), CSS, 'utf8')
+  fs.writeFileSync(path.join(path.dirname(file), 'first.css'), CSS, 'utf8')
   fs.writeFileSync(file, html, 'utf8')
   return { file, html, example }
 }

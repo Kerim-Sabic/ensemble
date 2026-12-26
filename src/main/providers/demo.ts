@@ -7,7 +7,7 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
-import { applyMarks, demoPictures, demoSitePage, fitDemoSite, planMarks, readMarks, writeDemoSite } from './demo-site'
+import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
 import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
@@ -341,7 +341,7 @@ export class DemoRuntime implements AgentRuntime {
     }
   }
 
-  private firstTitle = 'Your page'
+  private firstTitle = ''
   /** A new person's first request: the page that was prepared for it, marked as an example. */
   private async firstRequest(ask: string): Promise<string> {
     await this.think('One page, from what was said. Gaps where a fact is missing.', 500)
@@ -358,15 +358,15 @@ export class DemoRuntime implements AgentRuntime {
     if (!text.includes('<page-marks ')) return null
     const mine = firstPage(this.o.cwd)
     const first = path.relative(mine, readMarks(text)?.file || '') === ''
-    const plan = first ? planMarks(this.o.cwd, text, { file: mine, css: 'page.css' }) : planMarks(this.o.cwd, text)
+    const plan = first ? planMarks(this.o.cwd, text, { file: mine, css: 'first.css' }) : planMarks(this.o.cwd, text)
     if (!plan) return this.said('I can see what you pointed at. This scripted team only changes the pricing page it made itself.')
     const n = (text.match(/^\d+\. /gm) || []).length
     await this.think(n === 1 ? 'One spot, with the exact element. Straight to its file.' : `${n} spots, each with its exact element. Straight to their files.`, 400)
     await this.tool('Read', { file_path: plan.page }, numbered(plan.html), 300)
-    for (const e of plan.edits) await this.tool('Edit', { file_path: e.file, old_string: e.old, new_string: e.new }, 'Applied 1 edit', 350)
-    if (plan.edits.length) {
-      applyMarks(plan)
-      await this.call('show_result', { title: first ? this.firstTitle : 'Pricing page', path: plan.page, note: 'With the changes you pointed at' })
+    const last = plan.edits.at(-1)
+    for (const e of plan.edits) await this.tool('Edit', { file_path: e.file, old_string: e.old, new_string: e.new }, 'Applied 1 edit', 350, false, () => { if (e === last) applyMarks(plan) })
+    if (last) {
+      await this.call('show_result', { title: first ? this.firstTitle || 'Your page' : 'Pricing page', path: plan.page, note: 'With the changes you pointed at' })
     }
     const did = plan.edits.map((e) => `- ${e.said[0].toUpperCase()}${e.said.slice(1)}`).join('\n')
     const not = plan.unsure.length ? `${did ? '\n\n' : ''}Not done: ${plan.unsure.map((u) => `“${u}”`).join(', ')}. This scripted team only understands simple wishes, such as bigger, bold, rounder, a colour, new words in quotes, or remove.` : ''
@@ -438,7 +438,7 @@ export class DemoRuntime implements AgentRuntime {
   }
 
   /** One scripted step. In a run nobody is watching it first passes the guard, as a real one does; false when it was refused. */
-  private async tool(name: string, input: unknown, output: string, ms = 700, isError = false): Promise<boolean> {
+  private async tool(name: string, input: unknown, output: string, ms = 700, isError = false, land?: () => void): Promise<boolean> {
     if (this.stopped) throw new Stopped()
     if (this.o.outUntil?.()) throw new OutOfUsage()
     const id = uid('t')
@@ -473,6 +473,8 @@ export class DemoRuntime implements AgentRuntime {
         })
       }
     }
+    if (land) land()
+    else if (file && !isError) landDemo(this.o.cwd, name, input as Parameters<typeof landDemo>[2])
     this.emit({ type: 'tool-end', id, output, isError })
     this.joinedIn()
     if (!isError && (name === 'Write' || name === 'Edit')) {
@@ -1352,6 +1354,7 @@ export class DemoRuntime implements AgentRuntime {
     if (input.text.includes('<first-request>')) return this.firstRequest(input.text.split('</first-request>').pop()!.trim())
     const spots = input.origin.kind === 'human' ? await this.pointed(input.text) : null
     if (spots !== null) return spots
+    if (this.firstTitle && input.origin.kind === 'human') return this.said('This is the demo, so words typed here change nothing. What you point at in the page does change: try “bold” or “bigger”, or type new words over the old ones. With your own account you can say anything.')
     const mode = /<way-of-working mode="(\w+)"/.exec(input.text)?.[1]
     if (mode) {
       const done = await this.modeTurn(mode, input)
@@ -1401,10 +1404,10 @@ export class DemoRuntime implements AgentRuntime {
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
       // The page gets better first, so the tests cover what is handed over.
       if (fs.existsSync(demoSitePage(this.o.cwd)) && this.o.tools.some((t) => t.name === 'show_result')) {
-        const [site, style, , hero] = writeDemoSite(this.o.cwd, 2)
-        await this.tool('Write', { file_path: hero.file, content: hero.content }, 'File created', 350)
-        await this.tool('Edit', { file_path: site.file, old_string: '  <header>\n    <h1>', new_string: '  <header>\n    <img src="hero.svg" alt="A paper boat on still water">\n    <h1>' }, 'Applied 1 edit', 400)
-        await this.tool('Edit', { file_path: style.file, old_string: 'font-size: 34px;', new_string: 'font-size: 46px;' }, 'Applied 1 edit', 300)
+        const [site, style, , hero] = writeDemoSite(this.o.cwd, 2, false)
+        await this.tool('Write', { file_path: hero.file, content: hero.content }, 'File created', 350, false, () => putDemoFile(hero))
+        await this.tool('Write', { file_path: site.file, content: site.content }, 'File updated', 400, false, () => putDemoFile(site))
+        await this.tool('Write', { file_path: style.file, content: style.content }, 'File updated', 300, false, () => putDemoFile(style))
         await this.call('show_result', { title: 'Pricing page', path: site.file, note: 'Now with the picture, yearly prices and the Team plan standing out' })
       }
       await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, testRun('all', 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s'), 1400)
@@ -1673,15 +1676,15 @@ export class DemoRuntime implements AgentRuntime {
     )
     // The page as it will look, on show as soon as there is something to look at.
     if (isTask && /title="[^"]*pricing page/i.test(input.text) && this.o.tools.some((t) => t.name === 'show_result')) {
-      const files = writeDemoSite(this.o.cwd, 1)
-      for (const f of files) await this.tool('Write', { file_path: f.file, content: f.content }, 'File created', 500)
+      const files = writeDemoSite(this.o.cwd, 1, false)
+      for (const f of files) await this.tool('Write', { file_path: f.file, content: f.content }, 'File created', 500, false, () => putDemoFile(f))
       const show = { title: 'Pricing page', path: files[0].file, note: 'A first look: the three plans. The picture and yearly prices come next' }
       const seen = await this.call('show_result', show)
       // The app opened the page itself and says what is wrong with it. That is really so, and really fixed.
       if (/too wide because of/.test(seen)) {
         await this.think('On a phone the plans run past the edge: the grid always wants three columns. They should stand below each other there.', 500)
         const fix = fitDemoSite(this.o.cwd)
-        if (fix) await this.tool('Edit', { file_path: fix.file, old_string: fix.old, new_string: fix.new }, 'Applied 1 edit', 400)
+        if (fix) await this.tool('Edit', { file_path: fix.file, old_string: fix.old, new_string: fix.new }, 'Applied 1 edit', 400, false, fix.put)
         await this.call('show_result', { ...show, note: 'The three plans, on a phone too. The picture and yearly prices come next' })
       }
     }

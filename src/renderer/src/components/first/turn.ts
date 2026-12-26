@@ -4,6 +4,9 @@ export const markFirst = (chatId: string): void => { try { localStorage.setItem(
 export const firstTurn = (): string | null => { try { return localStorage.getItem(KEY) } catch { return null } }
 export const endFirst = (): void => { try { localStorage.removeItem(KEY) } catch { /* it is only a line */ } }
 
+/** What the button that lets somebody point at the page says (components/result/Bar.tsx). */
+export const CHANGE = 'Point'
+
 export type Turn = 'none' | 'change' | 'changed'
 /** What the line under the first result says. `asks`: how many messages the person has sent here. */
 export function turnOf(o: { first: boolean; busy: boolean; answered: boolean; asks: number }): Turn {

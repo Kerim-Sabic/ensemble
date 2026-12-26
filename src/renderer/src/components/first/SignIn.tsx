@@ -52,7 +52,7 @@ export function SignIn({ ask, note, status, onStatus, found, onReady, onBack, on
   const Manual = manual === 'gemini' ? GeminiManual : GrokManual
 
   return (
-    <div className="mx-auto w-full max-w-[560px]">
+    <div className="w-full max-w-[600px]">
       <h1 ref={head} tabIndex={-1} className="outline-none">Who should do it?</h1>
       <p className="first-lede">Choose the one you already use. You sign in on its own page, and then it starts on this:</p>
       <blockquote className="first-ask">{ask}</blockquote>

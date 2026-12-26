@@ -9,7 +9,7 @@ import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestRe
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
-import { soundFile, type SoundReach } from '@shared/media'
+import { shareable, soundFile, wholeFile, type SoundReach } from '@shared/media'
 import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { localStatusQuestion } from '@shared/conversation'
 import { api, baseName, cn, errorText, until } from '@/lib/util'
@@ -285,14 +285,15 @@ export function Composer() {
   }, [videoAccount, eligible, videoAccount && statuses[videoAccount]?.checkedAt])
   const offerReview = eligible && (videoState === 'ready' || videoState === 'unknown')
   // Sound files: how the selected model (or one chosen for this message) can hear them, and which ones may be sent.
-  const sounds = attachments.filter(a => soundFile(a.path))
+  // Gemini takes a video or a PDF the same way, after the same yes.
+  const sounds = attachments.filter(a => soundFile(a.path) || (target?.provider === 'gemini' && wholeFile(a.path)))
   const [heardOk, allowHearing] = useState<string[]>([])
   const [hearWith, setHearWith] = useState<string | null>(null)
   const [reach, setReach] = useState<SoundReach | null>(null)
   // On a ChatGPT account whose own model cannot hear, a model it offers that can (for this message only).
   const hearer = target?.provider === 'chatgpt' ? statuses[target.id]?.models?.find(m => m.value && m.value !== 'default' && m.inputModalities?.includes('audio')) : undefined
   const hearingModel = hearWith || oneOff?.value || currentModel?.value
-  const canHear = !!reach?.model && (!hearingModel || reach.model === hearingModel) && reach.route !== 'local' && single && !localVideoOnly(text) && !chatOffline && !limited && !gone && !signedOut
+  const canHear = !!reach?.model && (!hearingModel || reach.model === hearingModel) && (reach.route !== 'local' || !!reach.files) && single && !localVideoOnly(text) && !chatOffline && !limited && !gone && !signedOut
   // A consent is for one model as well: a new target, files or model asks again.
   useEffect(() => {
     allowHearing([])
@@ -314,6 +315,9 @@ export function Composer() {
   const gemini = useGeminiReview({ text, attachments, target, model: currentModel?.value, slot, allowed: geminiAllowed, offline: chatOffline || localVideoOnly(text), taken: [...approved, ...heardOk] })
   const geminiFiles = gemini.sources.flatMap(s => s.path && gemini.picked.includes(s.key) ? [s.path] : [])
   const otherSounds = sounds.filter(s => !geminiFiles.includes(s.path))
+  const wholes = otherSounds.some(s => wholeFile(s.path))
+  // A film the agent itself can be given: nothing then says that it only gets the file's name.
+  const takesFilm = (path: string): boolean => canHear && !!reach && shareable(path, reach)
   // Every clip native review can take, for one "review all" choice (10 clips need not be 10 ticks).
   const reviewable = offerReview ? attachments.filter(a => nativeClip(a.path) && !geminiFiles.includes(a.path)).map(a => a.path) : []
   const allApproved = reviewable.length > 0 && reviewable.every(p => approved.includes(p))
@@ -721,7 +725,7 @@ export function Composer() {
     setTiming(null)
     const outgoing = sent.attachments.map(plainFile).map((a): Attachment => offerReview && approved.includes(a.path) && nativeClip(a.path)
       ? { ...a, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline }
-      : canHear && heardOk.includes(a.path) && soundFile(a.path) && target
+      : canHear && heardOk.includes(a.path) && shareable(a.path, reach) && target
         ? { ...a, nativeAudioFor: target.id, nativeAudioModel: reach.model }
         : a)
     // A review joins the reply under way only when that reply already runs on the review model; otherwise it
@@ -1293,13 +1297,13 @@ export function Composer() {
                     Native review
                   </label>
                 )}
-                {canHear && soundFile(a.path) && (
+                {canHear && shareable(a.path, reach) && (
                   <label className={cn('flex cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2', geminiFiles.includes(a.path) && 'cursor-not-allowed opacity-45')}>
                     <input type="checkbox" className="accent-[var(--link)]" checked={heardOk.includes(a.path)}
                       disabled={geminiFiles.includes(a.path)} title={geminiFiles.includes(a.path) ? 'Picked for Gemini review' : undefined}
-                      aria-label={`Let the model hear ${labelOf(a.path)}`}
+                      aria-label={`${soundFile(a.path) ? 'Let the model hear' : 'Let Gemini have'} ${labelOf(a.path)}`}
                       onChange={e => allowHearing(e.target.checked ? [...heardOk, a.path] : heardOk.filter(p => p !== a.path))} />
-                    Let it hear
+                    {soundFile(a.path) ? 'Let it hear' : /\.pdf$/i.test(a.path) ? 'Let it read' : 'Let it watch'}
                   </label>
                 )}
                 <button aria-label={`Remove ${labelOf(a.path)}`} onClick={() => setAttachments((x) => x.filter((y) => y.path !== a.path))} className="flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink">
@@ -1363,13 +1367,14 @@ export function Composer() {
             </div>
           )
         })()}
-        {hasClips && attachments.some(f => videoFile(f.path) && !geminiFiles.includes(f.path)) && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
+        {hasClips && attachments.some(f => videoFile(f.path) && !geminiFiles.includes(f.path) && !(!videoAccount && takesFilm(f.path) && heardOk.includes(f.path))) && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
           <p role="status" className="min-w-0 flex-[1_1_260px]">
           {reviewing && reviewable.length > 1 && <span className="font-medium text-ink">{approved.length} of {reviewable.length} clips approved. </span>}
           {canChoose && oneOff && <span className="font-medium text-ink">{oneOff.label} for this review only. </span>}
           {offline ? 'Native review is off. The agent will be asked to inspect the clips locally.'
             : !supportsClips ? 'Native review accepts MP4 or WebM. The agent will be asked to use local tools.'
             : !single || limited || signedOut || gone || (videoAccount && !eligible) ? 'Native review requires a single message and an available account.'
+            : !videoAccount && attachments.every(f => !videoFile(f.path) || takesFilm(f.path)) ? 'A ChatGPT model with video support can review it too.'
             : !videoAccount ? 'File only. Choose a ChatGPT model with video support, such as GPT-6.3-Astra, for native review.'
             : videoState === 'unavailable' ? 'Video Understanding is unavailable on this account. The agent will be asked to use local tools.'
             : <>{videoState === 'checking' ? 'Checking video access… ' : videoState === 'unknown' ? 'Video access unconfirmed. ' : ''}
@@ -1414,13 +1419,13 @@ export function Composer() {
         {otherSounds.length > 0 && reach && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2" data-sound-route={reach.route}>
           <p role="status" className="min-w-0 flex-[1_1_260px]">
             {hearWith && hearer && <span className="font-medium text-ink">{hearer.label} for this message only. </span>}
-            {localVideoOnly(text) ? 'Your message keeps the audio on this computer.'
+            {localVideoOnly(text) ? `Your message keeps the ${wholes ? 'files' : 'audio'} on this computer.`
               : chatOffline ? 'This chat keeps media on this computer.'
-              : reach.route === 'local' ? reach.why
-              : !canHear ? 'Choose an available model and send a single message to approve audio.'
-              : heardOk.length ? <><span className="font-medium text-ink">{otherSounds.length === 1 ? 'Audio approved.' : `${heardOk.length} of ${otherSounds.length} audio files approved.`} </span>{reach.why}</>
-              : `${reach.why} Select “Let it hear” to allow this.`}
-            {soundWaits && ' Audio review starts with the next reply. Choose Send now on the queued message to start sooner.'}
+              : reach.route === 'local' && !(wholes && reach.files) ? wholes ? 'Gemini gets the path of these files, not the files themselves.' : reach.why
+              : !canHear ? `Choose an available model and send a single message to approve ${wholes ? 'files' : 'audio'}.`
+              : heardOk.length ? <><span className="font-medium text-ink">{wholes ? otherSounds.length === 1 ? 'Approved for this message.' : `${heardOk.length} of ${otherSounds.length} files approved.` : otherSounds.length === 1 ? 'Audio approved.' : `${heardOk.length} of ${otherSounds.length} audio files approved.`} </span>{reach.why}</>
+              : `${reach.why} Select “${!wholes ? 'Let it hear' : otherSounds.every(s => /\.pdf$/i.test(s.path)) ? 'Let it read' : 'Let it watch'}” to allow this.`}
+            {soundWaits && (wholes ? ' It gets them with the next reply. Choose Send now on the queued message to start sooner.' : ' Audio review starts with the next reply. Choose Send now on the queued message to start sooner.')}
           </p>
           {reach.route === 'local' && hearer && !hearWith && !chatOffline && !localVideoOnly(text) && (
             <button type="button" className="shrink-0 font-medium text-link hover:underline" onClick={() => setHearWith(hearer.value)}>
@@ -1429,8 +1434,8 @@ export function Composer() {
           )}
           {canHear && (otherSounds.length > 1 || heardOk.length > 0) && (
             <button type="button" className="shrink-0 font-medium text-link hover:underline"
-              onClick={() => allowHearing(heardOk.length === otherSounds.length ? [] : otherSounds.map(f => f.path))}>
-              {heardOk.length === otherSounds.length ? 'Clear audio' : `Let it hear all ${otherSounds.length}`}
+              onClick={() => allowHearing(heardOk.length === otherSounds.length ? [] : otherSounds.filter(f => shareable(f.path, reach)).map(f => f.path))}>
+              {heardOk.length === otherSounds.length ? wholes ? 'Clear' : 'Clear audio' : wholes ? `Allow all ${otherSounds.length}` : `Let it hear all ${otherSounds.length}`}
             </button>
           )}
           {hearWith && (

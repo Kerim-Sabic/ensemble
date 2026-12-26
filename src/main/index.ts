@@ -15,6 +15,7 @@ import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
+import { textThen, thingThen } from './undo/thing'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
 import { drawLook } from './preview/look'
 import { saveFilmProject } from './film-project'
@@ -753,7 +754,7 @@ function registerIpc(): void {
     updateFolder: (id: string, patch: Parameters<typeof hub.updateFolder>[1]) => hub.updateFolder(id, patch || {}),
     deleteFolder: (id: string) => hub.deleteFolder(id),
     importScan: () => hub.importScan(),
-    importRun: (ids: string[], mode?: 'continue' | 'summary') => hub.importRun(Array.isArray(ids) ? ids.map(String) : [], mode === 'summary' ? 'summary' : 'continue'),
+    importRun: (ids: string[], mode?: 'continue' | 'summary', file?: boolean) => hub.importRun(Array.isArray(ids) ? ids.map(String) : [], mode === 'summary' ? 'summary' : 'continue', file !== false),
     connectors: () => hub.connectorViews(),
     connectorsFound: () => hub.connectorsFound(),
     connectorSave: (input: Parameters<typeof hub.connectorSave>[0]) => hub.connectorSave(input),
@@ -896,6 +897,11 @@ function registerIpc(): void {
     undoDiff: (chatId: string, reqId: string, file: string) => hub.undo.diff(String(chatId), String(reqId), String(file)),
     undoApply: (chatId: string, reqId: string, paths: string[]) => hub.undoApply(String(chatId), String(reqId), Array.isArray(paths) ? paths.map(String) : [], 'undo'),
     undoRedo: (chatId: string, reqId: string) => hub.undoApply(String(chatId), String(reqId), null, 'redo'),
+    timeLine: (chatId: string) => hub.undo.line(String(chatId)),
+    timePlan: (chatId: string, moment: string) => hub.undo.plan(String(chatId), String(moment)),
+    timeGo: (chatId: string, moment: string, maybe: boolean) => hub.timeGo(String(chatId), String(moment), maybe === true),
+    timeThing: (chatId: string, moment: string, shownId: string) => thingThen(hub.undo, hub.results, String(chatId), String(moment), String(shownId)),
+    timeText: (chatId: string, moment: string, file: string) => textThen(hub.undo, String(chatId), String(moment), String(file)),
 
     screenWatch: (key: string, on: boolean, full?: boolean) => hub.screenWatch(String(key), !!on, !!full),
     screenInput: (chatId: string, accountId: string, input: ScreenInput) => hub.screenInput(chatId, accountId, input),

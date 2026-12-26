@@ -7,6 +7,7 @@ import { onStage, STAGE_TABS, tabOf } from '@/lib/stage'
 import { useStage } from './stage/state'
 import { useStagePick } from './stage/pick'
 import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
+import { backInTime } from './time/state'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { webCount } from './sources/cites'
 import { useAsk } from './live/asks'
@@ -179,8 +180,8 @@ export function TitleBar() {
               <MenuItem icon={<Clapperboard className="size-3.5" />} onSelect={() => setModal({ kind: 'studio', chatId: chat.id })}>
                 Studio · Review video
               </MenuItem>
-              <MenuItem icon={<History className="size-3.5" />} onSelect={() => setModal({ kind: 'history', chatId: chat.id })}>
-                Time machine
+              <MenuItem icon={<History className="size-3.5" />} onSelect={() => void backInTime(chat.id)}>
+                Go back to an earlier moment
               </MenuItem>
               <MenuItem icon={<Link2 className="size-3.5" />} onSelect={() => openShare(chat.id)}>
                 {chat.shared ? 'Shared project…' : 'Share this project…'}

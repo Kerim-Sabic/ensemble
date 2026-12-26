@@ -27,6 +27,7 @@ import {
   type HubEvent,
   type ImportResult,
   type ImportScan,
+  type ImportSession,
   type Item,
   type LibraryImage,
   type ModelOption,
@@ -96,7 +97,10 @@ import { builtIn, socialService, teamServed } from '@shared/connectors'
 import { CLOSED, colabTools, OFF, type Leave } from './colab'
 import { SocialBroker } from './social'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
-import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
+import { lookElsewhere, talkRows, type Talk } from './elsewhere'
+import { redact } from '@shared/trace'
+import { homeToList } from './firstrun'
+import { scanClaudeCode } from './importer'
 import { AccountManager } from './accounts'
 import { MemoryStore, demoNotes, scrubFiles, scrubItems } from './memory'
 import { SkillLibrary } from './skills'
@@ -120,7 +124,9 @@ import { sameRequest } from '@shared/join'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
 import { Undo, undoWorkerFile, type Work } from './undo'
+import { outsideOf } from './undo/outside'
 import type { UndoResult } from '@shared/undo'
+import type { TimeResult } from '@shared/time'
 import { previewFile } from './deliverable-preview'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
 import { askCodexOnce } from './providers/codex'
@@ -152,7 +158,7 @@ import { byAge } from '@shared/model-list'
 import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
-import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
+import { approvedSounds, soundContext, soundFile, shareable, soundReach, wholeFile, type SoundApproval, type SoundReach } from '@shared/media'
 import { ListenError, ListenStopped, listenWindow } from './audio'
 import { clock as secs } from '@shared/youtube'
 import { ClaudeUpdates, NEW_USER, installClaude, setupStatus } from './setup'
@@ -164,9 +170,9 @@ import { GrokBot } from './grok-bot'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
+import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { Engine } from './engine'
 import type { EngineHost } from './engine/part'
-import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { Storage, type StorageHost } from './storage/storage'
@@ -195,6 +201,8 @@ import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
+  /** The home folder other apps keep their conversations in: another one for checks. */
+  elsewhereHome?: string
   /** Bundled stdio adapter for a Gemini CLI without HTTP support. */
   geminiRelay?: string
   /** Bounded local marker inspection. Off for scripted and terminal runs by default. */
@@ -804,6 +812,7 @@ export class Hub implements SessionHost {
       rows: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items,
       records: (chatId, from, budget) => this.tracer.recent(chatId, from, budget).then((r) => r.recs),
       look: (chatId, since) => this.results.lookSince(chatId, since),
+      elsewhere: (cwd) => this.beganHere(cwd),
     })
     this.fullAccess = new FullAccess({
       dataDir: this.dataDir,
@@ -1006,6 +1015,7 @@ export class Hub implements SessionHost {
     this.watches.start()
     this.operator.start()
     this.copies.start()
+    this.storage.keeper(this.undo.keeper())
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
@@ -1359,7 +1369,7 @@ export class Hub implements SessionHost {
   private readonly videoChecks = new VideoChecks()
 
   /** What each Gemini agent said it takes when it last started, by account. Known only after it has run once. */
-  private takes = new Map<string, { audio?: boolean; image?: boolean }>()
+  private takes = new Map<string, { audio?: boolean; image?: boolean; files?: boolean }>()
 
   /** How an account's model (its own, or one chosen for this message) can take a sound. */
   soundReach(id: string, model?: string): SoundReach {
@@ -1379,11 +1389,11 @@ export class Hub implements SessionHost {
     return a.id === grant.accountId && this.accounts.baseId(a.id) === grant.baseId &&
       this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) &&
       !this.guard.unattended(session.chat) && !session.mediaOff && this.soundModel(a, grant.model)?.value === grant.model &&
-      this.soundReach(a.id, grant.model).route !== 'local'
+      ((reach) => grant.paths.some((p) => shareable(p, reach)))(this.soundReach(a.id, grant.model))
   }
 
   /** A runtime said what it takes (Gemini, when it starts). */
-  onCapabilities(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void {
+  onCapabilities(session: AgentSession, caps: { audio?: boolean; image?: boolean; files?: boolean }): void {
     this.takes.set(this.accounts.baseId(session.account.id), caps)
   }
 
@@ -1393,8 +1403,10 @@ export class Hub implements SessionHost {
    * quietly dropped (the notice goes in the chat).
    */
   private hearing(chat: Chat, account: Account, attachments: Attachment[], text: string, how: { control?: boolean; goal?: boolean; runModel?: string }): { audio?: SoundApproval; note: string; refused?: string } {
-    const sounds = attachments.filter((f) => soundFile(f.path))
+    // A video or a PDF counts only when somebody let Gemini have it: without that its path goes along, as for everyone.
+    const sounds = attachments.filter((f) => soundFile(f.path) || (wholeFile(f.path) && !!f.nativeAudioFor))
     if (!sounds.length) return { note: '' }
+    const thing = sounds.some((f) => wholeFile(f.path)) ? 'file' : 'sound'
     const asked = sounds.filter((f) => f.nativeAudioFor)
     const approved = how.control || how.goal || chat.recovery ? [] : approvedSounds(sounds, text, account.id)
     const choice = approved.find((f) => f.nativeAudioModel)?.nativeAudioModel
@@ -1404,16 +1416,17 @@ export class Hub implements SessionHost {
     const mismatch = !model || (how.runModel && how.runModel !== model.value) ||
       approved.some(f => f.nativeAudioModel && f.nativeAudioModel !== model.value)
     const offline = !!chat.videoOffline || localSourcesOnly(text)
-    const usable = ready && !mismatch && !offline && !this.guard.unattended(chat) && reach.route !== 'local' ? approved : []
+    const usable = ready && !mismatch && !offline && !this.guard.unattended(chat) ? approved.filter((f) => shareable(f.path, reach)) : []
     const note = soundContext(sounds, text, reach, usable.length ? account.id : undefined)
     const why = !asked.length || usable.length === asked.length ? ''
       : localVideoOnly(text) ? ''
-      : how.control || how.goal ? 'goals, loops and answers from a control do not send sound'
+      : how.control || how.goal ? `goals, loops and answers from a control do not send ${thing === 'file' ? 'files' : 'sound'}`
       : offline ? 'this chat is set to work offline'
       : asked.some((f) => f.nativeAudioFor !== account.id) ? `it was approved for another account, and this message went to ${account.name}`
       : !ready ? `${account.name} is not available right now`
       : chat.recovery || this.guard.unattended(chat) ? 'this review requires a new message in an attended chat'
-      : mismatch && reach.route !== 'local' ? 'the selected model does not match the sound approval'
+      : mismatch && (reach.route !== 'local' || reach.files) ? `the selected model does not match the ${thing} approval`
+      : thing === 'file' ? (account.provider === 'gemini' ? 'this Gemini agent does not take it' : `${account.name} does not take files this way`)
       : reach.why.replace(/\.$/, '')
     const audio = usable.length && model ? {
       accountId: account.id, baseId: this.accounts.baseId(account.id), model: model.value,
@@ -1422,7 +1435,7 @@ export class Hub implements SessionHost {
     return {
       audio,
       note: audio ? '' : note,
-      refused: why ? `The sound was not sent for this message: ${why}. The agent was told it cannot hear it, and nothing was sent.` : undefined,
+      refused: why ? thing === 'file' ? `Not everything you approved was sent with this message: ${why}. The agent was told.` : `The sound was not sent for this message: ${why}. The agent was told it cannot hear it, and nothing was sent.` : undefined,
     }
   }
 
@@ -4589,7 +4602,7 @@ ${task.brief}`.slice(0, 3000)
       const asked = askNote(this.session(chat, account).unfinished?.asks || [])
       body = `${this.recoveryNote(chat, false, asked ? [asked] : [])}\n\n${body}`
     }
-    // A chat brought in from Claude Code as a summary: the lead is told what was said, once.
+    // A chat brought in from another app as a summary: the lead is told what was said, once.
     const imp = chat.imported
     if (imp && !imp.resumed && !imp.told && toLead) {
       imp.told = true
@@ -5666,6 +5679,7 @@ ${task.brief}`.slice(0, 3000)
       task.handoff.pendingReport ??= uid('g')
     }
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
+    else if (status === 'done') this.undoKept?.mark(task.chatId, task.id)
     // Its end is on disk before anyone hears of it: a crash right after must not take back what was said.
     if (!this.commitTask(task, status === 'done' || status === 'failed')) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
@@ -6395,6 +6409,8 @@ ${task.brief}`.slice(0, 3000)
     this.hands.release(session)
     // ChatGPT and Grok accounts do not report their allowance as they work, so ask after each turn.
     if (session.account.provider === 'chatgpt' || (session.account.provider === 'grok' && ev.reason !== 'auth')) void this.accounts.refreshUsage(session.account.id)
+    // Google's program answers without a model turn, but it has to be started for it: now and then, not after each reply.
+    if (session.account.provider === 'gemini' && ev.reason !== 'auth') this.accounts.geminiAfterReply(session.account.id)
     if (session.account.provider === 'gemini' && ev.reason === 'auth') this.accounts.googleExpired(session.account.id)
     if (session.account.provider === 'grok' && ev.reason === 'auth') this.accounts.grokExpired(session.account.id)
     const set = this.running.get(chat.id)
@@ -7841,7 +7857,7 @@ ${task.brief}`.slice(0, 3000)
     return `\n\nPinned on the team board, the latest first (board_read with a title gives one in full; read those your work touches before you start): ${shown.map((n) => `"${n.title}"`).join(', ')}${list.length > shown.length ? ` and ${list.length - shown.length} older` : ''}.`
   }
 
-  // ----- chats brought in from Claude Code -----
+  // ----- chats begun in another app on this computer -----
 
   /** What was said in a conversation that was brought in as a summary, for the lead's first message in it. */
   private importDigest(session: AgentSession): string {
@@ -7859,89 +7875,143 @@ ${task.brief}`.slice(0, 3000)
       used += lines[i].length
     }
     if (kept.length < lines.length) kept.unshift(`(${lines.length - kept.length} earlier entries left out)`)
-    return `<imported-conversation from="Claude Code">\nThis chat was brought in from a Claude Code conversation the user had earlier in this folder. You were not in it, so this is what was said, oldest first. File changes made back then are on disk. Carry on from here without asking the user to repeat anything.\n\n${untagged(kept.join('\n\n'))}\n</imported-conversation>\n\n`
+    const app = session.chat.imported?.app || 'Claude Code'
+    return `<imported-conversation from="${esc(app)}">\nThis chat was brought in from a conversation the user had earlier in ${app}, in this folder. You were not in it, so this is what was said, oldest first. File changes made back then are on disk. Carry on from here without asking the user to repeat anything.\n\n${untagged(kept.join('\n\n'))}\n</imported-conversation>\n\n`
   }
 
-  importScan(): ImportScan {
-    if (this.host.demo) return { found: false, sections: [], loose: [] }
-    const have = new Set([...this.chats.values()].map((c) => c.imported?.sessionId).filter(Boolean))
-    const found = scanClaudeCode()
-    const view = (s: FoundSession) => ({ id: s.id, title: s.title, cwd: s.cwd, updatedAt: s.updatedAt, resumable: !!s.transcript && exists(s.cwd), imported: have.has(s.id) })
-    return {
-      found: found.found,
-      sections: found.sections.map((sec) => ({ id: sec.id, name: sec.name, sessions: sec.sessions.map(view) })),
-      loose: found.loose.map(view),
-    }
+  /** Where the other apps' conversations are looked for. A demo or a check never looks in the person's own folders. */
+  private get elsewhereHome(): string {
+    return this.host.elsewhereHome || homeToList(!!this.host.demo, this.dataDir, os.homedir())
   }
+
+  /** Conversations that began here: they are chats already. One brought in and not yet carried on still has the other app's id. */
+  private begunHere(): Set<string> {
+    return new Set([...this.chats.values()].flatMap((c) => Object.values(c.sessions || {}).flatMap((s) => (s.providerSessionId && !s.fork ? [s.providerSessionId] : []))))
+  }
+
+  private broughtIn(): Map<string, Chat> {
+    return new Map([...this.chats.values()].flatMap((c) => (c.imported ? [[c.imported.sessionId, c] as const] : [])))
+  }
+
+  /** The account whose own program holds the conversation, and can so carry a copy of it on. */
+  private holder(t: Talk): Account | undefined {
+    const provider = t.from === 'claude-code' ? 'claude' : t.from === 'codex' ? 'chatgpt' : null
+    if (!provider || !t.home || !t.nativeId || !exists(t.cwd)) return undefined
+    return this.accounts.accounts.find((a) => a.enabled && a.provider === provider && path.resolve(a.configDir || this.accounts.defaultDir(provider)).toLowerCase() === path.resolve(t.home!).toLowerCase())
+  }
+
+  /** What other apps on this computer hold: the sections of the Claude desktop app, and everything else by project. */
+  private async elsewhere(): Promise<{ found: boolean; groups: { id: string; name: string; project?: string; talks: Talk[] }[]; loose: Talk[] }> {
+    const at = this.elsewhereHome
+    const desktop = scanClaudeCode(at)
+    const inDesktop = (s: (typeof desktop.loose)[number]): Talk => ({
+      id: s.id, from: 'claude-code', app: 'Claude Code', nativeId: s.cliSessionId || '', title: redact(s.title), cwd: s.cwd, project: s.cwd,
+      createdAt: s.createdAt, updatedAt: s.updatedAt, file: s.transcript?.file || '', home: s.transcript?.configDir,
+    })
+    const groups: { id: string; name: string; project?: string; talks: Talk[] }[] = desktop.sections.map((s) => ({ id: s.id, name: s.name, talks: s.sessions.map(inDesktop) }))
+    const listed = new Set([...desktop.sections.flatMap((s) => s.sessions), ...desktop.loose].map((s) => s.cliSessionId))
+    const others = (await lookElsewhere({ home: at, known: this.begunHere() })).filter((t) => !listed.has(t.nativeId))
+    const loose: Talk[] = []
+    const projects = new Map<string, { id: string; name: string; project: string; talks: Talk[] }>()
+    for (const t of [...desktop.loose.map(inDesktop), ...others].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      if (!t.project) { loose.push(t); continue }
+      const k = path.resolve(t.project).toLowerCase()
+      if (!projects.has(k)) projects.set(k, { id: `project:${k}`, name: path.basename(t.project) || t.project, project: t.project, talks: [] })
+      projects.get(k)!.talks.push(t)
+    }
+    return { found: desktop.found || others.length > 0, groups: [...groups, ...projects.values()].filter((g) => g.talks.length), loose }
+  }
+
+  private importView(t: Talk, have: ReadonlyMap<string, Chat>): ImportSession {
+    return { id: t.id, from: t.from, app: t.app, title: t.title, cwd: t.cwd, updatedAt: t.updatedAt, resumable: !!this.holder(t), imported: have.has(t.id) }
+  }
+
+  async importScan(): Promise<ImportScan> {
+    const have = this.broughtIn()
+    const all = await this.elsewhere()
+    const view = (t: Talk): ImportSession => this.importView(t, have)
+    return { found: all.found, sections: all.groups.map((g) => ({ id: g.id, name: g.name, ...(g.project ? { project: g.project } : {}), sessions: g.talks.map(view) })), loose: all.loose.map(view) }
+  }
+
+  /** The latest conversations another app had in this folder, for the start page: only this folder is looked at. */
+  private async beganHere(cwd: string): Promise<{ id: string; title: string; app: string; at: number }[]> {
+    const have = this.broughtIn()
+    const talks = (await lookElsewhere({ home: this.elsewhereHome, known: this.begunHere(), cwd })).filter((t) => !have.has(t.id))
+    for (const t of talks) this.lately.set(t.id, t)
+    return talks.slice(0, 2).map((t) => ({ id: t.id, title: t.title, app: t.app, at: t.updatedAt }))
+  }
+  /** What the start page offered: gone on with at once, without looking through everything again. */
+  private lately = new Map<string, Talk>()
 
   /**
-   * Brings conversations in from the Claude desktop app: each becomes a chat with its history
-   * on show, filed under a folder named after its section there. `mode` 'continue' has the
-   * lead carry on in a copy of the very conversation; 'summary' tells it what was said instead.
+   * Brings conversations in from other apps on this computer: each becomes a chat with its history on show. `file` puts
+   * it in a folder named after its section or project. `mode` 'continue' has the lead carry on in a copy of the very
+   * conversation where the account's own program holds it; otherwise it is told what was said. Nothing is written there.
    */
-  importRun(ids: string[], mode: 'continue' | 'summary' = 'continue'): ImportResult {
+  async importRun(ids: string[], mode: 'continue' | 'summary' = 'continue', file = true): Promise<ImportResult> {
     const want = new Set(ids)
-    const have = new Set([...this.chats.values()].map((c) => c.imported?.sessionId).filter(Boolean))
-    const found = scanClaudeCode()
+    const quick = ids.map((id) => this.lately.get(id))
+    const all = !file && quick.every((t): t is Talk => !!t) ? { groups: [], loose: quick as Talk[] } : await this.elsewhere()
     const result: ImportResult = { chats: 0, folders: 0, skipped: 0 }
     const lead = this.lead()
-    const bring = (s: FoundSession, folderId: string | null): void => {
-      if (!want.has(s.id)) return
-      if (have.has(s.id)) {
+    const bring = async (t: Talk, folderId: () => string | null): Promise<void> => {
+      if (!want.has(t.id)) return
+      const had = this.broughtIn().get(t.id)
+      if (had) {
         result.skipped++
+        result.chatId = had.id
         return
       }
       const now = Date.now()
-      const here = exists(s.cwd)
-      // The conversation itself lives in one account's folder: whoever holds it carries it on.
-      const owner = s.transcript ? this.accounts.accounts.find((a) => a.enabled && a.provider === 'claude' && (a.configDir || this.accounts.defaultDir('claude')).toLowerCase() === s.transcript!.configDir.toLowerCase()) : undefined
-      const resumed = mode === 'continue' && here && !!owner && !!s.cliSessionId
-      const keeper = resumed ? owner : lead
+      const owner = mode === 'continue' ? this.holder(t) : undefined
+      const keeper = owner || lead
+      const items = t.file ? await talkRows(t) : []
+      // Asked twice at once: the second finds the first one's chat.
+      if (this.broughtIn().has(t.id)) return
       const chat: Chat = {
         id: uid('c'),
-        title: truncate(s.title || 'Imported chat', 80),
+        title: truncate(t.title || 'Imported chat', 80),
         titleLocked: true,
-        cwd: here ? s.cwd : os.homedir(),
-        createdAt: s.createdAt || now,
-        updatedAt: s.updatedAt || now,
+        cwd: [t.cwd, t.project].find((p) => p && exists(p)) || os.homedir(),
+        createdAt: t.createdAt || now,
+        // Gone on with now: it stands at the top. Filed away with others, it keeps its place in time.
+        updatedAt: file ? t.updatedAt || now : now,
         permission: this.settings.defaultPermission,
-        sessions: resumed && owner ? { [owner.id]: { providerSessionId: s.cliSessionId, fork: true } } : {},
-        folderId,
+        sessions: owner ? { [owner.id]: { providerSessionId: t.nativeId, fork: true } } : {},
+        folderId: folderId(),
         leadId: keeper && keeper.id !== lead?.id ? keeper.id : null,
-        imported: { from: 'claude-code', sessionId: s.id, resumed, at: now },
+        imported: { from: t.from, app: t.app, sessionId: t.id, resumed: !!owner, at: now },
       }
-      const items = s.transcript ? importTranscript(s.transcript.file) : []
       const last = [...items].reverse().find((i) => i.kind === 'assistant' || i.kind === 'user')
       if (last && 'text' in last) chat.snippet = truncate(last.text.replace(/\s+/g, ' ').trim(), 140)
       items.push({
         id: uid('n'),
         kind: 'notice',
-        ts: chat.updatedAt,
+        ts: t.updatedAt || now,
         level: 'info',
-        text: resumed
-          ? `Brought in from Claude Code. ${keeper?.name || 'The lead'} carries on in a copy of this conversation and remembers all of it. The original in Claude Code is not touched.`
-          : `Brought in from Claude Code. ${keeper?.name || 'The lead'} was not in this conversation, so it is told what was said with your first message here.`,
+        text: owner
+          ? `Brought in from ${t.app}. ${keeper?.name || 'The lead'} carries on in a copy of this conversation and remembers all of it. The original in ${t.app} is not touched.`
+          : `Brought in from ${t.app}. ${keeper?.name || 'The lead'} was not in this conversation, so it is told what was said with your first message here. The original in ${t.app} is not touched.`,
       })
-      items.push({ id: uid('e'), kind: 'turn', ts: chat.updatedAt, status: 'done', durationMs: 0 })
+      items.push({ id: uid('e'), kind: 'turn', ts: t.updatedAt || now, status: 'done', durationMs: 0 })
       if (keeper) writeJson(path.join(this.dataDir, 'chats', chat.id, `${keeper.id}.json`), items)
       this.chats.set(chat.id, chat)
-      have.add(s.id)
       this.emit({ type: 'chat', chat })
       result.chats++
+      result.chatId = chat.id
     }
-    for (const sec of found.sections) {
-      if (!sec.sessions.some((s) => want.has(s.id) && !have.has(s.id))) {
-        result.skipped += sec.sessions.filter((s) => want.has(s.id)).length
-        continue
+    for (const g of all.groups) {
+      let folder: string | null | undefined
+      const folderId = (): string | null => {
+        if (!file) return null
+        if (folder !== undefined) return folder
+        const had = this.folders.find((f) => f.source === g.id) || this.folders.find((f) => f.name.toLowerCase() === g.name.toLowerCase())
+        if (!had) result.folders++
+        return (folder = (had || this.createFolder(g.name, g.id)).id)
       }
-      let folder = this.folders.find((f) => f.source === sec.id) || this.folders.find((f) => f.name.toLowerCase() === sec.name.toLowerCase())
-      if (!folder) {
-        folder = this.createFolder(sec.name, sec.id)
-        result.folders++
-      }
-      for (const s of sec.sessions) bring(s, folder.id)
+      for (const t of g.talks) await bring(t, folderId)
     }
-    for (const s of found.loose) bring(s, null)
+    for (const t of all.loose) await bring(t, () => null)
     this.saveChats()
     return result
   }
@@ -8079,8 +8149,11 @@ ${task.brief}`.slice(0, 3000)
       dataDir: this.dataDir,
       workerFile: undoWorkerFile(),
       enabled: () => this.settings.keepUndo !== false,
+      full: () => this.storage.level(this.dataDir) === 'full',
       changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
       titleOf: (chatId, row) => this.undoTitle(chatId, row),
+      taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || '',
+      outside: (chatId, since) => outsideOf(this.chats.get(chatId)?.cwd || '', this.sessionsOf(chatId).flatMap((s) => s.items.filter((i) => i.kind === 'tool')) as Parameters<typeof outsideOf>[1], since),
     }))
   }
 
@@ -8152,10 +8225,19 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Puts files back, or brings them back. Refused while anyone works in the folder, and turns wait meanwhile. */
-  async undoApply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo'): Promise<UndoResult> {
+  undoApply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo'): Promise<UndoResult> {
+    return this.putBack(chatId, (agents) => this.undo.apply(chatId, reqId, paths, kind, agents))
+  }
+
+  /** Goes back to a moment of the chat's line of time (src/shared/time.ts), under the same guard. */
+  timeGo(chatId: string, moment: string, maybe: boolean): Promise<TimeResult> {
+    return this.putBack(chatId, (agents) => this.undo.go(chatId, moment, maybe, agents))
+  }
+
+  private async putBack(chatId: string, work: (agents: string[]) => Promise<TimeResult>): Promise<TimeResult> {
     const chat = this.need(chatId)
     const root = path.resolve(chat.cwd)
-    const no = (error: string): UndoResult => ({ ok: false, error, done: [], left: [] })
+    const no = (error: string): TimeResult => ({ ok: false, error, done: [], left: [] })
     for (const active of this.restores.keys()) {
       if (foldersOverlap(root, active)) return no('Files are being put back in this folder already.')
     }
@@ -8166,7 +8248,7 @@ ${task.brief}`.slice(0, 3000)
     this.restores.set(root, waiting)
     try {
       const agents = [...new Set([...this.sessionsOf(chatId).map((s) => s.account.id), ...Object.keys(chat.sessions)])]
-      return await this.undo.apply(chatId, reqId, paths, kind, agents)
+      return await work(agents)
     } finally {
       this.restores.delete(root)
       if (!this.closing) for (const resume of waiting) resume()
@@ -9230,7 +9312,15 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
+  /** Brings a task's work in from its copy. It is a moment of the chat's line of time, with a way back. */
   async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
+    const chat = this.chats.get(chatId)
+    const task = this.worktreeTask(chatId, taskId)
+    if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
+    return this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+  }
+
+  private async mergeCopy(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     const wt = task.worktree

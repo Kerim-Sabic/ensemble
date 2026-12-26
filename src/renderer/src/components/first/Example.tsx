@@ -69,11 +69,14 @@ export function Example({ ask, onBack, onOwn }: { ask: string; onBack(): void; o
   }
 
   return (
-    <div className="mx-auto w-full max-w-[680px]">
+    <div className="w-full max-w-[720px]">
       <h1 ref={head} tabIndex={-1} className="outline-none">This is what you get</h1>
       <p className="first-lede">
         {fits ? 'An example for a sentence like yours. ' : `Your own sentence needs an account. Until then, here is another one: “${x.ask}” `}
         It was written beforehand. No AI is at work here and nothing leaves this computer.
+      </p>
+      <p className="first-turn" role="status">
+        {!ready ? 'Being put on the page…' : changed ? 'Changed. With your own account you click a line and say what you want. The rest is done for you.' : 'Your turn: click any line and change it.'}
       </p>
       <article className="first-paper" aria-label={`Example: ${x.title}`} aria-busy={!ready}>
         <span className="first-badge">Example</span>
@@ -86,10 +89,7 @@ export function Example({ ask, onBack, onOwn }: { ask: string; onBack(): void; o
           </div>
         ))}
       </article>
-      <p className="first-turn" role="status">
-        {!ready ? 'Being put on the page…' : changed ? 'Changed. With your own account you click a line and say what you want. The rest is done for you.' : 'Your turn: click any line and change it.'}
-      </p>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+      <div className="first-end">
         <Button variant="ghost" onClick={onBack}><ArrowLeft className="size-4" /> Back to my sentence</Button>
         <Button variant={changed ? 'primary' : 'secondary'} size="lg" onClick={onOwn}>Now with my own account <ArrowRight className="size-4" /></Button>
       </div>

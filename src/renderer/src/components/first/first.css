@@ -1,7 +1,7 @@
 /* The first start (10.0): one question, large, and room to answer it. The type carries it; colour is kept for what is pressed. */
 .first { display: block; }
 .first-main { position: relative; box-sizing: border-box; min-height: 100%; width: min(1080px, 100%); margin: 0 auto; padding: 52px clamp(28px, 5vw, 56px) 32px; display: flex; flex-direction: column; }
-.first-brand { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.first-brand { align-self: flex-start; display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
 .first-main > h1, .first-main h1 { margin-top: clamp(28px, 9vh, 104px); font-size: clamp(32px, 4.2vw, 54px); line-height: 1.06; letter-spacing: -0.038em; text-wrap: balance; }
 .first-main:not([data-first='ask']) h1 { margin-top: clamp(20px, 5vh, 56px); font-size: clamp(28px, 3vw, 36px); }
 .first-lede { margin-top: 10px; max-width: 60ch; font-size: 14.5px; line-height: 1.55; color: var(--ink-2); }
@@ -46,6 +46,7 @@
 .first-line:hover { background: rgba(36, 33, 27, 0.07); }
 .first-line:focus-visible { outline: 2px solid #1f5fd0; }
 .first-field { display: block; width: calc(100% + 16px); margin: 0 -8px; padding: 3px 8px; border: 0; border-radius: 6px; resize: none; font: inherit; letter-spacing: inherit; color: inherit; background: #fff; outline: 2px solid #1f5fd0; field-sizing: content; }
+.first-end { position: sticky; bottom: 0; margin-top: 18px; padding: 12px 0 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: linear-gradient(transparent, var(--window) 14px); }
 .first-turn { margin-top: 16px; font-size: 15px; font-weight: 500; color: var(--ink); }
 @media (prefers-reduced-motion: no-preference) {
   .first-paper h2, .first-paper h3, .first-paper p { animation: first-in 0.26s ease-out; }

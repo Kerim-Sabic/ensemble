@@ -6,7 +6,7 @@ import type { AccountCandidate } from '@shared/types'
 import { accountName, cannotWork } from '@shared/first'
 import { agentKey, isBusy, leadOf, useStore } from '@/store'
 import { api } from '@/lib/util'
-import { endFirst, firstTurn, turnOf } from './turn'
+import { CHANGE, endFirst, firstTurn, turnOf } from './turn'
 
 export const YourTurn = memo(function YourTurn({ chatId }: { chatId: string }) {
   const [on, setOn] = useState(() => firstTurn() === chatId)
@@ -44,7 +44,7 @@ export const YourTurn = memo(function YourTurn({ chatId }: { chatId: string }) {
         <Hand aria-hidden size={15} className="shrink-0" />
         <span className="min-w-0 flex-1">
           {turn === 'change'
-            ? page ? <><b>Your turn.</b> Change one thing: choose the dark button above the page and click what should be different. Or say it below.</> : <><b>Your turn.</b> Say below what should be different, for example “shorter” or “friendlier”.</>
+            ? page ? <><b>Your turn.</b> Change one thing: choose <b>{CHANGE}</b> above the page and click what should be different. Or say it below.</> : <><b>Your turn.</b> Say below what should be different, for example “shorter” or “friendlier”.</>
             : more.length ? <><b>That is how it works.</b> {more.length === 1 ? `${accountName(more[0])} is also signed in on this computer` : `${more.length} more accounts are signed in on this computer`} and can help with larger work.</> : <><b>That is how it works.</b> Ask for anything else the same way.</>}
         </span>
         {turn === 'changed' && more.length > 0 && <button type="button" className="your-turn-act" onClick={() => void add()}>{more.length === 1 ? 'Add it' : 'Add them'}</button>}

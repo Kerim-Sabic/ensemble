@@ -11,13 +11,15 @@
 
 import type { Item } from './types'
 
-export type NextKind = 'resume' | 'check' | 'review' | 'asked' | 'plan' | 'unpushed' | 'uncommitted' | 'todo'
+export type NextKind = 'resume' | 'check' | 'review' | 'asked' | 'plan' | 'unpushed' | 'uncommitted' | 'todo' | 'elsewhere'
 
 export type NextAction =
   /** Opens the chat, on its waiting changes when `reviews`. */
   | { do: 'open'; chatId: string; label: string; reviews?: boolean }
   /** Puts `text` in the message box (of the chat, or of a new chat in the folder). Never sent by itself. */
   | { do: 'write'; chatId?: string; label: string; text: string }
+  /** Goes on here with a conversation another app has: it becomes a chat, and that chat opens. */
+  | { do: 'bring'; talk: string; label: string }
 
 export interface NextStep {
   /** The kind, its subject and a mark of the fact as it stands: a step that was dismissed comes back only when the fact changed. */
@@ -221,7 +223,7 @@ export function askedOf(items: Item[], by: string): ChatFacts['asked'] {
 
 // ───────────── the steps ─────────────
 
-const BASE: Record<NextKind, number> = { resume: 96, check: 90, review: 84, asked: 78, plan: 72, unpushed: 56, uncommitted: 50, todo: 38 }
+const BASE: Record<NextKind, number> = { resume: 96, check: 90, review: 84, asked: 78, plan: 72, unpushed: 56, uncommitted: 50, todo: 38, elsewhere: 66 }
 
 /** The older a fact, the less it is worth: nothing lost in the first day, up to a third by the end of its time. */
 const aged = (kind: NextKind, at: number, now: number, span: number): number => {
@@ -344,8 +346,21 @@ export function gitSteps(g: GitFacts, now: number, busy: boolean): NextStep[] {
  * The folder's steps, best first: one for a chat at most, none that was dismissed as it stands, never more than
  * `max`. An empty list is an answer: nothing here is worth the person's time right now.
  */
-export function rankSteps(chats: ChatFacts[], git: GitFacts | null, now: number, dismissed: ReadonlySet<string> = new Set(), max = NEXT_MAX): NextStep[] {
-  const steps: NextStep[] = []
+/** A conversation another app on this computer had in this folder (src/main/elsewhere.ts). */
+export interface BeganElsewhere { id: string; title: string; app: string; at: number }
+
+function elsewhereSteps(list: BeganElsewhere[], now: number): NextStep[] {
+  return list.filter((t) => now - t.at < CHAT_FRESH).map((t) => ({
+    id: `elsewhere:${t.id}:${Math.floor(t.at / DAY)}`, kind: 'elsewhere', at: t.at,
+    title: `Go on with “${t.title.length > 70 ? `${t.title.slice(0, 69)}…` : t.title}”`,
+    evidence: `Begun in ${t.app} · ${ago(t.at, now)}`,
+    action: { do: 'bring', talk: t.id, label: 'Go on here' },
+    score: aged('elsewhere', t.at, now, CHAT_FRESH),
+  }))
+}
+
+export function rankSteps(chats: ChatFacts[], git: GitFacts | null, now: number, dismissed: ReadonlySet<string> = new Set(), max = NEXT_MAX, elsewhere: BeganElsewhere[] = []): NextStep[] {
+  const steps: NextStep[] = elsewhereSteps(elsewhere, now)
   for (const f of chats) {
     const s = chatStep(f, now)
     if (s) steps.push(s)
