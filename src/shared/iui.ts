@@ -567,7 +567,7 @@ const bool = (v: unknown): boolean => v === true || v === 1 || (typeof v === 'st
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v == null ? [] : [v])
 
-const strings = (v: unknown, max = 12): string[] =>
+export const strings = (v: unknown, max = 12): string[] =>
   list(v)
     .map((x) => text(x))
     .filter(Boolean)

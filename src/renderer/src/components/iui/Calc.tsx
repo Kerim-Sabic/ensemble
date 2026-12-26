@@ -1,13 +1,13 @@
 // A calculator: inputs on the left (or on top when narrow), answers that work themselves out
 // again as you type or drag, and an optional chart of one answer across one input's range.
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { calcText } from '@shared/iui-live'
+import { calcAlong, calcText } from '@shared/iui-live'
 import { formatValue, runCalc, whyNoAnswer, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
 import { ChartPlot, cropped, useWidth } from './Chart'
-import { Do, Foot, Notes, offer, Sheet } from './kit'
+import { Do, Foot, Notes, offer, Sheet, useGoesAlong, useKeepKey, useKept } from './kit'
 
 const SWEEP = 40
 
@@ -90,13 +90,22 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
   )
 }
 
-export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
+const numbers = (block: CalcBlock, raw: Record<string, string>): Record<string, number> => Object.fromEntries(block.inputs.map((i) => [i.name, raw[i.name]?.trim() === '' ? NaN : Number(raw[i.name])]))
+
+export function Calc({ block, source, notes }: { block: CalcBlock; source: string; notes?: string[] }) {
   const id = useId()
   const start = useMemo(() => Object.fromEntries(block.inputs.map((i) => [i.name, String(i.default)])), [block])
-  const [raw, setRaw] = useState<Record<string, string>>(start)
+  const key = useKeepKey('calc', source)
+  const [mine, setMine] = useKept<Record<string, string> | null>(key, null)
+  const along = useGoesAlong(key)
+  const raw = useMemo(() => ({ ...start, ...mine }), [start, mine])
+  const setRaw = (next: Record<string, string> | null): void => {
+    setMine(next)
+    along(next && calcAlong(block, numbers(block, { ...start, ...next })))
+  }
   const [ref, width] = useWidth<HTMLDivElement>()
   const side = width >= 620
-  const values = useMemo(() => Object.fromEntries(block.inputs.map((i) => [i.name, raw[i.name]?.trim() === '' ? NaN : Number(raw[i.name])])), [block, raw])
+  const values = useMemo(() => numbers(block, raw), [block, raw])
   const results = useMemo(() => runCalc(block, values), [block, values])
   const changed = block.inputs.some((i) => raw[i.name] !== start[i.name])
 
@@ -139,7 +148,7 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
       label="Calculator"
       aside={
         changed ? (
-          <button onClick={() => setRaw(start)} className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
+          <button onClick={() => setRaw(null)} className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
             <RotateCcw className="size-3" />
             Reset
           </button>
@@ -149,7 +158,7 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
       <div ref={ref} className={cn('gap-5', side ? 'grid grid-cols-[minmax(220px,0.9fr)_minmax(0,1.1fr)]' : 'flex flex-col')}>
         <div className="space-y-3" role="group" aria-label="Inputs">
           {block.inputs.map((inp) => (
-            <InputRow key={inp.name} id={`${id}-${inp.name}`} inp={inp} raw={raw[inp.name] ?? ''} onChange={(v) => setRaw((r) => ({ ...r, [inp.name]: v }))} />
+            <InputRow key={inp.name} id={`${id}-${inp.name}`} inp={inp} raw={raw[inp.name] ?? ''} onChange={(v) => setRaw({ ...raw, [inp.name]: v })} />
           ))}
         </div>
         <div className="min-w-0">

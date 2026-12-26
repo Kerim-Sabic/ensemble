@@ -25,6 +25,7 @@ import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
 import { Markdown } from '../Markdown'
 import { useMessage } from '../iui/kit'
+import { WentAlong } from '../iui/Along'
 import { began, Done, rendered } from '@/lib/perf'
 import { lapseLine } from '../watches/words'
 import { friendlyError } from '@/lib/friendlyError'
@@ -146,6 +147,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
           </div>
         </div>
       )}
+      {!!item.along?.length && <WentAlong lines={item.along} />}
       {!!item.readyBy && (
         <div className="mt-1 flex items-center gap-1 text-[11.5px] text-ink-3" data-ready-by>
           <Timer aria-hidden className="size-3" strokeWidth={2} />Ready by {clockTime(item.readyBy)}

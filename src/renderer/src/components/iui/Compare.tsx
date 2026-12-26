@@ -2,12 +2,12 @@
 // judged them by, the reader can say how much each of those matters to them, and the order follows.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { CompareBlock } from '@shared/iui'
-import { blockCsv, prioritiesText, standing, toTsv, WEIGHT_WORDS } from '@shared/iui-live'
+import { blockCsv, prioritiesText, standing, toTsv, WEIGHT_WORDS, weightsAlong } from '@shared/iui-live'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { Button } from '../ui'
 import { useWidth } from './Chart'
-import { copyText, Do, Foot, Notes, offer, Sheet, Take, useKept, useKeepKey, Writing } from './kit'
+import { copyText, Do, Foot, Notes, offer, SentTo, Sheet, Take, useAnswer, useGoesAlong, useKept, useKeepKey, Writing } from './kit'
 import { pictureOf } from './picture'
 
 const LABEL = 150
@@ -94,7 +94,22 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
   const id = useId()
   const crit = block.criteria || []
   const start = useMemo(() => crit.map((c) => c.weight), [block]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [mine, setMine] = useKept<number[] | null>(useKeepKey('compare', source), null)
+  const mineKey = useKeepKey('compare', source)
+  const [mine, keepMine] = useKept<number[] | null>(mineKey, null)
+  const along = useGoesAlong(mineKey)
+  const setMine = (w: number[] | null): void => {
+    keepMine(w)
+    along(w && weightsAlong(block, w))
+  }
+  const { send, to, name: who } = useAnswer()
+  const [went, setWent] = useKept<number | null>(useKeepKey('went', source), null)
+  const [going, setGoing] = useState(false)
+  const goWith = async (i: number): Promise<void> => {
+    if (going) return
+    setGoing(true)
+    if (await send(`${block.title ? `${block.title}: ` : ''}let’s go with ${block.options[i].name}.`)) setWent(i)
+    setGoing(false)
+  }
   const weights = mine && mine.length === crit.length ? mine : start
   const touched = weights.some((w, i) => w !== start[i])
   const rank = useMemo(() => standing(block, weights), [block, weights])
@@ -175,9 +190,13 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
       <span className="invisible block py-1 text-[12.5px]" aria-hidden>Go</span>
     ) : (
       <span data-nopic>
-        <Do onClick={() => void offer(`${block.title ? `${block.title}: ` : ''}let’s go with ${block.options[i].name}.`)} title="Puts this in the message box. You send it.">
-          Go with {block.options[i].name.length > 22 ? 'this one' : block.options[i].name}
-        </Do>
+        {went === i ? (
+          <span className="block py-1 text-[12.5px]"><SentTo to={to} name={who} /></span>
+        ) : (
+          <Do onClick={() => void goWith(i)} disabled={going} title={`Sends “let’s go with ${block.options[i].name}”${who ? ` to ${who}` : ''}`}>
+            Go with {block.options[i].name.length > 22 ? 'this one' : block.options[i].name}
+          </Do>
+        )}
       </span>
     )
   const best = crit.map((_, j) => Math.max(...block.options.map((o) => o.scores?.[j] ?? -1)))

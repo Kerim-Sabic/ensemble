@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { Check, Copy } from 'lucide-react'
 import { IMAGE_EXT } from '@shared/tools'
+import { BLOCK_TYPES, parseBlockCached } from '@shared/iui'
+import { fenceBlock } from '@shared/iui-fit'
 import { isLocalHref, linkAction, localTarget } from '@shared/links'
 import { api, baseName, cn, errorText } from '@/lib/util'
 import { useStore } from '@/store'
@@ -69,6 +71,7 @@ const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
   const end = useContext(WritingEnd)
   const whole = useContext(WholeText)
   const outer = useContext(PlaceContext)
+  const { msg } = useContext(IuiContext)
   const code = (node as Hast | undefined)?.children?.find((c) => c.type === 'element' && c.tagName === 'code')
   const cls = code?.properties?.className
   const lang = (Array.isArray(cls) ? cls : [cls]).map(String).find((c) => c.startsWith('language-'))?.slice(9).toLowerCase()
@@ -81,6 +84,16 @@ const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
         {lang === 'ui' ? <UiFence source={source} open={writing} /> : <AppFence source={source} meta={code.data?.meta || undefined} open={writing} />}
       </PlaceContext.Provider>
     )
+  }
+  // A drawing or a live answer in an agent's message under another fence name (```mermaid, ```chart, ```json): drawn when it can be read whole, and code as before when not.
+  if (code && lang && msg && !(end != null && ((node as Hast).position?.end?.offset ?? 0) >= end)) {
+    const block = fenceBlock(lang, hastText(code).replace(/\n$/, ''), BLOCK_TYPES)
+    if (block && parseBlockCached(block).ok)
+      return (
+        <PlaceContext.Provider value={`${outer}/f${whole.from + ((node as Hast).position?.start?.offset ?? 0)}`}>
+          <UiFence source={block} />
+        </PlaceContext.Provider>
+      )
   }
   return <CodeBlock>{children}</CodeBlock>
 }

@@ -650,3 +650,60 @@ export function changesText(fields: FormField[], was: FormValues, now: FormValue
   if (!parts.length) return ''
   return parts.length === 1 && !parts[0].includes('\n') ? `Changed answer. ${parts[0]}` : `Changed answers:\n${parts.map((p) => `- ${under(p)}`).join('\n')}`
 }
+
+// ───────────── what goes along with the next message ─────────────
+
+const titled = (t: string | undefined, what: string): string => (t ? `“${t}”` : what)
+
+/** The inputs that were moved, what they were before, and what it comes to now. Null when nothing was. */
+export function calcAlong(b: CalcBlock, values: Record<string, number>): string | null {
+  const said = (i: CalcBlock['inputs'][number], v: number): string => i.options?.find((o) => o.value === v)?.label ?? (Number.isFinite(v) ? asTyped(v, i.unit) : 'empty')
+  const moved = b.inputs.filter((i) => values[i.name] !== i.default)
+  if (!moved.length) return null
+  const results = runCalc(b, values)
+  const main = Math.max(0, b.outputs.findIndex((o) => o.main))
+  const o = b.outputs[main]
+  const now = Number.isFinite(results[main]) ? `. ${o.label} is then ${formatValue(results[main], o.format, o.unit, o.digits)}` : ''
+  return `${titled(b.title, 'The calculator')}: ${moved.map((i) => `${i.label} ${said(i, values[i.name])} (was ${said(i, i.default)})`).join(', ')}${now}`
+}
+
+/** What matters to the person in a comparison, and what that puts first. Null when the weights are the agent's own. */
+export function weightsAlong(b: CompareBlock, weights: readonly number[]): string | null {
+  const crit = b.criteria || []
+  if (!crit.some((c, j) => weights[j] !== c.weight)) return null
+  const WORDS = ['not at all', 'a little', 'matters', 'matters most']
+  const { totals, best } = standing(b, weights)
+  const lead = best.filter((i) => totals[i] != null).map((i) => b.options[i].name)
+  return `${titled(b.title, 'The comparison')}: ${crit.map((c, j) => `${c.name} ${WORDS[weights[j]] ?? weights[j]}`).join(', ')}${lead.length ? `. Highest then: ${lead.join(' and ')}` : ''}`
+}
+
+/** What was ticked and unticked in a list. Null when it is as it was written. */
+export function ticksAlong(title: string | undefined, items: readonly { label: string; done: boolean }[], ticks: readonly boolean[]): string | null {
+  const named = (on: boolean): string[] => items.filter((i, k) => ticks[k] !== i.done && ticks[k] === on).map((i) => (i.label.length > 60 ? `${i.label.slice(0, 58)}…` : i.label))
+  const [yes, no] = [named(true), named(false)]
+  if (!yes.length && !no.length) return null
+  const some = (l: string[]): string => (l.length > 4 ? `${l.slice(0, 4).join(', ')} and ${l.length - 4} more` : l.join(', '))
+  return `${titled(title, 'The checklist')}: ${[yes.length ? `done ${some(yes)}` : '', no.length ? `not done ${some(no)}` : ''].filter(Boolean).join('; ')} (${ticks.filter(Boolean).length} of ${items.length} done)`
+}
+
+/** Several blocks written into one fence, each as its own. Null for a single one. */
+export function severalBlocks(src: string): string[] | null {
+  if (!/^\s*\[/.test(src)) return null
+  try {
+    const v = looseJson(src)
+    if (!Array.isArray(v) || v.length < 2 || v.length > 8 || !v.every((x) => x && typeof x === 'object' && !Array.isArray(x) && 'type' in x)) return null
+    return v.map((x) => JSON.stringify(x))
+  } catch {
+    return null
+  }
+}
+
+/** Blocks that say something true without their last part. A form or a formula does not. */
+const CUT_OK = new Set<BlockType>(['chart', 'table', 'stats', 'compare', 'steps', 'checklist'])
+export const cutOff = (reason: string): boolean => /ends too early|never (closed|ends)|Expected ","/.test(reason)
+/** What arrived of a block that was cut off, when that much can stand by itself. */
+export function readCut(src: string, reason: string): Block | null {
+  if (!cutOff(reason)) return null
+  const a = readArriving(src)
+  return a.block && a.type && CUT_OK.has(a.type) ? a.block : null
+}
