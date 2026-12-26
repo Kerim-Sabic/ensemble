@@ -20,7 +20,7 @@ import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
 import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
-import { UndoUnder } from '../undo/UndoDialog'
+import { GoBackUnder } from '../time/GoBackUnder'
 import './rows.css'
 
 // The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
@@ -200,6 +200,8 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   // Something was left behind: it closes with a card.
   const card = !compact && (!interim || undoable) && (undoable || things.length > 0 || (!item.eased && (waiting > 0 || (shown && (ev.changed.length > 0 || !!ev.runs?.length || ev.passed.length > 0 || ev.uncertain.length > 0)))))
   if (item.status === 'error' && !facts.length && !things.length && !undoable) return <div className="h-2" />
+  // The end of what another app was asked (Hub.importRun): nobody worked here, so there is no time to say.
+  if (status === 'done' && !item.durationMs && !item.steps && !things.length && !undoable) return <div className="h-2" />
   if (!late && wanted && !ev && !quiet && !things.length) return <div className="end-wait" />
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
@@ -224,7 +226,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
       {open && shown && (
         <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
           <div className={card ? 'fin-detail' : 'end-card'}>
-            {card && place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Undo changes takes back what is in your project.'}</p>}
+            {card && place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Go back covers what is in your project.'}</p>}
             <EvidenceDetail chatId={chatId} ev={ev} />
             {latest && isLead && !interim && <WorkMoves chatId={chatId} />}
             {now && offers.check === 'details' && <div className="fin-more-acts"><CheckButton accountId={accountId} again className="fin-act" /></div>}
@@ -249,11 +251,11 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
             {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
             {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
-            {request && <UndoUnder request={request} className="fin-act fin-act-quiet" />}
+            {request && <GoBackUnder request={request} className="fin-act fin-act-quiet" />}
             {item.undone && <span className="fin-note">Changes undone</span>}
           </>
         ) : undefined}
-        extra={now ? undefined : request ? <span className="fin-extra"><UndoUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
+        extra={now ? undefined : request ? <span className="fin-extra"><GoBackUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
       >
         {detail}
       </FinishCard>
@@ -287,7 +289,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
           <button type="button" className="end-act" title="Puts the request into the message box, for you to read and send" onClick={() => seedWork(chatId, goOn(onlyLooking([asked.text])), asked.id)}><Play aria-hidden /> Go on</button>
         )}
         {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" />}
-        {request && <UndoUnder request={request} className="end-act" />}
+        {request && <GoBackUnder request={request} className="end-act" />}
         {offers.check === 'card' && !talk && <CheckButton accountId={accountId} className="end-act" />}
       </div>
       {detail}

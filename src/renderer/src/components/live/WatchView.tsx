@@ -27,6 +27,9 @@ import { Ribbon, takesKeys, usePlay } from './Ribbon'
 import { freshLook, useLiveUi } from './ui'
 import { useStage } from '../stage/state'
 import { useWork } from './useWork'
+import { useTime } from '../time/state'
+import { CodeThen } from '../time/then'
+import { TimeLine } from '../time/TimeLine'
 
 /** The work itself: everyone's windows, now or at any moment since it began. */
 /** Under this height of Live the timeline starts folded. */
@@ -125,7 +128,11 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const pick = useStagePick()
   const gaps = useMemo(() => restsOf(lanes.map((l) => l.lane), begin, end), [lanes, begin, end])
   // Under the summary the timeline is a line of its own until it is asked for: the page above it needs the room.
-  const [unfolded, setUnfolded] = useState(false)
+  const [unfolded, setUnfolded] = useState<boolean | null>(null)
+  const wide = unfolded ?? !(over || short)
+  // An earlier moment of what was made: the thing itself where there is one to look at, else its files.
+  const { at: moment } = useTime(chatId)
+  const things = useStore((s) => !!s.results[chatId]?.shown.length)
 
   usePlay(playing, begin, end, gaps, at, useCallback((t: number) => set({ at: t }), [set]), useCallback(() => set({ playing: false, at: null }), [set]))
   useChatThen(chatId, at, beside)
@@ -225,7 +232,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
             </>
           ) : (
             <>
-              <span className="lv-live lv-past"><i />{playing ? 'Replay' : 'Earlier'}</span>
+              <span className="lv-live lv-past"><i />{playing ? 'Playing' : 'Earlier'}</span>
               <span className="tabular">
                 <span>{clockOf(at - begin)} <span className="text-ink-3">of {clockOf(end - begin)}</span></span>
               </span>
@@ -250,7 +257,9 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
         )}
       </div>
       <NeedLine chatId={chatId} />
-      {over ? (
+      {moment && !things ? (
+        <div className="min-h-0 flex-1"><CodeThen chatId={chatId} moment={moment} /></div>
+      ) : over ? (
         <After
           chatId={chatId}
           work={work}
@@ -289,7 +298,9 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           </aside>
         </div>
       )}
-      <Ribbon folded={(over || short) && !unfolded} onFold={over || short ? (v) => setUnfolded(!v) : undefined} rests={gaps} lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
+      <TimeLine chatId={chatId} wide={wide} onWide={setUnfolded} onPick={things ? () => pick('result') : undefined}>
+        <Ribbon rests={gaps} lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
+      </TimeLine>
       <span className="sr-only" aria-live="polite">{ask ? askWords(ask.name, ask.item.kind) : live ? `${n} at work` : over && ended && reply ? `${ENDINGS[reply.ending]} ${duration(reply.took)}` : ''}</span>
     </div>
   )

@@ -81,7 +81,6 @@ export type Modal =
   | { kind: 'account'; id: string }
   | { kind: 'palette' }
   | { kind: 'history'; chatId: string }
-  | { kind: 'undo'; chatId: string; reqId: string }
   | { kind: 'deliverables'; chatId: string }
   | { kind: 'studio'; chatId: string; path?: string }
   | { kind: 'director'; chatId: string | null; path?: string }

@@ -15,6 +15,14 @@ export function soundMime(file: string): string | undefined {
   return ({ '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac', '.weba': 'audio/webm' } as Record<string, string>)[path.extname(file).toLowerCase()]
 }
 
+/** The type of a video or a PDF, for an embedded resource; undefined for anything else. */
+export function wholeMime(file: string): string | undefined {
+  return ({ '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg', '.avi': 'video/x-msvideo', '.wmv': 'video/x-ms-wmv', '.3gp': 'video/3gpp', '.flv': 'video/x-flv', '.pdf': 'application/pdf' } as Record<string, string>)[path.extname(file).toLowerCase()]
+}
+/** Google's own limits for what goes in with a message (antigravity.google/docs/ide/extensions/acp). */
+const ONE_FILE = 20 * 1024 * 1024
+const ALL_FILES = 30 * 1024 * 1024
+
 /** Said once in a chat whose Gemini cannot reach the team tools. */
 export const GEMINI_ALONE = 'This version of the Antigravity CLI can\'t use Ensemble\'s team tools, so Gemini works alone in this chat. Update it for teamwork.'
 
@@ -200,44 +208,53 @@ export class GeminiRuntime extends AcpRuntime {
     return model
   }
 
-  private async compose(input: TurnInput, imageSupport: boolean, withoutPromisedTools: boolean, audioSupport: boolean, model: string, signal: AbortSignal): Promise<ContentBlock[]> {
+  protected override takes(caps: AcpCaps | undefined): { audio: boolean; image: boolean; files: boolean } {
+    return { ...super.takes(caps), files: !!caps?.promptCapabilities?.embeddedContext }
+  }
+
+  private async compose(input: TurnInput, imageSupport: boolean, withoutPromisedTools: boolean, audioSupport: boolean, fileSupport: boolean, model: string, signal: AbortSignal): Promise<ContentBlock[]> {
     let text = input.text
     // The briefing was written before the CLI said it cannot reach the team tools. Say so, so it does not plan around them.
     if (withoutPromisedTools) text = '<team-tools>\nThe team tools your briefing describes (roster, assign_task, message, ask, the board, memory and the rest) are not available to you in this session: this version of the Antigravity CLI cannot connect to them. Work alone here. If the request needs a teammate, say so plainly in your answer instead of trying to hand work over.\n</team-tools>\n\n' + text
     const blocks = await this.prompt({ ...input, text }, imageSupport)
     let bytes = blocks.reduce((n, b) => n + (b.type === 'image' ? Buffer.byteLength(b.data, 'base64') : 0), 0)
-    // Sound the person approved for this message goes in as ACP audio blocks, when the agent says it takes them.
+    // Sound the person approved for this message goes in as ACP audio blocks, a video or a PDF as an embedded resource,
+    // when the agent says it takes them.
     // When it does not, or a file is too big, the agent is told so in words: it must not describe what it did not get.
     const unsent: string[] = []
     const approved = input.origin.kind === 'human' && input.audioFor?.accountId === this.o.account.id && input.audioFor?.model === model
     for (const file of input.audio || []) {
       signal.throwIfAborted()
       const name = path.basename(file)
-      if (!approved || !audioSupport) {
-        unsent.push(`${name} (${!approved ? 'no approval for this account and model' : 'this Gemini agent does not take sound'})`)
+      const whole = wholeMime(file)
+      if (!approved || !(whole ? fileSupport : audioSupport)) {
+        unsent.push(`${name} (${!approved ? 'no approval for this account and model' : `this Gemini agent does not take ${whole ? 'files with a message' : 'sound'}`})`)
         continue
       }
       const stat = await fs.promises.stat(file).catch(() => null)
-      const mime = soundMime(file)
-      if (!stat?.isFile() || !stat.size || !mime || bytes + stat.size > 20 * 1024 * 1024) {
-        unsent.push(`${name} (${!stat?.isFile() || !stat.size ? 'file missing or empty' : !mime ? 'unsupported format' : 'exceeds the 20 MB message limit'})`)
+      const mime = whole || soundMime(file)
+      if (!stat?.isFile() || !stat.size || !mime || stat.size > ONE_FILE || bytes + stat.size > ALL_FILES) {
+        unsent.push(`${name} (${!stat?.isFile() || !stat.size ? 'file missing or empty' : !mime ? 'unsupported format' : stat.size > ONE_FILE ? 'larger than the 20 MB Google takes for one file' : 'over the 30 MB Google takes with one message'})`)
         continue
       }
       bytes += stat.size
-      blocks.push({ type: 'audio', mimeType: mime, data: await fs.promises.readFile(file, { encoding: 'base64', signal }) })
+      const data = await fs.promises.readFile(file, { encoding: 'base64', signal })
+      // By its name alone: where it lies on this computer is nobody's business.
+      blocks.push(whole ? { type: 'resource', resource: { uri: `file:///${encodeURIComponent(name)}`, mimeType: mime, blob: data } } : { type: 'audio', mimeType: mime, data })
     }
     if (unsent.length) {
+      const sound = (input.audio || []).every((f) => !wholeMime(f))
       blocks[0] = { type: 'text', text: `${(blocks[0] as { text: string }).text}
 
-(These sound files were not sent with this message, so you cannot hear them; say so if asked how they sound: ${unsent.join('; ')}.)` }
-      this.emit({ type: 'notice', level: 'warn', text: `Sound not sent to Gemini: ${unsent.join('; ')}.` })
+(These ${sound ? 'sound ' : ''}files were not sent with this message, so you cannot ${sound ? 'hear them; say so if asked how they sound' : 'see or hear them as they are; say so if asked about them, or open them with your own tools if you can'}: ${unsent.join('; ')}.)` }
+      this.emit({ type: 'notice', level: 'warn', text: `${sound ? 'Sound' : 'Files'} not sent to Gemini: ${unsent.join('; ')}.` })
     }
     return blocks
   }
 
-  protected async blocks(input: TurnInput, can: { audio: boolean; image: boolean }, model: string, active: ActiveTurn): Promise<ContentBlock[]> {
+  protected async blocks(input: TurnInput, can: { audio: boolean; image: boolean; files?: boolean }, model: string, active: ActiveTurn): Promise<ContentBlock[]> {
     const { stop } = active
-    const prepare = (turn: TurnInput, signal: AbortSignal) => this.compose(turn, can.image, this.alone && !!this.o.toolsUrl, can.audio, model, signal)
+    const prepare = (turn: TurnInput, signal: AbortSignal) => this.compose(turn, can.image, this.alone && !!this.o.toolsUrl, can.audio, !!can.files, model, signal)
     if (!input.audio?.length) return prepare(input, stop.signal)
     const media = AbortSignal.any([stop.signal, active.media.signal])
     try {
@@ -247,8 +264,8 @@ export class GeminiRuntime extends AcpRuntime {
       return prompt
     } catch (err) {
       if (stop.signal.aborted || !active.media.signal.aborted) throw err
-      this.emit({ type: 'notice', level: 'info', text: 'Sound not sent to Gemini. Media approval ended during startup.' })
-      const text = 'The sound files were not sent with this message. Keep them local.\n\n' + (input.localText ?? input.text)
+      this.emit({ type: 'notice', level: 'info', text: `${(input.audio || []).some(wholeMime) ? 'Files' : 'Sound'} not sent to Gemini. Media approval ended during startup.` })
+      const text = 'The approved files were not sent with this message. Keep them local.\n\n' + (input.localText ?? input.text)
       return prepare({ ...input, text, audio: undefined, audioFor: undefined }, stop.signal)
     }
   }

@@ -123,7 +123,7 @@ interface Seen {
 }
 
 export const Ribbon = memo(function Ribbon({
-  lanes, rests, run, runs, now, at, playing, beats, active, leadId, folded, onAt, onWho, onPlay, onRun, onFold,
+  lanes, rests, run, runs, now, at, playing, beats, active, leadId, onAt, onWho, onPlay, onRun,
 }: {
   lanes: Lane[]
   /** Where nobody worked. */
@@ -136,13 +136,10 @@ export const Ribbon = memo(function Ribbon({
   beats: Beat[]
   active: string | null
   leadId?: string
-  /** Only its first line. Given together with `onFold`, where there is a page above it to read. */
-  folded?: boolean
   onAt(at: number | null): void
   onWho(id: string): void
   onPlay(): void
   onRun(id: string): void
-  onFold?(folded: boolean): void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const plot = useRef<HTMLDivElement>(null)
@@ -179,7 +176,7 @@ export const Ribbon = memo(function Ribbon({
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [folded])
+  }, [])
   useLayoutEffect(() => {
     if (canvas.current && width) paint(canvas.current, shown, active, beats, scale, lit)
   }, [shown, active, beats, scale, width, dark, lit])
@@ -245,11 +242,11 @@ export const Ribbon = memo(function Ribbon({
   const rest = seen && scale.pieces.find((p) => p.rest && seen.x >= p.x0 && seen.x < p.x1)?.rest
   const marks = useMemo(() => marksOf(scale), [scale])
   return (
-    <section className="lr" aria-label="Timeline">
+    <section className="lr" aria-label="Who did what">
       <header className="lr-head">
-        <Button size="sm" variant="ghost" onClick={onPlay} aria-label={playing ? 'Pause the replay' : 'Replay the work'} className="lr-play">
+        <Button size="sm" variant="ghost" onClick={onPlay} aria-label={playing ? 'Pause' : 'Play the work from its start'} className="lr-play">
           {playing ? <Pause className="size-3 fill-current" strokeWidth={0} /> : <Play className="size-3 fill-current" strokeWidth={0} />}
-          {playing ? 'Pause' : 'Replay'}
+          {playing ? 'Pause' : 'Play'}
         </Button>
         {runs.length > 1 ? (
           <Menu
@@ -269,8 +266,7 @@ export const Ribbon = memo(function Ribbon({
             ))}
           </Menu>
         ) : null}
-        {folded ? <span className="min-w-2 flex-1" /> : (
-          // The colours in their own words, right where they are drawn. A narrow window leaves out whole words.
+        {/* The colours in their own words, right where they are drawn. A narrow window leaves out whole words. */}
           <span className="lr-legend" aria-label="What the colours mean">
             {kinds.map((k) => (
               <span key={k} onPointerEnter={() => setLit(k)} onPointerLeave={() => setLit(null)}>
@@ -279,19 +275,12 @@ export const Ribbon = memo(function Ribbon({
               </span>
             ))}
           </span>
-        )}
-        {onFold && (
-          <Button size="sm" variant="ghost" aria-expanded={!folded} onClick={() => onFold(!folded)}>
-            {folded ? 'Timeline' : 'Hide'}
-            <ChevronDown className={cn('size-3.5 text-ink-3 transition-transform duration-200', folded && 'rotate-180')} />
-          </Button>
-        )}
-        {!folded && lanes.length > FEW && (          <IconButton label={all ? 'Show fewer' : `Show all ${lanes.length}`} side="top" onClick={() => setAll(!all)}>
+        {lanes.length > FEW && (          <IconButton label={all ? 'Show fewer' : `Show all ${lanes.length}`} side="top" onClick={() => setAll(!all)}>
             {all ? <ChevronsDownUp className="size-3.5" /> : <ChevronsUpDown className="size-3.5" />}
           </IconButton>
         )}
       </header>
-      {!folded && <><div className="lr-area" style={{ maxHeight: all ? 'min(38vh, 330px)' : undefined }}>
+      <div className="lr-area" style={{ maxHeight: all ? 'min(38vh, 330px)' : undefined }}>
         <div className="lr-names" style={{ width: NAMES }}>
           {shown.map(({ account }) => (
             <button key={account.id} type="button" onClick={() => onWho(account.id)} data-on={account.id === active || undefined} style={{ height: LANE, ...accentVars(account.accent) }} title={`${account.name}${account.id === leadId ? ', the lead' : ''}`}>
@@ -336,8 +325,7 @@ export const Ribbon = memo(function Ribbon({
       <div className="lr-over" style={{ left: NAMES, height: shown.length * LANE }}>
         <span className="lr-line" data-live={at === null && run.live ? true : undefined} style={{ transform: `translateX(${x(head)}px)` }} />
       </div>
-      </>}
-      {seen && !folded && (
+      {seen && (
         <div className="lr-tip" style={{ left: NAMES + Math.min(Math.max(seen.x, 60), Math.max(60, width - 118)), top: Math.max(0, Math.min(seen.y, FEW * LANE)) }} role="presentation">
           {seen.s ? (
             <>

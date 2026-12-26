@@ -2,9 +2,11 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
+import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
 import side90 from './side90'
+import ask901 from './ask901'
 import speed90 from './speed90'
 import circles90 from './circles90'
 import away85 from './away85'
@@ -151,10 +153,14 @@ import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
 import light10 from './light10'
+import elsewhere10 from './elsewhere10'
+import clock901 from './clock901'
 import light90 from './light90'
+import disk901 from './disk901'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import time100 from './time100'
 import engine10 from './engine10'
 import night10 from './night10'
 import iui85 from './iui85'
@@ -314,6 +320,8 @@ export const CHECKS: [string, Checks][] = [
   ['Keep 8.2: requests survive a crash, work near its limit is reported, costs in plain words', keep82],
   ['A light app: only what changed is saved, and nothing is lost by it', light90],
   ['Every agent starts light and knows its current role (light10)', light10],
+  ['elsewhere10: what was begun in another app goes on here, and nothing changes there', elsewhere10],
+  ['disk901: all transcripts together write little and nothing is less safe', disk901],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],
@@ -330,6 +338,7 @@ export const CHECKS: [string, Checks][] = [
   ['pace90: how long it usually takes and about how much is left: what is kept, the estimate, the words', pace90],
   ['speed90: large libraries are read when they are needed, not before the window opens', speed90],
   ['side90: a question on the side knows the chat and leaves the work alone', side90],
+  ['ask901: a question to a teammate is answered while they work and never holds anyone up', ask901],
   ['circles90: an agent that goes in circles is told once, then someone else hears of it', circles90],
   ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
   ['sources90: where an answer comes from: every search and page of the three programs, and only words that were really read', sources90],
@@ -339,9 +348,15 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
+  ['saver100: what matters survives a shorter conversation, word for word', saverKept],
+  ['saver100: what work costs and what was saved, in honest sums', saverSums],
+  ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
+  ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
   ['night10: a job of six hours through everything that can end it', night10],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
+  ['clock901: the time limit of a task counts the work and not the waiting', clock901],
 ]

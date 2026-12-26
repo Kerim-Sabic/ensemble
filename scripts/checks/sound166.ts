@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { AgentApp, ClientApp, PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
-import { approvedSounds, soundContext, soundReach } from '../../src/shared/media'
+import { approvedSounds, shareable, soundContext, soundReach } from '../../src/shared/media'
 import { LISTEN, ListenError, ListenStopped, listenWindow, wavBytes, wavInfo } from '../../src/main/audio'
 import { findTool } from '../../src/main/film-scan'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from '../../src/main/providers/types'
@@ -63,14 +63,14 @@ class Fake implements AgentRuntime {
 }
 
 /** An ACP agent in memory that declares (or not) that it takes audio, and keeps every prompt it gets. */
-function acpPeer(audio: boolean) {
+function acpPeer(audio: boolean, files = false) {
   const prompts: unknown[][] = []
   const select = (id: string, value: string, values: string[]) => ({ type: 'select' as const, id, name: id, currentValue: value, options: values.map((v) => ({ value: v, name: v })) })
   const now: Record<string, string> = { model: 'gemini-pro-example', mode: 'default' }
   const opts = () => [select('model', now.model, ['gemini-pro-example']), select('mode', now.mode, ['default', 'auto'])]
   const connect = (_exe: string, _cwd: string, app: ClientApp) => {
     const agent = new AgentApp()
-      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: true, audio }, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, authMethods: [{ id: 'oauth-personal', name: 'Google' }] }))
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: true, audio, embeddedContext: files }, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, authMethods: [{ id: 'oauth-personal', name: 'Google' }] }))
       .onRequest('authenticate', () => ({}))
       .onRequest('session/new', () => ({ sessionId: 'acp-1', configOptions: opts() }))
       .onRequest('session/resume', () => ({ configOptions: opts() }))
@@ -212,6 +212,39 @@ export default async function sound166(c: Ctx): Promise<void> {
     check(`the agent’s own word is kept (audio ${audio})`, events.some((e) => e.type === 'capabilities' && e.audio === audio))
     rt.dispose()
   }
+
+  // ---- Gemini: a video and a PDF, as they are, after the same yes (10.0, medium 8) ----
+  const clip = path.join(dir, 'Harbor walk.mp4')
+  const plan = path.join(dir, 'Plan.pdf')
+  const film = path.join(dir, 'Long film.mp4')
+  fs.writeFileSync(clip, Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(300, 7)]))
+  fs.writeFileSync(plan, '%PDF-1.7\n1 0 obj << >> endobj\n%%EOF')
+  fs.writeFileSync(film, '')
+  fs.truncateSync(film, 20 * 1024 * 1024 + 1)
+  for (const scenario of ['allowed', 'unapproved', 'not taken', 'too big', 'offline during setup'] as const) {
+    const peer = acpPeer(true, scenario !== 'not taken')
+    const events: RuntimeEvent[] = []
+    const o = { executable: 'fake', account: { ...c.lead, id: 'gemini-test', provider: 'gemini' }, configDir: null, cwd: dir, permission: 'auto', tools: [], host: { emit: (e: RuntimeEvent) => events.push(e), askQuestion: async () => null, askPermission: async () => ({ decision: 'allow' }) } } as unknown as RuntimeOptions
+    const rt = new GeminiRuntime(o, peer.connect as never)
+    rt.send({ text: 'What happens here?', origin: { kind: 'human' }, audio: scenario === 'too big' ? [film, plan] : [clip, plan], audioFor: scenario === 'unapproved' ? undefined : { accountId: 'gemini-test', model: 'gemini-pro-example' } })
+    if (scenario === 'offline during setup') rt.revokeMedia?.('work offline')
+    await c.until('the Gemini reply', () => events.some((e) => e.type === 'turn-end'), 5000)
+    const blocks = (peer.prompts[0] || []) as { type: string; text?: string; resource?: { uri: string; mimeType: string; blob: string } }[]
+    const sent = blocks.filter((b) => b.type === 'resource').map((b) => [b.resource!.uri, b.resource!.mimeType, b.resource!.blob.length > 0])
+    if (scenario === 'allowed') {
+      same('Gemini gets an approved video and PDF as they are', sent, [['file:///Harbor%20walk.mp4', 'video/mp4', true], ['file:///Plan.pdf', 'application/pdf', true]])
+      check('byte for byte, and without the folder they lie in', blocks.find((b) => b.resource?.mimeType === 'video/mp4')?.resource?.blob === fs.readFileSync(clip).toString('base64') && !JSON.stringify(blocks.map((b) => b.resource?.uri)).includes(path.basename(dir)))
+    } else if (scenario === 'too big') check('one over 20 MB stays here and is named, the other goes', sent.length === 1 && sent[0]![1] === 'application/pdf' && /Long film\.mp4 \(larger than the 20 MB/.test(blocks[0]?.text || ''), JSON.stringify([sent, blocks[0]?.text]))
+    else check(`and gets neither, and is told so (${scenario})`, !sent.length && /not sent with this message/.test(blocks[0]?.text || '') && events.some((e) => e.type === 'notice' && /Files not sent to Gemini/.test(e.text)), JSON.stringify([blocks, events.filter((e) => e.type === 'notice')]).slice(0, 400))
+    rt.dispose()
+  }
+  const file = (name: string, to?: string) => ({ kind: 'file' as const, name, path: `C:/x/${name}`, ...(to ? { nativeAudioFor: to } : {}) })
+  const gem = (acp?: { audio?: boolean; files?: boolean }) => soundReach('gemini', { value: 'g', label: 'Gemini Pro' }, acp)
+  same('which files can be given: what Gemini said it takes, and nobody else gets a video or a PDF this way',
+    [gem({ audio: true, files: true }), gem({ audio: false, files: true }), gem({ audio: true, files: false }), gem(), soundReach('chatgpt', astra), soundReach('claude', undefined), soundReach('grok', undefined)].map((r) => ['a.wav', 'b.mp4', 'c.pdf', 'd.docx'].map((n) => shareable(n, r))),
+    [[true, true, true, false], [false, true, true, false], [true, false, false, false], [true, true, true, false], [true, false, false, false], [false, false, false, false], [false, false, false, false]])
+  const words = soundContext([file('b.mp4', 'one'), file('c.pdf')], 'Look', gem({ audio: true, files: true }), 'one')
+  check('Gemini is told which it has; one without a yes is not mentioned as given', words.includes('"b.mp4"') && !words.includes('c.pdf') && !/sound-review/.test(words), words)
 
   // ---- the hub: approval, the listen tool, and what never leaks ----
   const { hub } = await c.freshHub('sound166')

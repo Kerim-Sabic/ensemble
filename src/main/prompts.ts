@@ -179,7 +179,7 @@ function paceLines(ctx: BriefingContext, handsOut: boolean, onTask = false): str
 - Pick an approach and see it through. Change it only when something you find speaks against it.
 - While you work, run the checks that cover what you changed; the whole suite ${onTask ? 'only when your brief asks for it' : 'once, at the end'}. Run independent parts of a slow command side by side, as far as this computer allows.
 - ${waiting(ctx)}
-- Say in a sentence what you will do before you start, and again at a new part, a change of plan or a slow step. The user follows along.
+- Say in a sentence what you will do before you start, and again at a new part, a change of plan or a slow step. The user follows along.${ctx.self.provider === 'claude' ? '\n- Long output comes in short form; the note at its end says where the whole of it is. Look there before you run the command again.' : ''}
 - Stop when what was asked is done and checked. Mention what else you noticed instead of doing it.`
 }
 

@@ -179,6 +179,9 @@ class ByAccount<V> extends Map<string, V> {
   }
 }
 
+/** How old Gemini's figure may be before a reply has it asked again. */
+const GEMINI_AGAIN = 10 * 60_000
+
 export class AccountManager {
   accounts: Account[] = []
   /** Agents started inside chats, by id. They are kept with their chat; this is only for looking them up. */
@@ -859,7 +862,7 @@ export class AccountManager {
     }
   }
 
-  /** The Gemini allowance, asked because somebody is looking at it. What can be read as numbers also goes where every
+  /** The Gemini allowance, asked because somebody is looking at it, or after a reply (geminiAfterReply). What can be read as numbers also goes where every
    * other account's allowance is shown. Google's text stays in memory: it may name the signed-in person. */
   geminiAllowance(id: string, again = false): Promise<GeminiAllowance> {
     const accountId = this.baseId(id)
@@ -874,6 +877,21 @@ export class AccountManager {
     void answer.then((a) => { if ((a.state === 'signed-out' || a.state === 'failed') && this.googleSaid === said) this.googleSaid = undefined })
     return answer
   }
+
+  /**
+   * After a reply: asked again once the last answer is ten minutes old. Only where
+   * Google's program has said it can tell: one that does not offer the figure is not started again and again for nothing.
+   */
+  geminiAfterReply(id: string, now = Date.now()): void {
+    const accountId = this.baseId(id)
+    if (this.host.demo || this.get(accountId)?.provider !== 'gemini' || (this.googleMute?.id === accountId && now - this.googleMute.at < 24 * 3_600_000)) return
+    const known = Math.max(this.usage.get(accountId)?.updatedAt || 0, this.googleSaid?.id === accountId ? this.googleSaid.at : 0)
+    if (now - known < GEMINI_AGAIN) return
+    void this.geminiAllowance(accountId, true).then((a) => {
+      this.googleMute = a.state === 'not-offered' || a.state === 'words' ? { id: accountId, at: now } : undefined
+    }, () => undefined)
+  }
+  private googleMute?: { id: string; at: number }
 
   private async askGoogle(accountId: string): Promise<GeminiAllowance> {
     const signedIn = this.statuses.get(accountId)?.state === 'ready'
