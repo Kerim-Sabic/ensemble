@@ -108,12 +108,15 @@ export function lookOver(i: LookInput): Look {
   const showing = SHOW_IT.test(said) && !/\b(?:fix\w*|repair\w*|popravi\w*)\b/i.test(said)
   const own: Trouble[] = []
   const before: Trouble[] = []
+  // What passed and is older than the last change: one of each kind is enough, and none where that kind passed on the final code.
+  const holds = new Set(i.runs.filter((r) => r.state === 'passed').map((r) => r.what))
+  const old = new Map<string, Trouble>()
   for (const run of i.runs) {
     if (run.state !== 'failed' && run.state !== 'stale') continue
     const r = mine.findLast((x) => x.command === run.command && x.what === run.what)
     if (!r) continue
     if (run.state === 'stale') {
-      own.push(trouble(r, 'again'))
+      if (!holds.has(r.what)) old.set(r.what, trouble(r, 'again'))
       continue
     }
     if (showing || MEANT.test(r.input)) continue
@@ -133,6 +136,7 @@ export function lookOver(i: LookInput): Look {
     const crowded = !twice && CROWDED.test(`${r.tail || ''} ${r.summary || ''}`)
     own.push({ ...now, passed: same.some((x) => x.state === 'passed') || undefined, kind: run.since ? 'again' : flaky || crowded ? 'busy' : 'failed' })
   }
+  own.push(...old.values())
   for (const w of weakened(i.steps, mine, said)) own.push(w)
   for (const p of i.pages) if (p.found.length) own.push({ key: `page|${p.id}`, kind: 'page', what: clip(p.title, 60), said: p.found.map(findingWords).join('; '), count: p.found.length })
   for (const t of i.tasks) {
@@ -140,6 +144,8 @@ export function lookOver(i: LookInput): Look {
     if (i.tasks.some((o) => o !== t && o.title === t.title && o.createdAt >= t.createdAt && o.status !== 'failed' && o.status !== 'cancelled')) continue
     own.push({ key: `part|${t.id}`, kind: 'part', what: clip(t.title, 80), count: 1 })
   }
+  // What fails now comes ahead of what nobody ran again.
+  own.sort((a, b) => Number(a.kind === 'again') - Number(b.kind === 'again'))
   // Only looking, or nothing changed: whatever failed was found, not made.
   const hands = onlyLooking(i.words) || (!i.changed && !own.some((t) => t.kind === 'part' || t.kind === 'page')) ? 'off' : 'free'
   return { own, before, hands }
