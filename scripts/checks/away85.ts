@@ -864,7 +864,6 @@ async function team(c: Ctx): Promise<void> {
     await hub.send({ chatId: chat.id, to: lead.id, text: 'Say hello in one short line' })
     // The scripted lead shares the work out, so the chat is finished when nobody is on it any more.
     let still = 0
-    // The scripted team needs about a minute on a free computer.
     await c.until('the demo team to finish', () => {
       const on = [...hub.sessions.values()].some((x) => x.busy) || hub.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')
       still = on ? 0 : still + 1
