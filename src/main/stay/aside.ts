@@ -3,14 +3,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { builtBeside } from '../beside'
 import { jobs, type Do } from './jobs'
 import type { FromStay, ToStay } from './worker'
 
-export function stayWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['stay-worker.js', 'stay-worker.mjs'] : []) if (fs.existsSync(path.join(here, name))) return path.join(here, name)
-  return null
-}
+export const stayWorkerFile = (): string | null => builtBeside('stay-worker')
 
 export class Aside {
   private worker: Worker | null = null

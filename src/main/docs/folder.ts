@@ -6,6 +6,7 @@ import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { OpenedDoc } from '@shared/docs'
 import type { Kept } from '@shared/storage'
+import { builtBeside } from '../beside'
 import { isUsableRoot } from '../project-signals'
 import type { Keeper } from '../storage/storage'
 import type { State } from './store'
@@ -32,11 +33,7 @@ export interface FolderDocsOptions {
   stuckMs?: number
 }
 
-export function docsWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['docs-worker.js', 'docs-worker.mjs'] : []) if (fs.existsSync(path.join(here, name))) return path.join(here, name)
-  return null
-}
+export const docsWorkerFile = (): string | null => builtBeside('docs-worker')
 
 type Answer = Extract<FromDocs, { id: number }>
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never

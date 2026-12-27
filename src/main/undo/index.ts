@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { GONE, undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, type UndoResult } from '@shared/undo'
 import { type Moment, type TimePlan, type TimeResult, type Timeline, doneWords, wentBackNote } from '@shared/time'
+import { builtBeside } from '../beside'
 import type { Keeper } from '../storage/storage'
 import { type Closing, Engine, type Held, type Joined, type Joining, type Listed, type Marking, type Opening } from './engine'
 import type { Kept } from '../culprit'
@@ -20,14 +21,7 @@ export type { Work } from './record'
 /** The chat counts as quiet once nobody has been at work for this long. */
 const QUIET_MS = 1200
 
-export function undoWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['undo-worker.js', 'undo-worker.mjs'] : []) {
-    const p = path.join(here, name)
-    if (fs.existsSync(p)) return p
-  }
-  return null
-}
+export const undoWorkerFile = (): string | null => builtBeside('undo-worker')
 
 export interface UndoHost {
   dataDir: string
