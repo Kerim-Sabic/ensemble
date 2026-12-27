@@ -154,7 +154,7 @@ export default async function calm10(c: Ctx): Promise<void> {
   const noted = row({ kind: 'notice', level: 'info', text: 'Noted: prices with VAT', noted: ['n1'] })
   const has = (v: Settled, it: Item): boolean => v.blocks.some((b) => b.type === 'item' && b.item.id === it.id)
   const [first, ...later] = begun
-  const steps = Array.from({ length: 6 }, () => tool('Bash', { input: { command: 'npm test' } }))
+  const steps = [1, 2, 3, 4].flatMap((i) => [say(`Looking at part ${i}.`), tool('Bash', { input: { command: `npm test part${i}` } })])
   check('chat: what was noted from the person\'s words stays in view, during the work', has(show([first, noted, ...later, ...quiet, ...more], { going }), noted) && has(show([...begun, ...quiet, noted, ...more], { going }), noted))
   const over = [first, noted, ...steps, say('It is built.'), turn(), user('And the footer'), ...steps, say('Done.'), turn()]
   same('chat: and when the work is over and folded', [has(show(over, { busy: false }), noted), show(over, { busy: false }).blocks.some((b) => b.type === 'fold')], [true, true])
