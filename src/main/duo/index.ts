@@ -8,12 +8,16 @@ import { z } from 'zod'
 import type { Account, Chat } from '@shared/types'
 import { DUO_LIMITS, cleanPath, namesOf, plainRemote, readDuoCode, remoteLabel, safeRemote, solveAsk, type DuoCalls, type DuoCode, type DuoInfo, type DuoLook, type PartState } from '@shared/duo'
 import { cleanName, cleanText, searchNotes, wrapIncoming, wrapNotes, type ChatShared } from '@shared/rooms'
+import { realPath } from '../guard'
 import type { TeamTool } from '../providers/types'
+import { holds, samePlace } from '../safe/lies'
 import { readJson, uid, writeJson } from '../util'
 import { randomBytes } from 'node:crypto'
 import { Box, clear, git, projectAt, remoteTrouble } from './git'
+import { Newer, NotSent } from '../safe/outbox'
+import type { OutItem, OutPiece } from '@shared/outbox'
 import { newKeys, newSpaceKey, personId, readBody, readHead, unbox } from './seal'
-import { Space, type Body, type Saved, type SpaceHost, type Tuning } from './space'
+import { Space, type Body, type Draft, type Saved, type SpaceHost, type Tuning } from './space'
 
 export interface DuoHost extends Pick<SpaceHost, 'deliver' | 'bring'> {
   dataDir(): string
@@ -21,6 +25,9 @@ export interface DuoHost extends Pick<SpaceHost, 'deliver' | 'bring'> {
   /** A new chat that works in this folder. */
   newChat(name: string, cwd: string): string
   markShared(chatId: string, shared: ChatShared | null): void
+  /** Puts what an agent hands over into the person's tray (src/main/safe/outbox.ts). Returns what the agent hears. */
+  hold(call: { chatId: string; agentId: string; cwd: string; input: Record<string, unknown>; piece: OutPiece }): string
+  held(id: string): OutItem | undefined
   /** Where a project that arrives goes, when nobody said. */
   projects(): string
 }
@@ -60,7 +67,10 @@ export class Duo {
     this.started = true
     let homes: string[] = []
     try {
-      homes = fs.readdirSync(this.root).filter((d) => /^[a-f0-9]{20}$/.test(d))
+      const all = fs.readdirSync(this.root)
+      homes = all.filter((d) => /^[a-f0-9]{20}$/.test(d))
+      // Left over from a look the app was closed in.
+      for (const d of all) if (/^look-/.test(d)) void clear(path.join(this.root, d))
     } catch {
       return
     }
@@ -104,8 +114,8 @@ export class Duo {
   about(chatId: string, file: string): string | null {
     const s = this.of(chatId)
     if (!s?.live) return null
-    const top = s.box.project?.top || s.s.folder
-    const rel = path.isAbsolute(file) ? path.relative(top, file) : file
+    // Git names the project by where it lies; the agent may name the file through a link or a short name (RUNNER~1).
+    const rel = path.isAbsolute(file) ? path.relative(realPath(s.box.project?.top || s.s.folder), realPath(file)) : file
     return rel.startsWith('..') ? null : s.about(rel)
   }
   private mark(s: Space): void {
@@ -123,35 +133,37 @@ export class Duo {
   // ----- beginning -----
 
   /** Joining two versions without touching a file needs Git 2.38 (October 2022) or newer. */
+  private fits = false
   private async gitTrouble(): Promise<string> {
+    if (this.fits) return ''
     const v = await git(os.homedir(), ['--version'])
     if (!v.ok) return 'Git is not installed on this computer, and it is what carries the project between you.'
     const [, a, b] = (/(\d+)\.(\d+)/.exec(v.text) || []).map(Number)
-    return a > 2 || (a === 2 && b >= 38) ? '' : `Git ${a}.${b} on this computer is too old for this. Update it to 2.38 or newer, then try again.`
+    this.fits = a > 2 || (a === 2 && b >= 38)
+    return this.fits ? '' : `Git ${a}.${b} on this computer is too old for this. Update it to 2.38 or newer, then try again.`
   }
   async look(chatId: string): Promise<DuoLook> {
     const chat = this.host.chat(chatId)
     if (!chat) return { ok: false, why: 'That chat is gone.' }
-    const no = await this.gitTrouble()
+    const [no, p] = await Promise.all([this.gitTrouble(), projectAt(chat.cwd)])
     if (no) return { ok: false, why: no }
-    const p = await projectAt(chat.cwd)
     if (!p) return { ok: false, why: 'This folder has no history yet (it is not a Git repository), so there is nothing two people could work on without overwriting each other. Ask your team to "put this project under Git", then come back.' }
-    if (path.resolve(p.top) === path.resolve(os.homedir())) return { ok: false, why: 'This chat works in your whole home folder. Open a chat in the project itself.' }
+    if (samePlace(realPath(p.top), realPath(os.homedir()))) return { ok: false, why: 'This chat works in your whole home folder. Open a chat in the project itself.' }
     const r = p.remote
     const name = path.basename(p.prefix || p.top)
     const probe = path.join(this.host.dataDir(), 'spaces', `look-${uid('x')}`)
     try {
       const box = new Box(probe, p)
       await box.make()
-      const root = r ? await box.root(r.name) : null
-      const { tree, left } = await box.snapshot()
-      const { go, left: more } = await box.allowed(await box.changes(root ? await box.treeOf(root) : await box.empty(), tree))
+      // Each step is a program started, and on a busy computer that is what takes the time: side by side where it can be.
+      const [from, { tree, left }] = await Promise.all([(r ? box.root(r.name) : Promise.resolve(null)).then((root) => root || box.empty()), box.snapshot()])
+      const { go, left: more } = await box.allowed(await box.changes(from, tree))
       const out = { name, files: go.length, leftOut: [...left, ...more].filter((l) => l.why !== 'link') }
       if (!r) return { ok: false, noRemote: true, why: 'This project has no place on the internet yet that you both reach (a Git remote, for example on GitHub). Give it one, choose a folder both of you can open, or share notes and messages over one network.', ...out }
       if (!safeRemote(plainRemote(r.url)) || !safeRemote(plainRemote(r.push))) return { ok: false, noRemote: true, why: `Ensemble does not send anything to ${remoteLabel(r.url)}: it is not an address that is sealed on the way (https or SSH) or a folder.`, ...out }
       return { ok: true, remote: remoteLabel(r.push), ...out }
     } finally {
-      await clear(probe)
+      void clear(probe)
     }
   }
 
@@ -173,8 +185,8 @@ export class Duo {
     if (had?.live) return had.info()
     const p = await projectAt(chat.cwd)
     if (!p) throw new Error((await this.look(chatId)).why || 'This folder is not under Git.')
-    if (path.resolve(p.top) === path.resolve(os.homedir())) throw new Error('This chat works in your whole home folder. Open a chat in the project itself.')
-    if ([...this.spaces.values()].some((s) => s.live && path.resolve(s.s.folder) === path.resolve(chat.cwd))) throw new Error('This folder is shared from another chat already. Go on there.')
+    if (samePlace(realPath(p.top), realPath(os.homedir()))) throw new Error('This chat works in your whole home folder. Open a chat in the project itself.')
+    if ([...this.spaces.values()].some((s) => s.live && samePlace(realPath(s.s.folder), realPath(chat.cwd)))) throw new Error('This folder is shared from another chat already. Go on there.')
     // Nothing goes to a remote before the person said yes to it for this project.
     if (!o.agreed) throw new Error('Say yes first to what Ensemble puts on the remote.')
     const name = cleanName(o.name || '', 80) || cleanName(path.basename(p.prefix || p.top), 80) || 'Shared project'
@@ -182,8 +194,7 @@ export class Duo {
     const own = !!o.folder
     if (o.folder) {
       if (!path.isAbsolute(o.folder) || !fs.existsSync(o.folder)) throw new Error('That folder cannot be opened.')
-      const inside = path.relative(p.top, path.resolve(o.folder))
-      if (!inside.startsWith('..') && !path.isAbsolute(inside)) throw new Error('Choose a folder outside the project, one you both can open.')
+      if (holds(realPath(p.top), realPath(o.folder))) throw new Error('Choose a folder outside the project, one you both can open.')
       url = path.join(o.folder, `${name.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+/, '') || 'project'}.ensemble.git`)
       if (!fs.existsSync(url) && !(await git(o.folder, ['init', '-q', '--bare', '--template=', `--object-format=${p.format}`, url])).ok) throw new Error('Nothing could be written in that folder.')
     } else {
@@ -397,14 +408,22 @@ export class Duo {
       if (s?.live) await s.inTurn(() => s.tick(true))
       return s?.info() || null
     },
-    share: (chatId, o) => this.offer(chatId, o),
+    share: (chatId, o) => this.offer(chatId, { title: o.title, summary: o.summary, files: o.files }),
     diff: async (chatId, piece, file) => {
       const s = this.of(chatId)
       return s ? s.inTurn(() => s.diff(piece, file)) : ''
     },
+    held: async (chatId, item, file) => {
+      const i = this.host.held(item)
+      const s = this.of(chatId)
+      if (!i?.piece || i.chatId !== chatId || s?.s.id !== i.piece.space || !i.piece.files.some((f) => f.path === file)) return ''
+      await s.ready()
+      return s.between(i.piece.from, i.piece.to, file)
+    },
     take: async (chatId, piece) => {
       const s = this.need(chatId)
       const r = await s.inTurn(async () => {
+        await s.ready()
         const done = await s.takeNow(piece)
         await s.look()
         return done
@@ -462,15 +481,65 @@ export class Duo {
 
   // ----- writing, for the person and the agents -----
 
-  async offer(chatId: string, o: { title: string; summary?: string; files?: string[]; agent?: string }): Promise<string> {
+  /** The person's press gives at once. What an agent hands over waits in the tray until its person presses there. */
+  async offer(chatId: string, o: { title: string; summary?: string; files?: string[] }, agent?: { id: string }): Promise<string> {
     const s = this.need(chatId)
+    const what = { title: String(o.title || ''), summary: o.summary ? String(o.summary) : undefined, files: Array.isArray(o.files) ? o.files.map(String) : undefined }
+    if (agent) {
+      const d = await s.inTurn(async () => (await s.ready(), s.draft(what)))
+      if (typeof d === 'string') return d
+      return `${this.host.hold({ chatId, agentId: agent.id, cwd: s.s.folder, ...this.shown(s, d, uid('w')) })}${d.said}`
+    }
     const said = await s.inTurn(async () => {
-      const r = await s.offer({ ...o, title: String(o.title || ''), files: Array.isArray(o.files) ? o.files.map(String) : undefined })
+      await s.ready()
+      const r = await s.offer(what)
       await s.look()
       return r
     })
     s.soon()
     return said
+  }
+
+  /** A draft as the tray shows and keeps it. */
+  private shown(s: Space, d: Draft, id: string): { input: Record<string, unknown>; piece: OutPiece } {
+    return {
+      input: { to: d.people.length ? d.people.join(', ') : 'whoever joins with the code', project: s.s.name, title: d.title, ...(d.summary ? { description: d.summary } : {}) },
+      piece: { id, space: s.s.id, from: d.from, to: d.to, files: d.files.map((c) => ({ path: c.path, how: c.how })), state: d.state },
+    }
+  }
+
+  /** The person pressed Send: exactly what they saw goes, or nothing does. */
+  async sendHeld(i: OutItem, agent?: string): Promise<{ ok: boolean; text: string }> {
+    const s = this.of(i.chatId)
+    const was = i.piece
+    if (!s?.live || !was || s.s.id !== was.space) throw new NotSent('You are not in that shared project any more.')
+    const given = JSON.parse(i.payload) as { title: string; description?: string }
+    const text = await s.inTurn(async () => {
+      if (this.gave(i)) return 'Handed over.'
+      let d: string | Draft
+      try {
+        await s.ready()
+        d = await s.draft({ title: given.title, summary: given.description, only: was.files.map((f) => f.path) })
+      } catch (e) {
+        throw new NotSent((e as Error).message)
+      }
+      if (typeof d === 'string') throw new NotSent(d)
+      if (d.state !== was.state) {
+        const now = this.shown(s, d, was.id)
+        throw new Newer(now.input, now.piece)
+      }
+      const r = await s.give(d, { id: was.id, agent })
+      if (!this.gave(i)) throw new NotSent(r)
+      await s.look()
+      return r
+    })
+    s.soon()
+    return { ok: true, text }
+  }
+  /** Whether a piece from the tray left: true or false where the space is here, null where nobody can say. */
+  gave(i: OutItem): boolean | null {
+    const s = i.piece && this.spaces.get(i.piece.space)
+    return s ? s.s.body.pieces.some((p) => p.id === i.piece!.id) : null
   }
 
   part(chatId: string, p: { id?: string; what?: string; state?: PartState; files?: string[]; mine?: boolean }, agent?: string): string {
@@ -569,7 +638,7 @@ export class Duo {
       },
       {
         name: 'shared_work',
-        description: 'The work you share. look: who does what, what waits. claim: put your part and its files on the list before you change them. done: tick it off. offer: hand over a finished, checked part; the others take it themselves. clash: see what each side changed in a file that does not go together. solve: hand in one that holds both.',
+        description: 'The work you share. look: who does what, what waits. claim: put your part and its files on the list before you change them. done: tick it off. offer: hand over a finished, checked part; your user sends it, the others take it. clash: see what each side changed in a file that does not go together. solve: hand in one that holds both.',
         schema: {
           do: z.enum(['look', 'claim', 'done', 'offer', 'clash', 'solve']),
           part: z.string().optional().describe('claim, done: the part in a few words, or its id from the list'),
@@ -592,7 +661,7 @@ export class Duo {
             case 'done':
               return this.part(chat.id, { ...(byId ? { id: part } : { what: part }), state: a.do === 'done' ? 'done' : 'doing', files }, me.name)
             case 'offer':
-              return this.offer(chat.id, { title: String(a.title || ''), summary: a.summary ? String(a.summary) : undefined, files, agent: me.name })
+              return this.offer(chat.id, { title: String(a.title || ''), summary: a.summary ? String(a.summary) : undefined, files }, me)
             case 'clash': {
               const v = await s.inTurn(() => s.versions(String(a.piece || ''), cleanPath(String(a.file || '')), a.whole === true))
               if (!v) return 'There is no such piece, or that file is not in it.'

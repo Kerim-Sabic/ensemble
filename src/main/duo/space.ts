@@ -83,9 +83,21 @@ export interface SpaceHost {
   /** A line the person sees in the chat; with `text`, words for the lead as well. */
   deliver(chatId: string, row: string, text?: string, from?: string): void
   changed(space: Space): void
-  /** Work the app brings into the folder: goes on the line of time as a moment of its own. */
+  /** Work the app brings into the folder: a moment of its own on the line of time, and nobody else writes there meanwhile. It may wait for that, so what stands in the folder is read inside `work`. */
   bring<T>(chatId: string, about: { title: string; from: string }, work: () => Promise<T>, files: (r: T) => string[] | null): Promise<T>
   now(): number
+}
+/** A piece as it would be given now. */
+export interface Draft {
+  title: string
+  summary?: string
+  files: Change[]
+  from: string
+  to: string
+  /** What stays here although it was meant, in words. */
+  said: string
+  state: string
+  people: string[]
 }
 export interface Tuning {
   pollMs: number
@@ -160,6 +172,11 @@ export class Space {
   async open(): Promise<void> {
     await this.box.make()
     this.box.project = await projectAt(this.s.folder)
+  }
+  /** Right after a start the folder may not have been opened yet. */
+  async ready(): Promise<void> {
+    if (!this.box.project) await this.open()
+    if (!this.box.project) throw new Error('The project folder cannot be opened right now.')
   }
 
   // ----- the rhythm -----
@@ -629,10 +646,17 @@ export class Space {
 
   /** Puts a piece of the other's into the folder here. Only ever asked for by the person. */
   async takeNow(id: string, again = false): Promise<{ ok: boolean; said: string }> {
-    const s = this.s
     const x = this.find(id)
     if (!x) return { ok: false, said: 'That piece is not there any more.' }
-    if (s.body.took[id] === 'taken') return { ok: true, said: 'You have it already.' }
+    if (this.s.body.took[id] === 'taken') return { ok: true, said: 'You have it already.' }
+    // From the first look at the folder to the last file: work of the own team that comes in meanwhile waits, and so does this.
+    let came: string[] | null = null
+    return this.host.bring(this.s.chatId, { title: x.piece.title, from: this.nameOf(x.from) }, () => this.takeAlone(x, again, (files) => (came = files)), () => came)
+  }
+
+  private async takeAlone(x: { piece: DuoPiece; from: string }, again: boolean, came: (files: string[]) => void): Promise<{ ok: boolean; said: string }> {
+    const s = this.s
+    const id = x.piece.id
     const from = this.nameOf(x.from)
     const { tree } = await this.box.snapshot()
     const f = await this.fit(tree, id)
@@ -647,7 +671,8 @@ export class Space {
       this.save()
       this.cut?.('taking')
       const top = this.box.project!.top
-      const r = await this.host.bring(s.chatId, { title: x.piece.title, from }, async () => this.box.checkout(tree, f.tree), (done) => (done.ok ? moves.map((m) => path.join(top, m.path)) : null))
+      const r = await this.box.checkout(tree, f.tree)
+      if (r.ok) came(moves.map((m) => path.join(top, m.path)))
       this.cut?.('taken')
       if (!r.ok) {
         s.taking = undefined
@@ -666,8 +691,8 @@ export class Space {
     return { ok: true, said: moves.length ? `${moves.length} ${moves.length === 1 ? 'file is' : 'files are'} in place.` : 'You had all of it already.' }
   }
 
-  /** Hands over what was changed here since the last time, or some of its files, as one finished piece. */
-  async offer(o: { title: string; summary?: string; files?: string[]; agent?: string; first?: boolean }): Promise<string> {
+  /** What a piece would hold right now, with nothing given yet. `only`: exactly these files; `files`: these and what is in them. */
+  async draft(o: { title: string; summary?: string; files?: string[]; only?: string[]; first?: boolean }): Promise<string | Draft> {
     const s = this.s
     const title = cleanName(o.title, 120)
     if (!title) return 'A piece needs a title: what is finished, in a few words.'
@@ -675,15 +700,31 @@ export class Space {
     const { tree } = await this.box.snapshot()
     const { go, left } = await this.box.allowed(await this.box.changes(s.mark, tree))
     const want = (o.files || []).map((f) => cleanPath(f).replace(/\/+$/, '')).filter(Boolean)
+    const only = o.only && new Set(o.only)
     const prefix = this.box.project!.prefix
-    const wanted = (p: string): boolean => !want.length || want.some((w) => [w, prefix ? `${prefix}/${w}` : w].some((v) => p === v || p.startsWith(`${v}/`)))
+    const wanted = (p: string): boolean => (only ? only.has(p) : !want.length || want.some((w) => [w, prefix ? `${prefix}/${w}` : w].some((v) => p === v || p.startsWith(`${v}/`))))
     const files = go.filter((c) => wanted(c.path))
     const kept = left.filter((l) => wanted(l.path) && l.why !== 'link')
     const said = kept.length ? ` ${kept.slice(0, 5).map((l) => l.path).join(', ')} ${kept.length === 1 ? 'stays' : 'stay'} here (${kept.some((l) => l.why === 'secret') ? 'keys and passwords' : 'very large files'} never travel).` : ''
-    if (!files.length) return `Nothing to hand over: ${want.length ? 'those files are' : 'everything here is'} as the others have it.${said}`
+    if (!files.length) return `Nothing to hand over: ${want.length || only ? 'those files are' : 'everything here is'} as the others have it.${said}`
     if (files.length > DUO_LIMITS.pieceFiles) return `That is ${files.length} files; a piece holds ${DUO_LIMITS.pieceFiles} at most. Hand over a part of them, or leave folders out of Git that are made again by a build.`
-    const id = uid('w')
-    const to = await this.box.withEntries(s.mark, files.map((c) => c.to))
+    const people = Object.entries(s.others).map(([id, x]) => ({ id, name: x.body.name }))
+    const state = sumOf(Buffer.from(JSON.stringify([people.map((p) => p.id).sort(), files.map((c) => [c.path, c.from.mode, c.from.oid, c.to.mode, c.to.oid])])))
+    return { title, summary: o.summary ? cleanText(o.summary, 2_000) : undefined, files, from: s.mark, to: await this.box.withEntries(s.mark, files.map((c) => c.to)), said, state, people: people.map((p) => p.name) }
+  }
+
+  /** Hands over what was changed here since the last time, or some of its files, as one finished piece. */
+  async offer(o: { title: string; summary?: string; files?: string[]; agent?: string; first?: boolean }): Promise<string> {
+    const d = await this.draft(o)
+    return typeof d === 'string' ? d : this.give(d, o)
+  }
+
+  /** Gives exactly what the draft holds. */
+  async give(d: Draft, o: { id?: string; agent?: string; first?: boolean } = {}): Promise<string> {
+    const s = this.s
+    const { title, files, to, said } = d
+    const id = o.id || uid('w')
+    if (s.body.pieces.some((p) => p.id === id)) return `Handed over already: "${title}".`
     const base = await this.box.commit(s.mark, s.root ? [s.root] : [])
     const head = await this.box.commit(to, [base])
     const pack = await this.box.pack(s.root, head)
@@ -692,7 +733,7 @@ export class Space {
     const names = new Set(files.map((c) => c.path))
     const before = [...s.body.pieces, ...this.theirs().filter((x) => s.body.took[x.piece.id] === 'taken').map((x) => x.piece)]
     const after = before.filter((b) => s.seen[b.id]?.files.some((f) => names.has(f.path))).map((b) => b.id)
-    const piece: DuoPiece = { id, title, summary: o.summary ? cleanText(o.summary, 2_000) : undefined, agent: o.agent, at: this.host.now(), first: o.first, root: s.root, base, head, after, bytes: sealed.length, sum: sumOf(sealed), epoch: s.epoch }
+    const piece: DuoPiece = { id, title, summary: d.summary, agent: o.agent, at: this.host.now(), first: o.first, root: s.root, base, head, after, bytes: sealed.length, sum: sumOf(sealed), epoch: s.epoch }
     s.held[id] = await this.box.keep(sealed)
     s.seen[id] = { sum: piece.sum, files: files.map((c) => ({ path: c.path, how: c.how })) }
     s.body.pieces.push(piece)
@@ -822,6 +863,10 @@ export class Space {
       // With a proposal, what would really change here; otherwise what the other person changed.
       if (!f.stop) [from, to] = [tree, f.tree]
     }
+    return this.between(from, to, file)
+  }
+  /** One file in two states, as a change to read. */
+  async between(from: string, to: string, file: string): Promise<string> {
     const r = await this.box.run(['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', from, to, '--', file], { max: 4 * 1024 * 1024 })
     return r.ok ? r.text : 'This file is too large to show here.'
   }

@@ -7,10 +7,11 @@ import { FORK_LIMITS, forkNews, readFork, type Fork } from '@shared/fork'
 import type { Account, Chat, Item } from '@shared/types'
 import type { TeamTool } from './providers/types'
 import { within } from './preview/keep'
+import { Ways, type WaysHost } from './ways'
 
-type ForkItem = Extract<Item, { kind: 'fork' }>
+export type ForkItem = Extract<Item, { kind: 'fork' }>
 /** What a conversation has to offer: its rows, and a way to change one. */
-interface Rows {
+export interface Rows {
   chat: Chat
   account: Account
   items: Item[]
@@ -29,6 +30,8 @@ export interface ForkHost {
   /** "You decide" is on: true when the choice was put on the list at the end. */
   decided(chat: Chat, item: ForkItem): boolean
   esc(text: string): string
+  /** Versions to choose from by looking. */
+  ways: WaysHost
 }
 
 const PICTURE = /\.(png|jpe?g|webp|gif|avif|svg)$/i
@@ -41,7 +44,18 @@ const PICTURE_BYTES = 6_000_000
 const BESIDE = /(\bsrc\s*=\s*["']|\burl\(\s*["']?)([^"'()<>]{1,400}?\.(?:png|jpe?g|webp|gif|avif|svg)(?:[?#][^"'()<>]{0,80})?)(["']|\s*\))/gi
 
 export class Forks {
-  constructor(private readonly host: ForkHost) {}
+  readonly ways: Ways
+  constructor(private readonly host: ForkHost) {
+    this.ways = new Ways(host.ways)
+  }
+
+  /** The tool versions are handed over with. Taken in words is the same as pressed. */
+  waysTool(from: Rows): TeamTool {
+    return this.ways.tool(from, (item, n) => {
+      if (this.ways.take(from, item, n) === 'gone') return 'There is no such version.'
+      return `Version ${n + 1} is taken and in the project as ${this.ways.last(from)!.ways!.file}. The others stay in the chat.`
+    })
+  }
 
   tool(from: Rows): TeamTool {
     return {
@@ -65,7 +79,7 @@ export class Forks {
     if (same?.picked != null) return `The person already picked “${same.options[same.picked].label}” for this. Go on with that.`
     if (same) return `This is on show already. Go on with “${same.options[same.favourite].label}”.`
     const last = from.items.findLastIndex((i) => i.kind === 'user')
-    if (from.items.filter((i, k) => k > last && i.kind === 'fork' && i.picked == null && !i.own).length >= FORK_LIMITS.open) return `Not shown: ${FORK_LIMITS.open} choices are open already. Go on with “${now}” and name it in your reply.`
+    if (from.items.filter((i, k) => k > last && i.kind === 'fork' && !i.ways && i.picked == null && !i.own).length >= FORK_LIMITS.open) return `Not shown: ${FORK_LIMITS.open} choices are open already. Go on with “${now}” and name it in your reply.`
     const lost: string[] = []
     for (const o of fork.options) {
       if (!o.look) continue
@@ -78,7 +92,7 @@ export class Forks {
     }
     const item: ForkItem = { id: this.host.id(), kind: 'fork', ts: Date.now(), ...fork }
     if (this.host.alone(from.chat)) return `Nobody is watching now. Go on with “${now}” and name the choice in your reply.`
-    if ((from.chat as { youDecide?: boolean }).youDecide) {
+    if (from.chat.youDecide) {
       item.own = true
       this.host.decided(from.chat, item)
       from.add(item)
@@ -110,12 +124,20 @@ export class Forks {
 
   /** The page of one option, for its card. Read again each time: the agent may still be working on it. */
   async page(chatId: string, itemId: string, option: number): Promise<string | null> {
-    const look = this.at(String(chatId), String(itemId))?.item.options[option]?.look
+    const item = this.at(String(chatId), String(itemId))?.item
+    if (item?.ways) return this.ways.page(String(chatId), item, option)
+    const look = item?.options[option]?.look
     if (!look || !PAGE.test(look)) return null
     const full = await this.find(chatId, look)
     if (!full || ((await fs.promises.stat(full).catch(() => null))?.size ?? Infinity) > PAGE_BYTES) return null
     const html = await fs.promises.readFile(full, 'utf8').catch(() => null)
     return html && this.whole(chatId, full, html)
+  }
+
+  /** The still picture of one version, for the phone. */
+  picture(chatId: string, itemId: string, option: number): string | null {
+    const item = this.at(chatId, itemId)?.item
+    return (item?.ways && item.options[option]?.picture) || null
   }
 
   /** The page with the pictures that lie beside it inside it: its frame may load nothing by itself. */
@@ -148,6 +170,7 @@ export class Forks {
     const found = this.at(String(chatId), String(itemId))
     if (!found || !Number.isInteger(option) || !found.item.options[option]) return 'gone'
     const { rows, item } = found
+    if (item.ways) return item.picked === option && item.ways.at <= (item.pickedAt || 0) ? 'same' : this.ways.take(rows, item, option)
     const was = item.picked ?? item.favourite
     const news = forkNews(item as Fork, was, option, this.host.esc)
     rows.patch(item.id, { picked: option, pickedAt: Date.now() } as Partial<Item>)

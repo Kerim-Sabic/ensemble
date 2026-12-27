@@ -60,7 +60,7 @@ export class Jobs {
         continue
       }
       const { journal, stoppedAt } = found
-      this.all.set(id, journal)
+      this.hold(id, journal)
       const { state } = journal.value
       // The stop is the last word, whatever the record got to say after it.
       if (stoppedAt && state !== 'stopped') this.end(id, stoppedAt, journal.value.why)
@@ -75,6 +75,20 @@ export class Jobs {
         }
       }
     }
+  }
+
+  private hold(id: string, journal: Journal<Job>): void {
+    this.all.set(id, journal)
+    journal.heard = () => this.changed(journal.value)
+  }
+
+  /** Its record could not be written for a long time: nothing new starts for it until that works again. */
+  stuck(id: string): boolean {
+    return !!this.all.get(id)?.stuck
+  }
+  /** All that was decided about it is written. */
+  written(id: string): boolean {
+    return this.all.get(id)?.written ?? false
   }
 
   get(id: string): Job | null {
@@ -110,7 +124,7 @@ export class Jobs {
       runs: [], parts: [], asides: [], starts: [],
     }
     try {
-      this.all.set(job.id, Journal.create(path.join(this.dir, job.id), job))
+      this.hold(job.id, Journal.create(path.join(this.dir, job.id), job))
     } catch (e) {
       return { ok: false, why: failed(e) }
     }
@@ -258,9 +272,9 @@ export class Jobs {
     for (const j of this.all.values()) j.flush()
   }
 
-  /** Resolves once all that was decided about it would outlive a power cut: before anything starts that cannot be taken back. */
-  async sure(id: string): Promise<void> {
-    await this.all.get(id)?.sure()
+  /** Resolves once all that was decided about it would outlive a power cut: before anything starts that cannot be taken back. False: it cannot be written, so nothing may start. */
+  async sure(id: string): Promise<boolean> {
+    return (await this.all.get(id)?.sure()) ?? false
   }
 
   /** The chat was deleted: its jobs end, and their folders go. */

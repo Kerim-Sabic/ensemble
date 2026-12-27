@@ -27,6 +27,7 @@ import remote from './remote'
 import rooms from './rooms'
 import { duoApart, duoBeside, duoClashes, duoCutGiving, duoCutHalf, duoCutTaking, duoJoinCut, duoLine, duoPieces, duoTogether } from './duo10'
 import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
+import { duoOneLock, duoTray, duoTrayRestart } from './duo10-tray'
 import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
@@ -125,6 +126,7 @@ import watches from './watches'
 import guard from './guard'
 import fullaccess from './fullaccess'
 import safe10 from './safe10'
+import swift100 from './swift100'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import noted100 from './noted100'
@@ -174,6 +176,7 @@ import light10 from './light10'
 import elsewhere10 from './elsewhere10'
 import clock901 from './clock901'
 import honest10 from './honest10'
+import three10 from './three10'
 import light90 from './light90'
 import disk901 from './disk901'
 import home90 from './home90'
@@ -186,12 +189,13 @@ import time100 from './time100'
 import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
+import folder10 from './folder10'
 import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
-import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, sweeps as runnerSweeps } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -231,6 +235,9 @@ export const CHECKS: [string, Checks][] = [
   ['duo10 somebody removed', duoRemoved],
   ['duo10 leaving and ending', duoEnds],
   ['duo10 without a remote', duoWithout],
+  ['duo10 waits for the press', duoTray],
+  ['duo10 waits over a restart', duoTrayRestart],
+  ['duo10 one hand in the folder', duoOneLock],
   ['platforms and distribution', platform],
   ['voice', voice],
   ['model and account orchestration', orchestration703],
@@ -425,6 +432,7 @@ export const CHECKS: [string, Checks][] = [
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['folder10: one waiting line for each project folder', folder10],
   ['join10: many hands and one result', (c) => join10(c, 'twelve')],
   ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
   ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
@@ -435,7 +443,9 @@ export const CHECKS: [string, Checks][] = [
   ['away10: a job handed over and taken back in the morning', away10],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
+  ['runner10 sweeps: what a killed keeper left is found and nothing else', runnerSweeps],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],
+  ['runner10 hung: programs of others that give no answer', runnerHung],
   ['runner10 limits: heavy commands and agents wait for room', runnerLimits],
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
@@ -456,4 +466,6 @@ export const CHECKS: [string, Checks][] = [
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
+  ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
+  ['three10: three versions to choose from, looked over first, mixed and taken', three10],
 ]

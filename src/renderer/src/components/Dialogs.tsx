@@ -17,6 +17,7 @@ import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
+import { asked, openSettingsAt, type SettingsPage } from './settings/at'
 import { STORAGE_WORDS, StoragePanel } from './settings/Storage'
 import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
 import { CLEAN_DAYS, cleanDays } from '@shared/work-copies'
@@ -486,7 +487,7 @@ function Page({ title, lede, children }: { title: string; lede: string; children
   )
 }
 
-const SETTINGS_PAGES: SettingsPageInfo[] = [
+const SETTINGS_PAGES: (SettingsPageInfo & { id: SettingsPage })[] = [
   { id: 'General', icon: SlidersHorizontal },
   { id: 'Team', icon: Users },
   { id: 'Permissions', icon: ShieldCheck },
@@ -501,24 +502,9 @@ const SETTINGS_PAGES: SettingsPageInfo[] = [
   { id: 'About', icon: Info },
 ]
 
-/** Where Settings opens next: the page it was left on, or the one an outside link asked for. */
+/** Where Settings opens next: the page it was left on, or the one an outside link asked for (settings/at.ts). */
 let lastPage = 'General'
-let askedPage: string | null = null
-/** The page whose "Advanced" the same link wants open, because what it points at is in there. */
-let askedAdvanced: string | null = null
 const UnfoldCtx = createContext<string | null>(null)
-/** Set while Settings is open: shows one of its pages there and then. */
-let showPage: ((page: string) => void) | null = null
-
-/** Opens Settings on one of its pages ("Operator", "Browser and computer", "Phone and remote"…). Any other name opens it where it was. `advanced`: also that section's Advanced, or the page's own. */
-export function openSettingsAt(page: string, advanced: boolean | string = false): void {
-  const known = SETTINGS_PAGES.some((p) => p.id === page)
-  askedAdvanced = known && advanced ? (advanced === true ? page : advanced) : null
-  // Already open: go there now, so the request is not left over for the next time Settings opens.
-  if (known && showPage && useStore.getState().modal?.kind === 'settings') return showPage(page)
-  if (known) askedPage = page
-  useStore.getState().setModal({ kind: 'settings' })
-}
 
 export function SettingsDialog() {
   const launch = useStore(s => s.settings.launchAnimation) ?? !matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -547,10 +533,10 @@ export function SettingsDialog() {
       return
     }
     // Opened again: where it was left, unless an outside link asked for a page.
-    const next = askedPage || lastPage
-    askedPage = null
-    setUnfold(askedAdvanced)
-    askedAdvanced = null
+    const next = asked.page || lastPage
+    asked.page = null
+    setUnfold(asked.advanced)
+    asked.advanced = null
     setPage(next)
   }, [open])
   useEffect(() => {
@@ -583,13 +569,13 @@ export function SettingsDialog() {
     setPage(id)
   }
   useEffect(() => {
-    showPage = (id) => {
-      setUnfold(askedAdvanced)
-      askedAdvanced = null
+    asked.show = (id) => {
+      setUnfold(asked.advanced)
+      asked.advanced = null
       go(id)
     }
     return () => {
-      showPage = null
+      asked.show = null
     }
   }, [])
 

@@ -80,6 +80,10 @@ export async function duoPieces(c: Ctx): Promise<void> {
     const second = await ana.tool('shared_work', { do: 'claim', part: 'pricing page', files: ['src/pricing/a.js'] })
     const near = await ana.tool('shared_work', { do: 'claim', part: 'Prices from the API', files: ['src/pricing/api.js'] })
     check('a part one has is not taken by the other, and work in the same files is said before it begins', /It is yours now/.test(claimed) && /Kerim has that part already/.test(second) && /Careful: Kerim has a part in the same files/.test(near) && !/Pricing/.test(second + near.split('Careful')[1]), `${second} | ${near}`)
+    // The same project by another name: behind a link, as a Mac's temporary folder and a short name (RUNNER~1) are.
+    const linked = path.join(w.dir, 'by-link')
+    fs.symlinkSync(ana.dir, linked, 'junction')
+    same('and for that file reached through a link', ana.hub.duo.about(ana.chat.id, path.join(linked, 'src/pricing/x.js')), 'Kerim is working on a part of the project, and src/pricing/x.js belongs to it.')
     same('the engine answers the same for one file', [ana.hub.duo.about(ana.chat.id, path.join(ana.dir, 'src/pricing/x.js')), ana.hub.duo.about(ana.chat.id, 'README.md')], ['Kerim is working on a part of the project, and src/pricing/x.js belongs to it.', null])
     kerim.write('src/app.js', kerim.read('src/app.js')!.replace('line 2\n', 'line 2 by Kerim\n'))
     await kerim.sync()
@@ -93,11 +97,12 @@ export async function duoPieces(c: Ctx): Promise<void> {
     kerim.write('src/pricing/page.js', 'pricing\n')
     fs.rmSync(path.join(kerim.dir, 'src/old.js'))
     const offered = await kerim.tool('shared_work', { do: 'offer', title: 'Pricing page', summary: 'Monthly and yearly. Tests pass.' })
+    await kerim.press()
     await kerim.sync()
     await ana.sync()
     const p = ana.piece('Pricing page')
     same('a finished piece arrives to look at: what it changes, and that it fits', [p.state, p.from, p.files.map((f) => `${f.how} ${f.path}`).sort()], ['fits', 'Kerim', ['changed src/app.js', 'gone src/old.js', 'new src/pricing/page.js']])
-    check('nothing here was touched by it', /Handed over/.test(offered) && ana.read('src/old.js') === 'old\n' && ana.read('src/pricing/page.js') === null && !/by Kerim/.test(ana.read('src/app.js')!))
+    check('nothing here was touched by it', /Not sent yet/.test(offered) && ana.read('src/old.js') === 'old\n' && ana.read('src/pricing/page.js') === null && !/by Kerim/.test(ana.read('src/app.js')!))
     check('the person can read every change first', /\+line 2 by Kerim/.test(await ana.hub.duo.calls.diff(ana.chat.id, p.id, 'src/app.js')))
     check('the lead is not woken for it: no allowance is spent by somebody else', ana.heard.length === 0)
     const took = await ana.hub.duo.calls.take(ana.chat.id, p.id)
@@ -159,7 +164,7 @@ export async function duoBeside(c: Ctx): Promise<void> {
 }
 
 /** The app starts again on what is on disk. */
-const again = async (dataDir: string): Promise<Hub> => {
+export const again = async (dataDir: string): Promise<Hub> => {
   const h = new Hub({ dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
   quick(h)
   await h.start()
@@ -181,6 +186,7 @@ export async function duoApart(c: Ctx): Promise<void> {
     ana.write('src/footer.js', 'footer\n')
     ana.write('src/app.js', ana.read('src/app.js')!.replace('line 10\n', 'line 10 by Ana\n'))
     await ana.tool('shared_work', { do: 'offer', title: 'Footer' })
+    await ana.press()
     await ana.hub.duo.calls.note(ana.chat.id, 'Colours', 'warm grey')
     await ana.hub.duo.calls.say(ana.chat.id, 'The footer is done.')
     await ana.sync()

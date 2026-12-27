@@ -2,11 +2,13 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { isOver, mayStart, notReady, type Job, type JobReply, type Part } from '@shared/job'
+import { shared } from '@shared/shape'
 import type { Chat, Task } from '@shared/types'
 import { kindOf } from '../learning'
 import { gitRoot } from '../repository'
 import { commitLeftovers, freeGb, identity, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
 import type { Engine } from './index'
+import { owns } from './lead'
 import type { JoinPart } from './part'
 
 // Many hands, one result (part C). A job in a git project has a branch of its own, `ensemble/<job>`. Every task's copy
@@ -454,14 +456,14 @@ export class Join implements JoinPart {
 
   // ───────────── without git ─────────────
 
-  /** One folder, no copies: the ones who write take turns. */
+  /** One folder, no copies: the ones who write take turns, unless their briefs name files of their own and share none. */
   holdTask(task: Task, _job: Job | null, note?: string): boolean {
     if (!this.writesHere(task)) return false
     const all = this.host.tasks(task.chatId)
     // Whoever handed this out waits for it: their own part, and the one above it, must not hold it up, or nobody ever goes on.
     const above = new Set<string>()
     for (let t = all.find((x) => (task.parentTaskId ? x.id === task.parentTaskId : x.status === 'running' && x.to === task.from)); t && !above.has(t.id); t = all.find((x) => x.id === t!.parentTaskId)) above.add(t.id)
-    const other = all.find((t) => t.id !== task.id && t.status === 'running' && !above.has(t.id) && this.writesHere(t))
+    const other = all.find((t) => t.id !== task.id && t.status === 'running' && !above.has(t.id) && this.writesHere(t) && !this.apart(t, task))
     if (!other) {
       this.turns.delete(`${task.chatId}:${task.id}`)
       return false
@@ -476,14 +478,19 @@ export class Join implements JoinPart {
     return task.worktreeWanted === false || chat.worktrees === false || !gitRoot(chat.cwd)
   }
 
+  private apart(a: Task, b: Task): boolean {
+    const [x, y] = [a, b].map((t) => owns(`${t.title}\n${t.brief}`))
+    return x.length > 0 && y.length > 0 && !shared(x, y).length
+  }
+
   private nextTurn(ended: Task): void {
-    for (const [key, t] of this.turns) {
+    // Each one is asked again, in the order they came: one that still has to wait must not hold up those behind it.
+    for (const [key, t] of [...this.turns]) {
       if (t.chatId !== ended.chatId) continue
       this.turns.delete(key)
       const id = key.slice(t.chatId.length + 1)
       // After this change is through: what is lined up behind the ended one comes first.
       setImmediate(() => { if (!this.closed) this.host.begin(t.chatId, id, t.note) })
-      return
     }
   }
 
@@ -491,8 +498,22 @@ export class Join implements JoinPart {
 
   holdMerge(task: Task, job: Job | null): string | undefined {
     const part = this.partOf(job, task.id)
-    if (!part) return undefined
+    if (!part || isOver(job!.state)) { this.onItsOwn(task); return undefined }
     return part.state === 'joined' ? 'This is already in the joined result. Press “Take it” to have all of it.' : 'This goes into the joined result by itself. Press “Take it” there when it is ready.'
+  }
+
+  /**
+   * Its job is over and nobody will press "Take it" any more: from here on it is a copy like any other, and merging it
+   * goes into the person's branch. Before, it went into the job's own branch, which nobody would ever have seen.
+   */
+  private onItsOwn(task: Task): void {
+    const wt = task.worktree
+    if (wt?.state !== 'active') return
+    const job = this.engine.jobs.list().find((j) => j.chatId === task.chatId && j.result?.branch === wt.base)
+    if (!job?.result || !isOver(job.state)) return
+    wt.base = job.result.from
+    wt.baseSha = job.result.base
+    this.host.saveTask(task)
   }
 
   async take(job: Job): Promise<JobReply> {
@@ -512,7 +533,8 @@ export class Join implements JoinPart {
     if (result) {
       const mine: { why?: string } = {}
       const files = await this.host.bringIn(chat, { task: job.id, agent: 'Ensemble' }, async () => {
-        const r = await this.intoTheirs(job, chat)
+        // It may have waited its turn: a stop, or another press, counts.
+        const r = this.engine.jobs.get(job.id)?.state === 'ready' ? await this.intoTheirs(job, chat) : 'This job is not waiting to be taken any more. Nothing was changed.'
         if (typeof r === 'string') { mine.why = r; return null }
         return r
       })
@@ -571,7 +593,11 @@ export class Join implements JoinPart {
 
   // ───────────── ends ─────────────
 
-  stopped(job: Job): void { this.busy.get(job.id)?.abort() }
+  stopped(job: Job): void {
+    this.busy.get(job.id)?.abort()
+    // Its parts wait for the person one by one from now on. One whose copy is only being made is seen to by holdMerge.
+    for (const t of this.host.tasks(job.chatId)) this.onItsOwn(t)
+  }
   forget(chatId: string): void {
     for (const j of this.engine.jobs.list()) if (j.chatId === chatId) this.busy.get(j.id)?.abort()
     for (const [key, t] of this.turns) if (t.chatId === chatId) this.turns.delete(key)

@@ -102,3 +102,20 @@ export function undoneNote(title: string, files: string[], back: boolean): strin
     ? `(From Ensemble, not from the person.) The person brought back the file changes of ${said}: ${list}. They are as that request left them. Read a file again before you edit it.`
     : `(From Ensemble, not from the person.) The person took back the file changes of ${said}: ${list}. They are as they were before it. Read a file again before you edit it.`
 }
+
+/** Why a request has no way back, in half a line under what it made. The full reason (src/main/undo/take.ts) is its tooltip. */
+const SHORT: [RegExp, string][] = [
+  [/still being read/, 'the project was still being read'],
+  [/drive was full/, 'the drive was full'],
+  [/too large|too many/, 'the folder is too large to keep copies of'],
+  [/whole drive/, 'the chat works in a whole drive'],
+  [/home folder/, 'the chat works in your home folder'],
+  [/own data/, 'the folder belongs to the app'],
+  [/too busy/, 'the computer was too busy to make copies'],
+  [/not there|not be read/, 'the folder could not be read'],
+  [/Git would not/, 'Git did not list the files'],
+]
+export const noWayBack = (why: string): string => {
+  const short = SHORT.find(([re]) => re.test(why))?.[1]
+  return short ? `No way back: ${short}` : 'No way back for this request'
+}

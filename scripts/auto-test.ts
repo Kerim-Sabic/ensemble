@@ -26,8 +26,12 @@ import type { Ctx } from './checks/ctx'
 // delete or read another run's files, whatever folder name it uses.
 {
   const runs = path.join(os.tmpdir(), 'ensemble-auto-runs')
-  const mine = path.join(runs, String(process.pid))
+  let mine = path.join(runs, String(process.pid))
   fs.mkdirSync(mine, { recursive: true })
+  // ENSEMBLE_LINKED=1: everything lies behind a link, as the temp folder of every Mac does (/var leads to /private/var),
+  // so a path compared before its links are followed fails here too, and not only after forty minutes there.
+  const lies = mine
+  if (process.env.ENSEMBLE_LINKED) fs.symlinkSync(lies, (mine = `${lies}-linked`), 'junction')
   // A TEMP under a checkout must never let a demo task discover and commit
   // that checkout. Repositories created inside the run are still discoverable.
   process.env.GIT_CEILING_DIRECTORIES = [fs.realpathSync.native(mine), process.env.GIT_CEILING_DIRECTORIES]
@@ -36,7 +40,7 @@ import type { Ctx } from './checks/ctx'
   for (const d of fs.readdirSync(runs)) {
     try {
       const p = path.join(runs, d)
-      if (p !== mine && Date.now() - fs.statSync(p).mtimeMs > 3600e3) fs.rmSync(p, { recursive: true, force: true })
+      if (p !== mine && p !== lies && Date.now() - fs.lstatSync(p).mtimeMs > 3600e3) fs.rmSync(p, { recursive: true, force: true })
     } catch {
       /* in use, or already gone */
     }
@@ -44,7 +48,7 @@ import type { Ctx } from './checks/ctx'
   os.tmpdir = () => mine
   process.on('exit', () => {
     try {
-      fs.rmSync(mine, { recursive: true, force: true })
+      for (const d of new Set([mine, lies])) fs.rmSync(d, { recursive: true, force: true })
     } catch {
       /* a file still held open on Windows: the next run clears it */
     }

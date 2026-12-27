@@ -8,13 +8,9 @@ import { LiveHub } from '../live/LiveHub'
 import { TeamFlow } from '../TeamFlow'
 import { Workbench } from './Workbench'
 import { SourcesView } from '../sources/SourcesView'
-import { CortexView } from '../cortex/CortexView'
-import { LibraryView } from '../LibraryView'
-import { NowView } from '../NowView'
-import { InboxView } from '../watches/InboxView'
-import { AwayView } from '../away/AwayView'
 import { useStage } from './state'
 import { useOpensItself } from './opens'
+import { WholeView } from './whole'
 import { NeedLine } from '../live/Answer'
 import './stage.css'
 
@@ -90,7 +86,7 @@ export function Workspace() {
   const view = useStore((s) => s.view)
   const chatId = useStore((s) => s.chatId)
   const [measure, area] = useMeasured<HTMLElement>()
-  const picked = useStage((s) => s.width)
+  const picked = useStage((s) => s.width ?? (s.wide ? 0 : null))
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
 
@@ -127,11 +123,7 @@ export function Workspace() {
       )}
       {isGlobalView(now) && (
         <section key={now} className="ws-panel animate-fade-in">
-          {now === 'memory' && <CortexView />}
-          {now === 'library' && <LibraryView />}
-          {now === 'now' && <NowView />}
-          {now === 'inbox' && <InboxView />}
-          {now === 'away' && <AwayView />}
+          <WholeView view={now} />
         </section>
       )}
     </main>
