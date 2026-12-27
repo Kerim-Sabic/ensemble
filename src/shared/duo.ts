@@ -111,15 +111,19 @@ export interface PieceView {
   clashes?: DuoClash[]
   /** Files that can start something by themselves on this computer: said before it is taken. */
   starts?: string[]
-  /** Titles of the earlier pieces that come with it. */
+  /** Of those, the ones in an earlier piece that was turned down: they do not come. */
+  stays?: string[]
+  /** Titles of the earlier pieces that come with it, and of those it was made on top of but that were turned down. */
   with?: string[]
+  without?: string[]
   /** Who has taken it. */
   takenBy?: string[]
 }
 
 export interface LeftOut {
   path: string
-  why: 'secret' | 'large' | 'link'
+  /** ignored: Git ignored it here once, and the person did not say that it may go along. */
+  why: 'secret' | 'large' | 'link' | 'ignored'
 }
 
 export type DuoState = 'connected' | 'connecting' | 'offline' | 'removed' | 'ended' | 'left' | 'paused'
@@ -169,7 +173,7 @@ export interface DuoLook {
 export interface DuoCalls {
   look(chatId: string): Promise<DuoLook>
   start(chatId: string, o: { me: string; name?: string; agreed: boolean; folder?: string }): Promise<DuoInfo>
-  join(code: string, o: { me: string; agreed: boolean; into?: string; folder?: string }): Promise<DuoInfo>
+  join(code: string, o: { me: string; agreed: boolean; into?: string; folder?: string; through?: string }): Promise<DuoInfo>
   info(chatId: string): Promise<DuoInfo | null>
   sync(chatId: string): Promise<DuoInfo | null>
   share(chatId: string, o: { title: string; summary?: string; files?: string[] }): Promise<string>
@@ -179,6 +183,8 @@ export interface DuoCalls {
   take(chatId: string, piece: string): Promise<{ ok: boolean; said: string }>
   decline(chatId: string, piece: string): Promise<void>
   solve(chatId: string, piece: string): Promise<string>
+  /** The person's yes for one file that Git ignored here: from now on it goes along like any other. */
+  letGo(chatId: string, file: string): Promise<DuoInfo | null>
   part(chatId: string, p: { id?: string; what?: string; state?: PartState; files?: string[]; mine?: boolean }): Promise<string>
   note(chatId: string, title: string, body: string): Promise<string>
   say(chatId: string, text: string): Promise<string>
@@ -186,7 +192,7 @@ export interface DuoCalls {
   leave(chatId: string): Promise<void>
   end(chatId: string): Promise<void>
 }
-export const DUO_CALLS: (keyof DuoCalls)[] = ['look', 'start', 'join', 'info', 'sync', 'share', 'diff', 'held', 'take', 'decline', 'solve', 'part', 'note', 'say', 'remove', 'leave', 'end']
+export const DUO_CALLS: (keyof DuoCalls)[] = ['look', 'start', 'join', 'info', 'sync', 'share', 'diff', 'held', 'take', 'decline', 'solve', 'letGo', 'part', 'note', 'say', 'remove', 'leave', 'end']
 
 // ----- the code -----
 
@@ -200,13 +206,18 @@ export interface DuoCode {
   s: string
 }
 
-/** Where a space may be carried: an address Git reads as data, never as a program or an option. */
-export function safeRemote(url: string): boolean {
-  if (!url || url.length > 600 || /[\u0000-\u001f\u007f"<>|]/.test(url) || url.startsWith('-') || url.includes('::')) return false
+const oddRemote = (url: string): boolean => !url || url.length > 600 || /[\u0000-\u001f\u007f"<>|]/.test(url) || url.startsWith('-') || url.includes('::')
+/** A folder of this computer, or a drive of a network that has a letter. A bare \\\\server\\share is refused: opening it alone tells that computer who is signed in here. */
+export const folderRemote = (url: string): boolean => !oddRemote(url) && /^(?:[A-Za-z]:[\\/](?![\\/])|\/(?!\/))/.test(url)
+/** Where a space may be carried: a folder, or an address Git reads as data, never as a program or an option. */
+export const safeRemote = (url: string): boolean => folderRemote(url) || webRemote(url)
+/** An address Git goes to over the network, sealed on the way. Only there does Git itself carry anything: in a folder others write to, a hook or a setting of theirs would start on this computer. */
+export function webRemote(url: string): boolean {
+  if (oddRemote(url)) return false
   if (/^https:\/\/[A-Za-z0-9.\-[\]:]+\/\S+$/.test(url)) return !/^https:\/\/[^/]*@/.test(url)
   if (/^ssh:\/\/(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9[][A-Za-z0-9.\-[\]:]*\/\S+$/.test(url)) return true
   if (/^(?:[A-Za-z0-9._]+@)[A-Za-z0-9][A-Za-z0-9.-]*:[^\s-]\S*$/.test(url)) return true
-  return /^(?:[A-Za-z]:[\\/]|\/(?!\/)|\\\\[A-Za-z0-9._-]+\\)/.test(url)
+  return false
 }
 
 /** An address as it may be shown and handed on: without the sign-in some people keep in it. */
@@ -216,7 +227,7 @@ export function plainRemote(url: string): string {
 
 /** "github.com/you/site" */
 export function remoteLabel(url: string): string {
-  return plainRemote(url).replace(/^(?:https?|ssh):\/\//i, '').replace(/^[A-Za-z0-9._-]+@/, '').replace(/^([A-Za-z0-9.-]{2,}):(?![\\/])/, '$1/').replace(/\.git\/?$/, '')
+  return plainRemote(url).replace(/^(?:https?|ssh):\/\//i, '').replace(/^[A-Za-z0-9._-]+@/, '').replace(/^([A-Za-z0-9.-]{2,}):(?![\\/])/, '$1/').replace(/\.git\/?$|\.ensemble$/, '')
 }
 
 export const makeDuoCode = (c: DuoCode): string => codeParts.make({ v: 2, ...c })
@@ -261,11 +272,24 @@ const SECRET_TEXT = [
   /\bAKIA[0-9A-Z]{16}\b/,
   /\bAIza[0-9A-Za-z_-]{35}\b/,
 ]
-/** A file with a key written into it. Only shapes that are keys and nothing else, so ordinary code goes through. */
-export const secretText = (text: string): boolean => SECRET_TEXT.some((r) => r.test(text))
+/** A file with a key written into it, also one with two bytes a letter, as Windows PowerShell writes it. Only shapes that are keys and nothing else, so ordinary code goes through. */
+export const secretText = (text: string): boolean => SECRET_TEXT.some((r) => r.test(text)) || (text.includes('\0') && secretText(text.replaceAll('\0', '')))
 
 /** Files that can start something on this computer by being there: said before a piece with one is taken. */
-const STARTS = [/(^|\/)package\.json$/, /(^|\/)\.(vscode|idea|husky|githooks|claude|codex|gemini|cursor|devcontainer|github)\//i, /(^|\/)\.mcp\.json$/i, /(^|\/)(CLAUDE|AGENTS|GEMINI)(\.local)?\.md$/i, /(^|\/)\.envrc$/i, /(^|\/)(Makefile|justfile|Rakefile|setup\.py|conftest\.py|\.pre-commit-config\.yaml|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.c?js|\.gitattributes|\.gitmodules)$/i, /\.(bat|cmd|ps1|sh|vbs|lnk|exe|msi|scr|reg|command)$/i]
+const STARTS = [
+  // Read by a program of the team, an editor or a shell as soon as the folder is opened.
+  /(^|\/)\.(vscode|idea|husky|githooks|claude|codex|gemini|cursor|devcontainer|github|gitlab|circleci|agents?|grok|opencode|qwen|windsurf|zed|kiro|continue|roo|cline|copilot|trae|amazonq|antigravity|mvn|cargo|mise|direnv|fleet|nova)\//i,
+  /(^|\/)(\.mcp\.json|mcp\.json|opencode\.jsonc?|\.(cursor|windsurf|cline|goose)rules|\.goosehints|\.aider\.conf\.ya?ml|\.clinerules(\/.*)?|\.envrc|\.?mise\.toml|\.tool-versions|desktop\.ini|autorun\.inf)$/i,
+  /(^|\/)(CLAUDE|AGENTS?|GEMINI|GROK|QWEN|COPILOT|CONVENTIONS|SKILL)(\.local|\.override)?\.md$/i,
+  /\.(code-workspace|sublime-project)$/i,
+  // Read by Git and by what installs, builds or tests.
+  /(^|\/)(package\.json|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.[cm]?js|bunfig\.toml|deno\.jsonc?|binding\.gyp|\.gitattributes|\.gitmodules|\.gitconfig|\.pre-commit-config\.yaml|\.?lefthook(-local)?\.(ya?ml|toml|json)|\.lintstagedrc[^/]*)$/i,
+  /(^|\/)((GNU)?Makefile|justfile|\.justfile|Rakefile|Gemfile|Taskfile\.ya?ml|CMakeLists\.txt|setup\.(py|cfg)|pyproject\.toml|conftest\.py|tox\.ini|noxfile\.py|sitecustomize\.py|usercustomize\.py|build\.rs|composer\.json|gradlew|mvnw|pom\.xml|nuget\.config|\.bazelrc|docker-compose[^/]*\.ya?ml|compose\.ya?ml)$/i,
+  /(^|\/)Directory\.[^/]+\.(props|targets|rsp)$/i,
+  /(^|\/)gradle\/wrapper\//i,
+  /\.(gradle|gradle\.kts|[a-z]*proj|targets|pth|mk)$/i,
+  /\.(bat|cmd|ps1|psm1|psd1|ps1xml|sh|bash|zsh|fish|vbs|vbe|jse|wsf|wsh|hta|lnk|url|exe|com|msi|msix|appx|scr|cpl|pif|reg|jar|command|app|scpt|workflow|desktop|appref-ms)$/i,
+]
 export const startsThings = (path: string): boolean => STARTS.some((r) => r.test(path))
 
 /** A path another computer sent, as it may be written here: inside the project, on every system. Null when it may not. */

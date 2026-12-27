@@ -195,7 +195,7 @@ await t('worker', () => new Worker('1', { eval: true }))
 await t('project', () => fs.writeFileSync(project + '/new.txt', 'x'))
 await t('delete', () => fs.rmSync(project + '/prices.txt'))
 await t('read', () => fs.readFileSync(project + '/prices.txt', 'utf8'))
-fs.writeFileSync('out/said.json', JSON.stringify(said))`
+fs.writeFileSync('out/said.json', JSON.stringify(said)); process.exit(0)`
     const shut = { fetch: 'no', http: 'no', net: 'no', pipe: 'no', dns: 'no', udp: 'no', child: 'no', child2: 'no', worker: 'no', project: 'no', delete: 'no', read: 'went 7' }
     same('a Node script reaches nothing, starts nothing, and changes nothing of the project', await go('a.mjs', js), shut)
     same('and nothing arrived anywhere', got, [])

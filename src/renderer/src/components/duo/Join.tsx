@@ -1,7 +1,7 @@
 // The other end of "Work on this with somebody": what the code brings, where it goes, one press.
 import { useState } from 'react'
 import { ArrowDownToLine, FolderOpen } from 'lucide-react'
-import { DUO_LIMITS, remoteLabel, type DuoCode, type DuoInfo } from '@shared/duo'
+import { DUO_LIMITS, folderRemote, remoteLabel, type DuoCode, type DuoInfo } from '@shared/duo'
 import { api, cn } from '@/lib/util'
 import { Button, Segmented, Spinner } from '../ui'
 import { GoesAndStays, errorOf, field, keepName, label, savedName } from './parts'
@@ -11,6 +11,7 @@ export function JoinSpace({ text, code, onJoined, onClose }: { text: string; cod
   const [how, setHow] = useState<'bring' | 'have'>('bring')
   const [into, setInto] = useState<string | null>(null)
   const [have, setHave] = useState<string | null>(null)
+  const [through, setThrough] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pick = async (set: (f: string) => void): Promise<void> => {
@@ -22,7 +23,7 @@ export function JoinSpace({ text, code, onJoined, onClose }: { text: string; cod
     setError('')
     keepName(me.trim())
     try {
-      onJoined(await api.space('join', text, { me: me.trim(), agreed: true, ...(how === 'have' ? { folder: have! } : into ? { into } : {}) }))
+      onJoined(await api.space('join', text, { me: me.trim(), agreed: true, ...(how === 'have' ? { folder: have! } : into ? { into } : {}), ...(through ? { through } : {}) }))
     } catch (e) {
       setError(errorOf(e))
       setBusy(false)
@@ -47,8 +48,15 @@ export function JoinSpace({ text, code, onJoined, onClose }: { text: string; cod
         <span className={cn('min-w-0 flex-1 truncate', !chosen && 'text-ink-3')}>{chosen || (how === 'have' ? 'Choose the project folder' : `A new folder "${code.n}" in Documents`)}</span>
         <span className="text-[12px] font-medium text-accent">{chosen ? 'Change' : 'Choose'}</span>
       </button>
+      {folderRemote(code.u) && (
+        <button className={cn(field, 'flex items-center gap-2 text-left')} onClick={() => void pick(setThrough)}>
+          <FolderOpen className="size-3.5 shrink-0 text-ink-3" />
+          <span className="min-w-0 flex-1 truncate">{through || `The folder you both open: ${code.u}`}</span>
+          <span className="text-[12px] font-medium text-accent">{through ? 'Change' : 'It lies elsewhere here'}</span>
+        </button>
+      )}
       <GoesAndStays
-        where={where}
+        where={through ? remoteLabel(through) : where}
         goes={['Your name and which files you are changing', 'Finished pieces, notes, the list of work, messages']}
         stays={['Your accounts, their sign-ins and what they have left', 'Everything Git ignores, and files that look like keys']}
       />
