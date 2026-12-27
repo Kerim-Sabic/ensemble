@@ -10,18 +10,18 @@ export const waitsFor = (job: JobView): Aside[] => job.asides.filter((a) => a.ho
 const at = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** `bare`: the line over the message box already has "Take it". */
-export function JobMorning({ chatId, bare }: { chatId: string; bare?: boolean }) {
+export function JobMorning({ chatId, bare, brief }: { chatId: string; bare?: boolean; /** Only the two lists. */ brief?: boolean }) {
   const job = useJob(chatId)
   if (!job?.away && !job?.asides.length) return null
   const waits = waitsFor(job)
   const decided = job.asides.filter((a) => !waits.includes(a))
-  const came = job.log.filter((l) => !/^You (?:handed|took)/.test(l.text))
+  const came = brief ? [] : job.log.filter((l) => !/^You (?:handed|took)/.test(l.text))
   const take = !bare && job.state === 'ready'
   if (!waits.length && !decided.length && !came.length && !take) return null
   return (
     <div className={cn('space-y-5 text-[13px]', !bare && 'mt-5')} data-job-morning>
-      {waits.length > 0 && <List title="Waits for you" asides={waits} job={job} open />}
-      {decided.length > 0 && <List title="Decided for you" asides={decided} job={job} />}
+      {waits.length > 0 && <List title="Waiting for you" asides={waits} job={job} open />}
+      {decided.length > 0 && <List title="What we chose for you" asides={decided} job={job} />}
       {came.length > 0 && (
         <div>
           <h4 className="text-[12px] font-medium text-ink-3">What it came through</h4>
@@ -54,12 +54,12 @@ function Decided({ aside: a, job, asks }: { aside: Aside; job: JobView; asks: bo
     setBusy(true)
     void press(api.jobAnswer(job.id, a.itemId, answer)).then((ok) => { if (ok) setEditing(false) }).finally(() => setBusy(false))
   }
-  const options = a.kind === 'permission' ? ['Allow', 'Do not do it'] : a.kind === 'signin' ? ['I have signed in', 'Leave it out'] : a.options
+  const options = a.kind === 'permission' ? ['Allow', 'Do not do it'] : a.kind === 'signin' ? ['I have signed in', 'Leave it out'] : a.kind === 'fork' && a.how === 'set-aside' ? ['Do it', 'Leave it out'] : a.options
   return (
     <li className="py-2">
       <div className="flex items-start gap-3">
         <p className="min-w-0 flex-1 leading-snug">
-          <span className="text-ink-2">{a.question}</span>{a.answer && <> <span className="font-medium text-ink">{a.answer}</span></>}{a.said && <span className="text-ink-3"> · your answer</span>}
+          <span className="text-ink-2">{a.question}</span>{a.answer && <> <span className="font-medium text-ink">{a.answer}</span></>}{a.said ? <span className="text-ink-3"> · your answer</span> : a.why && <span className="text-ink-3"> · {a.why}</span>}
         </p>
         {!asks && !over && !editing && <Button size="sm" variant="ghost" className="-my-1" onClick={() => setEditing(true)}>Change</Button>}
       </div>

@@ -247,7 +247,7 @@ export interface SessionHost {
 
 /** A question to the person that is still on screen. `expire` settles it as dismissed. */
 export type OpenAsk = { session: AgentSession; itemId: string; expire(): void } & (
-  | { kind: 'permission'; resolve(r: { decision: PermissionDecision; note?: string }): void }
+  | { kind: 'permission'; resolve(r: { decision: PermissionDecision; note?: string; auto?: boolean; left?: boolean }): void }
   | { kind: 'social'; resolve(approve: boolean): void }
   | { kind: 'parallel'; resolve(count: number): void }
   | { kind: 'question'; resolve(r: Record<string, string> | null): void }
@@ -2244,7 +2244,7 @@ export class AgentSession implements RuntimeHost {
     })
   }
 
-  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }> {
+  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean; left?: boolean }> {
     if (this.refusesWork) return Promise.resolve({ decision: 'deny', note: 'The person stopped this work.' })
     // Full access: nothing waits for the person. The step is decided now and logged instead.
     const auto = this.level === 'full' && !ask.personOnly ? this.host.decideForYou?.(this, ask) : null
@@ -2264,7 +2264,7 @@ export class AgentSession implements RuntimeHost {
       status: 'pending',
     }, 'Waiting for your OK', `${this.account.name} needs your OK`)
     return new Promise((resolve) => {
-      const done = (r: { decision: PermissionDecision; note?: string }, status: string): void => {
+      const done = (r: { decision: PermissionDecision; note?: string; auto?: boolean; left?: boolean }, status: string): void => {
         if (!this.openAsks.delete(requestId)) return
         this.settleAsk(itemId, { status })
         // Waiting for the OK was not running.

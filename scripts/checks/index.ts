@@ -164,6 +164,7 @@ import undo90 from './undo90'
 import time100 from './time100'
 import engine10 from './engine10'
 import night10 from './night10'
+import decide10 from './decide10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -356,6 +357,7 @@ export const CHECKS: [string, Checks][] = [
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['decide10: “You decide” and nobody is asked anything', decide10],
   ['night10: a job of six hours through everything that can end it', night10],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],

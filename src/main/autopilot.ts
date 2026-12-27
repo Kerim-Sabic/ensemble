@@ -63,6 +63,8 @@ export interface AutoHost {
    */
   /** A goal was set. */
   started?(chat: Chat): void
+  /** The goal stopped for something only the person can give. */
+  left?(chat: Chat, why: string, ref: string): void
   proof?(chat: Chat, goal: Goal): Promise<{ ok: boolean; why: string; next?: string } | null>
 }
 
@@ -147,6 +149,8 @@ export class Autopilot {
   private seq = new Map<string, number>()
   /** Goals whose user was already told that no fresh check could be made. */
   private fellBack = new Set<string>()
+  /** Goals that said they were blocked while "You decide" was on, and were sent on once. */
+  private overruled = new Set<string>()
   /** Goals resumed while the lead was busy: the lead is sent back to them once free. */
   private wake = new Set<string>()
   /** Why each goal in `wake` is being sent to its lead, when it is not the user's resume. */
@@ -700,7 +704,13 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
 
   private async verdict(chat: Chat, goal: Goal, report: string, record: string): Promise<Verdict> {
     const claim = this.claims.get(goal.id)
-    if (claim?.state === 'blocked') return { met: false, blocked: true, why: claim.note || 'The lead needs something from you to go on.' }
+    if (claim?.state === 'blocked') {
+      const why = claim.note || 'The lead needs something from you to go on.'
+      // "You decide": once they are sent back to settle it themselves. Twice blocked, it really is not theirs.
+      if (!chat.youDecide || this.overruled.has(goal.id)) return { met: false, blocked: true, why }
+      this.overruled.add(goal.id)
+      return { met: false, why, next: 'The person said "You decide" and is not asked. Choose the likeliest yourself and go on. What is not yours to decide (money, sending or publishing in their name, deleting what the team did not make, passwords, sign-ins) stays undone: finish everything else, then report the goal as blocked and name only that.' }
+    }
     const own: Verdict = claim?.state === 'met' ? { met: true, why: claim.note || 'The lead reports it is done.' } : { met: false, why: 'The lead has not reported the goal as met.', next: 'Finish what is left, check it, and report it with goal_report.' }
     if (goal.check === 'self') return own
     if (this.host.demo) {
@@ -804,6 +814,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
       this.host.tell('Goal met', oneLine(goal.text, 140), chat, lead.id)
     } else if (v.blocked) {
       goal.status = 'blocked'
+      this.host.left?.(chat, v.why, goal.id)
       this.row(chat, lead, { of: 'goal', event: 'blocked', ref: goal.id, title: 'The goal needs you', text: v.why, round: rounds, max: goal.maxRounds })
       this.host.tell('The goal needs you', oneLine(v.why, 140), chat, lead.id)
     } else {
