@@ -6937,6 +6937,19 @@ ${task.brief}`.slice(0, 3000)
   }
 
   // Save pending writes without tearing down live sessions if the installer cannot start.
+  /** What a restart now would cut short, for one that waits until nothing is (update-quiet.ts). */
+  underWayNow(): { agents: number; asks: number; errand: boolean } {
+    let agents = 0
+    let asks = 0
+    for (const s of this.sessions.values()) {
+      if (!s.busy && !s.state.queued && !s.state.waitsFor?.length && !this.waits(s)) continue
+      agents++
+      if (s.state.phase === 'waiting') asks++
+    }
+    const { errand, queue } = this.operator.view()
+    return { agents, asks, errand: queue.length > 0 || (!!errand && !['done', 'failed', 'stopped'].includes(errand.status)) }
+  }
+
   flushBeforeUpdate(): void {
     for (const session of this.sessions.values()) session.flush(true)
     this.saveRunning.flush()
