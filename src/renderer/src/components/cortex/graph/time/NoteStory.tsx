@@ -33,7 +33,7 @@ export function StoryList({ steps, onDay, onNote }: { steps: StoryStep[]; onDay?
     <ol className="ct-story">
       {cut.map((s, i) => (
         <li key={i} data-kind={KIND[s.kind]}>
-          {s.day ? onDay ? <button className="ct-day tabular" onClick={() => onDay(s.day!)} title="Show that day in the graph">{midDate(s.day)}</button> : <span className="ct-day tabular">{midDate(s.day)}</span> : <span className="ct-day">No date</span>}
+          {s.day ? onDay ? <button className="ct-day tabular" onClick={() => onDay(s.day!)} title="Show that day on the map">{midDate(s.day)}</button> : <span className="ct-day tabular">{midDate(s.day)}</span> : <span className="ct-day">No date</span>}
           <span className="ct-what">
             {s.text}
             {s.path && <>{' '}{onNote ? <button className="ct-to" onClick={() => onNote(s.path!)}>{titleOf(s.path)}</button> : titleOf(s.path)}</>}

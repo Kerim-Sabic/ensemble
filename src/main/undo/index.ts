@@ -7,10 +7,12 @@ import { GONE, undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, ty
 import { type Moment, type TimePlan, type TimeResult, type Timeline, doneWords, wentBackNote } from '@shared/time'
 import type { Keeper } from '../storage/storage'
 import { type Closing, Engine, type Held, type Joined, type Joining, type Listed, type Marking, type Opening } from './engine'
-import { type RawMoment, wayTo } from './line'
+import type { Kept } from '../culprit'
+import { lineOf, type LineRec, type RawMoment, wayTo } from './line'
 import type { RecFile } from './record'
 import { Store } from './store'
 import { type Evidence, Steps } from './steps'
+import type { Picture } from './take'
 import type { FromUndo, ToUndo } from './worker'
 
 export type { Work } from './record'
@@ -344,6 +346,31 @@ export class Undo {
     // What changed while nobody was at work, or by nothing the team did, may be the person's own.
     const ours = rec.files.filter((f) => f.a && !f.unsure && !f.notKept && f.doubt !== 'between' && f.doubt !== 'other')
     return { rec: `${rec.id}:${rec.endedAt}`, root: rec.root, since: rec.startedAt, files: ours.map((f) => ({ path: f.path, id: f.a!.id, size: f.a!.size })), gone: rec.files.filter((f) => !ours.includes(f)).map((f) => f.path) }
+  }
+
+  /** How the folder was at every moment kept and before the request under way, for trying out which change broke something (src/main/culprit). */
+  states(chatId: string): Kept | null {
+    const store = (this.reads ??= new Store(this.dir))
+    const name = chatId.replace(/[^\w.-]/g, '_')
+    const recs = store.read<(LineRec & { root: string })[]>(`chats/${name}.json`, [])
+    const open = store.read<{ reqId: string; root: string; row?: string; startedAt: number; closed?: boolean; picture?: Picture } | null>(`chats/${name}.before.json`, null)
+    const under = open?.picture && !open.closed ? open : null
+    const root = under?.root ?? recs.at(-1)?.root
+    if (!root) return null
+    const title = (m: { row?: string; task?: string }): string | undefined => (m.task && this.host.taskOf?.(chatId, m.task)) || (m.row && this.host.titleOf(chatId, m.row)) || undefined
+    // A request that goes on after a pause is in the records as it was at the pause, and what was before it is known in full.
+    const paused = under && recs.at(-1)?.id === under.reqId ? recs.at(-1)! : undefined
+    const past = paused ? recs.slice(0, -1) : recs
+    const moments = lineOf(past.filter((r) => r.root === root)).moments.filter((m) => !m.aside && !m.gap).flatMap((m) => {
+      const way = wayTo(past, m.id)
+      // Something in it was never kept: not a state to put together again.
+      return !way || way.files.some((f) => f.notKept) ? [] : [{ at: m.at, title: title(m), files: new Map(way.files.map((f) => [f.path, f.to])) }]
+    })
+    return {
+      root, moments, bytes: (id) => store.get(id),
+      ...(under ? { open: { at: under.startedAt, title: title(under), files: under.picture!.files, skipped: Object.keys(under.picture!.skipped) } } : {}),
+      ...(paused && !paused.why && !paused.files.some((f) => f.notKept) ? { pause: { at: paused.endedAt, title: title(under!), files: new Map(paused.files.map((f) => [f.path, f.a?.id ?? null])) } } : {}),
+    }
   }
 
   bytes(id: string): Buffer | null {

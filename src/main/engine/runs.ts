@@ -3,11 +3,13 @@ import path from 'node:path'
 import { TextDecoder } from 'node:util'
 import { isOver, mayStart, type Job, type JobReply, type RoomView, type Run, type RunCall, type RunsCall, type RunView } from '@shared/job'
 import { incompleteReport, saysDone } from '@shared/outcome'
+import { culpritNote } from '@shared/culprit'
 import { calledWith, lastLines, lineUp, report, sizeOf, standing, stillGoing, type Said } from '@shared/runs'
 import { goOnWords } from '@shared/running'
 import type { Task } from '@shared/types'
 import type { RuntimeEvent, ToolOutput } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
+import { FIND } from '../culprit/hunt'
 import { readJson, uid, writeJson } from '../util'
 import type { Engine } from './index'
 import { askStop, claim, dropOutput, endHard, findShell, isOurs, launch, lifeOf, newOutput, prepare, sizeOnDisk, sweeping, swept, tailOf, type Life, type Place, type Shell } from './keeper'
@@ -167,6 +169,7 @@ export class Runs implements RunsPart {
 
   dispose(): void {
     this.closed = true
+    for (const f of this.finding.values()) f.abort()
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     this.keeping?.end()
@@ -203,6 +206,9 @@ export class Runs implements RunsPart {
     const cwd = path.resolve(base, String(call.cwd || '.'))
     if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return no(`There is no folder ${cwd}.`)
 
+    const find = FIND.exec(command)?.[1].trim()
+    if (find) return this.find(who, find, cwd, signal)
+
     // The same one again while it is still on its way: once is enough.
     let x = [...this.all.values()].find((o) => !over(o.run) && o.run.jobId === job.id && o.run.by === who.agentId && o.run.command === command && o.run.cwd === cwd)
     if (!x) {
@@ -236,9 +242,38 @@ export class Runs implements RunsPart {
     await this.until(x, wait * 1000, signal, () => over(x.run) || !!x.passed)
     if (over(x.run) && !signal?.aborted) {
       this.told(x)
-      return this.say(x)
+      return this.say(x) + (await this.tip(who, x.run))
     }
     return `${x.run.id}: ${this.standingOf(x)}. You are called when it ends. Do something else now, or end your reply; do not sleep or ask for it again and again.`
+  }
+
+  private readonly finding = new Map<string, AbortController>()
+  /** `find-change <check>`: which change broke it. Longer than a call may last, it is told later. */
+  private async find(who: Who, check: string, cwd: string, signal?: AbortSignal): Promise<string | ToolOutput> {
+    if (!this.host.hunt) return no('Not in this chat.')
+    if (this.finding.has(who.chatId)) return no('It is being looked for already. You are told what comes of it.')
+    const stop = new AbortController()
+    this.finding.set(who.chatId, stop)
+    const said = this.host.hunt(who, { command: check, cwd }, stop.signal).then(
+      (r) => ('no' in r ? `The change that broke it was not found: ${r.no}` : culpritNote(r)),
+      (e: Error) => `The change that broke it was not found: ${e.message}`,
+    ).finally(() => this.finding.delete(who.chatId))
+    const over_ = new Promise<null>((r) => { setTimeout(() => r(null), WAIT_MAX_S * 1000).unref(); signal?.addEventListener('abort', () => r(null), { once: true }) })
+    const soon = await Promise.race([said, over_])
+    if (soon !== null) return soon
+    if (signal?.aborted) {
+      stop.abort()
+      return no('Stopped.')
+    }
+    void said.then((text) => { if (!this.closed && !stop.signal.aborted) this.host.wake(who, `<note from="Ensemble">\n${text}\n</note>`) })
+    return 'The app is trying it out in a copy, at most ten minutes. You are told what it finds. Do something else now, or end your reply.'
+  }
+
+  /** A check that fails now and passed before: that the app can look for the change, in one line. */
+  private async tip(who: Who, run: Run): Promise<string> {
+    if (run.state !== 'ended' || !run.code || !this.host.passedBefore || !onlyChecks(run.command, run.cwd)) return ''
+    const at = await this.host.passedBefore(who, run.command).catch(() => undefined)
+    return at ? `\n\nIt passed at ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. If the cause is not plain, run "find-change ${run.command}": the app tries out in a copy which change broke it.` : ''
   }
 
   /** A check that passed and whose result still holds. When in doubt there is none. */
@@ -370,6 +405,7 @@ export class Runs implements RunsPart {
   // ───────────── Stop ─────────────
 
   stopped(job: Job): void {
+    this.finding.get(job.chatId)?.abort()
     for (const x of this.all.values()) if (x.run.jobId === job.id) this.end(x)
     for (const [id, t] of this.tasks) if (t.chatId === job.chatId) this.tasks.delete(id)
   }
@@ -388,6 +424,7 @@ export class Runs implements RunsPart {
   }
 
   forget(chatId: string): void {
+    this.finding.get(chatId)?.abort()
     // A keeper whose folder goes ends by itself as well (keeper-script.ts).
     for (const [id, x] of this.all) {
       if (this.chatOf(x) !== chatId) continue

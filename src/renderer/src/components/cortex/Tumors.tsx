@@ -38,7 +38,7 @@ export function TumorBanner({ tumor }: { tumor: CortexTumor }) {
     <TumorMark />
     <p className="my-1 leading-relaxed">This note may be hurting your results: {tumor.why}</p>
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] font-medium">
-      <button onClick={() => showInGraph(tumor.path)}>Show in graph</button>
+      <button onClick={() => showInGraph(tumor.path)}>Show on the map</button>
       <button onClick={() => setEdit(true)}>Rewrite</button>
       <button disabled={busy} onClick={() => void dismiss()}>Dismiss</button>
     </div>

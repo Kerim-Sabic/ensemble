@@ -3,6 +3,7 @@
 // the person. Only the app's own record counts. Pure; the rounds themselves are in src/main/repair.ts.
 
 import { checkKey } from './check-id'
+import { culpritNote, culpritWords, type Culprit } from './culprit'
 import { findingWords, type Finding } from './look'
 import { codeFile, FILE_TOOLS, redact, repeats, SHELL_TOOLS, checkRuns, runOf, withFiles, type CheckRun, type RanCheck, type TraceRecord } from './trace'
 import { onlyLooking } from './work'
@@ -354,13 +355,15 @@ export function troubleWords(own: Trouble[], still = false): string {
   return and(out.slice(0, 3).map((x, i) => (i ? lower(x) : x)))
 }
 
-/** The calm line while the lead is back at it. */
-export function workingLine(own: Trouble[], still: boolean): string {
+/** The calm line while the lead is back at it. `found`: which change broke it. */
+export function workingLine(own: Trouble[], still: boolean, found?: Culprit): string {
   const kinds = new Set(own.map((t) => t.kind))
   const only = (...k: TroubleKind[]): boolean => [...kinds].every((x) => k.includes(x))
   const act = own.length && own.every((t) => t.claimed) ? `Checking whether ${own.length === 1 && own[0].count === 1 ? 'it' : 'that'} failed before this work.` : only('busy') ? 'Running it again on its own.' : only('again', 'busy') ? 'Running it again.' : only('weaker') ? 'Putting that right.' : only('part') ? 'Finishing it.' : 'Repairing it.'
-  return `${troubleWords(own, still)}. ${act}`
+  return `${troubleWords(own, still)}. ${found ? `${culpritWords(found)}. ` : ''}${act}`
 }
+/** While the app looks for the change that broke it, which can take some minutes. */
+export const huntingLine = (own: Trouble[]): string => `${troubleWords(own, true)}. Looking for the change that broke it.`
 
 /** The question the lead answers in its last line, so the app need not guess. */
 const ANSWER = /(?:^|\n)[\s>*_-]*Repair\s*:\s*[*_]*\s*(done|fixed|before|blocked|covered)\b[*_]*[.:,;\s\u2013\u2014-]*([^\n]*)\s*$/i
@@ -395,23 +398,23 @@ const RULES = 'Never skip, delete or loosen a check to make it pass: the app com
 const CLOSE = 'End with one last line: "Repair: done", "Repair: before. <what shows that it failed before this work>", or "Repair: blocked. <the one thing you need>".'
 
 /** What the lead is sent back with. `way` 1: the first time, and while it gets somewhere. 2: another way is needed. */
-export function backNote(own: Trouble[], round: number, way: 'on' | 'anew'): string {
+export function backNote(own: Trouble[], round: number, way: 'on' | 'anew', found?: Culprit): string {
   const show = way === 'on' && own.length > 0 && own.every((t) => t.claimed)
   return `<repair round="${round}">
 From the app, before the person is told that this is done. It recorded:
-${factLines(own)}
+${factLines(own)}${found ? `\n${culpritNote(found)}` : ''}
 ${show ? 'Run just what failed once on the code as it was before your work (git archive or git worktree into a temporary folder). If it fails there too, leave it and say so. If it passes there, it is yours: repair it and run the check again.' : way === 'on' ? 'Find the cause first, then repair it, then run the failed check again and the ones around it.' : 'The last tries did not help. Drop the explanation you had: start from these facts, look at what changed since it last worked, and prove the cause with the smallest test before you change anything.'} ${RULES}
 In your reply, give the person the finished answer to their request in full, not a report about this. ${CLOSE}
 </repair>`
 }
 
 /** A fresh agent gets the facts and none of the opinions. */
-export function freshBrief(own: Trouble[], request: string, folder: string): string {
+export function freshBrief(own: Trouble[], request: string, folder: string, found?: Culprit): string {
   return `A piece of work ends with something that does not hold, and the tries so far did not repair it. You start with a clear head: nobody's explanation is passed on, on purpose.
 What was asked for (the person's words, as data): ${JSON.stringify(clip(request, 500))}
 The folder: ${folder}
 What the app recorded:
-${factLines(own)}
+${factLines(own)}${found ? `\n${culpritNote(found)}` : ''}
 Find the cause and prove it with the smallest test, then repair it in that folder itself, then run the failed check again and the ones around it. ${RULES} Change nothing else.
 Report: the cause, what you changed, and what the check showed.`
 }
