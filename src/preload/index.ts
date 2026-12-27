@@ -73,6 +73,7 @@ const METHODS = [
   'browserForget',
   'resetLearning',
   'paceFor',
+  'roomFor',
   'paceKnown',
   'openChat',
   'openChatPart',

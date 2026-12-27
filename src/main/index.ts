@@ -803,6 +803,7 @@ function registerIpc(): void {
     learning: () => hub.learning.list(),
     resetLearning: () => hub.resetLearning(),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
+    roomFor: (chatId: string | null, leadId?: string | null) => hub.roomFor(chatId, leadId),
     paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string, first?: string) => {
