@@ -307,7 +307,20 @@ export async function snap(root: Element | null, o: SnapFor = {}): Promise<Snap>
     }
     if (clear && sees(box) && (part.bg || part.line || part.shade || part.round || part.cols)) parts.push(part)
   }
-  const moving = [...top.querySelectorAll('canvas')].slice(0, 8).map((c: any) => [c, dots(c)] as const)
+  /** A drawing in full: one that goes on, however slowly, is never quite the same a moment later. */
+  const fine = (c: any): string => {
+    try {
+      const e = D.createElement('canvas')
+      e.width = Math.min(600, c.width); e.height = Math.min(400, c.height)
+      const g = e.getContext('2d', { willReadFrequently: true })!
+      g.drawImage(c, 0, 0, e.width, e.height)
+      const d = new Uint32Array(g.getImageData(0, 0, e.width, e.height).data.buffer)
+      let h = 0
+      for (let i = 0; i < d.length; i++) h = (Math.imul(h, 31) + d[i]) | 0
+      return String(h)
+    } catch { return '' }
+  }
+  const moving = [...top.querySelectorAll('canvas')].slice(0, 8).map((c: any) => [c, fine(c)] as const)
   let base = [255, 255, 255, 1]
   if (!root) {
     // The ground of the whole page is the page's own or its body's.
@@ -321,8 +334,8 @@ export async function snap(root: Element | null, o: SnapFor = {}): Promise<Snap>
   await Promise.all(jobs)
   if (moving.length) {
     // A drawing that goes on by itself has no one look.
-    await rest(90)
-    const goes = new Set(moving.filter(([c, d]) => dots(c) !== d).map(([c]) => c))
+    const goes = new Set<unknown>()
+    for (let n = 0; n < 3; n++) { await rest(45); await Promise.race([new Promise((r) => frame(() => frame(r as () => void))), rest(120)]); for (const [c, d] of moving) if (fine(c) !== d) goes.add(c) }
     let k = 0
     const list = [...top.querySelectorAll('canvas')]
     for (const a of atoms) if (a.k === 'p' && a.s[0] === 'c' && a.n.startsWith('canvas')) { while (k < list.length && Math.abs(list[k].getBoundingClientRect().top + Y - a.y) > 2) k++; if (list[k] && goes.has(list[k])) a.s = 'c moving'; k++ }

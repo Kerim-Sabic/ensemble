@@ -247,7 +247,7 @@ export function ResultView({ chatId, onShows, heard, onSays }: {
           ) : then && !then.thing?.same ? <FileThen chatId={chatId} shown={current} then={then} beside={beside} stage={stage} />
           : <FileStage chatId={chatId} shown={current} />}
 
-        {marked && current && <Suspense fallback={null}><DifferStage chatId={chatId} shown={current} d={differs} page={page} frame={other ? other.open?.id || '' : page?.id || ''} f={f} stage={stage} /></Suspense>}
+        {marked && current && <Suspense fallback={null}><div className="contents" data-df-low={!!moment || undefined}><DifferStage chatId={chatId} shown={current} d={differs} page={page} frame={other ? other.open?.id || '' : page?.id || ''} f={f} stage={stage} /></div></Suspense>}
         {line && !current && (
           <div key={line.id} role="status" className="rv-line pointer-events-none absolute top-3 left-1/2 z-40 -translate-x-1/2 max-w-[calc(100%-24px)] truncate rounded-full bg-ink px-3 py-1 text-[12px] font-medium text-inverse shadow-float" data-rv-line>
             {line.text}

@@ -26,6 +26,8 @@
 .df-more svg { width: 13px; height: 13px; }
 .df-more[data-way='up'] { top: 10px; }
 .df-more[data-way='down'] { bottom: 10px; }
+/* An earlier moment is on show: what can be done with it floats there. */
+[data-df-low] .df-more[data-way='down'] { bottom: 62px; }
 
 /* A document or a table, drawn with the marks in it. */
 .df-doc { position: absolute; inset: 0; z-index: 20; background: var(--surface); --df-ground: color-mix(in oklab, #2b63f0 9%, var(--surface)); --df-edge: color-mix(in oklab, #2b63f0 72%, var(--ink)); }

@@ -75,6 +75,10 @@ function matched(A: Atom[], B: Atom[]): Match {
   to.forEach((j, i) => { if (j >= 0) from[j] = i })
   settled(from, to, B, kb)
   settled(to, from, A, ka)
+  // Rows of a table are the same row or they are not: a cell is never taken for one of another row.
+  const cell = (a: Atom): string => (/^t[dh]\./.test(a.n) ? up(a.p) : ''), rowTo = new Map<string, string>(), rowFrom = new Map<string, string>()
+  A.forEach((a, i) => { const r = to[i] >= 0 && cell(a), s = r && cell(B[to[i]]); if (r && s) { if (!rowTo.has(r)) rowTo.set(r, s); if (!rowFrom.has(s)) rowFrom.set(s, r) } })
+  const apart = (a: Atom, b: Atom): boolean => { const r = cell(a), s = cell(b); return !!r && !!s && ((rowTo.get(r) ?? s) !== s || (rowFrom.get(s) ?? r) !== r) }
   // Between two that are the same: the ones most alike, in order.
   for (let i = 0, j = 0; i <= A.length; i++) {
     if (i < A.length && to[i] < 0) continue
@@ -82,7 +86,7 @@ function matched(A: Atom[], B: Atom[]): Match {
     let i0 = i
     while (i0 > 0 && to[i0 - 1] < 0) i0--
     // A thing whose very words stand elsewhere was moved there, and is not the nearest of what is here.
-    for (const [x, y] of nearest(i - i0, end - j, (x, y) => likeness(A[i0 + x], B[j + y]), 0.5)) tie(i0 + x, j + y)
+    for (const [x, y] of nearest(i - i0, end - j, (x, y) => (apart(A[i0 + x], B[j + y]) ? 0 : likeness(A[i0 + x], B[j + y])), 0.5)) tie(i0 + x, j + y)
     j = end + 1
   }
   // The same words somewhere else: moved. One of a kind first, then what stood beside it.

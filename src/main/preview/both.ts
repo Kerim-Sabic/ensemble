@@ -135,7 +135,7 @@ async function read(frame: WebFrameMain): Promise<Snap | null> {
 }
 
 async function open(then: From, now: From, w: number, h: number): Promise<Both | null> {
-  const t0 = performance.now(), v = await hidden(w, h), wc = v.webContents, t1 = performance.now()
+  const v = await hidden(w, h), wc = v.webContents
   const four = [then, then, now, now].map((from, i) => { const site: Site = { id: randomBytes(12).toString('hex'), online: false, asked: new Set(), ...from }; sites.set(site.id, { site, twice: i % 2 === 1 }); return site })
   try {
     const list = JSON.stringify(four.map(siteUrl))
@@ -146,8 +146,7 @@ async function open(then: From, now: From, w: number, h: number): Promise<Both |
     if (!loaded) return null
     const frames = four.map((s) => wc.mainFrame.frames.find((f) => f.url.startsWith(`${SITE_SCHEME}://${s.id}/`)))
     if (frames.some((f) => !f)) return null
-    const t2 = performance.now(), [a, b, c, d] = await Promise.all(frames.map((f) => read(f!)))
-    if (process.env.PLAY) console.log(`[script both] window ${Math.round(t1 - t0)} load ${Math.round(t2 - t1)} read ${Math.round(performance.now() - t2)}`)
+    const [a, b, c, d] = await Promise.all(frames.map((f) => read(f!)))
     return a && b && c && d ? { then: [a, b], now: [c, d] } : null
   } finally {
     for (const s of four) sites.delete(s.id)

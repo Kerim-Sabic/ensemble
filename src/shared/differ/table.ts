@@ -6,7 +6,7 @@ import type { Place, Thing } from './things'
 
 export interface Grid { name?: string; rows: string[][]; /** The number of each row in the file, when it counts them. */ n?: number[]; /** Cells a formula works out: "row,column". */ calc?: Set<string> }
 
-const FIGURE = /^[-+−(]?\s*[€$£¥]?\s*[-+−]?\d[\d.,' \u00a0]*\s*(?:[%€$£¥)]|[a-zA-Z]{1,3})?$/
+const FIGURE = /^[-+−(]?\s*[€$£¥]?\s*[-+−]?\d[\d.,' \u00a0]*\s*(?:[%€$£¥)]|EUR|USD|GBP|CHF|x|[kmcdµn]?[glmstWV]|km\/h|kWh|min|h|pcs)?$/i
 const same = (s = ''): string => s.replace(/\s+/g, ' ').trim()
 const filled = (r: string[]): number => r.reduce((n, c) => n + (c ? 1 : 0), 0)
 /** What a figure is worth, however it is written. Null: it is none. */
@@ -53,8 +53,10 @@ export function gridOf(text: string): Grid {
   return { rows }
 }
 
+/** What may stand over a column: words, a year, a day. */
+const label = (c: string): boolean => worth(c) === null || /^(?:19|20)\d\d$/.test(c)
 /** The row that names the columns: the first at the top with several words and no figures. */
-export const headOf = (g: Grid): number => g.rows.slice(0, 12).findIndex((r) => filled(r) > 1 && r.every((c) => !c || (worth(c) === null && !/^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}$/.test(c))))
+export const headOf = (g: Grid): number => g.rows.slice(0, 12).findIndex((r) => filled(r) > 1 && r.every((c, k) => !c || (k === 0 ? worth(c) === null : label(c))) && new Set(r.filter(Boolean)).size === filled(r))
 
 interface Cols { to: number[]; from: number[] }
 function columns(a: Grid, b: Grid, ha: number, hb: number): Cols {

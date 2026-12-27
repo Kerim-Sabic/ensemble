@@ -5,7 +5,7 @@ import { blocksOf, snapOf, type Block } from '../../src/shared/differ/blocks'
 import { compare, restless } from '../../src/shared/differ/compare'
 import type { Atom, Snap } from '../../src/shared/differ/snap'
 import { table, words, newWords } from '../../src/shared/differ/shown'
-import { gridOf, tables, worth } from '../../src/shared/differ/table'
+import { gridOf, headOf, tables, worth } from '../../src/shared/differ/table'
 import { countLine, howWords, type Thing } from '../../src/shared/differ/things'
 import { jobs } from '../../src/main/differ/jobs'
 import type { Ctx } from './ctx'
@@ -70,6 +70,12 @@ export default async function differ10(c: Ctx): Promise<void> {
   // Equal words on both sides of a new row: the whole row is new, not the end of one and the start of the next.
   const r = (n: number, ...c: string[]): [string, string][] => c.map((s, i) => [`1.${n}.${i + 1}`, s])
   eq(said(compare(page([...r(1, 'Notes', 'Yes'), ...r(2, 'Audit', 'Yes'), ...r(3, 'Help', 'Email')]), page([...r(1, 'Notes', 'Yes'), ...r(2, 'Audit', 'Yes'), ...r(3, 'Sign-on', 'Yes'), ...r(4, 'Help', 'Email')]))), 'new x1')
+  // A row goes while a column comes: no cell of the old row is taken for one of the new column.
+  const td = (l: [string, string][]): Snap => { const s = page(l); for (const x of s.atoms) x.n = 'td.'; return s }
+  eq(said(compare(td([...r(1, 'Friday', '07:30 – 14:00'), ...r(2, 'Saturday', '09:00 – 13:00', 'closed')]), td(r(1, 'Friday', '07:30 – 14:00', 'until 13:00')))), 'new x1; gone x1')
+  const marks = (x: string): string => csv([['Name', 'Voice', '12 Jan', '26 Jan'], ['Moen', 'Alto', 'present', 'present'], ['Lind', 'Bass', x, 'present']])
+  const day = tables([gridOf(marks('absent'))], [gridOf(marks('excused'))])
+  eq([said(day), day[0].places[0].row?.now, headOf(gridOf(marks('a')))], ['reads cell x1', 2, 0], 'days over the columns are their names')
   eq(snapOf([]).atoms.length, 0)
 
   eq(countLine(1), '1 thing changed')
