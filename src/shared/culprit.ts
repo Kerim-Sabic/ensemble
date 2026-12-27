@@ -142,7 +142,8 @@ export function hunks(x: string[], y: string[]): { a: [number, number]; b: [numb
     const last = out.at(-1)
     // Nothing but a bracket in between: one place. An empty line parts two.
     const gap = last ? x.slice(last.a[1], top + from[0]) : []
-    if (last && gap.length <= 2 && gap.every((l) => !/\w/.test(l)) && gap.some((l) => l.trim())) { last.a[1] = top + i; last.b[1] = top + j } else out.push({ a: [top + from[0], top + i], b: [top + from[1], top + j] })
+    const parted = [x.slice(top + from[0], top + i), y.slice(top + from[1], top + j)].some((l) => l.length && !l[0].trim())
+    if (last && !parted && gap.length && gap.length <= 2 && gap.every((l) => l.trim() && !/\w/.test(l))) { last.a[1] = top + i; last.b[1] = top + j } else out.push({ a: [top + from[0], top + i], b: [top + from[1], top + j] })
   }
   return out
 }

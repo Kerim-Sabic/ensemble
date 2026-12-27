@@ -8125,7 +8125,6 @@ ${task.brief}`.slice(0, 3000)
     return `${started} ${handed}`
   }
 
-  /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
   /** Which change broke a check, tried out in a copy (src/main/culprit). */
   private hunt(chat: Chat, who: Account, what: { command: string; cwd?: string }, signal?: AbortSignal): ReturnType<typeof hunt> {
     return hunt({
@@ -8136,6 +8135,7 @@ ${task.brief}`.slice(0, 3000)
     }, chat, who, what, signal)
   }
 
+  /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
   private freshHead(chat: Chat, lead: Account, brief: string, role = 'repairs what still fails, with a fresh eye', title = FRESH_TITLE): string | null {
     if (this.spawnRoom(chat, lead) <= 0) return null
     const before = new Set((chat.agents || []).map((a) => a.id))

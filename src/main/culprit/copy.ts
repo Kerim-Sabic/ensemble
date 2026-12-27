@@ -243,6 +243,6 @@ export class TryCopy {
       const st = await fs.promises.lstat(l).catch(() => null)
       if (st?.isSymbolicLink()) await fs.promises.unlink(l)
     }
-    await fs.promises.rm(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    await fs.promises.rm(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }
