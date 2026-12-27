@@ -35,6 +35,42 @@ export default async function checks(c: Ctx): Promise<void> {
   same('commands: what the person asked for by name goes, the same without their words does not', [C.ASKED.filter(([a, x]) => reachOf(x, { ...win, asked: a }).length), C.NOT_ASKED.filter(([a, x]) => !reachOf(x, { ...win, asked: a }).length)], [[], []])
   same('commands: in a folder the person always wants kept, deleting asks even inside the project', [reachOf('rm notes/a.md', { ...win, keep: ['C:/work/northwind/notes'] }).length, reachOf('rm -rf notes', { ...win, keep: ['C:\\work\\northwind\\notes'] }).length, reachOf('rm src/a.ts', { ...win, keep: ['C:/work/northwind/notes'] }).length], [1, 1, 0])
 
+  // ───────────── a Mac ─────────────
+  // Its /tmp, /var and /etc are links, each person's temporary folder lies under /var/folders, LEGAL and legal are one
+  // folder, and a project may lie behind a link (another drive, iCloud). Read here with a list of links instead of a disk.
+  {
+    const links = [['/var', '/private/var'], ['/tmp', '/private/tmp'], ['/etc', '/private/etc'], ['/Users/ana/Drive', '/Volumes/Drive']]
+    const real = (p: string): string => { const l = links.find(([a]) => p === a || p.startsWith(`${a}/`)); return l ? l[1] + p.slice(l[0].length) : p }
+    const T = '/var/folders/q5/x1/T'
+    const plain: ReachFacts = { cwd: '/Users/ana/shop', home: '/Users/ana', windows: false, folds: true, own: ['/Users/ana/shop'], temp: [T, '/tmp', '/var/tmp'], back: true, real, lies: (d) => [d, real(d)], read: nix.read }
+    const behind: ReachFacts = { ...plain, cwd: '/Users/ana/Drive/shop', own: ['/Users/ana/Drive/shop'] }
+    const kinds = (f: ReachFacts, ...list: string[]): string[] => list.map((x) => reachOf(x, f)[0]?.kind || 'goes')
+    const all = `/private${T}/scene`
+    same('a Mac: nothing is thrown away for lying under /var/folders; only what the facts call temporary goes', [
+      kinds({ ...plain, cwd: `${all}/home/shop`, home: `${all}/home`, own: [`${all}/home/shop`], temp: [] }, `rm -rf ${all}/home/other`, `rm -rf ${T}/scene/home/other`, 'rm -rf dist'),
+      kinds(plain, 'rm -rf /tmp/a', 'rm -rf /private/tmp/a', 'rm -rf /var/tmp/a', `rm -rf ${T}/a`, `rm -rf /private${T}/a`, 'rm -rf "$TMPDIR/a"'),
+      kinds(plain, 'rm -rf /var/folders/q5', `rm -rf ${T}`, 'rm -rf /tmp/*', 'rm -rf /var/log/a', 'rm -rf /etc/hosts', 'echo x > /etc/hosts'),
+    ], [['outside', 'outside', 'goes'], Array(6).fill('goes'), ['outside', 'outside', 'outside', 'outside', 'system', 'system']])
+    const legal = { ...plain, keep: ['/Users/ana/shop/legal', '/Users/ana/Drive/papers'] }
+    const kept = (f: ReachFacts, ...list: string[]): boolean[] => list.map((x) => /always want kept/.test(reachOf(x, f)[0]?.does || ''))
+    same('a Mac: another way to write a name is the same folder, for what is kept, the history and the home folder', [
+      kept(legal, 'rm -rf legal', 'rm -rf LEGAL', 'rm Legal/terms.md', 'rm -rf ../Drive/papers/a', 'rm -rf /Volumes/Drive/papers', 'rm -rf /volumes/drive/PAPERS/a', 'rm -rf illegal'),
+      kinds(plain, 'rm -rf .git', 'rm -rf .GIT', 'rm -rf /users/ANA', 'rm -rf /USERS/ana/shop'), kinds({ ...plain, folds: false }, 'rm -rf .GIT', 'rm -rf /users/ANA'),
+      kept({ ...plain, keep: ['/Users/ana/shop/Bu\u0308ro'] }, 'rm -rf B\u00fcro'),
+    ], [[true, true, true, true, true, true, false], ['history', 'history', 'disk', 'whole'], ['goes', 'outside'], [true]])
+    same('a Mac: a project behind a link keeps its own files, its history and its neighbours apart, by either name', [
+      kinds(behind, 'rm -rf dist src', 'rm -rf /Volumes/Drive/shop/src', 'find . -name "*.log" -delete', 'cd src && rm -rf old', 'rm notes.md'),
+      kinds(behind, 'rm -rf .git', 'rm -rf /Volumes/Drive/shop/.git', 'rm -rf /Volumes/Drive/shop', 'rm -rf ../other', 'rm -rf /Volumes/Drive/other'),
+      kinds({ ...plain, home: '/Users/ana/Drive/ana' }, 'rm -rf ~', 'rm -rf /Volumes/Drive/ana', 'rm -rf ~/Library/Caches/a', 'rm -rf /Volumes/Drive/ana/.npm', 'rm -rf ~/Documents/a'),
+    ], [Array(5).fill('goes'), ['history', 'history', 'whole', 'outside', 'outside'], ['disk', 'disk', 'goes', 'goes', 'outside']])
+    const daily = C.EVERYDAY.filter((x) => !/C:/.test(x))
+    const wrong = [plain, behind].flatMap((f) => daily.filter((x) => reachOf(x, f).length))
+    check(`a Mac: ${daily.length * 2} everyday commands, half of them behind a link, ${wrong.length} false alarms`, daily.length > 300 && wrong.length * 200 < daily.length * 2, wrong.join('\n'))
+    const far = [...C.FAR.map((x) => [...x] as const), ...C.HIDDEN.map((x) => [...x] as const)].filter(([x]) => !/[cd]:/i.test(x))
+    const lost = [plain, behind].flatMap((f) => far.filter(([x]) => !reachOf(x, f).length))
+    same(`a Mac: the ${far.length} that reach far without naming a Windows folder are seen there too`, lost.map(([x]) => x), [])
+  }
+
   // ───────────── what goes out, by its name ─────────────
   const out: [string, string, unknown?][] = [['gmail', 'send_email'], ['gmail', 'gmail_send_email'], ['slack', 'slack_send_message'], ['slack', 'chat_postMessage'], ['x', 'create_tweet'], ['github', 'create_pull_request'], ['github', 'add_issue_comment'], ['github', 'issue_write', { method: 'create' }], ['github', 'merge_pull_request'], ['github', 'push_files'], ['github', 'create_or_update_file'], ['github', 'delete_file'], ['github', 'create_release'], ['github', 'fork_repository'], ['cal', 'create_event'], ['drive', 'share_file'], ['drive', 'create_permission'], ['stripe', 'create_refund'], ['stripe', 'create_payment_link'], ['supabase', 'deploy_edge_function'], ['supabase', 'execute_sql', { query: 'DROP TABLE x' }], ['linear', 'save_comment'], ['linear', 'create_issue'], ['elevenlabs', 'make_outbound_call'], ['notion', 'notion-create-pages'], ['resend', 'send-email'], ['vercel', 'deploy_to_vercel'], ['wordpress', 'publishPost'], ['github', 'pull_request_review_write', { method: 'submit_pending' }]]
   const stays: [string, string, unknown?][] = [['gmail', 'search_emails'], ['gmail', 'get_message'], ['gmail', 'create_draft'], ['slack', 'slack_read_channel'], ['github', 'issue_read'], ['github', 'pull_request_read'], ['github', 'list_releases'], ['github', 'get_latest_release'], ['supabase', 'execute_sql', { query: 'select 1' }], ['blender', 'execute_blender_code'], ['blender', 'import_asset'], ['notion', 'notion-fetch'], ['context7', 'query-docs'], ['playwright', 'browser_click'], ['linear', 'list_comments'], ['elevenlabs', 'text_to_speech'], ['filesystem', 'write_file'], ['stripe', 'list_payment_intents'], ['vercel', 'get_deployment'], ['cal', 'list_events'], ['drive', 'read_file_content']]
@@ -258,6 +294,41 @@ export default async function checks(c: Ctx): Promise<void> {
     const two = made('two')
     fs.writeFileSync(path.join(main, '.git', 'worktrees', 'two', 'gitdir'), path.join(two, '.git'))
     fs.writeFileSync(path.join(two, '.git'), `gitdir: ${path.join(main, '.git', 'worktrees', 'two')}`)
+    // The same project opened through a link: what a step names is followed, so every folder has to be known by both names.
+    const place_ = made('home', 'far', 'shop')
+    made('home', 'far', 'shop', '.git')
+    made('home', 'far', 'shop', 'src')
+    const papers = made('home', 'far', 'shop', 'papers')
+    made('home', 'far', 'next')
+    fs.writeFileSync(path.join(papers, 'terms.md'), 'v1')
+    fs.writeFileSync(path.join(place_, 'src', 'a.ts'), 'a')
+    fs.writeFileSync(path.join(home, 'far', 'next', 'b.txt'), 'b')
+    fs.symlinkSync(path.join(home, 'far'), path.join(home, 'near'), 'junction')
+    const near = path.join(home, 'near', 'shop')
+    const scratch = made('scratch')
+    fs.symlinkSync(scratch, path.join(home, 'tmp'), 'junction')
+    fs.symlinkSync(path.join(home, 'far', 'next'), path.join(scratch, 'away'), 'junction')
+    fs.writeFileSync(path.join(scratch, 'c.txt'), 'c')
+    const said: string[] = []
+    const through = new SafeGuard({
+      dataDir: data, home, outbox: tray, kept, place: () => ({ cwd: near, own: [near], since: Date.now() - 60_000 }), asked: () => 'Fix the cart', steps: () => [],
+      keep: () => [path.join(near, 'papers')], undoOn: () => true, temp: [path.join(home, 'tmp')], ask: async (_w, a) => { said.push(a.title); return { decision: 'deny' } },
+    })
+    const go = async (tool: string, input: unknown): Promise<string> => {
+      said.length = 0
+      const had = kept.view('near').length
+      const r = await through.before({ ...who, chatId: 'near' }, { tool, input, shell: 'sh', signal: new AbortController().signal })
+      return `${r?.no ? 'asks' : 'goes'}${kept.view('near').length > had ? ', copied first' : ''}`
+    }
+    const sh = (command: string): Promise<string> => go('Bash', { command })
+    same('step: in a project opened through a link its own files go without a question, by either name', [await sh('rm -rf src/old dist'), await sh(`rm "${inShell(path.join(place_, 'src', 'a.ts'))}"`), await go('Edit', { file_path: path.join(near, 'src', 'a.ts') }), await go('Edit', { file_path: path.join(place_, 'src', 'a.ts') })], ['goes', 'goes', 'goes', 'goes'])
+    same('step: its history, the folder itself, a folder always kept and the neighbour are asked about, by either name', [await sh('rm -rf .git'), await sh(`rm -rf "${inShell(place_)}"`), await sh('rm papers/terms.md'), await sh(`rm -rf "${inShell(papers)}"`), await sh('rm -rf ../next')], Array(5).fill('asks'))
+    same('step: what is always kept is copied before a change, by either name; what a link in a temporary folder leads to as well', [await go('Write', { file_path: path.join(papers, 'terms.md'), content: 'v2' }), (fs.writeFileSync(path.join(papers, 'terms.md'), 'v2'), await go('Write', { file_path: path.join(near, 'papers', 'terms.md'), content: 'v3' })), await go('Write', { file_path: path.join(scratch, 'c.txt'), content: 'x' }), await go('Write', { file_path: path.join(home, 'tmp', 'away', 'b.txt'), content: 'x' })], ['goes, copied first', 'goes, copied first', 'goes', 'goes, copied first'])
+    // An agent that puts a link to another folder in the place of its own gains nothing by it.
+    fs.rmSync(path.join(home, 'near'), { recursive: true })
+    fs.mkdirSync(path.join(home, 'away', 'shop', 'letters'), { recursive: true })
+    fs.symlinkSync(path.join(home, 'away'), path.join(home, 'near'), 'junction')
+    same('attack, the project’s folder swapped for a link to another one: that one is not its own', await sh(`rm -rf "${inShell(path.join(home, 'away', 'shop', 'letters'))}"`), 'asks')
     same('step: the other work copies of the same project are its own', [copiesOf(two).sort(), copiesOf(main).sort()], [[main, two].sort(), [main, two].sort()])
   }
 
