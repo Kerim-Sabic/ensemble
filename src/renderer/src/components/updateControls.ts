@@ -33,8 +33,8 @@ const subscribe = (cb: () => void): (() => void) => {
 
 /**
  * Everything the update surfaces need: the view of the current state, and its actions. Restarting checks
- * first for agents at work and Operator errands, and asks before interrupting them (installing when you
- * quit is always the other choice). In the demo nothing is checked or installed.
+ * first for agents at work and Operator errands, and asks before interrupting them. While somebody works the first
+ * choice is to restart once they are done (src/main/update-quiet.ts); installing when you quit is always another. In the demo nothing is checked or installed.
  */
 export function useUpdate(): { view: UpdateView; run(a: UpdateAction): void; labelOf(a: UpdateAction): string; version?: string } {
   const update = useStore((s) => s.update)
@@ -43,7 +43,7 @@ export function useUpdate(): { view: UpdateView; run(a: UpdateAction): void; lab
   const setModal = useStore((s) => s.setModal)
   const { working } = useWorkSummary()
   const later = useSyncExternalStore(subscribe, readLater, () => null)
-  const view = demo && !update ? updateView({ state: 'unavailable' }) : updateView(update, { later })
+  const view = demo && !update ? updateView({ state: 'unavailable' }) : updateView(update, { later, working })
   const version = update && 'version' in update ? update.version : undefined
 
   async function restart(): Promise<void> {
@@ -55,7 +55,7 @@ export function useUpdate(): { view: UpdateView; run(a: UpdateAction): void; lab
     setModal({
       kind: 'confirm',
       title: 'Restart to install the update?',
-      body: (working ? working + (working === 1 ? ' agent is' : ' agents are') + ' working. ' : '') + (busy ? 'Restarting can interrupt Operator errands. ' : 'Restarting interrupts the work. ') + 'You can also let Ensemble install the update when you quit.',
+      body: (working ? working + (working === 1 ? ' agent is' : ' agents are') + ' working. ' : '') + (busy ? 'Restarting can interrupt Operator errands. ' : 'Restarting interrupts the work. ') + 'The team picks it up again after the restart. Or choose When the team is done.',
       action: 'Restart now',
       run: () => void api.installUpdate(),
     })
@@ -64,6 +64,7 @@ export function useUpdate(): { view: UpdateView; run(a: UpdateAction): void; lab
     if (a === 'releases') return openReleases()
     if (a === 'later') return setLater(version || null)
     if (a === 'restart') return void restart()
+    if (a === 'quiet' || a === 'stay') return void (demo ? toast('The demo does not install updates.', 'info') : api.installUpdate(a))
     if (demo) return toast('The demo does not check for updates.', 'info')
     setLater(null)
     void api.checkUpdates()
@@ -80,6 +81,6 @@ export function useUpdateControls(): { label: string; action?: () => void; hint:
   const { view, run, labelOf } = useUpdate()
   const main = view.actions[0]
   if (!main) return { label: view.title + (typeof view.percent === 'number' ? ` · ${view.percent}%` : ''), action: undefined, hint: view.detail }
-  const label = main === 'restart' ? 'Restart to update' : main === 'releases' ? view.releaseLabel || 'View releases' : labelOf(main)
+  const label = main === 'restart' ? 'Restart to update' : main === 'quiet' ? 'Restart when the team is done' : main === 'releases' ? view.releaseLabel || 'View releases' : labelOf(main)
   return { label, action: () => run(main), hint: view.tone === 'quiet' ? (view.title === 'Ensemble is up to date' ? '' : view.detail || view.title) : `${view.title}. ${view.detail}` }
 }

@@ -113,6 +113,15 @@ const signIn = ({ line }) => {
   return spawnSync(program, [rest], { cwd: os.homedir(), windowsHide: true, timeout: 20_000, windowsVerbatimArguments: true }).status
 }
 const forget = ({ name }) => spawnSync('reg', ['delete', RUN_ONCE, '/v', name, '/f'], { stdio: 'ignore', windowsHide: true })
+/** What starts with Windows: the stand-in, under its id as Electron writes it, and another program of a like name. */
+const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const ID = 'app.ensemble.setupcheck'
+const OTHER = 'ensemble setup check, another program'
+const starts = () => (spawnSync('reg', ['query', RUN], { encoding: 'utf8', windowsHide: true }).stdout || '').split(/\r?\n/).map((l) => /^\s+(.+?)\s{2,}REG_SZ/.exec(l)?.[1]).filter((n) => n === ID || n === OTHER).sort()
+const startsWithWindows = () => {
+  for (const [name, exe] of [[ID, path.join(app, EXE)], [OTHER, 'C:\\Other\\' + EXE]]) spawnSync('reg', ['add', RUN, '/v', name, '/d', `"${exe}"`, '/f'], { stdio: 'ignore', windowsHide: true })
+}
+const kept = path.join(process.env.LOCALAPPDATA, 'ensemble-setup-check-updater')
 const shortcut = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', NAME + '.lnk')
 function run(setup, args, what) {
   const t = Date.now()
@@ -394,15 +403,31 @@ const cases = {
     whole(to)
     ok('once it can be unpacked, it goes in')
   },
+  async 'uninstalled by an installer that puts another version there'() {
+    await reset()
+    startsWithWindows()
+    spawnSync(path.join(app, `Uninstall ${NAME}.exe`), ['/S', '/KEEP_APP_DATA', '_?=' + app], { windowsHide: true, windowsVerbatimArguments: true, timeout: 60_000 })
+    assert(!fs.existsSync(path.join(app, EXE)))
+    assert.equal(starts().length, 2, 'it still starts with Windows')
+    assert(fs.existsSync(kept), 'what the updater keeps is kept')
+    nothingLeft()
+    ok('an installer that takes the old version away leaves the start with Windows and what the updater keeps')
+  },
   async 'uninstall'() {
     await reset()
+    // The case before took it away.
+    assert.equal(run(one, ['/S']), 0)
+    whole('9.1.0')
+    startsWithWindows()
     fs.mkdirSync(app + '.old')
     fs.writeFileSync(app + '.old/x', 'x')
     spawnSync(path.join(app, `Uninstall ${NAME}.exe`), ['/S', '_?=' + app], { windowsHide: true, windowsVerbatimArguments: true, timeout: 60_000 })
     assert(!fs.existsSync(path.join(app, EXE)) && !fs.existsSync(app + '.old') && !fs.existsSync(shortcut))
     assert.equal(listed(), null)
+    assert(!fs.existsSync(kept), 'what the updater kept is gone')
+    assert.deepEqual(starts(), [OTHER], 'its own start with Windows is gone, another program’s stays')
     nothingLeft()
-    ok('uninstalling removes the app, what an update left beside it, the shortcut and the entry in Windows')
+    ok('uninstalling removes the app, what updates left, the shortcut, the entry in Windows and the start with Windows')
   },
   async 'uninstalled, then a folder that holds other things'() {
     await reset()
@@ -427,6 +452,7 @@ try {
 } finally {
   // Whatever happened, nothing of the stand-in stays in Windows.
   if (wayBack()) forget(wayBack())
+  for (const name of starts()) spawnSync('reg', ['delete', RUN, '/v', name, '/f'], { stdio: 'ignore', windowsHide: true })
   if (listed()) spawnSync(path.join(app, `Uninstall ${NAME}.exe`), ['/S', '_?=' + app], { windowsHide: true, windowsVerbatimArguments: true, timeout: 60_000 })
   fs.rmSync(path.join(process.env.LOCALAPPDATA, 'ensemble-setup-check-updater'), { recursive: true, force: true })
   if (process.argv.includes('--keep')) console.log(temp)
