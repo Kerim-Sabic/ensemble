@@ -1,4 +1,4 @@
-import { ASK_AGAIN_NOTE, DECIDE_NOTE, GO_ON_NOTE, TONGUE, chosenLines, decideIntent, endsAsking, forTongue, readChosen, toldOf, unknownTongue } from '@shared/decide'
+import { ASK_AGAIN_NOTE, DECIDE_NOTE, GO_ON_NOTE, JUDGE, chosenLines, decideIntent, endsAsking, forJudge, readChosen, toJudge, toldOf } from '@shared/decide'
 import { conversational } from '@shared/conversation'
 import type { Aside } from '@shared/job'
 import type { Account, Chat } from '@shared/types'
@@ -35,10 +35,13 @@ export class YouDecide {
     this.asked.set(chat.id, turn)
     const said = decideIntent(typed)
     if (said) return this.apply(chat, said)
-    if (!unknownTongue(typed)) return
-    void this.host.judge(TONGUE, forTongue(typed)).then((answer) => {
+    if (!toJudge(typed)) return
+    // The work has begun already and waits for nothing here. No answer, or an unclear one: everything stays as it is.
+    const was = !!chat.youDecide
+    void this.host.judge(JUDGE, forJudge(typed)).then((answer) => {
       const told = toldOf(answer)
-      if (told && this.asked.get(chat.id) === turn) this.apply(chat, told)
+      // A later message, or the switch pressed in the meantime, counts more.
+      if (told && this.asked.get(chat.id) === turn && !!chat.youDecide === was) this.apply(chat, told)
     }, () => undefined)
   }
 
