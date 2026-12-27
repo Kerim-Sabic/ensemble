@@ -402,7 +402,7 @@ function Section({ title, bare, quiet, children }: { title: string; bare?: boole
 }
 
 /** What almost nobody needs, at the foot of its page: one of these a page, never away. A search looks through it too. */
-function More({ children }: { children: ReactNode }) {
+function More({ label = 'More', children }: { /** What is in it, where that is more than odds and ends. */ label?: string; children: ReactNode }) {
   const { q } = useContext(FindCtx)
   const wanted = !!useContext(UnfoldCtx)?.more
   const [open, setOpen] = useState(wanted)
@@ -414,7 +414,7 @@ function More({ children }: { children: ReactNode }) {
     <div className="mt-6">
       <button type="button" data-st-more aria-expanded={open} onClick={() => setOpen(!open)} className="-ml-2 flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
         <ChevronRight aria-hidden className={cn('size-3.5 text-ink-3 transition-transform', open && 'rotate-90')} />
-        More
+        {label}
       </button>
       {open && <div className="mt-3">{children}</div>}
     </div>
@@ -736,80 +736,80 @@ export function SettingsDialog() {
               <Cost onMore={() => setDetail(true)} />
             </Found>
           </Section>
-          <Section title="Team">
-              <SRow label="Team lead" hint="Who you talk to. The lead plans and hands work to the others.">
-                <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
-              </SRow>
-              <SRow label="Use idle accounts" wide={!!chatHere}
-                hint="Gives work to accounts that are free, to save the lead’s allowance.">
-                <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
-              </SRow>
-              <div>
-              <SRow label="Extra agents per chat" hint="How many helpers a chat may start. They use your allowance.">
-                <Picker<string>
-                  value={String(settings.maxAgents)}
-                  width={230}
-                  options={[
-                    { value: '-1', label: 'Ensemble decides', hint: 'More when accounts have allowance to spare, fewer when they are short' },
-                    { value: '0', label: 'None', hint: 'Only the accounts work' },
-                    { value: '4', label: 'Up to 4' },
-                    { value: '8', label: 'Up to 8' },
-                    { value: '12', label: 'Up to 12' },
-                    { value: '16', label: 'Up to 16', hint: 'Uses allowance quickly' },
-                  ]}
-                  onChange={(v) => set({ maxAgents: Number(v) })}
-                />
-              </SRow>
-              {/* What this computer can carry now, as the engine measured it. Nothing until it has. */}
-              {capacity?.text && <p className="-mt-1.5 pb-3 text-[12px] leading-snug text-ink-3">{capacity.text}</p>}
-              </div>
-          </Section>
-          <Section title="Models and allowance">
-              <SRow label="Model" hint={lead ? `${lead.name} runs ${lead.model ? prettyModel(lead.model) : settings.smartModels ? 'the best its allowance can afford' : 'its usual model'}. Each account has its own: open it under Accounts.` : 'Each account has its own.'}>
-                {lead && (
-                  <Button size="sm" onClick={() => setModal({ kind: 'account', id: lead.id })}>
-                    Choose…
-                  </Button>
-                )}
-              </SRow>
-              <SRow
-                label="Choose models by allowance"
-                hint="Each account steps down to a lighter model when its allowance runs short."
-              >
-                <Toggle checked={settings.smartModels} onChange={(smartModels) => set({ smartModels })} label="Choose models by allowance" />
-              </SRow>
-              <SRow
-                label="Hand over when an account runs out"
-                hint="The work moves to another account by itself. Off, you are asked."
-              >
-                <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
-              </SRow>
-              <SRow label="When there is room" hint="Your list of what can wait, done with allowance that would run out unused.">
-                <WishSwitch />
-              </SRow>
-              <SRow
-                label="Saving allowance"
-                hint={
-                  settings.economy === 'quality'
-                    ? 'Every agent runs the strongest model it can afford. Uses allowance fastest.'
-                    : settings.economy === 'saver'
-                      ? 'Simple work starts on a mid-sized model and steps up when that is not enough. Only the lead keeps the strongest. Uses the least allowance.'
-                      : 'Simple work starts on a mid-sized model and steps up when that is not enough. For the rest the lead runs the strongest, and Ensemble learns what each job needs.'
-                }
-              >
-                <Segmented<Settings['economy']>
-                  value={settings.smartModels ? settings.economy : 'quality'}
-                  onChange={(economy) => set({ economy, smartModels: true })}
-                  options={[
-                    { value: 'saver', label: 'Save most' },
-                    { value: 'auto', label: 'Ensemble decides' },
-                    { value: 'quality', label: 'Best quality' },
-                  ]}
-                />
-              </SRow>
-          </Section>
-          <OperatorSettings Section={Section} Row={SRow} showComputer={looked.has('The Operator’s computer')} />
-          <More>
+          <More label="Team lead, models, the Operator and limits">
+            <Section title="Team">
+                <SRow label="Team lead" hint="Who you talk to. The lead plans and hands work to the others.">
+                  <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
+                </SRow>
+                <SRow label="Use idle accounts" wide={!!chatHere}
+                  hint="Gives work to accounts that are free, to save the lead’s allowance.">
+                  <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
+                </SRow>
+                <div>
+                <SRow label="Extra agents per chat" hint="How many helpers a chat may start. They use your allowance.">
+                  <Picker<string>
+                    value={String(settings.maxAgents)}
+                    width={230}
+                    options={[
+                      { value: '-1', label: 'Ensemble decides', hint: 'More when accounts have allowance to spare, fewer when they are short' },
+                      { value: '0', label: 'None', hint: 'Only the accounts work' },
+                      { value: '4', label: 'Up to 4' },
+                      { value: '8', label: 'Up to 8' },
+                      { value: '12', label: 'Up to 12' },
+                      { value: '16', label: 'Up to 16', hint: 'Uses allowance quickly' },
+                    ]}
+                    onChange={(v) => set({ maxAgents: Number(v) })}
+                  />
+                </SRow>
+                {/* What this computer can carry now, as the engine measured it. Nothing until it has. */}
+                {capacity?.text && <p className="-mt-1.5 pb-3 text-[12px] leading-snug text-ink-3">{capacity.text}</p>}
+                </div>
+            </Section>
+            <Section title="Models and allowance">
+                <SRow label="Model" hint={lead ? `${lead.name} runs ${lead.model ? prettyModel(lead.model) : settings.smartModels ? 'the best its allowance can afford' : 'its usual model'}. Each account has its own: open it under Accounts.` : 'Each account has its own.'}>
+                  {lead && (
+                    <Button size="sm" onClick={() => setModal({ kind: 'account', id: lead.id })}>
+                      Choose…
+                    </Button>
+                  )}
+                </SRow>
+                <SRow
+                  label="Choose models by allowance"
+                  hint="Each account steps down to a lighter model when its allowance runs short."
+                >
+                  <Toggle checked={settings.smartModels} onChange={(smartModels) => set({ smartModels })} label="Choose models by allowance" />
+                </SRow>
+                <SRow
+                  label="Hand over when an account runs out"
+                  hint="The work moves to another account by itself. Off, you are asked."
+                >
+                  <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
+                </SRow>
+                <SRow label="When there is room" hint="Your list of what can wait, done with allowance that would run out unused.">
+                  <WishSwitch />
+                </SRow>
+                <SRow
+                  label="Saving allowance"
+                  hint={
+                    settings.economy === 'quality'
+                      ? 'Every agent runs the strongest model it can afford. Uses allowance fastest.'
+                      : settings.economy === 'saver'
+                        ? 'Simple work starts on a mid-sized model and steps up when that is not enough. Only the lead keeps the strongest. Uses the least allowance.'
+                        : 'Simple work starts on a mid-sized model and steps up when that is not enough. For the rest the lead runs the strongest, and Ensemble learns what each job needs.'
+                  }
+                >
+                  <Segmented<Settings['economy']>
+                    value={settings.smartModels ? settings.economy : 'quality'}
+                    onChange={(economy) => set({ economy, smartModels: true })}
+                    options={[
+                      { value: 'saver', label: 'Save most' },
+                      { value: 'auto', label: 'Ensemble decides' },
+                      { value: 'quality', label: 'Best quality' },
+                    ]}
+                  />
+                </SRow>
+            </Section>
+            <OperatorSettings Section={Section} Row={SRow} showComputer={looked.has('The Operator’s computer')} />
             <Section title="Goals">
               <SRow label="Rounds before it stops and asks" hint="How often the lead retries an unfinished goal before asking you.">
                 <Picker<string>

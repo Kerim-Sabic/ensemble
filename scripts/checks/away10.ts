@@ -308,6 +308,9 @@ async function back(c: Ctx, hub: Hub, dir: string): Promise<void> {
   void hub.dispose().catch(() => undefined)
   const next = path.join(root, 'data-2')
   fs.cpSync(dir, next, { recursive: true, filter: (f) => !/cortex|\.sqlite/.test(f) })
+  // The same folder, last touched two days ago: for the end.
+  const late = path.join(root, 'data-3')
+  fs.cpSync(dir, late, { recursive: true, filter: (f) => !/cortex|\.sqlite/.test(f) })
   // The countdown is a minute; here long enough to look at.
   pace.wait = (ms) => (ms === 60_000 ? 1500 : ms / FAST)
   const hub2 = await open(next)
@@ -355,4 +358,21 @@ async function back(c: Ctx, hub: Hub, dir: string): Promise<void> {
   check('away: only a report is held back for allowance: the job waits for the refill, and the chat says whose and until when', new RegExp(`^${h.lead.name} is out of allowance\\. Goes on by itself at `).test(says()) && h.program(h.lead).heard.length === read, says())
   hub2.stop(h.chat.id)
   void hub2.dispose().catch(() => undefined)
+
+  // Opened again after two days, to look something up: nothing starts by itself but what was handed over.
+  const then = new Date(Date.now() - 2 * 86400e3)
+  for (const e of fs.readdirSync(late, { recursive: true, withFileTypes: true })) if (e.name === 'steps.log') fs.utimesSync(path.join(e.parentPath, e.name), then, then)
+  const count = new Map([given, kept, no].map((r) => [r, r.program(r.lead).heard.length]))
+  pace.wait = (ms) => ms / FAST
+  const hub3 = await open(late)
+  const now = (r: Room): Job => hub3.engine.jobs.lastOf(r.chat.id)!
+  const since = (r: Room): number => r.program(r.lead).heard.length - count.get(r)!
+  await c.until('the one that was handed over goes on after two days too', () => since(given) > 0)
+  await wait(400)
+  same('away: cut off more than a day ago, it waits for a press and says why; what was handed over goes on', [[given, kept, no].map((r) => now(r).state), since(kept), since(no), /more than a day ago, so it waits for you/.test(now(kept).why || '')], [['working', 'paused', 'paused'], 0, 0, true])
+  await hub3.engine.api.jobResume(now(kept).id)
+  await c.until('resumed after two days', () => since(kept) > 0)
+  same('away: one press, and it goes on', [now(kept).state, since(kept)], ['working', 1])
+  for (const r of [given, kept, no]) hub3.stop(r.chat.id)
+  void hub3.dispose().catch(() => undefined)
 }

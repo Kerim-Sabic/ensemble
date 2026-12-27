@@ -124,14 +124,15 @@ export function CortexView() {
         <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3" title={info.path} data-cortex-library>
           {info.name} · {info.notes.toLocaleString()} notes · checked {ago(info.indexedAt)}
         </span>
-        <button data-cortex-search-button aria-label="Search the notes"
+        {/* The map has its own field to find a note on it: two on one page are one too many. Ctrl K works all the same. */}
+        {!(page === 'map' && tab === 'graph') && <button data-cortex-search-button aria-label="Search the notes"
           onClick={() => setSearch(true)}
           className="no-drag flex h-8 w-[280px] max-w-[34%] items-center gap-2 rounded-[10px] bg-surface px-3 text-[13px] text-ink-3 shadow-card transition-colors hover:text-ink-2"
         >
           <Search className="size-[15px]" />
           <span className="flex-1 text-left">Search the notes</span>
           <Kbd>Ctrl K</Kbd>
-        </button>
+        </button>}
         <IconButton label="Bring in notes from Obsidian" onClick={() => setImport(true)}>
           <FolderInput className="size-[15px]" />
         </IconButton>
