@@ -74,7 +74,7 @@ export default async function (c: Ctx): Promise<void> {
     const names = [...win.files.keys()].map((f) => path.relative(source, f).replace(/\\/g, '/'))
     check('the search goes through the window, from its first file to its last', names.includes('renderer/src/components/chat/Composer.tsx') && names.includes('shared/iui.ts') && win.packages.has('react'), String(names.length))
     same('the window opens without the library that colours code', [...win.packages].filter((p) => /highlight|lowlight/.test(p)), [])
-    const late = ['Later', 'Dialogs', 'ConnectorsDialog', 'ReviewDialog', 'DeliverablesDialog', 'ImportDialog', 'studio/StudioDialog', 'studio/FilmPlanner', 'cortex/BringKnowledge', 'settings/Storage', 'cortex/Editor', 'cortex/graph/CortexGraph', 'stage/Views', 'NowView', 'LibraryView', 'cortex/CortexView', 'watches/InboxView', 'away/AwayView']
+    const late = ['Later', 'Dialogs', 'ConnectorsDialog', 'ReviewDialog', 'DeliverablesDialog', 'ImportDialog', 'studio/StudioDialog', 'studio/FilmPlanner', 'cortex/BringKnowledge', 'settings/Storage', 'cortex/Editor', 'cortex/graph/CortexGraph', 'stage/Views', 'NowView', 'LibraryView', 'cortex/CortexView', 'watches/InboxView', 'away/AwayView', 'live/LiveHub', 'sources/SourcesView', 'phone/PhonePanel']
     same('and without the dialogs nobody has opened', late.filter((n) => names.includes(`renderer/src/components/${n}.tsx`)), [])
     check('our own code in it stays within its measure', kB(win) <= WINDOW_KB, `${kB(win)} kB of ${WINDOW_KB}`)
     // Fading the start page's large picture takes 12 MB of graphics memory, and keeps it: its words fade, the picture is there.
@@ -124,15 +124,15 @@ export default async function (c: Ctx): Promise<void> {
     ].map((x) => JSON.stringify(x)).join('\n'))
     const p = fs.promises as unknown as Record<string, (...a: unknown[]) => unknown>
     const calls = ['stat', 'readdir', 'open'], were = calls.map((n) => p[n]!)
-    let n = 0
-    calls.forEach((name, i) => { p[name] = (...a) => { n++; return were[i]!.apply(fs.promises, a) } })
+    let n = 0, looked = 0
+    calls.forEach((name, i) => { p[name] = (...a) => { n++; if (String(a[0]).includes('rollout-')) looked++; return were[i]!.apply(fs.promises, a) } })
     try {
       const found = (await lookElsewhere({ home, known: new Set(), cwd: shop })).map((t) => t.title).sort()
       same('a folder’s page finds what was begun there in another app', found, ['Fix table 0', 'Fix table 40', 'Fix table 80'])
-      const before = n
-      n = 0
+      const before = n, all = looked
+      n = looked = 0
       same('shown again, it says the same without what is known by now', (await lookElsewhere({ home, known: new Set([uuid(40)]), cwd: shop })).map((t) => t.title).sort(), ['Fix table 0', 'Fix table 80'])
-      check('and does not go through all the files again', n <= 12 && before > 120, `${before} disk calls, then ${n}`)
+      check('and does not go through all the files again', looked === 0 && all >= 120 && n <= 24, `${before} disk calls, ${all} of them for the 120 files, then ${n} and ${looked}`)
     } finally { calls.forEach((name, i) => { p[name] = were[i]! }) }
 
     // ───── while nobody works ─────

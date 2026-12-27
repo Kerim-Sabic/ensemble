@@ -10,6 +10,7 @@ import known100 from './known100'
 import warm100 from './warm100'
 import lead100 from './lead100'
 import tune10 from './tune10'
+import long100 from './long100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -71,6 +72,7 @@ import preview90 from './preview90'
 import point10 from './point10'
 import look90 from './look90'
 import phone10 from './phone10'
+import onphone10 from './onphone10'
 import thing10 from './thing10'
 import versions90 from './versions90'
 import made90 from './made90'
@@ -132,12 +134,15 @@ import safe10 from './safe10'
 import { rehearseTwenty } from './rehearse10'
 import { rehearseChat, rehearseMore } from './rehearse10-more'
 import swift100 from './swift100'
+import after10 from './after10'
+import tests10 from './tests10'
 import ownfile10 from './ownfile10'
 import { culprit10asked, culprit10reading, culprit10real } from './culprit10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import four10 from './four10'
 import noted100 from './noted100'
+import hand100 from './hand100'
 import recall from './recall'
 import inboxui from './inboxui'
 import links from './links'
@@ -213,7 +218,7 @@ import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
 import { laterApp, laterFence, laterNights, laterRules } from './later10'
-import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, sweeps as runnerSweeps } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, slow as runnerSlow, sweeps as runnerSweeps } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -225,6 +230,7 @@ import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
 import backAgain from './cleanup82-back'
 import browser652 from './browser652'
+import { better100 } from './better100'
 import modelRefresh from './model-refresh'
 
 export const CHECKS: [string, Checks][] = [
@@ -337,6 +343,8 @@ export const CHECKS: [string, Checks][] = [
   ['rehearse10 in a chat: the question at once and the sentence after it', rehearseChat],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
+  ['after10: one list of what is added to the answer of an edit or a command', after10],
+  ['tests10: the tests of a change run beside the work', tests10],
   ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
   ['culprit10: reads the changes and finds one among many in few runs', culprit10reading],
   ['culprit10 for real: made-up projects with one planted fault, and when it keeps quiet', culprit10real],
@@ -352,6 +360,7 @@ export const CHECKS: [string, Checks][] = [
   ['memory with receipts', recall],
   ['four10: four places with everything of before in them and every setting found by the words people use', four10],
   ['noted100: what was corrected once is known next time', noted100],
+  ['hand100: it learns from what the person changes by hand', hand100],
   ['watches and inbox in the window', inboxui],
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
@@ -359,6 +368,7 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: the app opens every page itself and says what is broken (look90)', look90],
   ['what a job made: one answer for every job (thing10)', thing10],
   ['the phone shows what a job made and never asks for an OK without it (phone10)', phone10],
+  ['a result opens on a phone in the same network, and nothing else does (onphone10)', onphone10],
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
@@ -463,6 +473,7 @@ export const CHECKS: [string, Checks][] = [
   ['codexsave100: ChatGPT’s own program summarises earlier, and is handed back what matters (the real program, a scripted model)', codexsave100],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
+  ['long100: after a summary a chat’s own past is one search away', long100],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
   ['warm100: a large conversation at rest is kept at hand, and a new chat is briefed alike in every folder of one kind', warm100],
   ['lead100: a plain request starts on the mid-sized model, steps up for good at the first sign, and a picked model is never touched', lead100],
@@ -502,6 +513,7 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
   ['runner10 edges: a lost parent and hours alone and sleepers', runnerEdges],
+  ['runner10 slow: a full computer and what a command left behind', runnerSlow],
   ['running10: everything that runs in one list and it says that it stopped', running10],
   ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
@@ -522,6 +534,7 @@ export const CHECKS: [string, Checks][] = [
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
+  ['better100: a guide for the kind of thing that is asked for', better100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
   ['find10 reads: days and kinds and small words, and the order of the list', findReads],
   ['find10 finds: everything in one list, nothing that is gone, and away again', findFinds],

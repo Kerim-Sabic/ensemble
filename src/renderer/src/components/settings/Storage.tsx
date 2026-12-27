@@ -91,6 +91,7 @@ function CacheRow({ p }: { p: Pile }) {
 
 function PieceRow({ x, others }: { x: Piece; others: DiskView['others'] }) {
   const toast = useStore((s) => s.toast)
+  const bin = useStore((s) => (s.env.platform === 'darwin' ? 'Trash' : 'recycle bin'))
   const [busy, setBusy] = useState<string | null>(null)
   const act = async (what: string, f: () => Promise<{ ok: boolean; words: string }>): Promise<void> => {
     setBusy(what)
@@ -123,8 +124,8 @@ function PieceRow({ x, others }: { x: Piece; others: DiskView['others'] }) {
           </Button>
         )}
         {x.offer && (
-          <Button size="sm" variant="ghost" disabled={!!busy} aria-label={`Put ${x.name} into the recycle bin`} onClick={() => void act('trash', () => api.storageTrash(x.id))}>
-            {busy === 'trash' ? <Spinner className="size-3" /> : <Trash2 aria-hidden className="size-3.5" />} Recycle bin
+          <Button size="sm" variant="ghost" disabled={!!busy} aria-label={`Put ${x.name} into the ${bin}`} onClick={() => void act('trash', () => api.storageTrash(x.id))}>
+            {busy === 'trash' ? <Spinner className="size-3" /> : <Trash2 aria-hidden className="size-3.5" />} {bin === 'Trash' ? bin : 'Recycle bin'}
           </Button>
         )}
       </div>

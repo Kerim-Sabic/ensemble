@@ -38,6 +38,10 @@ export interface NoteSource {
   quote?: string
   /** What proved it, for a proven note ("Tests passed", "A fresh checker confirmed the goal"). */
   proof?: string
+  /** Learned from what the person did, not said (src/main/by-hand.ts): what it is about, in which file, and what they did. */
+  slot?: string
+  from?: string
+  how?: 'change' | 'choice' | 'return'
   at: number
 }
 
@@ -168,6 +172,7 @@ export function receiptLine(n: ReceiptNote, nameOf: (id: string) => string = (id
   const s = n.source
   const when = dayLabel(s?.at || n.createdAt)
   const where = s?.chatTitle ? ` in ${s.chatTitle}` : ''
+  if (s?.by === 'hand') return `${s.how === 'choice' ? 'From the version you took' : s.how === 'return' ? `From the older version of ${s.from} you brought back` : `From your change to ${s.from}`} on ${when}${where}.`
   switch (n.trust) {
     case 'user':
       return s?.by === 'you' && !s.quote ? `You added this on ${when}.` : s?.quote ? `You said this on ${when}${where}.` : `You confirmed this on ${when}.`

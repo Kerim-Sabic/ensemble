@@ -118,6 +118,6 @@ export function snippet(text: string, q: string[]): string {
 }
 
 /** One line per hit, for an agent: who said it, when, in which chat, and the words. */
-export function historyLines(hits: HistoryHit[], ago: (ts: number) => string): string {
-  return hits.map((h) => `${h.who === 'you' ? 'You' : h.who}, ${ago(h.ts)}, in "${h.title}" (row ${h.itemId}):\n${h.text}`).join('\n\n')
+export function historyLines(hits: HistoryHit[], ago: (ts: number) => string, here?: string): string {
+  return hits.map((h) => `${h.who === 'you' ? 'You' : h.who}, ${ago(h.ts)}, ${h.chatId === here ? 'earlier in this chat' : `in "${h.title}"`} (row ${h.itemId}):\n${h.text}`).join('\n\n')
 }

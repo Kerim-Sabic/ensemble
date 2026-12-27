@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { believe, type Believed } from '../../src/main/sure-time'
-import { readDrives } from '../../src/main/storage/drives'
+import { readDrives, readVolumes } from '../../src/main/storage/drives'
 import { online, precious } from '../../src/main/storage/guard'
 import { Reserve } from '../../src/main/storage/reserve'
 import { readJson, Saver, saveIo, writeJson } from '../../src/main/util'
@@ -48,6 +48,9 @@ export async function room(c: Ctx): Promise<void> {
     same('names a tidy person would give', ['The FINAL poster render (v2) 2026', 'Šuma čaj', 'con', '...', 'temp', 'Landing page for the new shop please, with a test'].map((x) => tidyName(x)), ['poster-render', 'suma-caj', 'work', 'work', 'temp', 'landing-page-shop'])
     const homes = ['D:\\code\\shop-app-wt-t3', 'D:\\code\\Shop App', 'C:\\x\\cinema']
     same('a project that has a home is found under any spelling, and never a task’s copy of it', [homeIn('the shop app', homes), homeIn('app shop', homes), homeIn('shop', homes), homeIn('', homes)], ['D:\\code\\Shop App', 'D:\\code\\Shop App', null, null])
+    const vol = (at: string, whole: string, o: Record<string, string> = {}): string => Object.entries({ 'Device Identifier': `${whole}s1`, 'Part of Whole': whole, 'Mount Point': at, 'File System Personality': 'APFS', Protocol: 'PCI-Express', 'Volume Read-Only': 'No', 'Device Location': 'Internal', 'Removable Media': 'Fixed', 'Solid State': 'Yes', ...o }).map(([k, v]) => `   ${`${k}:`.padEnd(27)}${v}`).join('\n')
+    const mac = [vol('/', 'disk3', { 'Volume Read-Only': 'Yes (read-only mount flag set)' }), vol('/Volumes/Work', 'disk3'), vol('/Volumes/Second', 'disk5', { 'Solid State': 'No' }), vol('/Volumes/Second too', 'disk5'), vol('/Volumes/Stick', 'disk6', { 'Device Location': 'External' }), vol('/Volumes/Setup', 'disk7', { Protocol: 'Disk Image' }), vol('/System/Volumes/VM', 'disk8')].join('\n\n**********\n\n')
+    same('a Mac: the system’s disk and a second one inside it, no volume that shares its room and nothing that can be pulled out', [readVolumes(mac), readVolumes('')], [[{ root: '/', ssd: true }, { root: '/Volumes/Second', ssd: false }], [{ root: '/', ssd: true }]])
     same('only what Windows lists as a real disk counts as a drive', readDrives('D|SSD\r\nC|SSD\r\nE|HDD\r\nnoise\r\n'), [{ root: 'D:\\', ssd: true }, { root: 'C:\\', ssd: true }, { root: 'E:\\', ssd: false }])
     check('the names on screen', driveName('c:\\x') === 'C:' && driveName('/Volumes/Big One/x') === '“Big One”' && noRoomWords('C:\\', 2 * GB, 4 * GB, 'the render') === 'Only 2.0 GB is free on C: and the render needs about 4.0 GB, so it was not made.')
     const file = (size: number, blocks: number) => ({ size, blocks, isFile: () => true })

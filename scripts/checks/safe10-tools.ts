@@ -10,7 +10,6 @@ import { small, type Small } from './runner10-kit'
 import { coveredBy } from '../../src/main/code/covers'
 import { onlyChecks } from '../../src/main/engine/still'
 import { editRules, shellRules } from '../../src/main/engine/shell-rights'
-import { tellTests } from '../../src/main/providers/claude'
 import { toolText } from '../../src/main/providers/types'
 import { changeFiles, finishEdits } from '../../src/main/safe/edits'
 import { Steps } from '../../src/main/undo/steps'
@@ -92,11 +91,6 @@ export default async function checks(c: Ctx): Promise<void> {
   const began = Date.now()
   same('tests: named after a change; none known, or no answer in time: nothing is said', [await coveredBy(map, shop, ['src/a.ts']), await coveredBy(map, shop, ['src/b.ts']), await coveredBy(map, shop, ['slow.ts'], 200), await coveredBy(map, shop, ['../x.ts'])], ['Tests that cover src/a.ts: tests/a.test.ts, tests/all.test.ts.', '', '', ''])
   check('tests: a map that hangs holds nobody up', Date.now() - began < 2000)
-  const o: Parameters<typeof tellTests>[0] = {}
-  tellTests(o, async (f) => (f === 'a' ? 'Tests that cover a: b.' : ''))
-  const hook = o.hooks!.PostToolUse![0]
-  const said = (f: string) => hook.hooks[0]({ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: f }, tool_response: {} } as never, undefined, { signal: new AbortController().signal })
-  same('tests: Claude hears it beside the answer, which stays as it is', [await said('a'), await said('b'), ['Edit', 'Write', 'Bash'].map((t) => new RegExp(`^(?:${hook.matcher})$`).test(t))], [{ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'Tests that cover a: b.' } }, {}, [true, true, false]])
 
   // ───────────── a result that still holds ─────────────
   same('reused: only a check and nothing else', [['npm test', 'npx tsc --noEmit -p tsconfig.node.json', 'cargo test 2>&1', 'node --test'].filter((x) => !onlyChecks(x, shop)), ['npm test && git push', 'npm test; rm x', 'npm test > out.txt', 'npm run deploy', 'npx eslint --fix .', 'npx vitest -u', 'npx playwright test e2e', 'npm test $X', 'echo hi', 'npm install', 'node build.js'].filter((x) => onlyChecks(x, shop))], [[], []])
@@ -191,9 +185,9 @@ export async function safe10chat(c: Ctx): Promise<void> {
     const go = async (to: string) => toolText(await tool()!.run({ changes: [{ path: 'src/price.ts', old: fs.readFileSync(path.join(shop, 'src/price.ts'), 'utf8').match(/return .+/)![0], new: `return ${to}` }] }, new AbortController().signal))
     chat.permission = 'edits'
     const done = await go('n * 2')
-    check('app: the change is made, and the tests that cover it are named', /Changed src\/price\.ts\. Tests that cover src\/price\.ts: tests\/price\.test\.ts/.test(done) && fs.readFileSync(path.join(shop, 'src/price.ts'), 'utf8').includes('n * 2'), done)
+    check('app: the change is made, and the tests that cover it are named', /Changed src\/price\.ts\.\nTests that cover src\/price\.ts: tests\/price\.test\.ts/.test(done) && fs.readFileSync(path.join(shop, 'src/price.ts'), 'utf8').includes('n * 2'), done)
     const turn = {}
-    same('app: after its own edit they are named once in a reply', [/tests\/price\.test\.ts/.test(await hub.edited(session, path.join(shop, 'src/price.ts'), turn)), await hub.edited(session, 'src/price.ts', turn)], [true, ''])
+    same('app: after its own edit they are named once in a reply', [/tests\/price\.test\.ts/.test(await hub.after(session, [{ tool: 'Edit', input: { file_path: path.join(shop, 'src/price.ts') } }], turn)), await hub.after(session, [{ tool: 'Edit', input: { file_path: 'src/price.ts' } }], turn)], [true, ''])
     chat.permission = 'ask'
     const asking = go('n * 3')
     const card = () => session.items.find((i) => i.kind === 'permission' && i.status === 'pending') as { requestId: string; title: string } | undefined

@@ -22,10 +22,14 @@ export async function planCopy(cwd: string, id: string, title: string, root?: st
   return { path: path.join(base, `${path.basename(repo.root)}-later-${id}`), branch: `later/${slug(title)}-${id}`, base: repo.branch, baseSha: repo.head, repo: repo.root, state: 'active', createdAt: Date.now() }
 }
 
-/** The same place in the copy as `cwd` is in the project. */
+/** The same place in the copy as `cwd` is in the project. Git names the project as the disk does: behind a link that is another path than the one the person opened. */
 export const inCopy = (wt: TaskWorktree, cwd: string): string => {
-  const rel = path.relative(wt.repo, path.resolve(cwd))
-  return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? wt.path : path.join(wt.path, rel)
+  const real = (): string => { try { return fs.realpathSync.native(cwd) } catch { return cwd } }
+  for (const at of [() => cwd, real]) {
+    const rel = path.relative(wt.repo, path.resolve(at()))
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) return path.join(wt.path, rel)
+  }
+  return wt.path
 }
 
 /** Makes it, or finds the one a try before made. Only called while nothing was worked on in it yet. Words: it could not be made. */

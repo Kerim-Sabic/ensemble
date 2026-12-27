@@ -48,8 +48,22 @@ if ($v.FileSystem -in 'NTFS','ReFS' -and "$($d.BusType)" -notin 'USB','1394','SD
 
 export const readDrives = (text: string): Drive[] => [...text.matchAll(/^([A-Z])\|(\w*)\s*$/gm)].map((m) => ({ root: `${m[1]}:\\`, ssd: m[2] === 'SSD' }))
 
+/**
+ * A Mac's built-in disks, out of `diskutil info -all`: the system's own, and a second one inside this computer. A volume
+ * beside the system's shares its room (one container), so it is no other drive; whatever can be pulled out is left out.
+ */
+export function readVolumes(text: string): Drive[] {
+  const all = text.split(/^\*{5,}\s*$/m).map((b) => {
+    const get = (name: string): string => new RegExp(`^\\s*${name}:\\s*(.+?)\\s*$`, 'm').exec(b)?.[1] ?? ''
+    return { at: get('Mount Point'), whole: get('Part of Whole'), ssd: get('Solid State') === 'Yes', good: get('Device Location') === 'Internal' && !/Removable|Ejectable/.test(get('Removable Media')) && get('Protocol') !== 'Disk Image' && !/^Yes/.test(get('Volume Read-Only')) && /APFS|HFS|Mac OS Extended/.test(get('File System Personality')) }
+  })
+  const own = all.find((v) => v.at === '/')
+  const more = own ? all.filter((v) => v.good && v.whole && v.whole !== own.whole && /^\/Volumes\/[^/]+$/.test(v.at)) : []
+  return [{ root: '/', ssd: own?.ssd ?? true }, ...more.filter((v, i) => more.findIndex((o) => o.whole === v.whole) === i).map((v) => ({ root: v.at, ssd: v.ssd }))]
+}
+
 async function drives(): Promise<Drive[]> {
-  // A Mac has one built-in disk; whatever else is mounted can be pulled out.
+  if (process.platform === 'darwin') return readVolumes(await run('/usr/sbin/diskutil', ['info', '-all']))
   if (!win) return [{ root: '/', ssd: true }]
   return readDrives(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ASK]))
 }

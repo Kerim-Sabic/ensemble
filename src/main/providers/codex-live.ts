@@ -327,14 +327,14 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 
   /** What each program calls the app's hook, and its fingerprint of it: asked once, on a conversation that is never written down. */
-  private static readonly trusts = new Map<string, { key: string; hash: string }>()
-  private async gateTrust(wire: CodexWire): Promise<{ key: string; hash: string }> {
+  private static readonly trusts = new Map<string, { key: string; hash: string }[]>()
+  private async gateTrust(wire: CodexWire): Promise<{ key: string; hash: string }[]> {
     const known = CodexLiveRuntime.trusts.get(this.o.executable!)
     if (known) return known
     const { thread } = await wire.call<{ thread: { id: string } }>('thread/start', { cwd: this.o.cwd, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true, config: { hooks: codexHooks() } }, CodexLiveRuntime.openMs)
-    const mine = (await this.hooks(wire, thread.id)).find((h) => h.source === 'sessionFlags' && h.handlerType === 'mcpTool' && h.server === GATE)
-    if (!mine?.key || !mine.currentHash) throw new Error('The ChatGPT program does not take the question the app asks before each step.')
-    const trust = { key: mine.key, hash: mine.currentHash }
+    const mine = (await this.hooks(wire, thread.id)).filter((h) => h.source === 'sessionFlags' && h.handlerType === 'mcpTool' && h.server === GATE)
+    if (!mine.some((h) => h.key && h.currentHash && isBefore(h))) throw new Error('The ChatGPT program does not take the question the app asks before each step.')
+    const trust = mine.flatMap((h) => (h.key && h.currentHash ? [{ key: h.key, hash: h.currentHash }] : []))
     CodexLiveRuntime.trusts.set(this.o.executable!, trust)
     return trust
   }
@@ -344,7 +344,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
   /** Looked at, not assumed: a hook the program does not trust is passed over without a word. */
   private async gated(wire: CodexWire, threadId: string): Promise<boolean> {
-    return (await this.hooks(wire, threadId)).some((h) => h.source === 'sessionFlags' && h.server === GATE && h.enabled && h.trustStatus === 'trusted')
+    return (await this.hooks(wire, threadId)).some((h) => h.source === 'sessionFlags' && h.server === GATE && isBefore(h) && h.enabled && h.trustStatus === 'trusted')
   }
 
   /** Another program may have held this conversation a moment ago; only one can at a time, so it gets a little while to leave. */
@@ -412,11 +412,14 @@ export class CodexLiveRuntime implements AgentRuntime {
       const again = this.spoken ? 'Your role or the team has changed. This briefing replaces the one you were given earlier.\n\n' : ''
       text = `<team-briefing>\n${again}${this.o.briefing}\n</team-briefing>\n\n${text}`
     }
+    const owed = this.owed
+    if (owed) text = `${HAND_BACK_WORDS}\n\n${owed}\n\nThe new message:\n\n${text}`
     const over = new Promise<TurnOver>((resolve) => { work.settle = resolve })
     sending()
     let turnId: string
     try {
       turnId = (await wire.call<{ turn: { id: string } }>('turn/start', { threadId: this.openId, input: this.inputs(text, input.images), sandboxPolicy: this.access }, CodexLiveRuntime.openMs)).turn.id
+      if (this.owed === owed) this.owed = ''
     } catch (e) {
       work.settle = null
       if (e instanceof WireError) throw e // Refused outright: no turn was made.
@@ -834,6 +837,9 @@ export class CodexLiveRuntime implements AgentRuntime {
     }
   }
 
+  /** What the program did not take in time after a summary. */
+  private owed = ''
+
   /** The conversation was summarised: what must not be lost goes back in at once, from the app's own record. */
   private shortened(work: Work): void {
     const { wire, openId: threadId, o } = this
@@ -841,8 +847,10 @@ export class CodexLiveRuntime implements AgentRuntime {
     if (this.before) this.emit({ type: 'summarised', trigger: 'auto', pre: this.before, ...(this.size && this.size < this.before ? { post: this.size } : {}) })
     try {
       const notes = o.saver.handBack()
-      // It is not the person's message and needs no answer of its own: when the reply is just ending, it is let go.
-      if (notes && wire && work.turnId && !this.interrupted) void wire.call('turn/steer', { threadId, expectedTurnId: work.turnId, clientUserMessageId: uid('n'), input: this.inputs(`${HAND_BACK_WORDS}\n\n${notes}`, undefined) }, CodexLiveRuntime.openMs).catch(() => undefined)
+      if (!notes) return
+      // It is not the person's message and needs no answer of its own: when the reply is just ending, it goes with the next one.
+      this.owed = notes
+      if (wire && work.turnId && !this.interrupted) void wire.call('turn/steer', { threadId, expectedTurnId: work.turnId, clientUserMessageId: uid('n'), input: this.inputs(`${HAND_BACK_WORDS}\n\n${notes}`, undefined) }, CodexLiveRuntime.openMs).then(() => { if (this.owed === notes) this.owed = '' }, () => undefined)
     } catch {
       /* The summary alone, as before. */
     }
@@ -1041,7 +1049,8 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 }
 
-interface Hook { key: string; source: string; handlerType: string; server?: string; enabled?: boolean; currentHash?: string; trustStatus?: string }
+const isBefore = (h: Hook): boolean => /^pre_?tool_?use$/i.test(h.eventName || '')
+interface Hook { key: string; eventName?: string; source: string; handlerType: string; server?: string; enabled?: boolean; currentHash?: string; trustStatus?: string }
 interface OwnConfig { mcp_servers?: Record<string, unknown> | null; model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[]; exclude_tmpdir_env_var?: boolean; exclude_slash_tmp?: boolean } | null }
 
 const less = (a: TokenCount, b: TokenCount): TokenCount =>
