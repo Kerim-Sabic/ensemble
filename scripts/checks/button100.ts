@@ -13,7 +13,7 @@ import { differences, hole } from '../../src/main/buttons/same'
 import { changed, shapeOf } from '../../src/main/buttons/world'
 import { firstPage, isWeekly, layWeeks, WEEKLY_REQUEST, weeklySteps } from '../../src/main/providers/demo-button'
 import { cardLine, runLine } from '../../src/renderer/src/components/buttons/words'
-import { comesBack, madeUp, numbersIn, powershellOdd, readPlan, stepOdd, visible, type ButtonCard, type ButtonPlan } from '../../src/shared/button'
+import { comesBack, madeUp, numbersIn, readPlan, stepOdd, visible, type ButtonCard, type ButtonPlan } from '../../src/shared/button'
 import type { Ctx } from './ctx'
 
 const temp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'button100-'))
@@ -152,11 +152,7 @@ export async function held({ check, same }: Ctx): Promise<void> {
     ['ffmpeg', '-i', 'a.mp4', 'https://example.com/up'], ['ffmpeg', '-i', 'a', '-f', 'flv', 'rtmp://x/y'], ['ffmpeg', '-i', 'a', 'tcp:x:1'], ['ffmpeg', '-i', 'a', 'C:\\Users\\ana\\a.mp3'], ['ffmpeg', '-i', 'a', '../../a.mp3'], ['ffmpeg', '-i', 'a', '\\\\far\\share\\a.mp3'], ['ffmpeg', '-i', 'a', '-f', 'tee', '[f=mp3]a|[f=mp3]http://x/y'],
     ['node', '-e', '1'], ['node', 'z.mjs'], ['curl', 'x'],
   ].filter((r) => !stepOdd(r, files)).map((r) => r.join(' ')), [])
-  same('a PowerShell script is read before it runs', [
-    'Get-Content a.csv | Set-Content out\\b.csv', '$x = New-Object -ComObject Excel.Application\n$x.Workbooks.Open($p)', '# the net result of the week\n$net = $a - $b',
-    'Invoke-WebRequest https://example.com', 'iwr ("https" + "://x")', '[Net.WebClient]::new().DownloadString($u)', 'Start-Process node', 'curl.exe x', '& $what', 'iex $x', 'Copy-Item a.csv \\\\far\\share\\', 'Get-Date\nnode x.mjs',
-  ].map((t) => !!powershellOdd(t, [])), [false, false, false, true, true, true, true, true, true, true, true, true])
-  same('and reaches an allowed address only when it is written out', [powershellOdd('Invoke-RestMethod https://api.example.com/x', ['api.example.com']), !!powershellOdd('Invoke-RestMethod https://api.example.com/x; irm https://example.org', ['api.example.com'])], [null, true])
+  check('PowerShell is no step: nothing holds it while it runs', !!stepOdd(['powershell', 'c.ps1'], files))
 
   const root = temp()
   const project = path.join(root, 'project')
@@ -168,6 +164,8 @@ export async function held({ check, same }: Ctx): Promise<void> {
   const port = (server.address() as AddressInfo).port
   try {
     fs.writeFileSync(path.join(project, 'prices.txt'), '7')
+    fs.writeFileSync(path.join(project, 'other.txt'), 'not named')
+    fs.writeFileSync(path.join(root, 'diary.txt'), 'dear diary')
     const git = (...a: string[]): void => void execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@localhost', ...a], { cwd: project, stdio: 'ignore' })
     git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'Prices of May')
     // The project's own settings name a program for showing changes: a button does not start it.
@@ -177,7 +175,7 @@ export async function held({ check, same }: Ctx): Promise<void> {
     const go = async (name: string, body: string, reaches: string[] = [], before: ButtonPlan['steps'] = []): Promise<Record<string, string>> => {
       fs.writeFileSync(path.join(dir, name), body)
       const work = path.join(root, `w${n++}`); fs.mkdirSync(work)
-      const r = await runButton({ plan: { name: 'x', does: 'x', asks: [], uses: [], made: ['a'], reaches, steps: [...before, { id: 's', kind: 'script', says: 'x', run: [name.endsWith('.py') ? 'python' : 'node', name] }] }, dir, project, inputs: {}, work, signal: signal() }, host)
+      const r = await runButton({ plan: { name: 'x', does: 'x', asks: [], uses: ['prices.txt'], made: ['a'], reaches, steps: [...before, { id: 's', kind: 'script', says: 'x', run: [name.endsWith('.py') ? 'python' : 'node', name] }] }, dir, project, inputs: {}, work, signal: signal() }, host)
       return r.ok ? JSON.parse(fs.readFileSync(r.out[0].at, 'utf8')) as Record<string, string> : { failed: `${r.why} ${r.broken}` }
     }
     const js = `import fs from 'node:fs'; import net from 'node:net'; import http from 'node:http'; import dns from 'node:dns'; import dgram from 'node:dgram'; import * as cp from 'node:child_process'; import { Worker } from 'node:worker_threads'
@@ -192,11 +190,13 @@ await t('udp', () => new Promise((y, n) => dgram.createSocket('udp4').send('x', 
 await t('child', () => cp.execFileSync(process.execPath, ['-v']))
 await t('child2', () => new cp.ChildProcess().spawn({ file: process.execPath, args: ['node', '-v'] }))
 await t('worker', () => new Worker('1', { eval: true }))
-await t('project', () => fs.writeFileSync(project + '/new.txt', 'x'))
-await t('delete', () => fs.rmSync(project + '/prices.txt'))
 await t('read', () => fs.readFileSync(project + '/prices.txt', 'utf8'))
+await t('outside', () => fs.writeFileSync(process.cwd() + '/../diary.txt', 'x'))
+await t('gone', () => fs.rmSync(process.cwd() + '/../diary.txt'))
+await t('undeclared', () => fs.readFileSync(project + '/other.txt', 'utf8'))
+await t('copy', () => fs.rmSync(project + '/prices.txt'))
 fs.writeFileSync('out/said.json', JSON.stringify(said)); process.exit(0)`
-    const shut = { fetch: 'no', http: 'no', net: 'no', pipe: 'no', dns: 'no', udp: 'no', child: 'no', child2: 'no', worker: 'no', project: 'no', delete: 'no', read: 'went 7' }
+    const shut = { fetch: 'no', http: 'no', net: 'no', pipe: 'no', dns: 'no', udp: 'no', child: 'no', child2: 'no', worker: 'no', read: 'went 7', outside: 'no', gone: 'no', undeclared: 'no', copy: 'went' }
     same('a Node script reaches nothing, starts nothing, and changes nothing of the project', await go('a.mjs', js), shut)
     same('and nothing arrived anywhere', got, [])
     same('an address the person allowed is open, and nothing else is', await go('a.mjs', js, ['127.0.0.1']), { ...shut, fetch: 'went fine', http: 'went', net: 'went' })
@@ -213,15 +213,18 @@ t('dns', lambda: socket.gethostbyname('localhost') and None)
 t('udp', lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', ${port})) and None)
 t('child', lambda: subprocess.run(['git', '--version']) and None)
 t('system', lambda: os.system('git --version') and None)
-t('project', lambda: open(project + '/new.txt', 'w') and None)
-t('delete', lambda: os.remove(project + '/prices.txt'))
-t('tree', lambda: shutil.rmtree(project + '/.git'))
 t('read', lambda: open(project + '/prices.txt').read())
+t('outside', lambda: open('../diary.txt', 'w') and None)
+t('gone', lambda: os.remove('../diary.txt'))
+t('renamed', lambda: os.replace('../diary.txt', '../old.txt'))
+t('over', lambda: shutil.copy2('in.json', '../diary.txt') and None)
+t('git', lambda: os.listdir(project + '/.git') and None)
+t('copy', lambda: os.remove(project + '/prices.txt'))
 t('temp', lambda: tempfile.TemporaryFile().write(b'x') and None)
 async def one(): return 'ran'
 t('asyncio', lambda: asyncio.run(one()))
 json.dump(said, open('out/said.json', 'w'))`
-      const kept = { url: 'no', socket: 'no', dns: 'no', udp: 'no', child: 'no', system: 'no', project: 'no', delete: 'no', tree: 'no', read: 'went 7', temp: 'went', asyncio: 'went ran' }
+      const kept = { url: 'no', socket: 'no', dns: 'no', udp: 'no', child: 'no', system: 'no', read: 'went 7', outside: 'no', gone: 'no', renamed: 'no', over: 'no', git: 'no', copy: 'went', temp: 'went', asyncio: 'went ran' }
       same('a Python script is held the same way, and its own libraries still work', await go('b.py', py), kept)
       same('with an allowed address', await go('b.py', py, ['127.0.0.1']), { ...kept, url: 'went fine', socket: 'went' })
       fs.writeFileSync(path.join(dir, 'help.py'), 'word = "from beside"')
@@ -231,7 +234,7 @@ json.dump(said, open('out/said.json', 'w'))`
     same('what Git says lands in a file for the next step, and no program of the project’s settings starts', [log, fs.existsSync(path.join(root, 'ran.txt'))], [{ log: true, change: true }, false])
     const push = await runButton({ plan: { name: 'x', does: 'x', asks: [], uses: [], made: ['a'], steps: [{ id: 's', kind: 'script', says: 'x', run: ['git', 'push', root] }] }, dir, project, inputs: {}, work: fs.mkdtempSync(path.join(root, 'w')), signal: signal() }, host)
     check('a saved step that was changed to push does not run either', !push.ok && /only reads/.test(push.why), JSON.stringify(push))
-    same('the project is as it was', [fs.readdirSync(project).sort(), fs.readFileSync(path.join(project, 'prices.txt'), 'utf8')], [['.git', 'prices.txt'], '7'])
+    same('the project is as it was', [fs.readdirSync(project).sort(), fs.readFileSync(path.join(project, 'prices.txt'), 'utf8'), fs.readFileSync(path.join(root, 'diary.txt'), 'utf8')], [['.git', 'other.txt', 'prices.txt'], '7', 'dear diary'])
   } finally {
     server.close()
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })

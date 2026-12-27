@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
-import { inside, planWords, powershellOdd, readPlan, stepLine, type ButtonAnswer, type ButtonAsk, type ButtonCard, type ButtonPlan, type ButtonRun } from '../../shared/button'
+import { inside, planWords, readPlan, stepLine, type ButtonAnswer, type ButtonAsk, type ButtonCard, type ButtonPlan, type ButtonRun } from '../../shared/button'
 import type { TeamTool } from '../providers/types'
 import { readJson, uid, writeJson } from '../util'
 import { keepPrompt, prove, repairPrompt } from './make'
@@ -47,6 +47,8 @@ const TRIES = 3
 export const FILES = 12
 export const FILE_CHARS = 120_000
 
+/** Off the app's own thread: the copies in it may be many. */
+const clear = (work: string): Promise<void> => fs.promises.rm(work, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => undefined)
 const blank = (): { ok: false; why: string } => ({ ok: false, why: 'That button is not there any more.' })
 
 /** What sends, buys or deletes elsewhere is never a saved step: it goes out through the person's tray, by an agent. */
@@ -161,9 +163,7 @@ export class Buttons {
     const read = readPlan(raw, this.scripts(id))
     if ('wrong' in read) return again(read.wrong)
     const plan = read.plan
-    const shell = scripts.map((s) => { const odd = /\.psm?1$/i.test(s.f) || plan.steps.some((x) => x.kind === 'script' && x.run[0] === 'powershell' && x.run[1] === s.f) ? powershellOdd(s.text, plan.reaches || []) : null; return odd && `${s.f} ${odd}` }).find(Boolean)
-    if (shell) return again([shell])
-    const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere. A button only makes things here.` : this.host.reach?.(`${/\.ps1$/i.test(s.f) ? 'powershell -File' : /\.py$/i.test(s.f) ? 'python' : 'node'} ${s.f}`, s.text, k.cwd))).find(Boolean)
+    const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere. A button only makes things here.` : this.host.reach?.(`${/\.py$/i.test(s.f) ? 'python' : 'node'} ${s.f}`, s.text, k.cwd))).find(Boolean)
     if (far) return again([far])
     const no = await this.host.allowed(m.chatId, m.agentId, { steps: plan.steps.map(stepLine), commands: scripts.map((s) => ({ command: s.f, text: s.text })), reaches: plan.reaches || [] }, m.abort.signal)
     if (no) {
@@ -171,7 +171,7 @@ export class Buttons {
       return { text: `${no} No button was made. Answer only: Not kept.`, isError: true }
     }
     const work = this.workDir(id)
-    const p = await prove({ dir, project: k.cwd, work, signal: m.abort.signal }, this.host.run).finally(() => fs.rmSync(work, { recursive: true, force: true }))
+    const p = await prove({ dir, project: k.cwd, work, signal: m.abort.signal }, this.host.run).finally(() => clear(work))
     if (!this.making.has(id)) return { text: 'The user stopped it. Answer only: Stopped.', isError: true }
     if (!p.ok) return again(p.wrong)
     Object.assign(k, { state: 'ready', plan: p.plan, name: p.plan.name, does: p.plan.does, seen: p.seen, prints: this.printsOf(id), last: Object.fromEntries(p.plan.asks.map((a) => [a.id, a.first])) })
@@ -234,7 +234,7 @@ export class Buttons {
     } catch (e) {
       Object.assign(run, { state: 'handed', why: `It could not be finished: ${(e as Error).message.split('\n')[0].slice(0, 200)}` })
     } finally {
-      fs.rmSync(work, { recursive: true, force: true })
+      await clear(work)
       run.ms = Date.now() - t
       this.running.delete(id)
       if (this.all.has(id)) {
