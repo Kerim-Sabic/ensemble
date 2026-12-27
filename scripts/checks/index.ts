@@ -115,6 +115,8 @@ import effortui57 from './effortui57'
 import watches from './watches'
 import guard from './guard'
 import fullaccess from './fullaccess'
+import safe10 from './safe10'
+import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import recall from './recall'
 import inboxui from './inboxui'
@@ -263,6 +265,9 @@ export const CHECKS: [string, Checks][] = [
   ['routing by measured cost', routing57],
   ['watches and the inbox', watches],
   ['safe unattended runs', guard],
+  ['safe10: nothing leaves and nothing is lost without the person knowing', safe10],
+  ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
+  ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],

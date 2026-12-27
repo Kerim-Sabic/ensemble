@@ -90,6 +90,13 @@ import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
 import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
+import { KeptCopies } from './safe/kept'
+import { beforeTool, SafeGuard } from './safe/guard'
+import { changeFilesTool, finishEdits, type Change } from './safe/edits'
+import { editRules } from './engine/shell-rights'
+import { Outbox } from './safe/outbox'
+import { goesOut, outLine, type OutItem } from '@shared/outbox'
+import { noWayBackWords, type WayBack } from '@shared/safe'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { fewer } from './fewer-tools'
 import { accountServices, asked, named, shelved, toolPrefix, type Service } from './shelf'
@@ -142,7 +149,7 @@ import type { OperatorEngine } from './operator/engine'
 import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
-import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TeamTool, ToolOutput } from './providers/types'
+import type { AgentRuntime, BeforeAnswer, BeforeCall, RuntimeEvent, RuntimeHost, RuntimeOptions, TeamTool, ToolOutput } from './providers/types'
 import { recoveryPlan } from './recovery-plan'
 import { projectRequest, type ReadProject } from './project-context'
 import { ENHANCE_SYSTEM, directBriefing, directNote, pictureNote, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
@@ -169,7 +176,7 @@ import { findGemini } from './providers/gemini-cli'
 import { GrokRuntime } from './providers/grok'
 import { findGrok } from './providers/grok-cli'
 import { GrokBot } from './grok-bot'
-import { ToolServer } from './toolserver'
+import { BEFORE, ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
@@ -187,6 +194,7 @@ import { gitRoot } from './repository'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
+import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { paidBy, paidWords, usedLine } from '@shared/billing'
@@ -485,6 +493,12 @@ export class Hub implements SessionHost {
   connectors: ConnectorStore
   grokBot: GrokBot
   private social: SocialBroker
+  /** What waits to go out (src/main/safe/outbox.ts), copies outside a chat's folder, and what is asked before a step. */
+  readonly outbox: Outbox
+  readonly kept: KeptCopies
+  private readonly safe: SafeGuard
+  /** What became of things in the tray, told with an agent's next turn. */
+  private outNews = new Map<string, string[]>()
   chats = new Map<string, Chat>()
   private sessions = new Map<string, AgentSession>()
   private reviewAccess = new WeakMap<Chat, AbortController>()
@@ -947,6 +961,33 @@ export class Hub implements SessionHost {
     this.connectors = new ConnectorStore(this.dataDir, host.sealer, !!host.demo)
     this.grokBot = new GrokBot(path.join(this.dataDir, 'grok-bot.json'), host.sealer, !!host.demo)
     this.social = new SocialBroker(this.connectors)
+    this.outbox = new Outbox({
+      file: this.file('outbox.json'),
+      link: (service, accountId, by) => (by === 'social' ? this.connectors.socialStamp(service, accountId) : this.connectors.link(service, accountId)),
+      send: (i) => (i.by === 'social' ? this.social.sendHeld(i.accountId, i.service, i.tool, i.payload) : this.connectors.callOnce(i.service, i.accountId, i.rev || '', i.tool, JSON.parse(i.payload) as Record<string, unknown>)),
+      changed: (view) => this.emit({ type: 'outbox', view }),
+      tell: (i, words) => this.outTold(i, words),
+    })
+    finishEdits(this.dataDir)
+    this.kept = new KeptCopies(this.dataDir, (at) => this.storage.level(at))
+    this.safe = new SafeGuard({
+      dataDir: this.dataDir,
+      outbox: this.outbox,
+      kept: this.kept,
+      place: (chatId) => {
+        const chat = this.chats.get(chatId)
+        const root = this.vault?.root
+        return chat ? { cwd: chat.cwd, since: chat.createdAt, own: [chat.cwd, ...this.tasksOf(chatId).flatMap((t) => (t.worktree?.path ? [t.worktree.path] : [])), ...(root ? [root] : []), ...this.storage.temporary] } : null
+      },
+      asked: (chatId) => this.sessionsOf(chatId).flatMap((s) => s.items).filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent).sort((a, b) => a.ts - b.ts).slice(-12).map((i) => (i as { text: string }).text).join('\n'),
+      steps: (chatId) => [
+        ...this.sessionsOf(chatId).flatMap((s) => s.items).flatMap((i) => (i.kind === 'tool' && i.status !== 'running' ? [JSON.stringify(i.input || '').toLowerCase()] : [])),
+        ...Object.values(this.engine.jobOf(chatId)?.runs || {}).map((r) => String((r as { command?: unknown }).command || '').toLowerCase()),
+      ],
+      keep: () => this.settings.keepFolders || [],
+      undoOn: () => this.settings.keepUndo !== false,
+      ask: async (who, ask) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.askPermission(ask) ?? { decision: 'deny' },
+    })
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and
     // notifications wait while the window is in front (the person is at the computer).
     this.remote.useHost({ sealer: host.sealer, focused: () => host.isFocused() })
@@ -1122,6 +1163,8 @@ export class Hub implements SessionHost {
     this.operator.start()
     this.copies.start()
     this.storage.keeper(this.undo.keeper())
+    this.storage.keeper(this.kept.keeper())
+    setTimeout(() => this.kept.tidy(), 60_000).unref?.()
     this.saver.outside.attach(this.storage)
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
@@ -1826,6 +1869,7 @@ export class Hub implements SessionHost {
     }
     this.quiet.delete(id)
     void this.saver.outside.forget(id)
+    this.outbox.forget(id)
     this.clockwork.forget(id)
     this.pace.forget(id)
     this.colabOk.delete(id)
@@ -2502,6 +2546,8 @@ export class Hub implements SessionHost {
     // Advertise sound against the actual selection, including a one-message or automatic choice.
     const textOnly = session.jsonOnly || session.briefReply
     const tools = textOnly || group ? [] : this.givenTo(session, this.everyTool(session, model || effective?.value))
+    // ChatGPT's program asks here before each step; the others can ask by themselves (RuntimeHost.before).
+    const beforeUrl = account.provider === 'chatgpt' && !textOnly && !group && !this.host.demo && !this.guard.unattended(chat) ? this.toolServer.register(session.key + BEFORE, [beforeTool(host)]) : undefined
     const toolsUrl = !textOnly && !group && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = !textOnly && !group && (account.provider === 'claude' || !!toolsUrl)
     this.sessionTools.set(session.key, hasTools)
@@ -2561,6 +2607,7 @@ export class Hub implements SessionHost {
       passing: passing || undefined,
       tools,
       toolsUrl,
+      beforeUrl,
       geminiRelay: account.provider === 'gemini' ? this.host.geminiRelay : undefined,
       // Only the lead is the one you normally type to next.
       suggestions: !textOnly && this.settings.suggestions && isLead,
@@ -8397,8 +8444,101 @@ ${task.brief}`.slice(0, 3000)
     // own nudges carry on the one there is.
     const fresh = !others && (pending.kind === 'user' || pending.auto?.of === 'loop')
     this.undo.starting(chat, { fresh, row: session.items.find((i) => pending.itemIds.includes(i.id))?.id, gather: (since) => this.undoRecord(chat.id, since) })
+    if (!this.host.demo) void this.saySafe(session)
+    const news = this.outNews.get(session.key)
+    if (news && !pending.text.startsWith('/') && !pending.jsonOnly) {
+      this.outNews.delete(session.key)
+      pending.text = `(From Ensemble, about things in the person’s tray:\n${news.join('\n')})\n\n${pending.text}`
+    }
     const note = this.undo.note(chat.id, session.account.id)
     if (note && !pending.text.startsWith('/')) pending.text = `${note}\n\n${pending.text}`
+  }
+
+  wayBack(cwd: string): Promise<WayBack> {
+    return this.safe.wayBack(cwd)
+  }
+
+  /** Said once in a chat, before its first step: nothing here can be put back as a whole. */
+  private async saySafe(session: AgentSession): Promise<void> {
+    const chat = this.chats.get(session.chat.id)
+    if (!chat || session.jsonOnly || session.briefReply) return
+    const off = this.settings.keepUndo === false
+    const { why } = off ? { why: 'off' } : await this.safe.wayBack(chat.cwd)
+    if (!why || chat.noWayBack === why || !this.chats.has(chat.id)) return
+    chat.noWayBack = why
+    this.saveChats()
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: noWayBackWords(why, off) })
+  }
+
+  /** What became of something in the tray: a line in the chat, and words for the agent that wanted to send it. */
+  private outTold(i: OutItem, words: string): void {
+    const chat = this.chats.get(i.chatId)
+    const a = this.accounts.get(i.agentId)
+    if (!chat || !a || a.spawned?.gone) return
+    const session = this.session(chat, a)
+    const line = { sent: 'Sent', granted: 'Allowed once', failed: 'Not sent', unsure: 'Perhaps sent', dropped: 'Not sent, as you wished', waiting: '', sending: '' }[i.state]
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: i.state === 'failed' || i.state === 'unsure' ? 'warn' : 'info', text: `${line} · ${outLine(i)}${i.state === 'failed' || i.state === 'unsure' ? `. ${i.note || ''}` : ''}` })
+    // Only what it can still do something about starts a turn. The rest it hears with the next one.
+    if ((i.state === 'granted' || i.state === 'failed') && !this.quiet.has(i.chatId) && !this.accounts.limitedUntil(a.id)) {
+      session.enqueue({ kind: 'team', text: `(From Ensemble, about a thing in the person’s tray.) ${words}`, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [] })
+      return
+    }
+    this.outNews.set(session.key, [...(this.outNews.get(session.key) || []), words].slice(-20))
+  }
+
+  /** Before a command starts that the app runs for an agent (src/main/engine/runs.ts). Words: it does not start. */
+  private async reach(chatId: string, agentId: string, command: string, cwd: string): Promise<string | null> {
+    const chat = this.chats.get(chatId)
+    const a = this.accounts.get(agentId)
+    if (!chat || !a || this.guard.unattended(chat)) return null
+    const r = await this.safe.before({ chatId, agentId, accountId: this.accounts.baseId(a.id), name: a.name }, { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: this.sessions.get(`${chatId}:${agentId}`)?.turnSignal ?? new AbortController().signal })
+    return r?.no ?? null
+  }
+
+  /** Before a step of an agent's own program (RuntimeHost.before). */
+  before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
+    const { chat, account } = session
+    if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return Promise.resolve(null)
+    return this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
+  }
+
+  /** Where it works: the work copy of the task at hand, or the chat's folder. */
+  private folderOf(session: AgentSession): string {
+    const tree = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId)?.worktree : undefined
+    return (tree?.state === 'active' && tree.path) || session.chat.cwd
+  }
+
+  /** Several changes in one step need what a single one of its own would need. Words: not done. */
+  private async mayChange(session: AgentSession, root: string, list: Change[], signal?: AbortSignal): Promise<string | null> {
+    const { chat, account } = session
+    if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return 'Not in a chat nobody is watching.'
+    if (account.provider === 'chatgpt' && chat.permission === 'ask') return 'This chat only lets you read.'
+    if (account.provider === 'claude' && editRules([account.configDir || path.join(os.homedir(), '.claude')], root)) return 'Use your own edit tool: this project or account has rules of its own for edits.'
+    const files = [...new Set(list.map((c) => path.resolve(root, c.path)))]
+    const names = `${files.slice(0, 3).map((f) => path.basename(f)).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`
+    const stop = signal ?? new AbortController().signal
+    if (chat.permission === 'ask') {
+      const r = await session.askPermission({ toolName: 'mcp__team__change_files', title: `${account.name} wants to change ${names}`, detail: `${list.length} ${list.length === 1 ? 'change' : 'changes'}, all of them or none`, input: { changes: list }, canRemember: false, signal: stop })
+      if (r.decision === 'deny') return r.note ? `Not done. The person said: ${r.note}` : 'The person said no to this change.'
+    }
+    const left = await this.safe.keepFirst(chat.id, chat.cwd, files)
+    if (left.length) {
+      const r = await session.askPermission({ toolName: 'mcp__team__change_files', title: `${account.name} wants to change ${names}, and no copy could be kept first`, detail: 'It is too large, or the drive is almost full. It could not be put back.', input: { changes: list }, canRemember: false, personOnly: true, signal: stop })
+      if (r.decision === 'deny') return `Not done. No copy of ${left[0]} could be kept first, and the person did not want it changed without one.`
+    }
+    return stop.aborted ? 'This work was stopped.' : null
+  }
+
+  private readonly testsTold = new WeakMap<object, Set<string>>()
+  /** The tests that cover a file an agent has just changed; once for each file in a reply. */
+  async edited(session: AgentSession, file: string, turn: object): Promise<string> {
+    const root = this.folderOf(session)
+    const full = path.resolve(root, file)
+    const told = this.testsTold.get(turn) || new Set<string>()
+    this.testsTold.set(turn, told)
+    if (told.has(full)) return ''
+    told.add(full)
+    return coveredBy(this.map, root, [full])
   }
 
   private undoQuiet(chatId: string): boolean {
@@ -8430,7 +8570,7 @@ ${task.brief}`.slice(0, 3000)
         const input = (i.input && typeof i.input === 'object' ? i.input : {}) as Record<string, unknown>
         const at = (file: unknown): string[] => (typeof file === 'string' && file ? [path.resolve(s.chat.cwd, file)] : [])
         const edited = /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(i.name) ? at(input.file_path || input.notebook_path)
-          : i.name === 'FileChange' && Array.isArray(input.changes) ? (input.changes as { path?: unknown }[]).flatMap((c) => at(c.path)) : []
+          : /^(?:FileChange|mcp__team__change_files)$/.test(i.name) && Array.isArray(input.changes) ? (input.changes as { path?: unknown }[]).flatMap((c) => at(c.path)) : []
         if (edited.length && i.status !== 'error') {
           if (mine) work.push({ agent: s.account.name, kind: 'edit', paths: edited, start: i.ts, end: i.ts + (i.durationMs || 0), saw: this.undo.seen(chatId, i.id) })
           else others.push(...edited)
@@ -9207,7 +9347,15 @@ ${task.brief}`.slice(0, 3000)
     )
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
-      tools.push(findCodeTool(this.map, () => (session.currentTaskId && this.findTask(chat.id, session.currentTaskId)?.worktree?.state === 'active' && this.findTask(chat.id, session.currentTaskId)?.worktree?.path) || chat.cwd))
+      tools.push(findCodeTool(this.map, () => this.folderOf(session)))
+    }
+    // At “Ask” ChatGPT's own program can only read; this tool gives it no way round that.
+    if (!this.guard.unattended(chat) && !(session.account.provider === 'chatgpt' && chat.permission === 'ask')) {
+      tools.push(changeFilesTool({
+        root: () => this.folderOf(session), dataDir: this.dataDir,
+        may: (root, list, signal) => this.mayChange(session, root, list, signal),
+        after: (root, files) => coveredBy(this.map, root, files),
+      }))
     }
     const vault = this.vault?.exists ? this.vault : null
     if (vault) {
@@ -9338,6 +9486,11 @@ ${task.brief}`.slice(0, 3000)
           return { accountId, runId }
         },
         review: (request, signal) => session.reviewSocial(request, signal),
+        hold: (r) => {
+          const accountId = this.accounts.baseId(me.id)
+          const link = this.connectors.socialStamp(r.slug, accountId)
+          return link ? this.outbox.put({ chatId: chat.id, agentId: me.id, accountId, service: r.slug, tool: r.tool, input: JSON.parse(r.payload), cwd: chat.cwd, what: goesOut(r.service, r.tool, JSON.parse(r.payload)) || 'thing', by: 'social', serviceName: link.name, rev: link.rev }) : null
+        },
       }))
     }
     const service = this.serviceTool(session)
@@ -10165,6 +10318,7 @@ ${task.brief}`.slice(0, 3000)
         return w ? this.session(w.chat, w.a).askPermission(ask) : { decision: 'deny', note: 'This agent is not in the chat any more.' }
       },
       gate: (who) => this.guard.gateFor(who.chatId, who.agentId),
+      reach: (who, command, cwd) => this.reach(who.chatId, who.agentId, command, cwd),
       waitsFor: (who, what) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.inform({ waitsFor: what.length ? what : undefined }),
       runtime: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.program ?? null,
       begin: (chatId, taskId, note) => {

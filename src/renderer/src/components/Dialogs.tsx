@@ -1,8 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
+import { KeptFolders } from './safe/KeptFolders'
 import { AppWindow, Clapperboard, Files, History, Zap, ChevronRight } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
+import { ArrowUpFromLine, Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
@@ -718,6 +719,10 @@ export function SettingsDialog() {
             hint="Lets you take back what a request changed. The copies stay on this computer for 14 days. Switching it off deletes them.">
             <Toggle checked={settings.keepUndo !== false} onChange={(keepUndo) => set({ keepUndo })} label="Keep a way back" />
           </SRow>
+          <SRow label="Always keep these folders" keywords="protect folder copies backup restore put back safe delete outside"
+            hint="Whatever a job is, a file here is copied before an agent changes it, and deleting here always asks you. What a program changes by itself is not seen.">
+            <KeptFolders />
+          </SRow>
           <SRow label="Save tasks in case of a crash" keywords="protect handoffs recovery crash retry deduplicate tasks disk failure"
             hint="Saves each task first and asks before redoing a cut-off one. A bit slower.">
             <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Save tasks in case of a crash" />
@@ -1277,6 +1282,9 @@ export function Palette() {
           </Command.Item>
           <Command.Item className={itemClass} value="while you were away what happened overnight finished night summary" onSelect={go(openAway)}>
             <MoonStar /> While you were away: what happened since you left
+          </Command.Item>
+          <Command.Item className={itemClass} value="going out tray outbox send mail post publish waiting approve" onSelect={() => setModal({ kind: 'outbox' })}>
+            <ArrowUpFromLine /> Going out
           </Command.Item>
           <Command.Item className={itemClass} value="connectors mcp github supabase stripe search integrations services tools" onSelect={() => setModal({ kind: 'connectors' })}>
             <Plug /> Connectors

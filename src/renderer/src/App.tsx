@@ -3,6 +3,7 @@ import { Tooltip } from 'radix-ui'
 import { useStore } from './store'
 import { tabForKey } from './lib/stage'
 import { api } from './lib/util'
+import { OutTray } from './components/safe/OutTray'
 import { ImportDialog } from './components/ImportDialog'
 import { FolderDialog } from './components/FolderDialog'
 import { BrowserSetupDialog } from './components/BrowserSetup'
@@ -163,6 +164,7 @@ export function App() {
       <ShortcutsDialog />
       <WhatsNewDialog />
       <ImportDialog />
+      <OutTray />
       <CortexSearch />
       <CortexImportPage />
       <WatchEditor />
