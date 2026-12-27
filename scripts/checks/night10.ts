@@ -3,6 +3,9 @@
 // asks one question; teammates whose work stays on disk step by step. A fact that is checked is always taken from what the
 // programs were really given, never from what the app says about itself. Invented names and throwaway folders only.
 //   ENSEMBLE_NIGHTS=200 ENSEMBLE_ONLY="night10" node scripts/auto-test-fast.mjs     (ENSEMBLE_NIGHT=17: that one, told in full, into the file ENSEMBLE_NIGHT_LOG)
+//   To look for rare ones: ENSEMBLE_NIGHTS_FROM=1000 (new seeds), ENSEMBLE_NIGHT_SLOW=10 (a slow computer: late timers, a disk that
+//   stands still), ENSEMBLE_NIGHT_HARD=0.6 (so many of the crashes lose what was not on the disk yet), ENSEMBLE_NIGHT_DEATHS="crash,all empty"
+//   (only these), and ENSEMBLE_ONCE=on, so that a bad night is not tried again.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -35,6 +38,26 @@ function dice(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
+}
+
+/**
+ * A slow computer, made here and not by load on this one: timers that come late, and a disk that takes its time. Said in
+ * thousandths of a second of the clock on the wall, which are minutes of a night. Gives back what puts it right again.
+ */
+function slow(ms: number, seed: number): () => void {
+  if (!ms) return () => undefined
+  const rand = dice(seed)
+  const was = { timer: globalThis.setTimeout, now: globalThis.setImmediate, sync: {} as Record<string, unknown>, later: {} as Record<string, unknown> }
+  // Most come in time, some a little late, and now and then one very late.
+  const late = (): number => { const r = rand(); return r < 0.6 ? 0 : r < 0.95 ? rand() * ms : rand() * ms * 8 }
+  const stall = new Int32Array(new SharedArrayBuffer(4))
+  globalThis.setTimeout = Object.assign(((f: (...a: unknown[]) => void, t?: number, ...a: unknown[]) => was.timer(f, (t || 0) + late(), ...a)) as unknown as typeof setTimeout, { __promisify__: was.timer.__promisify__ })
+  globalThis.setImmediate = Object.assign(((f: (...a: unknown[]) => void, ...a: unknown[]) => { const l = rand() < 0.1 ? late() : 0; return l ? was.timer(f, l, ...a) : was.now(f, ...a) }) as unknown as typeof setImmediate, { __promisify__: was.now.__promisify__ })
+  const files = fs as unknown as Record<string, (...a: unknown[]) => unknown>
+  for (const k of ['writeFileSync', 'renameSync', 'fsyncSync', 'appendFileSync', 'openSync']) { was.sync[k] = files[k]; const f = files[k]; files[k] = (...a) => { if (rand() < 0.02) Atomics.wait(stall, 0, 0, rand() * ms * 5); return f(...a) } }
+  const later = fs.promises as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+  for (const k of ['writeFile', 'readFile', 'rename', 'stat', 'appendFile', 'open', 'readdir', 'mkdir']) { was.later[k] = later[k]; const f = later[k].bind(fs.promises); later[k] = async (...a) => { const l = rand() < 0.1 ? rand() * ms * 4 : 0; if (l) await new Promise((r) => was.timer(r, l)); return f(...a) } }
+  return () => { globalThis.setTimeout = was.timer; globalThis.setImmediate = was.now; Object.assign(files, was.sync); Object.assign(later, was.later) }
 }
 
 const DEATHS = ['crash', 'crash', 'closed', 'updated', 'computer', 'sleep', 'network', 'provider', 'empty', 'all empty', 'program', 'sneak', 'newcomer'] as const
@@ -91,6 +114,20 @@ class Night {
   bad(what: string): void {
     this.wrong.push(what)
     this.tell(`WRONG: ${what}`)
+    if (this.wrong.length === 1 && this.chat) this.tell(`   ${this.facts()}`)
+  }
+  /** What the engine sees at this moment, for whoever reads why. */
+  facts(): string {
+    const { hub } = this
+    const chat = hub.chats.get(this.chat.id)!
+    const id = hub.engine.jobs.lastOf(chat.id)?.id || ''
+    const now = hub['chatNow'](chat)
+    return JSON.stringify({
+      ...now, owed: hub.engine.runs?.owed?.(id), runs: hub.engine.runs?.open(id), lead: hub['lead'](chat)?.name, recovery: chat.recovery, handoff: !!chat.handoff, leadIn: !!chat.leadIn, goal: chat.goal && [chat.goal.status, chat.goal.round, chat.goal.note],
+      job: hub.engine.jobs.lastOf(chat.id)?.tasks, tasks: hub.tasksOf(chat.id).map((t) => `${t.id} ${t.title} ${t.status}${t.unsaid ? ' unsaid' : ''}${t.recoveryDismissed ? ' left' : ''} ${t.from}>${t.to}${t.parkedUntil ? ' parked' : ''}`),
+      agents: hub['sessionsOf'](chat.id).map((x) => `${x.account.id} ${x.state.phase} q${x.state.queued}${x.busy ? ' busy' : ''} ${x.currentTaskId || ''}${x.unfinished ? ' unfinished' : ''} waits ${(hub['waiting'].get(x.key) || []).length} due ${hub['waitDue'].get(x.key) ?? '-'}: ${x.items.slice(-4).map((i) => i.kind + ('status' in i ? ` ${i.status}` : '') + ('queued' in i && i.queued ? ' queued' : '')).join(', ')}`),
+      did: [...this.steps], read: [...this.read], heard: [...this.heard].map(([a, h]) => `${a}: ${[...h].join(' ')}`), asked: this.asked, finished: this.finished,
+    })
   }
 
   async open(computer = false): Promise<void> {
@@ -138,7 +175,7 @@ class Night {
     else {
       old.flushBeforeUpdate()
       // Now and then it is not: half a second is nothing at this speed, so this is up to half an hour of a night.
-      if (this.rand() < 0.2) {
+      if (this.rand() < Number(process.env.ENSEMBLE_NIGHT_HARD || 0.2)) {
         this.hard++
         await sleep(this.rand() * 5)
       }
@@ -338,7 +375,8 @@ async function night(seed: number, loud: boolean): Promise<Night> {
   /** It was finished already when Stop was pressed: then there is nothing to stop. */
   let over = false
   const list: Death[] = []
-  for (let k = 0; k < 9; k++) list.push(DEATHS[Math.floor(rand() * DEATHS.length)])
+  const only = process.env.ENSEMBLE_NIGHT_DEATHS?.split(',') as Death[] | undefined
+  for (let k = 0; k < 9; k++) list.push((only ?? DEATHS)[Math.floor(rand() * (only ?? DEATHS).length)])
   for (const [k, what] of list.entries()) {
     await sleep((5 + rand() * 55) * MIN)
     if (k === stopAt) {
@@ -380,6 +418,12 @@ async function night(seed: number, loud: boolean): Promise<Night> {
     else {
       const ask = [...n.hub['asks'].keys()][0]
       n.hub.respondQuestion(ask, { 'Which colour should the buttons have?': 'Blue' })
+      // Before it is called ready the app reads its own record of the work, and that has to be on the disk, which does not
+      // turn faster with the night: what is written in six hours is written here in two seconds. Up to fourteen seconds
+      // of it were seen to wait. That is waited out on the clock on the wall; only then do the hours of the night count.
+      await until(() => n.finished > 0, 3 * HOUR)
+      await n.hub['tracer'].flush(n.chat.id)
+      if (!(await until(() => !n.hub['repairs'].busy(n.chat.id), 10_000))) n.bad('answered, and the look at the work never ended')
       if (!(await until(() => job()?.state === 'ready', 3 * HOUR))) n.bad(`answered, and it is ${job()?.state}`)
     }
   } else if (last?.state === 'paused' && /three times/.test(last.why || '') && (n.loop || n.crashes.length > 3 && n.crashes.at(-1)! - n.crashes.at(-4)! < 3)) n.tell('a real crash loop')
@@ -409,6 +453,7 @@ export default async function night10(c: Ctx, part = 0, of = 1): Promise<void> {
   const one = process.env.ENSEMBLE_NIGHT
   if (!one) console.error = () => undefined
   root = path.join(os.tmpdir(), `ensemble-auto-night10-${process.pid}-${part}`)
+  const quick = slow(Number(process.env.ENSEMBLE_NIGHT_SLOW || 0), part)
   try {
     const from = Number(process.env.ENSEMBLE_NIGHTS_FROM || 0)
     const seeds = (one ? one.split(',').map(Number) : Array.from({ length: Number(process.env.ENSEMBLE_NIGHTS || 16) }, (_, i) => from + i)).filter((_, i) => i % of === part)
@@ -419,13 +464,14 @@ export default async function night10(c: Ctx, part = 0, of = 1): Promise<void> {
       for (let s = line.shift(); s !== undefined; s = line.shift()) nights.push(await night(s, !!one || !!process.env.ENSEMBLE_NIGHT_LOG).catch((e: Error) => Object.assign(new Night(s!, false), { wrong: [`broke off: ${e.stack}`] })))
     }))
     const bad = nights.filter((n) => n.wrong.length).sort((a, b) => a.seed - b.seed)
-    const told = (one ? nights : bad).map((n) => `night ${n.seed}${n.handed ? '' : ' (not handed over)'}\n      ${n.said.join('\n      ')}\n      ${n.wrong.join('\n      ')}\n`).join('\n')
+    const told = (one || process.env.ENSEMBLE_NIGHT_LOG ? nights : bad).map((n) => `night ${n.seed}${n.handed ? '' : ' (not handed over)'}\n      ${n.said.join('\n      ')}\n      ${n.wrong.join('\n      ')}\n`).join('\n')
     if (process.env.ENSEMBLE_NIGHT_LOG) fs.writeFileSync(`${process.env.ENSEMBLE_NIGHT_LOG}.${part}-${process.pid}`, told)
     else if (told) console.log(told)
     same(`engine: ${nights.length} nights of six hours, each with nine deaths in random order: every one ended or waits for a reason, nothing twice, rights never wider`, bad.map((n) => n.seed), [])
     check('engine: and they were real nights', !!one || (nights.reduce((k, n) => k + n.deaths, 0) > nights.length && (nights.length < 12 || (nights.some((n) => n.handed) && nights.some((n) => !n.handed))) && nights.reduce((k, n) => k + n.cuts, 0) > (nights.length < 12 ? 0 : nights.length / 2)),
       `${nights.reduce((k, n) => k + n.deaths, 0)} ends of the app, ${nights.reduce((k, n) => k + n.cuts, 0)} pieces of work cut in the middle, ${nights.filter((n) => n.stopped).length} stopped by the person`)
   } finally {
+    quick()
     pace.wait = was.wait
     if (was.speed === undefined) delete process.env.ENSEMBLE_DEMO_SPEED
     else process.env.ENSEMBLE_DEMO_SPEED = was.speed

@@ -596,7 +596,7 @@ export async function killed(c: Ctx): Promise<void> {
   try {
     const bundle = path.join(root, 'child.mjs')
     const cli = path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs')
-    execFileSync(process.execPath, [cli, path.join(process.cwd(), 'scripts/checks/cleanup81-child.ts'), '--platform', 'node', '--format', 'esm', '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+    execFileSync(process.execPath, [cli, path.join(process.cwd(), 'scripts/checks/cleanup81-child.ts'), '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
     const child = (order: object, name: string): Promise<string> => {
       const file = put(root, `orders/${name}.json`, JSON.stringify(order))
       return new Promise((done) => {

@@ -15,6 +15,7 @@ import { KEPT_FILE, type KeptCopies, STEP_BYTES, STEP_FILES } from './kept'
 import { here, holds, lies, samePlace, tempFolders } from './lies'
 import type { Outbox } from './outbox'
 import { OwnFiles } from './ownfiles'
+import type { Rehearse } from './rehearse'
 
 export interface SafeWho { chatId: string; agentId: string; accountId: string; name: string }
 export interface SafeHost {
@@ -35,6 +36,8 @@ export interface SafeHost {
   temp?: string[]
   /** `left`: nobody said no, it waits on the person's list, and the note is the app's own. */
   ask(who: SafeWho, ask: PermissionAsk): Promise<{ decision: string; note?: string; left?: boolean }>
+  /** Plays a command on a copy while its question stands, and says in a sentence what it would do (src/main/safe/rehearse). */
+  rehearse?: Rehearse
   /** Where people share a project: one sentence when somebody else is at this file. Only from memory, it is asked before each edit. */
   about?(chatId: string, file: string): string | null
 }
@@ -309,11 +312,24 @@ export class SafeGuard {
     const { back } = await this.wayBack(place.cwd)
     const touched: string[] = edits.map((f) => path.resolve(cwd, f)).map((f) => (this.elsewhere(place, f) ? f : realPath(f)))
     const born: string[] = edits.length ? touched.filter((f) => !this.elsewhere(place, f)) : []
-    const facts = this.facts(who, cwd, back, touched, born, command ? await this.silent(command) : [])
-    const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
+    const silent = command ? await this.silent(command) : []
+    const facts = this.facts(who, cwd, back, touched, born, silent)
+    const shell = call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')
+    const list = command ? reachOf(command, facts, shell) : []
+    // What the job made goes without a question. Somebody may have written in it since, so a copy is kept where one can be.
+    // So it is with what a star in a name stands for: those were never asked about for want of a copy.
+    const copies = (): { can: string[]; must: string[] } => {
+      const real = [...new Set(touched)].filter((f) => !f.includes('\u0001') && !(command && facts.mine!(f)))
+      const jobs = new Set(command ? real.filter((f) => facts.made!(f)) : [])
+      const bare = (f: string): boolean => this.bare(who.chatId, f, back)
+      const some = real.filter((f) => jobs.has(f) || /[*?]/.test(path.basename(f)))
+      return { can: some.length ? behind(some).filter((f) => !facts.mine!(f) && bare(f)) : [], must: real.filter((f) => !jobs.has(f) && bare(f)) }
+    }
     let asked: true | undefined
     if (list.length) {
-      const no = await this.person(who, call, command, cwd, list)
+      // On another computer, or on a drive that does not answer: nothing there is looked at before the yes.
+      const near = !!this.host.rehearse && [cwd, ...touched].every((f) => !shareOf(f) && !silent.includes(path.parse(path.resolve(f)).root.toLowerCase()))
+      const no = await this.person(who, call, command, cwd, list, (signal) => (near ? this.host.rehearse!({ command, shell, cwd, home: this.host.home }, () => { const c = copies(); return [...this.host.kept.would(c.can), ...this.host.kept.would(c.must)] }, signal) : undefined))
       if (no) {
         const held = this.held.get(who.chatId) || new Set<string>()
         // The record keeps the first 2,000 characters of a long command.
@@ -336,11 +352,9 @@ export class SafeGuard {
       if (r.decision === 'deny') return { no: `Not done. ${unsaid[0]} is on another computer${r.left ? `. ${r.note || ''}`.trimEnd() : `, and the person did not want it written there${r.note ? `. They said: ${r.note}` : ''}.`} Work in this chat’s folder, or say in your report what should go there.` }
       asked = true
     }
-    const real = [...new Set(touched)].filter((f) => !f.includes('\u0001') && !(command && facts.mine!(f)))
-    const jobs = new Set(command ? real.filter((f) => facts.made!(f)) : [])
-    // What the job made goes without a question. Somebody may have written in it since, so a copy is kept where one can be.
-    if (jobs.size) this.host.kept.take(who.chatId, behind([...jobs]).filter((f) => !facts.mine!(f) && this.bare(who.chatId, f, back)))
-    const { left } = this.host.kept.take(who.chatId, real.filter((f) => !jobs.has(f) && this.bare(who.chatId, f, back)))
+    const { can, must } = copies()
+    if (can.length) this.host.kept.take(who.chatId, can)
+    const { left } = this.host.kept.take(who.chatId, must)
     if (left.length && !asked) {
       const r = await this.host.ask(who, {
         toolName: call.tool, title: `${who.name} wants to change ${left.length === 1 ? left[0] : `${left.length} files or folders, such as ${left[0]}`}, and no copy of ${left.length === 1 ? 'it' : 'them'} could be kept first`,
@@ -355,13 +369,17 @@ export class SafeGuard {
     return asked || tell ? { ...(asked ? { asked } : {}), ...(tell ? { tell } : {}) } : null
   }
 
-  private async person(who: SafeWho, call: BeforeCall, command: string, cwd: string, list: Reach[]): Promise<string | null> {
+  private async person(who: SafeWho, call: BeforeCall, command: string, cwd: string, list: Reach[], trial: (signal: AbortSignal) => Promise<string | undefined> | undefined): Promise<string | null> {
     const key = createHash('sha256').update(JSON.stringify([who.chatId, command, cwd])).digest('hex')
     if (Date.now() - (this.refusals.get(key) ?? -Infinity) < 10 * 60_000) return reachRefused(list)
+    const answered = new AbortController()
+    const would = trial(AbortSignal.any([call.signal, answered.signal]))
     const r = await this.host.ask(who, {
       toolName: isCommand.test(call.tool) && call.tool !== 'PowerShell' ? 'Bash' : call.tool, title: reachLine(who.name, list), detail: list.slice(1).map((x) => `It would also ${x.does}.`).join(' ') || undefined,
-      input: { command }, canRemember: false, personOnly: true, signal: call.signal,
-    })
+      input: { command }, canRemember: false, personOnly: true, signal: call.signal, ...(would ? { would } : {}),
+    }).finally(() => answered.abort())
+    // The command itself runs only when nothing reads the project's files for a copy any more.
+    await would
     if (r.decision !== 'deny') return null
     // Their OK may come any moment, and then the step has to be asked again.
     if (r.left) return `Not run. It would ${list.map((x) => x.does).slice(0, 3).join('; ')}. ${r.note || ''}`.trim()

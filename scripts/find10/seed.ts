@@ -2,12 +2,19 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { pdfOf } from '../checks/folderask10'
 import { makeWorld } from './world'
 
 const root = path.resolve(process.argv[2])
 const w = makeWorld(root)
 fs.writeFileSync(path.join(w.dir, 'chats.json'), JSON.stringify(w.chats.map((c) => ({ ...c, createdAt: c.updatedAt - 3_600_000, permission: 'ask' }))))
-fs.cpSync(w.papers, path.join(w.dir, 'folder-docs'), { recursive: true })
+// The documents and the project's files as files: the app reads them by itself (ENSEMBLE_DEMO_DOCS=1).
+const file = (to: string, body: string | Buffer): void => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, body) }
+for (const [name, pages] of w.sheets) file(path.join(root, 'work', 'papers', name), pdfOf(pages))
+for (const name of w.files) file(path.join(w.project, name), name === 'README.md' ? '# The shop\n\nHow to start it, and where things are.\n\n## Start\n\nRun the server, then open the page.\n' : `// ${name}\n`)
+// A note of some length: the words looked for stand far down in it.
+const more = (n: number): string => Array.from({ length: n }, (_, i) => `Line ${i + 1} of what was tried, and what came of it.\n\n`).join('')
+file(path.join(w.dir, 'Demo vault', 'Knowledge', 'Greenhouse.md'), `# Greenhouse\n\n${more(30)}## Watering\n\nThe tomatoes get four litres each morning, from the rain barrel.\n\n${more(30)}## Shade\n\nThe net goes up in June.\n\n${more(20)}`)
 
 const crc = (b: Buffer): number => zlib.crc32(b)
 const chunk = (name: string, body: Buffer): Buffer => { const b = Buffer.concat([Buffer.from(name), body]), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(body.length); c.writeUInt32BE(crc(b)); return Buffer.concat([n, b, c]) }

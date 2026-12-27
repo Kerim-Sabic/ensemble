@@ -6,7 +6,7 @@
 // library; the team's vault path is NOT switched here, that stays the user's choice.
 
 import path from 'node:path'
-import { createCortexImportService, type CortexImportService, type CortexImportServiceOptions } from '../cortex/import'
+import type { CortexImportService, CortexImportServiceOptions } from '../cortex/import'
 import type { CortexImportAsk, CortexLibraryRecord } from '../shared/cortex-import-types'
 import type { Settings } from '../shared/types'
 
@@ -27,7 +27,11 @@ export interface CortexImportHost {
 const same = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
 
 export function cortexImportApi(host: CortexImportHost) {
-  const svc: CortexImportService = createCortexImportService({
+  let made: Promise<CortexImportService> | undefined
+  /** Once it is there. Without it nothing was begun: there is nothing to stop and nothing to tell of. */
+  let there: CortexImportService | undefined
+  // Read when it is first asked for: most people bring their notes once, or never.
+  const svc = (): Promise<CortexImportService> => (made ??= import('../cortex/import').then(({ createCortexImportService }) => there = createCortexImportService({
     emit: (e) => host.send('cortex:import', e),
     afterImport: host.afterImport,
     detectVaults: host.detectVaults,
@@ -51,33 +55,33 @@ export function cortexImportApi(host: CortexImportHost) {
       }
       host.updateSettings({ cortexLibraries: [...libs.filter((l) => !same(l.path, destination)), rec] })
     },
-  })
+  })))
 
   const transferred = (vault: string): boolean => (host.settings().cortexLibraries ?? []).some((l) => same(l.source, vault))
 
   return {
-    cortexImportDetect: () => svc.detect(),
-    cortexImportPreview: (p: string) => svc.preview(String(p || '')),
-    cortexImportStart: (p: string, dest?: string): { id: string } => svc.start(String(p || ''), dest ? String(dest) : undefined),
-    cortexImportUpdate: (p: string, dest: string): { id: string } => svc.start(String(p || ''), String(dest || ''), { mode: 'update' }),
-    cortexImportCancel: (id: string): void => svc.cancel(String(id)),
-    cortexImportResult: (id: string) => svc.result(String(id)),
-    cortexImportStatus: (p: string, dest?: string) => svc.status(String(p || ''), dest ? String(dest) : undefined),
-    cortexImportDefaultDestination: (p: string) => svc.destinationFor(String(p || '')),
+    cortexImportDetect: async () => (await svc()).detect(),
+    cortexImportPreview: async (p: string) => (await svc()).preview(String(p || '')),
+    cortexImportStart: async (p: string, dest?: string): Promise<{ id: string }> => (await svc()).start(String(p || ''), dest ? String(dest) : undefined),
+    cortexImportUpdate: async (p: string, dest: string): Promise<{ id: string }> => (await svc()).start(String(p || ''), String(dest || ''), { mode: 'update' }),
+    cortexImportCancel: (id: string): void => there?.cancel(String(id)),
+    cortexImportResult: (id: string) => there?.result(String(id)) ?? null,
+    cortexImportStatus: async (p: string, dest?: string) => (await svc()).status(String(p || ''), dest ? String(dest) : undefined),
+    cortexImportDefaultDestination: async (p: string) => (await svc()).destinationFor(String(p || '')),
     cortexImportPickDestination: () => host.pickFolder(),
-    cortexImportVerify: (p: string, dest: string, quick?: boolean) => svc.verify(String(p || ''), String(dest || ''), { quick: quick === true }),
-    cortexImportReport: (dest: string) => svc.report(String(dest || '')),
+    cortexImportVerify: async (p: string, dest: string, quick?: boolean) => (await svc()).verify(String(p || ''), String(dest || ''), { quick: quick === true }),
+    cortexImportReport: async (dest: string) => (await svc()).report(String(dest || '')),
     cortexImportLibraries: (): CortexLibraryRecord[] => host.settings().cortexLibraries ?? [],
 
     /** Ask when there is an Obsidian vault that has not been transferred and the user has not said no to it. */
     cortexImportAsk: async (): Promise<CortexImportAsk> => {
       const dismissed = (host.settings().cortexImportDismissed ?? []).map((d) => d.toLowerCase())
-      const vaults = (await svc.detect()).filter((v) => !transferred(v.path) && !dismissed.includes(path.resolve(v.path).toLowerCase()))
+      const vaults = (await (await svc()).detect()).filter((v) => !transferred(v.path) && !dismissed.includes(path.resolve(v.path).toLowerCase()))
       return { ask: vaults.length > 0, vaults }
     },
     cortexImportDismiss: async (p?: string): Promise<void> => {
       const now = (host.settings().cortexImportDismissed ?? []).map((d) => d.toLowerCase())
-      const add = p ? [String(p)] : (await svc.detect()).map((v) => v.path)
+      const add = p ? [String(p)] : (await (await svc()).detect()).map((v) => v.path)
       const merged = [...new Set([...now, ...add.map((x) => path.resolve(x).toLowerCase())])]
       host.updateSettings({ cortexImportDismissed: merged })
     },

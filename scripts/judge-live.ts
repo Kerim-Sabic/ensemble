@@ -2,7 +2,7 @@
 // the hub wires in (src/main/fullaccess.ts), sent through askClaudeOnce on the lightest model
 // (Haiku), on two invented cases. Spends two to four cheap calls of the account in CLAUDE_CONFIG_DIR
 // (or the default Claude Code sign-in when that is unset). Never starts the app.
-//   npx rolldown scripts/judge-live.ts --platform node --format esm --file out/test/judge-live.mjs --external electron --external @anthropic-ai/claude-agent-sdk --external zod
+//   npx rolldown scripts/judge-live.ts --platform node --format esm --no-codeSplitting --file out/test/judge-live.mjs --external electron --external @anthropic-ai/claude-agent-sdk --external zod
 //   node out/test/judge-live.mjs
 import fs from 'node:fs'
 import os from 'node:os'

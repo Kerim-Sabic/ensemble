@@ -29,10 +29,12 @@ export function NeedLine({ chatId }: { chatId: string }) {
   const { item } = ask
   const root = useStore.getState().chats.find((c) => c.id === chatId)?.cwd
   const plain = item.kind === 'permission' ? plainAsk(item.toolName, item.input, root ? [root] : []) : undefined
-  const direct = item.kind === 'permission' && fitsOneLine(item, plain!)
+  // What it would do was tried on a copy: that is what the line says, and the card has it whole beside the command.
+  const would = item.kind === 'permission' ? item.would : undefined
+  const direct = item.kind === 'permission' && !would && fitsOneLine(item, plain!)
   // Sure of it: in words. Otherwise the command itself, and answered here only when all of it is in the line.
-  const command = plain && !plain.sure && plain.of === 'command' ? plain.exact : ''
-  const says = command || (plain?.sure ? plain.says : askLine(item))
+  const command = !would && plain && !plain.sure && plain.of === 'command' ? plain.exact : ''
+  const says = would || command || (plain?.sure ? plain.says : askLine(item))
   return (
     <div className="ld-need" role="status">
       <Hand aria-hidden className="size-4 shrink-0 text-warn" strokeWidth={2} />

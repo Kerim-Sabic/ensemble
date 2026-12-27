@@ -1,5 +1,5 @@
 // Explicit opt-in only. This consumes signed-in account allowance. Run in a clean shell.
-// Build with pnpm exec rolldown scripts/replay/parity-run.ts --external electron --platform node --format esm --file out/parity.mjs
+// Build with pnpm exec rolldown scripts/replay/parity-run.ts --external electron --platform node --format esm --no-codeSplitting --file out/parity.mjs
 import { subscriptionClients } from './clients'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { allTasks, parityReport, promptFor, score, tasks } from './parity'

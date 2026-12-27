@@ -1,5 +1,5 @@
 /** Synthetic Markdown only. No accounts, private directory, credentials or network.
- * Compile with pnpm exec rolldown scripts/replay/study-scale.ts --platform node --format esm --file out/test/study-scale.mjs */
+ * Compile with pnpm exec rolldown scripts/replay/study-scale.ts --platform node --format esm --no-codeSplitting --file out/test/study-scale.mjs */
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'

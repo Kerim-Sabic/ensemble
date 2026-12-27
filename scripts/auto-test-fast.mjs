@@ -3,6 +3,7 @@
 //   ENSEMBLE_ONLY="nowait90, light90" ...  the sections with these words in their names, alone: a minute or less
 //   ENSEMBLE_ONLY=... ENSEMBLE_MAIN=on     those, and the main file's own checks, which take the longest
 //   ENSEMBLE_JOBS=4                        how many side by side
+//   ENSEMBLE_ONCE=on                       what fails is not tried again: for whoever looks for a rare fault
 // A section that fails beside others is tried again with the computer to itself. What only fails in company is still
 // named at the end: a check that needs a quiet computer is worth knowing about.
 import { execSync, fork } from 'node:child_process'
@@ -52,7 +53,7 @@ const worker = (kind, alone) => new Promise((resolve) => {
     const name = m.name || 'the main file’s own checks'
     times.push([Date.now() - since, name])
     now = ''
-    if (m.failed.length && !alone && m.name) {
+    if (m.failed.length && !alone && m.name && !process.env.ENSEMBLE_ONCE) {
       retry.push([m.name, m.failed])
       console.log(`  ?    ${name}: ${m.failed.length} failed beside the others, to be tried alone${process.env.ENSEMBLE_SAY ? `\n${m.failed.map((f) => `       ${f}`).join('\n')}` : ''}`)
       return

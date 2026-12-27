@@ -3,11 +3,19 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { TaskWorktree } from '@shared/types'
+import { gitRoot } from '../repository'
 import { freeGb, MIN_FREE_GB, repoOf, runGit, slug } from '../worktrees'
 
-/** Where the copy and its branch go. Written down before anything is made. */
-export async function planCopy(cwd: string, id: string, title: string, root?: string | null): Promise<TaskWorktree | string> {
+/**
+ * Where the copy and its branch go. Written down before anything is made. A folder without Git: the copy itself, made by
+ * `own` (engine/plain.ts) from what the folder holds at this moment.
+ */
+export async function planCopy(cwd: string, id: string, title: string, root?: string | null, own?: (folder: string, about: { id: string; title: string }) => Promise<TaskWorktree | string>): Promise<TaskWorktree | string> {
   const repo = await repoOf(cwd)
+  if (!repo && own && !gitRoot(cwd)) {
+    const made = await own(cwd, { id, title })
+    return typeof made === 'string' ? `There is no safe copy of this folder to work in: ${made.charAt(0).toLowerCase()}${made.slice(1).replace(/\.$/, '')}.` : made
+  }
   if (!repo) return 'This folder is not a Git project with a commit in it, so there is no safe copy to work in yet.'
   if (!repo.branch) return 'The project is on no branch right now, so there is nothing to bring the work back into.'
   const base = root?.trim() ? path.resolve(root.trim()) : path.dirname(repo.root)
@@ -52,9 +60,9 @@ export async function makeCopy(wt: TaskWorktree): Promise<string | null> {
 }
 
 /** What is installed is not in Git. A link costs nothing; the fence keeps installs out of it (src/shared/wish-fence.ts). */
-export function linkMods(wt: TaskWorktree): void {
+export function linkMods(wt: TaskWorktree, project = wt.repo): void {
   const mods = path.join(wt.path, 'node_modules')
-  const theirs = path.join(wt.repo, 'node_modules')
+  const theirs = path.join(project, 'node_modules')
   try {
     if (!fs.existsSync(mods) && fs.existsSync(theirs)) fs.symlinkSync(theirs, mods, 'junction')
   } catch { /* the checks say what is missing */ }

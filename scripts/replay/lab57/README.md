@@ -3,7 +3,7 @@
 One report over results that `pnpm replay:parity --use-allowance` already saved
 (see `../PARITY.md`). It reads files only: no model is called and nothing is spent.
 
-    npx rolldown scripts/replay/lab57/cli.ts --external electron --platform node --format esm --file out/lab57.mjs
+    npx rolldown scripts/replay/lab57/cli.ts --external electron --platform node --format esm --no-codeSplitting --file out/lab57.mjs
     node out/lab57.mjs run1.jsonl run2.jsonl run3.jsonl
     node out/lab57.mjs run1.jsonl run2.jsonl --tasks studio,depot,seats --json lab.json
 

@@ -342,13 +342,14 @@ export async function laterApp(c: Ctx): Promise<void> {
   pace.wait = (ms) => ms / 3000
   console.error = (...a) => void errors.push(a.map(String).join(' ').slice(0, 300))
   const dir = path.join(root, 'data')
+  const bin = path.join(root, 'bin')
   const told: string[] = []
   let hub!: Hub
   let idle = 2 * HOUR
   let refill = Date.now() + 10 * HOUR
   const used: Record<string, number> = {}
   const open = async (): Promise<void> => {
-    hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: (title: string) => void told.push(title), emit: () => {}, engine: true })
+    hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: (title: string) => void told.push(title), emit: () => {}, engine: true, trash: async (at: string) => { fs.mkdirSync(bin, { recursive: true }); fs.renameSync(at, path.join(bin, path.basename(at))) } })
     hub.buildRuntime = (s: AgentSession) => new Fake(s)
     hub.wishWith = { loaded: () => false }
     await hub.start()
@@ -432,7 +433,7 @@ export async function laterApp(c: Ctx): Promise<void> {
     await until('it began', () => !!w.chatId && !!prog(w)?.heard.length)
     const chat = chatOf(w)
     const inside = path.join(w.copy!.path, 'web')
-    same('later: with nobody here it begins: in a copy of its own on a branch of its own, on the account with something to lose', [w.state, w.account, path.resolve(chat.cwd) === path.resolve(inside), git(inside, 'branch', '--show-current') === w.copy!.branch, git(shop, 'branch', '--show-current')], ['working', one.id, true, true, 'main'])
+    same('later: with nobody here it begins: in a copy of its own on a branch of its own, on the account with something to lose', [w.state, w.account, fs.realpathSync(chat.cwd) === fs.realpathSync(inside), git(inside, 'branch', '--show-current') === w.copy!.branch, git(shop, 'branch', '--show-current')], ['working', one.id, true, true, 'main'])
     same('later: alone, with “You decide” and never more than “Auto”', [hub.teamOf(chat).map((a) => a.id), chat.youDecide, chat.permission === 'auto' || chat.permission === 'edits'], [[one.id], true, true])
     check('later: the agent hears whose wish it is, that nobody is here, and the words themselves', /<wish>/.test(prog(w).heard[0]) && /<away>/.test(prog(w).heard[0]) && prog(w).heard[0].includes('Add a page with the opening hours.'))
     await until('it is handed over', () => !!hub.engine.jobOf(chat.id)?.away)
@@ -535,16 +536,17 @@ export async function laterApp(c: Ctx): Promise<void> {
     same('later: its chat is an ordinary one in the project from now on', [w2.state, now.wish, path.resolve(now.cwd) === path.resolve(shop, 'web'), hub.teamOf(now).length > 1, hub.engine.jobs.lastOf(now.id)?.state], ['taken', undefined, true, true, 'taken'])
     same('later: and it is off the list', (await hub.wishes.wishes()).wishes.length, 0)
 
-    // One that is thrown away, one in a folder without Git, one without a project.
-    const bare = path.join(root, 'notes')
-    fs.mkdirSync(bare)
-    fs.writeFileSync(path.join(bare, 'a.txt'), 'mine\n')
-    const plainWish = await add('Sort the notes.', bare)
+    // One that is thrown away, one in a folder no copy can be made of, one without a project.
+    const mixed = path.join(root, 'mixed')
+    fs.mkdirSync(path.join(mixed, 'inner'), { recursive: true })
+    fs.writeFileSync(path.join(mixed, 'a.txt'), 'mine\n')
+    git(path.join(mixed, 'inner'), 'init', '-q')
+    const plainWish = await add('Sort the notes.', mixed)
     const bad = await add('Try a red header.', shop)
     leave()
     await look()
     await until('the next one began', () => !!bad.chatId && !!prog(bad)?.heard.length)
-    check('later: a folder without Git waits and says so, and does not hold up the next', plainWish.state === 'waiting' && /not a Git project/.test(plainWish.why || '') && fs.readdirSync(bare).length === 1, plainWish.why)
+    check('later: a folder no copy can be made of waits and says so, and does not hold up the next', plainWish.state === 'waiting' && /^There is no safe copy of this folder to work in: there is a Git project inside it\.$/.test(plainWish.why || '') && fs.readdirSync(mixed).length === 2, plainWish.why)
     fs.writeFileSync(path.join(bad.copy!.path, 'web', 'page.html'), '<h1 style="color:red">Shop</h1>\n')
     fs.writeFileSync(path.join(bad.copy!.path, 'web', 'new.html'), 'new\n')
     await finish(bad, 'The header is red.')
@@ -557,6 +559,74 @@ export async function laterApp(c: Ctx): Promise<void> {
     const again = kept && (await hub.copies.back(kept.id))
     check('later: and for 30 days it can be brought back, with everything in it', !!again?.ok && fs.readFileSync(path.join((again as { path: string }).path, 'web', 'new.html'), 'utf8').trim() === 'new', JSON.stringify(again))
     await hub.wishes.removeWish(plainWish.id)
+
+    // A folder without Git: the copy comes from the app's own store (engine/plain.ts), and the joining is the same.
+    const notes = path.join(root, 'notes')
+    fs.mkdirSync(path.join(notes, 'old'), { recursive: true })
+    fs.mkdirSync(path.join(notes, 'node_modules', 'tool'), { recursive: true })
+    fs.writeFileSync(path.join(notes, 'node_modules', 'tool', 'index.js'), '1\n')
+    for (const [f, text] of [['a.txt', 'pears\napples\n'], ['old/b.txt', 'old\n'], ['c.txt', 'keep\n']]) fs.writeFileSync(path.join(notes, f), text)
+    const inside_ = (at: string): string[] => fs.readdirSync(at, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.parentPath.includes('node_modules')).map((e) => { const f = path.join(e.parentPath, e.name); return `${path.relative(at, f).replace(/\\/g, '/')}: ${fs.readFileSync(f, 'utf8')}` }).sort()
+    const asWas = inside_(notes)
+    const sort = await add('Sort the notes by name.', notes)
+    // A copy from a try before, that the app was ended with: not used, and not left lying.
+    const early = await hub.engine.join!.sideCopy(notes, { id: sort.id, title: 'Sort' })
+    fs.writeFileSync(path.join(notes, 'd.txt'), 'written since\n')
+    asWas.push('d.txt: written since\n')
+    asWas.sort()
+    leave()
+    await look()
+    await until('the notes began', () => !!sort.chatId && !!prog(sort)?.heard.length)
+    const copy = sort.copy!
+    same('later: a folder without Git: it is worked on in a copy of what it holds now, and nothing of Git is put into it', [copy.plain, typeof early === 'string' ? early : path.resolve(early.path) === path.resolve(copy.path), path.resolve(chatOf(sort).cwd) === path.resolve(copy.path), inside_(copy.path).filter((l) => !l.startsWith('.git: ')), inside_(notes), fs.existsSync(path.join(notes, '.git')), fs.lstatSync(path.join(copy.path, 'node_modules')).isSymbolicLink()], [true, true, true, asWas, asWas, false, true])
+    const at_ = async (command: string): Promise<string> => (await hub.before(hub['session'](chatOf(sort), hub['lead'](chatOf(sort))!), { tool: 'Bash', shell: 'sh', input: { command }, cwd: copy.path, signal }))?.no || ''
+    const slash = (p: string): string => p.replace(/\\/g, '/')
+    same('later: and the fence is the same there: its copy is open, the folder, the app’s store and what is installed are closed', [await at_('echo x > new.txt && rm c.txt && git add -A && git commit -m x'), ...(await Promise.all([`echo x > ${slash(notes)}/a.txt`, `rm -rf ${slash(notes)}/old`, `echo x > ${slash(copy.repo)}/HEAD`, 'npm install left-pad', 'git branch -D ensemble/folder'].map(at_))).map((x) => /^Not done/.test(x))], ['', true, true, true, true, true])
+    fs.writeFileSync(path.join(copy.path, 'a.txt'), 'apples\npears\n')
+    fs.rmSync(path.join(copy.path, 'old'), { recursive: true })
+    fs.writeFileSync(path.join(copy.path, 'list.txt'), 'a c d\n')
+    // What the app keeps of folders is cleaned up while it lies there: a wish's copy counts as used.
+    await (hub.engine.join as unknown as { sweep(): Promise<void> }).sweep()
+    check('later: cleaning up leaves its copy alone', fs.existsSync(path.join(copy.path, 'list.txt')))
+    // They go on in their folder meanwhile, in another file.
+    fs.writeFileSync(path.join(notes, 'c.txt'), 'keep this\n')
+    await finish(sort, 'The notes are sorted.')
+    await look()
+    same('later: finished, and nothing of it is in the folder', [sort.state, sort.files, inside_(notes)], ['done', 3, asWas.map((l) => (l.startsWith('c.txt') ? 'c.txt: keep this\n' : l))])
+    same('later: such a wish is not among the work copies of Git projects', (await hub.copies.view()).copies.filter((x) => path.resolve(x.path) === path.resolve(copy.path)).length, 0)
+    same('later: taken, all of it is in their folder, beside what they wrote meanwhile', [await hub.wishes.takeWish(sort.id), inside_(notes), fs.existsSync(path.join(notes, 'old')), fs.existsSync(path.join(notes, 'node_modules', 'tool', 'index.js')), fs.existsSync(copy.path), path.resolve(chatOf(sort).cwd) === path.resolve(notes)], [{ ok: true }, ['a.txt: apples\npears\n', 'c.txt: keep this\n', 'd.txt: written since\n', 'list.txt: a c d\n'], false, true, false, true])
+    await hub.undo.settled()
+    const moments = (await hub.undo.line(sort.chatId!)).moments
+    const undone = moments.length > 1 && (await hub.undo.go(sort.chatId!, moments.at(-2)!.id, false, []))
+    check('later: and it is one moment that can be taken back', !!undone && undone.ok && inside_(notes).join('') === ['a.txt: pears\napples\n', 'c.txt: keep this\n', 'd.txt: written since\n', 'old/b.txt: old\n'].join(''), JSON.stringify([moments, undone, inside_(notes)]))
+
+    // Both changed the same file: nothing goes in, and both are in its copy.
+    const twice = await add('Write the notes in capitals.', notes)
+    leave()
+    await look()
+    await until('the capitals began', () => !!twice.chatId && !!prog(twice)?.heard.length)
+    fs.writeFileSync(path.join(twice.copy!.path, 'a.txt'), 'PEARS\nAPPLES\n')
+    await finish(twice, 'All in capitals.')
+    await look()
+    fs.writeFileSync(path.join(notes, 'a.txt'), 'pears\nplums\n')
+    const mineNow = inside_(notes)
+    const clash = await hub.wishes.takeWish(twice.id)
+    const held2 = fs.readFileSync(path.join(twice.copy!.path, 'a.txt'), 'utf8')
+    check('later: they changed the same file: nothing goes in, it is said, and the copy holds both', !clash.ok && /^a\.txt changed in your folder meanwhile\. Nothing was put in\./.test(clash.why) && inside_(notes).join() === mineNow.join() && /plums/.test(held2) && /PEARS/.test(held2) && twice.state === 'done', JSON.stringify([clash, held2]))
+    fs.writeFileSync(path.join(twice.copy!.path, 'a.txt'), 'PEARS\nPLUMS\n')
+    same('later: put together there, it is taken', [await hub.wishes.takeWish(twice.id), fs.readFileSync(path.join(notes, 'a.txt'), 'utf8')], [{ ok: true }, 'PEARS\nPLUMS\n'])
+
+    // Thrown away: into the bin, without the app's note and without the link to what is installed.
+    const red = await add('Make the notes shorter.', notes)
+    leave()
+    await look()
+    await until('the shorter ones began', () => !!red.chatId && !!prog(red)?.heard.length)
+    fs.writeFileSync(path.join(red.copy!.path, 'a.txt'), 'P\n')
+    await finish(red, 'Shorter.')
+    await look()
+    const before2 = inside_(notes)
+    const card = (await hub.wishes.wishes()).wishes.find((x) => x.id === red.id)
+    same('later: thrown away, the folder is as it was, what is installed too, and the copy lies in the bin', [card?.bin, await hub.wishes.throwWish(red.id), inside_(notes).join() === before2.join(), fs.existsSync(path.join(notes, 'node_modules', 'tool', 'index.js')), fs.existsSync(red.copy!.path), fs.readdirSync(path.join(bin, path.basename(red.copy!.path))).sort(), fs.readFileSync(path.join(bin, path.basename(red.copy!.path), 'a.txt'), 'utf8')], [true, { ok: true }, true, true, false, ['a.txt', 'c.txt', 'd.txt', 'list.txt', 'old'].filter((f) => f === 'list.txt' ? fs.existsSync(path.join(notes, f)) : true), 'P\n'])
 
     if (process.env.ENSEMBLE_SAY) process.stdout.write(`${errors.join('\n')}\n`)
     // A next step the team offered, put on the list in its chat. What it is about was said there.

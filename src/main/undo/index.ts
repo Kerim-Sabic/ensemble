@@ -289,13 +289,13 @@ export class Undo {
     return (await this.line(chatId)).moments.find((m) => m.id === id)
   }
 
-  /** What going back there would do, in full. Writes nothing. */
   /** Whether what this task brought in since then has its moment. */
   async noted(chatId: string, task: string, since: number): Promise<boolean> {
     if (!fs.existsSync(this.dir)) return false
     return (await this.call<ReturnType<Engine['line']>>('line', chatId)).moments.some((m) => m.task === task && m.at >= since)
   }
 
+  /** What going back there would do, in full. Writes nothing. */
   async plan(chatId: string, id: string): Promise<TimePlan> {
     const m = await this.momentOf(chatId, id)
     const p = await this.call<ReturnType<Engine['plan']>>('plan', chatId, id)
@@ -364,7 +364,7 @@ export class Undo {
     const moments = lineOf(past.filter((r) => r.root === root)).moments.filter((m) => !m.aside && !m.gap).flatMap((m) => {
       const way = wayTo(past, m.id)
       // Something in it was never kept: not a state to put together again.
-      return !way || way.files.some((f) => f.notKept) ? [] : [{ at: m.at, title: title(m), files: new Map(way.files.map((f) => [f.path, f.to])) }]
+      return !way || way.files.some((f) => f.notKept) ? [] : [{ at: m.at, title: title(m), files: new Map(way.files.map((f) => [f.path, f.to])), others: past.find((r) => r.id === m.id)?.files.filter((f) => f.doubt === 'other' || f.doubt === 'between').map((f) => f.path) }]
     })
     return {
       root, moments, bytes: (id) => store.get(id),

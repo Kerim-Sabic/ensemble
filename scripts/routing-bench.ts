@@ -1,7 +1,7 @@
 // Dev-only: the routing benchmark of scripts/checks/routing57.ts over many seeds, so a result is
 // not one lucky draw. The routing of 5.6 (LEGACY_POLICY) and the routing now (POLICY) route the same
 // simulated tasks in each made-up world; every draw is shared. No model, no account, no allowance.
-//   npx rolldown scripts/routing-bench.ts --platform node --format esm --file out/test/routing-bench.mjs --external electron
+//   npx rolldown scripts/routing-bench.ts --platform node --format esm --no-codeSplitting --file out/test/routing-bench.mjs --external electron
 //   node out/test/routing-bench.mjs [seeds]
 import fs from 'node:fs'
 import os from 'node:os'

@@ -5,7 +5,7 @@ import { ParallelCard } from './ParallelCard'
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldQuestion, Timer, UserPlus, X } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
-import { describeTool, mediaPathsIn } from '@shared/tools'
+import { describeTool, mediaKind, mediaPathsIn } from '@shared/tools'
 import type { PlainAsk } from '@shared/plain-ask'
 import { closedNoticeText } from '@shared/asks'
 import { HandoverRow } from './HandoverRow'
@@ -1015,6 +1015,8 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
   // The path itself need not be read out once its file is on show.
   const quiet = (text: string, paths: string[]): string => paths.reduce((t, p) => t.replace(p, baseName(p)), text)
   // "Warm", "Warm take: voice-warm.wav" and a player called "Warm": what is said beside the name must say more than the name and the file.
+  /** One sound and nothing more to say about it: its name and its player share a line. */
+  const sound = (o: { label: string; description?: string }): boolean => media(o).length === 1 && mediaKind(media(o)[0]) === 'audio' && !(o.description && adds(o, media(o)))
   const adds = (o: { label: string; description?: string }, paths: string[]): boolean =>
     !paths.length || !!paths.reduce((t, p) => t.split(p).join(' ').split(baseName(p)).join(' '), o.description || '').toLowerCase().split(o.label.toLowerCase()).join(' ').replace(/\b(take|sample|version|option|variant|file|audio|voice|sound|picture|image|video)s?\b|[^\p{L}\p{N}]+/gu, '').trim()
 
@@ -1040,7 +1042,7 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
                     aria-keyshortcuts={key ? String(key) : undefined}
                     onClick={() => (quick ? answer(o.label) : toggle(q.question, o.label, q.multiSelect))}
                     className={cn(
-                      'flex w-full items-start gap-2.5 rounded-[10px] px-3 py-2 text-left transition-all',
+                      'flex w-full gap-2.5 rounded-[10px] px-3 text-left transition-all', sound(o) ? 'items-center py-1.5' : 'items-start py-2',
                       on ? 'bg-[var(--a-soft)] shadow-[inset_0_0_0_1.5px_var(--a2)]' : 'shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover',
                     )}
                   >
@@ -1051,13 +1053,13 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
                         {on && <Check className="size-2.5 text-white" strokeWidth={3.5} />}
                       </span>
                     )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium">{o.label}</span>
+                    <span className={cn('min-w-0 flex-1', sound(o) && 'flex flex-wrap items-center gap-x-3 gap-y-1.5')}>
+                      <span className={cn('block text-[13px] font-medium', sound(o) && 'min-w-[72px]')}>{o.label}</span>
                       {o.description && adds(o, media(o)) && <span className="block text-[12px] leading-snug [overflow-wrap:anywhere] text-ink-3">{quiet(o.description, media(o))}</span>}
                       {media(o).length > 0 && (
-                        <span className="mt-2 flex flex-wrap gap-2">
+                        <span className={cn('flex flex-wrap gap-2', sound(o) ? 'min-w-[190px] flex-1' : 'mt-2')}>
                           {media(o).map((p) => (
-                            <MediaView key={p} path={p} compact label={media(o).length > 1 ? undefined : ''} />
+                            <MediaView key={p} path={p} compact label={media(o).length > 1 ? undefined : o.label} bare={sound(o)} />
                           ))}
                         </span>
                       )}

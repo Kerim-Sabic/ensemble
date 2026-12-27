@@ -5,7 +5,7 @@
 //  2. With --public: real public YouTube links (a watch link, a Short, youtu.be with a timestamp) and links that
 //     must fail plainly, in the driver's own signed-out profile. Needs the internet; results are written down.
 // Build and run:
-//   node_modules/.bin/rolldown scripts/visual/youtube-watch.ts --platform node --format esm --file out/test/youtube-watch.mjs --external electron
+//   node_modules/.bin/rolldown scripts/visual/youtube-watch.ts --platform node --format esm --no-codeSplitting --file out/test/youtube-watch.mjs --external electron
 //   node_modules/electron/dist/electron.exe out/test/youtube-watch.mjs [--edge] [--public] [--out .shots/YouTubeAstra]
 //   --edge adds local playback failures, cancellation and recovery checks. It does not require YouTube.
 import { app, BrowserWindow, nativeImage } from 'electron'

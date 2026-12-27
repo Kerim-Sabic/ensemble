@@ -671,7 +671,7 @@ async function unlosable(c: Ctx): Promise<void> {
   try {
     const bundle = path.join(root, 'child.mjs')
     const outside = ((JSON.parse(fs.readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> }).scripts['auto-test'].match(/--external \S+/g) || []).flatMap((x) => x.split(' '))
-    execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/away85-child.ts'), '--platform', 'node', '--format', 'esm', ...outside, '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+    execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/away85-child.ts'), '--platform', 'node', '--format', 'esm', '--no-codeSplitting', ...outside, '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
     // What the program does not carry in itself is found from here.
     fs.symlinkSync(path.join(process.cwd(), 'node_modules'), path.join(root, 'node_modules'), 'junction')
     const clip = path.join(root, 'notes.txt')
