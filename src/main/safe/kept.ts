@@ -47,15 +47,14 @@ export class KeptCopies {
     return (id, ms) => surely(is.of[id] ?? {}, ms)
   }
 
-  view(chatId?: string): KeptCopy[] { return this.list.filter((k) => !chatId || k.chatId === chatId).slice(-200).reverse() }
+  /** The newest first: the last steps whole, each of up to STEP_FILES. */
+  view(chatId?: string): KeptCopy[] { return this.list.filter((k) => !chatId || k.chatId === chatId).slice(-4 * STEP_FILES).reverse() }
 
-  /** The files behind these paths, as they are now. How many could not be kept, so that the app can say it. */
-  take(chatId: string, paths: string[]): { kept: number; left: string[] } {
-    const out = { kept: 0, left: [] as string[] }
-    if (!paths.length) return out
+  /** The files behind these paths, one by one, within the limits of a step. `each`: the bytes it took, or null when it could not be kept. What is left over comes back. */
+  private walk(paths: string[], each: (full: string, size: number) => number | null): string[] {
+    const left: string[] = []
     let bytes = 0
     let files = 0
-    const add: KeptCopy[] = []
     const one = (full: string, depth: number): void => {
       let st: fs.Stats
       try { st = fs.lstatSync(full) } catch { return }
@@ -63,30 +62,50 @@ export class KeptCopies {
       if (st.isDirectory()) {
         if (depth > 12 || /^(?:node_modules|\.git)$/i.test(path.basename(full))) return
         let names: string[] = []
-        try { names = fs.readdirSync(full) } catch { out.left.push(full); return }
+        try { names = fs.readdirSync(full) } catch { left.push(full); return }
         for (const n of names) {
-          if (files >= STEP_FILES || bytes >= STEP_BYTES) { out.left.push(full); return }
+          if (files >= STEP_FILES || bytes >= STEP_BYTES) { left.push(full); return }
           one(path.join(full, n), depth + 1)
         }
         return
       }
       if (!st.isFile()) return
-      if (st.size > KEPT_FILE || files >= STEP_FILES || bytes + st.size > STEP_BYTES || this.level(this.dir) === 'full') { out.left.push(full); return }
+      if (st.size > KEPT_FILE || files >= STEP_FILES || bytes + st.size > STEP_BYTES || this.level(this.dir) === 'full') { left.push(full); return }
+      const n = each(full, st.size)
+      if (n === null) { left.push(full); return }
+      files++
+      bytes += n
+    }
+    for (const p of new Set(paths.map((x) => path.resolve(x)))) one(p, 0)
+    return left
+  }
+
+  /** The files `take` would copy now. Nothing is read or written. */
+  would(paths: string[]): string[] {
+    const out: string[] = []
+    this.walk(paths, (full, size) => { out.push(full); return size })
+    return out
+  }
+
+  /** The files behind these paths, as they are now. How many could not be kept, so that the app can say it. */
+  take(chatId: string, paths: string[]): { kept: number; left: string[] } {
+    const out = { kept: 0, left: [] as string[] }
+    if (!paths.length) return out
+    const add: KeptCopy[] = []
+    out.left = this.walk(paths, (full, size) => {
       try {
         const data = fs.readFileSync(full)
         const hash = createHash('sha256').update(data).digest('hex')
-        files++
         // The newest copy of this file is the same: one is enough.
-        if (this.list.findLast((k) => k.path === full)?.hash === hash) { out.kept++; return }
+        if (this.list.findLast((k) => k.path === full)?.hash === hash) { out.kept++; return 0 }
         const id = uid('k')
         fs.mkdirSync(this.dir, { recursive: true })
         fs.writeFileSync(this.file(id), data)
-        bytes += st.size
-        add.push({ id, chatId, path: full, at: Date.now(), bytes: st.size, hash })
+        add.push({ id, chatId, path: full, at: Date.now(), bytes: size, hash })
         out.kept++
-      } catch { out.left.push(full) }
-    }
-    for (const p of new Set(paths.map((x) => path.resolve(x)))) one(p, 0)
+        return size
+      } catch { return null }
+    })
     if (add.length) {
       this.list.push(...add)
       if (!this.save()) {

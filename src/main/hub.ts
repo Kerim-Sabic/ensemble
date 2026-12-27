@@ -97,6 +97,7 @@ import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { KeptCopies } from './safe/kept'
 import { beforeTool, SafeGuard } from './safe/guard'
+import { rehearser, rehearseWorkerFile, tidyRehearsals } from './safe/rehearse'
 import { changeFilesTool, finishEdits, type Change } from './safe/edits'
 import { editRules } from './engine/shell-rights'
 import { Outbox } from './safe/outbox'
@@ -1167,6 +1168,7 @@ export class Hub implements SessionHost {
       keep: () => this.settings.keepFolders || [],
       undoOn: () => this.settings.keepUndo !== false,
       ask: async (who, ask) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.askPermission(ask) ?? { decision: 'deny' },
+      rehearse: rehearser({ dataDir: this.dataDir, workerFile: rehearseWorkerFile }),
       about: (chatId, file) => this.duo.about(chatId, file),
     })
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and
@@ -1376,7 +1378,7 @@ export class Hub implements SessionHost {
     this.storage.keeper(this.undo.keeper())
     this.storage.keeper(this.kept.keeper())
     this.docsRoom = this.storage.keeper(this.docs.keeper())
-    setTimeout(() => this.kept.tidy(), 60_000).unref?.()
+    setTimeout(() => { this.kept.tidy(); void tidyRehearsals(this.dataDir) }, 60_000).unref?.()
     this.saver.outside.attach(this.storage)
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
@@ -10913,7 +10915,7 @@ ${task.brief}`.slice(0, 3000)
         chatId: chat.id, taskId: t.id, title: t.title, status: t.status, parallel: !!t.parallel, recovering: !!chat.recovery?.tasks.includes(t.id),
         finishedAt: t.finishedAt, worktree: t.worktree!,
       })))
-      for (const w of this.wishesOf?.list() || []) if (w.copy) tasks.push({ chatId: w.chatId || w.id, taskId: w.id, title: w.text.slice(0, 80), status: w.state === 'done' || w.state === 'taken' ? 'done' : 'running', parallel: false, recovering: false, finishedAt: w.endedAt, worktree: w.copy })
+      for (const w of this.wishesOf?.list() || []) if (w.copy && !w.copy.plain) tasks.push({ chatId: w.chatId || w.id, taskId: w.id, title: w.text.slice(0, 80), status: w.state === 'done' || w.state === 'taken' ? 'done' : 'running', parallel: false, recovering: false, finishedAt: w.endedAt, worktree: w.copy })
       return { tasks, uses: this.foldersInUse(), root: this.settings.worktreeRoot }
     },
     days: () => this.settings.cleanWorkCopies,
@@ -11125,6 +11127,7 @@ ${task.brief}`.slice(0, 3000)
       bringIn: (chat, about, work) => this.undo.join(chat, about, work, async (files) => files),
       alone: (dir, who, work) => this.folderLine.turn(dir, who, work),
       noted: (chatId, task, since) => this.undo.noted(chatId, task, since),
+      besides: () => (this.anyWishes() ? this.wishes.list().flatMap((w) => (w.copy?.plain && w.copy.state === 'active' ? [w.copy] : [])) : []),
       copies: (chat) => this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && (!this.host.demo || this.throwaway(chat.cwd)),
       saveTask: (task) => this.commitTask(task),
       judge: (system, prompt, o) => this.askLight(system, prompt, o),

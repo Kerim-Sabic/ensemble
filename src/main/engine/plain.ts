@@ -369,8 +369,11 @@ export class Plain {
 
   // ───────────── a copy for each part ─────────────
 
-  /** A copy of the folder for one task. Words: why there is none, and the task takes its turn in the folder itself. */
-  async copy(folder: string, task: { id: string; job: string; title: string }, tell: (words: string) => void = () => {}): Promise<TaskWorktree | string> {
+  /**
+   * A copy of the folder for one task. Words: why there is none, and the task takes its turn in the folder itself.
+   * `anew`: one made for it before, that nobody worked in, goes first.
+   */
+  async copy(folder: string, task: { id: string; job: string; title: string; anew?: true }, tell: (words: string) => void = () => {}): Promise<TaskWorktree | string> {
     if (!(await gitThere())) return 'Git is not on this computer'
     const no = this.never(folder)
     if (no) return no
@@ -384,6 +387,7 @@ export class Plain {
     const under = room.moved ? path.join(room.at, s.key) : s.dir
     let at = path.join(under, base)
     let branch = `task/${task.id}-${task.job}`
+    if (task.anew) await this.unmake(s, branch)
     for (let n = 2; fs.existsSync(at) || this.making.has(at) || fs.existsSync(path.join(s.git, 'refs', 'heads', ...branch.split('/'))); n++) [at, branch] = [path.join(under, `${base}-${n}`), `task/${task.id}-${task.job}-${n}`]
     this.making.add(at)
     try {
@@ -396,6 +400,13 @@ export class Plain {
       this.making.delete(at)
       room.done()
     }
+  }
+
+  /** Takes a copy away that was made for the same thing before, wherever it stands: the app was ended, or did not begin. */
+  private async unmake(s: Store, branch: string): Promise<void> {
+    const at = (await git(s.git, ['worktree', 'list', '--porcelain'])).out.split('\n\n').map((b) => b.split('\n')).find((b) => b.includes(`branch refs/heads/${branch}`))?.[0].slice('worktree '.length)
+    if (at && !(await this.remove({ path: path.resolve(at), branch, base: LINE, baseSha: '', repo: s.git, state: 'active', createdAt: 0, plain: true }))) return
+    await git(s.git, ['branch', '-D', '-q', branch])
   }
 
   /** The end of each copy's branch, as last written down. */
@@ -788,6 +799,21 @@ export class Plain {
     for (const m of [this.heads, this.fits]) m.delete(wt.path)
     await git(wt.repo, ['worktree', 'prune'])
     return true
+  }
+
+  /** Puts what a copy holds into the bin: the link to what is installed and the note of where it came from are the app's. */
+  async binned(wt: TaskWorktree, bin: (at: string) => Promise<void>): Promise<boolean> {
+    const mods = path.join(wt.path, 'node_modules')
+    if ((await P.lstat(mods).catch(() => null))?.isSymbolicLink()) await P.unlink(mods)
+    const note = path.join(wt.path, '.git')
+    const was = await P.readFile(note, 'utf8').catch(() => null)
+    await P.rm(note, { force: true })
+    try { await bin(wt.path) } catch (e) {
+      // Still there and still the wish's: it stays what it was.
+      if (was !== null && fs.existsSync(wt.path)) await P.writeFile(note, was)
+      throw e
+    }
+    return !fs.existsSync(wt.path)
   }
 
   /** What is kept for each folder, and how big it is. */

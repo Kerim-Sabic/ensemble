@@ -23,13 +23,14 @@ export default defineConfig({
       // code-worker is the thread that knows the project's files (src/main/code/map.ts looks for it beside itself).
       // docs-worker is the one that reads a folder's documents (src/main/docs/folder.ts).
       // stay-worker reads the sources of what is kept up to date (src/main/stay/aside.ts).
+      // rehearse-worker plays a risky command on a copy while its question stands (src/main/safe/rehearse/index.ts).
       // find-worker does the search for everything on Ctrl+K (src/main/find/index.ts).
       // The other three programs: the app, the thread that does Cortex's slow work (first scan of the notes,
       // the embedding model, reading chat transcripts; src/main/vault.ts looks for it beside itself), and
       // the Cortex MCP server that Claude Code and Claude Desktop start with Ensemble's own binary as
       // Node (src/cortex/mcp-main.ts, out/main/cortex-mcp.js; src/main/cortex/connect.ts registers it).
       // Electron's own fs, without its .asar handling: electron-vite does not know the name.
-      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'code-worker': resolve('src/main/code/worker.ts'), 'docs-worker': resolve('src/main/docs/worker.ts'), 'find-worker': resolve('src/main/find/worker.ts'), 'undo-worker': resolve('src/main/undo/worker.ts'), 'storage-worker': resolve('src/main/storage/map-worker.ts'), 'stay-worker': resolve('src/main/stay/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
+      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'code-worker': resolve('src/main/code/worker.ts'), 'docs-worker': resolve('src/main/docs/worker.ts'), 'find-worker': resolve('src/main/find/worker.ts'), 'undo-worker': resolve('src/main/undo/worker.ts'), 'rehearse-worker': resolve('src/main/safe/rehearse/worker.ts'), 'storage-worker': resolve('src/main/storage/map-worker.ts'), 'stay-worker': resolve('src/main/stay/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
     },
   },
   preload: {

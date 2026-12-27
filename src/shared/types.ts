@@ -804,6 +804,8 @@ export type Item =
       toolName: string
       title: string
       detail?: string
+      /** What it would do, tried on a copy. Comes a moment after the question, or not at all. */
+      would?: string
       input?: unknown
       canRemember?: boolean
       /** A one-shot review that can only be answered from the desktop social card. */
