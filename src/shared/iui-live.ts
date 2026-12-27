@@ -1,7 +1,7 @@
 // What live answers can do beyond being drawn: be read while they are still being written, be put in
 // another order by what matters to the reader, be asked about, and be taken along as data. Pure
 // functions only, checked by scripts/checks/iui85.ts. Text from an agent stays text throughout.
-import { asTyped, BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, runCalc, text, twoWays, whyNoAnswer, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type CalcBlock, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
+import { asTyped, BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, runCalc, strings, text, twoWays, whyNoAnswer, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type CalcBlock, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
 
 // ───────────── a block that is still being written ─────────────
 
@@ -706,4 +706,28 @@ export function readCut(src: string, reason: string): Block | null {
   if (!cutOff(reason)) return null
   const a = readArriving(src)
   return a.block && a.type && CUT_OK.has(a.type) ? a.block : null
+}
+
+/** A fence that holds nothing but next steps: they are drawn at the end of the answer, and nothing where it stood. */
+export function nextOnly(src: string): boolean {
+  try {
+    const v = looseJson(src)
+    return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => k === 'next' || k === 'type') && 'next' in v
+  } catch {
+    return false
+  }
+}
+
+/** What the person may well want to say next, from every live answer in a reply. */
+export function nextOf(text: string, most = 4): string[] {
+  if (!/\bnext\b/.test(text)) return []
+  const out: string[] = []
+  for (const m of text.matchAll(/(?:^|\n) {0,3}(`{3,}|~{3,})[ \t]*ui[^\n]*\n([\s\S]*?)\n {0,3}\1/g))
+    for (const src of severalBlocks(m[2]) || [m[2]])
+      try {
+        out.push(...strings((looseJson(src) as { next?: unknown }).next).map((t) => t.replace(/\s+/g, ' ').trim().slice(0, 160)).filter(Boolean).slice(0, 3))
+      } catch {
+        /* a block that cannot be read has nothing to say here */
+      }
+  return [...new Set(out)].slice(0, most)
 }

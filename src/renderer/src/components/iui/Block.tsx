@@ -2,8 +2,8 @@
 // drawn only when it comes near the view, guarded so a bad block shows its source instead.
 import './iui.css'
 import { memo, useCallback, useContext, useMemo, type ReactNode } from 'react'
-import { APP_LIMITS, isWholePage, parseAppMeta, looseJson, parseBlockCached, strings, type Block, type ChartBlock } from '@shared/iui'
-import { readArriving, readCut, severalBlocks } from '@shared/iui-live'
+import { APP_LIMITS, isWholePage, parseAppMeta, parseBlockCached, type Block, type ChartBlock } from '@shared/iui'
+import { nextOnly, readArriving, readCut, severalBlocks } from '@shared/iui-live'
 import { ChartSheet } from './Chart'
 import { Compare } from './Compare'
 import { Table } from './Table'
@@ -13,7 +13,6 @@ import { Calc } from './Calc'
 import { Diagram } from './Diagram'
 import { AppFrame } from './AppFrame'
 import { Living, Sourced } from './Living'
-import { Next } from './Next'
 import { Fallback, Guard, Notes, PlaceContext, useNear, Waiting } from './kit'
 
 export const IUI_LANGS = new Set(['ui', 'app'])
@@ -57,18 +56,6 @@ function Lazy({ height, now, children }: { height: number; now?: boolean; childr
 
 const titleOf = (b: Block): string | undefined => ('title' in b ? b.title : 'prompt' in b ? (b as { prompt?: string }).prompt : undefined)
 
-/** The next steps of a block whose figures are read from a file: they are in its words, whether or not the file could be read. */
-function NextOf({ source }: { source: string }) {
-  const say = useMemo(() => {
-    try {
-      return strings((looseJson(source) as { next?: unknown }).next).map((t) => t.trim().slice(0, 160)).filter(Boolean).slice(0, 3)
-    } catch {
-      return []
-    }
-  }, [source])
-  return say.length ? <Next say={say} source={source} /> : null
-}
-
 /**
  * A ```ui fence. `open`: it is still being written. The block is the same one before and after its last word
  * arrives: what is already there stays where it is, and only what was still coming changes.
@@ -96,12 +83,12 @@ export const UiFence = memo(function UiFence({ source, open }: { source: string;
       <Guard source={source} lang="ui">
         <Lazy height={HEIGHT[type || ''] || 160}>
           <Living source={source} from={from} title={title}>{filled}</Living>
-          <NextOf source={source} />
         </Lazy>
       </Guard>
     )
   }
   if (parsed && !parsed.ok) {
+    if (nextOnly(source)) return null
     const cut = readCut(source, parsed.reason)
     if (!cut) return <Fallback source={source} lang="ui" reason={parsed.reason} />
     return (
@@ -126,7 +113,6 @@ export const UiFence = memo(function UiFence({ source, open }: { source: string;
           <Waiting kind={type} title={coming?.title} />
         )}
         {parsed && from && <Sourced from={from} title={titleOf(parsed.block)} />}
-        {parsed?.block.next && <Next say={parsed.block.next} source={source} />}
       </Lazy>
     </Guard>
   )

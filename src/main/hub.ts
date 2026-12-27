@@ -199,6 +199,8 @@ import { hasAsks } from './ask-journal'
 import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
 import { FigureReader } from './figures'
+import { forkLine } from '@shared/fork'
+import { stillAnswer } from '@shared/iui-still'
 import { Forks } from './forks'
 import { alongNote, readAlong } from '@shared/along'
 import { pictureName } from './preview/shown'
@@ -9727,7 +9729,8 @@ ${task.brief}`.slice(0, 3000)
       if (order.length > 1) out.push(`## ${name(id)}${id === lead?.id ? ' (lead)' : ''}`, '')
       for (const it of items) {
         if (it.kind === 'user' && it.text.trim()) out.push(`**You:** ${it.text.trim()}`, '', ...(it.moved ? [`> Moved to ${it.moved.title}`, ''] : []))
-        else if (it.kind === 'assistant' && it.text.trim()) out.push(it.text.trim(), '')
+        else if (it.kind === 'assistant' && it.text.trim()) out.push(stillAnswer(it.text.trim(), 'md', (src) => this.figures.have(chatId, src)), '')
+        else if (it.kind === 'fork') out.push(`> ${forkLine(it)}`, '')
         else if (it.kind === 'delegate') out.push(`> Handed to ${name(it.to)}: **${it.title}**`, '')
         else if (it.kind === 'auto') out.push(`> ${it.title}${it.text ? `: ${it.text.replace(/\s+/g, ' ')}` : ''}`, '')
         else if (it.kind === 'peer') {

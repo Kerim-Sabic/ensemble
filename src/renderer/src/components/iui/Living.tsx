@@ -29,7 +29,7 @@ function useNow(on: boolean): number {
 /** The line under figures that come from somewhere. */
 function Line({ children, action, stale }: { children: ReactNode; action?: ReactNode; stale?: boolean }) {
   return (
-    <div className="mt-1 flex min-h-7 items-center gap-2 text-[12px] leading-snug text-ink-3" data-from data-nopic={action ? '' : undefined}>
+    <div className="-mt-0.5 flex min-h-7 items-center gap-2 text-[12px] leading-snug text-ink-3" data-from data-nopic={action ? '' : undefined}>
       <span className={cn('size-1.5 shrink-0 rounded-full', stale ? 'bg-warn' : 'bg-ink-4')} aria-hidden />
       <span className="min-w-0 [overflow-wrap:anywhere]" aria-live="polite">{children}</span>
       {action && <span className="shrink-0">{action}</span>}

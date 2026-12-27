@@ -17,7 +17,7 @@ export function Next({ say, source }: { say: string[]; source: string }) {
     setBusy(null)
   }
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Go on from here" data-nopic data-next>
+    <div className="mt-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Go on from here" data-nopic data-next>
       {say.map((t) => {
         const done = sent.includes(t)
         return (

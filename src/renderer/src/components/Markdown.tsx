@@ -6,6 +6,8 @@ import { Check, Copy } from 'lucide-react'
 import { IMAGE_EXT } from '@shared/tools'
 import { BLOCK_TYPES, parseBlockCached } from '@shared/iui'
 import { fenceBlock } from '@shared/iui-fit'
+import { nextOf } from '@shared/iui-live'
+import { Next } from './iui/Next'
 import { isLocalHref, linkAction, localTarget } from '@shared/links'
 import { api, baseName, cn, errorText } from '@/lib/util'
 import { useStore } from '@/store'
@@ -17,6 +19,7 @@ import { MdTable, scopeOf, TaskBox, TaskScope } from './iui/MdTable'
 import { linked, useCites, type Cites } from './sources/cites'
 import { SourceMark, SourcesLine } from './sources/SourceMark'
 
+const NO_NEXT: string[] = []
 const ABS_PATH = /^(?:[A-Za-z]:[\\/]|\/)[^\n]*$/
 
 function textOf(node: ReactNode): string {
@@ -368,12 +371,14 @@ export const Markdown = memo(function Markdown({
   // Only an agent's own message has sources: not notes, not what the person wrote.
   const cites = useCites(msg || '', text, !streaming && !!msg && !onNote)
   const said = useMemo(() => ({ replyTo, msg }), [replyTo, msg])
+  const next = useMemo(() => (msg && !streaming && !onNote ? nextOf(text) : NO_NEXT), [msg, streaming, onNote, text])
   out = <TaskScope.Provider value={streaming ? '' : scopeOf(text)}><WholeText.Provider value={{ text, from: 0 }}>{out}</WholeText.Provider></TaskScope.Provider>
   // Always there, so what has been done inside the answer is kept when its sources are found.
   out = (
     <CiteContext.Provider value={cites}>
       {out}
       {cites && <SourcesLine cites={cites} text={text} />}
+      {next.length > 0 && <IuiContext.Provider value={said}><Next say={next} source={text} /></IuiContext.Provider>}
     </CiteContext.Provider>
   )
   // A tab inside a live answer keeps the message it is in.

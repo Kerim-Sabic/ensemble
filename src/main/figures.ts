@@ -13,7 +13,17 @@ export type Figures = { ok: true; source: string; at: number; name: string } | {
 export const MAX_FILE = 40 * 1024 * 1024
 
 export class FigureReader {
+  /** The blocks read last, with their figures, for where nothing can wait for a file: the phone and a saved chat. */
+  private last = new Map<string, string>()
+
   constructor(private readonly folders: (chatId: string) => string[] | null) {}
+
+  /** The block with the figures of its file as they were last read; null when it was not read yet, which it then is. */
+  have(chatId: string, source: string): string | null {
+    const hit = this.last.get(`${chatId}/${source}`)
+    if (!hit) void this.read(chatId, source)
+    return hit ?? null
+  }
 
   private async find(chatId: string, file: string): Promise<{ full: string; at: number; bytes: number } | string> {
     const folders = this.folders(chatId)
@@ -52,7 +62,11 @@ export class FigureReader {
       if (typeof f === 'string') return { ok: false, why: f, gone: true }
       if (f.bytes > MAX_FILE) return { ok: false, why: `${name} is too large to read here (${Math.round(f.bytes / 1024 / 1024)} MB).` }
       const rows = readRows(await fs.promises.readFile(f.full, 'utf8'), name, from.at)
-      return { ok: true, source: JSON.stringify(fill(o, type, from, rows)), at: f.at, name }
+      const filled = JSON.stringify(fill(o, type, from, rows))
+      this.last.delete(`${chatId}/${source}`)
+      this.last.set(`${chatId}/${source}`, filled)
+      if (this.last.size > 60) this.last.delete(this.last.keys().next().value as string)
+      return { ok: true, source: filled, at: f.at, name }
     } catch (e) {
       return { ok: false, why: e instanceof NoFigures ? `The figures could not be read from ${name}: ${e.message}.` : `${name} could not be read.` }
     }

@@ -104,7 +104,9 @@ export function Calc({ block, source, notes }: { block: CalcBlock; source: strin
     along(next && calcAlong(block, numbers(block, { ...start, ...next })))
   }
   const [ref, width] = useWidth<HTMLDivElement>()
-  const side = width >= 620
+  // Many fields under each other push the answer's reason off the screen: then the answer comes first, the fields two or three beside each other below it.
+  const many = width >= 460 && block.inputs.length > 4
+  const side = width >= 620 && !many
   const values = useMemo(() => numbers(block, raw), [block, raw])
   const results = useMemo(() => runCalc(block, values), [block, values])
   const changed = block.inputs.some((i) => raw[i.name] !== start[i.name])
@@ -155,8 +157,8 @@ export function Calc({ block, source, notes }: { block: CalcBlock; source: strin
         ) : undefined
       }
     >
-      <div ref={ref} className={cn('gap-5', side ? 'grid grid-cols-[minmax(220px,0.9fr)_minmax(0,1.1fr)]' : 'flex flex-col')}>
-        <div className="space-y-3" role="group" aria-label="Inputs">
+      <div ref={ref} className={cn('gap-5', side ? 'grid grid-cols-[minmax(220px,0.9fr)_minmax(0,1.1fr)]' : many ? 'flex flex-col-reverse' : 'flex flex-col')}>
+        <div className={many ? 'grid items-end gap-x-5 gap-y-3' : 'space-y-3'} style={many ? { gridTemplateColumns: `repeat(${width >= 600 ? 3 : 2}, minmax(0, 1fr))` } : undefined} role="group" aria-label="Inputs">
           {block.inputs.map((inp) => (
             <InputRow key={inp.name} id={`${id}-${inp.name}`} inp={inp} raw={raw[inp.name] ?? ''} onChange={(v) => setRaw({ ...raw, [inp.name]: v })} />
           ))}

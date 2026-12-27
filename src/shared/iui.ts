@@ -1515,7 +1515,11 @@ function readCalc(o: Obj, notes: string[]): CalcBlock {
   const left: string[] = []
   for (const [i, f] of list(o.outputs).slice(0, LIMITS.outputs).entries()) {
     if (!isObj(f)) continue
-    const label = text(f.label ?? f.name, 80) || `Result ${i + 1}`
+    let label = text(f.label ?? f.name, 80) || `Result ${i + 1}`
+    // "Monthly payment (€)" says its currency in the label: it belongs with the figure.
+    const coin = /^(.*\S)\s*\(([^()]{1,4})\)$/.exec(label)
+    const inLabel = !opt(f.unit, 16) && coin && isCurrency(coin[2]) ? coin[2] : undefined
+    if (inLabel) label = coin![1]
     const formula = tidyFormula(text(f.formula ?? f.expr ?? f.expression ?? f.value, 2000), [...inputs, ...outputs.filter((x) => x.name).map((x) => ({ name: x.name!, label: x.label }))])
     let expr: Expr
     try {
@@ -1534,11 +1538,11 @@ function readCalc(o: Obj, notes: string[]): CalcBlock {
     }
     const name = f.name ? ident(f.name, '') || undefined : undefined
     if (name) known.add(name)
-    const unit = opt(f.unit, 16)
-    let fmt = format(f.format)
+    const unit = opt(f.unit, 16) ?? inLabel
+    let fmt = inLabel ? 'money' : format(f.format)
     if (!fmt && unit && CURRENCY_SIGN.test(unit)) fmt = 'money'
     if (!fmt && unit === '%') fmt = 'percent'
-    outputs.push({ name, label, formula, expr, format: fmt || 'number', unit: fmt === 'percent' && unit === '%' ? undefined : unit, digits: num(f.digits ?? f.decimals) ?? undefined, main: bool(f.main ?? f.primary) || undefined })
+    outputs.push({ name, label, formula, expr, format: fmt || 'number', unit: fmt === 'percent' && unit === '%' ? undefined : unit, digits: num(f.digits ?? f.decimals) ?? (expr.t === 'call' && /^(round|floor|ceil)$/.test(expr.fn) && expr.args.length === 1 ? 0 : undefined), main: bool(f.main ?? f.primary) || undefined })
   }
   if (!outputs.length && broken) throw broken
   need(outputs.length, 'A calculator needs outputs with formulas')

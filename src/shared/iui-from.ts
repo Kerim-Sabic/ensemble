@@ -234,7 +234,25 @@ function single(t: Rows, y: string | undefined, how: Does | undefined, where?: R
   return work(numbers(rows, column(t, y), y).filter((v): v is number => v != null), how || 'sum')
 }
 
-const label = (s: string): string => (/[_]/.test(s) || /^[a-z]/.test(s) ? s.replace(/_+/g, ' ').replace(/^./, (c) => c.toUpperCase()) : s)
+const label = (s: string, unit?: string): string => {
+  // "p95_ms" in a chart that is in ms says it twice.
+  const own = unit && s.length > unit.length + 1 && s.toLowerCase().endsWith(`_${unit.toLowerCase()}`) ? s.slice(0, -unit.length - 1) : s
+  if (/^[a-z]\d+$/.test(own)) return own
+  return /[_]/.test(own) || /^[a-z]/.test(own) ? own.replace(/_+/g, ' ').replace(/^./, (c) => c.toUpperCase()) : own
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** Days and months as a file writes them (2026-12-12), in order and as people read them: 12 Dec, with the year when there is more than one. */
+function dated(g: Grid, sort: boolean): Grid {
+  const read = g.x.map((x) => /^(\d{4})-(\d{2})(?:-(\d{2}))?(?:[T ]00:00(?::00(?:\.0+)?)?Z?)?$/.exec(x))
+  if (g.x.length < 2 || !read.every((m) => m && +m[2] >= 1 && +m[2] <= 12)) return g
+  const years = new Set(read.map((m) => m![1])).size > 1
+  const said = read.map((m) => `${m![3] ? `${+m![3]} ` : ''}${MONTHS[+m![2] - 1]}${years ? ` ${m![1]}` : ''}`)
+  if (new Set(said).size < said.length) return g
+  const at = g.x.map((_, i) => i)
+  if (sort) at.sort((a, b) => (g.x[a] < g.x[b] ? -1 : 1))
+  return { ...g, x: at.map((i) => said[i]), series: g.series.map((s) => ({ name: s.name, data: at.map((i) => s.data[i]) })) }
+}
 
 /**
  * The block with its figures from the rows, ready for the reader (parseBlock). What the agent wrote itself (a title,
@@ -273,10 +291,11 @@ export function fill(o: Obj, type: Block['type'], f: From, t: Rows): Obj {
     out.x = undefined
     return out
   }
-  const g = group(t, f)
+  const g = dated(group(t, f), !f.top)
+  const unit = str(o.unit, 20)
   // Names the agent gave its series stay, when it gave as many as there are.
   const mine = (Array.isArray(o.series) ? o.series : []).map((s) => (isObj(s) ? str(s.name ?? s.label) : '')).filter(Boolean)
-  const names = mine.length === g.series.length && !f.by ? mine : g.series.map((s) => (f.by ? s.name : label(s.name)))
+  const names = mine.length === g.series.length && !f.by ? mine : g.series.map((s) => (f.by ? s.name : label(s.name, unit)))
   const kept = g.of ? `The highest ${g.x.length} of ${g.of}` : ''
   if (type === 'table') {
     out.columns = [{ key: 'x', label: label(f.x || t.cols[0]) }, ...names.map((n, i) => ({ key: `s${i}`, label: n, unit: o.unit, format: o.format ?? (o.unit ? undefined : 'number') }))]

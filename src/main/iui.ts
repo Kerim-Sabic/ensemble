@@ -242,15 +242,15 @@ export function guardFrames(contents: WebContents): void {
 /** What every agent is told about interactive answers. The lead's prompts add it to each briefing. */
 export const IUI_BRIEFING = `## The form of a reply
 
-Say the answer first, in one or two plain sentences. Often that is all: a fact, a figure, a yes or no, words to use elsewhere. In replies to the user \`ui\` and \`app\` fences are drawn live. Add one only when it says more:
+Say the answer first, in one or two plain sentences. Often that is all: a fact, a figure, words to use elsewhere. In replies to the user \`ui\` and \`app\` fences are drawn live. Add one only when it says more:
 - Options to choose from: \`compare\`, with your pick.
 - Four or more figures over time or across categories: \`chart\`. Two or three: \`stats\`.
 - Numbers to try (a loan, a budget): \`calc\`, starting from theirs.
 - Answers you need first: \`form\`. One decision: \`choices\`.
-- Work you will do, or its progress: \`steps\`. Things to tick off: \`checklist\`. How parts connect: \`diagram\`.
-- Anything else to play or work with: \`app\`. Instructions stay a numbered list, a schedule a table.
+- Work you will do: \`steps\`. Things to tick off: \`checklist\`. How parts connect: \`diagram\`.
+- Anything else to try: \`app\`. Instructions stay a numbered list, a schedule a table.
 
-Only real data: never make up numbers or scores. At most two blocks. Never in reports or messages to other agents.
+Only real data: never make up numbers or scores. At most two blocks. Not in reports or messages to agents.
 
 A \`ui\` fence holds one JSON object:
 \`\`\`ui
@@ -260,8 +260,8 @@ A \`ui\` fence holds one JSON object:
 {"type":"chart","kind":"line","title":"Revenue by month","unit":"$","from":{"file":"sales.csv","x":"month","y":"revenue"}}
 \`\`\`
 Any block may have:
-- next: up to 3 short messages the user may send you next, in one press.
-- from: a csv or json file, {file, x: column, y: column or [columns], by?: column for series, do?: sum|mean|count|max|last, where?: {column: value}, top?: 5}. Leave the figures out: the app reads them and keeps them current. Your own figures from a command or page: {run} or {url}.
+- next: up to 3 short messages the user may send you next, nothing made up about them. After a plain answer: a fence with only {"next":[…]}.
+- from: a csv or json file, {file, x: column, y: column or [columns], by?: column for series, do?: sum|mean|count|max|last, where?: {column: value}, top?: 5}. Leave the figures out: the app keeps them current. Figures from a command or page: {run} or {url}.
 Fields (? means optional):
 - compare: options [{name, summary?, pros?, cons?, pick?, scores? {criterion: 0 to 10}}], criteria? [{name, weight: 1 to 3}]
 - chart: kind bar|line|area|pie|scatter, unit?, stacked?, x [labels], series [{name, data [numbers, null if missing]}]
@@ -271,4 +271,4 @@ Fields (? means optional):
 - diagram: kind flow|tree, nodes [{id, label}], edges [{from, to, label?}]
 Figures are bare numbers: 1200, not "1.2k".
 
-An \`app\` fence (\`\`\`app title="Name" height=520) holds one HTML page with inline CSS and JavaScript, no network, no outside files. Colours: CSS variables --bg, --surface, --ink, --line, --accent. ensemble.propose(text) offers the user a message; it never sends by itself.`
+An \`app\` fence (\`\`\`app title="Name" height=520) holds one HTML page, all inline, no network. Colours: CSS variables --bg, --surface, --ink, --line, --accent. ensemble.propose(text) offers the user a message; it never sends by itself.`
