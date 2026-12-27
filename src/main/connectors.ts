@@ -18,6 +18,7 @@ import { NeedsSignIn, renew, signIn as oauthSignIn, cancelSignIn, type OAuthStat
 import { SOCIAL_ENDPOINTS, socialService, type SocialAccess, type SocialService } from '@shared/connectors'
 import { SOCIAL_DEADLINE } from '@shared/social'
 import { demoSocialClient } from './social-demo'
+import { NotSent } from './safe/outbox'
 
 // The connectors the team uses: kept in Ensemble's data folder with their secrets encrypted,
 // handed to every agent when it starts, and tested on request. Connectors already set up in
@@ -193,6 +194,9 @@ export class ConnectorStore {
   }
   private bump(id: string): void {
     this.revs.set(id, this.rev(id) + 1)
+    // Known after a restart too: what waits in the tray was held for the connection as it was then.
+    const c = this.list.find((x) => x.id === id)
+    if (c) { c.stamp = uid('v'); this.persist() }
     this.mediaGrants.get(id)?.abort()
     this.mediaGrants.delete(id)
   }
@@ -476,6 +480,46 @@ export class ConnectorStore {
       void client.close().catch(() => {})
       throw e
     }
+  }
+
+  /** The connection behind a name an agent's program uses, when it is one of Ensemble's own and this account has it. */
+  link(service: string, accountId: string): { id: string; name: string; rev: string } | null {
+    const plain = (x: string): string => x.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+    const c = this.list.find((x) => plain(x.slug) === plain(service) && x.enabled && !teamServed(x.catalogId) && !socialService(x.spec) && (x.accounts === 'all' || x.accounts.includes(accountId)))
+    return c ? { id: c.id, name: c.name, rev: c.stamp || String(c.createdAt) } : null
+  }
+
+  /** One call over this connection, for what the person pressed Send on. NotSent: nothing left this computer. */
+  async callOnce(service: string, accountId: string, rev: string, tool: string, args: Record<string, unknown>, ms = 90_000): Promise<{ ok: boolean; text: string }> {
+    const now = (): Connector => {
+      const l = this.link(service, accountId)
+      const c = l && l.rev === rev ? this.list.find((x) => x.id === l.id) : undefined
+      if (!c) throw new NotSent('The connection changed. Nothing was sent.')
+      return c
+    }
+    const c = now()
+    if (this.demo) return { ok: true, text: 'Demo: nothing left this computer.' }
+    const auth = this.oauthOf(c)
+    let client: ToolLister
+    const secrets: string[] = []
+    try {
+      if (c.spec.kind !== 'stdio' && auth.tokens) await this.refresh(c, auth)
+      const live = now()
+      const spec = this.open(live)
+      const headers = this.bearer(live, spec) || {}
+      for (const v of [...Object.values(headers), ...Object.values(spec.env || {})]) secrets.push(v, v.replace(/^Bearer\s+/i, ''))
+      client = await this.connect(spec, headers)
+    } catch (e) {
+      if (e instanceof NotSent) throw e
+      throw new NotSent(e instanceof NeedsSignIn ? 'Sign in to this service again in Connectors. Nothing was sent.' : `The service could not be reached. Nothing was sent. ${safeError((e as Error)?.message || String(e), secrets)}`)
+    }
+    try {
+      now()
+      if (!client.callTool) throw new NotSent('This connection cannot be used here. Nothing was sent.')
+      const r = await client.callTool(tool, args, AbortSignal.timeout(ms), ms) as { isError?: boolean; content?: { type?: string; text?: string }[]; structuredContent?: unknown }
+      const text = (Array.isArray(r?.content) ? r.content.filter((x) => x?.type === 'text' && typeof x.text === 'string').map((x) => x.text).join('\n') : '') || (r?.structuredContent ? JSON.stringify(r.structuredContent) : '')
+      return { ok: r?.isError !== true, text: secrets.reduce((t, v) => (v && v.length >= 4 ? t.split(v).join('[hidden]') : t), text).slice(0, 4000) }
+    } finally { void client.close().catch(() => undefined) }
   }
 
   /** The connectors one account's agents get, by slug, in the shape Claude Code takes. `skip` are names the account already has. */

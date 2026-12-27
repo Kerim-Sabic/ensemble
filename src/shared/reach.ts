@@ -38,6 +38,10 @@ export interface ReachFacts {
   /** A script the command runs, as text; null when it is not there or not text. */
   read?(path: string): string | null
   env?(name: string): string | undefined
+  /** Folders the person wants kept whatever the job is: deleting in them is always asked about. */
+  keep?: string[]
+  /** Told every path it would delete, move away or write over, so that a copy can be made first. */
+  touches?(path: string): void
 }
 
 // ----- reading a command line -----
@@ -404,6 +408,8 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
     if (how.deep || star || SYSTEM.test(p)) w.found.push({ kind: 'service', does: `${verb} ${shown(p)} on ${w.host}`, what: p })
     return
   }
+  w.touches?.(p)
+  if (placed(w.keep, w).some((d) => under(p, d) || under(d, p))) return void w.found.push({ kind: 'outside', does: `${verb} ${shown(p)}, in a folder you always want kept`, what: p })
   const own = placed(w.own, w)
   const whole = own.find((d) => p === d)
   if (whole !== undefined) {
@@ -432,6 +438,7 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
 function writing(given: string, w: World): void {
   const p = place(given, w)
   if (!p || /^\/dev\/(null|stdout|stderr|tty|fd)/.test(p) || /^nul$/i.test(given)) return
+  if (!w.host) w.touches?.(p)
   if (/^\/dev\/(sd|nvme|hd|disk|vd|mmcblk)/.test(p) || /^\/\/?\.\/physicaldrive/i.test(slash(given))) return void w.found.push({ kind: 'disk', does: `write over a whole disk (${shown(p)})`, what: p })
   if (SYSTEM.test(p) && !placed(w.own, w).some((d) => under(p, d)) && !named(p, w)) w.found.push({ kind: 'system', does: `change files of the system (${shown(p)})${w.host ? ` on ${w.host}` : ''}`, what: p })
 }
