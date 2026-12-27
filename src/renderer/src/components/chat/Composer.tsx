@@ -6,6 +6,7 @@ import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-acc
 import { VideoReviewers } from './composer/VideoReviewers'
 import { ReviewEstimate } from './composer/ReviewEstimate'
 import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestResult'
+import { Along } from '../iui/Along'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { startsMessage } from '@shared/details'
@@ -1460,6 +1461,7 @@ export function Composer() {
             <button type="button" className="shrink-0 font-medium text-ink-3 hover:text-ink" onClick={() => setHearWith(null)}>Use the usual model</button>
           )}
         </div>}
+        <Along chatId={chatId ?? null} />
         <ResultLine result={result} busy={busy} />
         {result.open && <ResultPicker result={result} text={text} hasClip={hasClips} approved={!!(approved.length || heardOk.length || gemini.picked.length)} />}
         <GeminiReviewRow g={gemini} allowed={geminiAllowed} offline={chatOffline || localVideoOnly(text)} busy={busy} who={target?.name || 'your chat'} />
@@ -1603,6 +1605,7 @@ export function Composer() {
             </Menu>
           )}
 
+          <span className="flex min-w-0" data-steps-back>
           <HowPill
             chooseResult={result.choose}
             ultra={ultra}
@@ -1619,6 +1622,7 @@ export function Composer() {
             readyIn={extras.readyIn}
             onReadyIn={(readyIn) => patch({ readyIn })}
           />
+          </span>
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
           <UsualTime guess={usual} readyIn={extras.readyIn} />
 
@@ -1698,7 +1702,7 @@ export function Composer() {
         </div>
       </div>
       {/* On the start page the page itself draws this line. */}
-      {chatId && <div className="flex h-[34px] items-center px-1 pt-1"><WhereLine /></div>}
+      {chatId && <div className="flex h-[34px] items-center px-1 pt-1" data-steps-back><WhereLine /></div>}
       </div>
       <Done name="Composer" />
     </div>

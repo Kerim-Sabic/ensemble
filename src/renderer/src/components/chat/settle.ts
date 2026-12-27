@@ -176,7 +176,11 @@ function staying(blocks: Block[], from: number, to: number): Set<number> {
     for (let i = turn - 1; i >= from && kindOf(blocks[i]) === 'notice'; i--) keep.add(i)
     for (let i = turn + 1; i < to; i++) if (kindOf(blocks[i]) === 'notice') keep.add(i)
   }
+  // An answer given before the app sent the lead back to a failure is given again in full after it.
+  let mended = -1
+  for (let i = from; i < to; i++) if (blocks[i].type === 'item' && (blocks[i] as { item: Item }).item.kind === 'auto' && ((blocks[i] as { item: Item }).item as { of?: string }).of === 'repair') mended = i
   for (const i of said) {
+    if (i < mended && last > mended) continue
     const b = blocks[i]
     if (i !== last && !(b.type === 'item' && b.item.kind === 'assistant' && b.item.text.length >= LONG)) continue
     // An answer in several parts, with nothing done between them, stays whole.
@@ -189,7 +193,7 @@ function staying(blocks: Block[], from: number, to: number): Set<number> {
     const it = b.item
     if (it.kind === 'image') pictures.push(i)
     // The person's own words, what the app did for a goal, a change of lead, and anything that still offers a way on.
-    else if (it.kind === 'user' || it.kind === 'auto' || (it.kind === 'notice' && (it.handover || it.review || (it.action && !it.action.done)))) keep.add(i)
+    else if (it.kind === 'user' || it.kind === 'auto' || (it.kind === 'fork' && !it.own) || (it.kind === 'notice' && (it.handover || it.review || (it.action && !it.action.done)))) keep.add(i)
   }
   for (const i of pictures.slice(-PICTURES)) keep.add(i)
   return keep

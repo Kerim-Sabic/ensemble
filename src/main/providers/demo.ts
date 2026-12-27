@@ -7,7 +7,8 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
-import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, writeDemoSite } from './demo-site'
+import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
+import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
 import { PartialInput } from '@shared/partial-input'
@@ -249,6 +250,8 @@ const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 const NEWSLETTER = /(?:^|\n)which day is best to send a newsletter\?\s*(?:$|\n)/i
 
 export class DemoRuntime implements AgentRuntime {
+  /** Folders whose failing test cannot be repaired by the scripted team. */
+  private static stays = new Map<string, boolean>()
   private stopped = false
   /** A turn is being played, so words can be steered into it. */
   private running = false
@@ -340,10 +343,24 @@ export class DemoRuntime implements AgentRuntime {
     }
   }
 
+  private firstTitle = ''
+  /** A new person's first request: the page that was prepared for it, marked as an example. */
+  private async firstRequest(ask: string): Promise<string> {
+    await this.think('One page, from what was said. Gaps where a fact is missing.', 500)
+    const made = writeFirst(this.o.cwd, ask)
+    if (!made) return this.said('This is the demo, and it has nothing prepared for that sentence. With your own account, your team would start on it now.')
+    this.firstTitle = made.example.name
+    await this.tool('Write', { file_path: made.file, content: made.html }, 'File created', 900)
+    await this.call('show_result', { title: made.example.name, path: made.file, note: 'A first version' })
+    return this.said(`It is ready beside this chat. This is an example that was written beforehand.\n\n${made.example.check} Say what should be different, or click it in the page.`)
+  }
+
   /** Spots the person pointed at in the page on show: the page is really changed. Null when the message has none. */
   private async pointed(text: string): Promise<string | null> {
     if (!text.includes('<page-marks ')) return null
-    const plan = planMarks(this.o.cwd, text)
+    const mine = firstPage(this.o.cwd)
+    const first = path.relative(mine, readMarks(text)?.file || '') === ''
+    const plan = first ? planMarks(this.o.cwd, text, { file: mine, css: 'first.css' }) : planMarks(this.o.cwd, text)
     if (!plan) return this.said('I can see what you pointed at. This scripted team only changes the pricing page it made itself.')
     const n = (text.match(/^\d+\. /gm) || []).length
     await this.think(n === 1 ? 'One spot, with the exact element. Straight to its file.' : `${n} spots, each with its exact element. Straight to their files.`, 400)
@@ -351,7 +368,7 @@ export class DemoRuntime implements AgentRuntime {
     const last = plan.edits.at(-1)
     for (const e of plan.edits) await this.tool('Edit', { file_path: e.file, old_string: e.old, new_string: e.new }, 'Applied 1 edit', 350, false, () => { if (e === last) applyMarks(plan) })
     if (last) {
-      await this.call('show_result', { title: 'Pricing page', path: plan.page, note: 'With the changes you pointed at' })
+      await this.call('show_result', { title: first ? this.firstTitle || 'Your page' : 'Pricing page', path: plan.page, note: 'With the changes you pointed at' })
     }
     const did = plan.edits.map((e) => `- ${e.said[0].toUpperCase()}${e.said.slice(1)}`).join('\n')
     const not = plan.unsure.length ? `${did ? '\n\n' : ''}Not done: ${plan.unsure.map((u) => `“${u}”`).join(', ')}. This scripted team only understands simple wishes, such as bigger, bold, rounder, a colour, new words in quotes, or remove.` : ''
@@ -434,9 +451,9 @@ export class DemoRuntime implements AgentRuntime {
       return false
     }
     const words = JSON.stringify(input) || ''
-    // Writing takes as long as there is to write. A command is short to write and then runs.
+    // Writing takes as long as there is to write, a file written over again not: it was seen before. A command is short to write and then runs.
     const file = /^(?:Write|Edit|MultiEdit)$/.test(name)
-    const writes = file ? Math.max(ms, Math.min(5200, words.length * 2.3)) : /^(?:Bash|PowerShell)$/.test(name) ? 380 : 0
+    const writes = file ? Math.max(ms, Math.min(output === 'File updated' ? 700 : 5200, words.length * 2.3)) : /^(?:Bash|PowerShell)$/.test(name) ? 380 : 0
     if (writes / SPEED < 150) {
       this.emit({ type: 'tool-start', id, name, input })
       await this.pause(file ? writes : ms)
@@ -753,6 +770,28 @@ export class DemoRuntime implements AgentRuntime {
     await this.tool('Edit', { file_path: `${this.o.cwd}\\src\\pricing\\total.test.ts`, old_string: 'toBe(80)', new_string: 'toBe(96)' }, 'Applied 1 edit', 400)
     await this.tool('Bash', { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }, ' Test Files  1 passed (1)\n      Tests  7 passed (7)', 900)
     return this.said('The code was right. The test still expected the price from the spring offer, which has ended. It now expects 96, and all 7 tests pass.')
+  }
+
+  /** Its own work leaves a test failed. Sent back by the app, it finds the cause, or does not. */
+  private async leftFailed(input: TurnInput): Promise<string> {
+    const afresh = input.text.includes('A piece of work ends with something')
+    const round = afresh ? 9 : Number(/<repair round="(\d+)"/.exec(input.text)?.[1] || 0)
+    if (!round) DemoRuntime.stays.set(this.o.cwd, /old price list/i.test(input.text))
+    const stays = !!DemoRuntime.stays.get(this.o.cwd)
+    const file = `${this.o.cwd}\\src\\pricing\\total.ts`
+    const test = { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }
+    const bad = ' FAIL  src/pricing/total.test.ts > takes the yearly discount off once\nAssertionError: expected 80 to be 96\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)'
+    if (!round) {
+      await this.tool('Edit', { file_path: file, old_string: 'return months * price', new_string: 'return months * price * (1 - 2 * off)' }, 'Applied 1 edit', 500)
+      await this.tool('Bash', test, bad, 700, true)
+      return this.said('The yearly discount is in the totals, with a test for it.')
+    }
+    await this.think('What was asked for, what the test expects, and what the code does. One of them is wrong.', 400)
+    await this.tool('Read', { file_path: file }, 'return months * price * (1 - 2 * off)', 300)
+    await this.tool('Edit', { file_path: file, old_string: '(1 - 2 * off)', new_string: stays ? `(1 - off / ${round})` : '(1 - off)' }, 'Applied 1 edit', 500)
+    await this.tool('Bash', test, stays ? bad : ' Test Files  1 passed (1)\n      Tests  7 passed (7)', 900, stays)
+    if (afresh) return this.said('Outcome: partial\n\nThe code does what the request says. The test expects a price that is written down nowhere, so either may be right.')
+    return this.said(stays ? 'The yearly discount is in the totals. Its test still expects another price.\nRepair: done' : 'Yearly plans now cost 20% less: $96 instead of $120. The discount was taken off twice, which its test caught; it is taken off once now, and all 7 tests pass.\nRepair: done')
   }
 
   /**
@@ -1380,8 +1419,10 @@ export class DemoRuntime implements AgentRuntime {
     // The app's one follow-up when teammates had no part of an Ultra or Go crazy run: hand each a part, start nothing again.
     const left = /Your reply left (?:these teammates|this teammate) without any part of the work: ([^\n]+?)\. (?:Each|It) is/.exec(input.text)
     if (left) return this.branchCatchUp(left[1].split(', ').map((s) => s.trim()).filter(Boolean))
+    if (input.text.includes('<first-request>')) return this.firstRequest(input.text.split('</first-request>').pop()!.trim())
     const spots = input.origin.kind === 'human' ? await this.pointed(input.text) : null
     if (spots !== null) return spots
+    if (this.firstTitle && input.origin.kind === 'human') return this.said('This is the demo, so words typed here change nothing. What you point at in the page does change: try “bold” or “bigger”, or type new words over the old ones. With your own account you can say anything.')
     const mode = /<way-of-working mode="(\w+)"/.exec(input.text)?.[1]
     if (mode) {
       const done = await this.modeTurn(mode, input)
@@ -1396,6 +1437,8 @@ export class DemoRuntime implements AgentRuntime {
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
     if (input.origin.kind === 'human' && /whole test suite/i.test(input.text)) return this.longTests()
     if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
+    // "Add the yearly discount, with a test": its own test fails first, and the app has it repaired. "… from the old price list": it stays failed.
+    if (/<repair round=/.test(input.text) || (input.origin.kind === 'human' && /yearly discount\b[^\n]*\btest/i.test(input.text))) return this.leftFailed(input)
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
@@ -1604,6 +1647,7 @@ export class DemoRuntime implements AgentRuntime {
   }
 
   private async memberTurn(input: TurnInput): Promise<string> {
+    if (input.text.includes('A piece of work ends with something') && DemoRuntime.stays.get(this.o.cwd)) return this.leftFailed(input)
     if (this.o.guard && /read the release notes page/i.test(input.text)) return this.unwatched()
     if (/<loop /.test(input.text)) return this.loopRun(input)
     // A teammate's question: a short answer, nothing else.

@@ -44,7 +44,8 @@ async function clean(work: (c: Ctx) => Promise<void>, c: Ctx): Promise<void> {
         await fs.promises.rm(root, { recursive: true, force: true })
         break
       } catch (e) {
-        if (i > 60) throw e
+        // Windows can hold a file for a while after its program is gone: that is no answer to what was checked.
+        if (i > 60) { console.log(`     left behind: ${(e as Error).message.slice(0, 200)}`); break }
         await wait(250)
       }
     }

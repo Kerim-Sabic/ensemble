@@ -130,6 +130,13 @@ function ToolDetail({ item }: { item: ToolItem }) {
       </div>,
       <DiffLines key="diff" before={s('old_string')} after={s('new_string')} />,
     )
+  } else if (item.name === 'mcp__team__change_files' && Array.isArray(input.changes)) {
+    for (const [n, c] of (input.changes as { path?: string; old?: string; new?: string }[]).slice(0, 20).entries()) {
+      blocks.push(
+        <div key={`path${n}`} className="selectable font-mono text-[11.5px] text-ink-3">{String(c?.path ?? '')}</div>,
+        <DiffLines key={`diff${n}`} before={String(c?.old ?? '')} after={String(c?.new ?? '')} />,
+      )
+    }
   } else if (s('content') && s('file_path')) {
     blocks.push(
       <div key="path" className="selectable font-mono text-[11.5px] text-ink-3">
@@ -143,7 +150,8 @@ function ToolDetail({ item }: { item: ToolItem }) {
     const shown = s('file_path') || s('path') || s('url') || s('query') || s('pattern')
     blocks.push(<Mono key="in">{shown && Object.keys(input).length <= 2 ? shown : JSON.stringify(input, null, 2)}</Mono>)
   }
-  if (out) blocks.push(<Mono key="out" tone={isError ? 'bad' : undefined}>{out}</Mono>)
+  // The changes stand above already; what came back repeats them.
+  if (out && (isError || item.name !== 'mcp__team__change_files')) blocks.push(<Mono key="out" tone={isError ? 'bad' : undefined}>{out}</Mono>)
   if (!blocks.length) return null
   return <div className="mt-1.5 mb-2 ml-[26px] space-y-1.5">{blocks}</div>
 }
@@ -186,7 +194,7 @@ export const ThinkingRow = memo(function ThinkingRow({ item }: { item: ThinkingI
   const has = !!text.trim()
   const label = item.streaming ? 'Thinking' : item.durationMs && item.durationMs >= 1000 ? `Thought for ${duration(item.durationMs)}` : 'Thought'
   return (
-    <div>
+    <div data-on-bench={item.streaming || open ? undefined : ''}>
       <button
         onClick={() => has && setOpen((o) => !o)}
         className={cn('group/row -mx-1.5 flex h-7 w-[calc(100%+12px)] items-center gap-2 rounded-[7px] px-1.5 text-left text-[13px]', has && 'hover:bg-hover')}

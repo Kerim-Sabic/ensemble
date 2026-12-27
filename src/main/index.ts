@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
-import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
+import type { Attachment, BraveStatus, HubEvent, UpdateStatus, UpdateWait, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
@@ -55,6 +55,8 @@ import { operatorHandlers } from './operator/ipc'
 import { packagedSelfTest, selfTestTarget } from './selftest'
 import { pageShows, startCheck } from './start-check'
 import { HeldBack, makeReady, opened, tidy } from './update-ready'
+import { QuietRestart } from './update-quiet'
+import { withRoom, type RoomKeeper } from './update-room'
 
 // `__dirname` is supplied by the bundler for the ESM build.
 
@@ -184,7 +186,7 @@ const quick: QuickBar = new QuickBar({
     const chat = hub.chats.get(id)
     const lead = chat && hub.lead(chat)
     // Between two steps nobody is at work for a moment: a piece handed out, a message that waits, a goal being checked.
-    return !!chat && (chat.goal?.status === 'active' || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
+    return !!chat && (chat.goal?.status === 'active' || hub.repairs.busy(id) || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
   },
   ended: async (id) => {
     const lead = hub.lead(hub.chats.get(id))
@@ -730,7 +732,7 @@ function registerIpc(): void {
     })),
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
-    bootstrap: () => ({ ...hub.bootstrap(), update: updateStatus }),
+    bootstrap: () => ({ ...hub.bootstrap(), update: updateSaid() }),
     checkUpdates: () => beginUpdates?.()?.check(),
     switchDemo: (on: boolean) => switchDemo(!!on),
     updateSettings: (patch: Partial<Settings>) => {
@@ -858,6 +860,7 @@ function registerIpc(): void {
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
     homeFacts: (cwd: string, recent?: string[]) => hub.next.home(String(cwd || ''), Array.isArray(recent) ? recent.map(String).slice(0, 12) : []),
+    things: (ids?: string[]) => hub.things.of(Array.isArray(ids) ? ids.map(String) : undefined),
     dismissNextStep: (id: string) => hub.next.dismiss(String(id || '')),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
     olderClips: async (chatId: string, noticeId: string) => hub.olderClips(String(chatId), String(noticeId)),
@@ -898,6 +901,10 @@ function registerIpc(): void {
     ...previewHandlers(() => hub.results),
     side: (chatId: string) => hub.side.thread(String(chatId)),
     sidePrepare: (chatId: string) => hub.side.prepare(String(chatId)),
+    figuresRead: (chatId: string, source: string) => hub.figures.read(String(chatId), String(source || '')),
+    figuresAge: (chatId: string, file: string) => hub.figures.age(String(chatId), String(file || '')),
+    forkPick: (chatId: string, itemId: string, option: number) => hub.forks.pick(chatId, itemId, option),
+    forkPage: (chatId: string, itemId: string, option: number) => hub.forks.page(chatId, itemId, option),
     sideAsk: (chatId: string, question: string) => hub.side.ask(String(chatId), String(question || '')),
     sideStop: (chatId: string, id?: string) => hub.side.stop(String(chatId), id ? String(id) : undefined),
     sideClear: (chatId: string) => hub.side.clear(String(chatId)),
@@ -909,6 +916,15 @@ function registerIpc(): void {
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
     listImages: () => hub.listImages(),
+    outboxView: () => hub.outbox.view(),
+    outboxSend: (presses: Parameters<typeof hub.outbox.send>[0]) => hub.outbox.send(presses),
+    outboxDrop: (ids: string[]) => hub.outbox.drop(Array.isArray(ids) ? ids.map(String) : []),
+    outboxAllow: (press: Parameters<typeof hub.outbox.allow>[0]) => hub.outbox.allow(press),
+    outboxForbid: (service: string, tool: string) => hub.outbox.forbid(String(service), String(tool)),
+    outboxClear: () => hub.outbox.clear(),
+    keptList: (chatId?: string) => hub.kept.view(chatId ? String(chatId) : undefined),
+    keptBack: (id: string) => hub.kept.putBack(String(id)),
+    wayBack: (cwd: string) => hub.wayBack(String(cwd)),
     undoList: (chatId: string) => hub.undo.list(String(chatId)),
     undoPreview: (chatId: string, reqId: string) => hub.undo.preview(String(chatId), String(reqId)),
     undoDiff: (chatId: string, reqId: string, file: string) => hub.undo.diff(String(chatId), String(reqId), String(file)),
@@ -983,6 +999,13 @@ function registerIpc(): void {
     worktreeLoss: (chatId: string, taskId: string) => hub.worktreeLoss(String(chatId), String(taskId)),
     worktreeDiscard: (chatId: string, taskId: string, stamp?: string) => hub.worktreeDiscard(String(chatId), String(taskId), typeof stamp === 'string' ? stamp : undefined),
     worktreeSummary: () => hub.worktreeSummary(),
+    newProject: (words: string, make: boolean) => hub.newProject(String(words), make === true),
+    storageView: (again?: boolean) => hub.disk.view(again === true),
+    storageLine: async () => hub.disk.line(),
+    storageClean: (id: string) => hub.disk.clean(String(id)),
+    storageAlways: async (id: string, on: boolean) => hub.disk.always(String(id), on === true),
+    storageTrash: (id: string) => hub.disk.trash(String(id)),
+    storageMove: (id: string, drive: string) => hub.disk.moveTo(String(id), String(drive)),
     workCopies: async (refresh?: boolean) => hub.copies.show(refresh === true),
     cleanWorkCopies: (only?: string[]) => hub.copies.clean('button', Array.isArray(only) ? only.map(String) : undefined),
     bringBackCopy: (id: string, anew?: boolean) => hub.copies.back(String(id), anew === true),
@@ -1078,7 +1101,11 @@ function registerIpc(): void {
       drawWindowButtons()
     },
     presentLaunch: (active: boolean) => presentScene(active === true),
-    installUpdate: () => updates?.install(),
+    installUpdate: (when?: 'now' | 'quiet' | 'stay') => {
+      if (when === 'quiet') return void (updateStatus?.state === 'ready' && quietRestart.ask())
+      quietRestart.forget()
+      return when === 'stay' ? undefined : updates?.install()
+    },
     openExternal: async (url: string) => {
       if (/^https?:\/\//.test(url)) await shell.openExternal(url)
     },
@@ -1113,6 +1140,8 @@ function registerIpc(): void {
     if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
+    // A press that sends counts only in the app's own window: never from a page shown inside it.
+    if (/^outbox(?!View)/.test(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     if (!fn) throw new Error(`Unknown method ${method}`)
     return await fn(...(args as never[]))
   })
@@ -1133,6 +1162,24 @@ let updates: ReturnType<typeof startUpdateChecks> | undefined
 /** Starts the checks, once. They begin a moment after the window: their library takes a while to read, and the first look for a new version is 20 seconds away anyway. */
 let beginUpdates: (() => typeof updates) | undefined
 let updateStatus: UpdateStatus | undefined
+/** What the window is told of it: with what a restart at the next quiet moment waits for. */
+let updateWait: UpdateWait | null = null
+const updateSaid = (): UpdateStatus | undefined => (updateStatus?.state === 'ready' && updateWait ? { ...updateStatus, wait: updateWait } : updateStatus)
+/** "When the team is done" (update-quiet.ts). */
+const quietRestart = new QuietRestart({
+  now: () => ({ ...hub.underWayNow(), idle: powerMonitor.getSystemIdleTime() * 1000 }),
+  ready: () => updateStatus?.state === 'ready',
+  restart: () => {
+    note('update', 'nothing is at work: restarting into the new version, as asked')
+    return updates?.install()
+  },
+  show: (wait) => {
+    updateWait = wait
+    const said = updateSaid()
+    if (said) send({ type: 'update', ...said })
+  },
+  log: (error) => note('update', error),
+})
 /** Whether this start has told the installer that it opened. */
 let settled = false
 
@@ -1176,11 +1223,12 @@ function startUpdates(): void {
     verify: policy.verify ? info => checkDownloaded(UPDATE_PUBLIC_KEY, info) : undefined,
     ready: INSTALLED ? async info => {
       await tidied
+      let free = (): void => {}
       return makeReady({
         installer: info.downloadedFile, version: info.version, dir: INSTALLED,
-        room: async () => !(await room(info.downloadedFile)), log: what => note('update', what),
+        room: () => withRoom((hub as { storage?: RoomKeeper }).storage, () => room(info.downloadedFile), `getting Ensemble ${info.version} ready`, room => { free = room }), log: what => note('update', what),
         fs: originalFs, argv: process.argv,
-      })
+      }).finally(() => free())
     } : undefined,
     held,
     room: process.platform === 'win32' ? room : undefined,
@@ -1188,7 +1236,9 @@ function startUpdates(): void {
     current: () => send({ type: 'toast', level: 'info', text: 'Ensemble ' + app.getVersion() + ' is up to date.' }),
     show: status => {
       updateStatus = status
-      send({ type: 'update', ...status })
+      // A look at the feed in between, or a newer version on its way, leaves the person's wish as it is.
+      if (status.state === 'failed' || status.state === 'installing') quietRestart.forget()
+      send({ type: 'update', ...updateSaid()! })
     },
   })
   // On a clock of its own, whatever becomes of the window: a version whose window is broken must still find the next one.
@@ -1334,6 +1384,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       mica: MICA,
       emit: send,
       notify,
+      trash: (at) => shell.trashItem(at),
       // Connector keys are encrypted with the Windows account's own key, so a copied data folder does not give them away.
       // The Operator's real engine; the demo team gets the scripted stand-in instead (src/main/operator/demo.ts).
       operator: DEMO

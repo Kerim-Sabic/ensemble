@@ -145,6 +145,8 @@ export interface RunsPart extends EnginePart {
   offered(session: AgentSession): boolean
   /** Tasks of the chat wait for a free place on this computer. */
   lined(chatId: string): boolean
+  /** The last lines of what it said. */
+  tail?(runId: string): string
   /** How many of a job's commands are not over. */
   open(jobId: string): number
   room(): RoomView

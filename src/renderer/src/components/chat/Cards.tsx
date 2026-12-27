@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, C
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn, purposeOf } from '@shared/tools'
 import { closedNoticeText } from '@shared/asks'
+import { RepairRow } from './RepairRow'
 import { HeldAnswers, onePress } from '@shared/details'
 import { reportWords } from '@shared/outcome'
 import { clockTime } from '@shared/timebox'
@@ -26,6 +27,7 @@ import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
 import { Markdown } from '../Markdown'
 import { useMessage } from '../iui/kit'
+import { WentAlong } from '../iui/Along'
 import { began, Done, rendered } from '@/lib/perf'
 import { lapseLine } from '../watches/words'
 import { friendlyError } from '@/lib/friendlyError'
@@ -147,6 +149,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
           </div>
         </div>
       )}
+      {!!item.along?.length && <WentAlong lines={item.along} />}
       {!!item.readyBy && (
         <div className="mt-1 flex items-center gap-1 text-[11.5px] text-ink-3" data-ready-by>
           <Timer aria-hidden className="size-3" strokeWidth={2} />Ready by {clockTime(item.readyBy)}
@@ -240,6 +243,10 @@ function autoLook(item: Of<'auto'>): { icon: typeof Target; tone: string; box: s
 
 /** Something the app did by itself for a goal or a loop: a slim row, with the detail one click away. */
 export const AutoRow = memo(function AutoRow({ item }: { item: Of<'auto'> }) {
+  return item.of === 'repair' ? <RepairRow item={item} /> : <GoalRow item={item} />
+})
+
+function GoalRow({ item }: { item: Of<'auto'> }) {
   const look = autoLook(item)
   // What is missing, and why it is blocked, are worth seeing without a click.
   const [open, setOpen] = useState(item.event === 'blocked')
@@ -284,7 +291,7 @@ export const AutoRow = memo(function AutoRow({ item }: { item: Of<'auto'> }) {
       </div>
     </div>
   )
-})
+}
 
 // ───────────── from a teammate ─────────────
 
@@ -484,7 +491,7 @@ export const DelegateGroup = memo(function DelegateGroup({ items, chatId, onOpen
     return { n: kids.length, by }
   }, [items, tasks, members])
   return (
-    <div className={cn('my-3 animate-rise overflow-hidden rounded-[14px]', ultra ? 'ux-ultra-frame' : 'bg-surface shadow-card')}>
+    <div data-on-bench className={cn('my-3 animate-rise overflow-hidden rounded-[14px]', ultra ? 'ux-ultra-frame' : 'bg-surface shadow-card')}>
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-hover">
         {ultra ? (
           // In Ultra, a stage reads as a piece of the network: one agent fanning work out.
@@ -641,7 +648,7 @@ export const SpawnCard = memo(function SpawnCard({ item, onOpen }: { item: Of<'s
   const base = useAccountOf(item.base)
   const gone = !!agent?.spawned?.gone
   return (
-    <div className="report animate-rise" style={accentVars(agent?.accent)}>
+    <div data-on-bench className="report animate-rise" style={accentVars(agent?.accent)}>
       <button type="button" className="report-line report-joined" disabled={!agent || gone} title={base ? `A new agent, on ${base.name}'s account` : 'A new agent'} onClick={() => agent && !gone && onOpen(agent.id)}>
         <Orb account={agent} size={15} off={gone} />
         <span className="shrink-0 font-medium text-ink">{agent?.name || item.name}</span>

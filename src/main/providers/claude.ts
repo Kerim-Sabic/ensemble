@@ -12,7 +12,9 @@ import { NO_QUESTION_WORDS } from '@shared/fullaccess'
 import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { PartialInput } from '@shared/partial-input'
-import { CommandOutput } from './claude-output'
+import { holdBack } from '../storage/hold'
+import { withTemp } from '../storage/temp'
+import { CommandOutput, tempRoots } from './claude-output'
 import { saverHooks } from '../saver/claude-hooks'
 import { StepMeter } from '../saver/meter'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
@@ -234,6 +236,55 @@ export function warnSlow(options: Options, slow: NonNullable<RuntimeHost['slowCo
   }
 }
 
+/**
+ * Each command, file change and connector's tool is put to the app before it runs, in every mode (RuntimeHost.before).
+ * The person may be asked, so it has time; if the asking itself fails, the step is not taken.
+ */
+export function askFirst(options: Options, before: NonNullable<RuntimeHost['before']>, cwd: string): void {
+  options.hooks = {
+    ...options.hooks,
+    PreToolUse: [
+      ...(options.hooks?.PreToolUse || []),
+      {
+        matcher: 'Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit|mcp__.*',
+        timeout: 6 * 3600,
+        onFailure: 'block',
+        hooks: [
+          async (input, _id, { signal }) => {
+            if (input.hook_event_name !== 'PreToolUse' || input.tool_name.startsWith('mcp__team__')) return {}
+            const r = await before({ tool: input.tool_name, input: input.tool_input, cwd: input.cwd || cwd, ...(input.tool_name === 'Bash' ? { shell: 'sh' } : input.tool_name === 'PowerShell' ? { shell: 'ps' } : {}), signal })
+            if (!r) return {}
+            // The person has just said yes to exactly this step: the program does not ask them a second time.
+            return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: r.asked ? 'allow' : 'deny', permissionDecisionReason: r.asked ? 'The person allowed this step.' : r.no } }
+          },
+        ],
+      },
+    ],
+  }
+}
+
+/** After a change it is told which tests cover the file. Words beside the answer; the answer itself stays as it is. */
+export function tellTests(options: Options, edited: NonNullable<RuntimeHost['edited']>): void {
+  options.hooks = {
+    ...options.hooks,
+    PostToolUse: [
+      ...(options.hooks?.PostToolUse || []),
+      {
+        matcher: 'Edit|MultiEdit|Write',
+        timeout: 5,
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name !== 'PostToolUse') return {}
+            const file = (input.tool_input as { file_path?: unknown } | null)?.file_path
+            const words = typeof file === 'string' ? await edited(file).catch(() => '') : ''
+            return words ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: words } } : {}
+          },
+        ],
+      },
+    ],
+  }
+}
+
 /** What a question on the side may use of the program's own tools. */
 const SIDE_READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch'])
 const SIDE_WEB = new Set(['WebSearch', 'WebFetch'])
@@ -269,7 +320,16 @@ export function sideOnly(options: Options, side: NonNullable<RuntimeOptions['sid
 /** Every place a reading tool is pointed at lies in one of these folders, links followed. */
 function staysIn(folders: string[], input: unknown, cwd = process.cwd()): boolean {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
-  const real = (p: string): string => { try { return fs.realpathSync.native(p) } catch { return p } }
+  // What is not there (yet) lies where the nearest folder that is there truly lies: the project itself may be reached through a link.
+  const real = (p: string): string => {
+    for (let at = p, rest = ''; ; ) {
+      try { return path.join(fs.realpathSync.native(at), rest) } catch { /* not there */ }
+      const up = path.dirname(at)
+      if (up === at) return p
+      rest = path.join(path.basename(at), rest)
+      at = up
+    }
+  }
   const win = process.platform === 'win32'
   // The program reads ~ as the home folder.
   if ([i.file_path, i.notebook_path, i.path].some((p) => typeof p === 'string' && p.trim().startsWith('~'))) return false
@@ -311,6 +371,7 @@ export class ClaudeRuntime implements AgentRuntime {
   private terminal = new CommandOutput(
     () => this.o.resumeId || null,
     (id, text) => this.emit({ type: 'tool-live', id, live: { kind: 'output', text } }),
+    () => tempRoots(process.env, this.o.temp),
   )
   private level: PermissionLevel
   /** True once the current turn has touched a file, so there is something to undo. */
@@ -369,7 +430,7 @@ export class ClaudeRuntime implements AgentRuntime {
     this.servers = { ...((o.connectors || {}) as Record<string, McpServerConfig>), ...(o.tools.length ? { team: teamServer(o.tools) } : {}) }
     const options: Options = {
       cwd: o.cwd,
-      env: { ...claudeEnv(o.configDir), ...helperModelEnv(o.account.model, o.model) },
+      env: withTemp({ ...claudeEnv(o.configDir), ...helperModelEnv(o.account.model, o.model) }, o.temp),
       includePartialMessages: true,
       permissionMode: MODE[this.level],
       allowDangerouslySkipPermissions: this.level === 'full',
@@ -437,6 +498,9 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.guard) guarded(options, o.guard)
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
+    if (!o.guard && !o.side && !o.jsonOnly && o.host.before) askFirst(options, o.host.before, o.cwd)
+    if (!o.guard && !o.side && !o.jsonOnly && o.host.edited) tellTests(options, o.host.edited)
+    if (!o.side && !o.jsonOnly && o.host.untilRoom) holdBack(options, o.host.untilRoom)
     if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
     if (o.jsonOnly) {
       options.tools = []

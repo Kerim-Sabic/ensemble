@@ -5,6 +5,7 @@ import { Popover } from 'radix-ui'
 import { TriangleAlert } from 'lucide-react'
 import { quoted, type Shown } from '@shared/preview'
 import { findingRow, fixRequest, lookLine } from '@shared/look'
+import { useStore } from '@/store'
 import { Button } from '../ui'
 import { intoMessage } from '../chat/into'
 import { ago } from './logic'
@@ -14,6 +15,8 @@ export const askToFix = (chatId: string, shown: Shown): Promise<void> => intoMes
 
 export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; shown: Shown; short: boolean; onPhone(): void }) {
   const [open, setOpen] = useState(false)
+  // The app is having it repaired by itself.
+  const mending = useStore((s) => s.chats.find((c) => c.id === chatId)?.repair?.state === 'active')
   const now = shown.versions?.at(-1)
   const found = now?.found
   if (!found?.length) return null
@@ -55,7 +58,7 @@ export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; sh
           </ul>
           <div className="mt-3 flex items-center gap-3">
             <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-ink-3">Puts a request in your message. You send it.</span>
-            <Button size="sm" variant="primary" data-rv-fix onClick={() => { setOpen(false); void askToFix(chatId, shown) }}>Fix it</Button>
+            <Button size="sm" variant="primary" data-rv-fix disabled={mending} title={mending ? 'It is being repaired already' : undefined} onClick={() => { setOpen(false); void askToFix(chatId, shown) }}>Fix it</Button>
           </div>
         </Popover.Content>
       </Popover.Portal>
