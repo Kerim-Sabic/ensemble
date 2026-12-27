@@ -135,8 +135,11 @@ export type RuntimeEvent =
 
 /** A step an agent's program is about to take, as that program names it. */
 export interface BeforeCall { tool: string; input: unknown; cwd?: string; shell?: 'sh' | 'ps'; signal: AbortSignal }
-/** Null: it goes on as always. `no`: it is not taken, and the agent hears why. `asked`: the person has just said yes to exactly this. */
-export type BeforeAnswer = { no: string; asked?: undefined } | { asked: true; no?: undefined } | null
+/**
+ * Null: it goes on as always. `no`: it is not taken, and the agent hears why. `asked`: the person has just said yes to
+ * exactly this. `tell`: words for the agent beside the step, which goes on.
+ */
+export type BeforeAnswer = { no: string; asked?: undefined; tell?: undefined } | { asked?: true; tell?: string; no?: undefined } | null
 
 export interface RuntimeHost {
   /** Sample once per turn. A cached runtime may serve multiple turns. */
@@ -257,6 +260,8 @@ export interface RuntimeOptions {
   guard?: ToolGate
   /** Long output in short form, and what matters handed back after a summary (src/main/saver). Absent: neither. */
   saver?: import('../saver/claude-hooks').SaverHost
+  /** Claude Code's own notes for this folder are in the team's memory, so it need not carry them too. */
+  ownNotes?: boolean
   /**
    * A question on the side (src/main/side.ts): with `resumeId` and `forkSession` it carries on a copy of that conversation.
    * It may only read, whatever the chat's access level, and nothing of it is kept by the provider's program.

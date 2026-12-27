@@ -10,7 +10,7 @@ import { StepMeter } from '../../src/main/saver/meter'
 import { handBack, HAND_BACK, notesFrom, noteSections, rulesIn } from '../../src/main/saver/notes'
 import { OutsideStore, outsideOf } from '../../src/main/saver/outside'
 import { kindOf, LIMITS, shorten, tidy } from '../../src/main/saver/shorten'
-import { jobUse, savedLine, taskCosts } from '../../src/shared/saver'
+import { buttonsLine, jobUse, savedLine, savedPart, taskCosts } from '../../src/shared/saver'
 import type { LedgerRow } from '../../src/shared/usage-report'
 import type { Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -247,6 +247,12 @@ export async function sums({ check, same, freshHub }: Ctx): Promise<void> {
   same('work outside tasks is not a task', [jobUse(rows).length, taskCosts(rows).length], [3, 2])
   check('the line says how much, that it is an estimate, and why', /^About 8% less .*estimate.*list prices/.test(savedLine([one])), savedLine([one]))
   same('nothing saved, nothing said', savedLine(taskCosts([rows[1]])), '')
+  same('the same as a number for the end of a long job', [savedPart([one]), savedPart(taskCosts([rows[1]]))], [8, 0])
+  const run = (at: number, usd?: number, state: 'done' | 'handed' = 'done') => ({ id: String(at), at, ms: 1, inputs: {}, state, ...(usd === undefined ? {} : { usd }) })
+  const asks = [{ says: 'a', who: 'script' as const }, { says: 'b', who: 'model' as const }]
+  same('buttons are held against the first time, over the runs of that stretch', buttonsLine([{ firstUsd: 0.2, steps: asks, runs: [run(30, 0.01), run(20, 0.01), run(5, 0.01)] }], 10), 'Your buttons ran 2 times, on about 5% of the allowance the same work took the first time.')
+  same('a run whose cost is not known, a hand-over and a job that was never measured are left out', buttonsLine([{ firstUsd: 0.2, steps: asks, runs: [run(30), run(20, 0.01, 'handed')] }, { steps: asks, runs: [run(30, 0.01)] }], 10), '')
+  same('steps without a model use nothing, and that is said', buttonsLine([{ firstUsd: 0.2, steps: [asks[0]], runs: [run(30)] }], 10), 'Your buttons ran once, without any allowance.')
 
   const { hub, dataDir } = await freshHub('saver100')
   try {

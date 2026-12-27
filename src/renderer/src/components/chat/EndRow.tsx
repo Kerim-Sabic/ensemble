@@ -22,6 +22,8 @@ import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, rev
 import { WorkMoves } from './WorkBar'
 import { repairMove } from '@shared/repair'
 import { GoBackUnder } from '../time/GoBackUnder'
+import { KeepAsButton } from '../buttons/KeepAsButton'
+import { LONG_JOB, SavedOnJob } from '../usage/Saved'
 import './rows.css'
 
 // The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
@@ -198,6 +200,8 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   // With no copy kept, Claude's own undo of a reply still stands. That there is no way back is said only of files that did change.
   const undoable = !!closing && closing.files > 0
   const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
+  // Every file it left or changed, for whether this is a job that comes back.
+  const made = useMemo(() => [...new Set([...(ev?.changed.map((c) => c.path) || []), ...things.flatMap((t) => t.shown.path || [])])], [ev, things])
   const place = useMemo(() => (ev && copies && request?.state === 'done' ? placeFiles(ev.changed, request, JSON.parse(copies), cwd) : null), [ev, copies, request, cwd])
   const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length || (!!ev && !ev.uncertain.length && onlyPaper(ev.changed.map((c) => c.path))) })
   // Plain talk needs no line of its own; what it took is there when pointed at.
@@ -257,12 +261,14 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
             {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
             {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
+            {isLead && status === 'done' && !bad && asked?.kind === 'user' && <KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} since={asked.ts} made={made} />}
             {request && <GoBackUnder request={request} className="fin-act fin-act-quiet" />}
             {item.undone && <span className="fin-note">Changes undone</span>}
           </>
         ) : undefined}
         extra={now ? undefined : request ? <span className="fin-extra"><GoBackUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
       >
+        {now && isLead && took >= LONG_JOB && asked && <SavedOnJob chatId={chatId} since={asked.ts} until={item.ts} />}
         {detail}
       </FinishCard>
     )

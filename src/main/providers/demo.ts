@@ -8,6 +8,7 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
+import { firstPage as firstWeek, isWeekly, layWeeks, wantsButton, weeklySteps } from './demo-button'
 import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
 import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
@@ -507,6 +508,24 @@ export class DemoRuntime implements AgentRuntime {
     return text
   }
 
+  /** A job that comes back: the week's page, really worked out from the file. */
+  private async weekly(): Promise<string> {
+    const cwd = this.o.cwd
+    if (!fs.existsSync(path.join(cwd, 'sales'))) layWeeks(cwd)
+    await this.think('Reading the week first.', 500)
+    await this.tool('Read', { file_path: path.join(cwd, 'sales/2026-w48.csv') }, '126 rows: date, shop, article, pieces, unit_price', 400)
+    const page = firstWeek(cwd)
+    await this.tool('Write', { file_path: page.path, content: page.html }, 'File written.', 900, false, () => fs.writeFileSync(page.path, page.html))
+    return this.said('The page for week 48 is ready to print: **weekly-w48.html**. It has the total, each day, each shop and the best sellers.')
+  }
+
+  /** The saved steps of that job, through the same tool as a real agent. The app then really runs them. */
+  private async handsOver(): Promise<string> {
+    await this.think('What changes next time is the file. The rest can be saved.', 600)
+    const answer = await this.call('keep_button', weeklySteps() as unknown as Record<string, unknown>)
+    return this.said(/kept/.test(answer) ? 'Kept.' : answer)
+  }
+
   private async call(name: string, args: Record<string, unknown>): Promise<string> {
     // A stopped turn hands out nothing more and starts no more agents.
     if (this.stopped) throw new Stopped()
@@ -624,7 +643,9 @@ export class DemoRuntime implements AgentRuntime {
             'Next, compare the first reveal, camera moves and sound cues against a typical upload. ' +
             'This demo used invented counts. No channel was opened, no footage was watched and no skill was saved.'
           )
-        } else if (this.isLead) last = await this.leadTurn(input)
+        } else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
+        else if (this.isLead && isWeekly(input.text)) last = await this.weekly()
+        else if (this.isLead) last = await this.leadTurn(input)
         else {
           last = await this.memberTurn(input)
           edited = this.wrote

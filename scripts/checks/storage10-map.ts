@@ -351,7 +351,7 @@ export async function own(c: Ctx): Promise<void> {
     same('a drive that was not offered is refused', (await y.map.moveTo(await id(fourth), y.root)).ok, false)
     const four = await id(fourth)
     const two = await Promise.all([y.map.moveTo(four, y.d), y.map.moveTo(four, y.d)])
-    const at = path.join(y.d, `From ${win ? 'C' : 'this disk'}`, 'Videos', 'fourth.mov')
+    const at = path.join(y.d, `From ${win ? path.parse(fourth).root[0].toUpperCase() : 'this disk'}`, 'Videos', 'fourth.mov')
     same('moved once although pressed twice', [two.map((r) => r.ok), fs.existsSync(fourth), fs.statSync(at).size], [[true, false], false, 6 * MB])
     check('its date came along', Date.now() - fs.statSync(at).mtimeMs > 80 * DAY)
   } finally {
