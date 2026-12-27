@@ -74,6 +74,7 @@ const METHODS = [
   'resetLearning',
   'paceFor',
   'roomFor',
+  'waysFor',
   'paceKnown',
   'openChat',
   'openChatPart',

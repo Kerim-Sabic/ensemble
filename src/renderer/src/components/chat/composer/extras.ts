@@ -27,6 +27,8 @@ export interface Extras {
   pace: Pace | null
   /** The person wants this ready in about so many minutes. null: no limit. For this message only. */
   readyIn: number | null
+  /** Three versions to choose from: asked for, or turned down. null: as the words say. For this message only. */
+  ways: boolean | null
 }
 
 export const NO_EXTRAS: Extras = {
@@ -43,6 +45,7 @@ export const NO_EXTRAS: Extras = {
   ultra: false,
   pace: null,
   readyIn: null,
+  ways: null,
 }
 
 /** "Ready in": the times on offer. */

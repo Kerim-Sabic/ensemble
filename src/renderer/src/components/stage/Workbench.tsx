@@ -14,6 +14,8 @@ import { Sheet } from '../thing/ThingPicture'
 import { Crew, Start, useRequest } from './Growing'
 import { useWorking } from './opens'
 import { useStage } from './state'
+import { useTakenLine, useWaysOnStage } from '../ways/state'
+import { WaysStage } from '../ways/WaysStage'
 import '../thing/thing.css'
 
 /** A thing this new has just come. */
@@ -23,7 +25,8 @@ function Head({ thing, working }: { thing: Thing; working: boolean }) {
   const [fresh] = useState(() => Date.now() - thing.at < JUST)
   // The last good one is only spoken of while it is the one on show.
   const then = !!useTime(thing.chatId).at
-  const line = thing.older && !then ? 'The newest version does not open well.' : thing.line
+  const taken = useTakenLine(thing.chatId)
+  const line = thing.older && !then ? 'The newest version does not open well.' : taken || thing.line
   if (working)
     return (
       <header className="wb-head" data-wb-head="grows">
@@ -113,6 +116,8 @@ export function Workbench({ chatId }: { chatId: string }) {
     if (!usePins.getState().want) usePins.setState({ want: { chatId, shownId: thing.shownId, v: thing.older ? thing.version : undefined } })
   }, [chatId, turn, thing, onTheWay])
 
+  const ways = useWaysOnStage(chatId, over && thing?.shownId ? thing.at : 0)
+  if (ways) return <WaysStage key={ways.item.id} chatId={chatId} item={ways.item} />
   if (working && (!thing?.shownId || onTheWay) && (!key || other !== key) && !want) return <Start chatId={chatId} request={request} part={onTheWay ? thing : null} />
   if (plain && !working && other !== key) return <Plain key={key} thing={thing} others={others} onOthers={() => setOther(key)} />
   // Something else of the chat is looked at: the sentence is not about that one.

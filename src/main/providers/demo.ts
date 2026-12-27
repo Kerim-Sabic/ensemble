@@ -9,6 +9,7 @@ import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, ty
 import { runGit } from '../worktrees'
 import { firstPage as firstWeek, isWeekly, layWeeks, wantsButton, weeklySteps } from './demo-button'
 import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
+import { DEMO_WAYS, DEMO_WAYS_FIX, DEMO_WAYS_MIX } from './demo-ways'
 import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
@@ -539,6 +540,22 @@ export class DemoRuntime implements AgentRuntime {
     this.emit({ type: 'tool-end', id, output: out, isError: typeof answer !== 'string' && answer.isError === true })
     this.joinedIn()
     return out
+  }
+
+  /** Three versions to choose from, one repaired on the way; and the mix of two of them. */
+  private async versions(text: string): Promise<string> {
+    if (text.includes('This message mixes them')) {
+      await this.think('The first stays as it is, and only the colours of the third come over.', 900)
+      await this.call('three_versions', DEMO_WAYS_MIX(Number(/as picture (\d)/.exec(text)?.[1] || 4)))
+      return this.said('The mix stands beside the others.')
+    }
+    const take = /\btake the (first|second|third)\b/i.exec(text)?.[1]
+    if (take) return this.said(await this.call('three_versions', { take: ['first', 'second', 'third'].indexOf(take.toLowerCase()) + 1 }))
+    if (!text.includes('<three-ways>')) return this.said('All right.')
+    await this.think('Three different ideas: the name, the opening hours, the cup.', 900)
+    const said = await this.call('three_versions', DEMO_WAYS)
+    if (/text lies on other text/.test(said)) await this.call('three_versions', DEMO_WAYS_FIX)
+    return this.said('Three versions stand side by side. Take the one you like.')
   }
 
   /** Marks steps of the plan and shows the updated list. */
@@ -1417,6 +1434,7 @@ export class DemoRuntime implements AgentRuntime {
     if (/<repair round=/.test(input.text) || (input.origin.kind === 'human' && /yearly discount\b[^\n]*\btest/i.test(input.text))) return this.leftFailed(input)
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
+    if (input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'three_versions') && /<(?:three-ways|versions)>/.test(input.text)) return this.versions(input.text)
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.
     const asked = input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'assign_task') ? /(?:^|\n)ask a teammate to ([^\n]+?)\.?(?:\n|$)/i.exec(input.text)?.[1] : undefined

@@ -232,6 +232,8 @@ export interface SendOptions {
   pace?: Pace
   /** Ready in about so many minutes (SendRequest.readyIn). */
   readyIn?: number
+  /** Three versions to choose from, or one (SendRequest.ways). */
+  ways?: boolean
   /** What the person pointed at in a page of this chat (SendRequest.marks). */
   marks?: PageMarks
   /** A new person's very first request (SendRequest.first). */
@@ -957,6 +959,7 @@ export const useStore = create<State>((set, get) => {
         if (opts?.thorough) req.thorough = true
         if (opts?.first) req.first = true
         if (opts?.readyIn && !req.fromControl) req.readyIn = opts.readyIn
+        if (opts?.ways !== undefined && !req.fromControl) req.ways = opts.ways
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope

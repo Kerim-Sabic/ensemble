@@ -225,6 +225,7 @@ import { FigureReader } from './figures'
 import { forkLine } from '@shared/fork'
 import { stillAnswer } from '@shared/iui-still'
 import { Forks } from './forks'
+import { hasLook } from './ways'
 import { alongNote, readAlong } from '@shared/along'
 import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
@@ -912,6 +913,13 @@ export class Hub implements SessionHost {
       alone: (chat) => this.guard.unattended(chat),
       decided: (chat, item) => this.engineAside(chat, item),
       esc,
+      ways: {
+        id: () => uid('f'), esc,
+        place: (chatId) => this.storage.place({ kind: 'temporary', name: 'Three versions', chatId }),
+        home: (chatId) => path.join(this.dataDir, 'chats', chatId, 'ways'),
+        look: (file, bound) => this.results.lookOver(file, bound),
+        show: (chat, account, file, title) => void this.results.show(chat.id, account.name, { path: file, title }).catch(() => undefined),
+      },
     })
     this.things = new Things({
       dataDir: this.dataDir,
@@ -1948,6 +1956,7 @@ export class Hub implements SessionHost {
     this.quiet.delete(id)
     void this.saver.outside.forget(id)
     this.outbox.forget(id)
+    this.forks.ways.forget(id)
     this.clockwork.forget(id)
     this.pace.forget(id)
     this.colabOk.delete(id)
@@ -4758,7 +4767,9 @@ ${task.brief}`.slice(0, 3000)
         this.warmed = null
       }
     }
-    const eligible = !spots && !along.length && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
+    const mine = !control && !words && this.lead(chat)?.id === account.id && !this.guard.unattended(chat) && !goalIn && !loopIn && !scope && !cmd && !studying && !channel
+    const ways = mine ? this.forks.ways.note(session, text, mode && !req.ways ? false : req.ways) : { text: '', asked: false }
+    const eligible = !spots && !along.length && !ways.text && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
@@ -4798,6 +4809,10 @@ ${task.brief}`.slice(0, 3000)
     // An older version the person brought back since this agent was last spoken to.
     const back = control ? '' : this.results.backNote(chat.id, session.items.findLast((i) => i.kind === 'user')?.ts || 0)
     if (back) body += `\n\n${back}`
+    if (ways.text) {
+      body = ways.text + body
+      this.wants(session, 'three_versions')
+    }
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
     if (channel || studying) this.wants(this.session(chat, account), 'channel_study')
@@ -4846,7 +4861,7 @@ ${task.brief}`.slice(0, 3000)
       if (!quick) this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
-    const fit = !scope && !req.first && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const fit = !ways.asked && !scope && !req.first && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     if (!control && !scope && !goalIn && !studying && !chat.watchId && !cmd && !text.startsWith('/') && chat.goal?.status !== 'active') {
       const guess = this.pace.sent(chat, account.id, item.id, this.paceFeatures(chat, account, { text, fit, way: mode, files: attachments, box: !!req.readyIn }))
       // The person was told the same as they wrote: what matters most comes first.
@@ -6534,6 +6549,15 @@ ${task.brief}`.slice(0, 3000)
     const like = { ...this.paceFeatures(chat, account, { text: '', fit: { kind: ask.kind, size: ask.size, parts: ask.parts } as TaskProfile, way, box: !!ask.box, cwd: ask.cwd ? String(ask.cwd) : undefined }), words: ask.words, files: ask.files, pictures: ask.pictures }
     const clean = cleanFeatures(like)
     return clean && this.pace.guess(clean)
+  }
+
+  /** Whether three versions may be offered for a new thing to look at: nothing in the project or the chat says how it has to look, and the person did not leave choices to the team. */
+  async waysFor(chatId: string | null, cwd: string | null): Promise<boolean> {
+    const chat = chatId ? this.chats.get(String(chatId)) : undefined
+    if ((chat as { youDecide?: boolean } | undefined)?.youDecide || (chat && (this.guard.unattended(chat) || (await this.results.made(chat.id))?.some((s) => s.kind === 'page' || s.kind === 'app')))) return false
+    const folder = chat?.cwd || String(cwd || '')
+    // The home folder is no project: what lies there says nothing about this.
+    return !folder || path.resolve(folder).toLowerCase() === os.homedir().toLowerCase() || !(await hasLook(folder))
   }
 
   /** Before a big job starts: who has room, and what happens when it runs out. */
@@ -9621,7 +9645,7 @@ ${task.brief}`.slice(0, 3000)
     if (service) tools.push(service)
     tools.push(...this.rooms.tools(session.chat, session.account), ...this.duo.tools(session.chat, session.account))
     tools.push(this.results.tool(chat.id, me.name))
-    if (isLead && !this.guard.unattended(chat)) tools.push(this.forks.tool(session))
+    if (isLead && !this.guard.unattended(chat)) tools.push(this.forks.tool(session), this.forks.waysTool(session))
     if (isLead && !session.direct && !me.spawned && this.settings.parallelWork === true &&
         chat.worktrees !== false && this.settings.worktrees !== false && !this.guard.unattended(chat) && !this.ultraOf(chat)) {
       tools.push(parallelTool((payload,signal) => this.proposeParallel(session,payload,signal)))
