@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import type { Do } from './jobs'
+import { jobs, type Do } from './jobs'
 import type { FromStay, ToStay } from './worker'
 
 export function stayWorkerFile(): string | null {
@@ -24,7 +24,7 @@ export class Aside {
   get up(): boolean { return !!this.worker }
 
   do: Do = async (job, ...args) => {
-    if (!this.file) return (await (((await import('./jobs')).jobs[job]) as (...a: unknown[]) => unknown)(...args)) as never
+    if (!this.file) return (await (jobs[job] as (...a: unknown[]) => unknown)(...args)) as never
     clearTimeout(this.idle)
     const w = (this.worker ??= this.start(this.file))
     const id = this.next++

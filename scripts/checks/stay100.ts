@@ -9,7 +9,7 @@ import { program } from '../../src/main/buttons/programs'
 import { isOrders, layOrders, ORDERS_REQUEST, orders, ordersPage, ordersSteps } from '../../src/main/providers/demo-stay'
 import { Stay, type StayHost } from '../../src/main/stay'
 import { carry, kindOf, lookAt, odd } from '../../src/main/stay/look'
-import { copy } from '../../src/main/stay/source'
+import { fetched } from '../../src/main/stay/source'
 import { follows, writtenIn, zip } from '../../src/main/stay/trial'
 import { readXlsx } from '../../src/main/stay/xlsx'
 import { ofOneTime, sourcesOf, stayDetail, stayLine, type StayCard } from '../../src/shared/stay'
@@ -218,7 +218,7 @@ export async function engine({ check, same, until }: Ctx): Promise<void> {
     code = 200
     await until('and it is current again when it does', () => now()!.state === 'current', 20_000)
     server.closeAllConnections(); server.close()
-    const shut = await copy({ id: 's1', kind: 'address', at: url }, cwd, path.join(root, 'x'), host.get, new AbortController().signal)
+    const shut = await fetched({ id: 's1', kind: 'address', at: url }, path.join(root, 'x'), host.get, new AbortController().signal)
     check('nobody there: said in plain words', !shut.ok && /could not be reached/.test(shut.why), JSON.stringify(shut))
   } finally {
     stay.dispose()
