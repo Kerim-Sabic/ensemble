@@ -8176,16 +8176,16 @@ ${task.brief}`.slice(0, 3000)
     const from = this.accounts.get(h.from)
     if (!from || from.id === account.id) return ''
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
-    const old = this.session(chat, from)
     const lines: string[] = []
     let reply = ''
-    for (const it of old.items) {
+    const before = (h.again && h.also ? h.also : []).map((x) => this.accounts.get(x)).filter((x): x is Account => !!x && x.id !== account.id)
+    for (const { it, who } of [...before, from].flatMap((who) => this.session(chat, who).items.map((it) => ({ it, who })))) {
       if (it.kind === 'user' && !it.withdrawn && it.text.trim()) lines.push(`User: ${truncate(it.text.trim(), 1500)}`)
       else if (it.kind === 'assistant' && it.text.trim()) reply = it.text.trim()
-      else if (it.kind === 'delegate') lines.push(`${from.name} gave ${name(it.to)} the task "${it.title}".`)
+      else if (it.kind === 'delegate') lines.push(`${who.name} gave ${name(it.to)} the task "${it.title}".`)
       else if (it.kind === 'peer' && it.tag === 'result') lines.push(`${name(it.from)} reported on "${it.title || 'a task'}" (${it.status || 'done'}): ${truncate(it.text.trim(), 700)}`)
       else if (it.kind === 'turn' && reply) {
-        lines.push(`${from.name}: ${truncate(reply, 2000)}`)
+        lines.push(`${who.name}: ${truncate(reply, 2000)}`)
         reply = ''
       }
     }
@@ -8220,6 +8220,8 @@ ${task.brief}`.slice(0, 3000)
     if (!this.accounts.isReady(next.id)) throw new Error(`${next.name} is not signed in.`)
     const prev = this.lead(chat)
     if (prev?.id === next.id) return chat
+    // The old lead had only just taken over itself: what it was told, and never answered, is the new one's to know.
+    const untold = chat.handoff ?? chat.leadIn
     // What was waiting for the old lead (reports, notes, a message it never got to) goes to the new one.
     let moved: Waiting[] = []
 
@@ -8235,13 +8237,15 @@ ${task.brief}`.slice(0, 3000)
       for (const w of moved) for (const itemId of w.itemIds) old?.patch(itemId, { queued: false })
       delete chat.leadIn
       // Until the new lead has read them, the reports passed on are ones nobody was told of.
-      if (this.engine.on) for (const w of moved) for (const itemId of w.itemIds) {
-        const row = old?.items.find((i) => i.id === itemId)
-        const t = row?.kind === 'peer' && row.tag === 'result' ? this.findTask(id, row.taskId || '') : undefined
-        if (!t || t.handoff || t.to === next.id) continue
-        t.unsaid = true
-        t.from = next.id
-        this.commitTask(t)
+      if (this.engine.on) {
+        const rows = new Set(moved.flatMap((w) => w.itemIds))
+        const passed = new Set(old?.items.flatMap((i) => (rows.has(i.id) && i.kind === 'peer' && i.tag === 'result' && i.taskId ? [i.taskId] : [])))
+        for (const t of this.tasksOf(id)) {
+          if (t.handoff || t.from !== prev.id || !(passed.has(t.id) || (t.unsaid && untold))) continue
+          t.unsaid = true
+          t.from = next.id
+          this.commitTask(t)
+        }
       }
       // Offers to switch that were on screen have been taken.
       for (const it of old?.items || []) {
@@ -8256,7 +8260,8 @@ ${task.brief}`.slice(0, 3000)
       }
       const own = this.foldOwn(chat, next)
       const talked = (old?.items.length || 0) > 0
-      chat.handoff = talked ? { from: prev.id, reason: retry || auto ? 'limit' : 'manual', own: own.length ? own : undefined } : null
+      const also = untold ? [...(untold.also || []), untold.from].filter((x) => x !== next.id && x !== prev.id) : []
+      chat.handoff = talked ? { from: prev.id, reason: retry || auto ? 'limit' : 'manual', own: own.length ? own : undefined, ...(also.length ? { also, ...(chat.handoff ? { again: true as const } : {}) } : {}) } : null
     }
     chat.leadId = next.id === this.lead()?.id ? null : next.id
     this.dryOffer.delete(id)
@@ -10120,7 +10125,7 @@ ${task.brief}`.slice(0, 3000)
         let said = ''
         // A lead that had just taken over, and had not ended its first reply, is told again what happened before it.
         const newLead = !!chat.leadIn && !chat.handoff
-        if (newLead) chat.handoff = chat.leadIn
+        if (newLead) chat.handoff = { ...chat.leadIn!, again: true }
         // A task can be on disk as finished a moment before its report is: what nobody was told is told now.
         for (const t of this.tasksOf(chatId)) {
           if (!t.unsaid || !tasks.includes(t.id) || t.handoff || (t.status !== 'done' && t.status !== 'failed')) continue

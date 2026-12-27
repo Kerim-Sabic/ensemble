@@ -188,7 +188,8 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   // Handed over, one line says how it goes; the goal behind it says it a second time only when it stands still.
   const handed = useStore((s) => {
     const job = chatId ? s.jobs[chatId] : null
-    return !!job?.away && (job.state === 'working' || job.state === 'waiting') && s.chats.find((c) => c.id === chatId)?.goal?.status === 'active'
+    const goal = s.chats.find((c) => c.id === chatId)?.goal?.status
+    return !!job?.away && (job.state === 'ready' ? goal === 'met' : job.state !== 'paused' && goal === 'active')
   })
   const inspector = useStore((s) => s.settings.inspector)
   const wide = useWide(1180)
