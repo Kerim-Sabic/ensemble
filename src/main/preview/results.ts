@@ -33,6 +33,8 @@ export interface ResultsHost {
   settled?(chatId: string, file: string): string | null
   /** Somebody is at work in this chat right now. */
   busy?(chatId: string): boolean
+  /** The person brought these files back to an older version: what stood there, and what stands there now. */
+  broughtBack?(chatId: string, files: { file: string; newer: Buffer; older: Buffer }[]): void
 }
 
 /** What the window does for an open page; absent in checks. */
@@ -372,6 +374,7 @@ export class Results {
     const now = await this.kept.take(chatId, s.full!, all).catch(() => null)
     if (!now || now.left) return { ...plan, ok: false, why: 'failed' }
     this.store.keep(chatId, s.id, now.files)
+    const were = this.host.broughtBack ? await Promise.all(steps.slice(0, 6).map(async (x) => ({ file: x.to, newer: await fs.promises.readFile(x.to).catch(() => null), older: await this.kept.read(chatId, x.h) }))) : []
     try {
       await putBack(this.kept, chatId, steps)
     } catch {
@@ -381,6 +384,7 @@ export class Results {
     for (const x of this.store.list(chatId)) if (x.id !== s.id && also.includes(x.title)) this.store.bump(chatId, x.id, Date.now(), 'You')
     this.store.settle(chatId)
     this.tell(chatId)
+    this.host.broughtBack?.(chatId, were.flatMap((x) => (x.newer && x.older ? [{ file: x.file, newer: x.newer, older: x.older }] : [])))
     return { ...plan, version: next?.version }
   }
 

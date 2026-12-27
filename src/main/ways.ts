@@ -24,6 +24,8 @@ export interface WaysHost {
   /** Puts the taken page on show like any other result. */
   show(chat: Chat, account: Account, file: string, title: string): void
   esc(text: string): string
+  /** The person took this one over the others (main/by-hand.ts). */
+  took?(chat: Chat, taken: string, others: string[], what: string): void
 }
 
 interface Page { html: string; first: string; /** How often it came back with something wrong. */ rounds: number; look?: Look | null; ok?: boolean }
@@ -226,6 +228,11 @@ export class Ways {
     if (!file) return 'gone'
     rows.patch(item.id, { picked: n, pickedAt: Date.now(), ways: { ...item.ways!, file } } as Partial<Item>)
     this.host.show(rows.chat, rows.account, path.join(rows.chat.cwd, file), item.question)
+    // Only the first pick says what they like; the ones after it are a change of mind.
+    if (item.picked == null && this.host.took) {
+      const others = item.options.flatMap((o, i) => { try { return i === n || !o.look ? [] : [fs.readFileSync(o.look, 'utf8')] } catch { return [] } })
+      this.host.took(rows.chat, html, others, item.question)
+    }
     return 'told'
   }
 

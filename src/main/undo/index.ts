@@ -8,6 +8,7 @@ import { type Moment, type TimePlan, type TimeResult, type Timeline, doneWords, 
 import type { Keeper } from '../storage/storage'
 import { type Closing, Engine, type Held, type Joined, type Joining, type Listed, type Marking, type Opening } from './engine'
 import { type RawMoment, wayTo } from './line'
+import type { RecFile } from './record'
 import { Store } from './store'
 import { type Evidence, Steps } from './steps'
 import type { FromUndo, ToUndo } from './worker'
@@ -305,6 +306,16 @@ export class Undo {
     const way = wayTo(recs, id)
     if (!way) return null
     return { root: recs.at(-1)!.root, files: new Map(way.files.map((f) => [f.path.toLowerCase(), { path: f.path, id: f.to, kept: !f.notKept }])) }
+  }
+
+  /** How the last request of a chat left the files it changed, for seeing later what the person made of them (by-hand.ts). */
+  leftBy(chatId: string): { rec: string; root: string; since: number; files: { path: string; id: string; size: number }[]; gone: string[] } | null {
+    const store = (this.reads ??= new Store(this.dir))
+    const rec = store.read<{ id: string; root: string; startedAt: number; endedAt: number; files: RecFile[] }[]>(`chats/${chatId.replace(/[^\w.-]/g, '_')}.json`, []).at(-1)
+    if (!rec) return null
+    // What changed while nobody was at work, or by nothing the team did, may be the person's own.
+    const ours = rec.files.filter((f) => f.a && !f.unsure && !f.notKept && f.doubt !== 'between' && f.doubt !== 'other')
+    return { rec: `${rec.id}:${rec.endedAt}`, root: rec.root, since: rec.startedAt, files: ours.map((f) => ({ path: f.path, id: f.a!.id, size: f.a!.size })), gone: rec.files.filter((f) => !ours.includes(f)).map((f) => f.path) }
   }
 
   bytes(id: string): Buffer | null {

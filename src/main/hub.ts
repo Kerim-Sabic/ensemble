@@ -57,6 +57,7 @@ import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
+import { ByHand, handNote } from './by-hand'
 import { taskProfile, taskRoute, type TaskProfile } from '@shared/taskfit'
 import { requestScope, scopeFilm, scopeNote } from '@shared/request-scope'
 import { DONE_WHEN, ghProof } from '@shared/github'
@@ -119,7 +120,7 @@ import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { noteText, quoteIn, receiptLine, rankNotes, scopeKey, type NoteKind } from '@shared/memory'
-import { NOT_OWN, notedLine, notTyped, takeAtWord, type TypedRow } from '@shared/own-words'
+import { fromHand, NOT_OWN, notedLine, notTyped, takeAtWord, type TypedRow } from '@shared/own-words'
 import { OwnWork } from './own-work'
 import { RunningNow } from './running'
 import { Stopped } from './engine/stopped'
@@ -943,6 +944,12 @@ export class Hub implements SessionHost {
       busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy),
       rows: (id) => { this.openChat(id); return this.sessionsOf(id).flatMap((s) => s.items) },
       folders,
+      broughtBack: (id, files) => {
+        const chat = this.chats.get(id)
+        if (!chat) return
+        for (const f of files) if (f.newer.length < 400_000 && !f.newer.subarray(0, 8000).includes(0)) this.byHand.broughtBack(chat, path.relative(chat.cwd, f.file).replace(/\\/g, '/'), f.newer.toString('utf8'), f.older.toString('utf8'))
+        this.byHand.asIs(chat.cwd, files.map((f) => f.file))
+      },
     })
     this.figures = new FigureReader(folders)
     this.forks = new Forks({
@@ -957,6 +964,7 @@ export class Hub implements SessionHost {
         id: () => uid('f'), esc,
         place: (chatId) => this.storage.place({ kind: 'temporary', name: 'Three versions', chatId }),
         home: (chatId) => path.join(this.dataDir, 'chats', chatId, 'ways'),
+        took: (chat, taken, others, what) => void this.byHand.took(chat, taken, others, what),
         look: (file, bound) => this.results.lookOver(file, bound),
         show: (chat, account, file, title) => void this.results.show(chat.id, account.name, { path: file, title }).catch(() => undefined),
       },
@@ -2038,6 +2046,7 @@ export class Hub implements SessionHost {
     this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
+    this.byHand.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
     this.emit({ type: 'chat-removed', chatId: id })
   }
@@ -4967,6 +4976,9 @@ ${task.brief}`.slice(0, 3000)
       body = `${record}\n\n${body}`
       if (req.work) item.work = true
     } else if (!scope && !brief && !control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
+    // What they changed by hand since the team left it, and what that says about how they want things.
+    const hand = control || brief ? null : this.byHand.noticed(chat)
+    if (hand) body = handNote(hand) + body
     session.add(item)
     if (!control) this.sayNoted(chat, session)
     if (access) session.add(access)
@@ -8813,6 +8825,28 @@ ${task.brief}`.slice(0, 3000)
 
   // ----- taking back what a whole request changed (src/main/undo) -----
 
+  private handKept?: ByHand
+  /** What the person's own changes say (by-hand.ts). */
+  get byHand(): ByHand {
+    return (this.handKept ??= new ByHand({
+      dataDir: this.dataDir,
+      memory: this.memory,
+      may: (id) => { const chat = this.chats.get(id); return !!chat && this.settings.memoryEnabled && this.settings.keepUndo !== false && !chat.watchId && !this.rooms?.shared(id) && !this.guard.unattended(chat) },
+      leftBy: (id) => this.undo.leftBy(id),
+      bytes: (id) => this.undo.bytes(id),
+      busy: (root) => [...this.sessions.values()].some((s) => s.busy && foldersOverlap(root, s.chat.cwd)),
+      titleOf: (id) => this.chats.get(id)?.title || '',
+      ask: (system, prompt) => {
+        if (this.host.demo || this.settings.memoryReview === false) return null
+        const id = this.guard.pick('auto').accountId
+        const account = id ? this.accounts.get(id) : undefined
+        if (!account) return null
+        const at = Date.now()
+        return this.askLight(system, prompt, { account, timeoutMs: 60_000 }).finally(() => this.guard.record(account.id, { ms: Date.now() - at, turns: 1 }))
+      },
+    }))
+  }
+
   private undoKept?: Undo
   /** Where the demo keeps projects: inside its data, so that it never touches the person's own Documents. */
   private demoFolders(): string[] {
@@ -8826,7 +8860,7 @@ ${task.brief}`.slice(0, 3000)
       enabled: () => this.settings.keepUndo !== false,
       full: () => this.storage.level(this.dataDir) === 'full',
       turn: (chat, about, work) => this.inTurn(chat, about, work),
-      changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
+      changed: (chatId, requests) => { this.emit({ type: 'undo', chatId, requests }); if (!this.closing && !this.restores.size) this.byHand.closed(chatId) },
       titleOf: (chatId, row) => this.undoTitle(chatId, row),
       taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || (task.startsWith('space:') ? task.slice(6) : ''),
       outside: (chatId, since) => outsideOf(this.chats.get(chatId)?.cwd || '', this.sessionsOf(chatId).flatMap((s) => s.items.filter((i) => i.kind === 'tool')) as Parameters<typeof outsideOf>[1], since),
@@ -8995,12 +9029,20 @@ ${task.brief}`.slice(0, 3000)
 
   /** Puts files back, or brings them back. Refused while anyone works in the folder, and turns wait meanwhile. */
   undoApply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo'): Promise<UndoResult> {
-    return this.putBack(chatId, (agents) => this.undo.apply(chatId, reqId, paths, kind, agents))
+    return this.putBack(chatId, async (agents) => {
+      const chat = this.need(chatId)
+      // What the team's newer state had and the person did not want, before it goes.
+      const was = kind === 'undo' ? await Promise.all((paths || []).slice(0, 4).map(async (p) => ({ p, d: await this.undo.diff(chatId, reqId, p).catch(() => null) }))) : []
+      const r = await this.undo.apply(chatId, reqId, paths, kind, agents)
+      for (const { p, d } of was) if (r.done.includes(p) && d?.ok && !d.binary && d.before && d.after) this.byHand.broughtBack(chat, p, d.after, d.before)
+      this.byHand.asIs(chat.cwd, r.done)
+      return r
+    })
   }
 
   /** Goes back to a moment of the chat's line of time (src/shared/time.ts), under the same guard. */
   timeGo(chatId: string, moment: string, maybe: boolean): Promise<TimeResult> {
-    return this.putBack(chatId, (agents) => this.undo.go(chatId, moment, maybe, agents))
+    return this.putBack(chatId, async (agents) => { const r = await this.undo.go(chatId, moment, maybe, agents); this.byHand.asIs(this.need(chatId).cwd, r.done); return r })
   }
 
   private async putBack(chatId: string, work: (agents: string[]) => Promise<TimeResult>): Promise<TimeResult> {
@@ -10581,7 +10623,7 @@ ${task.brief}`.slice(0, 3000)
     const notes = this.memory.untold()
     if (!notes.length) return
     const earlier = notes.every((n) => n.untold === 'earlier')
-    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: notedLine(notes.map((n) => n.title), earlier), noted: { ids: notes.map((n) => n.id), ...(earlier ? { earlier: true as const } : {}) } })
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: notedLine(notes.map((n) => n.title), earlier, fromHand(notes)), noted: { ids: notes.map((n) => n.id), ...(earlier ? { earlier: true as const } : {}) } })
     this.memory.told(notes.map((n) => n.id))
   }
 
