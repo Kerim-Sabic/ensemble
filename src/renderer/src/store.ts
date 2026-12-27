@@ -174,6 +174,8 @@ export interface State {
   connectorsTick: number
   copiesTick: number
   storageTick: number
+  /** Bumped when something changed in the safe for keys. What is in it stays there. */
+  keysTick: number
   /** null means the blank "new chat" screen. */
   chatId: string | null
   /** Which teammate each chat is showing. */
@@ -518,6 +520,8 @@ export const useStore = create<State>((set, get) => {
         return { storageTick: s.storageTick + 1 }
       case 'copies':
         return { copiesTick: s.copiesTick + 1 }
+      case 'keys':
+        return { keysTick: s.keysTick + 1 }
       case 'crazy-launch':
         // Presentation only. Never replay a launch from a transcript.
         later.push(() => {
@@ -718,6 +722,7 @@ export const useStore = create<State>((set, get) => {
     connectorsTick: 0,
     copiesTick: 0,
     storageTick: 0,
+    keysTick: 0,
     view: 'chat',
     modal: null,
     viewer: null,

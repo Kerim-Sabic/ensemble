@@ -17,7 +17,7 @@ import { holdBack } from '../storage/hold'
 import { withTemp } from '../storage/temp'
 import { CommandOutput, tempRoots } from './claude-output'
 import { textOf } from '../tool-text'
-import { restOwnNotes, saverHooks } from '../saver/claude-hooks'
+import { cleanHook, restOwnNotes, saverHooks } from '../saver/claude-hooks'
 import { StepMeter } from '../saver/meter'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
@@ -529,7 +529,8 @@ export class ClaudeRuntime implements AgentRuntime {
     if (!o.guard && !o.side && !o.jsonOnly && o.host.before) askFirst(options, o.host.before, o.cwd)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.after) tellAfter(options, o.host.after, o.cwd)
     if (!o.side && !o.jsonOnly && o.host.untilRoom) holdBack(options, o.host.untilRoom)
-    if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
+    if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter, o.host.clean)
+    else if (o.host.clean) cleanHook(options, o.host.clean)
     if (o.ownNotes) restOwnNotes(options)
     if (o.jsonOnly) {
       options.tools = []

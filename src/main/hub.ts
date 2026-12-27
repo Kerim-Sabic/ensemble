@@ -99,6 +99,7 @@ import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { KeptCopies } from './safe/kept'
 import { afterTool, beforeTool, SafeGuard } from './safe/guard'
+import { KeyDoor } from './keys/door'
 import { below } from './safe/lies'
 import { rehearser, rehearseWorkerFile, tidyRehearsals } from './safe/rehearse'
 import { changeFilesTool, finishEdits, type Change } from './safe/edits'
@@ -296,6 +297,10 @@ export interface HubHost {
   frame?(f: ScreenFrame): void
   /** Encrypts and decrypts connector secrets. Absent in terminal tests. */
   sealer?: Sealer
+  /** The lock of the safe for keys, where it is another than `sealer`: one that everybody could open is none (src/main/keys). */
+  keyLock?(): Sealer | undefined
+  /** For checks: a made-up home for commands that are given a key. */
+  keyHome?: string
   /** The Operator's real engine (src/main/operator). Absent in the demo and in terminal tests, which get the scripted stand-in. */
   operator?: { engine: OperatorEngine; computer?: OperatorSandbox; roots?: string[]; openExternal?(url: string): void }
   /** The engine that carries jobs to their end (src/main/engine). Off until it is finished: then nothing of it is done, written or shown. */
@@ -2106,6 +2111,7 @@ export class Hub implements SessionHost {
     this.duo.forget(id)
     this.guard.forget(id)
     this.fullAccess.forget(id)
+    if (this.keys.any) void this.keys.part().then((k) => k.forget(id), () => undefined)
     for (const s of this.sessionsOf(id)) {
       await s.stop()
       s.dispose()
@@ -2781,6 +2787,7 @@ export class Hub implements SessionHost {
     }
     // The Operator runs errands on its own engine; a chat nobody is watching never gets it (the runtime refuses).
     const host = session.runtimeHost()
+    if (this.keys.any) void this.keys.part()
     if (account.provider === 'operator') return new OperatorRuntime({ service: this.operator, host, chatId: chat.id, accountId: account.id, unattended: !!this.guard.gateFor(chat.id, account.id) })
     if (account.provider === 'gemini') {
       if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) throw new Error('Gemini is available in attended chats only.')
@@ -9404,6 +9411,19 @@ ${task.brief}`.slice(0, 3000)
     return r?.no ?? null
   }
 
+  /** Keys and passwords in the app's safe (src/main/keys). */
+  readonly keys = new KeyDoor({
+    dataDir: () => this.dataDir,
+    sealer: () => this.host.keyLock ? this.host.keyLock() : this.host.sealer,
+    chatName: (id) => this.chats.get(id)?.title,
+    folders: () => [...new Set([...this.chats.values()].map((c) => c.cwd).filter((d) => d && exists(d)))],
+    changed: () => this.emit({ type: 'keys' }),
+    home: () => this.host.keyHome,
+  })
+
+  /** Without the keys of the safe that are in it (SessionHost.clean). */
+  clean(value: unknown): unknown { return this.keys.now?.cleanAll(value) }
+
   /** No step of this agent is under way: what it wrote itself is as it left it (src/main/safe/ownfiles.ts). */
   stepsEnded(session: AgentSession): void { this.safe.ended(session.chat.id, session.account.id) }
 
@@ -9414,6 +9434,9 @@ ${task.brief}`.slice(0, 3000)
     const no = chat.wish && wishFence(this.wishOf(chat), call)
     if (no) return { no }
     const { command } = (call.input || {}) as { command?: unknown }
+    // An agent's own shell never has a key of the safe: said before the command fails for it.
+    const shut = typeof command === 'string' && this.keys.any && /[$%]|env/i.test(command) ? (await this.keys.part()).ownShell(command) : ''
+    if (shut) return { no: shut }
     const noted = typeof command === 'string' && !changedBy(call.tool, call.input).length && this.beforeCommand(this.folderOf(session), command, call.cwd || chat.cwd)
     const r = await this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
     await noted
@@ -9494,6 +9517,7 @@ ${task.brief}`.slice(0, 3000)
     const [{ AfterStep, ORDER, stepOf }, { testsPart }] = await Promise.all([import('./after-step'), import('./code/covers')])
     const list = new AfterStep((line) => console.error(line)).add(
       { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
+      { name: 'keys', order: ORDER.keys, on: 'commands', ms: 400, say: async (s) => { const said = s.commands.filter((c) => c.failed !== false && /[A-Z]_[A-Z]/.test(c.output)).map((c) => c.output).join('\n'); return said ? (await this.keys.part()).tip(said) : '' } },
       { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
       { name: 'beside', order: ORDER.beside, on: 'both', ms: 1600, say: async (s) => (await this.besideFor(s.root))?.say(s) ?? '' },
     )
@@ -11536,6 +11560,15 @@ ${task.brief}`.slice(0, 3000)
         const w = at(who)
         return w ? this.session(w.chat, w.a).askPermission(ask) : { decision: 'deny', note: 'This agent is not in the chat any more.' }
       },
+      keys: async (who, o) => {
+        const w = at(who)
+        if (!w || (!this.keys.any && !o.names)) return null
+        return (await this.keys.part()).allow({ ...o, chatId: who.chatId, agent: w.a.name, ask: (ask) => this.session(w.chat, w.a).askPermission(ask) })
+      },
+      keyed: {
+        start: async (o) => (await this.keys.part()).start({ ...o, root: this.chats.get(o.chatId)?.cwd || o.cwd }),
+        life: (dir) => this.keys.now?.runs.life(dir) ?? { is: 'gone', at: 0 },
+      },
       gate: (who) => this.guard.gateFor(who.chatId, who.agentId),
       reach: (who, command, cwd) => this.reach(who.chatId, who.agentId, command, cwd),
       after: async (who, call) => {
@@ -11888,6 +11921,8 @@ ${task.brief}`.slice(0, 3000)
     this.wishesOf?.dispose()
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.engine.dispose()
+    // A command with a key ends with the app, and what it wrote is still looked through.
+    const keyed = this.keys.now?.dispose()
     this.studies.close()
     this.side.dispose()
     this.dropAsks()
@@ -11921,6 +11956,7 @@ ${task.brief}`.slice(0, 3000)
     this.reviewer.dispose()
     this.watches.dispose()
     this.buttons.dispose()
+    await keyed
     this.stay.dispose()
     this.own.dispose()
     this.nowRunning.dispose()

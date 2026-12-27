@@ -100,7 +100,7 @@ export default async function four10(c: Ctx): Promise<void> {
   // ───────────── the settings ─────────────
   same('Settings has five pages, and every setting stands in a part of one', [SETTINGS_PAGES.length, SETTINGS.filter((s) => !PARTS[s.page]?.some((p) => p.part === s.part)).map((s) => s.label)], [5, []])
   const dialogs = component('Dialogs.tsx')
-  const rows: Record<string, string> = { OperatorSettings: component('operator/OperatorSettings.tsx') + component('operator/OperatorComputer.tsx'), RemoteSection: component('remote/RemoteSection.tsx'), CortexConnectRows: component('CortexConnect.tsx'), AboutLicences: component('operator/Licences.tsx') }
+  const rows: Record<string, string> = { OperatorSettings: component('operator/OperatorSettings.tsx') + component('operator/OperatorComputer.tsx'), RemoteSection: component('remote/RemoteSection.tsx'), CortexConnectRows: component('CortexConnect.tsx'), AboutLicences: component('operator/Licences.tsx'), KeyRows: component('settings/Keys.tsx') }
   for (const name of ['TaskLimitRows', 'WorktreeRows', 'WorkCopyRows']) rows[name] = new RegExp(`\\nfunction ${name}\\([\\s\\S]*?\\n}\\n`).exec(dialogs)![0]
   const limits = [...dialogs.slice(dialogs.indexOf('const LIMIT_ROWS'), dialogs.indexOf('function LimitBox')).matchAll(/label: '([^']+)'/g)].map((m) => m[1])
   const login = /const loginLabel = \w+ \? '([^']+)' : '([^']+)'/.exec(dialogs)!.slice(1)

@@ -230,7 +230,10 @@ export class Runs implements RunsPart {
         return `Not run again: this check passed ${min} min ago (${held.run.id}) and not a file in the project has changed since. This is that result, reused. It is not a fresh proof; to run it all the same, call run with fresh: true.\n\n${this.say(held)}`
       }
       if (signal?.aborted) return no('Not started. This work was stopped.')
-      if (right.ask) {
+      const keyed = await this.host.keys?.(who, { command, names: call.keys, what, signal: signal ?? new AbortController().signal })
+      if (keyed && 'no' in keyed) return no(keyed.no)
+      // Who was asked for the key saw the command and said yes to both.
+      if (right.ask && !keyed?.asked) {
         const r = await this.host.ask(who, { toolName: 'Bash', title: '', detail: what, input: { command, description: what, ...(cwd !== base ? { cwd } : {}) }, canRemember: false, signal: signal ?? new AbortController().signal, personOnly: right.personOnly })
         if (r.decision === 'deny') return no(r.note ? `Not started: ${r.note}` : 'The person said no to this command.')
       }
@@ -238,7 +241,7 @@ export class Runs implements RunsPart {
       if (far) return no(far)
       const after = this.engine.may(job.id)
       if (signal?.aborted || typeof after === 'string') return no(`Not started. ${typeof after === 'string' ? after : 'This work was stopped.'}`)
-      const made = this.make(job, { by: who.agentId, taskId, command, cwd, what, again: call.again === true, level: may.permission })
+      const made = this.make(job, { by: who.agentId, taskId, command, cwd, what, again: call.again === true && !keyed, level: may.permission, ...(keyed ? { keys: keyed.names } : {}) })
       if (typeof made === 'string') return no(made)
       x = made
       const lead = this.host.lead(session.chat)?.id === who.agentId
@@ -528,7 +531,7 @@ export class Runs implements RunsPart {
     return [...this.all.values()].filter((x) => x.run.by === session.account.id && this.chatOf(x) === session.chat.id)
   }
 
-  private make(job: Job, o: Pick<Run, 'by' | 'taskId' | 'command' | 'cwd' | 'what' | 'again'> & { level: string }): Live | string {
+  private make(job: Job, o: Pick<Run, 'by' | 'taskId' | 'command' | 'cwd' | 'what' | 'again' | 'keys'> & { level: string }): Live | string {
     const { level, ...rest } = o
     const run: Run = { id: uid('r'), jobId: job.id, ...rest, state: 'queued', size: sizeOf(o.command, this.host.times()?.usual(o.cwd, o.command)?.usual.mid), queuedAt: Date.now() }
     const x: Live = { v: 1, run, t: 0, cut: 0, never: 0, level, waiters: new Set(), held: 0, pokes: 0 }
@@ -597,6 +600,7 @@ export class Runs implements RunsPart {
       const dir = this.folder(x)
       this.touch(true)
       if (x.t === 1 && x.run.by && onlyChecks(x.run.command, x.run.cwd)) x.still = { start: await trackedPrint(x.run.cwd) }
+      if (x.run.keys) return await this.withKeys(x, dir, shell)
       await prepare(dir, { command: x.run.command, cwd: x.run.cwd, alive: path.join(this.dir, 'alive'), shell })
       // Stopped while that was written.
       if (over(x.run) || this.closed) return void claim(dir)
@@ -612,13 +616,27 @@ export class Runs implements RunsPart {
     }
   }
 
+  /** The app runs it itself: what it says is blanked before it is written anywhere (src/main/keys/runner.ts). */
+  private async withKeys(x: Live, dir: string, shell: Shell): Promise<void> {
+    try {
+      if (!this.host.keyed) throw new Error('This app has no safe.')
+      await this.host.keyed.start({ chatId: this.chatOf(x), names: x.run.keys!, dir, command: x.run.command, cwd: x.run.cwd, shell, over: () => this.wind(0) })
+    } catch (e) {
+      x.why = (e as Error).message
+      if (!over(x.run)) this.set(x, { state: 'lost', endedAt: Date.now() })
+      return this.close(x)
+    }
+    x.launched = now()
+    x.beat = undefined
+  }
+
   /** Looks at what became of a command that was started. The same after a second and after a restart. */
   private async follow(x: Live): Promise<void> {
     if (x.busy || x.closed || x.run.state === 'queued') return
     x.busy = true
     try {
       const dir = this.folder(x)
-      const life = x.t ? await lifeOf(dir) : ({ is: 'never' } as Life)
+      const life = !x.t ? ({ is: 'never' } as Life) : x.run.keys ? this.host.keyed?.life(dir) ?? ({ is: 'gone', at: 0 } as Life) : await lifeOf(dir)
       const t = now()
       if (life.is === 'ended') return this.done(x, life)
       if (life.is === 'coming' && (t - (x.launched ?? 0) < this.times.come && !over(x.run) || !claim(dir))) return

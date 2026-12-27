@@ -193,7 +193,8 @@ export const tooLate = (inbox: InboxItem[], now = Date.now()): InboxItem[] => gr
 export function answersOf(i: InboxItem): { yes: string; no: string } | null {
   if (!i.approval) return null
   if (i.operator) return i.operator.action.length > 0 && !i.operator.cut ? { yes: 'Approve', no: 'Deny' } : null
-  return i.approval.call && !i.approval.call.cut ? { yes: 'Allow', no: "Don't allow" } : null
+  const call = i.approval.call
+  return call && !call.cut && !call.card ? { yes: call.yes || 'Allow', no: "Don't allow" } : null
 }
 
 /** What an item says first, and what under it. A request without a line of its own says what it asks, not that it asks. */

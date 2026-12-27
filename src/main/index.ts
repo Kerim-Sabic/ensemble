@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { WISH_METHODS } from '@shared/wishes'
+import { KEY_METHODS } from '@shared/keys'
 import type { OwnDoc } from '@shared/find'
 import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
 import type { Attachment, BraveStatus, HubEvent, UpdateStatus, UpdateWait, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
@@ -722,6 +723,7 @@ function registerIpc(): void {
     ...hub.engine.api,
     ...hub.nowRunning.api,
     // The list of wishes: made when first asked for.
+    ...Object.fromEntries(KEY_METHODS.map((m) => [m, async (...a: never[]) => ((await hub.keys.part())[m] as (this: unknown, ...a: never[]) => unknown).call(await hub.keys.part(), ...a)])),
     ...Object.fromEntries(WISH_METHODS.map((m) => [m, (...a: never[]) => (hub.wishes[m] as (this: unknown, ...a: never[]) => unknown).call(hub.wishes, ...a)])),
     ...cortexApi({
       skills: hub.skills,
@@ -1503,6 +1505,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
             openExternal: (url: string) => void shell.openExternal(url),
           },
       sealer,
+      // A Linux without a keyring locks with a word everybody knows: that is no lock for a key.
+      keyLock: () => (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text' ? undefined : sealer),
       isFocused: () => !!win && !win.isDestroyed() && win.isFocused(),
       hands: {
         browser: electronBrowsers,

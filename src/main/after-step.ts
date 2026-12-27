@@ -51,6 +51,8 @@ export interface AfterPart {
 export const ORDER = {
   /** Somebody else is at this file. */
   others: 10,
+  /** A command failed for want of a key: how it gets it (G35). */
+  keys: 30,
   /** What an error in a command means: what helped the last time (G7). */
   seenBefore: 32,
   /** What is wrong with a page or a document just made (G1, G2). */

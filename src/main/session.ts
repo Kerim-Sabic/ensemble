@@ -181,6 +181,8 @@ export interface SessionHost {
   before?(session: AgentSession, call: import('./providers/types').BeforeCall): Promise<import('./providers/types').BeforeAnswer>
   /** What the app adds to the answer of an edit or a command (src/main/after-step.ts). */
   after?(session: AgentSession, calls: import('./after-step').AfterCall[], turn: object, signal?: AbortSignal): Promise<string>
+  /** A value without the keys of the app's safe that are in it. Undefined: there is none. */
+  clean?(value: unknown): unknown
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
   waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
@@ -1367,7 +1369,8 @@ export class AgentSession implements RuntimeHost {
       },
       emit: ev => {
         if (lifetime !== this.turnSignal || (lifetime.aborted && !this.stoppingTurn)) return
-        this.emit(ev)
+        // What a step was given and gave back is written down without a key of the safe, whoever's program ran it.
+        this.emit(/^tool-(?:start|input|live|end)$/.test(ev.type) ? (this.host.clean?.(ev) as RuntimeEvent | undefined) ?? ev : ev)
       },
       askPermission: ask => lifetime.aborted
         ? Promise.resolve({ decision: 'deny', note: 'This work was stopped.' })
@@ -1394,6 +1397,7 @@ export class AgentSession implements RuntimeHost {
       },
       shell: call => this.host.engine?.shell(this, call),
       before: call => lifetime.aborted ? Promise.resolve({ no: 'This work was stopped.' }) : this.host.before?.(this, call) ?? Promise.resolve(null),
+      clean: (value) => this.host.clean?.(value),
       after: (calls, signal) => lifetime.aborted ? Promise.resolve('') : this.host.after?.(this, calls, lifetime, signal ? AbortSignal.any([signal, lifetime]) : lifetime) ?? Promise.resolve(''),
     }
   }

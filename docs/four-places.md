@@ -54,6 +54,7 @@ over the app, `memory:` a tab Cortex had, `key:` a key, `tab:` a tab of Mission 
 | Settings, Video review | Settings, Connected apps, More | `settings:Video review` | `[data-settings-page="Connected apps"] [data-part="Video review"]` |
 | Settings, Goals | Settings, Team and usage, More | `settings:Goals` | `[data-settings-page="Team and usage"] [data-part="Goals"]` |
 | Settings, Browser and computer | Settings, Permissions, Browser and computer | `settings:Browser and computer` | `[data-settings-page="Permissions"] [data-part="Browser and computer"]` |
+| Keys and passwords in the app's safe (new in 10.0) | Settings, Permissions, Keys | `settings:Keys` | `[data-settings-page="Permissions"] [data-part="Keys"]` |
 | Settings, Knowledge | Settings, Memory and storage, Knowledge | `settings:Knowledge` | `[data-settings-page="Memory and storage"] [data-part="Knowledge"]` |
 | Settings, Phone and remote | Settings, Connected apps, Phone and remote | `settings:Phone and remote` | `[data-settings-page="Connected apps"] [data-part="Phone and remote"]` |
 | Settings, On this computer | Settings, General, On this computer | `settings:On this computer` | `[data-settings-page="General"] [data-part="On this computer"]` |

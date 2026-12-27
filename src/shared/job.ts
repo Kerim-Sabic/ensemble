@@ -87,6 +87,8 @@ export interface Run {
   size: 'light' | 'heavy'
   /** Safe to run twice, said by the agent. */
   again: boolean
+  /** The keys of the app's safe it is given, by name (src/main/keys). The app runs such a command itself, and it ends with the app. */
+  keys?: string[]
   sandbox?: 'codex'
   pid?: number
   /** When the process was born: tells a reused pid from ours. */
@@ -301,7 +303,7 @@ export interface JobApi {
 export const JOB_METHODS = ['jobOf', 'jobCheck', 'jobHandOver', 'jobHandBack', 'jobResume', 'jobPause', 'jobAskOther', 'jobStop', 'jobTake', 'jobSetPoint', 'jobAnswer', 'runStop', 'runFirst', 'runLook'] as const satisfies readonly (keyof JobApi)[]
 
 /** The agents' three tools, as they are called. */
-export interface RunCall { command: string; what: string; cwd?: string; again?: boolean; wait?: number; fresh?: boolean }
+export interface RunCall { command: string; what: string; cwd?: string; again?: boolean; wait?: number; fresh?: boolean; keys?: string[] }
 export interface RunsCall { id?: string; stop?: boolean; tail?: number }
 export interface JobCall {
   do: 'read' | 'points' | 'prove' | 'blocked'

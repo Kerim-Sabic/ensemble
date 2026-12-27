@@ -33,7 +33,20 @@ export function restOwnNotes(options: Options): void {
   if (options.env && options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY === undefined) options.env = { ...options.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
 }
 
-export function saverHooks(options: Options, saver: SaverHost, meter: StepMeter): void {
+/** A key of the app's safe never reaches the model in what a tool gives back. A command that failed cannot be changed any more here: no shell of the program's own is given a key. */
+export function cleanHook(options: Options, clean: (value: unknown) => unknown): void {
+  add(options, 'PostToolUse', async (input) => {
+    if (input.hook_event_name !== 'PostToolUse') return {}
+    try {
+      const updatedToolOutput = clean(input.tool_response)
+      return updatedToolOutput === undefined ? {} : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput } }
+    } catch {
+      return {}
+    }
+  })
+}
+
+export function saverHooks(options: Options, saver: SaverHost, meter: StepMeter, clean?: (value: unknown) => unknown): void {
   const pictures = new Pictures(saver.folder)
   add(options, 'PreToolUse', async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {}
@@ -48,11 +61,13 @@ export function saverHooks(options: Options, saver: SaverHost, meter: StepMeter)
   add(options, 'PostToolUse', async (input) => {
     if (input.hook_event_name !== 'PostToolUse') return {}
     try {
-      const r = outsideOf(input.tool_name, input.tool_input, input.tool_response, (name, text) => saver.keep(`${input.tool_use_id}-${name}`, text))
-      if (!r) return {}
+      // Of two hooks that change an answer only one counts, so both are done here.
+      const plain = clean?.(input.tool_response)
+      const r = outsideOf(input.tool_name, input.tool_input, plain ?? input.tool_response, (name, text) => saver.keep(`${input.tool_use_id}-${name}`, (clean?.(text) as string | undefined) ?? text))
+      if (!r) return plain === undefined ? {} : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: plain } }
       // A helper's conversation is not this one.
       if (!(input as { agent_id?: string }).agent_id) meter.shortened(r.n, r.before, r.after)
-      return { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: r.output } }
+      return { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: clean?.(r.output) ?? r.output } }
     } catch {
       return {}
     }
