@@ -6,6 +6,7 @@ import type { HubEvent, Item } from '@shared/types'
 import { baseOf, ofOneTime, PAGE, sourcesOf, type StaySource } from '../../shared/stay'
 import type { ButtonsHost } from '../buttons'
 import type { AgentSession } from '../session'
+import { stayWorkerFile } from './aside'
 import type { StayHost } from './index'
 
 interface Needs {
@@ -49,6 +50,7 @@ export function stayHost(n: Needs): StayHost {
     reach: kept.reach,
     room: kept.room,
     get,
+    workerFile: stayWorkerFile(),
     remade: (c) => { for (const m of c.made) n.remade(c.chatId, path.join(c.cwd, m)) },
     say: (c) => n.say(`${baseOf(c.made[0])} is not up to date any more`, `${c.why} The last good one stays.`, c.chatId),
   }

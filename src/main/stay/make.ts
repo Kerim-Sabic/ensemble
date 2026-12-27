@@ -6,8 +6,9 @@ import { PROGRAMS, readPlan, type ButtonPlan } from '../../shared/button'
 import { type StaySource } from '../../shared/stay'
 import { differences, filesUnder } from '../buttons/same'
 import { runButton, type RunHost } from '../buttons/runner'
-import { tablesIn } from './look'
-import { alter, anchors, follows, namesIn, writtenIn, type Anchor, type Change } from './trial'
+import type { Do } from './jobs'
+import { read } from './read'
+import { follows, writtenIn, type Anchor, type Change } from './trial'
 
 const where = (s: StaySource): string => (s.kind === 'address' ? 'what the address answered, as a file' : s.kind === 'folder' ? 'a folder' : 'a file')
 
@@ -63,14 +64,6 @@ export async function make(o: { plan: ButtonPlan; dir: string; inputs: Record<st
   return { ok: true, out: r.out, notes: r.notes }
 }
 
-/** A result as text. The cells of a table stand apart, or 4.20,3.10 would be one number. */
-export function read(f: string): string {
-  if (/\.(?:csv|tsv)$/i.test(f)) return tablesIn(f).flatMap((t) => [t.head, ...t.rows]).map((r) => r.join(' | ')).join('\n')
-  return /\.(?:html?|md|txt|json|xml|svg)$/i.test(f) ? fs.readFileSync(f, 'utf8') : ''
-}
-/** Every file of the sources, for looking inside. */
-export const filesOf = (inputs: Record<string, string>): string[] => Object.values(inputs).flatMap((p) => (fs.statSync(p).isDirectory() ? filesUnder(p).map((f) => path.join(p, f)) : [p]))
-
 /** The same words in other clothes: a page has to look as it does now, too. */
 function unlikeLook(now: Taken, next: Taken): string | null {
   if (!/\.html?$/i.test(now.rel)) return null
@@ -83,7 +76,7 @@ function unlikeLook(now: Taken, next: Taken): string | null {
   return i < 0 && a.length === b.length ? null : `${now.rel} does not look as it does now. There: ${(a[i] || 'nothing more').slice(0, 300)} · with your steps: ${(b[i < 0 ? a.length : i] || 'nothing').slice(0, 300)}`
 }
 
-export async function prove(o: { plan: ButtonPlan; dir: string; inputs: Record<string, string>; now: Taken[]; tmp: string; signal: AbortSignal; reads: StaySource[]; unused: string[]; /** A repair: the source is another than the one the page was made from. */ mended: boolean; cwd: string }, host: RunHost): Promise<Tried> {
+export async function prove(o: { plan: ButtonPlan; dir: string; inputs: Record<string, string>; now: Taken[]; tmp: string; signal: AbortSignal; reads: StaySource[]; unused: string[]; /** A repair: the source is another than the one the page was made from. */ mended: boolean; cwd: string }, host: RunHost, aside: Do): Promise<Tried> {
   const scripts = filesUnder(o.dir).filter((f) => f !== 'button.json').map((name) => ({ name, text: fs.readFileSync(path.join(o.dir, name), 'utf8') }))
   const all = scripts.map((s) => s.text).join('\n')
   const root = o.cwd.replace(/[\\/]+/g, '/').toLowerCase()
@@ -101,15 +94,11 @@ export async function prove(o: { plan: ButtonPlan; dir: string; inputs: Record<s
   const page = first.out.map((x) => read(x.at)).join('\n')
   let last: string[] = []
   for (const how of ['rows and names', 'rows', 'one row'] as Change[]) {
-    const names = how === 'rows and names' ? namesIn(filesOf(o.inputs), all) : new Map<string, string>()
-    if (how === 'rows and names' && !names.size) continue
     const dir = path.join(o.tmp, how.replace(/ /g, '-'))
-    const copy = Object.fromEntries(Object.entries(o.inputs).map(([id, p]) => {
-      const to = path.join(dir, 'source', id, path.basename(p))
-      fs.cpSync(p, to, { recursive: true })
-      try { alter(to, how, names) } catch { /* one that cannot be altered stays as it is; the look below says so */ }
-      return [id, to]
-    }))
+    const t = await aside('altered', o.inputs, dir, how, all)
+    if (!t) continue
+    const copy = t.copy
+    const names = new Map(t.names)
     const r = await make({ ...o, inputs: copy, work: path.join(dir, 'work') }, host)
     if (!r.ok) {
       last = [`With a changed copy of the source (${how === 'one row' ? 'one row' : 'a third of the rows'} left out${names.size ? ', other names' : ''}) the steps stopped: ${r.why}${r.broken ? `\n${r.broken.slice(-600)}` : ''}`]
@@ -120,13 +109,13 @@ export async function prove(o: { plan: ButtonPlan; dir: string; inputs: Record<s
     if (wrong.length) return { ok: false, wrong }
     // Each source by itself: one that changes and leaves the result as it is was not read, or was written into a script.
     for (const s of Object.keys(o.inputs).length > 1 ? o.reads : []) {
-      if (filesOf({ a: o.inputs[s.id] }).every((f, i) => fs.readFileSync(f).equals(fs.readFileSync(filesOf({ a: copy[s.id] })[i])))) continue
+      if (t.same.includes(s.id)) continue
       const alone = await make({ ...o, inputs: { ...o.inputs, [s.id]: copy[s.id] }, work: path.join(dir, `only-${s.id}`) }, host)
       const moved = !alone.ok || alone.out.some((x) => read(x.at) !== read(first.out.find((f) => f.rel === x.rel)?.at || ''))
       if (!moved && !o.unused.includes(s.id)) return { ok: false, wrong: [`When ${s.at} (${s.id}) changes, the result stays the same. Take what comes from it out of it in the script. If nothing in the result comes from it, add "unused": ["${s.id}"] to button.json.`] }
       if (moved && o.unused.includes(s.id)) return { ok: false, wrong: [`button.json says "unused" of ${s.id}, but the result changes with it.`] }
     }
-    return { ok: true, plan: o.plan, out: first.out, trial: how, unused: o.unused, anchors: anchors(filesOf(o.inputs), page, filesOf(copy), now) }
+    return { ok: true, plan: o.plan, out: first.out, trial: how, unused: o.unused, anchors: await aside('anchors', o.inputs, page, copy, now) }
   }
   return { ok: false, wrong: last }
 }

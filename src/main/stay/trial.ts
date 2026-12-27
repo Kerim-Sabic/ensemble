@@ -17,6 +17,11 @@ const other = (w: string): string => w.replace(/^(\P{L}*\p{L})/u, '$1q')
 export function namesIn(files: string[], scripts: string): Map<string, string> {
   const out = new Map<string, string>()
   const heads = new Set<string>()
+  // What stands between two marks in a script: only those are looked at closely.
+  const quoted = new Set<string>()
+  for (const m of scripts.matchAll(/['"`]/g)) {
+    for (let i = m.index, n = 0; (i = scripts.indexOf(m[0], i + 1)) > 0 && n < 6 && i - m.index < 400; n++) quoted.add(scripts.slice(m.index + 1, i).toLowerCase())
+  }
   for (const f of files) {
     let tables: ReturnType<typeof tablesIn> = []
     try { tables = tablesIn(f) } catch { /* looked at elsewhere */ }
@@ -31,6 +36,7 @@ export function namesIn(files: string[], scripts: string): Map<string, string> {
         // status === 'paid': a word the steps go by is part of the form, and so are its neighbours in that column.
         // 'Graz' + ' leads' is none: that is a name written in.
         if ([...seen].some((w) => {
+          if (!quoted.has(w.toLowerCase())) return false
           const q = `(['"\`])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1`
           return new RegExp(`(?:[!=]=|\\bcase|\\bin|-eq|-ne|(?:includes|has|get|equals|startswith|startsWith)\\(|[[{,])\\s*${q}|${q}\\s*(?:[!=]=|[:,\\]}])`, 'i').test(scripts)
         })) return
@@ -100,17 +106,23 @@ export function zip(parts: Map<string, Buffer>): Buffer {
 }
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+const ROW = /<(?:\w+:)?row\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?row>)/g
+
 function book(file: string, how: Change, names: Map<string, string>): void {
   const parts = unzip(fs.readFileSync(file), () => true)
   for (const [name, data] of parts) {
     let x = data.toString('utf8')
     if (/^xl\/worksheets\/[^/]+\.xml$/i.test(name)) {
-      const rows = [...x.matchAll(/<(?:\w+:)?row\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?row>)/g)].map((m) => m[0])
+      const rows = [...x.matchAll(ROW)].map((m) => m[0])
       // The head and the last line, often a sum, stay; so do rows that are worked out.
-      const body = rows.slice(2, -1).filter((r) => !/<(?:\w+:)?f\b/.test(r))
-      body.forEach((r, i) => { if (leave(how, i, body.length)) x = x.replace(r, '') })
-    } else if (how === 'rows and names' && /^xl\/sharedStrings\.xml$/i.test(name)) for (const [a, b] of names) x = x.replaceAll(`>${esc(a)}</t>`, `>${esc(b)}</t>`)
-    else continue
+      const body = rows.map((r, i) => i > 1 && i < rows.length - 1 && !/<(?:\w+:)?f\b/.test(r))
+      const many = body.filter(Boolean).length
+      let [n, i] = [0, 0]
+      x = x.replace(ROW, (r) => (body[n++] && leave(how, i++, many) ? '' : r))
+    } else if (how === 'rows and names' && /^xl\/sharedStrings\.xml$/i.test(name)) {
+      const by = new Map([...names].map(([a, b]) => [esc(a), esc(b)]))
+      x = x.replace(/>([^<>]*)<\/t>/g, (m, a: string) => (by.has(a) ? `>${by.get(a)}</t>` : m))
+    } else continue
     parts.set(name, Buffer.from(x))
   }
   fs.writeFileSync(file, zip(parts))
@@ -151,7 +163,7 @@ export function follows(first: string, now: string, names: Map<string, string>, 
   const wrong: string[] = []
   const [a, b] = [visible(first), visible(now)]
   if (how === 'rows and names') {
-    const has = (t: string, w: string): boolean => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(t)
+    const has = (t: string, w: string): boolean => t.includes(w) && new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(t)
     const stuck = [...names.keys()].filter((w) => has(a, w) && has(b, w)).slice(0, 5)
     if (stuck.length) wrong.push(`With other names in the source the result still says ${stuck.map((w) => `“${w}”`).join(', ')}. Names, and every sentence about who leads or what stands out, have to come from the data.`)
   }
@@ -176,13 +188,23 @@ function sums(files: string[]): Map<string, number> {
       t.head.forEach((h, c) => {
         if (!kinds[c].some((k) => k === 'number' || k === 'whole' || k.startsWith('1')) || kinds[c].some((k) => k === 'words' || k.startsWith('date'))) return
         const comma = kinds[c].includes('1.234,50')
-        const num = (v: unknown): number => (typeof v === 'number' ? v : kindOf(v) === 'blank' ? 0 : Number(comma ? String(v).replace(/[^\d,-]/g, '').replace(',', '.') : String(v).replace(/[^\d.-]/g, '')) || 0)
+        const plain = (v: unknown): number => (typeof v === 'number' ? v : kindOf(v) === 'blank' ? 0 : Number(comma ? String(v).replace(/[^\d,-]/g, '').replace(',', '.') : String(v).replace(/[^\d.-]/g, '')) || 0)
+        const num = (v: unknown): number => {
+          const x = !comma && typeof v === 'string' && /^\d/.test(v) ? Number(v) : NaN
+          return x === x ? x : plain(v)
+        }
+        const nums = t.rows.map((r) => num(r[c]))
         const add = (k: string, v: number): void => void out.set(k, (out.get(k) || 0) + v)
         t.head.forEach((g, d) => {
           if (d === c || !g || !kinds[d].includes('words') || new Set(t.rows.slice(0, 2000).map((r) => r[d])).size > 40) return
-          for (const r of t.rows) add(JSON.stringify({ table: t.name, col: h, by: { col: g, is: String(r[d] ?? '').trim() } }), num(r[c]))
+          const by = new Map<string, number>()
+          t.rows.forEach((r, i) => {
+            const is = String(r[d] ?? '').trim()
+            by.set(is, (by.get(is) || 0) + nums[i])
+          })
+          for (const [is, v] of by) add(JSON.stringify({ table: t.name, col: h, by: { col: g, is } }), v)
         })
-        for (const r of t.rows) add(JSON.stringify({ table: t.name, col: h }), num(r[c]))
+        add(JSON.stringify({ table: t.name, col: h }), nums.reduce((a, x) => a + x, 0))
       })
     }
   }

@@ -23,32 +23,35 @@ export function stamp(at: string): string {
 }
 const hash = (l: [string, Buffer][]): string => l.reduce((h, [n, b]) => h.update(n).update('\0').update(b), crypto.createHash('sha256')).digest('hex')
 
-export async function copy(s: StaySource, cwd: string, to: string, get: (url: string, signal: AbortSignal) => Promise<{ status: number; type: string; body: Buffer }>, signal: AbortSignal): Promise<Copied> {
+/** What an address answers now, as a file. */
+export async function fetched(s: StaySource, to: string, get: (url: string, signal: AbortSignal) => Promise<{ status: number; type: string; body: Buffer }>, signal: AbortSignal): Promise<Copied> {
   const dir = path.join(to, s.id)
   fs.mkdirSync(dir, { recursive: true })
-  if (s.kind === 'address') {
-    const host = new URL(s.at).host
-    let r: Awaited<ReturnType<typeof get>>
-    try {
-      r = await get(s.at, signal)
-    } catch (e) {
-      return { ok: false, away: true, why: `${host} could not be reached${/time/i.test((e as Error).message) ? ' in time' : ''}.` }
-    }
-    if (r.status !== 200) return { ok: false, away: r.status >= 500 || r.status === 429 || r.status === 408, why: `${host} answered with ${r.status} instead of the data.` }
-    const head = r.body.subarray(0, 400).toString('utf8').trimStart()
-    const page = /^<(?:!doctype html|html)\b/i.test(head)
-    const name = path.basename(new URL(s.at).pathname) || 'data'
-    const ext = /\.(?:csv|tsv|json|txt|xml|xlsx)$/i.exec(name)?.[0] || (/json/.test(r.type) || /^[[{]/.test(head) ? '.json' : /csv/.test(r.type) ? '.csv' : /xml/.test(r.type) ? '.xml' : '.txt')
-    if (page) return { ok: false, why: `${host} answered with a web page instead of the data.` }
-    const at = path.join(dir, `${path.basename(name, path.extname(name)) || 'data'}${ext}`.replace(/[^\w.-]/g, '_'))
-    fs.writeFileSync(at, r.body)
-    return { ok: true, at, print: hash([['', r.body]]) }
+  const host = new URL(s.at).host
+  let r: Awaited<ReturnType<typeof get>>
+  try {
+    r = await get(s.at, signal)
+  } catch (e) {
+    return { ok: false, away: true, why: `${host} could not be reached${/time/i.test((e as Error).message) ? ' in time' : ''}.` }
   }
+  if (r.status !== 200) return { ok: false, away: r.status >= 500 || r.status === 429 || r.status === 408, why: `${host} answered with ${r.status} instead of the data.` }
+  const head = r.body.subarray(0, 400).toString('utf8').trimStart()
+  const page = /^<(?:!doctype html|html)\b/i.test(head)
+  const name = path.basename(new URL(s.at).pathname) || 'data'
+  const ext = /\.(?:csv|tsv|json|txt|xml|xlsx)$/i.exec(name)?.[0] || (/json/.test(r.type) || /^[[{]/.test(head) ? '.json' : /csv/.test(r.type) ? '.csv' : /xml/.test(r.type) ? '.xml' : '.txt')
+  if (page) return { ok: false, why: `${host} answered with a web page instead of the data.` }
+  const at = path.join(dir, `${path.basename(name, path.extname(name)) || 'data'}${ext}`.replace(/[^\w.-]/g, '_'))
+  fs.writeFileSync(at, r.body)
+  return { ok: true, at, print: hash([['', r.body]]) }
+}
+
+export async function copyFiles(s: StaySource, cwd: string, to: string): Promise<Copied> {
+  const dir = path.join(to, s.id)
+  fs.mkdirSync(dir, { recursive: true })
   const from = path.join(cwd, s.at)
   const name = baseOf(s.at)
   // Read twice the same, or it is still being written.
   for (let n = 0; n < 5; n++) {
-    if (signal.aborted) return { ok: false, away: true, why: 'Stopped.' }
     const before = stamp(from)
     if (before === 'gone') return { ok: false, why: `${name} is not there.` }
     const st = fs.statSync(from)

@@ -12,10 +12,11 @@ import { SENDS, FILES, FILE_CHARS } from '../buttons'
 import { inside, powershellOdd, stepLine } from '../../shared/button'
 import type { RunHost } from '../buttons/runner'
 import { readJson, uid, writeJson } from '../util'
-import { carry, lookAt, odd, type Look } from './look'
-import { filesOf, make, prove, read, readSteps, stayPrompt, type Taken } from './make'
-import { copy, stamp } from './source'
-import { unheld, type Anchor } from './trial'
+import { Aside } from './aside'
+import { carry, odd, type Look } from './look'
+import { make, prove, readSteps, stayPrompt, type Taken } from './make'
+import { fetched, stamp } from './source'
+import type { Anchor } from './trial'
 
 export interface StayHost {
   dataDir: string
@@ -27,6 +28,8 @@ export interface StayHost {
   reach?(command: string, text: string, cwd: string): string | null
   room?(folder: string): Promise<string | undefined>
   get(url: string, signal: AbortSignal): Promise<{ status: number; type: string; body: Buffer }>
+  /** The thread that reads the sources (aside.ts); without it they are read here. */
+  workerFile?: string | null
   /** The results were made anew. */
   remade?(card: StayCard): void
   /** Something that was true is not any more: one quiet word, where the person is not looking. */
@@ -64,9 +67,11 @@ export class Stay {
   private again = new Set<string>()
   private timer?: NodeJS.Timeout
   private lookAway = 0
+  private aside: Aside
   private waits: { settle: number; files: number; address: number }
 
   constructor(private host: StayHost) {
+    this.aside = new Aside(host.workerFile || null)
     this.waits = host.waits || { settle: 1200, files: 60_000, address: 30 * 60_000 }
     if (!fs.existsSync(this.root)) return
     for (const id of fs.readdirSync(this.root)) {
@@ -202,7 +207,7 @@ export class Stay {
       const now = k.made.map((rel) => ({ rel, at: path.join(k.cwd, rel) }))
       const lost = now.find((n) => !fs.existsSync(n.at))
       if (lost) return again([`${lost.rel} is not in the project any more.`])
-      const p = await prove({ plan: steps.plan, dir: trial, inputs: got.inputs, now, tmp: path.join(tmp, 'try'), signal: m.abort.signal, reads: k.reads, unused: steps.unused, mended, cwd: k.cwd }, this.host.run)
+      const p = await prove({ plan: steps.plan, dir: trial, inputs: got.inputs, now, tmp: path.join(tmp, 'try'), signal: m.abort.signal, reads: k.reads, unused: steps.unused, mended, cwd: k.cwd }, this.host.run, this.aside.do)
       if (!this.making.has(k.id)) return { text: 'The user stopped it. Answer only: Stopped.', isError: true }
       if (!p.ok) return again(p.wrong)
       fs.rmSync(this.dir(k.id), { recursive: true, force: true })
@@ -238,10 +243,12 @@ export class Stay {
     const inputs: Record<string, string> = {}
     const from: Kept['from'] = {}
     for (const s of k.reads) {
-      const c = await copy(s, k.cwd, path.join(tmp, 'source'), this.host.get, signal)
+      const known = k.from[s.id]
+      const to = path.join(tmp, 'source')
+      const c = s.kind === 'address' ? await fetched(s, to, this.host.get, signal) : await this.aside.do('take', s, k.cwd, to, known?.print)
       if (!c.ok) return { why: c.why, away: c.away }
       inputs[s.id] = c.at
-      from[s.id] = { print: c.print, look: k.from[s.id]?.print === c.print ? k.from[s.id].look : lookAt(c.at) }
+      from[s.id] = { print: c.print, look: known?.print === c.print ? known.look : 'look' in c && c.look ? (c.look as Look) : await this.aside.do('look', c.at) }
     }
     return { inputs, from }
   }
@@ -274,9 +281,11 @@ export class Stay {
 
   private begin(): void {
     if (this.timer || !this.all.size) return
+    // One after another, so that forty of them do not hold the window together.
+    let n = 0
     for (const k of this.all.values()) if (k.plan) {
       this.watch(k)
-      this.soon(k.id, 0)
+      this.soon(k.id, 40 * n++)
     }
     for (const k of this.all.values()) for (const d of fs.readdirSync(path.join(this.root, k.id))) if (/^(?:run-|new$)/.test(d) && !this.making.has(k.id) && !this.busy.has(k.id)) fs.rmSync(path.join(this.root, k.id, d), { recursive: true, force: true })
     this.lookAway = Date.now()
@@ -376,8 +385,8 @@ export class Stay {
       const r = await make({ plan: k.plan, dir: this.dir(id), inputs: got.inputs, work: path.join(tmp, 'work'), signal: abort.signal }, this.host.run)
       if (abort.signal.aborted || !this.all.has(id)) return
       if (!r.ok) return stop(r.why)
-      const page = r.out.map((x) => read(x.at)).join('\n')
-      const lacks = unheld(k.anchors, filesOf(got.inputs), page)
+      const lacks = k.anchors.length ? await this.aside.do('lacks', k.anchors, got.inputs, r.out.map((x) => x.at)) : null
+      if (abort.signal.aborted || !this.all.has(id)) return
       if (lacks) return stop(lacks)
       // Someone may have opened and saved it in the meantime.
       if (whole && k.made.some((m) => hashOf(path.join(k.cwd, m)) !== k.left[m])) return stop(`${baseOf(k.made[0])} was changed by hand or by the team since, so it is left as it is.`, true)
@@ -427,5 +436,6 @@ export class Stay {
     for (const a of this.busy.values()) a.abort()
     for (const m of this.making.values()) m.abort.abort()
     for (const id of [...this.eyes.keys()]) this.blind(id)
+    this.aside.stop()
   }
 }

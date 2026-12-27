@@ -18,7 +18,21 @@ export function rowsOf(text: string, mark: string): string[][] {
   let row: string[] = []
   let cell = ''
   let quoted = false
+  let quote = text.indexOf('"')
   for (let i = 0; i < text.length; i++) {
+    if (!row.length && !cell && !quoted) {
+      // A line without a quote is only cut.
+      const nl = text.indexOf('\n', i)
+      const end = nl < 0 ? text.length : nl
+      if (quote >= 0 && quote < i) quote = text.indexOf('"', i)
+      if (quote < 0 || quote > end) {
+        const line = text.slice(i, text[end - 1] === '\r' && end > i ? end - 1 : end)
+        const cut = line.split(mark)
+        if (cut.length > 1 || line.trim()) out.push(cut)
+        i = end
+        continue
+      }
+    }
     const c = text[i]
     if (quoted) {
       if (c !== '"') cell += c
@@ -47,6 +61,18 @@ export function kindOf(v: unknown): string {
   if (typeof v === 'boolean') return 'yes or no'
   if (typeof v === 'object') return Array.isArray(v) ? 'list' : 'record'
   const s = String(v).trim()
+  // Most cells are a plain number or a word, and a large table has millions of them.
+  const a = s.charCodeAt(0)
+  if (a >= 48 && a <= 57) {
+    let points = 0
+    let i = 1
+    for (; i < s.length; i++) {
+      const c = s.charCodeAt(i)
+      if (c === 46 && ++points === 1 && i < s.length - 1) continue
+      if (c < 48 || c > 57) break
+    }
+    if (i === s.length) return points ? '1,234.50' : 'whole'
+  } else if (((a >= 65 && a <= 90) || (a >= 97 && a <= 122)) && !/^(?:EUR|USD|CHF|KM|n)/i.test(s)) return 'words'
   if (!s || /^(?:null|n\/?a|-|–)$/i.test(s)) return 'blank'
   if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:.*)?$/.test(s)) return 'date 2026-12-31'
   if (/^\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2})?$/.test(s)) return 'date 31.12.2026'
@@ -65,21 +91,44 @@ export function numberOf(v: unknown, comma: boolean): number {
   return s ? Number(comma ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')) : NaN
 }
 
+/** A column with more names than this is no list of kinds. */
+const WORDS = 300
+
 function gridOf(name: string, head: string[], rows: unknown[][], ragged = 0): Grid {
   const cols = head.map((h, c): Column => {
     const kinds: Record<string, number> = {}
     let blank = 0
-    for (const r of rows) {
-      const k = kindOf(r[c])
+    const seen = new Set<string>()
+    // Where a number stands, and whether it is one JavaScript reads as it is.
+    const at: number[] = []
+    let rough = false
+    for (let i = 0; i < rows.length; i++) {
+      const v = rows[i][c]
+      const k = kindOf(v)
       if (k === 'blank') blank++
       else kinds[k] = (kinds[k] || 0) + 1
+      if (NUM.has(k)) {
+        at.push(i)
+        rough ||= k === '1.234,50'
+      }
+      if (seen.size <= WORDS + 1) seen.add(String(v ?? '').trim())
     }
+    seen.delete('')
     const n = rows.length - blank
     const comma = (kinds['1.234,50'] || 0) > (kinds['1,234.50'] || 0)
-    const nums = rows.map((r) => (NUM.has(kindOf(r[c])) ? numberOf(r[c], comma) : NaN)).filter((x) => x === x)
-    const sizes = nums.map(Math.abs).filter((x) => x > 0).sort((a, b) => a - b)
-    const words = (kinds.words || 0) > n * 0.8 ? [...new Set(rows.map((r) => String(r[c] ?? '').trim()).filter(Boolean))] : undefined
-    return { name: h, kinds: Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x / Math.max(1, n)])), blank: blank / Math.max(1, rows.length), mid: sizes[Math.floor(sizes.length / 2)] || 0, sum: nums.reduce((a, b) => a + b, 0), ...(words && words.length <= 300 ? { words } : {}) }
+    const sizes = new Float64Array(at.length)
+    let [sum, some] = [0, 0]
+    for (const i of at) {
+      const v = rows[i][c]
+      // 12,5 with a comma all along the column; one with a point in it as well is read with care.
+      let x = !rough ? Number(v) : comma && typeof v === 'string' && !v.includes('.') ? Number(v.replace(',', '.')) : NaN
+      if (x !== x) x = numberOf(v, comma)
+      if (x !== x) continue
+      sum += x
+      if (x) sizes[some++] = Math.abs(x)
+    }
+    const words = (kinds.words || 0) > n * 0.8 && seen.size <= WORDS ? [...seen] : undefined
+    return { name: h, kinds: Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x / Math.max(1, n)])), blank: blank / Math.max(1, rows.length), mid: sizes.subarray(0, some).sort()[Math.floor(some / 2)] || 0, sum, ...(words ? { words } : {}) }
   })
   return { name, rows: rows.length, cols, ragged }
 }
