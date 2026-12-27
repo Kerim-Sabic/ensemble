@@ -9055,6 +9055,9 @@ ${task.brief}`.slice(0, 3000)
     return r?.no ?? null
   }
 
+  /** No step of this agent is under way: what it wrote itself is as it left it (src/main/safe/ownfiles.ts). */
+  stepsEnded(session: AgentSession): void { this.safe.ended(session.chat.id, session.account.id) }
+
   /** Before a step of an agent's own program (RuntimeHost.before). */
   before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
     const { chat, account } = session
