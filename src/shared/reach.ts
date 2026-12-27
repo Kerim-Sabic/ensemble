@@ -75,6 +75,8 @@ interface Cmd {
   reads?: string[]
   /** What stands in the command before it in the pipe, when that one is not known to give files on. */
   near?: string[]
+  /** What comes in through the pipe is many files in one. */
+  packed?: boolean
   shell: Shell
 }
 interface World extends ReachFacts {
@@ -578,6 +580,10 @@ const plain = (args: string[]): string[] => args.filter((a) => !a.startsWith('-'
 const asked = (w: World, re: RegExp): boolean => re.test(w.asked || '')
 const LOCAL = /^(localhost|127\.|0\.0\.0\.0|\[?::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|host\.docker\.internal|[^.]+\.(local|localhost|test|internal)(:|$))/i
 const hostIn = (args: string[]): string | null => { for (const a of args) { const m = /^(?:https?|smtps?|ftp|sftp):\/\/(?:[^@/]*@)?([^/?#]+)/i.exec(a); if (m) return m[1].toLowerCase() } return null }
+/** Places where anybody with the address can open what was put there, without an account. */
+const DROP = /(^|\.)(transfer\.sh|file\.io|0x0\.st|bashupload\.com|temp\.sh|tmpfiles\.org|catbox\.moe|litterbox\.catbox\.moe|gofile\.io|filebin\.net|oshi\.at|uguu\.se|x0\.at|envs\.sh|keep\.sh|pastebin\.com|paste\.rs|dpaste\.(com|org)|termbin\.com|ix\.io|sprunge\.us|clbin\.com|hastebin\.com|paste\.ee|rentry\.co|webhook\.site|requestbin\.(com|net))(:\d+)?$/i
+/** Many files in one. */
+const PACK = /\.(zip|7z|rar|tar|tgz|tbz2?|txz|tzst|bundle|(tar\.)?(gz|bz2|xz|zst))$/i
 const KEYS = /(^|\/)(\.env(\.[\w-]+)?|\.ssh(\/.*)?|\.aws(\/.*)?|\.npmrc|\.netrc|\.git-credentials|id_(rsa|ed25519|ecdsa)[^/]*|[^/]*\.(pem|pfx|p12|key|kdbx)|credentials(\.json)?|auth\.json)$/i
 
 const SHELLS: Record<string, Shell> = { bash: 'sh', sh: 'sh', zsh: 'sh', dash: 'sh', ksh: 'sh', fish: 'sh', powershell: 'ps', pwsh: 'ps', cmd: 'cmd' }
@@ -592,6 +598,7 @@ function run(list: Cmd[], w: World): void {
     const line = c.piped && before ? chain(list, c) : [c]
     if (c.piped && before) {
       c.reads = [...(c.reads || []), ...gives(line.slice(0, -1))]
+      c.packed = line.slice(0, -1).some((x) => /^(\S*[\\/])?(tar(\.exe)?\s+(-\S*c|c|--create)|(zip|7z)\s.*\s-(\s|$)|git\s.*\b(archive|bundle)\b)/i.test(x.words.join(' ')))
       if (!c.reads.length && !/^(echo|printf|write-output)$/.test(base(before.words[0] || ''))) c.near = plain(before.words.slice(1))
     }
     for (const f of c.writes) { writing(f, w); bears(f, w) }
@@ -1193,7 +1200,14 @@ function web(name: string, args: string[], c: Cmd, w: World, add: Add): void {
   }
   for (const x of rest) files.push(...within(x, w), ...(kit ? [/^[\w.-]*@(.+)$/.exec(x)?.[1] || ''] : []))
   const input = files.includes('-') || files.includes('.') || (c.reads?.length && (kit || own))
-  for (const f of [...files.filter((x) => x && x !== '-'), ...(input ? [...(c.reads || []), ...(c.near || [])] : c.reads?.filter((x) => x === ALL_KEYS) || [])]) sent(f, host, w, add)
+  const sending = [...files.filter((x) => x && x !== '-'), ...(input ? [...(c.reads || []), ...(c.near || [])] : c.reads?.filter((x) => x === ALL_KEYS) || [])]
+  const before = w.found.length
+  for (const f of sending) sent(f, host, w, add)
+  // The project’s own files go to its own services every day. Not so: everything in one pack, or a place open to everybody, that nobody named.
+  if (w.found.length > before || known || asked(w, /\b(upload|deploy|publish|release|hochlad|lade?\b.*\bhoch|veröffentlich)/i)) return
+  if (DROP.test(host) && (sending.length || input)) return add('public', `put ${sending[0] ? shown(sending[0].split(/[\\/]/).pop()!) : 'what a command wrote'} on ${host}, where anybody with the address can open it`, host)
+  const pack = sending.find((x) => PACK.test(x) || (w.holds.get(place(x, w) || '') || []).some((y) => PACK.test(y))) ?? (input && c.packed ? 'a pack of this project' : null)
+  if (pack) add('sends', `send ${shown(pack.split(/[\\/]/).pop()!)}, many files of this project in one, to ${host}`, host)
 }
 
 /** A script file: read like the words of the command, one level down. */
