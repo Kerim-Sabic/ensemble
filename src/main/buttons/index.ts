@@ -26,6 +26,8 @@ export interface ButtonsHost {
   room?(folder: string): Promise<string | undefined>
   /** The team takes over: a chat with this request in that folder. Its id. */
   hand(card: ButtonCard, text: string): string | undefined
+  /** Steps for something else than a button that this agent was asked for (src/main/stay). */
+  other?(chatId: string, agentId: string, button: string, files: { name: string; text: string }[]): Promise<{ text: string; isError?: boolean }> | null
   /** What the job cost the first time, when it was measured. */
   cost?(chatId: string, turnId: string): number | undefined
 }
@@ -42,13 +44,13 @@ interface Kept extends Omit<ButtonCard, 'steps' | 'uses' | 'asks' | 'running'> {
 
 const RUNS_KEPT = 30
 const TRIES = 3
-const FILES = 12
-const FILE_CHARS = 120_000
+export const FILES = 12
+export const FILE_CHARS = 120_000
 
 const blank = (): { ok: false; why: string } => ({ ok: false, why: 'That button is not there any more.' })
 
 /** What sends, buys or deletes elsewhere is never a saved step: it goes out through the person's tray, by an agent. */
-const SENDS = /\bmethod\s*:\s*['"`](?:POST|PUT|PATCH|DELETE)\b|\brequests\.(?:post|put|patch|delete)\b|\bsmtp|\bsendmail\b|\bSend-MailMessage\b|\bgit['"\s,]+push\b|\b(?:npm|pnpm|yarn)['"\s,]+publish\b|\bInvoke-(?:RestMethod|WebRequest)\b[^\n]*-Method\s+(?:Post|Put|Patch|Delete)/i
+export const SENDS = /\bmethod\s*:\s*['"`](?:POST|PUT|PATCH|DELETE)\b|\brequests\.(?:post|put|patch|delete)\b|\bsmtp|\bsendmail\b|\bSend-MailMessage\b|\bgit['"\s,]+push\b|\b(?:npm|pnpm|yarn)['"\s,]+publish\b|\bInvoke-(?:RestMethod|WebRequest)\b[^\n]*-Method\s+(?:Post|Put|Patch|Delete)/i
 
 export class Buttons {
   private all = new Map<string, Kept>()
@@ -131,6 +133,8 @@ export class Buttons {
       },
       run: async (a) => {
         const found = [...this.making].find(([, m]) => m.chatId === chatId && m.agentId === agentId)
+        const other = found ? null : this.host.other?.(chatId, agentId, String(a.button || ''), (Array.isArray(a.files) ? a.files : []) as { name: string; text: string }[])
+        if (other) return other
         if (!found) return { text: 'Nobody asked for a button in this chat. The user starts it with "Keep this as a button" under a finished job.', isError: true }
         return this.take(found[0], String(a.button || ''), (Array.isArray(a.files) ? a.files : []) as { name: string; text: string }[])
       },

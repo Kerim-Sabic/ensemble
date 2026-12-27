@@ -9,6 +9,7 @@ import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
 import { firstPage as firstWeek, isWeekly, layWeeks, wantsButton, weeklySteps } from './demo-button'
+import { isOrders, layOrders, ordersPage, ordersSteps, wantsStay } from './demo-stay'
 import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
 import { DEMO_WAYS, DEMO_WAYS_FIX, DEMO_WAYS_MIX } from './demo-ways'
 import { firstPage, writeFirst } from './demo-first'
@@ -538,6 +539,22 @@ export class DemoRuntime implements AgentRuntime {
     return this.said(/kept/.test(answer) ? 'Kept.' : answer)
   }
 
+  /** A page from a file that goes on changing. */
+  private async orders(): Promise<string> {
+    const cwd = this.o.cwd
+    if (!fs.existsSync(path.join(cwd, 'orders.csv'))) layOrders(cwd)
+    await this.tool('Read', { file_path: path.join(cwd, 'orders.csv') }, '84 rows: date, cafe, article, pieces, unit_price', 400)
+    const page = ordersPage(cwd)
+    await this.tool('Write', { file_path: page.path, content: page.html }, 'File written.', 900, false, () => fs.writeFileSync(page.path, page.html))
+    return this.said('The orders are on one page: **orders.html**. It has the total, each café and each article.')
+  }
+
+  /** The steps that make it again; the app runs them, and from then on nobody is asked. */
+  private async staysTrue(text: string): Promise<string> {
+    await this.think('Everything on this page follows from the file.', 600)
+    return this.said((await this.call('keep_button', ordersSteps(/do not fit any more/.test(text)) as unknown as Record<string, unknown>)).split('Answer only: ').pop()!)
+  }
+
   private async call(name: string, args: Record<string, unknown>): Promise<string> {
     // A stopped turn hands out nothing more and starts no more agents.
     if (this.stopped) throw new Stopped()
@@ -673,6 +690,8 @@ export class DemoRuntime implements AgentRuntime {
           )
         } else if (this.isLead && GIVES.test(input.text)) last = await this.gives(input.text)
         else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
+        else if (this.isLead && wantsStay(input.text)) last = await this.staysTrue(input.text)
+        else if (this.isLead && isOrders(input.text)) last = await this.orders()
         else if (this.isLead && isWeekly(input.text)) last = await this.weekly()
         else if (this.isLead) last = await this.leadTurn(input)
         else {
