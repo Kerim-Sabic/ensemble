@@ -7,6 +7,7 @@ import type { FindAnswer, OwnDoc } from '@shared/find'
 import { Finder, type FindChat, type FindWorld } from './engine'
 import type { FromFind, ToFind } from './worker'
 
+const clock = (): number => performance.timeOrigin + performance.now()
 const REST_MS = 4 * 60_000
 /** One answer may take long on a busy computer. A thread that says nothing for this long is let go. */
 const WAIT_MS = 12_000
@@ -54,8 +55,8 @@ export class Find {
     }
     this.asking = true
     try {
-      const a = await this.send({ op: 'find', typed, now: Date.now() })
-      return a?.answer ?? null
+      const from = clock(), a = await this.send({ op: 'find', typed, now: Date.now() })
+      return a?.answer ? { ...a.answer, steps: [from, ...(a.answer.steps || []), clock()] } : null
     } finally {
       this.asking = false
       const w = this.waiting

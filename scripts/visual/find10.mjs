@@ -30,7 +30,14 @@ const say = (key, js, more = {}) => ({ js: `const v = await (async () => { ${js}
 const steps = [
   // Pressed and typed at once, with nothing awake yet.
   say('cold', `const t = performance.now(); await openIt(); const box1 = performance.now() - t; put('blue flyer'); const first = await drawn('blue flyer'); await nap(300); return { box: Math.round(box1), first: Math.round(first), lines: lines() }`),
-  say('letters', `const all = []; await search('x'); for (const q of ${JSON.stringify(build.map((s) => s.q))}) { put(''); await nap(30); for (let i = 1; i <= q.length; i++) { const v = q.slice(0, i); if (v !== v.trimEnd()) continue; put(v); all.push([Math.round((await drawn(v)) * 10) / 10, v]) } } const ms = all.map(x => x[0]).sort((a, b) => a - b); return { n: ms.length, middle: ms[ms.length >> 1], p95: ms[Math.floor(ms.length * 0.95)], worst: ms.at(-1), over100: ms.filter(x => x > 100).length, slowest: all.sort((a, b) => b[0] - a[0]).slice(0, 6) }`),
+  say('letters', `${process.env.BLUR === 'off' ? "document.head.insertAdjacentHTML('beforeend', '<style>*{backdrop-filter:none!important}</style>');" : ''} const all = []; await search('x'); window.__findSteps = []; const now = () => performance.timeOrigin + performance.now(); const frames = []; let on = true; const tick = () => { frames.push(now()); if (on) requestAnimationFrame(tick) }; tick();
+    for (const q of ${JSON.stringify(build.map((s) => s.q))}) { put(''); await nap(30); for (let i = 1; i <= q.length; i++) { const v = q.slice(0, i); if (v !== v.trimEnd()) continue; const t0 = now(); put(v); const set = now(); const ms = await drawn(v); all.push({ v, ms, t0, set, end: now() }) } } on = false;
+    const steps = window.__findSteps; window.__findSteps = undefined;
+    const names = ['typed', 'to app', 'to thread', 'search', 'to app 2', 'to window', 'drawing', 'to screen'];
+    for (const x of all) { const of = (s) => steps.find(y => y[0] === x.v.trim() && y[1] === s && y[2] >= x.t0 && y[2] <= x.end + 1); const a = of('asked'), b = of('answered'), c = of('in the page'); if (!a || !b || !c || !b[3]) { x.parts = []; continue } const [m1, w1, w2, m2] = b[3]; x.parts = [a[2] - x.t0, m1 - a[2], w1 - m1, w2 - w1, m2 - w2, b[2] - m2, c[2] - b[2], x.end - c[2]]; }
+    const mid = (l) => { l = [...l].sort((a, b) => a - b); return Math.round(l[l.length >> 1] * 10) / 10 };
+    const slow = [...all].sort((a, b) => b.ms - a.ms), ms = slow.map(x => x.ms).reverse(), one = (x) => Object.fromEntries(x.parts.map((p, i) => [names[i], Math.round(p)]));
+    return { n: ms.length, middle: Math.round(ms[ms.length >> 1] * 10) / 10, p95: Math.round(ms[Math.floor(ms.length * 0.95)] * 10) / 10, worst: Math.round(ms.at(-1) * 10) / 10, over100: ms.filter(x => x > 100).length, over130: ms.filter(x => x > 130).length, middles: Object.fromEntries(names.map((n, i) => [n, mid(all.filter(x => x.parts.length).map(x => x.parts[i]))])), slowest20: Object.fromEntries(names.map((n, i) => [n, mid(slow.slice(0, 20).filter(x => x.parts.length).map(x => x.parts[i]))])), slowest: slow.slice(0, 6).map(x => [Math.round(x.ms), x.v, one(x)]) }`),
   // Where the time of a letter goes: the engine itself, the way there and back, all of it with the drawing.
   say('parts', `const out = []; for (const q of ['what did we say about the boiler', 'pricing page', 'the blue flyer from October']) for (let i = 1; i <= q.length; i++) { const v = q.slice(0, i); if (v !== v.trimEnd()) continue; put(''); await nap(20); const t = performance.now(); const a = await window.ensemble.findAll(v, null); const way = performance.now() - t; put(v); out.push([a?.ms ?? 0, way, await drawn(v)]) } const mid = (n) => { const l = out.map(x => x[n]).sort((a, b) => a - b); return [l[l.length >> 1], l.at(-1)].map(x => Math.round(x * 10) / 10) }; return { engine: mid(0), there_and_back: mid(1), drawn: mid(2) }`),
   // Somebody who types ten letters a second: does the window keep its frames?
@@ -62,7 +69,7 @@ Object.assign(env, { ENSEMBLE_SCRIPT: script, ENSEMBLE_DATA: path.join(dir, 'dat
 const p = spawn(path.join(root, 'node_modules/electron/dist', process.platform === 'win32' ? 'electron.exe' : 'electron'), [path.join(root, '.shots', 'Duo')], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
 const timer = setTimeout(() => p.kill(), 150_000)
 let rest = ''
-const show = (d) => { rest += d; const l = rest.split('\n'); rest = l.pop(); for (const x of l) if (/^\[(script|shot|script error|unhandled)/.test(x)) console.log(x.trimEnd().slice(0, 900)) }
+const show = (d) => { rest += d; const l = rest.split('\n'); rest = l.pop(); for (const x of l) if (/^\[(script|shot|script error|unhandled)/.test(x)) console.log(x.trimEnd().slice(0, 2400)) }
 p.stdout.on('data', show)
 p.stderr.on('data', (d) => { if (/find|Search|Error/i.test(String(d))) console.log(`[err] ${String(d).slice(0, 400)}`) })
 p.on('exit', (code) => { clearTimeout(timer); console.log(`ended ${code}`) })

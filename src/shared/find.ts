@@ -39,7 +39,7 @@ export interface FindHit {
   user?: boolean
 }
 
-export interface FindAnswer { hits: FindHit[]; ms: number; /** Not everything has been read yet. */ reading?: boolean }
+export interface FindAnswer { hits: FindHit[]; ms: number; /** Not everything has been read yet. */ reading?: boolean; /** When it passed each hand (epoch ms): the app's thread, the search's thread in and out, the app's thread again. For scripts/visual/find10.mjs. */ steps?: number[] }
 
 // ───────────── words ─────────────
 

@@ -254,6 +254,8 @@ function part(text: string, from: number, most = 190): string {
 const RANK = 260
 const PER_ASK = 90
 const KEPT = 3000
+/** Longer than this nobody waits for the lists to be made. */
+const SLICE_MS = 6
 
 interface Row { words: Word[]; id: number; text: string; title: string; name?: string; chat?: string; account?: string; item?: string; user?: boolean; at?: number; path?: string; place?: Place }
 /** One of the app's indexes, opened to read. */
@@ -286,8 +288,16 @@ class Source {
     this.seen = now
     return was !== now
   }
-  words(into: Words): void {
-    for (const r of this.db.prepare('select term, doc from temp.all_words').iterate() as Iterable<{ term: string; doc: number }>) if (r.term.length < 40) into.add(r.term, r.doc)
+  /** All its words. It stops now and then, so that others get their turn; nothing is held open in the index meanwhile. */
+  *words(into: Words): Generator<void> {
+    const next = this.db.prepare('select term, doc from temp.all_words where term > ? order by term limit 1500')
+    for (let last = ''; ;) {
+      const some = next.all(last) as { term: string; doc: number }[]
+      for (const r of some) if (r.term.length < 40) into.add(r.term, r.doc)
+      yield
+      if (some.length < 1500) break
+      last = some.at(-1)!.term
+    }
     this.size = Number((this.db.prepare(`select count(*) as n from ${this.kind === 'said' ? 'msgs' : 'chunks'}`).get() as { n: number }).n)
   }
   find(expr: string, most: number, when?: [number, number]): number[] {
@@ -351,13 +361,12 @@ export class Finder {
     this.open()
     const { all, left } = await this.made.of(world.chats)
     if (turn !== this.turn) return
-    this.build(all)
+    if (!(await this.build(all, turn))) return
     this.reading = left > 0
     if (!left) return
     // Chats from before there were lists: their things join the rest when they are read.
-    void this.made.of(world.chats, true, () => turn === this.turn).then((r) => {
-      if (turn !== this.turn) return
-      this.build(r.all)
+    void this.made.of(world.chats, true, () => turn === this.turn).then(async (r) => {
+      if (turn !== this.turn || !(await this.build(r.all, turn))) return
       this.reading = false
     }, () => { this.reading = false })
   }
@@ -380,19 +389,28 @@ export class Finder {
     }
   }
 
-  private build(made: Map<string, MadeOne[]>): void {
-    const words = new Words(), shelf = new Shelf(words)
-    for (const [file, s] of this.sources) try { s.news(); s.forget(); s.words(words) } catch { s.close(); this.sources.delete(file) }
+  /** In small steps: a letter that comes in between is answered from what was known before. False: something newer took over. */
+  private async build(made: Map<string, MadeOne[]>, turn: number): Promise<boolean> {
+    const words = new Words(), shelf = new Shelf(words), byChat = new Map<string, number>()
+    let since = performance.now()
+    const rest = async (): Promise<boolean> => {
+      if (performance.now() - since < SLICE_MS) return true
+      await new Promise((r) => setImmediate(r))
+      since = performance.now()
+      return turn === this.turn
+    }
+    for (const [file, s] of this.sources) try { s.news(); s.forget(); for (const _ of s.words(words)) if (!(await rest())) return false } catch { s.close(); this.sources.delete(file) }
     const talk = [...this.sources.values()].find((s) => s.kind === 'said')
-    this.byChat = new Map()
     const seen = new Set<string>()
     for (const c of this.world.chats) {
-      this.byChat.set(c.id, shelf.docs.length)
+      if (!(await rest())) return false
+      byChat.set(c.id, shelf.docs.length)
       shelf.add({ key: `chat:${c.id}`, kind: 'chat', title: c.title, at: c.at, chat: c, ...(c.begun ? { times: [c.at, c.begun] } : {}) }, [[c.title, 1], [c.snippet, 0.5], [nameOf(c.cwd.replace(/\\/g, '/')), 0.5, true]])
     }
     for (const c of [...this.world.chats].sort((a, b) => b.at - a.at)) {
       const things = made.get(c.id)
       if (!things?.length) continue
+      if (!(await rest())) return false
       let asked: { ts: number; text: string }[] = []
       try { asked = talk?.askedBefore(c.id) || [] } catch { /* busy: without */ }
       for (const m of things) {
@@ -410,14 +428,18 @@ export class Finder {
     for (const f of this.world.files) {
       const chat = this.roots.get(flatPath(f.root))
       for (const name of f.names) {
+        if (!(shelf.docs.length % 32) && !(await rest())) return false
         if (seen.has(flatPath(path.join(f.root, name)))) continue
         shelf.add({ key: `file:${name}`, kind: 'file', title: nameOf(name), root: f.root, path: name, chat }, [[nameOf(name), 1, true], [folderOf(name), 0.6, true]])
       }
     }
     for (const o of this.world.own) shelf.add({ key: o.key, kind: o.kind, title: o.title }, [[o.title, 1], [o.words, 0.8]])
+    if (turn !== this.turn) return false
     this.words = words
     this.shelf = shelf
+    this.byChat = byChat
     this.meantBy.clear()
+    return true
   }
 
   private like(a: Ask, as?: 'whole' | 'half'): Map<string, number> {
@@ -484,7 +506,7 @@ export class Finder {
     const light = asks.every((a) => !a.when && (a.w.length < 3 || SMALL.has(a.w))), rows = light ? 60 : RANK, forms = light ? 24 : PER_ASK
     const worded = asks.every((a) => a.w.length < 2 && !a.when) ? [] : asks.map((_, i) => i).filter((i) => like[i].size || isPair.has(i))
     if (worded.length) {
-      const any = (i: number): string => [...like[i]].sort((a, b) => b[1] - a[1] || this.words.has(b[0]) - this.words.has(a[0])).slice(0, forms).filter(([, q]) => q > 0.45).map(([w]) => said(fold(w))).join(' OR ')
+      const any = (i: number): string => [...like[i]].sort((a, b) => b[1] - a[1] || this.words.has(b[0]) - this.words.has(a[0])).slice(0, forms).filter(([w, q]) => q > 0.45 && !SMALL.has(w)).map(([w]) => said(fold(w))).join(' OR ')
       /** One ask for the index. A word of two halves: itself, or both of them (`firm`), or either. */
       const saysOf = (i: number, firm: boolean): string => {
         const p = pairs.find((x) => x.of === i), a = p && any(p.a), b = p && any(p.b)
