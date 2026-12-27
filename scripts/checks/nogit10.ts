@@ -488,6 +488,7 @@ async function files(c: Ctx): Promise<void> {
     await plain.save(wt, 'x')
     io.step = (at) => { if (when === 'during' && at === 'ready') wake() }
     await undo.join({ id: 'w', cwd: dir }, { task: 't1', agent: 'Bo' }, async () => { const r = await plain.put(wt); return r.ok ? r.files : null }, async (f) => f)
+    await plain.over(wt)
     io.step = () => {}
     if (when === 'after') wake()
     undo.turnOver('w', () => true)
