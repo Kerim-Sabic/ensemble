@@ -84,7 +84,7 @@ export function wantInput(s: State, inbox: WantInput['inbox']): WantInput {
 }
 
 /**
- * Everywhere the user is wanted, kept current: the one list the new-chat screen, Mission control and Alt+J share.
+ * Everywhere the user is wanted, kept current: the one list Home, Running and Alt+J share.
  * Redraws only when the list itself changes.
  */
 export function useWants(): Want[] {

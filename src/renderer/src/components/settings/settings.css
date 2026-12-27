@@ -23,6 +23,9 @@
 .st-pane:not([data-searching]) .st-remote > div:first-child:not([class*='divide']) { display: none; }
 .st-pane:not([data-searching]) .st-remote > div:nth-child(2) { margin-top: 0; }
 
+/* While one app is being connected, its form has the page to itself. */
+.st-pane:not([data-searching]) section:has([data-connectors]:not([data-connectors='list'])) ~ * { display: none; }
+
 /* While a search is showing, a group is drawn only when a row of it is really there, under its section's name,
    and every group keeps its distance from the one before it (each page starts its own). */
 .st-pane[data-searching] [data-settings-page] { display: flex; flex-direction: column; }

@@ -1,4 +1,4 @@
-// Mission control's card for the Operator: this month's spend against its limit, the forecast, and
+// The card for the Operator in Settings, Team and usage: this month's spend against its limit, the forecast, and
 // what it is doing now. It sits with the teammates' allowance cards.
 import { Globe } from 'lucide-react'
 import type { Account } from '@shared/types'

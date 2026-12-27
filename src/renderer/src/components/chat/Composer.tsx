@@ -779,7 +779,7 @@ export function Composer() {
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
       const home = moves?.[0].cwd ?? draftCwd
       const target = failedTarget(sentFrom, created, { chats: useStore.getState().chats.map((c) => c.id), slot: newSlot(home, windows) })
-      // Navigation to Mission control unmounts this composer. Its last slot still has a name,
+      // Going to another place unmounts this composer. Its last slot still has a name,
       // but updating local React state there would lose the message.
       const showing = ref.current ? slotRef.current : null
       const box = showing ? drafts.get(showing) : undefined

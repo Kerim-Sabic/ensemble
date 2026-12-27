@@ -154,7 +154,7 @@ export function wants(i: WantInput): Want[] {
 export const needsPerson = (w: Want): boolean => w.kind === 'inbox' || w.why !== 'reply'
 
 /**
- * THE number of what needs the person. The start page, the sidebar, Mission control's headline and its Inbox all say
+ * THE number of what needs the person. Home, the sidebar and the page Running all say
  * this one: a chat counts once however much it asks, and each of the Inbox's own questions counts by itself.
  */
 export const needCount = (list: Want[]): number => list.reduce((n, w) => n + (!needsPerson(w) ? 0 : w.kind === 'inbox' ? w.count || 1 : 1), 0)

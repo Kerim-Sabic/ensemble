@@ -6572,7 +6572,7 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
-  /** How much finished work in this chat waits for the person, kept on the chat: the sidebar and Mission control say it without its tasks. */
+  /** How much finished work in this chat waits for the person, kept on the chat: the sidebar and Running say it without its tasks. */
   private countReviews(chatId: string): void {
     const chat = this.chats.get(chatId)
     const list = this.tasks.get(chatId)

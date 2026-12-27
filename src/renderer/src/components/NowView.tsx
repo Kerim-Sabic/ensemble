@@ -1,10 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, CheckCheck, ChevronRight, FolderOpen, History, Pause, Play, Plus, Repeat, Search, ShieldQuestion, Square, Target, X } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, FolderOpen, History, Pause, Play, Plus, Repeat, Search, ShieldQuestion, Square, Target, X } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
 import type { Account, AgentState, Chat, Item, Task } from '@shared/types'
 import { agentKey, isBusy, leadOf, teamOf, useAccounts, useStore } from '@/store'
 import { accentVars, api, cn, duration, folderLabel, relative } from '@/lib/util'
-import { planFrom } from '@/lib/derive'
 import { ActivityLabel } from './ActivityLabel'
 import { Button, IconButton, Tip } from './ui'
 import { Orb } from './Orb'
@@ -39,7 +38,6 @@ import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
 // card; a chat at work has one card (who does what, how far the plan is, what it waits for); a chat that went quiet is
 // one row.
 
-const EMPTY: Item[] = []
 const NO_TASKS: Task[] = []
 
 /** One agent at work, in a line: who, on what, and what it is doing this moment. */
@@ -91,7 +89,6 @@ function ChatCard({ chat, accounts, leadId, want, only }: { chat: Chat; accounts
   // Who is busy here, as a string, so the card redraws when that changes and not on every word.
   const sig = useStore((s) => team.map((a) => (isBusy(s.agents[agentKey(chat.id, a.id)]) ? a.id : '')).join('|'))
   const tasks = useStore((s) => s.tasks[chat.id] ?? NO_TASKS)
-  const leadItems = useStore((s) => (lead ? s.items[agentKey(chat.id, lead)] : undefined) ?? EMPTY)
   // When the longest-running reply here began; 0 when nobody is at work.
   const started = useStore((s) => {
     let first = 0
@@ -232,7 +229,7 @@ function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: nu
   )
 }
 
-/** The clock Mission control judges "recent" against: once a minute is enough, and nothing redraws in between. */
+/** The clock "recent" is judged against: once a minute is enough, and nothing redraws in between. */
 function useMinute(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {

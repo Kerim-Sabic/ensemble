@@ -11,7 +11,7 @@ import { dismissAway, openAway, useAway } from './state'
 
 /** No key pressed in a text box for this long: whoever was writing has paused. */
 const TYPING_MS = 5_000
-/** Left alone this long while the person works on, it has had its chance: the page stays in Mission control. */
+/** Left alone this long while the person works on, it has had its chance: the page stays behind Running. */
 const LONG_ENOUGH = 10 * 60_000
 
 const writing = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')
