@@ -85,6 +85,10 @@ said.day = fs.statSync(i.one).mtime.toISOString(); said.same = path.relative(p, 
     check('a script that names the project’s folder itself does not run', /names a folder of this computer/.test(String(outright.failed)), JSON.stringify(outright))
     same('a place is found however it is written', ['C:\\\\Users\\\\ana\\\\shop\\\\a.csv', 'c:/users/ANA/shop', 'D:/other', 'shop'].map((t) => namesPlace(t, ['C:\\Users\\ana\\shop'])), [true, true, false, false])
 
+    const second = await go('g.mjs', JS("const { DatabaseSync } = await import('node:sqlite'); const d = new DatabaseSync(p + '/shop.db'); d.exec(`ATTACH '${p}/../../../mine/shop/shop.db' AS o; DELETE FROM o.orders`)"), { uses: ['shop.db'] })
+    check('a second database within the first is no step', /second database/.test(String(second.failed)), JSON.stringify(second))
+    same('paths from the top of a drive, and what only looks like one', [`open('D:/books/ledger.db')`, `open(r"D:\\books\\ledger.db")`, 'x("file:///D:/a.db")', `fs.readFileSync('/Users/ana/a.txt')`, `open('\\\\far\\share\\a.txt')`, `fetch('https://example.com/a')`, `const o = { a: /b/, c:/d/ }`, `join(p, 'home/a.txt')`, `t.split('a:/')`, `print('a/b: 3')`].map((t) => namesPlace(t, [])), [true, true, true, true, true, false, false, false, false, false])
+
     // A folder that leads back into itself, and one that is too much.
     fs.symlinkSync(path.join(project, 'papers'), path.join(project, 'papers', 'deep', 'again'), 'junction')
     const w = path.join(root, 'links'); fs.mkdirSync(w)

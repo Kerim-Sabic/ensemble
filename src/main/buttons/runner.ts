@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { BUTTON_LIMITS, inside, madeUp, stepOdd, type ButtonPlan } from '../../shared/button'
-import { copied, namesPlace } from './copies'
+import { copied, namesPlace, secondBase } from './copies'
 import { fenced, gitOnlyReads } from './fence'
 import { filesUnder, hole } from './same'
 import { changed, shapeOf, type Shape } from './world'
@@ -118,8 +118,9 @@ export async function runButton(o: RunInput, host: RunHost): Promise<RunEnd> {
   if (odd) return over(odd)
   const out = path.join(o.work, 'out')
   await fs.promises.mkdir(out, { recursive: true })
-  const named = o.plan.steps.find((s) => s.kind === 'script' && /^(?:node|python)$/.test(s.run[0]) && filesUnder(o.dir).some((f) => /\.(?:[cm]?[jt]s|py)$/i.test(f) && namesPlace(read(path.join(o.dir, f)), [o.project, os.homedir()])))
-  if (named) return over(`The step “${named.says}” names a folder of this computer.`, 'A script takes every path from in.json, and names no folder of this computer itself.')
+  const scripts = filesUnder(o.dir).filter((f) => /\.(?:[cm]?[jt]s|py)$/i.test(f)).map((f) => read(path.join(o.dir, f)))
+  if (secondBase(scripts)) return over('A saved step wants to open a second database within the first.', 'A script opens each database by itself, by the path in in.json: no ATTACH and no VACUUM INTO.')
+  if (scripts.some((t) => namesPlace(t, [o.project, os.homedir()]))) return over('A saved step names a folder of this computer.', 'A script takes every path from in.json, and names no folder of this computer itself.')
   const files = Object.fromEntries(o.plan.asks.filter((a) => a.kind === 'file' || a.kind === 'folder').map((a) => [a.id, at(o.project, o.inputs[a.id].trim())]))
   // What stays true is handed over as copies already, and with no project (src/main/stay).
   const own = o.project === o.work ? { project: o.work, at: (p: string) => p } : await copied({ project: o.project, work: o.work, files, uses: o.plan.uses, signal: o.signal })

@@ -91,9 +91,16 @@ export async function copied(o: { project: string; work: string; files: Record<s
   return { project, at: (full) => places.get(path.resolve(full)) || full }
 }
 
+/** SQLite writes to a second database, or into a new file, past every fence there is: a script opens each by itself. */
+export const secondBase = (texts: string[]): boolean => texts.some((t) => /sqlite/i.test(t)) && texts.some((t) => /\battach\b/i.test(t) || /\bvacuum\b[^;]{0,80}\binto\b/i.test(t))
+
+/** A path from the top of a drive, written into a script. */
+const OUTRIGHT = /["'`](?:file:\/*)?(?:[a-z]:[\\/]+[^\s"'`\\/]|\/(?:Users|home|Volumes|mnt|media)\/|\\\\\\?\\?[\w.-]+\\)/i
+
 /** Whether a script names a place on this computer outright, instead of taking it from in.json. */
 export function namesPlace(text: string, places: string[]): boolean {
   const flat = (t: string): string => t.replace(/[\\/]+/g, '/').toLowerCase()
+  if (OUTRIGHT.test(text)) return true
   const all = flat(text)
   return places.map((p) => flat(p).replace(/\/$/, '')).some((p) => p.length > 3 && all.includes(p))
 }
