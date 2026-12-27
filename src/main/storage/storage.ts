@@ -135,6 +135,10 @@ export class Storage {
   private areas(): string[] {
     return [this.area, ...this.saved.areas]
   }
+  /** Where agents' temporary things lie: deleting there reaches nobody else's files. */
+  get temporary(): string[] {
+    return this.areas()
+  }
   /** Cleaning, moving and putting right: one at a time. */
   private alone<T>(f: () => Promise<T>): Promise<T> {
     const mine = this.last.then(f, f)

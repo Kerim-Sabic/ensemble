@@ -489,6 +489,13 @@ export class ConnectorStore {
     return c ? { id: c.id, name: c.name, rev: c.stamp || String(c.createdAt) } : null
   }
 
+  /** The stamp of a social connection, for what waits in the tray. */
+  socialStamp(slug: string, accountId: string): { name: string; rev: string } | null {
+    const l = this.socialLinks(accountId).find((x) => x.slug === slug)
+    const c = l && this.list.find((x) => x.id === l.id)
+    return l && c ? { name: l.name, rev: c.stamp || String(c.createdAt) } : null
+  }
+
   /** One call over this connection, for what the person pressed Send on. NotSent: nothing left this computer. */
   async callOnce(service: string, accountId: string, rev: string, tool: string, args: Record<string, unknown>, ms = 90_000): Promise<{ ok: boolean; text: string }> {
     const now = (): Connector => {

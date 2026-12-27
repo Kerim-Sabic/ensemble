@@ -171,6 +171,8 @@ export interface SessionHost {
   onStep?(session: AgentSession, ev: RuntimeEvent): void
   /** The agent's own shell is about to run a command. Words: it is turned away with them (src/main/engine). */
   engine?: { shell(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined }
+  /** Asked before a step that could leave, reach far or not be put back (src/main/safe/guard.ts). */
+  before?(session: AgentSession, call: import('./providers/types').BeforeCall): Promise<import('./providers/types').BeforeAnswer>
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
   waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
@@ -1323,6 +1325,7 @@ export class AgentSession implements RuntimeHost {
         return holdWords(found.usual, timeoutMs)
       },
       shell: call => this.host.engine?.shell(this, call),
+      before: call => lifetime.aborted ? Promise.resolve({ no: 'This work was stopped.' }) : this.host.before?.(this, call) ?? Promise.resolve(null),
     }
   }
 
@@ -2220,6 +2223,7 @@ export class AgentSession implements RuntimeHost {
         this.settleAsk(itemId, { status })
         resolve({
           approved: status === 'allowed',
+          late: status === 'expired' && !signal.aborted && Date.now() >= expiresAt - 1000,
           mark: result => this.patch(itemId, { social: { ...request, result } }),
         })
       }

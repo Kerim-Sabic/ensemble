@@ -285,6 +285,8 @@ export interface Settings {
   projectMap?: boolean
   /** Keep copies of a chat's files, so what a request changed can be taken back (on unless false). src/main/undo. */
   keepUndo?: boolean
+  /** Folders that are always kept, whatever a job is: files in them are copied before a change, and deleting there always asks. */
+  keepFolders?: string[]
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
@@ -374,6 +376,8 @@ export interface Chat {
   /** When the person last wrote in it: its place in the list. What agents do meanwhile moves nothing. */
   askedAt?: number
   permission: PermissionLevel
+  /** Why nothing in its folder can be put back as a whole, once the person has been told (src/main/safe). */
+  noWayBack?: string
   pinned?: boolean
   /** In a shared project (joined by a code): its name, who else is in it, and whether it is connected. */
   shared?: import('./rooms').ChatShared
@@ -1383,6 +1387,8 @@ export type HubEvent =
   | { type: 'login'; progress: LoginProgress }
   | { type: 'chat'; chat: Chat }
   | { type: 'chat-removed'; chatId: string }
+  /** What waits to go out, or went (src/shared/outbox.ts). */
+  | { type: 'outbox'; view: import('./outbox').OutboxView }
   | { type: 'undo'; chatId: string; requests: import('./undo').UndoRequest[] }
   | { type: 'folders'; folders: Folder[] }
   | { type: 'agent'; state: AgentState }
@@ -1733,6 +1739,18 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   rewind(chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string): Promise<RewindPreview>
   listImages(): Promise<LibraryImage[]>
   /** What can still be taken back in a chat, newest request first (src/shared/undo.ts). */
+  outboxView(): Promise<import('./outbox').OutboxView>
+  /** Exactly these, as they were shown. */
+  outboxSend(presses: import('./outbox').OutPress[]): Promise<{ sent: number; not: number }>
+  outboxDrop(ids: string[]): Promise<void>
+  outboxAllow(press: import('./outbox').OutPress): Promise<boolean>
+  outboxForbid(service: string, tool: string): Promise<void>
+  outboxClear(): Promise<void>
+  /** Copies of files outside a chat's folder, newest first. */
+  keptList(chatId?: string): Promise<import('./safe').KeptCopy[]>
+  keptBack(id: string): Promise<{ ok: boolean; error?: string }>
+  /** Whether a folder has a way back, before anything is asked for there. */
+  wayBack(cwd: string): Promise<import('./safe').WayBack>
   undoList(chatId: string): Promise<import('./undo').UndoRequest[]>
   undoPreview(chatId: string, reqId: string): Promise<import('./undo').UndoPreview>
   undoDiff(chatId: string, reqId: string, file: string): Promise<import('./undo').UndoDiff>

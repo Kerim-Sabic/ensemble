@@ -12,7 +12,7 @@ export interface OutCall { chatId: string; agentId: string; accountId: string; s
 export interface OutLink { name: string; rev: string }
 export interface OutHost {
   file: string
-  link(service: string, accountId: string): OutLink | null
+  link(service: string, accountId: string, by: 'app' | 'social'): OutLink | null
   /** Sends it over the app's own connection. Throws when it is not known whether it arrived. */
   send(item: OutItem): Promise<{ ok: boolean; text: string }>
   changed(view: OutboxView): void
@@ -92,7 +92,7 @@ export class Outbox {
   hold(call: OutCall): string | null {
     const what = goesOut(call.service, call.tool, call.input)
     if (!what) return null
-    const link = this.host.link(call.service, call.accountId)
+    const link = this.host.link(call.service, call.accountId, 'app')
     return this.put({ ...call, what, by: link ? 'app' : 'agent', serviceName: link?.name || nice(call.service), ...(link ? { rev: link.rev } : {}) })
   }
 
@@ -155,9 +155,9 @@ export class Outbox {
     }
     // Dropped, or sent by another press, while the ones before it were on their way.
     if (i.state !== 'waiting') return false
-    const link = i.by === 'app' ? this.host.link(i.service, i.accountId) : null
+    const link = i.by !== 'agent' ? this.host.link(i.service, i.accountId, i.by) : null
     const files = (i.files || []).map((f) => filesIn(f.path, path.dirname(f.path))[0])
-    if ((i.by === 'app' && (!link || link.rev !== i.rev)) || files.some((f, n) => f?.hash !== i.files![n].hash) || digestOf(i) !== i.digest) return end('failed', CHANGED)
+    if ((i.by !== 'agent' && (!link || link.rev !== i.rev)) || files.some((f, n) => f?.hash !== i.files![n].hash) || digestOf(i) !== i.digest) return end('failed', CHANGED)
     if (i.by === 'agent') return end('granted', 'The agent may send exactly this, once.')
     Object.assign(i, { state: 'sending', done: this.now })
     if (!this.save()) {

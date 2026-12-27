@@ -909,6 +909,15 @@ function registerIpc(): void {
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
     listImages: () => hub.listImages(),
+    outboxView: () => hub.outbox.view(),
+    outboxSend: (presses: Parameters<typeof hub.outbox.send>[0]) => hub.outbox.send(presses),
+    outboxDrop: (ids: string[]) => hub.outbox.drop(Array.isArray(ids) ? ids.map(String) : []),
+    outboxAllow: (press: Parameters<typeof hub.outbox.allow>[0]) => hub.outbox.allow(press),
+    outboxForbid: (service: string, tool: string) => hub.outbox.forbid(String(service), String(tool)),
+    outboxClear: () => hub.outbox.clear(),
+    keptList: (chatId?: string) => hub.kept.view(chatId ? String(chatId) : undefined),
+    keptBack: (id: string) => hub.kept.putBack(String(id)),
+    wayBack: (cwd: string) => hub.wayBack(String(cwd)),
     undoList: (chatId: string) => hub.undo.list(String(chatId)),
     undoPreview: (chatId: string, reqId: string) => hub.undo.preview(String(chatId), String(reqId)),
     undoDiff: (chatId: string, reqId: string, file: string) => hub.undo.diff(String(chatId), String(reqId), String(file)),
@@ -1113,6 +1122,8 @@ function registerIpc(): void {
     if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
+    // A press that sends counts only in the app's own window: never from a page shown inside it.
+    if (/^outbox(?!View)/.test(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     if (!fn) throw new Error(`Unknown method ${method}`)
     return await fn(...(args as never[]))
   })

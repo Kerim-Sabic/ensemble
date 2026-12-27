@@ -234,6 +234,33 @@ export function warnSlow(options: Options, slow: NonNullable<RuntimeHost['slowCo
   }
 }
 
+/**
+ * Each command, file change and connector's tool is put to the app before it runs, in every mode (RuntimeHost.before).
+ * The person may be asked, so it has time; if the asking itself fails, the step is not taken.
+ */
+export function askFirst(options: Options, before: NonNullable<RuntimeHost['before']>, cwd: string): void {
+  options.hooks = {
+    ...options.hooks,
+    PreToolUse: [
+      ...(options.hooks?.PreToolUse || []),
+      {
+        matcher: 'Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit|mcp__.*',
+        timeout: 6 * 3600,
+        onFailure: 'block',
+        hooks: [
+          async (input, _id, { signal }) => {
+            if (input.hook_event_name !== 'PreToolUse' || input.tool_name.startsWith('mcp__team__')) return {}
+            const r = await before({ tool: input.tool_name, input: input.tool_input, cwd: input.cwd || cwd, ...(input.tool_name === 'Bash' ? { shell: 'sh' } : input.tool_name === 'PowerShell' ? { shell: 'ps' } : {}), signal })
+            if (!r) return {}
+            // The person has just said yes to exactly this step: the program does not ask them a second time.
+            return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: r.asked ? 'allow' : 'deny', permissionDecisionReason: r.asked ? 'The person allowed this step.' : r.no } }
+          },
+        ],
+      },
+    ],
+  }
+}
+
 /** What a question on the side may use of the program's own tools. */
 const SIDE_READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch'])
 const SIDE_WEB = new Set(['WebSearch', 'WebFetch'])
@@ -437,6 +464,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.guard) guarded(options, o.guard)
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
+    if (!o.guard && !o.side && !o.jsonOnly && o.host.before) askFirst(options, o.host.before, o.cwd)
     if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
     if (o.jsonOnly) {
       options.tools = []
