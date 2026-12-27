@@ -10248,7 +10248,7 @@ ${task.brief}`.slice(0, 3000)
       const due = this.waitDue.get(s.key)
       if (due === undefined || !(this.waiting.get(s.key) || []).length) continue
       // What gathers for a few seconds before it is read is on its way.
-      if (due - Date.now() > this.wait(GATHER_MS) + 1000 || this.accounts.limitedUntil(s.account.id) || this.engine.waits(chat.id)) held = true
+      if (due - Date.now() > this.wait(GATHER_MS) + pace.wait(1000) || this.accounts.limitedUntil(s.account.id) || this.engine.waits(chat.id)) held = true
       else gathering = true
     }
     const tasks = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')

@@ -208,6 +208,7 @@ class Script implements AgentRuntime {
     if (n.offline > Date.now()) this.fail('fetch failed: getaddrinfo ENOTFOUND api.example.com')
     else if ((n.down.get(this.s.account.provider) || 0) > Date.now()) this.fail('API Error: 529 overloaded_error')
     else if (until > Date.now()) {
+      if (n.loud) n.tell(`   ${this.s.account.name} is out of allowance`)
       this.emit({ type: 'usage', usage: { session: { utilization: 1, resetsAt: until, status: 'rejected' } } } as never)
       this.end()
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 1, reason: 'limit', error: 'Usage limit reached.' })
