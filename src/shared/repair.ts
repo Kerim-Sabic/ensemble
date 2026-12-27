@@ -428,6 +428,7 @@ export function endWords(o: { how: NonNullable<Repair['how']>; was: Trouble[]; o
     case 'repaired': return { event: 'met', title: `Repaired: ${names}`, text: o.rounds > 1 ? `It took ${o.rounds} rounds.` : undefined }
     case 'alone': return { event: 'met', title: `${upper} passed when run again alone`, text: 'The computer was busy the first time.' }
     case 'checked': return { event: 'met', title: `Checked again: ${names}` }
+    case 'changed': return { event: 'met', title: `Changed once more and checked: ${names}` }
     case 'luck': return { event: 'met', title: `${upper} passed when run again`, text: 'Nothing was changed for it, so it may fail again.' }
     case 'before': return o.own.length && o.own.every((t) => t.turns) ? { event: 'stopped', title: o.own.length === 1 && o.own[0].count === 1 && o.own[0].what === 'Tests' ? 'One test passes and fails by turns' : 'A check passes and fails by turns', text: 'It does so on the same code. It was left alone because you did not ask for it.' } : { event: 'stopped', title: `${troubleWords(o.own)}, as before this work`, text: `${said || 'It failed the same way before anything was changed.'} It was left alone because you did not ask for it.` }
     case 'blocked': return { event: 'stopped', title: `${troubleWords(o.own, true)}`, text: `${tried} It needs this from you: ${said || 'the last reply says what.'}` }

@@ -9,9 +9,9 @@ import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
 import type { RunView } from '@shared/job'
 import { heldStep } from '@shared/command-times'
-import { Disk } from './disk'
+import { Disk, parted } from './disk'
 import { goesTo } from '@shared/check-id'
-import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, runsAfterCheck, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -528,11 +528,18 @@ export class Tracer {
     if (to && !/[~$%]/.test(to) && fs.existsSync(path.resolve(at.dir, to))) at.dir = path.resolve(at.dir, to)
     if (!check) return
     const after = writesAfterCheck(command)
+    const script = after ? null : runsAfterCheck(command)
     void this.disk.look(chatId, at.dir, {
       since: at.since,
       // What a check that writes nothing by its own words left behind (a report, a bundle) is its own.
-      notFrom: mayWrite(command) ? undefined : from,
-      found: (root, files) => this.files(chatId, agent, root, files, ts, after ? {} : { step, before: true }),
+      notFrom: script || mayWrite(command) ? undefined : from,
+      found: (root, files, time) => {
+        const two = script?.ahead ? parted(files, time) : null
+        const behind = two ? two.behind : after || (script && !script.ahead) ? files : []
+        const ahead = files.filter((f) => !behind.includes(f))
+        if (ahead.length) this.files(chatId, agent, root, ahead, ts, { step, before: true })
+        if (behind.length) this.files(chatId, agent, root, behind, ts, {})
+      },
     })
   }
 

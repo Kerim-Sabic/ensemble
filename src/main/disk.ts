@@ -86,6 +86,16 @@ export function differs(was: Print | null, now: Print, since: number): string[] 
   })
 }
 
+/** A check takes longer than this; what was written in one go lies closer together. */
+const PAUSE = 250
+/** Files written ahead of a check and behind it, told apart by the pause it made. Null where there was none. */
+export function parted(files: string[], at: (file: string) => number): { ahead: string[]; behind: string[] } | null {
+  const line = [...files].sort((a, b) => at(a) - at(b))
+  let k = 0
+  for (let i = 1; i < line.length; i++) if (at(line[i]) - at(line[i - 1]) >= PAUSE && (!k || at(line[i]) - at(line[i - 1]) >= at(line[k]) - at(line[k - 1]))) k = i
+  return k ? { ahead: line.slice(0, k), behind: line.slice(k) } : null
+}
+
 interface Watch { base: string; last: Print | null; /** Looks go one after the other. */ line: Promise<void> }
 
 /** The looks of one chat after the other, project by project. */
@@ -95,7 +105,7 @@ export class Disk {
   took: number[] = []
 
   /** `found` is told what is new since the look before. `opening`: only how things stand, nothing is told. */
-  look(chatId: string, dir: string, o: { since: number; opening?: boolean; /** Files written during a check that itself writes none are the check's own. */ notFrom?: number; found?(root: string, files: string[]): void }): Promise<void> {
+  look(chatId: string, dir: string, o: { since: number; opening?: boolean; /** Files written during a check that itself writes none are the check's own. */ notFrom?: number; found?(root: string, files: string[], at: (file: string) => number): void }): Promise<void> {
     const root = projectOf(dir)
     if (!root) return Promise.resolve()
     let of = this.roots.get(chatId)
@@ -118,7 +128,7 @@ export class Disk {
       if (this.took.length > 200) this.took.shift()
       if (o.opening) return
       const files = differs(was, now, o.since).filter((name) => !o.notFrom || !((now.files.get(name)?.at ?? 0) >= o.notFrom))
-      if (files.length) o.found?.(root, files)
+      if (files.length) o.found?.(root, files, (name) => now.files.get(name)?.at ?? 0)
     }).catch(() => undefined))
   }
 

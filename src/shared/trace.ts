@@ -909,12 +909,20 @@ const PROGRAM = /(?:^|[;&|(]\s*)(?:\w+=\S*\s+)*(?:python[\d.]*|py|node|tsx|deno|
 export const mayChange = (command: string): boolean => WRITER.test(command) || PROGRAM.test(command)
 /** Whether a command writes files by its own words. */
 export const mayWrite = (command: string): boolean => WRITER.test(command)
-/** Whether files were written behind the check in the same command, so that the check has not seen them. */
-export function writesAfterCheck(command: string): boolean {
-  // The last check in it: one that writes and then runs the check again has seen what it wrote.
+/** A command before and behind its last check: one that writes and then runs the check again has seen what it wrote. */
+function aroundCheck(command: string): { ahead: string; behind: string } | null {
   const last = findRuns(command, 0, 0).findLast((f) => AT_START.some((r) => f.cands.some((c) => r.match.test(c))) && !listsOnly(f.text, f.core))
   const next = last ? /[;\n]|&&|\|\|/.exec(command.slice(last.end)) : null
-  return !!last && !!next && WRITER.test(command.slice(last.end + next.index))
+  return last ? { ahead: command.slice(0, last.start), behind: next ? command.slice(last.end + next.index) : '' } : null
+}
+/** Whether files were written behind the check in the same command, so that the check has not seen them. */
+export const writesAfterCheck = (command: string): boolean => WRITER.test(aroundCheck(command)?.behind || '')
+/** A program of the project behind the check: what it does to files, its words do not say. */
+const SCRIPT = /[;&|(\n]\s*(?:\w+=\S*\s+)*(?:(?:npm|pnpm|yarn|bun)\s+(?:run|exec|version)\s|(?:node|tsx|python[\d.]*|py|ruby|php|bash|sh)\s+(?!-)[\w./~"'-]|make\b)/i
+/** Whether one runs there, and whether anything ahead of the check may have changed files as well. */
+export function runsAfterCheck(command: string): { ahead: boolean } | null {
+  const around = aroundCheck(command)
+  return around && SCRIPT.test(around.behind) ? { ahead: mayChange(around.ahead) } : null
 }
 
 /** The files a step wrote or changed. */

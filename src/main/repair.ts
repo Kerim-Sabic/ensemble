@@ -265,7 +265,7 @@ export class Repairs {
       const only = (...k: Trouble['kind'][]): boolean => live.first.every((t) => k.includes(t.kind))
       const wrote = look.changedAt > live.began
       // Told for what it was: green without a change is no repair, and a failure met on the way and put right is one.
-      const was = only('busy') && r.round === 1 ? 'alone' : only('again') && !(wrote && look.failedAt > live.began) ? 'checked' : only('failed', 'busy', 'again') && !wrote ? 'luck' : 'repaired'
+      const was = only('busy') && r.round === 1 ? 'alone' : only('again') && look.failedAt <= live.began ? (wrote ? 'changed' : 'checked') : only('failed', 'busy', 'again') && !wrote ? 'luck' : 'repaired'
       // What turned out to be there before is named for what it is.
       return look.before.length && was !== 'alone' && look.before.some((t) => r.keys?.includes(t.key)) ? this.end(chat, 'before', true, undefined, look.before) : this.end(chat, was)
     }

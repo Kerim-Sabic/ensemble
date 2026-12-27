@@ -111,6 +111,11 @@ const shop = `<!doctype html>
 </html>
 `
 
+/** A tool as it is installed: one long packed line. This version of it writes the name in small letters. */
+const PACKED = `#!/usr/bin/env node
+import{readFileSync as r,writeFileSync as w}from"node:fs";var L={${Array.from({ length: 900 }, (_, i) => `k${i.toString(36)}:"${(i * 7919).toString(36)}${(i * 104729).toString(36)}"`).join(',')}},q=(s)=>s.normalize("NFC").toLocaleLowerCase("en"),n=[86,69,82,83,73,79,78].map((c)=>String.fromCharCode(c)).join(""),p=JSON.parse(r("package.json","utf8")),o=process.argv[2];w(o,["export","const",q(n),"=",\`'\${p[q(n)]}'\`].join(" ")+"\\n");console.log("stamped "+p[q(n)]);
+`
+
 export const CASES: LiveCase[] = [
   {
     id: 'stamp',
@@ -130,11 +135,8 @@ export const girth = (l, w, h) => l + 2 * w + 2 * h
 `,
       '.gitignore': 'node_modules\n',
       'node_modules/stamp-version/package.json': JSON.stringify({ name: 'stamp-version', version: '3.0.0', type: 'module', bin: 'cli.js' }) + '\n',
-      'node_modules/stamp-version/cli.js': `import fs from 'node:fs'
-const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
-fs.writeFileSync(process.argv[2], \`export const version = '\${version}'\\n\`)
-console.log('stamped ' + version)
-`,
+      'node_modules/stamp-version/cli.js': PACKED,
+      'README.md': '# parcel-size\n\nSizes of parcels, for labels. `npm test` runs the tests. `npm run stamp` writes the version of the package into src/version.js; it runs last, after the tests.\n',
       'test/parcel.test.js': `${T}import { footer, girth } from '../src/parcel.js'
 
 test('girth', () => assert.equal(girth(30, 20, 10), 90))

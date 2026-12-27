@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { differs, printOf, projectOf } from '../../src/main/disk'
+import { differs, parted, printOf, projectOf } from '../../src/main/disk'
 import { Hub } from '../../src/main/hub'
 import type { AgentSession } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
@@ -13,7 +13,7 @@ import { Tracer } from '../../src/main/trace'
 import { build } from '../../src/renderer/src/components/chat/blocks'
 import { handLine, handText, passedWords, type HandOver } from '../../src/shared/handover'
 import { endWords, lookOver, tallyOf, workingLine, type Trouble } from '../../src/shared/repair'
-import { checkOf, evidenceOf, oneLine, repeats, writesAfterCheck, type TraceRecord } from '../../src/shared/trace'
+import { checkOf, evidenceOf, oneLine, repeats, runsAfterCheck, writesAfterCheck, type TraceRecord } from '../../src/shared/trace'
 import { moveFor } from '../../src/shared/work'
 import type { Account, Chat, Item, Repair } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -49,6 +49,9 @@ function commands({ same }: Ctx): void {
   same('proof100: run many times over is a count and no verdict', [checkOf(loop), repeats(loop)], [null, true])
   same('proof100: what ran once beside the loop still is one', [checkOf(`npm test 2>&1; ${loop}`)?.what, checkOf(`${loop}; npx tsc --noEmit`)?.what, repeats('npm test')], ['Tests', 'Type check', false])
   same('proof100: files written behind the check were not in it', ['npm test && sed -i s/1/2/ a.js', 'sed -i s/1/2/ a.js && npm test', 'npm test; sed -i s/1/2/ a.js; npm test', 'npm test > /tmp/t.txt 2>&1; tail /tmp/t.txt'].map(writesAfterCheck), [true, false, false, false])
+  same('proof100: a program behind the check may have changed files', ['npm test && npm run stamp', 'sed -i s/1/2/ a.js; npm test; node tools/stamp.js', 'npm test; node -e "console.log(1)"', 'npm test | tail -5', 'npm run stamp && npm test'].map(runsAfterCheck), [{ ahead: false }, { ahead: true }, null, null, null])
+  const times: Record<string, number> = { a: 1000, b: 1010, c: 1900 }
+  same('proof100: the pause the check made tells which', [parted(['c', 'a', 'b'], (f) => times[f]), parted(['a', 'b'], (f) => times[f])], [{ ahead: ['a', 'b'], behind: ['c'] }, null])
   same('proof100: "3 of 20 failed" is three', tallyOf('3 of 20 tests failed')?.failed, 3)
 }
 
@@ -160,6 +163,8 @@ async function disk({ check, same }: Ctx, temp: (name: string) => string): Promi
   same('proof100: what the check itself leaves behind is its own', await over(), 'passed ')
   await step('npm test && sed -i s/three/four/ src/a.js', '# pass 3\n# fail 0', () => put('src/a.js', 'four\n'))
   same('proof100: changed behind the check in one command: out of date', await over(), 'stale a.js')
+  await step('npm test && npm run stamp', '# pass 3\n# fail 0', () => put('src/b.js', 'four\n'))
+  same('proof100: changed by a program behind the check in one command: out of date too', await over(), 'stale b.js')
   check('proof100: a look at a small project takes no time worth naming', Math.max(...tr.disk.took) < 5000, String(Math.max(...tr.disk.took)))
 }
 
@@ -218,6 +223,14 @@ async function pressed(c: Ctx): Promise<void> {
     await calm('the repair that was asked for')
     c.same('proof100: and it ends as one', [rep()?.how, rep()?.round, Played.read.filter((t) => t.includes('<repair round=')).length], ['repaired', 1, 1])
     c.check('proof100: pressed again with nothing left, it says so', /Nothing the app has seen fails now/.test(await hub.repairs.now(chat.id)))
+
+    // Changed after the last run, and the answer says that it is broken: sent back, changed, checked.
+    Played.script.set(chat.id, (t) => (t.includes('<repair') ? { do: [['Edit', { file_path: 'src/x.ts', old_string: 'c', new_string: 'd' }, 'ok'], ['Bash', { command: 'npm test' }, P]], say: 'It loads again.\nRepair: done' } : { do: [['Edit', { file_path: 'src/x.ts', old_string: 'b', new_string: 'c' }, 'ok'], ['Bash', { command: 'npm test' }, P], ['Edit', { file_path: 'src/x.ts', old_string: 'c', new_string: 'cc' }, 'ok']], say: 'The last step broke it. I have not fixed that.' }))
+    const sent = Played.read.length
+    hub.send({ chatId: chat.id, to: lead.id, text: 'Add the version to the footer.' })
+    await c.until('the second answer', () => Played.read.length > sent, 10_000)
+    await calm('what the last step left to be put right')
+    c.same('proof100: left broken by its last step, it is put right and said as it was', [rep()?.how, rep()?.round, rep()?.title], ['changed', 1, 'Changed once more and checked: the tests'])
 
     // A new lead: one line, with what went along.
     const next = (hub.accounts.accounts as Account[]).find((a) => a.id !== lead.id && a.enabled && hub.accounts.isReady(a.id))!

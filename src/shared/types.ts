@@ -486,7 +486,7 @@ export interface Repair {
   fresh?: string
   /** When and how it ended, and the words of its row. */
   at?: number
-  how?: 'repaired' | 'alone' | 'checked' | 'luck' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
+  how?: 'repaired' | 'alone' | 'checked' | 'changed' | 'luck' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
   title?: string
   text?: string
   /** The person let it be. */
