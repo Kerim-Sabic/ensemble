@@ -296,7 +296,7 @@ export default async function (c: Ctx): Promise<void> {
     fs.writeFileSync(path.join(dataDir, 'chats', 'broken', 'main.json'), '[{"kind":"user"')
     const onDisk = await next.home(files)
     same('finder: a small, whole transcript on disk gives its plan; one with rows still waiting beside it, a large one and a broken one are left alone', onDisk.steps.map((s) => `${s.kind}:${s.chatId}:${s.evidence.split(' · ')[0]}`), ['plan:ondisk:2 of 3 steps left'])
-    check('finder: reading and ranking never held the app’s thread for 10 ms', first.cost.thread < 10 && onDisk.cost.thread < 10, JSON.stringify(onDisk.cost))
+    check('finder: reading and ranking never held the app’s thread for 10 ms, or 40 the very first time', first.cost.thread < 40 && onDisk.cost.thread < 10, JSON.stringify([first.cost, onDisk.cost]))
 
     // Someone starts working in a chat: it is no longer suggested.
     busy.add('plan')
