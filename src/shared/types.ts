@@ -47,6 +47,8 @@ export interface Account {
 }
 
 export interface SpawnInfo {
+  /** A copy of the lead's own conversation that makes one part of its work, and goes when that is in (src/main/split.ts). */
+  copy?: boolean
   /** Permanent binding for a person-reviewed parallel assignment. */
   parallel?: boolean
   chatId: string
@@ -415,7 +417,7 @@ export interface Chat {
    */
   /** brief: a fingerprint of the briefing the conversation was last given, so a changed one is given again. */
   /** costBase: the conversation's running cost total the provider last reported, so the next turn's cost is the difference (src/shared/usage.ts costDelta). */
-  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; /** The outside services open in this conversation (src/main/shelf.ts). Absent: it began before 10.0, with all of them. */ services?: string[]; costBase?: number; /** The conversation's running token total the provider last reported (Codex), so the next turn's usage is the difference. */ usageBase?: TurnUsage }>
+  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; /** When this conversation was last shortened to a summary: what was said before is then the past for its agent. */ summarised?: number; /** The outside services open in this conversation (src/main/shelf.ts). Absent: it began before 10.0, with all of them. */ services?: string[]; costBase?: number; /** The conversation's running token total the provider last reported (Codex), so the next turn's usage is the difference. */ usageBase?: TurnUsage }>
   /** What every turn in this chat used, added up. */
   usage?: UsageTotal
   /** The folder it is filed under. Absent or null means none. */
@@ -754,12 +756,14 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; /** Stretches of the text they did not type (pasted, dropped, put in by the app): where each begins and how long it is. */ foreign?: [number, number][]; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
+  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Not read here before the lead changed: it went on to the next one, who has it now. */ passed?: true; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; /** Stretches of the text they did not type (pasted, dropped, put in by the app): where each begins and how long it is. */ foreign?: [number, number][]; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
   | (ItemBase & {
       kind: 'peer'
       from: string
       /** Given to a reply that has not ended: a restart gives it again. */
       awaitingReply?: boolean
+      /** Not read here before the lead changed: it went on to the next one, and a restart does not give it here again. */
+      passed?: true
       tag: 'message' | 'task' | 'result' | 'question'
       /** The person's messages its sender was at work on (Hub.causeOf). */
       cause?: string[]
@@ -804,6 +808,8 @@ export type Item =
       toolName: string
       title: string
       detail?: string
+      /** What it would do, tried on a copy. Comes a moment after the question, or not at all. */
+      would?: string
       input?: unknown
       canRemember?: boolean
       /** A one-shot review that can only be answered from the desktop social card. */
@@ -967,7 +973,10 @@ export interface Task {
   waitingFor?: string
   /** `after` in plain words for the window, the same way. */
   afterFor?: string
-  /** Its end is on disk and its report not yet in the conversation of whoever gave it: told again after a crash (10.0). */
+  /**
+   * It is over, and nobody has read its report in a reply that ended well (10.0). Whatever comes between (a crash, a new
+   * lead, an allowance that ran out), it is told until somebody has, and no job is ready before that.
+   */
   unsaid?: true
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean
@@ -1452,6 +1461,8 @@ export type HubEvent =
   | { type: 'buttons'; buttons: import('./button').ButtonCard[] }
   /** What is kept up to date: made anew, stopped, current (src/shared/stay.ts). */
   | { type: 'stays'; stays: import('./stay').StayCard[] }
+  /** A result was opened for a phone, looked at there, or closed again (src/shared/phone.ts). For the window alone: it holds the secret. */
+  | { type: 'phone'; phone: import('./phone').PhoneState | null; ended?: { shownId: string; why: import('./phone').PhoneEnd } }
   /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
   | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
@@ -1653,6 +1664,12 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   /** Starts one of the project's own scripts, as the person asked. */
   devStart(chatId: string, script: string): Promise<import('./preview').DevRun>
   devStop(chatId: string): Promise<void>
+  /** The one result that is open for a phone in the same network, if any (src/shared/phone.ts). */
+  phoneNow(): Promise<import('./phone').PhoneState | null>
+  /** What there is to say before it is opened: can it be, in which network, what will Windows ask. Opens nothing. */
+  phoneBefore(chatId: string, shownId: string): Promise<import('./phone').PhoneBefore>
+  phoneOn(chatId: string, shownId: string, address?: string): Promise<import('./phone').PhoneState | { error: string }>
+  phoneOff(): Promise<void>
 
   updateSettings(patch: Partial<Settings>): Promise<Settings>
   previewPlacement(chatId: string): Promise<Placement | null>

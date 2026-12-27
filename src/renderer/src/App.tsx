@@ -20,6 +20,7 @@ import { loadColours } from '@/lib/highlight'
 import { installLook } from './components/thing/look'
 import { LaunchScene } from './components/ultra/LaunchScene'
 import { SideSheet } from './components/side/SideSheet'
+import { PhoneLine } from './components/phone/PhoneLine'
 
 const loadLater = (): Promise<typeof import('./components/Later')> => import('./components/Later')
 // Without this file the window still works; a second try before that is accepted.
@@ -157,6 +158,7 @@ export function App() {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
+          <PhoneLine />
           <Workspace />
         </div>
       </div>

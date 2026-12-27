@@ -412,11 +412,14 @@ export class CodexLiveRuntime implements AgentRuntime {
       const again = this.spoken ? 'Your role or the team has changed. This briefing replaces the one you were given earlier.\n\n' : ''
       text = `<team-briefing>\n${again}${this.o.briefing}\n</team-briefing>\n\n${text}`
     }
+    const owed = this.owed
+    if (owed) text = `${HAND_BACK_WORDS}\n\n${owed}\n\nThe new message:\n\n${text}`
     const over = new Promise<TurnOver>((resolve) => { work.settle = resolve })
     sending()
     let turnId: string
     try {
       turnId = (await wire.call<{ turn: { id: string } }>('turn/start', { threadId: this.openId, input: this.inputs(text, input.images), sandboxPolicy: this.access }, CodexLiveRuntime.openMs)).turn.id
+      if (this.owed === owed) this.owed = ''
     } catch (e) {
       work.settle = null
       if (e instanceof WireError) throw e // Refused outright: no turn was made.
@@ -834,6 +837,9 @@ export class CodexLiveRuntime implements AgentRuntime {
     }
   }
 
+  /** What the program did not take in time after a summary. */
+  private owed = ''
+
   /** The conversation was summarised: what must not be lost goes back in at once, from the app's own record. */
   private shortened(work: Work): void {
     const { wire, openId: threadId, o } = this
@@ -841,8 +847,10 @@ export class CodexLiveRuntime implements AgentRuntime {
     if (this.before) this.emit({ type: 'summarised', trigger: 'auto', pre: this.before, ...(this.size && this.size < this.before ? { post: this.size } : {}) })
     try {
       const notes = o.saver.handBack()
-      // It is not the person's message and needs no answer of its own: when the reply is just ending, it is let go.
-      if (notes && wire && work.turnId && !this.interrupted) void wire.call('turn/steer', { threadId, expectedTurnId: work.turnId, clientUserMessageId: uid('n'), input: this.inputs(`${HAND_BACK_WORDS}\n\n${notes}`, undefined) }, CodexLiveRuntime.openMs).catch(() => undefined)
+      if (!notes) return
+      // It is not the person's message and needs no answer of its own: when the reply is just ending, it goes with the next one.
+      this.owed = notes
+      if (wire && work.turnId && !this.interrupted) void wire.call('turn/steer', { threadId, expectedTurnId: work.turnId, clientUserMessageId: uid('n'), input: this.inputs(`${HAND_BACK_WORDS}\n\n${notes}`, undefined) }, CodexLiveRuntime.openMs).then(() => { if (this.owed === notes) this.owed = '' }, () => undefined)
     } catch {
       /* The summary alone, as before. */
     }

@@ -2,7 +2,7 @@
 // real embedding model: words only, words and meaning, and with the reranker; then what context() hands over.
 // Not shipped. CPU only.
 //
-//   rolldown scripts/cortex-agent-eval.ts --platform node --format esm --file out/test/cortex-agent-eval.mjs --external @huggingface/transformers
+//   rolldown scripts/cortex-agent-eval.ts --platform node --format esm --no-codeSplitting --file out/test/cortex-agent-eval.mjs --external @huggingface/transformers
 //   node out/test/cortex-agent-eval.mjs --model-dir <dir> [--budget 2000]
 import fs from 'node:fs'
 import os from 'node:os'

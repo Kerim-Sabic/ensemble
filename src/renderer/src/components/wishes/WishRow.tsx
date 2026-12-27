@@ -39,7 +39,7 @@ export function WishRow({ wish: w }: { wish: WishCard }) {
       if (!r.ok) return setNo(r.why)
       const chat = w.chatId ? { label: 'Open its chat', run: () => openWishChat(w) } : undefined
       if (how === 'take') toast(w.cwd ? `“${w.title}” is in ${folderLabel(w.cwd, home)} now.` : `“${w.title}” is yours now, in a folder of its own.`, 'info', chat)
-      else toast(w.cwd ? 'Thrown away. For 30 days it can be brought back, under Work copies in Settings.' : 'Thrown away. Its folder is in the recycle bin.')
+      else toast(!w.bin ? 'Thrown away. For 30 days it can be brought back, under Work copies in Settings.' : `Thrown away. Its ${w.cwd ? 'copy' : 'folder'} is in the recycle bin.`)
       await loadWishes()
     } catch {
       setNo('That did not work. Try again.')

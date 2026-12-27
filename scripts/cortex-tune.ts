@@ -1,7 +1,7 @@
 // Tunes search on the TRAIN split of an eval file and reports the chosen setting on held-out and all.
 // Not shipped. Each setting is a real search (fusion, title bonus and the Rewire wiring included).
 //
-//   rolldown scripts/cortex-tune.ts --platform node --format esm --file out/test/cortex-tune.mjs --external @huggingface/transformers
+//   rolldown scripts/cortex-tune.ts --platform node --format esm --no-codeSplitting --file out/test/cortex-tune.mjs --external @huggingface/transformers
 //   node out/test/cortex-tune.mjs <eval.json> <vault> --index-dir <dir> --model-dir <dir> [--set key=value,...]
 import fs from 'node:fs'
 import { openVault } from '../src/cortex/vault'

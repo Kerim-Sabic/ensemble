@@ -36,6 +36,7 @@ export function AskWords({ item, chatId }: { item: Permission; chatId?: string }
   const ask = usePlainAsk(item, chatId)
   const own = purposeOf(item.input)
   const reason = own || item.detail || ''
+  const would = item.would && <p className="ask-would selectable"><span>Tried on a copy:</span> {item.would}</p>
   const why = reason && <p className="ask-why selectable">{own ? 'Its reason: ' : ''}{reason}</p>
   if (ask.sure) {
     const at = item.title.indexOf(' wants to ')
@@ -43,6 +44,7 @@ export function AskWords({ item, chatId }: { item: Permission; chatId?: string }
       <div className="ask-words" data-sure>
         <p className="ask-who">{at > 0 ? `${item.title.slice(0, at)} wants to` : 'Needs your OK to'}</p>
         <p className="ask-says selectable">{ask.says}</p>
+        {would}
         {ask.note && <p className="ask-note">{ask.note}</p>}
         {why}
         <button type="button" className="ask-open" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -56,9 +58,10 @@ export function AskWords({ item, chatId }: { item: Permission; chatId?: string }
   return (
     <div className="ask-words" data-unsure>
       <p className="ask-says selectable">{item.title}</p>
+      {would}
       {ask.exact && (
         <>
-          <p className="ask-note">{ask.note || (ask.of === 'command' ? 'Ensemble cannot tell for sure what this command does. Word for word:' : 'Ensemble cannot tell for sure what this does. Word for word:')}</p>
+          <p className="ask-note">{ask.note || (item.would ? 'The command, word for word:' : ask.of === 'command' ? 'Ensemble cannot tell for sure what this command does. Word for word:' : 'Ensemble cannot tell for sure what this does. Word for word:')}</p>
           <Exact text={ask.exact} />
         </>
       )}

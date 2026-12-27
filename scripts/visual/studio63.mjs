@@ -20,7 +20,7 @@ const idea = { title: 'Harbor Audio teaser', brief: 'Separate one voice from a b
 // 1. The plan's shots, from src/shared/animatic.ts itself.
 const entry = path.join(out, 'plan.ts')
 fs.writeFileSync(entry, `import { animatic } from '../../src/shared/animatic'\nconst a = animatic(${JSON.stringify(idea)} as never)\nconsole.log(JSON.stringify({ fps: a.fps, frames: a.frames, shots: a.shots.map((s) => ({ from: s.from, to: s.to, name: s.name, cut: s.cut.kind })) }))\n`)
-execFileSync(path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'rolldown.cmd' : 'rolldown'), ['./.shots/studio63-visual/plan.ts', '--platform', 'node', '--format', 'esm', '--file', './.shots/studio63-visual/plan.mjs'], { cwd: root, stdio: 'ignore', shell: process.platform === 'win32' })
+execFileSync(path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'rolldown.cmd' : 'rolldown'), ['./.shots/studio63-visual/plan.ts', '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--file', './.shots/studio63-visual/plan.mjs'], { cwd: root, stdio: 'ignore', shell: process.platform === 'win32' })
 const plan = JSON.parse(execFileSync(process.execPath, [path.join(out, 'plan.mjs')], { encoding: 'utf8' }))
 const cuts = plan.shots.slice(1).map((s) => s.from / plan.fps)
 const hard = plan.shots.slice(1).map((s) => s.cut === 'cut' || s.cut === 'match')

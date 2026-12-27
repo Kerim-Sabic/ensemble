@@ -3,7 +3,7 @@
 // lead is in the middle of a command, that the lead does not notice, that the copy can only read, that it is sent what the
 // lead was sent (so the provider's cache fits), that nothing of it is kept, and how long the app itself takes.
 //
-//   rolldown scripts/side90-loopback.ts --platform node --format esm --file out/test/side90-loopback.mjs --external electron
+//   rolldown scripts/side90-loopback.ts --platform node --format esm --no-codeSplitting --file out/test/side90-loopback.mjs --external electron
 //     --external @openai/codex-sdk --external @anthropic-ai/claude-agent-sdk --external zod --external @modelcontextprotocol/sdk
 //   node out/test/side90-loopback.mjs claude | codex
 import assert from 'node:assert/strict'

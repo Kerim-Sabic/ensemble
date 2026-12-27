@@ -10,6 +10,7 @@ import known100 from './known100'
 import warm100 from './warm100'
 import lead100 from './lead100'
 import tune10 from './tune10'
+import long100 from './long100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -71,6 +72,7 @@ import preview90 from './preview90'
 import point10 from './point10'
 import look90 from './look90'
 import phone10 from './phone10'
+import onphone10 from './onphone10'
 import thing10 from './thing10'
 import versions90 from './versions90'
 import made90 from './made90'
@@ -129,6 +131,8 @@ import guard from './guard'
 import fullaccess from './fullaccess'
 import { attackButton, attackCommands, attackDuo, attackDuoIgnored, attackRights, attackTray } from './attack10-out'
 import safe10 from './safe10'
+import { rehearseTwenty } from './rehearse10'
+import { rehearseChat, rehearseMore } from './rehearse10-more'
 import swift100 from './swift100'
 import ownfile10 from './ownfile10'
 import { culprit10asked, culprit10reading, culprit10real } from './culprit10'
@@ -201,10 +205,12 @@ import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
 import nogit10 from './nogit10'
-import { findFinds, findReads } from './find10'
+import { findFinds, findOpens, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
+import copies10 from './copies10'
 import night10 from './night10'
+import owed10 from './owed10'
 import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
@@ -328,6 +334,9 @@ export const CHECKS: [string, Checks][] = [
   ['watches and the inbox', watches],
   ['safe unattended runs', guard],
   ['safe10: nothing leaves and nothing is lost without the person knowing', safe10],
+  ['rehearse10: twenty risky commands, what was said and what then happened', rehearseTwenty],
+  ['rehearse10 more: other commands and silence and projects that want something started', rehearseMore],
+  ['rehearse10 in a chat: the question at once and the sentence after it', rehearseChat],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
   ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
@@ -352,6 +361,7 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: the app opens every page itself and says what is broken (look90)', look90],
   ['what a job made: one answer for every job (thing10)', thing10],
   ['the phone shows what a job made and never asks for an OK without it (phone10)', phone10],
+  ['a result opens on a phone in the same network, and nothing else does (onphone10)', onphone10],
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
@@ -456,6 +466,7 @@ export const CHECKS: [string, Checks][] = [
   ['codexsave100: ChatGPT’s own program summarises earlier, and is handed back what matters (the real program, a scripted model)', codexsave100],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
+  ['long100: after a summary a chat’s own past is one search away', long100],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
   ['warm100: a large conversation at rest is kept at hand, and a new chat is briefed alike in every folder of one kind', warm100],
   ['lead100: a plain request starts on the mid-sized model, steps up for good at the first sign, and a picked model is never touched', lead100],
@@ -474,6 +485,7 @@ export const CHECKS: [string, Checks][] = [
   ['nogit10: the app ends at every moment of putting a part in', (c) => nogit10(c, 'ended')],
   ['nogit10: the app ends at every moment and the person goes on working', (c) => nogit10(c, 'at work')],
   ['lead10: the right number of hands for a request', lead10],
+  ['copies10: a copy of the lead instead of a fresh helper, where several are wanted anyway', copies10],
   ['tune10: it tunes itself to this person’s work', tune10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
   ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
@@ -482,6 +494,7 @@ export const CHECKS: [string, Checks][] = [
   ['later10 fence: what an agent on a wish may do', laterFence],
   ['later10 nights: a made-up clock and the app ends at every step', laterNights],
   ['later10 app: a wish from the list to Take it', laterApp],
+  ['owed10: a part of a job counts as done when its report was read', owed10],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 sweeps: what a killed keeper left is found and nothing else', runnerSweeps],
@@ -515,6 +528,7 @@ export const CHECKS: [string, Checks][] = [
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
   ['find10 reads: days and kinds and small words, and the order of the list', findReads],
   ['find10 finds: everything in one list, nothing that is gone, and away again', findFinds],
+  ['find10 opens: words made of words, and Enter at the right place', findOpens],
   ['folderask10 finds: PDF and Word and tables and talks and mails with the exact place', folderFinds],
   ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],

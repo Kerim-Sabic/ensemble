@@ -114,7 +114,7 @@ export default async function checks(c: Ctx): Promise<void> {
     c.check('cortex diagnose: progress went out, ending with done', events.some((e) => e.phase === 'chats') && events.at(-1)?.phase === 'done', JSON.stringify(events.map((e) => e.phase)))
     c.same('cortex diagnose: last diagnosis and open tumors are kept', [(await a.cortexDiagnosisLast())?.id, (await a.cortexTumors()).length], [d.id, d.tumors.length])
     c.check('cortex diagnose: kept in <library>/.cortex/diagnoses.json', fs.existsSync(path.join(w.root, '.cortex', 'diagnoses.json')))
-    const g = a.cortexGraph({ orphans: true })
+    const g = await a.cortexGraph({ orphans: true })
     const node = g.nodes.find((n) => n.id === 'Guides/Animation export.md')
     c.same('cortex diagnose: the graph marks the open tumor', node?.tumor, { id: top?.id, likelihood: top?.likelihood, kind: top?.kind })
     c.check('cortex diagnose: other nodes carry no tumor', !g.nodes.find((n) => n.id === 'Knowledge/Brand colours.md')?.tumor)
@@ -124,7 +124,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const bytes = fs.readFileSync(file)
     const removed = await a.cortexTumorAct(top.id, { do: 'remove' })
     c.same('cortex diagnose: remove moves the note to .cortex/removed', [removed.tumor.state, fs.existsSync(file), fs.existsSync(path.join(w.root, '.cortex/removed/Guides/Animation export.md'))], ['removed', false, true])
-    c.check('cortex diagnose: a removed note leaves the graph and the open tumors', !a.cortexGraph({ orphans: true }).nodes.some((n) => n.id === 'Guides/Animation export.md') && !(await a.cortexTumors()).some((t) => t.id === top.id))
+    c.check('cortex diagnose: a removed note leaves the graph and the open tumors', !(await a.cortexGraph({ orphans: true })).nodes.some((n) => n.id === 'Guides/Animation export.md') && !(await a.cortexTumors()).some((t) => t.id === top.id))
     const restored = await a.cortexTumorAct(top.id, { do: 'restore' })
     c.check('cortex diagnose: restore returns the file byte for byte', !restored.refused && fs.readFileSync(file).equals(bytes), restored.refused)
 
@@ -205,7 +205,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const d = await a.cortexDiagnose(SYMPTOM)
     c.same('cortex diagnose: fine notes, honest no', [d.inCortex, d.tumors.length], ['no', 0])
     c.check('cortex diagnose: the no says where the cause probably is', /probably not in your notes.*the request, the prompt, the model or the tools/.test(d.verdict), d.verdict)
-    c.check('cortex diagnose: no tumor on the graph', !a.cortexGraph({ orphans: true }).nodes.some((n) => n.tumor))
+    c.check('cortex diagnose: no tumor on the graph', !(await a.cortexGraph({ orphans: true })).nodes.some((n) => n.tumor))
     w.cleanup()
   }
 
@@ -224,7 +224,7 @@ export default async function checks(c: Ctx): Promise<void> {
     c.same('cortex diagnose: that is "maybe in the notes", never certain', [d.inCortex, d.tumors.every((t) => t.confidence === 'possible')], ['maybe', true])
     c.check('cortex diagnose: the figure they disagree on is shown', d.tumors.some((t) => t.evidence.some((e) => /3,000|3,200/.test(`${e.text} ${e.quote || ''}`))), JSON.stringify(d.tumors.map((t) => t.evidence.map((e) => e.text))))
     c.check('cortex diagnose: the verdict names them and does not blame the agents', /Tide launch checklist/.test(d.verdict) && !/probably not in your notes/.test(d.verdict), d.verdict)
-    const g = a.cortexGraph({ orphans: true })
+    const g = await a.cortexGraph({ orphans: true })
     c.check('cortex diagnose: the graph marks both on the brain', g.nodes.filter((n) => n.tumor).map((n) => n.id).sort().join() === 'Inbox/Tide launch checklist copy.md,Playbooks/Tide launch checklist.md')
     const fine = await a.cortexDiagnose('the Northwind pricing page loads slowly')
     c.check('cortex diagnose: a symptom the notes do not explain is still an honest no', fine.inCortex === 'no' && fine.tumors.length === 0, fine.verdict)

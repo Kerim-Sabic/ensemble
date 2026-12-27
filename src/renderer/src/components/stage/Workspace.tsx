@@ -6,9 +6,7 @@ import { rendered } from '@/lib/perf'
 import { requestStart } from '../ultra/activity'
 import { useMeasured } from '../ultra/fit'
 import { ChatView } from '../chat/ChatView'
-import { LiveHub } from '../live/LiveHub'
 import { Workbench } from './Workbench'
-import { SourcesView } from '../sources/SourcesView'
 import { DocView } from '../docs/DocView'
 import { closeDoc, useDoc } from '../docs/state'
 import { useStage } from './state'
@@ -25,11 +23,11 @@ function StageView({ view, chatId, beside }: { view: View; chatId: string; besid
     case 'live':
     case 'team':
     case 'flow':
-      return <LiveHub beside={beside} />
+      return <WholeView view={view} beside={beside} />
     case 'result':
       return <ResultStage chatId={chatId} />
     case 'sources':
-      return <SourcesView chatId={chatId} />
+      return <WholeView view={view} chatId={chatId} />
     default:
       return null
   }

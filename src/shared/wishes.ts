@@ -65,7 +65,7 @@ export interface Wish {
   tries?: number
 }
 
-export type WishCard = Pick<Wish, 'id' | 'text' | 'cwd' | 'at' | 'state' | 'why' | 'chatId' | 'files' | 'says' | 'endedAt'> & { title: string }
+export type WishCard = Pick<Wish, 'id' | 'text' | 'cwd' | 'at' | 'state' | 'why' | 'chatId' | 'files' | 'says' | 'endedAt'> & { title: string; /** Thrown away, it goes into the recycle bin and not under Work copies. */ bin?: true }
 
 export interface WishesView {
   on: boolean
