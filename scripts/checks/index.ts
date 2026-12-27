@@ -71,6 +71,7 @@ import preview90 from './preview90'
 import point10 from './point10'
 import look90 from './look90'
 import phone10 from './phone10'
+import onphone10 from './onphone10'
 import thing10 from './thing10'
 import versions90 from './versions90'
 import made90 from './made90'
@@ -361,6 +362,7 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: the app opens every page itself and says what is broken (look90)', look90],
   ['what a job made: one answer for every job (thing10)', thing10],
   ['the phone shows what a job made and never asks for an OK without it (phone10)', phone10],
+  ['a result opens on a phone in the same network, and nothing else does (onphone10)', onphone10],
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],

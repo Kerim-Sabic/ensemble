@@ -88,6 +88,8 @@
   .wb[data-step] .wb-words { margin-right: 104px; }
   /* What else there is stays one press away. */
   .wb[data-step]:has(button[data-rv-title]) .wb-words { margin-right: 188px; }
+  /* And "On my phone". */
+  .wb[data-step]:has([data-rv-phone]) .wb-words { padding-right: 32px; }
   /* "As of 14:05" stays when the rest steps back, so the words leave room for it. */
   .wb[data-step]:has([data-rv-bar] [data-stay]) .wb-words { margin-right: 220px; }
   .wb[data-step]:has([data-rv-bar] [data-stay][data-long]) .wb-words { margin-right: 268px; }
@@ -112,7 +114,7 @@
 .wb-crew b { flex: none; font-weight: 560; color: var(--ink); }
 .wb-crew i { overflow: hidden; text-overflow: ellipsis; font-style: normal; }
 .wb-crew .wb-left { flex: none; margin-left: auto; color: var(--ink-3); }
-.wb[data-step='grows'] :is([data-rv-point], [data-rv-ask], [data-rv-size], button[data-rv-title]) { display: none !important; }
+.wb[data-step='grows'] :is([data-rv-point], [data-rv-phone], [data-rv-ask], [data-rv-size], button[data-rv-title]) { display: none !important; }
 .wb[data-step='grows'] .wb-words { margin-right: 36px !important; }
 
 /* A promise, so it is quiet, and there only while it holds. */
