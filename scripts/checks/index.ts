@@ -199,7 +199,7 @@ import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
 import nogit10 from './nogit10'
-import { findFinds, findReads } from './find10'
+import { findFinds, findOpens, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import night10 from './night10'
@@ -510,6 +510,7 @@ export const CHECKS: [string, Checks][] = [
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
   ['find10 reads: days and kinds and small words, and the order of the list', findReads],
   ['find10 finds: everything in one list, nothing that is gone, and away again', findFinds],
+  ['find10 opens: words made of words, and Enter at the right place', findOpens],
   ['folderask10 finds: PDF and Word and tables and talks and mails with the exact place', folderFinds],
   ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],

@@ -257,7 +257,7 @@ const KEPT = 3000
 /** Longer than this nobody waits for the lists to be made. */
 const SLICE_MS = 6
 
-interface Row { words: Word[]; id: number; text: string; title: string; name?: string; chat?: string; account?: string; item?: string; user?: boolean; at?: number; path?: string; place?: Place }
+interface Row { words: Word[]; id: number; text: string; title: string; name?: string; chat?: string; account?: string; item?: string; user?: boolean; at?: number; path?: string; place?: Place; /** Where it begins in a note, from 0. */ line?: number }
 /** One of the app's indexes, opened to read. */
 class Source {
   readonly db: DatabaseSync
@@ -275,7 +275,7 @@ class Source {
     if (kind === 'said') this.within = this.db.prepare('select m.id as id from msgs m join msgs_fts f on f.rowid = m.id where msgs_fts match ? and m.ts >= ? and m.ts < ? limit ?')
     this.row = this.db.prepare(
       kind === 'said' ? 'select chat_id, account_id, item_id, user, ts, text from msgs where id = ?'
-        : kind === 'note' ? 'select c.text, c.heading, n.title, n.path, n.mtime from chunks c join notes n on n.id = c.note_id where c.id = ?'
+        : kind === 'note' ? 'select c.text, c.heading, c.line, n.title, n.path, n.mtime from chunks c join notes n on n.id = c.note_id where c.id = ?'
           : 'select c.text, c.heading, n.title, n.path, n.mtime, p.place from chunks c join notes n on n.id = c.note_id left join places p on p.id = c.id where c.id = ?',
     )
     if (kind === 'doc') this.root = String((this.db.prepare("select value from meta where key = 'root'").get() as { value?: string } | undefined)?.value || '')
@@ -320,7 +320,7 @@ class Source {
     if (!r) return null
     const text = String(r.text).slice(0, 9000), words = wordsAt(text)
     if (this.kind === 'said') return { words, id, text, title: '', chat: String(r.chat_id), account: String(r.account_id), item: String(r.item_id), user: !!r.user, at: Number(r.ts) }
-    return { words, id, text, title: String(r.title), name: String(r.heading || ''), path: String(r.path), at: Number(r.mtime), ...(r.place ? { place: JSON.parse(String(r.place)) as Place } : {}) }
+    return { words, id, text, title: String(r.title), name: String(r.heading || ''), path: String(r.path), at: Number(r.mtime), ...(r.place ? { place: JSON.parse(String(r.place)) as Place } : {}), ...(r.line ? { line: Number(r.line) - 1 } : {}) }
   }
   /** The last thing the person asked for before a moment, in one chat. */
   askedBefore(chat: string): { ts: number; text: string }[] {
@@ -614,7 +614,7 @@ export class Finder {
       const c = this.shelf.docs[d!].chat!
       return { ...base, key: `said:${c.id}:${r.item}`, kind: 'said', title: c.title, marks: marked(c.title, meant), chatId: c.id, accountId: r.account, itemId: r.item, user: r.user }
     }
-    if (s.kind === 'note') return { ...base, key: `note:${r.path}`, kind: 'note', title: r.title, marks: marked(r.title, meant), path: r.path, where: [folderOf(r.path!).replace(/\//g, ' › '), r.name].filter(Boolean).join(' › ') }
+    if (s.kind === 'note') return { ...base, key: `note:${r.path}`, kind: 'note', title: r.title, marks: marked(r.title, meant), path: r.path, line: (r.line || 0) + text.slice(0, from).split('\n').length - 1, where: [folderOf(r.path!).replace(/\//g, ' › '), r.name].filter(Boolean).join(' › ') }
     const title = nameOf(r.path!), href = docHref(r.path!, r.place ? placeOf(r.place) : {})
     return { ...base, key: `doc:${decoded(href)}`, kind: 'doc', title, marks: marked(title, meant), path: href, root: s.root, chatId: this.roots.get(flatPath(s.root))?.id, where: r.name }
   }

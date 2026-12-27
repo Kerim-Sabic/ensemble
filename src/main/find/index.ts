@@ -1,6 +1,7 @@
 // The search for everything, for the app's own thread. Nothing is there until somebody presses Ctrl+K: then the thread
 // starts, takes in what there is, and ends when nobody searched for a few minutes.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { FindAnswer, OwnDoc } from '@shared/find'
@@ -11,6 +12,18 @@ const clock = (): number => performance.timeOrigin + performance.now()
 const REST_MS = 4 * 60_000
 /** One answer may take long on a busy computer. A thread that says nothing for this long is let go. */
 const WAIT_MS = 12_000
+
+/** How long after a letter the next one still comes first. */
+const SWIFT_MS = 3000
+let swift: NodeJS.Timeout | null = null
+/** While somebody types here, a letter does not queue behind what other programs work on: a busy computer otherwise lets it wait 30 to 80 ms at each hand it passes. */
+function first(): void {
+  const set = (n: number): void => { try { os.setPriority(n) } catch { /* not allowed here: as before */ } }
+  if (swift) clearTimeout(swift)
+  else set(os.constants.priority.PRIORITY_ABOVE_NORMAL)
+  swift = setTimeout(() => { swift = null; set(os.constants.priority.PRIORITY_NORMAL) }, SWIFT_MS)
+  swift.unref()
+}
 
 export function findWorkerFile(): string | null {
   const here = import.meta.dirname
@@ -49,6 +62,7 @@ export class Find {
   /** Null: a newer letter took its place, or it was let go. */
   async find(typed: string): Promise<FindAnswer | null> {
     if (!this.known) return null
+    if (process.platform === 'win32' && this.file && !process.env.ENSEMBLE_NO_SWIFT) first()
     if (this.asking) {
       this.waiting?.done(null)
       return new Promise((done) => { this.waiting = { typed, done } })

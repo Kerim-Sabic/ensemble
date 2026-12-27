@@ -48,7 +48,7 @@ export const final: Search[] = [
   { q: 'moving boxes', want: 'chat:move' },
 ]
 
-// Twenty more (28 December 2026), written before anything was changed for them: words made of words, one language asking
+// Twenty more (27 December 2026), written before anything was changed for them: words made of words, one language asking
 // for what stands there in the other, and a message against a chat whose name has a part of it. In the world with `more`.
 export const joined: Search[] = [
   { q: 'kellerschlüssel', want: 'said:cellar-key' },

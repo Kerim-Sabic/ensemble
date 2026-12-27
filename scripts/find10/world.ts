@@ -163,7 +163,7 @@ const TELLS = [
 ]
 const ADJ = ['calmer', 'shorter', 'brighter', 'simpler', 'warmer', 'larger']
 
-export interface World { dir: string; chats: { id: string; title: string; cwd: string; updatedAt: number; snippet: string }[]; answers: Map<string, string>; project: string; files: string[]; notes: string; papers: string; messages: number; things: number }
+export interface World { dir: string; chats: { id: string; title: string; cwd: string; updatedAt: number; snippet: string }[]; answers: Map<string, string>; sheets: Map<string, string[][]>; project: string; files: string[]; notes: string; papers: string; messages: number; things: number }
 
 /** Writes it all under `root`, as the app would keep it, and says what each planted thing is called there. */
 export function makeWorld(root: string, size = { messages: 5000, things: 800, chats: 250 }, more = false): World {
@@ -257,5 +257,8 @@ export function makeWorld(root: string, size = { messages: 5000, things: 800, ch
   }
   dp.close()
   const files = [...FILES, ...Array.from({ length: 1500 }, (_, i) => `src/${pick(['shop', 'admin', 'lib', 'mail'])}/${pick(['list', 'form', 'card', 'store', 'route', 'table', 'model', 'query'])}-${i}.ts`)]
-  return { dir: data, chats, answers, project, files, notes, papers, messages, things }
+  // The same documents as pages, for whoever wants them as files.
+  const sheets = new Map<string, string[][]>()
+  for (const p of PAPERS) sheets.set(p.path, [...(sheets.get(p.path) || []), [...(p.page === 1 ? [p.title] : []), p.name, ...p.text.split(/(?<=\.) /)]])
+  return { dir: data, chats, answers, sheets, project, files, notes, papers, messages, things }
 }

@@ -6,12 +6,14 @@ import path from 'node:path'
 import { ChatIndex } from '../../src/cortex/chats'
 import { FindDesk, findWorkerFile, type DeskHost } from '../../src/main/find'
 import { docAt } from '../../src/shared/docs'
-import { groups, readQuery, together, type FindHit } from '../../src/shared/find'
+import { groups, opensAt, readQuery, together, type FindHit } from '../../src/shared/find'
 import { COMMAND_WORDS } from '../../src/renderer/src/components/find/words'
 import { settingOf } from '../../src/renderer/src/components/settings/list'
 import { findSettings } from '../../src/renderer/src/components/settings/find'
-import { build } from '../find10/searches'
+import { docsWorkerFile, FolderDocs } from '../../src/main/docs/folder'
+import { build, joined } from '../find10/searches'
 import { makeWorld, NOW } from '../find10/world'
+import { pdfOf } from './folderask10'
 import type { Checks } from './index'
 
 type Ctx = Parameters<Checks>[0]
@@ -138,6 +140,47 @@ export async function findFinds({ check, same, pause }: Ctx): Promise<void> {
     desk.close()
     index.close()
     await pause(400)
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+}
+
+/** Words made of words, a list that is made again while somebody types, and what Enter opens. */
+export async function findOpens({ check, same }: Ctx): Promise<void> {
+  const tmp = temp(), w = makeWorld(path.join(tmp, 'world'), { messages: 1000, things: 120, chats: 60 }, true)
+  fs.mkdirSync(path.join(w.dir, 'cortex'), { recursive: true })
+  const index = new ChatIndex(path.join(w.dir, 'cortex'))
+  await index.syncFiles(path.join(w.dir, 'chats'))
+  index.close()
+  const chats = w.chats.map((c) => ({ id: c.id, title: c.title, cwd: c.cwd, at: c.updatedAt, snippet: c.snippet }))
+  const lease = path.join(tmp, 'world', 'work', 'papers'), put = (at: string, b: string | Buffer): void => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, b) }
+  for (const [name, pages] of w.sheets) put(path.join(lease, name), pdfOf(pages))
+  put(path.join(w.project, 'README.md'), '# The shop\n\nHow to start it.\n')
+  const desk = new FindDesk({ dataDir: w.dir, worker: true, chats: () => chats, names: async (root) => (root === w.project ? w.files : []), fresh: async () => {}, notes: () => w.notes, papers: () => w.papers, read: () => {} })
+  const docs = new FolderDocs({ dataDir: tmp, enabled: () => true, file: docsWorkerFile() ?? undefined })
+  const find = async (q: string): Promise<FindHit[]> => (await desk.ask(q))?.hits || []
+  try {
+    await desk.open(own, chats[0].id)
+    const missed: string[] = []
+    for (const s of joined) { const at = (await find(s.q)).findIndex((h) => h.key === w.answers.get(s.want)); if (at < 0 || at > 2) missed.push(`${s.q} (${at})`) }
+    check(`find10: words made of words find the right thing in both languages (${joined.length - missed.length} of ${joined.length})`, missed.length <= 1, missed.join(' · '))
+    // What stands at the end of the list of all words is found as long as the new list is not whole.
+    const again = desk.open(own, chats[0].id), during = await Promise.all([find('hundeversicherung'), find('hundeversicherung')])
+    await again
+    check('find10: letters find things while the lists are made again', during.at(-1)!.some((h) => h.key === w.answers.get('said:dog-insurance')) && (await find('hundeversicherung')).length > 0, during.map((x) => x.length).join())
+
+    const doc = (await find('lease heating costs')).find((h) => h.kind === 'doc')!, at = opensAt(doc, 'lease heating costs')!
+    const page = await docs.show(doc.root!, at.href, at.words)
+    check('find10: Enter on a document opens its page with the passage marked', page.kind === 'pdf' && page.page === 2 && page.of === 3 && page.marked, JSON.stringify({ at, page }))
+    const note = (await find('sourdough')).find((h) => h.kind === 'note')!
+    check('find10: a note opens at the line of the words', Number.isInteger(note?.line) && note.line! >= 2 && (note.line! - 2) % 4 === 0, JSON.stringify(note))
+    const read = (await find('readme')).find((h) => h.kind === 'file')!, code = (await find('checkout.ts')).find((h) => h.kind === 'file')!
+    const words = await docs.show(read.root!, opensAt(read, 'readme')!.href, '')
+    check("find10: a project's text file opens beside its chat", !!read.chatId && words.kind === 'text' && /How to start it/.test(words.pieces.map((p) => p.text).join(' ')), JSON.stringify({ read, words }))
+    same('find10: code and pages open in their own program', [opensAt(code, ''), opensAt({ ...code, path: 'site/index.html' }, '')], [null, null])
+  } finally {
+    desk.close()
+    docs.close()
+    await new Promise((r) => setTimeout(r, 400))
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 }

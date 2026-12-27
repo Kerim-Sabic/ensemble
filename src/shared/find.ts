@@ -2,6 +2,7 @@
 // days ("October", "last week", "vor drei Tagen") and kinds of things ("flyer", "table", "chat with ...") are all things a
 // hit can say; what says most of them comes first, whatever kind it is. Pure: the engine that knows the words is in
 // src/main/find, the window draws what comes back.
+import { docHref, PAPER_EXT } from './docs'
 import type { ShownKind } from './preview'
 
 export type FindKind = 'chat' | 'said' | 'made' | 'note' | 'doc' | 'file' | 'set' | 'cmd'
@@ -33,6 +34,8 @@ export interface FindHit {
   /** A note's path, a document's link, a file's path in its project. */
   path?: string
   root?: string
+  /** The line of a note the words stand in, from 0. */
+  line?: number
   /** The project's folder is that of the chat on screen, so it can be opened beside it. */
   here?: boolean
   /** The person said it. */
@@ -40,6 +43,12 @@ export interface FindHit {
 }
 
 export interface FindAnswer { hits: FindHit[]; ms: number; /** Not everything has been read yet. */ reading?: boolean; /** When it passed each hand (epoch ms): the app's thread, the search's thread in and out, the app's thread again. For scripts/visual/find10.mjs. */ steps?: number[] }
+
+/** What opens beside the chat when a hit is a file or a document, and the words to mark there. Null: a page belongs in a browser and code in an editor. */
+export function opensAt(h: FindHit, typed: string): { href: string; words: string } | null {
+  if (h.kind === 'doc') return { href: h.path!, words: h.text?.replace(/…/g, ' ').trim() || typed }
+  return PAPER_EXT.test(h.path || '') || /\.(?:md|markdown|txt|csv|tsv)$/i.test(h.path || '') ? { href: docHref(h.path!, {}), words: '' } : null
+}
 
 // ───────────── words ─────────────
 
