@@ -10,6 +10,7 @@ import known100 from './known100'
 import warm100 from './warm100'
 import lead100 from './lead100'
 import tune10 from './tune10'
+import long100 from './long100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -468,6 +469,7 @@ export const CHECKS: [string, Checks][] = [
   ['codexsave100: ChatGPT’s own program summarises earlier, and is handed back what matters (the real program, a scripted model)', codexsave100],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
+  ['long100: after a summary a chat’s own past is one search away', long100],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
   ['warm100: a large conversation at rest is kept at hand, and a new chat is briefed alike in every folder of one kind', warm100],
   ['lead100: a plain request starts on the mid-sized model, steps up for good at the first sign, and a picked model is never touched', lead100],
