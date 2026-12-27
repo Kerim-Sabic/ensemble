@@ -11,6 +11,7 @@ import { useNow } from '../auto/shared'
 import { Button, Modal } from '../ui'
 import { JobMorning, waitsFor } from './JobMorning'
 import { press, settle, useJob } from './state'
+import { MOVE } from '@/lib/motion'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 /** Work that is over within this time never offers to be handed over. */
@@ -85,7 +86,7 @@ export function JobLine({ chatId }: { chatId: string }) {
     <div className="ws-side mx-auto w-full max-w-[780px] px-7">
       <AnimatePresence initial={false}>
         {job && row && (
-          <motion.div key="job" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: EASE }} className="-mx-1.5 -mt-1.5 overflow-hidden px-1.5 pt-1.5">
+          <motion.div key="job" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: MOVE, ease: EASE }} className="-mx-1.5 -mt-1.5 overflow-hidden px-1.5 pt-1.5">
             <section aria-label="This work" data-job={job.state} className={cn('mb-2 rounded-[12px]', row.quiet ? 'text-ink-3' : 'bg-surface shadow-card')}>
               <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5', row.quiet ? 'justify-end px-1' : 'py-2 pr-2 pl-3')}>
                 {!row.quiet && job.away && <Moon aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />}
