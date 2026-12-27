@@ -118,7 +118,8 @@ import { libraryFor } from './cortex/ipc'
 import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
-import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
+import { noteText, quoteIn, receiptLine, rankNotes, scopeKey, type NoteKind } from '@shared/memory'
+import { NOT_OWN, notedLine, notTyped, takeAtWord, type TypedRow } from '@shared/own-words'
 import { OwnWork } from './own-work'
 import { RunningNow } from './running'
 import { Stopped } from './engine/stopped'
@@ -835,6 +836,8 @@ export class Hub implements SessionHost {
     })
     // Read the transcripts into the index now, in the background, so the first search does not wait.
     if (!host.demo) this.history.warm()
+    // Notes that waited for a yes before their own words were enough: gone through once, when the start is over.
+    if (!host.demo) setTimeout(() => void this.reviewer.earlier().catch((e) => console.error('[memory review]', (e as Error).message)), 20_000).unref?.()
     this.reviewer = new MemoryReview({
       dataDir: this.dataDir,
       demo: !!this.host.demo,
@@ -853,9 +856,10 @@ export class Hub implements SessionHost {
       account: (id) => this.accounts.get(id),
       wait: (ms) => this.wait(ms),
       memory: this.memory,
-      told: (chat, line) => {
-        const lead = this.lead(chat)
-        if (lead) this.session(chat, lead).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${line} See What I learned.` })
+      row: async (chatId, accountId, itemId) => {
+        const live = [...this.sessions.values()].filter((s) => s.chat.id === chatId).flatMap((s) => s.items).find((i) => i.id === itemId)
+        if (live || !accountId || !/^[\w-]+$/.test(accountId)) return live || null
+        return (await this.readTranscript(path.join(this.dataDir, 'chats', chatId, `${accountId}.json`))).find((i) => i.id === itemId) || null
       },
     })
     this.learning = new Learning(this.dataDir, Date.now, host.engine ? PROVEN_POLICY : undefined)
@@ -2533,7 +2537,7 @@ export class Hub implements SessionHost {
     if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return undefined
     const picked = this.memory.core({ scope: chat.cwd, about: this.aboutOf(chat) }).picked.filter((n) => n.kind === 'preference' || (!n.kind && !n.scope))
     if (!picked.length) return undefined
-    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => untagged(`- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`)), '</memory>'].join('\n')
+    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => untagged(`- ${noteText(n)}`)), '</memory>'].join('\n')
   }
 
   private briefingContext(chat: Chat, account: Account, hasTools: boolean): BriefingContext {
@@ -4372,13 +4376,13 @@ ${task.brief}`.slice(0, 3000)
     if (req.typed) {
       this.decide.heard(chat, req.typed)
       // Heard once, also when it could not reach the reply under way and is sent like any other.
-      req = { ...req, typed: undefined }
+      req = { ...req, typed: undefined, ...notTyped(text, req.typed) }
     }
     const spots = this.results.noteOf(req.marks)
     const along = readAlong(req.along)
     const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`) + alongNote(along)
     const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? markPictures(req.marks!) : [])]
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), ...(along.length ? { along } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), ...(req.foreign ? { foreign: req.foreign } : {}), ...(along.length ? { along } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : this.memberNotes(session, text, true)
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
@@ -4572,6 +4576,7 @@ ${task.brief}`.slice(0, 3000)
   prepareNew(input: { cwd?: string | null; folderId?: string | null }, to: string, draft = ''): boolean {
     const account = this.accounts.get(to)
     const text = draft.trim()
+    if (text) this.reviewer.hurry()
     if (!text || !account || !this.spare.room) return false
     const at = this.draftChat(input)
     this.knowProject(at, account, text)
@@ -4872,6 +4877,7 @@ ${task.brief}`.slice(0, 3000)
       ...(req.moves?.length ? { movedIn: req.moves } : {}),
       queued: session.busy,
       control: control || undefined,
+      ...(control ? {} : req.foreign ? { foreign: req.foreign } : notTyped(text, req.typed)),
     }
     const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
     const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
@@ -4908,6 +4914,7 @@ ${task.brief}`.slice(0, 3000)
       if (req.work) item.work = true
     } else if (!scope && !brief && !control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
     session.add(item)
+    if (!control) this.sayNoted(chat, session)
     if (access) session.add(access)
     // What the app's own record holds for each approved full timeline clip, found now by the file's fingerprint.
     const nativeClips = reviewModel ? this.timelineClips(session, attachments, text, account.id, item.id) : undefined
@@ -10414,13 +10421,18 @@ ${task.brief}`.slice(0, 3000)
     const said = input.quote ? rows.find((r) => r.kind === 'user' && quoteIn(r.text, input.quote!)) : undefined
     const mine = this.sessions.get(`${chat.id}:${me.id}`)?.items || []
     const lastUser = [...mine].reverse().find((r) => r.kind === 'user')
-    // A real quote is not enough: the note must say what the quote says, and give no standing order of its own.
-    const faithful = !!said && faithfulTo(input.body, input.quote!)
+    // A real quote is not enough. Their own sentence is used at once; an agent's rewording only when it says just that.
+    const at = said ? takeAtWord(said as TypedRow, input.quote!, input) : null
+    if (at?.said && this.memory.tookAway(said!.id, at.said)) return 'Not saved: the user took this note away.'
+    const known = at?.own ? this.memory.says(at.body, scopeKey(chat.cwd)) : undefined
+    if (known) return `Known already as "${known.title}" (${known.id}), in the user's own words.`
+    const faithful = !!at?.confirmed
     const n = this.memory.save(
       {
-        title: input.title,
-        body: input.body,
+        title: at?.own ? at.title : input.title,
+        body: at?.own ? at.body : input.body,
         kind: input.kind,
+        untold: faithful ? 'new' : undefined,
         scope: input.scope === 'everywhere' && faithful ? null : chat.cwd,
         trust: said ? 'user' : 'inferred',
         waiting: !faithful,
@@ -10429,8 +10441,20 @@ ${task.brief}`.slice(0, 3000)
       me.id,
     )
     return n.status === 'waiting'
-      ? `Saved as "${n.title}" (${n.id}). It waits for the user's yes before it is used in every chat${input.quote ? (said ? ': the note says more than the quote, or gives a standing order' : ': the quote was not found in a message of theirs here') : ''}.`
-      : `Saved as "${n.title}" (${n.id}), resting on the user's own words.`
+      ? `Saved as "${n.title}" (${n.id}). It waits for the user's yes before it is used in every chat${input.quote ? (said ? `: ${NOT_OWN[at?.why || 'acts']}, and the note says more than the quote or gives a standing order` : ': the quote was not found in a message of theirs here') : ''}.`
+      : at?.own
+        ? `Saved in the user's own words as "${n.title}" (${n.id}): ${n.body}`
+        : `Saved as "${n.title}" (${n.id}), resting on the user's own words.`
+  }
+
+  /** What was noted in the person's own words since they last wrote: one line under the message they just sent, once. */
+  private sayNoted(chat: Chat, session: AgentSession): void {
+    if (!this.settings.memoryEnabled || chat.watchId || this.rooms?.shared(chat.id) || this.guard.unattended(chat)) return
+    const notes = this.memory.untold()
+    if (!notes.length) return
+    const earlier = notes.every((n) => n.untold === 'earlier')
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: notedLine(notes.map((n) => n.title), earlier), noted: { ids: notes.map((n) => n.id), ...(earlier ? { earlier: true as const } : {}) } })
+    this.memory.told(notes.map((n) => n.id))
   }
 
   /** Forgets a note: its words leave the memory file, its versions, every chat file and the vault's copy of the notebook. */

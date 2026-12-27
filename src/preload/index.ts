@@ -287,6 +287,7 @@ const METHODS = [
   'forgetMemory',
   'undoMemory',
   'decideMemory',
+  'toldMemory',
   'memoryCore',
   'reviewMemory',
   'skillText',
