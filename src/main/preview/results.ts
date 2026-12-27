@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { runGit } from '../worktrees'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { lookAnswer, type Finding } from '@shared/look'
@@ -97,7 +98,7 @@ export class Results {
   private before = new Map<string, ReturnType<typeof listening>>()
   private over = false
   /** Opens a page, a program or a picture file out of sight: its small picture, and what is wrong with it (look.ts). Null in checks. */
-  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string) => Promise<Look | null>) | null = null
+  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string, version?: boolean) => Promise<Look | null>) | null = null
   private drawing = new Map<string, NodeJS.Timeout>()
   private tried = new Set<string>()
   /** What waits to be opened out of sight. One at a time, over all chats. */
@@ -223,6 +224,12 @@ export class Results {
     this.tell(chatId)
   }
 
+  /** Looks over a page that is not on show, a version to choose from (main/ways.ts). Null when nothing can be drawn here. */
+  async lookOver(file: string, bound: string): Promise<Look | null> {
+    const go = (): Promise<Look | null> => this.inLine(async () => (this.draw ? this.draw('page', file, bound, true) : null), true)
+    return go().catch(go).catch(() => null)
+  }
+
   /** Runs one look after the other. What an agent waits for goes before pictures that only the person will see. */
   private inLine<T>(job: () => Promise<T>, first = false): Promise<T> {
     return new Promise<T>((resolve, reject) => {
@@ -287,7 +294,15 @@ export class Results {
     await this.upToDate(chatId)
     const pages = (): Shown[] => order(this.store.list(chatId)).filter((s) => s.kind === 'page' && !s.away && (s.versions?.at(-1)?.at ?? 0) >= since).slice(0, 4)
     for (const s of pages()) if (!s.versions?.at(-1)?.looked) await this.lookNow(chatId, s)
-    return pages().map((s) => ({ id: s.id, title: s.title, found: s.versions?.at(-1)?.found || [] }))
+    return Promise.all(pages().map(async (s) => {
+      const found = s.versions?.at(-1)?.found || []
+      if (!found.length) return { id: s.id, title: s.title, found }
+      // What was wrong with it before this work is not this work's: seen on the version before, or by how it looks on a phone in a page that was there already.
+      const was = s.versions?.findLast((v) => v.at < since && !!v.looked)
+      // Editors and commands write a file anew, so its age says little; that the project has it in its history says enough.
+      const older = !was && !!s.full && ((await fs.promises.stat(s.full).then((st) => st.birthtimeMs < since - 1000, () => false)) || (await runGit(path.dirname(s.full), ['cat-file', '-e', `HEAD:./${path.basename(s.full)}`], 5_000)).ok)
+      return { id: s.id, title: s.title, found: found.filter((f) => !(was ? was.found?.some((x) => x.kind === f.kind && x.file === f.file && x.text === f.text) : older && (f.kind === 'viewport' || f.kind === 'wide'))) }
+    }))
   }
 
   /** What was written a moment ago is on the list now, and not only when the next look at it is due. */

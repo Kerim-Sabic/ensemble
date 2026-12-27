@@ -31,13 +31,6 @@ export function StartBody({ chatId, onStarted, onNetwork, onClose }: { chatId: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId])
 
-  if (!look)
-    return (
-      <div className="flex h-40 items-center justify-center gap-2 text-[13px] text-ink-3">
-        <Spinner /> Looking at the project…
-      </div>
-    )
-
   const start = async (): Promise<void> => {
     setBusy(true)
     setError('')
@@ -54,7 +47,7 @@ export function StartBody({ chatId, onStarted, onNetwork, onClose }: { chatId: s
     if (f) setFolder(f)
   }
 
-  if (!look.ok && !folder)
+  if (look && !look.ok && !folder)
     return (
       <div className="space-y-4 px-6 pt-3 pb-5">
         <p className="rounded-[11px] bg-surface-2 px-3.5 py-3 text-[13px] leading-relaxed text-ink-2">{look.why}</p>
@@ -73,8 +66,8 @@ export function StartBody({ chatId, onStarted, onNetwork, onClose }: { chatId: s
       </div>
     )
 
-  const where = folder || look.remote || 'the Git remote'
-  const left = look.leftOut || []
+  const where = folder || look?.remote || 'the Git remote'
+  const left = look?.leftOut || []
   const keys = left.filter((l) => l.why === 'secret')
   const large = left.filter((l) => l.why === 'large')
   return (
@@ -92,7 +85,7 @@ export function StartBody({ chatId, onStarted, onNetwork, onClose }: { chatId: s
       <GoesAndStays
         where={where}
         goes={[
-          look.files ? `${count(look.files, 'file')} you changed and did not push yet` : 'What you change from now on, once it is handed over',
+          !look ? <span key="look" role="status" className="flex items-start gap-1.5 text-ink-3"><Spinner className="mt-0.5 size-3 shrink-0" />Reading which files you changed and did not push yet. On a busy computer this takes a while.</span> : look.files ? `${count(look.files, 'file')} you changed and did not push yet` : 'What you change from now on, once it is handed over',
           'Finished pieces, notes, the list of work, messages',
           'Which files each of you is changing, by name',
         ]}
@@ -114,9 +107,9 @@ export function StartBody({ chatId, onStarted, onNetwork, onClose }: { chatId: s
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={busy || !me.trim()} onClick={() => void start()}>
+        <Button variant="primary" disabled={busy || !look || !me.trim()} onClick={() => void start()}>
           {busy ? <Spinner /> : <Link2 className="size-3.5" />}
-          Agree and get the code
+          {busy ? 'Sealing it and sending it there…' : 'Agree and get the code'}
         </Button>
       </div>
     </div>

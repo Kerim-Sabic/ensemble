@@ -219,15 +219,33 @@ function showActivity(): void {
   tray?.setToolTip(working.size ? `Ensemble · ${working.size} working` : 'Ensemble')
 }
 
-/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work. */
+/** What the bar shows now: Windows takes several milliseconds for every call, also for one that changes nothing. */
+let bar = ''
+let barDue: NodeJS.Timeout | null = null
+function setBar(share: number, mode: 'none' | 'indeterminate' | 'normal'): void {
+  const want = `${mode} ${Math.round(share * 100)}`
+  if (!win || win.isDestroyed() || want === bar) return
+  bar = want
+  win.setProgressBar(share, { mode })
+}
+
+/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work.
+ * With a full team tasks change many times a second: it is drawn at most twice a second, and only when it is different. */
 function showProgress(): void {
+  barDue ??= setTimeout(() => {
+    barDue = null
+    drawProgress()
+  }, 500)
+}
+
+function drawProgress(): void {
   if (!win || win.isDestroyed()) return
-  if (!working.size) return win.setProgressBar(-1, { mode: 'none' })
+  if (!working.size) return setBar(-1, 'none')
   const chats = [...new Set([...working].map((k) => k.slice(0, k.indexOf(':'))))]
   const share = taskbarProgress(chats.flatMap((id) => hub?.tasksOf(id) || []), workingSince)
   if (process.env.ENSEMBLE_SCRIPT) console.log('[script]', `taskbar ${share === null ? 'working' : Math.round(share * 100) + '%'}`)
-  if (share === null) win.setProgressBar(2, { mode: 'indeterminate' })
-  else win.setProgressBar(share, { mode: 'normal' })
+  if (share === null) setBar(2, 'indeterminate')
+  else setBar(share, 'normal')
 }
 
 function reveal(): void {
@@ -507,6 +525,7 @@ function createWindow(): void {
     filmJobs.stopAll()
     estimates.cancel()
     win = null
+    bar = ''
     void hub?.dispose().finally(() => app.quit())
   })
 
@@ -698,6 +717,7 @@ const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, f
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...hub.engine.api,
+    ...hub.nowRunning.api,
     ...cortexApi({
       skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,
@@ -813,6 +833,7 @@ function registerIpc(): void {
     resetLearning: () => hub.resetLearning(),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
     roomFor: (chatId: string | null, leadId?: string | null) => hub.roomFor(chatId, leadId),
+    waysFor: (chatId: string | null, cwd: string | null) => hub.waysFor(chatId, cwd),
     paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string, first?: string) => {
@@ -890,6 +911,7 @@ function registerIpc(): void {
     dismissNextStep: (id: string) => hub.next.dismiss(String(id || '')),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
     olderClips: async (chatId: string, noticeId: string) => hub.olderClips(String(chatId), String(noticeId)),
+    repairNow: async (chatId: string) => hub.repairs.now(String(chatId)),
     reuseClips: async (chatId: string, accountId: string, itemId: string) => hub.reuseClips(String(chatId), String(accountId), String(itemId)),
     folderChanges: (id: string) => hub.folderChanges(id),
     folderProbe: (dir: string | null) => folderProbe(dir),

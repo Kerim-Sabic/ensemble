@@ -43,7 +43,8 @@ export function build(items: Item[]): { blocks: Block[]; children: Map<string, n
         cards = {}
         break
       case 'auto':
-        blocks.push({ type: 'item', key: it.id, item: it })
+        // Who carries on after a hand-over is said by the hand-over's own line.
+        if (!it.handed) blocks.push({ type: 'item', key: it.id, item: it })
         if (autoTurn(it)) {
           needLabel = true
           cards = {}

@@ -19,6 +19,7 @@ import {
   type Look,
   type Presence,
 } from '../shared/away'
+import { reviewsIn } from '../shared/work-copies'
 import type { TraceRecord } from '../shared/trace'
 import type { Account, Chat, Task } from '../shared/types'
 import { readJson, writeJson } from './util'
@@ -53,7 +54,7 @@ export interface AwayHost {
 
 /** A chat whose work waits for the person's own decision. */
 export const waitsForPerson = (chat: Chat, waiting: number, tasks: Task[]): boolean =>
-  waiting > 0 || !!chat.recovery || chat.goal?.status === 'blocked' || tasks.some((t) => t.status === 'done' && t.worktree?.state === 'active')
+  waiting > 0 || !!chat.recovery || chat.goal?.status === 'blocked' || !!reviewsIn(tasks)
 
 export class Away {
   private presence: Presence

@@ -5,6 +5,7 @@ import type { Ctx } from './ctx'
 import { TRACE_KEEP_FILES, Tracer } from '../../src/main/trace'
 import { admitted, commandOf, doubtsOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, exitOf, factsOf, gapsIn, goalEvidence, inputLine, pathsOf, proofOf, redact, replySpan, runOf, runPassed, runSummary, runVerdict, type TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
+import { JOIN_NOTE } from '../../src/shared/join'
 
 // The execution trace and the evidence drawn from it.
 export default async function (c: Ctx): Promise<void> {
@@ -249,13 +250,15 @@ export default async function (c: Ctx): Promise<void> {
     same('an old record of a real run is read again: all skipped is not a pass, a real pass still is', [proof([fix, legacy('pnpm test', 'Tests  20 skipped (20)')]), proof([fix, legacy('pnpm test', 'Tests  14 passed (14)')])], [null, 'pass'])
 
     // A change made while a run was going, or recorded after it in the same millisecond, leaves it out of date.
-    const during = say([edit(T + 10, 'src/cart.ts'), step(T + 20, 'pnpm test', '14 passed', true, 15)])
+    const during = say([edit(T + 10, 'src/cart.ts'), step(T + 20, 'pnpm test', '14 passed', true, 15, 'bob')])
+    // Asked for in one message, an agent's edits and its check run one after the other, though the check's time counts from the asking.
+    same('an agent\'s own edits and check in one message: the check has seen them', proof([edit(T + 10, 'src/cart.ts'), step(T + 20, 'pnpm test', '14 passed', true, 15)]), 'pass')
     check('code changed while the tests ran: the pass is out of date, and says so', proofOf(during) === null && during.runs?.[0]?.state === 'stale' && during.uncertain.some((u) => u.what === 'Files changed after the last tests run' && /src\/cart\.ts changed while it was running/.test(u.detail || '')), JSON.stringify(during.uncertain))
     const otherAgent = say([step(T + 5, 'npx vitest run', '', true, 0), edit(T + 300, 'src/pay.ts'), step(T + 900, 'pnpm test', 'Tests  14 passed (14)', true, 800, 'bob')])
     same('a teammate\'s change during a long run leaves that run out of date', otherAgent.runs?.find((r) => r.command === 'pnpm test')?.state, 'stale')
     same('in the same millisecond, record order decides', [proof([step(T + 10, 'pnpm test', '14 passed'), edit(T + 10, 'src/cart.ts')]), proof([edit(T + 10, 'src/cart.ts'), step(T + 10, 'pnpm test', '14 passed')])], [null, 'pass'])
     same('a run that started after the change is current', [proof([edit(T + 10, 'src/cart.ts'), step(T + 50, 'pnpm test', '14 passed', true, 25)]), proof([edit(T + 10, 'src/cart.ts'), step(T + 50, 'pnpm test', '14 passed', true, 40)])], ['pass', 'pass'])
-    same('a wider run overlapped by a change does not cover an earlier failure', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 20, 'npx vitest run', '40 passed', true, 10)]), 'fail')
+    same('a wider run overlapped by a change does not cover an earlier failure', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 20, 'npx vitest run', '40 passed', true, 10, 'bob')]), 'fail')
     same('one that started after the change does', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 40, 'npx vitest run', '40 passed', true, 10)]), 'pass')
 
     // A task's latest status is where it stands: one taken up again after it failed or was stopped, and finished, is not unfinished.
@@ -502,6 +505,30 @@ export default async function (c: Ctx): Promise<void> {
     } else check("a moved agent's turn is recorded on the account it moved to", false, 'the demo team has no ChatGPT account')
   }
 
+  // A report that reaches the lead after it has put the work together is read, and nothing is done over. Each round
+  // over again wrote the same files again, and at the third the app stopped the reply for going in circles: a finished
+  // answer was then on record as interrupted. It takes reports that arrive one by one, as on a slow computer, so two
+  // are handed over here, each as the picture is written.
+  {
+    const late = hub.createChat({ cwd: c.work })
+    const at = hub['session'](late, lead)
+    const guard = at['loops']
+    const record = guard.record.bind(guard)
+    let reports = 0
+    let written = 0
+    guard.record = (name, input, failed, spare, wait) => {
+      if (name === 'Write' && /hero\.svg$/.test(String((input as { file_path?: unknown } | undefined)?.file_path))) {
+        written++
+        if (reports < 2 && at['runtime']!.steer!({ text: `${JOIN_NOTE}\n\n<task-result id="t${3 + reports}" title="Create the hero illustration">Done.</task-result>`, ref: `late${reports}`, origin: { kind: 'peer', name: 'the team' } })) reports++
+      }
+      return record(name, input, failed, spare, wait)
+    }
+    hub.send({ chatId: late.id, to: leadId, text: request })
+    await c.until('the team to finish beside late reports', () => hub.openChat(late.id).states.every((s) => s.phase === 'idle' && !s.queued) && !hub.tasksOf(late.id).some((t) => t.status === 'running' || t.status === 'queued') && c.rows(late).some((i) => i.kind === 'turn') && c.rows(late).some((i) => i.kind === 'assistant' && /tests pass/i.test(i.text)), 90_000)
+    const turns = c.rows(late).flatMap((i) => (i.kind === 'turn' ? [i.status] : []))
+    const stops = c.rows(late).flatMap((i) => (i.kind === 'notice' && /stopped this reply/.test(i.text) ? [i.text] : []))
+    check('a report read after the work is put together does not have it done over: the files are written once and the reply ends done', reports >= 1 && written === 1 && !stops.length && turns.every((s) => s === 'done'), JSON.stringify({ reports, written, turns, stops }))
+  }
   same('tracing never failed during these runs', hub.tracer.failures, 0)
 
   async function hasWriteNow(chatId: string): Promise<boolean> {

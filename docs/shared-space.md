@@ -22,7 +22,7 @@ How `src/main/duo` works, what it relies on, and why. The checks are in `scripts
 | GitHub, reads | 15 a second per repository recommended (same page) | One look every 45 s while somebody is here, else every 4 min |
 | GitHub, one object | 1 MB recommended, 100 MB enforced (same page) | A piece at most 40 MB, a file at most 20 MB, 150 MB kept per person |
 | GitLab.com | Free: 5,000 Git requests an hour ([rates](https://docs.gitlab.com/user/gitlab_com/rate_limits/)); push at most 5 GiB ([settings](https://docs.gitlab.com/user/gitlab_com/)) | Far below |
-| Actions, webhooks | Pushes of commits and tags are described, refs of one's own are not mentioned ([events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)); the workflow file is looked for in the pushed commit ([how](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)) | Our commits hold no workflow file, so nothing should run. This is a conclusion, not a test |
+| Actions, webhooks | Pushes of commits and tags are described, refs of one's own are not mentioned ([events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)); the workflow file is looked for in the pushed commit ([how](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)) | Our commits hold no workflow file, and nothing ran. Tried on 27 Dec 2026 with a real ref on a public GitHub repository: accepted, listed by `ls-remote`, fetchable with our refspec, no Actions run, not shown as a branch, can be deleted. GitHub only; GitLab is untested |
 | Deleting | Removed commits can stay reachable by their number ([page](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)) | This is why everything is sealed |
 | Prior use | git-bug keeps its data in refs of its own on ordinary remotes ([manual](https://man.archlinux.org/man/git-bug-push.1.en.txt), [article, 20 Aug 2026](https://nesbitt.io/2026/08/20/issues-in-the-repo.html)) | Same way |
 
@@ -38,10 +38,10 @@ How `src/main/duo` works, what it relies on, and why. The checks are in `scripts
 1. The project's Git remote, not a direct connection, is the main way: it also works when one computer is off. The direct line of 9.0 stays for notes and messages over one network.
 2. Whoever is in needs their own access to the repository. Ensemble never hands on a sign-in.
 3. No remote: one sentence, and the offer of a folder both can open (a network drive, a synced folder), or the direct line.
-4. Only a person takes a piece. Agents may put their part on the list, hand over, write, and propose a version for a clash. When an agent edits a file the other person is at, it is told so with the answer of that edit, as information (Claude and ChatGPT agents).
+4. Only a person gives and takes a piece. What an agent hands over waits in the tray "Going out" with its files and every change; Send gives exactly what was shown, and when a file or the people changed since, nothing leaves and the new state is shown. "Hand over" pressed by the person goes at once. Messages, notes and the list of work go at once. One piece or one join at a time writes into a project folder; the next one waits. Agents may put their part on the list, write, and propose a version for a clash. When an agent edits a file the other person is at, it is told so with the answer of that edit, as information (Claude and ChatGPT agents).
 5. The project as it stands is taken without asking only in the folder that was just made for it.
 6. Up to 7 people, although it is made for two.
 7. Presence is what was last heard ("here 3m ago"), not a promise: there is no server that could know better.
 
 ## Not there yet
-A nudge over one network so news arrives in a second instead of up to 45 s; what an agent hands over waiting in the tray "Going out" until its own person presses once (until then it goes at once); a real push to GitHub or GitLab; a Mac. Git older than 2.38 is told so in one sentence.
+A nudge over one network so news arrives in a second instead of up to 45 s; a try with GitLab; a Mac. Git older than 2.38 is told so in one sentence.

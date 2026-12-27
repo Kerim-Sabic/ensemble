@@ -134,7 +134,9 @@ export default async function points100(c: Ctx): Promise<void> {
     same('points100: the person hears of it once, at the end', told.filter((t) => / finished$/.test(t) && t.startsWith(lead.name)).length, 1)
 
     // A command the app itself runs for an agent (`run`) ends long after the step that started it.
-    const at = Date.now()
+    // Its commands lie behind us, as the end of a command always does: ones that ended 5 ms from now were not yet
+    // part of a look taken at once, so a computer quick enough to look within 5 ms found none of them.
+    const at = Date.now() - 1000
     const ended = (id: string, code: number, by = lead.id): void => hub.emit({ type: 'run', chatId: other0.id, run: { id, jobId: 'j', by, command: 'npm test', cwd: work, what: 'Tests', state: 'ended', size: 'light', again: true, queuedAt: at, startedAt: at, endedAt: at + 5, code, chatId: other0.id } } as Any)
     const other0 = hub.createChat({ cwd: work, title: 'Runs' }) as Chat
     const seen = async (): Promise<string[]> => { await h.tracer.flush(other0.id); return ((await hub.evidence(other0.id, { kind: 'since', from: at - 1 } as Any)).runs || []).map((r) => `${r.command} ${r.state}`) }
@@ -163,6 +165,21 @@ export default async function points100(c: Ctx): Promise<void> {
     os.add({ id: 'w1', kind: 'tool', ts: Date.now(), name: 'Edit', input: { file_path: 'src/a.ts' }, status: 'done' } as Any)
     await h.tracer.flush(old.id)
     const stale = await by(then)
+    // A part joins: nobody's step, and everything it may have touched is open again.
+    const early = Date.now()
+    await by(early)
+    await c.pause(20)
+    const copy = path.join(dir, 'joined')
+    fs.mkdirSync(copy, { recursive: true })
+    fs.writeFileSync(path.join(copy, 'whole.json'), '{"a":1}')
+    hub.engine.jobs.set(hub.engine.jobs.lastOf(old.id)!.id, { result: { branch: 'b', copy, from: 'main', base: 'x', sha: 'y' } })
+    h.engine.proof.joined(hub.engine.jobs.lastOf(old.id)!, 't1', ['src/b.ts'])
+    const reopened = hub.engine.jobs.lastOf(old.id)!.points[0].state
+    const older = await by(early)
+    const newer = await by(Date.now() + 1)
+    const inCopy = String(await h.engine.proof.job(os, { do: 'prove', prove: { point: 'p1', kind: 'file', ref: 'whole.json' } }))
+    const said2 = [reopened, older, newer, inCopy]
+    same('points100: after a join only what was seen since counts, and files are looked for in the joined result', said2, ['open', 'p1 is not proven: something was added since: run it again', 'p1 is proven.', 'p1 is proven.'])
     hub.engine.use({ runs: real })
     same('points100: a run from before the job or before the last change proves nothing', [before, fine, stale], ['p1 is not proven: it ran before this work began: run it again', 'p1 is proven.', 'p1 is not proven: files changed after it: run it again'])
 

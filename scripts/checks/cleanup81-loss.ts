@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { WorkCopies, type CopiesHost } from '../../src/main/copies'
 import * as clean from '../../src/main/worktree-clean'
 import type { Known, RemoveHooks, TaskNote } from '../../src/main/worktree-clean'
@@ -61,20 +62,39 @@ function appAt(root: string, name: string, over: Partial<CopiesHost>): WorkCopie
 
 /** The longest time the main thread was held while `f` ran, by a timer that should fire every 2 ms. */
 export async function longestBlock(f: () => Promise<unknown>): Promise<number> {
-  let last = performance.now()
-  let worst = 0
+  // A second clock on a thread of its own. Where both stand still, the whole computer did, and nothing here held anything.
+  // Windows wakes a timer every 16 ms or so: only what is longer than that counts as standing still.
+  const other = new Worker(`
+    const { parentPort } = require('node:worker_threads')
+    const held = []
+    let last = Date.now()
+    setInterval(() => { const now = Date.now(); if (now - last > 24) held.push([last + 16, now]); last = now }, 2)
+    parentPort.on('message', () => { parentPort.postMessage(held) })
+    parentPort.postMessage('up')`, { eval: true })
+  const heard = <T>(): Promise<T> => new Promise((r) => other.once('message', r))
+  await heard()
+  const mine: [number, number][] = []
+  let last = 0
   const beat = (): void => {
-    const now = performance.now()
-    worst = Math.max(worst, now - last - 2)
+    const now = Date.now()
+    if (now - last > 6) mine.push([last, now])
     last = now
   }
   await new Promise((r) => setTimeout(r, 20))
-  last = performance.now()
+  last = Date.now()
   const timer = setInterval(beat, 2)
-  await f()
-  beat()
-  clearInterval(timer)
-  return worst
+  try {
+    await f()
+    beat()
+    clearInterval(timer)
+    const said = heard<[number, number][]>()
+    other.postMessage('?')
+    const all = await said
+    return Math.max(0, ...mine.map(([a, b]) => b - a - 2 - all.reduce((n, [c, d]) => n + Math.max(0, Math.min(b, d) - Math.max(a, c)), 0)))
+  } finally {
+    clearInterval(timer)
+    await other.terminate()
+  }
 }
 
 /**

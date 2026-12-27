@@ -10,6 +10,7 @@ import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, ty
 import { runGit } from '../worktrees'
 import { firstPage as firstWeek, isWeekly, layWeeks, wantsButton, weeklySteps } from './demo-button'
 import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
+import { DEMO_WAYS, DEMO_WAYS_FIX, DEMO_WAYS_MIX } from './demo-ways'
 import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
@@ -251,6 +252,9 @@ const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 /** The small question the demo knows the answer to. */
 const NEWSLETTER = /(?:^|\n)which day is best to send a newsletter\?\s*(?:$|\n)/i
 
+/** Asked in a shared project of the demo: hand these files to the other person under this name. */
+const GIVES = /(?:^|\n)Hand over ([^:\n]{1,200}): ([^\n<]{1,100})/
+
 export class DemoRuntime implements AgentRuntime {
   /** Folders whose failing test cannot be repaired by the scripted team. */
   private static stays = new Map<string, boolean>()
@@ -261,6 +265,8 @@ export class DemoRuntime implements AgentRuntime {
   private steerIn: TurnInput[] = []
   private disposed = false
   private turn = 0
+  /** The reply in which the lead put the work together, and what it said then. */
+  private together?: { turn: number; text: string }
   private plan: Step[] = PLAN.map((s) => ({ ...s }))
   private used = 18000
   /** Whether the turn in progress wrote files, which is what gives it an undo point. */
@@ -519,6 +525,12 @@ export class DemoRuntime implements AgentRuntime {
     return this.said('The page for week 48 is ready to print: **weekly-w48.html**. It has the total, each day, each shop and the best sellers.')
   }
 
+  /** "Hand over src: Name" in a shared project: the agent's own tool, and then the person's tray. */
+  private async gives(text: string): Promise<string> {
+    const [, files, title] = GIVES.exec(text)!
+    return this.said(await this.call('shared_work', { do: 'offer', title: title.trim(), files: files.split(/[ ,]+/).filter(Boolean), summary: 'Looked through and tried in the browser.' }))
+  }
+
   /** The saved steps of that job, through the same tool as a real agent. The app then really runs them. */
   private async handsOver(): Promise<string> {
     await this.think('What changes next time is the file. The rest can be saved.', 600)
@@ -540,6 +552,22 @@ export class DemoRuntime implements AgentRuntime {
     this.emit({ type: 'tool-end', id, output: out, isError: typeof answer !== 'string' && answer.isError === true })
     this.joinedIn()
     return out
+  }
+
+  /** Three versions to choose from, one repaired on the way; and the mix of two of them. */
+  private async versions(text: string): Promise<string> {
+    if (text.includes('This message mixes them')) {
+      await this.think('The first stays as it is, and only the colours of the third come over.', 900)
+      await this.call('three_versions', DEMO_WAYS_MIX(Number(/as picture (\d)/.exec(text)?.[1] || 4)))
+      return this.said('The mix stands beside the others.')
+    }
+    const take = /\btake the (first|second|third)\b/i.exec(text)?.[1]
+    if (take) return this.said(await this.call('three_versions', { take: ['first', 'second', 'third'].indexOf(take.toLowerCase()) + 1 }))
+    if (!text.includes('<three-ways>')) return this.said('All right.')
+    await this.think('Three different ideas: the name, the opening hours, the cup.', 900)
+    const said = await this.call('three_versions', DEMO_WAYS)
+    if (/text lies on other text/.test(said)) await this.call('three_versions', DEMO_WAYS_FIX)
+    return this.said('Three versions stand side by side. Take the one you like.')
   }
 
   /** Marks steps of the plan and shows the updated list. */
@@ -643,7 +671,8 @@ export class DemoRuntime implements AgentRuntime {
             'Next, compare the first reveal, camera moves and sound cues against a typical upload. ' +
             'This demo used invented counts. No channel was opened, no footage was watched and no skill was saved.'
           )
-        } else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
+        } else if (this.isLead && GIVES.test(input.text)) last = await this.gives(input.text)
+        else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
         else if (this.isLead && isWeekly(input.text)) last = await this.weekly()
         else if (this.isLead) last = await this.leadTurn(input)
         else {
@@ -723,6 +752,50 @@ export class DemoRuntime implements AgentRuntime {
     const text = pick ? `Going with the ${pick} voice for the narration.` : 'No voice chosen yet. Say which one when you are ready.'
     await this.say(text)
     return text
+  }
+
+  /** A command of a few minutes that holds the agent up, unless the person has it go on without waiting. */
+  private slow: { id: string; job?: string; free(how: 'aside' | 'over' | 'ended'): void } | null = null
+  private async longTests(): Promise<string> {
+    await this.say('I am running the whole test suite before I change anything.')
+    const id = uid('t')
+    this.emit({ type: 'tool-start', id, name: 'Bash', input: { command: 'npm run test:all', description: 'The whole test suite', timeout: 600_000 } })
+    const how = await new Promise<'aside' | 'over' | 'ended'>((free) => {
+      this.slow = { id, free }
+      const t = setTimeout(() => free('over'), 300_000 / SPEED)
+      t.unref?.()
+      this.wakers.add(() => free('ended'))
+    })
+    if (this.stopped) throw new Stopped()
+    const out = how === 'aside' ? 'Running in the background. You hear when it ends.' : how === 'over' ? '412 passed' : 'Ended by the person.'
+    this.emit({ type: 'tool-end', id, output: out, isError: how === 'ended' })
+    if (how !== 'aside') {
+      this.slow = null
+      await this.say(how === 'over' ? 'All 412 tests pass.' : 'The tests were stopped, so I go on without them.')
+      return 'Done with the tests.'
+    }
+    const job = (this.slow!.job = uid('b'))
+    this.emit({ type: 'background', helpers: [], jobs: [{ id: job, by: id, type: 'local_bash', what: 'The whole test suite' }] })
+    await this.say('Going on without waiting. While the tests run, I look at how the prices are put together.')
+    await this.tool('Read', { file_path: path.join(this.o.cwd, 'src/pricing/total.ts') }, 'export const total = …', 2500)
+    const text = 'The price code is read, and the tests are still running. I finish when they are over.'
+    await this.say(text)
+    return text
+  }
+  async setAside(step: string): Promise<boolean> {
+    if (this.slow?.id !== step || this.slow.job) return false
+    this.slow.free('aside')
+    return true
+  }
+  async endJob(id: string): Promise<boolean> {
+    const s = this.slow
+    if (!s || (s.id !== id && s.job !== id)) return false
+    if (!s.job) s.free('ended')
+    else {
+      this.slow = null
+      this.emit({ type: 'background', helpers: [], jobs: [], over: { by: s.id, id, how: 'cut', said: '' } })
+    }
+    return true
   }
 
   /**
@@ -1425,11 +1498,13 @@ export class DemoRuntime implements AgentRuntime {
     }
     if (input.text.startsWith('Note from the app: your program stopped answering')) return this.said('I am back, and carrying on where I was.')
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
+    if (input.origin.kind === 'human' && /whole test suite/i.test(input.text)) return this.longTests()
     if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
     // "Add the yearly discount, with a test": its own test fails first, and the app has it repaired. "… from the old price list": it stays failed.
     if (/<repair round=/.test(input.text) || (input.origin.kind === 'human' && /yearly discount\b[^\n]*\btest/i.test(input.text))) return this.leftFailed(input)
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
+    if (input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'three_versions') && /<(?:three-ways|versions)>/.test(input.text)) return this.versions(input.text)
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
     if (input.origin.kind === 'human' && /opening page/i.test(input.text) && decideIntent(input.text) === 'on') return this.choosing()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.
@@ -1467,6 +1542,9 @@ export class DemoRuntime implements AgentRuntime {
         await this.say(text)
         return text
       }
+      // Once in a reply: a report read after that changes nothing. Doing it all again would write the same files again,
+      // and the app stops a reply that gives one file the same edit a third time.
+      if (this.together?.turn === this.turn) return this.together.text
       await this.mark(finished, [5])
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
       // The page gets better first, so the tests cover what is handed over.
@@ -1511,6 +1589,7 @@ export class DemoRuntime implements AgentRuntime {
         "```ts\nexport async function createCheckout(plan: Plan) {\n  return post<Session>('/api/checkout', { plan })\n}\n```\n\n" +
         'One thing to decide: the annual discount is set to 20%. Say the word if you want a different number.'
       await this.say(text)
+      this.together = { turn: this.turn, text }
       return text
     }
     // "On my computer, ..." shows an agent working an app on the (pretend) desktop.

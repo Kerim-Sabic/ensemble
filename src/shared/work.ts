@@ -230,7 +230,7 @@ export const beyondCard = (gaps: Gap[]): Gap[] => gaps.filter((g) => !ON_CARD.in
  * What one doubt on the card under an answer leads to. Fixed words like every move here: the doubt itself is never in
  * them, so nothing an agent or a page wrote can go out as the person's own words. Null: nothing sensible to ask.
  */
-export function moveFor(d: Doubt, looking: boolean): { label: string; prompt: string } | null {
+export function moveFor(d: Doubt, looking: boolean): { label: string; prompt: string; /** The app does it at a press (Repairs.now); the words are for where it cannot. */ now?: true } | null {
   const who = (d.by || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40)
   switch (d.kind) {
     case 'unfinished':
@@ -238,7 +238,7 @@ export function moveFor(d: Doubt, looking: boolean): { label: string; prompt: st
     case 'failed':
       return looking
         ? { label: 'Find out why', prompt: 'The last check failed. Without changing any files, as I asked, find the cause and tell me what it is and what shows it.' }
-        : { label: 'Fix it', prompt: 'The last check failed. Find the cause and fix it, run it again after your last change, and tell me exactly what it showed.' }
+        : { label: 'Fix it', now: true, prompt: 'The last check failed. Find the cause and fix it, run it again after your last change, and tell me exactly what it showed.' }
     case 'gap': {
       const found = `what ${who ? `${who}’s` : 'the'} review found open`
       return looking

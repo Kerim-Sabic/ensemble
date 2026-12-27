@@ -4,6 +4,7 @@ import { COVERED, NOT_COVERED, outLine, outName, outShown, takenBack, waitingIn,
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { Button, Modal } from '../ui'
+import { PieceFiles } from '../duo/Files'
 
 const NO_ITEMS: OutItem[] = []
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
@@ -41,6 +42,14 @@ function Thing({ item, live, busy, act }: { item: OutItem; live: boolean; busy: 
           {item.files.map((f) => <li key={f.path} className="flex items-center gap-1.5" title={f.path}><Paperclip aria-hidden className="size-3 shrink-0 text-ink-3" /><span className="truncate">{f.path.split(/[\\/]/).pop()}</span><span className="shrink-0 text-ink-3">{size(f.size)}</span></li>)}
         </ul>
       )}
+      {item.piece && (
+        <div className="mt-2">
+          <p className="text-[12px] text-ink-3">{item.piece.files.length === 1 ? 'One file. Press it to see what changes.' : `${item.piece.files.length} files. Press one to see what changes in it.`}</p>
+          <ul aria-label="Files that go" className="mt-1 max-h-[340px] overflow-y-auto rounded-[9px] bg-surface-2">
+            <PieceFiles files={item.piece.files} of={item.digest} read={(f) => api.space('held', item.chatId, item.id, f)} />
+          </ul>
+        </div>
+      )}
       {s.hidden > 0 && <p className="mt-2 flex items-start gap-1.5 text-[12px] text-warn"><TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />{s.hidden === 1 ? 'It holds a character that cannot be seen' : `It holds ${s.hidden} characters that cannot be seen`}, shown here as ▯.</p>}
       {waits ? (
         <>
@@ -49,7 +58,7 @@ function Thing({ item, live, busy, act }: { item: OutItem; live: boolean; busy: 
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <Button size="sm" variant="primary" disabled={!live || busy} onClick={act.send} aria-label={`Send: ${outLine(item)}`}>{item.by === 'agent' ? 'Let it send this' : 'Send'}</Button>
             <Button size="sm" variant="ghost" disabled={!live || busy} onClick={act.drop} aria-label={`Do not send: ${outLine(item)}`}>Don’t send</Button>
-            {item.by !== 'social' && item.what !== 'money' && item.what !== 'delete' && (sure
+            {item.by !== 'social' && item.by !== 'duo' && item.what !== 'money' && item.what !== 'delete' && (sure
               ? <span className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-2">Every “{item.tool}” over {item.serviceName} then goes at once.<Button size="sm" onClick={() => { setSure(false); act.allow() }}>Allow</Button><Button size="sm" variant="ghost" onClick={() => setSure(false)}>No</Button></span>
               : <button type="button" className="ml-auto text-[12px] text-ink-3 hover:text-ink hover:underline" onClick={() => setSure(true)}>Always let this kind go</button>)}
           </div>
@@ -80,6 +89,8 @@ export function OutTray() {
   const items = view?.items || NO_ITEMS
   const waiting = waitingIn(view)
   const ids = waiting.map((i) => i.id).join()
+  // A thing that became another one in its place counts as just appeared, too.
+  const shown = waiting.map((i) => i.digest).join()
   const was = useRef(false)
   useEffect(() => {
     if (!open) { was.current = false; return }
@@ -90,7 +101,7 @@ export function OutTray() {
     setLive(false)
     const t = setTimeout(() => setLive(true), 700)
     return () => clearTimeout(t)
-  }, [open, ids])
+  }, [open, ids, shown])
   if (!open) return null
   const here = order.map((id) => items.find((i) => i.id === id)).filter((i): i is OutItem => !!i)
   const past = items.filter((i) => !order.includes(i.id) && i.state !== 'waiting').sort((a, b) => (b.done || b.at) - (a.done || a.at)).slice(0, 30)

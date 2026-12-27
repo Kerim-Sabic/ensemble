@@ -90,7 +90,7 @@ export function Workspace() {
   const view = useStore((s) => s.view)
   const chatId = useStore((s) => s.chatId)
   const [measure, area] = useMeasured<HTMLElement>()
-  const picked = useStage((s) => s.width)
+  const picked = useStage((s) => s.width ?? (s.wide ? 0 : null))
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
 

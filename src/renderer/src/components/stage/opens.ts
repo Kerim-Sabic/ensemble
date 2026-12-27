@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { atWork, leadOf, agentKey, useChatAgents, useStore } from '@/store'
+import { atWork, leadOf, agentKey, useStore } from '@/store'
 import { nextStage, PATIENCE, ROOM_FOR_BOTH, unnamed, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
 import { citesOf, webCount } from '../sources/cites'
 import { useAsk } from '../live/asks'
 import { freshLook, useLiveUi } from '../live/ui'
 import { useStage } from './state'
+import { useWays } from '../ways/state'
 
 /** Steps after which work is worth watching even when nothing was written or handed out. */
 const MANY = 5
@@ -57,10 +58,10 @@ const SETTLE = 1200
 
 /** Whether anything is under way in this chat, and stays so through the short gaps between one agent and the next. */
 export function useWorking(chatId: string | null): boolean {
-  const states = useChatAgents(chatId)
+  const busy = useStore((s) => !!chatId && Object.values(s.agents).some((st) => st.chatId === chatId && atWork(st)))
   const out = useStore((s) => !!(chatId && s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued')))
   const ask = useAsk(chatId)
-  const now = out || !!ask || Object.values(states).some(atWork)
+  const now = out || !!ask || busy
   const [was, setWas] = useState<string | null>(null)
   useEffect(() => {
     if (now) return setWas(chatId)
@@ -110,7 +111,11 @@ export function useOpensItself(chatId: string | null, area: number): void {
   const thing = useStore((s) => (chatId ? s.things[chatId] : undefined))
   const made = thing && thing.state !== 'growing' && thing.at >= since && since > 0 ? thing : undefined
   const found = worthShowing(result, since)
-  const shown = useMemo(() => (made && made.kind !== 'answer' ? { at: made.at } : found), [made, found])
+  const ways = useWays(chatId)?.item.ways?.at || 0
+  const shown = useMemo(() => {
+    const last = made && made.kind !== 'answer' ? { at: made.at } : found
+    return ways > (last?.at || 0) ? { at: ways } : last
+  }, [made, found, ways])
   const sourced = useSourced(chatId, on && !working && !shown && (view === 'live' || (view === 'result' && opened)))
 
   // Looking at the result is seeing it.

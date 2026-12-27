@@ -68,11 +68,12 @@ const within = (dir: string, p: string): boolean => {
 }
 
 /** Why this folder can never have a way back, or null. */
-export function refused(root: string, data: string, home = os.homedir()): string | null {
+/** `own`: folders for a person's projects that lie within the app's data. Only the demo has any: its Documents. */
+export function refused(root: string, data: string, home = os.homedir(), own: string[] = []): string | null {
   const full = path.resolve(root)
   if (path.parse(full).root === full) return 'This is a whole drive.'
   if (within(full, home)) return 'This is your home folder, or holds it.'
-  if (within(data, full) || within(full, data)) return 'This folder holds the app’s own data.'
+  if (within(full, data) || (within(data, full) && !own.some((dir) => within(dir, full)))) return 'This folder holds the app’s own data.'
   try { if (!fs.statSync(full).isDirectory()) return 'The folder is not there.' } catch { return 'The folder is not there.' }
   return null
 }
@@ -143,6 +144,7 @@ export interface TakeOptions {
   budget?: number
   data: string
   home?: string
+  own?: string[]
   /** Looked at even where the rules now leave them out: a request can change the rules. */
   also?: string[]
   /** Asked now and then, so that other work can go first; a background reading waits here. */
@@ -152,7 +154,7 @@ export interface TakeOptions {
 export async function take(store: Store, folder: string, opts: TakeOptions): Promise<Picture> {
   const started = Date.now()
   const budget = opts.budget ?? BUDGET_MS
-  const why = refused(folder, opts.data, opts.home)
+  const why = refused(folder, opts.data, opts.home, opts.own)
   if (why) throw new NoWayBack(why)
   const root = path.resolve(folder)
   const repo = inGit(root)

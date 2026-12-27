@@ -457,7 +457,11 @@ export class Join implements JoinPart {
   /** One folder, no copies: the ones who write take turns. */
   holdTask(task: Task, _job: Job | null, note?: string): boolean {
     if (!this.writesHere(task)) return false
-    const other = this.host.tasks(task.chatId).find((t) => t.id !== task.id && t.status === 'running' && this.writesHere(t))
+    const all = this.host.tasks(task.chatId)
+    // Whoever handed this out waits for it: their own part, and the one above it, must not hold it up, or nobody ever goes on.
+    const above = new Set<string>()
+    for (let t = all.find((x) => (task.parentTaskId ? x.id === task.parentTaskId : x.status === 'running' && x.to === task.from)); t && !above.has(t.id); t = all.find((x) => x.id === t!.parentTaskId)) above.add(t.id)
+    const other = all.find((t) => t.id !== task.id && t.status === 'running' && !above.has(t.id) && this.writesHere(t))
     if (!other) {
       this.turns.delete(`${task.chatId}:${task.id}`)
       return false
@@ -508,7 +512,8 @@ export class Join implements JoinPart {
     if (result) {
       const mine: { why?: string } = {}
       const files = await this.host.bringIn(chat, { task: job.id, agent: 'Ensemble' }, async () => {
-        const r = await this.intoTheirs(job, chat)
+        // It may have waited its turn: a stop, or another press, counts.
+        const r = this.engine.jobs.get(job.id)?.state === 'ready' ? await this.intoTheirs(job, chat) : 'This job is not waiting to be taken any more. Nothing was changed.'
         if (typeof r === 'string') { mine.why = r; return null }
         return r
       })

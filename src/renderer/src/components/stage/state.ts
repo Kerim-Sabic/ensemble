@@ -12,6 +12,8 @@ interface StageUi {
   full: boolean
   /** Work goes on and the bench says who does what: the rest of the window steps back until it is pointed at. */
   calm: boolean
+  /** Versions stand side by side and need the room: the chat is as narrow as it goes, unless the person set its width. */
+  wide: boolean
   /** The chat's width as the person dragged it. */
   width: number | null
   /** What the person did with the stage in each chat, until they send the next request there. */
@@ -40,6 +42,7 @@ export const useStage = create<StageUi>((set) => ({
   room: false,
   full: false,
   calm: false,
+  wide: false,
   width: typeof localStorage === 'undefined' ? null : saved(),
   held: {},
   opened: {},

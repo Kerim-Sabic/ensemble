@@ -8,23 +8,26 @@ import { cn } from '@/lib/util'
 import { useStore } from '@/store'
 import { useTime } from '../time/state'
 import { usePins } from '../result/engine'
-import { ResultView } from '../result/ResultView'
+import { ResultView, type Says } from '../result/ResultView'
 import { takeStep } from '../thing/act'
 import { Sheet } from '../thing/ThingPicture'
 import { Crew, SafeToLeave, Start, useRequest, useSince } from './Growing'
 import { useUnnamed, useWorking } from './opens'
 import { useStage } from './state'
+import { useTakenLine, useWaysOnStage } from '../ways/state'
+import { WaysStage } from '../ways/WaysStage'
 import '../thing/thing.css'
 
 /** A thing this new has just come. */
 const JUST = 6_000
 
-function Head({ thing, working }: { thing: Thing; working: boolean }) {
+function Head({ thing, working, says }: { thing: Thing; working: boolean; says: Says }) {
   const since = useSince(thing.chatId)
   const [fresh] = useState(() => Date.now() - thing.at < JUST)
   // The last good one is only spoken of while it is the one on show.
   const then = !!useTime(thing.chatId).at
-  const line = thing.older && !then ? 'The newest version does not open well.' : thing.line
+  const taken = useTakenLine(thing.chatId)
+  const line = thing.older && !then ? 'The newest version does not open well.' : taken || thing.line
   // The one step stands at the edge, and what else there is comes in to its left: how wide it is, is told to them.
   const step = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
@@ -50,7 +53,8 @@ function Head({ thing, working }: { thing: Thing; working: boolean }) {
       <header className="wb-head" data-wb-head="grows">
         <div className="wb-words">
           <div className="wb-top"><h2 title={thing.headline} role="status">{thing.headline}</h2><SafeToLeave chatId={thing.chatId} since={since} /></div>
-          <Crew chatId={thing.chatId} />
+          {/* Each new version is seen as it comes; who is at work on it stays said. */}
+          {says && !says.came ? <p key={says.id} className="rv-line" data-rv-line>{says.text}</p> : <Crew chatId={thing.chatId} />}
         </div>
       </header>
     )
@@ -58,7 +62,7 @@ function Head({ thing, working }: { thing: Thing; working: boolean }) {
     <header className="wb-head" data-fresh={fresh || undefined} data-wb-head>
       <div className="wb-words" role="status">
         <h2 title={thing.headline}>{thing.headline}</h2>
-        {line && <p title={line}>{line}</p>}
+        {says ? <p key={says.id} className="rv-line" data-rv-line>{says.text}</p> : line && <p title={line}>{line}</p>}
       </div>
       <button ref={step} type="button" className="th-step" onClick={() => void takeStep(thing)}>{thing.step.label}</button>
     </header>
@@ -125,6 +129,7 @@ export function Workbench({ chatId }: { chatId: string }) {
   // Asked for something else that is on show: that is what they see, until the next job ends.
   const [other, setOther] = useState('')
   const [shows, setShows] = useState('')
+  const [says, setSays] = useState<Says>(null)
   const key = thing ? `${thing.shownId || thing.kind}|${thing.at}` : ''
   useEffect(() => { if (want && (plain || onTheWay)) setOther(key) }, [want, plain, onTheWay, key])
 
@@ -139,6 +144,8 @@ export function Workbench({ chatId }: { chatId: string }) {
     if (!usePins.getState().want) usePins.setState({ want: { chatId, shownId: thing.shownId, v: thing.older ? thing.version : undefined } })
   }, [chatId, turn, thing, onTheWay])
 
+  const ways = useWaysOnStage(chatId, over && thing?.shownId ? thing.at : 0)
+  if (ways) return <WaysStage key={ways.item.id} chatId={chatId} item={ways.item} />
   if (working && (!thing?.shownId || onTheWay) && (!key || other !== key) && !want) return <Start chatId={chatId} request={request} part={onTheWay ? thing : null} />
   if (plain && !working && other !== key) return <Plain key={key} thing={thing} others={others} onOthers={() => setOther(key)} />
   // Something else of the chat is looked at: the sentence is not about that one.
@@ -146,8 +153,8 @@ export function Workbench({ chatId }: { chatId: string }) {
   const head = !!thing?.shownId && (!shows || shows === thing.shownId)
   return (
     <div className={cn('wb')} data-step={head ? (grows ? 'grows' : thing.step.do) : undefined}>
-      {head && <Head key={grows ? 'grows' : key} thing={thing} working={grows} />}
-      <ResultView chatId={chatId} onShows={setShows} />
+      {head && <Head key={grows ? 'grows' : key} thing={thing} working={grows} says={says} />}
+      <ResultView chatId={chatId} onShows={setShows} heard={head} onSays={setSays} />
     </div>
   )
 }

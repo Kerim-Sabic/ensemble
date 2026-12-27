@@ -66,9 +66,3 @@ export function supplyWords(s: Supply, clock: (ts: number) => string, coveredBy?
   if (s.state === 'low') return `Running low${cover}`
   return coveredBy ? `Covered by ${coveredBy}` : ''
 }
-
-/** The one line the chat shows when a teammate took over as lead by itself. */
-export function handoverLine(next: string, prev: string, why: 'out' | 'low', until: number | null, clock: (ts: number) => string): string {
-  const what = why === 'out' ? `${prev} ran out of usage` : `${prev} is about to run out of usage`
-  return `${next} took over as lead: ${what}.${until ? ` ${prev} is back at ${clock(until)}.` : ''}`
-}
