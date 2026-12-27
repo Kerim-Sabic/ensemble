@@ -5,6 +5,7 @@ import { sizeWords } from '@shared/work-copies'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { Button, Spinner, Toggle } from '../ui'
+import { RecordsPart } from './Records'
 
 
 const MONTH = 30 * 86_400_000
@@ -201,6 +202,7 @@ export function StoragePanel() {
         {!v.looking && <Button size="sm" variant="ghost" onClick={() => void api.storageView(true)}><RefreshCw aria-hidden className="size-3.5" /> Look again</Button>}
       </div>
 
+      <RecordsPart />
       {again.length > 0 && <Group title="Comes back by itself" note="Other programs keep these to be faster. Each is cleaned with the program’s own command. “Always” does it by itself once a week, when nobody works.">{again.map((p) => <CacheRow key={p.id} p={p} />)}</Group>}
       {yours.length > 0 && <Group title="Yours to decide" note="Ensemble never touches these by itself, whatever access it has.">{yours.map((p) => <PileRow key={p.id} p={p} others={v.others} />)}</Group>}
       {rest.length > 0 && <Group title="The rest">{rest.map((p) => <PileRow key={p.id} p={p} others={v.others} />)}</Group>}

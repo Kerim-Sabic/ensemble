@@ -204,6 +204,7 @@ import { copyNeeds } from './storage/copy-needs'
 import { FullNotes } from './storage/hold'
 import { projectNameOf } from '@shared/storage'
 import { Storage, type Keeping, type StorageHost } from './storage/storage'
+import type { RecordsLike } from './storage/records-demo'
 import { below } from './safe/lies'
 import { docAt, docHref, type OpenedDoc } from '@shared/docs'
 import { DiskMap, type MapHost } from './storage/map'
@@ -1387,6 +1388,8 @@ export class Hub implements SessionHost {
     setTimeout(() => { this.kept.tidy(); void tidyRehearsals(this.dataDir) }, 60_000).unref?.()
     this.saver.outside.attach(this.storage)
     this.storage.start()
+    // Packing that was cut off is put right in a quiet minute; a chat that goes on before that does it itself.
+    if (fs.existsSync(path.join(this.dataDir, 'records'))) setTimeout(() => void this.records().catch(() => undefined), 60_000).unref()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
     if (!this.host.demo && !process.env.ENSEMBLE_NO_SAVER) this.warm.start()
@@ -2074,6 +2077,7 @@ export class Hub implements SessionHost {
   }
 
   async deleteChat(id: string): Promise<void> {
+    await this.recordsGone(id)
     this.engine.stop(id)
     this.quiet.set(id, Symbol())
     this.side.forget(id)
@@ -2905,7 +2909,7 @@ export class Hub implements SessionHost {
       return this.accounts.isReady(lead.id) ? null : `${lead.name} is not signed in, so it cannot answer now.`
     },
     // A lead that took over and has not been told what happened yet has nothing worth copying; Gemini's and Grok's programs copy nothing.
-    copyOf: (chat, lead) => (attendedOnly(lead.provider) || chat.handoff ? null : chat.sessions[lead.id]?.providerSessionId || null),
+    copyOf: (chat, lead) => (attendedOnly(lead.provider) || chat.handoff || this.isPacked(chat.sessions[lead.id]?.providerSessionId) ? null : chat.sessions[lead.id]?.providerSessionId || null),
     runtime: (chat, lead, host, copy) => this.sideRuntime(chat, lead, host, copy),
     closed: (chat) => this.toolServer.unregister(`side:${chat.id}`),
     facts: (chat, lead) => this.sideFacts(chat, lead),
@@ -3044,6 +3048,7 @@ export class Hub implements SessionHost {
     const services = had?.providerSessionId ? had.services : this.guard.unattended(chat) ? undefined : this.opened.get(session.key) || []
     this.opened.delete(session.key)
     if (chat.sessions[session.account.id]?.providerSessionId === id) return
+    if (this.keepsRecords(session.account)) void this.records().then((r) => r.note(id, chat.id), () => undefined)
     // A new conversation id is a conversation that starts here, so its running cost starts at 0. A
     // fork carries the cost its copied transcript saved, which is not known, so it starts unknown.
     const forked = !!chat.sessions[session.account.id]?.fork
@@ -11218,6 +11223,48 @@ ${task.brief}`.slice(0, 3000)
     }))
   }
   private diskOf?: DiskMap
+  /** The conversations the agents' own programs keep: how large, whose, and packed when the person says so. Loaded when first needed. */
+  records(): Promise<RecordsLike> {
+    // The scripted team shows invented ones; a check brings a home of its own.
+    if (this.host.demo && !this.host.elsewhereHome) return (this.recordsOf ??= import('./storage/records-demo').then((m) => m.demoRecords(() => this.emit({ type: 'storage' }))))
+    return (this.recordsOf ??= import('./storage/records').then(({ Records, recordsWorker }) => new Records({
+      dataDir: this.dataDir, worker: recordsWorker(), homes: () => this.recordHomes(), free: (at) => this.storage.freeAt(at), changed: () => this.emit({ type: 'storage' }),
+      chats: () => [...this.chats.values()].map((c) => {
+        const all = Object.values(c.sessions || {}).filter((s) => s.providerSessionId)
+        return { id: c.id, title: c.title, at: c.updatedAt, ids: all.filter((s) => !s.fork).map((s) => s.providerSessionId!), borrowed: all.filter((s) => s.fork).map((s) => s.providerSessionId!), busy: this.goesOn(c) }
+      }),
+    })))
+  }
+  private recordsOf?: Promise<RecordsLike>
+  /** Work is under way in it, or it will go on without the person. */
+  private goesOn(c: Chat): boolean {
+    return !!c.pinned || !!c.recovery || !!c.loops?.length || !!c.watchId || c.goal?.status === 'active' || this.engine.waits(c.id) || this.sessionsOf(c.id).some((s) => s.busy || s.hasProgram || s.state.queued > 0) || (this.tasks.get(c.id) || []).some((t) => t.status === 'running' || t.status === 'queued')
+  }
+  private async recordHomes(): Promise<{ dir: string; kind: 'claude' | 'codex' }[]> {
+    const home = this.elsewhereHome
+    const names = await fs.promises.readdir(home).catch(() => [] as string[])
+    const there = names.flatMap((n) => { const kind = /^\.(claude|codex)(-|$)/.exec(n)?.[1] as 'claude' | 'codex' | undefined; return kind ? [{ dir: path.join(home, n), kind }] : [] })
+    const own = this.host.demo ? [] : this.accounts.accounts.flatMap((a) => (a.configDir && (a.provider === 'claude' || a.provider === 'chatgpt') ? [{ dir: a.configDir, kind: a.provider === 'claude' ? ('claude' as const) : ('codex' as const) }] : []))
+    return [...there, ...own]
+  }
+  private keepsRecords(a: Account): boolean {
+    return (a.provider === 'claude' || a.provider === 'chatgpt') && (!this.host.demo || !!this.host.elsewhereHome)
+  }
+  /** One look at one name: asked at every start of an agent's program. */
+  private isPacked(id?: string): boolean {
+    return !!id && /^[\w-]+$/.test(id) && fs.existsSync(path.join(this.dataDir, 'records', `${id}.json`))
+  }
+  unpack(session: AgentSession): Promise<string | undefined> | undefined {
+    const id = session.chat.sessions[session.account.id]?.providerSessionId
+    return this.isPacked(id) ? this.records().then((r) => r.back(id!)) : undefined
+  }
+  /** On disk before the chat goes, or nobody knows later that they were ours. */
+  private async recordsGone(id: string): Promise<void> {
+    const chat = this.chats.get(id)
+    const ids = Object.values(chat?.sessions || {}).flatMap((s) => (s.providerSessionId && !s.fork ? [s.providerSessionId] : []))
+    if (!chat || !ids.length || (this.host.demo && !this.host.elsewhereHome)) return
+    await this.records().then((r) => r.gone(id, ids, chat.updatedAt)).catch((e: Error) => console.error('[records]', e.message))
+  }
   diskWith: Partial<MapHost> = {}
   private storageOf?: Storage
   private readonly fullNotes = new FullNotes((id) => this.storage.fullNote([this.chats.get(id)?.cwd || '', ...this.storage.tempOf(id)].filter(Boolean)))
@@ -11687,6 +11734,7 @@ ${task.brief}`.slice(0, 3000)
     await this.results.dispose()
     await this.copies.dispose()
     await this.diskOf?.dispose()
+    await this.recordsOf?.then((r) => r.close(), () => undefined)
     await this.storage.dispose()
     await this.pace.log.settled()
     this.standings.dispose()

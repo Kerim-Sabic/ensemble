@@ -2057,6 +2057,14 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   storageTrash(id: string): Promise<{ ok: boolean; words: string }>
   /** The same file to another built-in drive: copied, compared, then taken away. */
   storageMove(id: string, drive: string): Promise<{ ok: boolean; words: string }>
+  /** The conversations the agents' own programs keep: sizes and chats, never contents. `again`: look now. */
+  recordsView(again?: boolean): Promise<import('./records').RecordsView>
+  /** Packs those of deleted chats and of finished ones older than the person's days. Answers when it is done. */
+  recordsPack(): Promise<import('./records').RecordsDid>
+  /** Puts every packed one back. */
+  recordsUnpack(): Promise<import('./records').RecordsDid>
+  /** After how many days without a word a finished chat is offered for packing. */
+  recordsDays(days: number): Promise<void>
   /** Old work copies, why each one stays, and what was cleaned up. Answers at once; looking goes on in the background ('copies' events). */
   workCopies(refresh?: boolean): Promise<import('./work-copies').CopiesView>
   /** Removes the folders of the copies that are safe to go now. `only`: these ones, which merely look like the app's and the person chose. Every branch stays. */
