@@ -241,7 +241,7 @@ export const hung = (c: Ctx): Promise<void> => clean(async ({ check, same, until
     await until('it is gone', () => over(s, never) && !there(pid), 30_000)
     const took = Date.now() - began
     check('runner: Stop does not wait for programs of others that hang', took < 8000, `${took} ms`)
-    execFileSync('taskkill', ['/PID', String(s.runs.get(twice)!.pid), '/T', '/F'], { stdio: 'ignore' })
+    endTree(s.runs.get(twice)!.pid!)
     await until('it is noticed', () => over(s, twice), 40_000)
     same('runner: nor does what is started again after it was cut off', [s.runs.get(twice)!.state, lines(path.join(work, 'twice.txt'))], ['ended', 2])
     s.engine.dispose()
