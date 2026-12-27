@@ -346,6 +346,8 @@ const permissionWords = (it: Extract<Item, { kind: 'permission' }>): string => {
 const awayNote = (until: number | null): string =>
   `<away>\nThe person has handed this work over and is not here${until ? ` until about ${jobClock(until)}` : ' for now'}. Finish it without them. When you ask something, put the choice you recommend first and mark it as recommended: it is taken if nobody answers and it can be changed later. What costs money, sends, deletes or opens something waits for them: go on with the rest, and list at the end what waits.\n</away>`
 
+/** Its program does not have the conversation any more: Claude Code, and Codex. */
+const LOST = /No conversation found with session ID|no rollout found for thread id/i
 const DIED = /stopped unexpectedly|process exited|exited with code|terminated|ECONNRESET|EPIPE|spawn /i
 
 /**
@@ -2920,7 +2922,7 @@ export class Hub implements SessionHost {
       return this.accounts.isReady(lead.id) ? null : `${lead.name} is not signed in, so it cannot answer now.`
     },
     // A lead that took over and has not been told what happened yet has nothing worth copying; Gemini's and Grok's programs copy nothing.
-    copyOf: (chat, lead) => (attendedOnly(lead.provider) || chat.handoff || this.isPacked(chat.sessions[lead.id]?.providerSessionId) ? null : chat.sessions[lead.id]?.providerSessionId || null),
+    copyOf: (chat, lead) => (attendedOnly(lead.provider) || chat.handoff || this.isPacked(chat.sessions[lead.id]?.providerSessionId, ['']) ? null : chat.sessions[lead.id]?.providerSessionId || null),
     runtime: (chat, lead, host, copy) => this.sideRuntime(chat, lead, host, copy),
     closed: (chat) => this.toolServer.unregister(`side:${chat.id}`),
     facts: (chat, lead) => this.sideFacts(chat, lead),
@@ -4371,6 +4373,7 @@ export class Hub implements SessionHost {
    * says so in a sentence, and the failure is not shown as one.
    */
   retryNote(session: AgentSession, pending: Pending, ev: TurnEnd): string | null {
+    if (this.lostTalk(session, pending, ev)) return `${session.account.name}'s program no longer has this conversation. It goes on in a new one, with what Ensemble wrote down of it.`
     if (ev.reason !== 'limit' || !this.chats.has(session.chat.id) || this.quiet.has(session.chat.id)) return null
     const next = this.stepDown(session, pending)
     if (!next) {
@@ -4390,6 +4393,11 @@ export class Hub implements SessionHost {
     pending.stepTo = next
     const label = this.choices(session.account).find((m) => m.value === next)?.label || next
     return `${session.account.name}'s account has used up its allowance for the strongest model. Carrying on with ${label}.`
+  }
+
+  /** The last resort: neither the program nor Ensemble's copies have it (src/main/storage/records-month.ts). Without this every later message would fail too. */
+  private lostTalk(session: AgentSession, pending: Pending, ev: TurnEnd): boolean {
+    return ev.status === 'error' && LOST.test(ev.error || '') && !ev.noReplay && !pending.anew && pending.kind !== 'ask' && !!session.chat.sessions[session.account.id] && this.chats.has(session.chat.id) && !this.quiet.has(session.chat.id)
   }
 
   answersItself(session: AgentSession): boolean {
@@ -7177,6 +7185,18 @@ ${task.brief}`.slice(0, 3000)
     // A live correction or a lost receipt may already have taken effect.
     // Only a person can decide whether to try that work again.
     const mayRetry = !ev.noReplay
+    if (this.lostTalk(session, pending, ev)) {
+      const task = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
+      if (task && (task.status === 'running' || task.status === 'queued')) this.setTask(task, 'queued')
+      delete chat.sessions[session.account.id]
+      this.contextSent.delete(session.key)
+      this.methodsTold.delete(session)
+      this.saveChats()
+      session.recycle()
+      const known = untagged(this.memoryOf(chat, session.account, 12_000))
+      session.enqueue({ ...pending, anew: true, text: `<recovery>\nYour program no longer has your earlier conversation in this chat, so this is a fresh one.${known ? ` From the app's own record of it:\n${known}\n` : ''}\nFiles you wrote are still on disk: look at what exists before redoing anything.\n</recovery>\n\n${pending.text}`, itemIds: [] }, true)
+      return
+    }
     const died = mayRetry && ev.status === 'error' && ev.reason === 'other' && DIED.test(ev.error || '') && this.chats.has(chat.id) && !this.quiet.has(chat.id)
     if (assignment?.handoff && (assignment.status === 'running' || assignment.status === 'queued') &&
       (died || ev.reason === 'limit' || !!pending.stepTo || (!mayRetry && ev.status === 'error'))) {
@@ -11304,7 +11324,10 @@ ${task.brief}`.slice(0, 3000)
       toast: (level, text) => this.emit({ type: 'toast', level, text }),
       copies: (enough) => this.copies.forRoom(enough),
       writer: this.host.demo ? undefined : async () => (await import('./storage/writers')).writer(),
-      after: (short) => this.disk.tick(short),
+      after: async (short) => {
+        await this.disk.tick(short)
+        if (!this.host.demo) await this.records().then((r) => r.keep(short)).catch((e: Error) => console.error('[records]', e.message))
+      },
       changed: () => this.emit({ type: 'storage' }),
       ...this.storageWith,
     }))
@@ -11329,6 +11352,7 @@ ${task.brief}`.slice(0, 3000)
     if (this.host.demo && !this.host.elsewhereHome) return (this.recordsOf ??= import('./storage/records-demo').then((m) => m.demoRecords(() => this.emit({ type: 'storage' }))))
     return (this.recordsOf ??= import('./storage/records').then(({ Records, recordsWorker }) => new Records({
       dataDir: this.dataDir, worker: recordsWorker(), homes: () => this.recordHomes(), free: (at) => this.storage.freeAt(at), changed: () => this.emit({ type: 'storage' }),
+      busy: () => [...this.sessions.values()].some((s) => s.busy),
       chats: () => [...this.chats.values()].map((c) => {
         const all = Object.values(c.sessions || {}).filter((s) => s.providerSessionId)
         return { id: c.id, title: c.title, at: c.updatedAt, ids: all.filter((s) => !s.fork).map((s) => s.providerSessionId!), borrowed: all.filter((s) => s.fork).map((s) => s.providerSessionId!), busy: this.goesOn(c) }
@@ -11350,9 +11374,9 @@ ${task.brief}`.slice(0, 3000)
   private keepsRecords(a: Account): boolean {
     return (a.provider === 'claude' || a.provider === 'chatgpt') && (!this.host.demo || !!this.host.elsewhereHome)
   }
-  /** One look at one name: asked at every start of an agent's program. */
-  private isPacked(id?: string): boolean {
-    return !!id && /^[\w-]+$/.test(id) && fs.existsSync(path.join(this.dataDir, 'records', `${id}.json`))
+  /** Packed, or copied because it rests for weeks. Two looks at a name: asked at every start of an agent's program. */
+  private isPacked(id?: string, of = ['', 'month']): boolean {
+    return !!id && /^[\w-]+$/.test(id) && of.some((x) => fs.existsSync(path.join(this.dataDir, 'records', x, `${id}.json`)))
   }
   unpack(session: AgentSession): Promise<string | undefined> | undefined {
     const id = session.chat.sessions[session.account.id]?.providerSessionId

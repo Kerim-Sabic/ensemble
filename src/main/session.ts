@@ -98,6 +98,8 @@ export interface Pending {
   parts?: TurnPart[]
   /** Run again once already on a lesser model, after the strongest one hit its limit. */
   stepped?: boolean
+  /** Started once more in a new conversation, because its program had lost the old one. */
+  anew?: boolean
   /** The model the hub is about to give this another go on. */
   stepTo?: string
   /**

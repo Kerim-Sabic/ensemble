@@ -22,7 +22,7 @@ export function RecordsPart() {
     }
   }, [tick])
   if (!v) return <p role="status" className="mt-6 text-[12px] text-ink-3">Counting the conversations of your agents…</p>
-  const all = v.open.bytes + v.ready.bytes + v.other.bytes + v.packed.bytes + v.base
+  const all = v.open.bytes + v.ready.bytes + v.other.bytes + v.packed.bytes + v.month.bytes + v.base
   if (!all) return null
   const act = async (f: () => Promise<RecordsDid>): Promise<void> => {
     setBusy(true)
@@ -42,7 +42,7 @@ export function RecordsPart() {
         <h4 className="text-[12px] font-medium text-ink-2">Conversations of your agents</h4>
         <span className="tabular text-[12px] text-ink-2">{sizeWords(all)}</span>
       </div>
-      <p className="mt-0.5 max-w-[66ch] text-[12px] leading-[1.5] text-ink-3">Claude Code and Codex write down everything an agent reads and does, so that it can go on later. Pictures take the most. Claude Code deletes what nobody touched for 30 days, unless you set it otherwise; what is packed stays.</p>
+      <p className="mt-0.5 max-w-[66ch] text-[12px] leading-[1.5] text-ink-3">Claude Code and Codex write down everything an agent reads and does, so that it can go on later. Pictures take the most. Claude Code deletes what nobody touched for 30 days, unless you set it otherwise; what is packed stays.{v.month.n > 0 && <> Of chats you still have, Ensemble keeps a packed copy before that: {count(v.month.n)}, <span className="tabular text-ink-2">{sizeWords(v.month.bytes)}</span>.</>}{v.month.out > 0 && <> {v.month.out === 1 ? 'The oldest and largest one is' : `The ${v.month.out} oldest and largest are`} left out, to keep room free.</>}</p>
       <div className="mt-2 grid grid-cols-1 items-center gap-x-6 gap-y-2 border-t border-line py-3 @min-[540px]/pane:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2 text-[13px]">

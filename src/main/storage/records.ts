@@ -8,6 +8,8 @@ import {
 } from '@shared/records'
 import { breathe } from '../copy-base'
 import { readJson, writeJson } from '../util'
+import { ID, MB, PART, putIndex, sameFile, SPARE, stat, total, type FileOf, type Index, type PartFile, type Rec } from './records-files'
+import { MonthCopies } from './records-month'
 import { work, type RecordAnswer, type RecordJob } from './records-pack'
 
 // The conversations the agents' own programs keep (Claude Code: projects/<folder>/<id>.jsonl and a folder of the same
@@ -21,17 +23,16 @@ import { work, type RecordAnswer, type RecordJob } from './records-pack'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const MB = 1024 * 1024
-const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const ROLLOUT = /^rollout-.*?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i
 /** Smaller ones are not worth a step. */
 const LEAST = 64 * 1024
-/** A drive keeps at least this while something is packed or unpacked. */
-const SPARE = 300 * MB
 /** Its program writes a last line a moment after the chat's own last word. */
 const SLACK = HOUR
-const PART = '.ensemble-part'
 const DONE = 'done'
+/** After how many days without use Claude Code deletes a conversation, where nothing else is set. */
+const LASTS = 30
+/** The drives are looked through for resting conversations this often, unless some are still waiting. */
+const ROUND = 6 * HOUR
 
 export interface RecordChat {
   id: string
@@ -50,19 +51,15 @@ export interface RecordsHost {
   chats(): RecordChat[]
   free(at: string): Promise<number | null>
   changed(): void
+  /** Somebody works. */
+  busy?(): boolean
   /** The built thread; without one the work is done here. */
   worker?: string | null
 }
 
 interface Own { id: string; chatId: string; at: number; /** When its chat was deleted. */ gone?: number; /** The person went on with it in the program itself: theirs from then on. */ theirs?: boolean }
 interface Saved { v: 1; days: number; own: Own[] }
-interface PartFile { at: string; bytes: number; mtime: number; sha: string; part: string; packed: number }
-interface Index { v: 1; id: string; at: number; files: PartFile[] }
-interface FileOf { at: string; bytes: number; mtime: number; links: number }
-interface Rec { id: string; files: FileOf[]; bytes: number; mtime: number }
 
-const total = (list: { bytes: number }[]): number => list.reduce((n, x) => n + x.bytes, 0)
-const stat = (at: string): Promise<fs.Stats | null> => fsp.lstat(at).catch(() => null)
 
 export function recordsWorker(): string | null {
   const here = import.meta.dirname
@@ -74,6 +71,10 @@ class Stopped extends Error {}
 
 export class Records {
   private readonly dir: string
+  private readonly month: MonthCopies
+  private rested = -Infinity
+  /** The last time nothing was left to copy. */
+  private looked = performance.now()
   private readonly saved: Saved
   private found: Rec[] | null = null
   private base = 0
@@ -97,6 +98,10 @@ export class Records {
       v: 1, days: RECORD_DAYS.includes(raw.days as number) ? raw.days! : DEFAULT_RECORD_DAYS,
       own: (Array.isArray(raw.own) ? raw.own : []).filter((o) => o && ID.test(o.id) && typeof o.chatId === 'string' && Number.isFinite(o.at)),
     }
+    this.month = new MonthCopies({
+      dir: path.join(this.dir, 'month'), run: (job) => this.run(job), free: (at) => host.free(at), now: () => this.now(), step: (step, at) => this.between?.(step, at),
+      hurry: () => this.hurry(), theirs: (id) => this.theirs(id),
+    })
     void this.alone(() => this.recover())
   }
 
@@ -131,9 +136,17 @@ export class Records {
   /** The person deletes a chat. `at`: its last word. */
   gone(chatId: string, ids: string[], at: number): void {
     for (const id of ids) if (ID.test(id) && !this.saved.own.some((o) => o.id === id)) this.saved.own.push({ id, chatId, at })
+    for (const id of new Set([...ids, ...this.saved.own.filter((o) => o.chatId === chatId).map((o) => o.id)])) if (this.month.has(id)) void this.alone(() => this.month.drop(id)).catch((e: Error) => console.error('[records]', e.message))
     for (const o of this.saved.own) if (o.chatId === chatId && !o.gone) Object.assign(o, { gone: this.now(), at: Math.max(at, o.at) })
     writeJson(this.file, this.saved)
     this.host.changed()
+  }
+
+  private theirs(id: string): void {
+    const own = this.saved.own.find((o) => o.id === id)
+    if (own) own.theirs = true
+    else this.saved.own.push({ id, chatId: '', at: this.now(), theirs: true })
+    writeJson(this.file, this.saved)
   }
 
   /** Whose it is and whether it is over. Null: not known to be ours. */
@@ -174,6 +187,7 @@ export class Records {
 
   private async scan(): Promise<void> {
     const recs = new Map<string, FileOf[]>()
+    const lasts = new Map<string, number>()
     const of = (id: string): FileOf[] => recs.get(id.toLowerCase()) ?? recs.set(id.toLowerCase(), []).get(id.toLowerCase())!
     const seen = new Set<string>()
     let base = 0
@@ -183,11 +197,18 @@ export class Records {
       seen.add(real.toLowerCase())
       if (h.kind === 'claude') {
         const root = path.join(real, 'projects')
+        // Only read, never through readJson: that one mends a damaged file, and this one is the person's.
+        const set = Number(/"cleanupPeriodDays"\s*:\s*(\d+)/.exec(await fsp.readFile(path.join(real, 'settings.json'), 'utf8').catch(() => ''))?.[1])
+        const days = set > 0 ? set : LASTS
         for (const d of await fsp.readdir(root, { withFileTypes: true }).catch(() => [])) {
           if (!d.isDirectory()) continue
           for (const e of await fsp.readdir(path.join(root, d.name), { withFileTypes: true }).catch(() => [])) {
             const at = path.join(root, d.name, e.name)
-            if (e.isFile() && e.name.endsWith('.jsonl') && ID.test(e.name.slice(0, -6))) await this.add(at, of(e.name.slice(0, -6)))
+            if (e.isFile() && e.name.endsWith('.jsonl') && ID.test(e.name.slice(0, -6))) {
+              const id = e.name.slice(0, -6).toLowerCase()
+              await this.add(at, of(id))
+              lasts.set(id, Math.min(days, lasts.get(id) ?? days))
+            }
             else if (e.isDirectory() && ID.test(e.name)) await this.below(at, of(e.name))
           }
         }
@@ -201,7 +222,7 @@ export class Records {
         for (const e of await fsp.readdir(real, { withFileTypes: true }).catch(() => [])) if (e.isFile() && /\.sqlite(-wal)?$/.test(e.name)) base += (await stat(path.join(real, e.name)))?.size ?? 0
       }
     }
-    this.found = [...recs].filter(([, files]) => files.length).map(([id, files]) => ({ id, files, bytes: total(files), mtime: Math.max(...files.map((f) => f.mtime)) }))
+    this.found = [...recs].filter(([, files]) => files.length).map(([id, files]) => ({ id, files, bytes: total(files), mtime: Math.max(...files.map((f) => f.mtime)), lasts: lasts.get(id) }))
     this.base = base
     this.at = performance.now()
   }
@@ -238,9 +259,10 @@ export class Records {
       row.used = Math.max(row.used, s.at)
     }
     const packed = await this.indexes()
+    const month = await this.month.view(this.found ?? [], this.resting(), this.isPacked)
     const all = [...rows.values()].sort((a, b) => b.bytes - a.bytes)
     return {
-      days: this.saved.days, chats: all.slice(0, 8), more: Math.max(0, all.length - 8), ...sum, base: this.base, work: this.doing && { ...this.doing },
+      days: this.saved.days, chats: all.slice(0, 8), more: Math.max(0, all.length - 8), ...sum, base: this.base, work: this.doing && { ...this.doing }, month,
       packed: { n: packed.length, bytes: packed.reduce((n, x) => n + x.files.reduce((m, f) => m + f.packed, 0), 0), was: packed.reduce((n, x) => n + total(x.files), 0) },
     }
   }
@@ -340,10 +362,7 @@ export class Records {
         const a = await this.run({ do: 'pack', from: f.at, to: path.join(folder, part) })
         if (!a.ok || !a.packed) throw Object.assign(new Error(a.ok ? '' : a.message), { code: a.ok ? '' : a.code })
         if (a.packed.outside) {
-          const own = this.saved.own.find((o) => o.id === r.id)
-          if (own) own.theirs = true
-          else this.saved.own.push({ id: r.id, chatId: '', at: this.now(), theirs: true })
-          writeJson(this.file, this.saved)
+          this.theirs(r.id)
           return await this.leave(folder, 'you went on with it in Claude Code yourself')
         }
         if (this.wanted) throw new Stopped()
@@ -351,7 +370,7 @@ export class Records {
       }
       // Asked again now: packing took its time.
       if (!this.ready(r, this.host.chats())) return await this.leave(folder, 'its chat went on meanwhile')
-      for (const [i, f] of files.entries()) if (f.bytes !== r.files[i].bytes || !(await this.same(f))) return await this.leave(folder, 'something still writes to it')
+      for (const [i, f] of files.entries()) if (f.bytes !== r.files[i].bytes || !(await sameFile(f))) return await this.leave(folder, 'something still writes to it')
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
       return await this.leave(folder, e instanceof Stopped || code === 'STOPPED' ? 'a chat went on meanwhile' : code === 'ENOSPC' ? 'there is no room to pack it' : 'it could not be read')
@@ -359,12 +378,12 @@ export class Records {
     this.between?.('packed', folder)
     const index: Index = { v: 1, id: r.id, at: this.now(), files }
     // The start of a chat looks for exactly this name.
-    if (!(await this.putIndex(index))) {
+    if (!(await putIndex(this.index(index.id), index))) {
       return await this.leave(folder, 'there is no room to pack it')
     }
     this.between?.('counts', folder)
     for (const f of files) {
-      if (!(await this.same(f)) || !(await fsp.unlink(f.at).then(() => true, () => false))) {
+      if (!(await sameFile(f)) || !(await fsp.unlink(f.at).then(() => true, () => false))) {
         await this.restore(index)
         return 'something still writes to it'
       }
@@ -374,31 +393,37 @@ export class Records {
     this.between?.('done', folder)
     return files.reduce((n, f) => n + f.packed, 0)
   }
-  /** On disk whole or not at all, without holding the app up. */
-  private async putIndex(x: Index): Promise<boolean> {
-    const at = this.index(x.id)
-    try {
-      const f = await fsp.open(`${at}.new`, 'w')
-      try {
-        await f.writeFile(JSON.stringify(x))
-        await f.sync()
-      } finally {
-        await f.close()
-      }
-      await fsp.rename(`${at}.new`, at)
-      return true
-    } catch {
-      await fsp.rm(`${at}.new`, { force: true }).catch(() => undefined)
-      return false
-    }
-  }
   private async leave(folder: string, why: string): Promise<string> {
     await fsp.rm(folder, { recursive: true, force: true }).catch(() => undefined)
     return why
   }
-  private async same(f: PartFile): Promise<boolean> {
-    const s = await stat(f.at)
-    return !!s?.isFile() && s.size === f.bytes && s.mtimeMs === f.mtime
+
+  // ───────────── copies of what rests for weeks (records-month.ts) ─────────────
+
+  /** Conversations a chat of today would go on with, and which are not the person's. */
+  private resting(): Set<string> {
+    return new Set(this.host.chats().flatMap((c) => c.ids).filter((id) => !this.saved.own.some((o) => o.id === id && o.theirs)).map((id) => id.toLowerCase()))
+  }
+  private readonly isPacked = (id: string): boolean => fs.existsSync(this.index(id))
+  /** Somebody works or waits for a conversation. Where agents work for days it is done beside them all the same. */
+  private hurry(): boolean {
+    return this.closed || this.wanted > 0 || (!!this.host.busy?.() && performance.now() - this.looked < 2 * DAY)
+  }
+  /** A quiet minute: a few conversations their program will delete soon get a copy. */
+  keep(short = false): Promise<number> {
+    return this.alone(async () => {
+      if (this.hurry() || performance.now() - this.rested < ROUND) return 0
+      try {
+        await this.scan()
+        await fsp.mkdir(path.join(this.dir, 'month'), { recursive: true })
+        const n = await this.month.round(this.found ?? [], this.resting(), this.isPacked, short)
+        if (n) this.host.changed()
+        else if (!this.hurry()) this.looked = this.rested = performance.now()
+        return n
+      } finally {
+        this.restThread()
+      }
+    })
   }
 
   // ───────────── back ─────────────
@@ -410,7 +435,11 @@ export class Records {
     return this.alone(async () => {
       try {
         const index = readJson<Index | null>(this.index(id), null)
-        return index ? await this.restore(index) : undefined
+        const no = index ? await this.restore(index) : undefined
+        if (no || !this.month.has(id)) return no
+        const missed = await this.month.back(id)
+        if (!missed) this.mine(id)
+        return missed
       } catch (e) {
         console.error('[records]', (e as Error).message)
         return cannotUnpack
@@ -452,7 +481,7 @@ export class Records {
   private async restore(x: Index): Promise<string | undefined> {
     const folder = path.join(this.dir, x.id)
     const missing: PartFile[] = []
-    for (const f of x.files) if (!(await this.same(f))) missing.push(f)
+    for (const f of x.files) if (!(await sameFile(f))) missing.push(f)
     const need = total(missing)
     const free = missing.length ? await this.host.free(path.dirname(missing[0].at)) : null
     if (free !== null && free - need < Math.min(SPARE, need + MB)) return noRoomToUnpack(need, free)
@@ -473,19 +502,23 @@ export class Records {
       await fsp.rename(beside, f.at)
       this.between?.('back', f.at)
     }
-    // Ours still, and written by us just now.
-    const own = this.saved.own.find((o) => o.id === x.id)
-    if (own) own.at = this.now()
-    else {
-      const chat = this.host.chats().find((c) => c.ids.includes(x.id))
-      if (chat) this.saved.own.push({ id: x.id, chatId: chat.id, at: this.now() })
-    }
-    writeJson(this.file, this.saved)
+    this.mine(x.id)
     this.between?.('all back', folder)
     await fsp.rm(this.index(x.id), { force: true })
     this.between?.('index gone', folder)
     await fsp.rm(folder, { recursive: true, force: true })
     return undefined
+  }
+
+  /** Ours still, and written by us just now. */
+  private mine(id: string): void {
+    const own = this.saved.own.find((o) => o.id === id)
+    if (own) own.at = this.now()
+    else {
+      const chat = this.host.chats().find((c) => c.ids.includes(id))
+      if (chat) this.saved.own.push({ id, chatId: chat.id, at: this.now() })
+    }
+    writeJson(this.file, this.saved)
   }
 
   /** A file in the place of a packed one: 'back' when it is that one already, its path when it is new, null when there is none. */
@@ -506,6 +539,7 @@ export class Records {
 
   private async recover(): Promise<void> {
     if (!fs.existsSync(this.dir)) return
+    await this.month.recover()
     const all = await this.indexes()
     // Cut off while the files went: everything is put back, the person can press again.
     for (const x of all) if (!fs.existsSync(path.join(this.dir, x.id, DONE))) await this.restore(x).catch((e: Error) => console.error('[records]', e.message))
