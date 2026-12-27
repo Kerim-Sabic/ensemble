@@ -193,7 +193,7 @@ import { GrokBot } from './grok-bot'
 import { BEFORE, ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
-import { Duo } from './duo'
+import { DuoDoor } from './duo/door'
 import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { Engine } from './engine'
 import type { AskNow, ChatNow, EngineHost } from './engine/part'
@@ -680,7 +680,7 @@ export class Hub implements SessionHost {
     space: (id) => this.duo.shared(id),
   })
   /** Two people on one project, carried by its own Git remote (src/main/duo). */
-  readonly duo: Duo = new Duo({
+  readonly duo: DuoDoor = new DuoDoor({
     dataDir: () => this.dataDir,
     chat: (id) => this.chats.get(id) || null,
     newChat: (name, cwd) => {
@@ -1385,7 +1385,7 @@ export class Hub implements SessionHost {
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
     this.rooms.start()
-    this.duo.start()
+    await this.duo.start()
     this.outbox.settle((i) => this.duo.gave(i))
     this.guard.start()
     this.watches.start()
