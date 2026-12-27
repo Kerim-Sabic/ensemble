@@ -53,4 +53,5 @@
 .away-calm .away-rest { width: calc(100% - 2 * clamp(24px, 3.4cqi, 48px)); margin: 0 clamp(24px, 3.4cqi, 48px); }
 /* What a job left for the person: as wide as the words over it, with air to what comes next. */
 .away-left { width: min(680px, calc(100% - 2 * clamp(24px, 3.4cqi, 48px))); margin: 4px clamp(24px, 3.4cqi, 48px) 26px; }
+.away-left > .home-label { margin-left: 0; padding-left: 0; }
 .away-left > [data-job-morning] { margin-top: 8px; }
