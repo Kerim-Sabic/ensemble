@@ -144,7 +144,9 @@ export class DiskMap {
 
   /** Folders of cloud programs that fetch their list while they are read. OneDrive keeps its own on the drive. */
   private async onDemand(): Promise<string[]> {
-    if (!win || this.host.roots) return []
+    if (this.host.roots) return []
+    if (process.platform === 'darwin') return ['CloudStorage', 'Mobile Documents'].map((x) => finish(path.join(this.home, 'Library', x)))
+    if (!win) return []
     const text = await new Promise<string>((done) => execFile('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager', '/s'], { windowsHide: true, timeout: 10_000, maxBuffer: 4 * MB }, (_e, out) => done(String(out || ''))))
     const out: string[] = []
     let onedrive = false

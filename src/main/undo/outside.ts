@@ -1,6 +1,8 @@
 // What a chat did that no copy of its files can take back: something published, sent, or changed outside the folder.
 // Read from the record of its steps. It says only what it is sure of, and never claims there was nothing.
 import path from 'node:path'
+import { realPath } from '../guard'
+import { holds } from '../safe/lies'
 
 export interface Step { name: string; input?: unknown; status?: string; ts: number }
 
@@ -26,8 +28,8 @@ export function outsideOf(root: string, steps: Step[], since: number): string[] 
       for (const [is, what] of COMMANDS) if (is.test(cmd)) said.add(what)
     } else if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(s.name)) {
       const file = String(input.file_path || input.notebook_path || '')
-      const rel = file && path.relative(root, path.resolve(root, file))
-      if (rel && (rel.startsWith('..') || path.isAbsolute(rel)) && !away.includes(path.basename(file))) away.push(path.basename(file))
+      // Where it lies counts: a link in the folder may lead out of it, and the folder itself may lie behind one.
+      if (file && !holds(realPath(root), realPath(path.resolve(root, file))) && !away.includes(path.basename(file))) away.push(path.basename(file))
     } else if (SENDS.test(s.name)) said.add('what a connected app sent or changed')
   }
   if (away.length) said.add(`${away.length > 2 ? `${away.length} files` : away.join(' and ')} outside the folder`)

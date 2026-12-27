@@ -2,7 +2,6 @@ import { withoutChosen } from '@shared/decide'
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
 import { Check, Copy } from 'lucide-react'
 import { IMAGE_EXT } from '@shared/tools'
 import { BLOCK_TYPES, parseBlockCached } from '@shared/iui'
@@ -11,6 +10,7 @@ import { nextOf } from '@shared/iui-live'
 import { Next } from './iui/Next'
 import { isLocalHref, linkAction, localTarget } from '@shared/links'
 import { api, baseName, cn, errorText } from '@/lib/util'
+import { hasCode, rehypeColour, useColours } from '@/lib/highlight'
 import { useStore } from '@/store'
 import { viewFrom } from './Viewer'
 import { AppFence, IUI_LANGS, UiFence } from './iui/Block'
@@ -240,7 +240,7 @@ function settledAt(text: string): number {
 }
 
 const REMARK = [remarkGfm]
-const REHYPE: [typeof rehypeHighlight, { detect: boolean; ignoreMissing: boolean }][] = [[rehypeHighlight, { detect: false, ignoreMissing: true }]]
+const REHYPE = [rehypeColour]
 
 /**
  * Texts already worked out, newest last. Working out a long reply (parsing, then colouring its
@@ -251,12 +251,14 @@ const REHYPE: [typeof rehypeHighlight, { detect: boolean; ignoreMissing: boolean
 const parsed = new Map<string, ReactNode>()
 const PARSED_MAX = 160
 
-function parsedOnce(text: string): ReactNode {
+/** `plain`: it has code whose colours are still on their way, so what comes out is not kept. */
+function parsedOnce(text: string, plain: boolean): ReactNode {
   let out = parsed.get(text)
   if (out !== undefined) {
     parsed.delete(text)
   } else {
     out = ReactMarkdown({ remarkPlugins: REMARK, rehypePlugins: REHYPE, components, urlTransform: keepLinks, children: text })
+    if (plain) return out
     if (parsed.size >= PARSED_MAX) parsed.delete(parsed.keys().next().value as string)
   }
   parsed.set(text, out)
@@ -280,7 +282,8 @@ const Part = memo(function Part({ text, parts, writing }: { text: string; parts:
   // The last stretch of a text still being written may end inside an interactive block.
   const open = writing && endsOpen(text)
   const end = text.trimEnd().length
-  if (parts === components && !writing) return parsedOnce(text)
+  const inColour = useColours(hasCode(text))
+  if (parts === components && !writing) return parsedOnce(text, !inColour)
   return (
     <WritingEnd.Provider value={open ? end : null}>
       <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={parts} urlTransform={keepLinks}>
@@ -343,6 +346,7 @@ export const Markdown = memo(function Markdown({
       free()
     }
   }, [streaming])
+  const inColour = useColours(!streaming && hasCode(text))
   let out: ReactNode
   if (streaming) {
     const cut = settledAt(text)
@@ -366,7 +370,7 @@ export const Markdown = memo(function Markdown({
             {text}
           </ReactMarkdown>
         ) : (
-          parsedOnce(text)
+          parsedOnce(text, !inColour)
         )}
       </div>
     )

@@ -9,7 +9,7 @@ import path from 'node:path'
 import v8 from 'node:v8'
 import vm from 'node:vm'
 import { pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
+import { createRequire, enableCompileCache, syncBuiltinESMExports } from 'node:module'
 
 const { app, BrowserWindow, ipcMain } = createRequire(import.meta.url)('electron')
 if (process.env.ENSEMBLE_DEMO !== '1' || !process.env.ENSEMBLE_DATA) process.exit(2)
@@ -50,6 +50,35 @@ fs.promises.open = async (f, ...a) => {
 }
 fs.promises.writeFile = (f, d, ...a) => { count(f, size(d)); return writeFile(f, d, ...a) }
 fs.promises.appendFile = (f, d, ...a) => { count(f, size(d)); return appendFile(f, d, ...a) }
+
+// ---- work counted, which does not depend on what else the computer does ----
+/** What ran in this process: timers that fired, disk calls, programs started, messages to the window. With the place in the code that asked (BENCH_COUNT=1). */
+const did = { timers: 0, disk: 0, programs: 0, messages: 0, bytes: 0 }
+let who = {}
+const COUNT = process.env.BENCH_COUNT === '1'
+const site = () => { const was = Error.stackTraceLimit; Error.stackTraceLimit = 6; const l = (new Error().stack || '').split('\n').slice(3).filter((x) => !/boot\.mjs|node:/.test(x)).slice(0, 2).map((x) => x.trim().replace(/^at /, '').replace(/\(?file:.*\/out\/main\//, '(')); Error.stackTraceLimit = was; return l.join(' < ') }
+const mark = (kind, name, at) => { did[kind]++; if (COUNT) { const k = `${kind} ${name} ${at ?? site()}`; who[k] = (who[k] || 0) + 1 } }
+const raw = { setTimeout, setInterval }
+if (COUNT) {
+  for (const name of ['setTimeout', 'setInterval']) {
+    const was = globalThis[name]
+    const own = (f, ms, ...a) => { const s = site(); return was(typeof f === 'function' ? (...x) => { mark('timers', `${name} ${Math.round(ms || 0)}`, s); return f(...x) } : f, ms, ...a) }
+    Object.assign(own, was)
+    for (const k of Object.getOwnPropertySymbols(was)) own[k] = was[k]
+    globalThis[name] = own
+  }
+  for (const m of ['statSync', 'lstatSync', 'existsSync', 'readFileSync', 'readdirSync', 'openSync', 'renameSync', 'mkdirSync', 'realpathSync', 'accessSync', 'rmSync', 'unlinkSync', 'stat', 'readFile', 'readdir']) { const was = fs[m]; fs[m] = Object.assign((...a) => { mark('disk', m); return was(...a) }, was) }
+  for (const m of ['stat', 'lstat', 'readFile', 'readdir', 'open', 'rename', 'mkdir', 'realpath', 'access', 'rm', 'unlink', 'opendir']) { const was = fs.promises[m]; fs.promises[m] = (...a) => { mark('disk', m); return was.call(fs.promises, ...a) } }
+  const cp = createRequire(import.meta.url)('node:child_process')
+  for (const m of ['spawn', 'execFile', 'exec', 'fork', 'spawnSync', 'execFileSync', 'execSync']) { const was = cp[m]; cp[m] = Object.assign((...a) => { mark('programs', `${m} ${path.basename(String(a[0])).slice(0, 40)}`); return was(...a) }, was) }
+  syncBuiltinESMExports()
+}
+app.on('web-contents-created', (_e, c) => { const was = c.send.bind(c); c.send = (ch, ...a) => { mark('messages', `${ch} ${a[0]?.type || ''}`, ''); did.bytes += JSON.stringify(a)?.length || 0; return was(ch, ...a) } })
+/** Stretches in which this process answered nobody: processor time of its main thread between two beats, and how long that took by the clock. */
+const blocks = []
+let beat = { wall: performance.now(), cpu: 0 }
+const spent = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000 }
+raw.setInterval(() => { const b = { wall: performance.now(), cpu: spent() }; if (b.cpu - beat.cpu > 50) blocks.push({ at: Math.round(b.wall), cpu: Math.round(b.cpu - beat.cpu), wall: Math.round(b.wall - beat.wall) }); beat = b }, 10)
 
 // ---- the hub, found through the window's own door ----
 const session = new inspector.Session()
@@ -148,17 +177,35 @@ const routes = {
       c.mb += (m.memory.privateBytes || m.memory.workingSetSize) / 1024
       c.pids.push(m.pid)
     }
-    return { at: Date.now(), cpu, io: { bytes: io.bytes, writes: io.writes, files: { ...io.files } }, pause: { max: delay.max / 1e6, p99: delay.percentile(99) / 1e6 } }
+    return { at: Date.now(), cpu, thread: spent(), did: { ...did }, blocks: blocks.slice(), io: { bytes: io.bytes, writes: io.writes, files: { ...io.files } }, pause: { max: delay.max / 1e6, p99: delay.percentile(99) / 1e6 } }
   },
+  /** Who did what since the last look (BENCH_COUNT=1). */
+  who(q) { const w = who; if (q.clear) who = {}; return w },
   resetPause() { delay.reset(); return {} },
   profile(q) {
     if (q.on) { ask('Profiler.enable'); ask('Profiler.setSamplingInterval', { interval: 500 }); ask('Profiler.start'); return {} }
     return ask('Profiler.stop').profile
   },
   /** When things came during the start, in ms after the program was asked for. */
-  begin() { return at.box ? Object.fromEntries(Object.entries(at).filter(([k]) => k !== 'spawned').map(([k, v]) => [k, Math.round(v - at.spawned)])) : null },
+  begin() { return at.box ? { ...Object.fromEntries(Object.entries(at).filter(([k]) => k !== 'spawned').map(([k, v]) => [k, Math.round(v - at.spawned)])), thread: Math.round(spent()), reading: Math.round(reading), disk: did.disk, programs: did.programs } : null },
   /** Demo mode leaves the project map out: here it is part of what is measured. */
   map() { const h = globalThis.__hub || findHub(); if (!h.map) return { map: false }; h.host.projectMap = true; return { map: true } },
+  /** Setting an agent up for a reply, as outside demo mode: what the app works out itself between "send" and the program. Nothing is started. */
+  brief(q) {
+    const hub = globalThis.__hub || findHub(), build = Object.getPrototypeOf(hub).buildRuntime
+    const chat = hub.chats.get(q.chat), s = hub.session(chat, q.agent ? hub.accounts.get(q.agent) : hub.lead(chat)), was = hub.contextInDemo
+    hub.contextInDemo = true
+    try {
+      let r
+      const one = () => { r = build.call(hub, s); r.dispose?.() }
+      const disk = did.disk, t0 = performance.now(); one()
+      const first = performance.now() - t0, asked = did.disk - disk, n = q.n || 40, c = spent(), t = []
+      for (let i = 0; i < n; i++) { const a = performance.now(); one(); t.push(performance.now() - a) }
+      t.sort((a, b) => a - b)
+      const o = r.options || r.opts || r.o || {}
+      return { first: +first.toFixed(1), median: +t[n >> 1].toFixed(2), cpu: +((spent() - c) / n).toFixed(2), disk: asked, briefing: o.briefing?.length, tools: o.tools?.length, toolText: JSON.stringify((o.tools || []).map((x) => ({ n: x.name, d: x.description }))).length }
+    } finally { hub.contextInDemo = was }
+  },
   sent(q) { if (q.clear) sent.length = 0; return sent },
   kinds(q) { kinds = q; return {} },
   minimise(q) { const w = BrowserWindow.getAllWindows()[0]; q.on ? w.minimize() : w.restore(); return {} },
@@ -179,5 +226,9 @@ http.createServer(async (req, res) => {
 }).listen(0, '127.0.0.1', function () { process.stderr.write(`BENCH DOOR ${this.address().port}\n`) })
 
 if (process.env.BENCH_PROFILE) { ask('Profiler.enable'); ask('Profiler.setSamplingInterval', { interval: 300 }); ask('Profiler.start') }
+const before = spent()
+if (process.env.BENCH_CACHE) at.cache = 0, console.error('CACHE', JSON.stringify(enableCompileCache(process.env.BENCH_CACHE)))
 await import(pathToFileURL(path.join(import.meta.dirname, 'out/main/index.js')).href)
 at.loaded = Date.now()
+/** Processor time of the main thread for reading and starting the program's own code. */
+const reading = spent() - before

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { NOT_YOURS, OWN_CHOICE, REFUSED_WORDS, defaultFor, whyFor } from '@shared/decide'
-import { mayStart, type Aside, type Check, type Job, type JobReply, type Waits } from '@shared/job'
+import { UNSAVED, mayStart, type Aside, type Check, type Job, type JobReply, type Waits } from '@shared/job'
 import type { Chat, Item, Task } from '@shared/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import type { Engine } from './index'
@@ -222,7 +222,10 @@ export class Away implements AwayPart {
       const went = this.jobs.go(id, 'working', pressed ? 'person' : 'engine')
       if (!went.ok) return
       // From here on something starts that cannot be taken back.
-      await this.jobs.sure(id)
+      while (!(await this.jobs.sure(id))) {
+        if (!this.timer) return
+        await new Promise((r) => setTimeout(r, 1000))
+      }
       if (this.jobs.get(id)?.state !== 'working') return
       const lead = this.host.lead(chat)
       if (lead && !pressed) this.host.notice({ chatId: chat.id, agentId: lead.id }, line)
@@ -381,7 +384,7 @@ export class Away implements AwayPart {
     }
     const r = this.jobs.set(job.id, { away: { since: Date.now(), ...(until ? { until } : {}), checked }, log: [...(last.log || []).slice(-59), { at: Date.now(), text: 'You handed it over.' }] })
     if (!r.ok) return r
-    await this.jobs.sure(job.id)
+    if (!(await this.jobs.sure(job.id))) return { ok: false, why: UNSAVED }
     if (last.waiting?.on === 'start' || last.state === 'paused') await this.goOn(job.id, true)
     this.stuck.delete(job.id)
     this.host.finish(chat, until, this.jobs.get(job.id)!)
@@ -422,7 +425,7 @@ export class Away implements AwayPart {
     this.outages.delete(job.id)
     this.jobs.note(job.id, `You asked ${other.name} instead.`)
     this.jobs.go(job.id, 'working', 'person')
-    await this.jobs.sure(job.id)
+    if (!(await this.jobs.sure(job.id))) return { ok: false, why: UNSAVED }
     const no = this.host.hand(chat, other.id)
     this.later(job.id)
     return no ? { ok: false, why: no } : { ok: true, value: undefined }
@@ -498,15 +501,16 @@ export class Away implements AwayPart {
     if (state === 'ready' || state === 'paused') this.jobs.go(job.id, 'working', 'person')
     // Until the words are with the lead nothing goes on, and a look in between would call the job ready again.
     this.answering.set(job.id, (this.answering.get(job.id) || 0) + 1)
+    let safe = false
     try {
-      await this.jobs.sure(job.id)
+      safe = await this.jobs.sure(job.id)
     } finally {
       const left = this.answering.get(job.id)! - 1
       if (left) this.answering.set(job.id, left)
       else this.answering.delete(job.id)
     }
     const goal = chat.goal?.id === itemId ? this.host.goalAnswered(chat) : ''
-    const told = this.host.wake({ chatId: chat.id, agentId: lead.id }, `${goal}<answer>\nThe person has now answered something that was ${it.how === 'default' ? 'chosen for them' : 'left for them'} earlier.\nWhat it was: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen then: ${it.answer}\n` : ''}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}\n</answer>`)
+    const told = safe && this.host.wake({ chatId: chat.id, agentId: lead.id }, `${goal}<answer>\nThe person has now answered something that was ${it.how === 'default' ? 'chosen for them' : 'left for them'} earlier.\nWhat it was: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen then: ${it.answer}\n` : ''}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}\n</answer>`)
     // Never "answered" on the list when nobody heard it.
     if (!told) {
       this.jobs.set(job.id, { asides: this.jobs.get(job.id)!.asides.map((a) => (a.itemId === itemId ? it : a)) })

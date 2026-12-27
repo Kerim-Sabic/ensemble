@@ -98,7 +98,7 @@ export class Results {
   private before = new Map<string, ReturnType<typeof listening>>()
   private over = false
   /** Opens a page, a program or a picture file out of sight: its small picture, and what is wrong with it (look.ts). Null in checks. */
-  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string) => Promise<Look | null>) | null = null
+  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string, version?: boolean) => Promise<Look | null>) | null = null
   private drawing = new Map<string, NodeJS.Timeout>()
   private tried = new Set<string>()
   /** What waits to be opened out of sight. One at a time, over all chats. */
@@ -222,6 +222,12 @@ export class Results {
     if (!news || this.over || !this.host.folders(chatId)) return
     await this.sweep(chatId)
     this.tell(chatId)
+  }
+
+  /** Looks over a page that is not on show, a version to choose from (main/ways.ts). Null when nothing can be drawn here. */
+  async lookOver(file: string, bound: string): Promise<Look | null> {
+    const go = (): Promise<Look | null> => this.inLine(async () => (this.draw ? this.draw('page', file, bound, true) : null), true)
+    return go().catch(go).catch(() => null)
   }
 
   /** Runs one look after the other. What an agent waits for goes before pictures that only the person will see. */

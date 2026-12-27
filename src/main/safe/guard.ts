@@ -9,8 +9,10 @@ import { z } from 'zod'
 import { reachLine, reachOf, reachRefused, type Reach, type ReachFacts } from '@shared/reach'
 import { changedBy, type WayBack } from '@shared/safe'
 import type { BeforeAnswer, BeforeCall, PermissionAsk, RuntimeHost, TeamTool } from '../providers/types'
+import { realPath } from '../guard'
 import { inGit, MAX_FILE, PLAIN_BYTES, PLAIN_FILES, refused } from '../undo/take'
 import type { KeptCopies } from './kept'
+import { here, holds, lies, samePlace, tempFolders } from './lies'
 import type { Outbox } from './outbox'
 
 export interface SafeWho { chatId: string; agentId: string; accountId: string; name: string }
@@ -37,8 +39,6 @@ export interface SafeHost {
 }
 
 const isCommand = /^(?:Bash|PowerShell|Shell|exec_command|shell|local_shell|run_shell_command|run_terminal_cmd|run_terminal_command)$/i
-const low = (p: string): string => { const s = path.resolve(p).replace(/\\/g, '/'); return process.platform === 'linux' ? s : s.toLowerCase() }
-const within = (dir: string, p: string): boolean => { const d = low(dir); const x = low(p); return x === d || x.startsWith(d.endsWith('/') ? d : `${d}/`) }
 
 /** The other work copies of the same Git project: its files, wherever they lie. Read from .git, nothing is started. */
 export function copiesOf(folder: string): string[] {
@@ -68,20 +68,6 @@ export function copiesOf(folder: string): string[] {
   return []
 }
 
-/** Follows the links in a path as far as it exists. */
-function real(p: string): string {
-  let dir = p
-  let rest = ''
-  for (let i = 0; i < 40; i++) {
-    try { return path.join(fs.realpathSync.native(dir), rest) } catch { /* not there: its folder is */ }
-    const up = path.dirname(dir)
-    if (up === dir) return p
-    rest = path.join(path.basename(dir), rest)
-    dir = up
-  }
-  return p
-}
-
 export class SafeGuard {
   private readonly ways = new Map<string, { at: number; way: Promise<WayBack> }>()
   private readonly copies = new Map<string, { at: number; list: string[] }>()
@@ -89,13 +75,21 @@ export class SafeGuard {
   private readonly refusals = new Map<string, number>()
   private readonly told = new Map<string, number>()
   private readonly temp: string[]
+  private readonly seen = new Map<string, string>()
+  /** Every folder something is compared with goes through here: the names it has, a link followed as it was first seen. */
+  private readonly lies = (dir: string): string[] => lies(dir, this.seen)
   constructor(private readonly host: SafeHost) {
-    this.temp = host.temp ?? [...new Set([os.tmpdir(), real(os.tmpdir())])]
+    this.temp = host.temp ?? tempFolders()
+  }
+  /** The first of these folders that holds this path (a followed one), by the name under which it does. */
+  private holder(dirs: string[], full: string): string | undefined {
+    for (const d of dirs) for (const x of this.lies(d)) if (holds(x, full)) return x
+    return undefined
   }
 
   /** Whether this folder as a whole can be put back. Looks once every few minutes. */
   wayBack(cwd: string): Promise<WayBack> {
-    const key = low(cwd)
+    const key = path.resolve(cwd)
     const had = this.ways.get(key)
     if (had && Date.now() - had.at < 5 * 60_000) return had.way
     const way = this.look(cwd).catch((): WayBack => ({ back: false, why: 'This folder could not be read.' }))
@@ -133,10 +127,10 @@ export class SafeGuard {
     const p = this.host.place(chatId)
     if (!p) return null
     const had = this.copies.get(chatId)
-    const list = had && Date.now() - had.at < 20_000 ? had.list : copiesOf(p.cwd)
-    if (list !== had?.list) this.copies.set(chatId, { at: Date.now(), list })
     // A project that is the home folder or a drive makes nothing else its own.
-    return { ...p, own: [...p.own, ...list.filter((d) => !refused(d, this.host.dataDir, this.host.home))] }
+    const list = had && Date.now() - had.at < 20_000 ? had.list : copiesOf(p.cwd).filter((d) => !refused(d, this.host.dataDir, this.host.home))
+    if (list !== had?.list) this.copies.set(chatId, { at: Date.now(), list })
+    return { ...p, own: [...p.own, ...list] }
   }
 
   private facts(chatId: string, cwd: string, back: boolean, touched: string[]): ReachFacts {
@@ -149,8 +143,8 @@ export class SafeGuard {
       try { return fs.lstatSync(full).birthtimeMs >= p.since } catch { return false }
     }
     return {
-      cwd, own: p.own, home: this.host.home || os.homedir(), windows: process.platform === 'win32',
-      temp: this.temp, asked: this.host.asked(chatId), back, keep: this.host.keep(), real,
+      ...here(), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.temp, lies: this.lies,
+      asked: this.host.asked(chatId), back, keep: this.host.keep(),
       // There since this chat began, and named by a step of it: the job made it.
       made: (full) => {
         if (!/[*?]/.test(path.basename(full))) return born(full)
@@ -171,13 +165,14 @@ export class SafeGuard {
     }
   }
 
-  /** Files that nothing else would bring back. */
+  /** Files that nothing else would bring back. `full` is followed: what a link leads to is what changes. */
   private bare(chatId: string, full: string, back: boolean): boolean {
-    if (this.host.keep().some((d) => within(d, full))) return true
+    if (this.holder(this.host.keep(), full)) return true
     let st: fs.Stats
     try { st = fs.lstatSync(full) } catch { return false }
-    if (this.temp.some((d) => within(d, full))) return false
-    const mine = this.own(chatId)?.own.find((d) => within(d, full) && low(d) !== low(full))
+    if (this.holder(this.temp, full)) return false
+    const in_ = this.holder(this.own(chatId)?.own || [], full)
+    const mine = in_ && !samePlace(in_, full) ? in_ : undefined
     // Made again by itself: judged by where it lies in the project, not by what the folders above are called.
     if (/(?:^|[\\/])(?:node_modules|\.cache|__pycache__)(?:[\\/]|$)/i.test(full) || (mine && /(?:^|[\\/])(?:dist|build|out|target|coverage)(?:[\\/]|$)/i.test(path.relative(mine, full)))) return false
     return !mine || !back || !this.host.undoOn() || (st.isFile() && st.size > MAX_FILE)
@@ -186,7 +181,7 @@ export class SafeGuard {
   /** Copies of what nothing else would bring back, before the app changes it for an agent. What could not be kept. */
   async keepFirst(chatId: string, cwd: string, files: string[]): Promise<string[]> {
     const { back } = await this.wayBack(cwd)
-    return this.host.kept.take(chatId, files.filter((f) => this.bare(chatId, f, back))).left
+    return this.host.kept.take(chatId, files.map(realPath).filter((f) => this.bare(chatId, f, back))).left
   }
 
   /**
@@ -226,7 +221,7 @@ export class SafeGuard {
     if (!edits.length && !command) return null
     const cwd = path.resolve(place.cwd, call.cwd || '.')
     const { back } = await this.wayBack(place.cwd)
-    const touched: string[] = edits.map((f) => path.resolve(cwd, f))
+    const touched: string[] = edits.map((f) => realPath(path.resolve(cwd, f)))
     const facts = this.facts(who.chatId, cwd, back, touched)
     const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
     let asked: true | undefined

@@ -2,11 +2,13 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { isOver, mayStart, notReady, type Job, type JobReply, type Part } from '@shared/job'
+import { shared } from '@shared/shape'
 import type { Chat, Task } from '@shared/types'
 import { kindOf } from '../learning'
 import { gitRoot } from '../repository'
 import { commitLeftovers, freeGb, identity, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
 import type { Engine } from './index'
+import { owns } from './lead'
 import type { JoinPart } from './part'
 
 // Many hands, one result (part C). A job in a git project has a branch of its own, `ensemble/<job>`. Every task's copy
@@ -454,14 +456,14 @@ export class Join implements JoinPart {
 
   // ───────────── without git ─────────────
 
-  /** One folder, no copies: the ones who write take turns. */
+  /** One folder, no copies: the ones who write take turns, unless their briefs name files of their own and share none. */
   holdTask(task: Task, _job: Job | null, note?: string): boolean {
     if (!this.writesHere(task)) return false
     const all = this.host.tasks(task.chatId)
     // Whoever handed this out waits for it: their own part, and the one above it, must not hold it up, or nobody ever goes on.
     const above = new Set<string>()
     for (let t = all.find((x) => (task.parentTaskId ? x.id === task.parentTaskId : x.status === 'running' && x.to === task.from)); t && !above.has(t.id); t = all.find((x) => x.id === t!.parentTaskId)) above.add(t.id)
-    const other = all.find((t) => t.id !== task.id && t.status === 'running' && !above.has(t.id) && this.writesHere(t))
+    const other = all.find((t) => t.id !== task.id && t.status === 'running' && !above.has(t.id) && this.writesHere(t) && !this.apart(t, task))
     if (!other) {
       this.turns.delete(`${task.chatId}:${task.id}`)
       return false
@@ -476,14 +478,19 @@ export class Join implements JoinPart {
     return task.worktreeWanted === false || chat.worktrees === false || !gitRoot(chat.cwd)
   }
 
+  private apart(a: Task, b: Task): boolean {
+    const [x, y] = [a, b].map((t) => owns(`${t.title}\n${t.brief}`))
+    return x.length > 0 && y.length > 0 && !shared(x, y).length
+  }
+
   private nextTurn(ended: Task): void {
-    for (const [key, t] of this.turns) {
+    // Each one is asked again, in the order they came: one that still has to wait must not hold up those behind it.
+    for (const [key, t] of [...this.turns]) {
       if (t.chatId !== ended.chatId) continue
       this.turns.delete(key)
       const id = key.slice(t.chatId.length + 1)
       // After this change is through: what is lined up behind the ended one comes first.
       setImmediate(() => { if (!this.closed) this.host.begin(t.chatId, id, t.note) })
-      return
     }
   }
 

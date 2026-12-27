@@ -40,6 +40,7 @@ function dice(seed: number): () => number {
 const DEATHS = ['crash', 'crash', 'closed', 'updated', 'computer', 'sleep', 'network', 'provider', 'empty', 'all empty', 'program', 'sneak', 'newcomer'] as const
 type Death = (typeof DEATHS)[number]
 
+let nightsBegun = 0
 /** The world outside the app: what is on the disk of the project, what the providers do, what programs were told. */
 class Night {
   rand: () => number
@@ -71,12 +72,15 @@ class Night {
   cuts = 0
   stopped = false
   handed: boolean
+  /** Of its own, also when the same night is played many times beside itself. */
+  readonly home: string
   began = Date.now()
 
   constructor(readonly seed: number, readonly loud: boolean) {
     this.rand = dice(seed)
-    this.dir = path.join(root, `n${seed}`, 'data-0')
-    this.folder = path.join(root, `n${seed}`, 'shop')
+    this.home = path.join(root, `n${seed}-${++nightsBegun}`)
+    this.dir = path.join(this.home, 'data-0')
+    this.folder = path.join(this.home, 'shop')
     this.handed = this.rand() < 0.75
     fs.mkdirSync(this.folder, { recursive: true })
   }
@@ -96,6 +100,11 @@ class Night {
     if (this.loud) {
       const go = hub.resumeChat.bind(hub)
       hub.resumeChat = async (id, o) => { const c = hub.chats.get(id)!; const was = JSON.stringify([c.recovery, hub.tasksOf(id).map((t) => `${t.id} ${t.status}`)]); const r = await go(id, o); this.tell(`   resumed ${was} ${JSON.stringify(o)}: ${r}`); return r }
+    }
+    if (this.loud) for (const step of ['afterTurn', 'check', 'sendResume', 'pauseGoal']) {
+      const auto = hub['auto'] as unknown as Record<string, (...a: unknown[]) => unknown>
+      const was = auto[step].bind(auto)
+      auto[step] = (...a) => { const g = this.chat?.goal; const r = was(...a); this.tell(`   goal ${step}, round ${g?.round} ${g?.status}${typeof r === 'boolean' ? ` ${r}` : ''}`); return r }
     }
     if (this.loud) hub.engine.jobs['changed'] = (j) => { const now = `${j.state} ${j.waiting?.on || ''} did ${j.did || 0}`; if (now !== was) this.tell(`   -> ${was = now}`) }
     const life = ++this.life
@@ -134,7 +143,7 @@ class Night {
         await sleep(this.rand() * 5)
       }
     }
-    const next = path.join(root, `n${this.seed}`, `data-${this.life}`)
+    const next = path.join(this.home, `data-${this.life}`)
     fs.cpSync(this.dir, next, { recursive: true, filter: (f) => !/cortex|\.sqlite/.test(f) })
     this.life++
     this.on.clear()

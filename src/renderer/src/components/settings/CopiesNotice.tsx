@@ -4,7 +4,7 @@ import { CLEAN_DAYS_DEFAULT, sizeWords, type CopiesOffer } from '@shared/work-co
 import { useStore } from '@/store'
 import { api } from '@/lib/util'
 import { Button } from '../ui'
-import { openSettingsAt } from '../Dialogs'
+import { openSettingsAt } from './at'
 
 /**
  * Asked once, and never in the way: old work copies are there, and may they go by themselves from now on? Nothing is

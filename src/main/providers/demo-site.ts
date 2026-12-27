@@ -6,12 +6,18 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { PICTURE } from '../../shared/preview'
 
-/** In the chat's folder when that is a project made for trying things (a repository in the temp folder), else in temp: the demo never writes into a folder of the person's. */
+/** The demo's own folders for projects, made by the app inside the demo's data. */
+let projects: string[] = []
+export const demoProjects = (dirs: string[]): void => { projects = dirs }
+
+/** In the chat's folder when that is the demo's own, or a project made for trying things (a repository in the temp folder), else in temp: the demo never writes into a folder of the person's. */
 export function demoSiteDir(cwd: string): string {
+  if (projects.some((dir) => under(dir, cwd))) return path.join(cwd, 'site')
   const rel = path.relative(real(os.tmpdir()), real(cwd))
   const ours = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(path.join(cwd, '.git'))
   return ours ? path.join(cwd, 'site') : path.join(besideDir(cwd), 'site')
 }
+const under = (dir: string, cwd: string): boolean => { const rel = path.relative(real(dir), real(cwd)); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) }
 /** A folder by its full name: the temp folder can go by a short one, or be reached through a link. */
 const real = (dir: string): string => { try { return fs.realpathSync.native(dir) } catch { return path.resolve(dir) } }
 /** The demo's own place in temp for a folder. */

@@ -20,7 +20,7 @@ try {
     await o.cdp('Page.reload'); await wait(1800)
     const r = await o.js(`const n = performance.getEntriesByType('navigation')[0]; const s = performance.getEntriesByType('resource').filter((e) => /\\.js/.test(e.name)); return { html: n.responseEnd, scripts: Math.max(...s.map((e) => e.responseEnd)), code: window.codeAt, ready: window.readyAt, box: window.boxAt, files: s.length, kb: Math.round(s.reduce((a, e) => a + e.decodedBodySize, 0) / 1000) }`)
     if (i < runs - 1) got.push(r)
-    else fs.writeFileSync(path.resolve('.shots/speed/window.cpuprofile'), JSON.stringify((await o.cdp('Profiler.stop')).profile))
+    else fs.writeFileSync(path.resolve(`.shots/speed/${path.basename(dir)}-window.cpuprofile`), JSON.stringify((await o.cdp('Profiler.stop')).profile))
     await wait(300)
   }
   const mid = (k) => { const s = got.map((x) => x[k]).sort((a, b) => a - b); return Math.round(s[s.length >> 1]) }

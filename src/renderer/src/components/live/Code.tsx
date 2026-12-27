@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react'
 import type { Scene } from '@/lib/scene'
 import type { EditRow } from '@/lib/edit-rows'
 import { colourLines, langOf } from '@/lib/colour'
+import { useColours } from '@/lib/highlight'
 import { cn } from '@/lib/util'
 
 // A file as it is being written: line numbers, colours, and a caret where the model is. Pinned to its end by the
@@ -94,7 +95,8 @@ function patchRows(text: string, lang: string | undefined, most: number): Row[] 
 }
 
 export const Code = memo(function Code({ scene, small }: { scene: CodeScene; small?: boolean }) {
-  const rows = useMemo(() => rowsOf(scene, small ? 32 : 600), [scene, small])
+  const inColour = useColours(!!langOf(scene.path))
+  const rows = useMemo(() => rowsOf(scene, small ? 32 : 600), [scene, small, inColour])
   const from = scene.change === 'patch' ? 0 : -1
   return (
     <div className={cn('lc lc-end', small && 'lc-small')} data-lang={langOf(scene.path)}>
@@ -109,11 +111,12 @@ export const Code = memo(function Code({ scene, small }: { scene: CodeScene; sma
 
 /** A file an agent has read, from the top. */
 export const FilePage = memo(function FilePage({ scene, small }: { scene: FileScene; small?: boolean }) {
+  const inColour = useColours(!!langOf(scene.path))
   const rows = useMemo(() => {
     const most = small ? 16 : 500
     const text = scene.text.split('\n', most).join('\n')
     return colourLines(text, langOf(scene.path))
-  }, [scene, small])
+  }, [scene, small, inColour])
   return (
     <div className={cn('lc', small && 'lc-small')}>
       <div className="lc-body">

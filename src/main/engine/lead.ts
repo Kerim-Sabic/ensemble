@@ -18,10 +18,10 @@ const AT_ONCE = /\b(?:split (?:it|this|the work|them)(?: up)?|in parallel|side b
 /** A sentence that only points at a file, or rules it out. */
 const ONLY_LOOK = /\b(?:do(?:n['’]?t| not)|never|without|leave|see|read|look(?:ing)? (?:at|in)|like (?:in|the)|as in|from|uses|calls|imports|reference|example|pattern|belongs? to|owned by|is (?:for|with)|others?)\b|(?:^|[,;:-]\s*)(?:use|call|import)\b/i
 
-/** What somebody else has: "Lead owns a.js", "Mira is changing b.js". */
-const THEIRS = /\b(?!(?:you|and|or|that|which|it|this)\b)[\p{L}\d]+ (?:owns|handles|edits|is (?:changing|editing|working|writing)|are (?:changing|editing|working|writing))\b/iu
+/** What somebody else has: "Lead owns a.js", "Mira is changing b.js", "I do the menu in c.js". */
+const THEIRS = /\b(?!(?:you|and|or|that|which|it|this)\b)[\p{L}\d]+ (?:owns|handles|edits|is (?:changing|editing|working|writing)|are (?:changing|editing|working|writing))\b|\bI(?: \([^)\n]*\))? (?:do|own|handle|am (?:changing|editing|working|writing))\b/iu
 /** The brief draws the line itself: "touch only these files: …", "your files, the only ones you may change: …". */
-const MINE = /\b(?:(?:touch|change|edit|write(?: to)?|modify|work (?:in|on)) (?:only|nothing (?:but|except))|only (?:touch|change|edit|write(?: to)?|modify|work (?:in|on))|(?:only|just) (?:these|the following|those|your) files?|your (?:own )?files?(?: are)?\b(?=[^.\n]{0,60}:)|you own|(?:only|sole) (?:ones?|files?) (?:that )?you (?:may|can|should) (?:touch|change|edit))\b/i
+const MINE = /\b(?:(?:touch|change|create|edit|write(?: to)?|modify|work (?:in|on)) (?:only|nothing (?:but|except))|only (?:touch|change|create|edit|write(?: to)?|modify|work (?:in|on))|(?:only|just) (?:these|the following|those|your) files?|your (?:own )?files?(?: are)?\b(?=[^.\n]{0,60}:)|you own|(?:only|sole) (?:ones?|files?) (?:that )?you (?:may|can|should) (?:touch|change|edit))\b/i
 
 /** The files a brief says are to be changed. */
 export function owns(text: string): string[] {
