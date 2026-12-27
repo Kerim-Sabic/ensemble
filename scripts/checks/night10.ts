@@ -10,6 +10,7 @@ import { Hub } from '../../src/main/hub'
 import { pace } from '../../src/main/engine/resume'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
+import { mayStart } from '../../src/shared/job'
 import type { Account, Chat, PermissionLevel, Provider } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -254,9 +255,12 @@ class Script implements AgentRuntime {
     if (this.outside()) return
     const hub = n.hub
     const reports = [...new Set([...text.matchAll(/REPORT-(\w+) is in/g)].map((m) => m[1]))]
+    // Who takes over, or begins again with a new conversation, is told what was said before, and that holds reports
+    // somebody has read already. Only one that is handed over as a report of its own is work.
+    const own = text.replace(/<(handoff|recovery|earlier)\b[\s\S]*?<\/\1>/g, '')
+    const again = new Set([...own.matchAll(/<task-result [^>]*>[^<]*?REPORT-(\w+) is in/g)].map((m) => m[1]))
     const done = (words: string): void => {
-      // Who takes over the lead is told what was said before, and that holds reports somebody has read already.
-      for (const r of reports) if (!n.read.get(r) || !/^\s*<handoff/.test(text)) n.read.set(r, (n.read.get(r) || 0) + 1)
+      for (const r of reports) if (!n.read.get(r) || again.has(r)) n.read.set(r, (n.read.get(r) || 0) + 1)
       this.emit({ type: 'turn-end', status: 'done', resultText: words, durationMs: 1 })
     }
     const known = (t: string): boolean => (n.read.get(t) || 0) > 0 || reports.includes(t)
@@ -300,12 +304,15 @@ async function night(seed: number, loud: boolean): Promise<Night> {
   await until(() => !!job(), 5 * HOUR)
   if (n.handed && job()) await n.hub.engine.api.jobHandOver(job()!.id)
   const stopAt = rand() < 0.1 ? 2 + Math.floor(rand() * 5) : -1
+  /** It was finished already when Stop was pressed: then there is nothing to stop. */
+  let over = false
   const list: Death[] = []
   for (let k = 0; k < 9; k++) list.push(DEATHS[Math.floor(rand() * DEATHS.length)])
   for (const [k, what] of list.entries()) {
     await sleep((5 + rand() * 55) * MIN)
     if (k === stopAt) {
       n.tell('Stop')
+      over = !job() || !mayStart(job()!.state)
       n.stopped = true
       await n.hub.stop(n.chat.id)
     }
@@ -325,7 +332,8 @@ async function night(seed: number, loud: boolean): Promise<Night> {
   if (n.handed) await until(() => n.stopped || job()?.state === 'ready' || job()?.state === 'paused' || job()?.waiting?.on === 'person', 5 * HOUR)
   const last = job()
   n.tell(`${last?.state} ${last?.waiting?.on || ''} ${last?.waiting?.what || last?.why || ''}`)
-  if (n.stopped) { if (last?.state !== 'stopped') n.bad(`it was stopped, and is ${last?.state}`) }
+  if (n.stopped && over) { if (!last || mayStart(last.state)) n.bad(`it was over before Stop, and is ${last?.state}`) }
+  else if (n.stopped) { if (last?.state !== 'stopped') n.bad(`it was stopped, and is ${last?.state}`) }
   else if (last?.state === 'ready') {
     if (!n.finished) n.bad('called ready, and the lead had not finished')
     for (const [t] of PLAN) if ((n.steps.get(t) || 0) < STEPS) n.bad(`called ready without “${t}”`)
@@ -340,7 +348,10 @@ async function night(seed: number, loud: boolean): Promise<Night> {
       if (!(await until(() => job()?.state === 'ready', 3 * HOUR))) n.bad(`answered, and it is ${job()?.state}`)
     }
   } else if (last?.state === 'paused' && /three times/.test(last.why || '') && n.crashes.length > 3 && n.crashes.at(-1)! - n.crashes.at(-4)! < 3) n.tell('a real crash loop')
-  else n.bad(`never ended: ${last?.state} ${last?.waiting?.on || ''} ${last?.why || last?.waiting?.what || ''}`)
+  else {
+    const s = n.hub['session'](n.hub.chats.get(n.chat.id)!, n.hub['lead'](n.hub.chats.get(n.chat.id)!)!)
+    n.bad(`never ended: ${last?.state} ${last?.waiting?.on || ''} ${last?.why || last?.waiting?.what || ''} ${JSON.stringify({ ...n.hub['chatNow'](n.chat), agents: n.hub['sessionsOf'](n.chat.id).filter((x) => x.busy || x.state.queued).map((x) => `${x.account.name} ${x.state.phase} ${x.currentTaskId || ''}`), rows: s.items.slice(-4).map((i) => i.kind + ('status' in i ? ` ${i.status}` : '')), goal: n.chat.goal?.status, read: [...n.read], asked: n.asked })}`)
+  }
   // Nothing twice: a task is begun again only for a cut or a failure, and a report is worked on once.
   for (const [r, times] of n.read) if (times > 1 + n.hard) n.bad(`the report on “${r}” was worked on ${times} times`)
   for (const [t] of PLAN) if ((n.steps.get(t) || 0) > STEPS + 1 + n.hard) n.bad(`“${t}” was done again after it was finished (${n.steps.get(t)})`)
@@ -353,7 +364,8 @@ async function night(seed: number, loud: boolean): Promise<Night> {
   return n
 }
 
-export default async function night10(c: Ctx): Promise<void> {
+/** `part` of `of`: the nights are shared out among sections that run beside each other. */
+export default async function night10(c: Ctx, part = 0, of = 1): Promise<void> {
   const { check, same } = c
   const was = { wait: pace.wait, speed: process.env.ENSEMBLE_DEMO_SPEED, error: console.error }
   pace.wait = (ms) => ms / FAST
@@ -363,18 +375,19 @@ export default async function night10(c: Ctx): Promise<void> {
   fs.rmSync(root, { recursive: true, force: true })
   try {
     const from = Number(process.env.ENSEMBLE_NIGHTS_FROM || 0)
-    const seeds = one ? one.split(',').map(Number) : Array.from({ length: Number(process.env.ENSEMBLE_NIGHTS || 16) }, (_, i) => from + i)
+    const seeds = (one ? one.split(',').map(Number) : Array.from({ length: Number(process.env.ENSEMBLE_NIGHTS || 16) }, (_, i) => from + i)).filter((_, i) => i % of === part)
+    if (!seeds.length) return
     const nights: Night[] = []
     const line = [...seeds]
-    await Promise.all(Array.from({ length: Math.min(8, seeds.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(5, seeds.length) }, async () => {
       for (let s = line.shift(); s !== undefined; s = line.shift()) nights.push(await night(s, !!one || !!process.env.ENSEMBLE_NIGHT_LOG).catch((e: Error) => Object.assign(new Night(s!, false), { wrong: [`broke off: ${e.stack}`] })))
     }))
     const bad = nights.filter((n) => n.wrong.length).sort((a, b) => a.seed - b.seed)
     const told = (one ? nights : bad).map((n) => `night ${n.seed}${n.handed ? '' : ' (not handed over)'}\n      ${n.said.join('\n      ')}\n      ${n.wrong.join('\n      ')}\n`).join('\n')
-    if (process.env.ENSEMBLE_NIGHT_LOG) fs.writeFileSync(process.env.ENSEMBLE_NIGHT_LOG, told)
+    if (process.env.ENSEMBLE_NIGHT_LOG) fs.writeFileSync(`${process.env.ENSEMBLE_NIGHT_LOG}.${part}-${process.pid}`, told)
     else if (told) console.log(told)
     same(`engine: ${nights.length} nights of six hours, each with nine deaths in random order: every one ended or waits for a reason, nothing twice, rights never wider`, bad.map((n) => n.seed), [])
-    check('engine: and they were real nights', !!one || (nights.reduce((k, n) => k + n.deaths, 0) > nights.length && nights.some((n) => n.handed) && nights.some((n) => !n.handed) && nights.reduce((k, n) => k + n.cuts, 0) > nights.length / 2),
+    check('engine: and they were real nights', !!one || (nights.reduce((k, n) => k + n.deaths, 0) > nights.length && (nights.length < 12 || (nights.some((n) => n.handed) && nights.some((n) => !n.handed))) && nights.reduce((k, n) => k + n.cuts, 0) > nights.length / 2),
       `${nights.reduce((k, n) => k + n.deaths, 0)} ends of the app, ${nights.reduce((k, n) => k + n.cuts, 0)} pieces of work cut in the middle, ${nights.filter((n) => n.stopped).length} stopped by the person`)
   } finally {
     pace.wait = was.wait

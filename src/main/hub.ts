@@ -5782,6 +5782,7 @@ ${task.brief}`.slice(0, 3000)
     }
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
     else if (status === 'done') this.undoKept?.mark(task.chatId, task.id)
+    if (this.engine.on && !task.handoff && (status === 'done' || status === 'failed') && task.from !== task.to) task.unsaid = true
     // Its end is on disk before anyone hears of it: a crash right after must not take back what was said.
     if (!this.commitTask(task, status === 'done' || status === 'failed')) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
@@ -6762,6 +6763,13 @@ ${task.brief}`.slice(0, 3000)
     const recordReport = () => {
       s.add(item)
       if (task.handoff?.pendingReport === item.id) s.afterSaved(item.id, () => this.delivered(task, item.id))
+      if (task.unsaid) s.afterSaved(item.id, () => {
+        if (!this.tasks.get(task.chatId)?.includes(task)) return
+        delete task.unsaid
+        const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
+        this.handoffStore.ordinaryEdit(file)
+        this.taskWrites.put(file, () => this.tasksOf(task.chatId))
+      })
     }
     const open = this.tasksOf(chat.id).filter((t) => t.from === from.id && (t.status === 'running' || t.status === 'queued'))
     const used = usedLine(task.usage)
@@ -10091,7 +10099,8 @@ ${task.brief}`.slice(0, 3000)
         let said = ''
         // A task can be on disk as finished a moment before its report is: what nobody was told is told now.
         for (const t of this.tasksOf(chatId)) {
-          if (!tasks.includes(t.id) || t.handoff || (t.status !== 'done' && t.status !== 'failed')) continue
+          if (!t.unsaid || !tasks.includes(t.id) || t.handoff || (t.status !== 'done' && t.status !== 'failed')) continue
+          // Only the newest part of a long conversation is at hand here, and a report that is on its way is in it.
           if (!this.sessionsOf(chatId).some((x) => x.items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id))) this.reportBack(t)
         }
         if (chat.recovery) {

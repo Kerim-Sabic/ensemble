@@ -163,6 +163,7 @@ import undo90 from './undo90'
 import time100 from './time100'
 import engine10 from './engine10'
 import night10 from './night10'
+import away10 from './away10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -354,7 +355,8 @@ export const CHECKS: [string, Checks][] = [
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
-  ['night10: a job of six hours through everything that can end it', night10],
+  ['away10: a job handed over and taken back in the morning', away10],
+  ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as Section[]),
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],

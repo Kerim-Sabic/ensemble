@@ -911,6 +911,8 @@ export interface Task {
   waitingFor?: string
   /** `after` in plain words for the window, the same way. */
   afterFor?: string
+  /** Its end is on disk and its report not yet in the conversation of whoever gave it: told again after a crash (10.0). */
+  unsaid?: true
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean
   /** The user chose Leave it. Later update restarts must not offer this work again. */

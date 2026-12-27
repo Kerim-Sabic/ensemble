@@ -38,13 +38,16 @@ export function JobLine({ chatId }: { chatId: string }) {
 
   const done = !!job?.away && job.state === 'ready'
   const take = (): void => { if (job) act(press(api.jobTake(job.id))) }
-  // Alt+Enter takes it, wherever the person is in the chat.
+  const paused = job?.state === 'paused'
+  // Alt+Enter takes what is finished and sets going what stands still, wherever the person is in the chat.
   useEffect(() => {
-    if (!done) return
+    if (!done && !paused) return
     const key = (e: KeyboardEvent): void => {
       if (e.key !== 'Enter' || !e.altKey || e.ctrlKey || e.metaKey || e.repeat || document.documentElement.dataset.modal) return
       e.preventDefault()
-      take()
+      if (busy) return
+      if (done) take()
+      else if (job) act(press(api.jobResume(job.id)))
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
@@ -93,7 +96,7 @@ function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void;
   )
   const back = job.away && button('Take it back', () => act(press(api.jobHandBack(job.id))), 'ghost')
   const w = job.waiting
-  if (job.state === 'paused') return { title: 'Paused.', says: job.why, buttons: <>{button('Stop', () => act(press(api.jobStop(job.id))), 'ghost')}{button('Resume', () => act(press(api.jobResume(job.id))))}</> }
+  if (job.state === 'paused') return { title: 'Paused.', says: job.why, buttons: <>{button('Stop', () => act(press(api.jobStop(job.id))), 'ghost')}{button('Resume', () => act(press(api.jobResume(job.id))), 'soft', 'Alt+Enter')}</> }
   if (job.state === 'waiting' && w?.on === 'start') {
     const left = Math.max(0, Math.ceil(((w.until || 0) - now) / 1000))
     return { says: w.what, title: left ? `Going on in ${left} s.` : 'Going on.', buttons: <>{button('Not now', () => act(press(api.jobPause(job.id))), 'ghost')}{button('Go on now', () => act(press(api.jobResume(job.id))))}</> }
