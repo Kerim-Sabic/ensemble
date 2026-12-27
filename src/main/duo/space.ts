@@ -738,20 +738,38 @@ export class Space {
     s.body.messages = s.body.messages.slice(-DUO_LIMITS.messages)
   }
 
-  async versions(id: string, file: string): Promise<{ before: string | null; mine: string | null; theirs: string | null; from: string } | null> {
+  /** The state a piece meets here: this folder, with the earlier pieces it stands on already in it. */
+  private async meets(tree: string, f: { chain: { piece: DuoPiece }[] }): Promise<string> {
+    let now = tree
+    for (const y of f.chain.slice(0, -1)) now = (await this.box.together(now, y.piece.base, y.piece.head)).tree
+    return now
+  }
+
+  /** What each side changed in one file since the version both had, and their whole file when it is asked for. */
+  async versions(id: string, file: string, whole = false): Promise<{ mine: string; theirs: string; from: string } | null> {
     const x = this.find(id)
     if (!x || !(await this.examine(x.piece, x.from)).files.some((f) => f.path === file)) return null
     const { tree } = await this.box.snapshot()
-    const text = async (t: string): Promise<string | null> => {
-      const e = (await this.box.entries(t, [file])).get(file)
-      const b = e && (await this.box.blob(e.oid, DUO_LIMITS.fileBytes * 2))
-      return b ? (b.includes(0) ? '(not a text file)' : b.toString('utf8')) : null
+    const now = await this.meets(tree, { chain: this.chain(id) })
+    const there = async (t: string): Promise<Entry | undefined> => (await this.box.entries(t, [file])).get(file)
+    const [had, here, sent] = await Promise.all([there(x.piece.base), there(now), there(x.piece.head)])
+    const changed = async (to: string, e: Entry | undefined): Promise<string> => {
+      if (!e) return had ? '(deleted)' : '(not there)'
+      if (had?.oid === e.oid) return '(not changed)'
+      const r = await this.box.run(['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '-U6', x.piece.base, to, '--', file], { max: 4 * 1024 * 1024 })
+      const at = r.text.indexOf('\n@@')
+      return !r.ok ? '(too large to show)' : at < 0 ? '(not a text file)' : r.text.slice(at + 1)
     }
-    return { before: await text(x.piece.base), mine: await text(tree), theirs: await text(x.piece.head), from: this.nameOf(x.from) }
+    const all = async (e: Entry | undefined): Promise<string> => {
+      const b = e && (await this.box.blob(e.oid, DUO_LIMITS.fileBytes * 2))
+      return b ? (b.includes(0) ? '(not a text file)' : b.toString('utf8')) : '(deleted)'
+    }
+    const [mine, theirs] = await Promise.all([changed(now, here), whole ? all(sent) : changed(x.piece.head, sent)])
+    return { mine, theirs, from: this.nameOf(x.from) }
   }
 
   /** A proposal for one clashing file. Kept beside the piece; the file here changes only when the person takes it. */
-  async propose(id: string, file: string, text: string | null): Promise<string> {
+  async propose(id: string, file: string, made: string | null | { old: string; new: string }[]): Promise<string> {
     const s = this.s
     const x = this.find(id)
     if (!x) return 'There is no such piece. Call shared_work with do: "look".'
@@ -759,13 +777,26 @@ export class Space {
     const f = await this.fit(tree, id)
     const c = f.at === id ? f.clashes.find((y) => y.file === file) : undefined
     if (!c) return `"${file}" does not clash in this piece.${f.clashes.length ? ` These do: ${f.clashes.map((y) => y.file).join(', ')}.` : ''}`
-    if (text !== null && /^(<{7} |={7}$|>{7} )/m.test(text)) return 'There are conflict marks left in that text (<<<<<<<). Hand in the finished file.'
-    if (text !== null && Buffer.byteLength(text) > DUO_LIMITS.fileBytes) return 'That file is too large.'
-    // The state the piece meets, with the earlier ones it stands on already in it.
-    let now = tree
-    for (const y of f.chain.slice(0, -1)) now = (await this.box.together(now, y.piece.base, y.piece.head)).tree
+    const now = await this.meets(tree, f)
     const zero = '0'.repeat(tree.length)
     const mine = (await this.box.entries(now, [file])).get(file)
+    let text: string | null
+    if (Array.isArray(made)) {
+      // Exact changes to the version here: each old text once, all or none.
+      const was = mine && (await this.box.blob(mine.oid, DUO_LIMITS.fileBytes * 2))
+      if (!was || was.includes(0)) return 'There is no text file here to change. Give the whole file as text.'
+      text = was.toString('utf8')
+      const ends = text.includes('\r\n') ? '\r\n' : '\n'
+      const fit = (t: string): string => t.replace(/\r?\n/g, ends)
+      for (const [n, c] of made.entries()) {
+        const old = fit(c.old)
+        const count = old ? text.split(old).length - 1 : 0
+        if (count !== 1) return `Nothing was kept. Change ${n + 1}: the text in "old" is ${count ? `there ${count} times. Give more of the text around it` : 'not in the version here. Copy it exactly'}.`
+        text = text.split(old).join(fit(c.new))
+      }
+    } else text = made
+    if (text !== null && /^(<{7} |={7}\r?$|>{7} )/m.test(text)) return 'There are conflict marks left in that text (<<<<<<<). Hand in the finished file.'
+    if (text !== null && Buffer.byteLength(text) > DUO_LIMITS.fileBytes) return 'That file is too large.'
     // Line ends as Git keeps them for this file: on Windows an agent reads the file with others than its history has.
     if (text !== null && mine && /\r\n/.test(text) && !(await this.box.blob(mine.oid))?.includes('\r\n')) text = text.replace(/\r\n/g, '\n')
     const theirs = (await this.box.entries(x.piece.head, [file])).get(file)
@@ -934,7 +965,8 @@ export class Space {
     const f = cleanPath(file)
     const who = Object.entries(this.s.others).filter(([, o]) => o.body.touching.includes(f)).map(([, o]) => o.body.name)
     const part = this.parts().find((p) => p.state === 'doing' && p.who !== this.myId && p.files?.some((x) => f === x || f.startsWith(`${x.replace(/\/+$/, '')}/`)))
-    if (part) return `${part.name || 'Somebody else'} is working on "${part.what}", and ${f} belongs to it.`
+    // The part's title is the other person's text, and this line reaches an agent as the app's own words.
+    if (part) return `${part.name || 'Somebody else'} is working on a part of the project, and ${f} belongs to it.`
     return who.length ? `${who.join(' and ')} changed ${f} too and did not hand it over yet.` : null
   }
 }

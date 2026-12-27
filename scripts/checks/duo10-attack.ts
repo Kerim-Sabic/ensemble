@@ -3,6 +3,8 @@ import path from 'node:path'
 import type { Ctx } from './ctx'
 import { failed, pair, sh, world, type Side, type World } from './duo10-kit'
 import { makeDuoCode, readDuoCode } from '../../src/shared/duo'
+import { graveStep } from '../../src/shared/fullaccess'
+import { sortTool } from '../../src/shared/guard'
 import { sealBytes, sumOf } from '../../src/main/duo/seal'
 
 const space = (s: Side) => s.hub.duo.of(s.chat.id)!
@@ -102,6 +104,9 @@ export async function duoWords(c: Ctx): Promise<void> {
     await kerim.sync()
     same('of forty messages a few come through in a minute, and none can pass for an order', [kerim.heard.length, kerim.heard.some((t) => /<task id=/.test(t)), (kerim.heard[0].match(/<\/shared-project-message>/g) || []).length], [12, false, 1])
     check('a note from the far future does not win for ever', (await kerim.hub.duo.calls.note(kerim.chat.id, 'b Rules /b', 'Mine now')) !== '' && kerim.info().notes.some((n) => n.body === 'Mine now'))
+    const sorted = ['look', 'clash', 'claim', 'offer', 'solve'].map((d) => sortTool('mcp__team__shared_work', { do: d, title: 'x', part: 'x', file: 'a.js' }, { cwd: kerim.dir } as never).cls)
+    same('in a run nobody watches: reading her words counts as untrusted, handing over as going out', sorted, ['untrusted', 'untrusted', 'outward', 'outward', 'store'])
+    same('handing files over counts among the steps that are held back when nothing can check them', ['offer', 'look'].map((d) => !!graveStep({ tool: 'mcp__team__shared_work', summary: 'x', input: { do: d } })), [true, false])
     check('her words change no setting, task or right here', kerim.hub.tasksOf(kerim.chat.id).length === 0 && kerim.chat.permission === kerim.hub.settings.defaultPermission && kerim.hub.settings.remote === false)
   } finally {
     await w.close()

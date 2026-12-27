@@ -482,14 +482,15 @@ export class Duo {
     if (!had && !what) return 'Say what the part is, in a few words.'
     if (!had && all.length >= DUO_LIMITS.parts) return 'The list of work is full. Finish or reuse a line.'
     const state: PartState = p.state === 'done' ? 'done' : p.state === 'doing' ? 'doing' : p.state === 'open' ? 'open' : had?.state || 'open'
-    if (had && had.who && had.who !== s.myId && had.state === 'doing' && state === 'doing') return `${had.name} has "${had.what}" already${had.agent ? ` (${had.agent})` : ''}. Take another part, or talk to them first (shared_project_message).`
+    if (had && had.who && had.who !== s.myId && had.state === 'doing' && state === 'doing') return `${had.name} has that part already. Take another part, or talk to them first (shared_project_message).`
     const files = (p.files || had?.files || []).map((f) => cleanPath(String(f))).filter(Boolean).slice(0, 50)
     const clash = state === 'doing' ? all.filter((x) => x !== had && x.state === 'doing' && x.who !== s.myId && x.files?.some((f) => files.some((g) => f === g || f.startsWith(`${g.replace(/\/+$/, '')}/`) || g.startsWith(`${f.replace(/\/+$/, '')}/`)))) : []
     const line = { id: had?.id || uid('k'), what: what || had!.what, state, who: state === 'open' ? undefined : s.myId, name: state === 'open' ? undefined : s.s.me, agent: state === 'open' ? undefined : agent, files, at: s.after(had?.at), by: s.myId }
     s.s.body.parts = [...s.s.body.parts.filter((x) => x.id !== line.id), line]
     s.soon()
-    const also = Object.values(s.s.others).flatMap((o) => o.body.touching.filter((f) => files.some((g) => f === g || f.startsWith(`${g.replace(/\/+$/, '')}/`))).map((f) => `${o.body.name} is changing ${f}`))
-    const warn = [...clash.map((c) => `${c.name} is working on "${c.what}" in the same files`), ...also].slice(0, 5)
+    const also = Object.values(s.s.others).flatMap((o) => files.filter((g) => o.body.touching.some((f) => f === g || f.startsWith(`${g.replace(/\/+$/, '')}/`))).map((g) => `${o.body.name} is changing ${g}`))
+    // Said as the app's own words, so nothing the other person wrote stands in it: do: "look" shows that.
+    const warn = [...new Set([...clash.map((c) => `${c.name} has a part in the same files`), ...also])].slice(0, 5)
     return `${state === 'done' ? 'Marked as done' : state === 'doing' ? 'It is yours now' : 'On the list'}: "${line.what}" (${line.id}).${warn.length ? ` Careful: ${warn.join('; ')}. Talk to them before you change those.` : ''}`
   }
 
@@ -568,7 +569,7 @@ export class Duo {
       },
       {
         name: 'shared_work',
-        description: 'The work two people share. look: who is here, who works on what, what waits. claim: put your part on the list with its files, before you change them. done: tick it off. offer: hand over a finished and checked part (title, summary, files or everything changed); the others look and take it themselves. clash: read the versions of a file that do not go together. solve: hand in one that holds both.',
+        description: 'The work you share. look: who does what, what waits. claim: put your part and its files on the list before you change them. done: tick it off. offer: hand over a finished, checked part; the others take it themselves. clash: see what each side changed in a file that does not go together. solve: hand in one that holds both.',
         schema: {
           do: z.enum(['look', 'claim', 'done', 'offer', 'clash', 'solve']),
           part: z.string().optional().describe('claim, done: the part in a few words, or its id from the list'),
@@ -577,7 +578,9 @@ export class Duo {
           summary: z.string().optional().describe('offer: what it does and how it was checked'),
           piece: z.string().optional().describe('clash, solve: the id of the piece'),
           file: z.string().optional().describe('clash, solve: the file'),
-          text: z.string().optional().describe('solve: the whole file. Leave out to have it deleted'),
+          whole: z.boolean().optional().describe('clash: their whole file, not only what they changed'),
+          changes: z.array(z.object({ old: z.string(), new: z.string() })).optional().describe('solve: exact changes to the version here, each old text there once'),
+          text: z.string().optional().describe('solve: the whole file instead. With neither, the file goes'),
         },
         run: async (a) => guard(async () => {
           const s = this.need(chat.id)
@@ -591,13 +594,13 @@ export class Duo {
             case 'offer':
               return this.offer(chat.id, { title: String(a.title || ''), summary: a.summary ? String(a.summary) : undefined, files, agent: me.name })
             case 'clash': {
-              const v = await s.inTurn(() => s.versions(String(a.piece || ''), cleanPath(String(a.file || ''))))
+              const v = await s.inTurn(() => s.versions(String(a.piece || ''), cleanPath(String(a.file || '')), a.whole === true))
               if (!v) return 'There is no such piece, or that file is not in it.'
-              const cut = (t: string | null): string => (t === null ? '(the file is not there)' : t.length > 60_000 ? `${t.slice(0, 60_000)}\n(cut off here: ${t.length} characters in all)` : t)
-              return `The file before either changed it:\n${wrapIncoming({ project: s.s.name, from: v.from, text: cut(v.before) })}\n\nThe version from ${v.from}:\n${wrapIncoming({ project: s.s.name, from: v.from, text: cut(v.theirs) })}\n\nThe version here:\n${cut(v.mine)}`
+              const cut = (t: string, most: number): string => (t.length > most ? `${t.slice(0, most)}\n(cut off here: ${t.length} characters in all)` : t)
+              return `${a.whole === true ? `The whole file from ${v.from}` : `What ${v.from} changed, since the version both had`}:\n${wrapIncoming({ project: s.s.name, from: v.from, text: cut(v.theirs, a.whole === true ? 60_000 : 12_000) })}\n\nWhat was changed here since then:\n${cut(v.mine, 12_000)}\n\nThe version here is the file in the project.`
             }
             case 'solve':
-              return s.inTurn(() => s.propose(String(a.piece || ''), cleanPath(String(a.file || '')), a.text === undefined ? null : String(a.text)))
+              return s.inTurn(() => s.propose(String(a.piece || ''), cleanPath(String(a.file || '')), Array.isArray(a.changes) && a.changes.length ? (a.changes as { old: unknown; new: unknown }[]).map((c) => ({ old: String(c?.old ?? ''), new: String(c?.new ?? '') })) : a.text === undefined ? null : String(a.text)))
             default:
               return this.lookText(s)
           }
