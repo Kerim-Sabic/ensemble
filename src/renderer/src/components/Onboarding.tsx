@@ -7,7 +7,7 @@ import { api, cn, tildify } from '@/lib/util'
 import { Button, IconButton, Spinner } from './ui'
 import { Orb } from './Orb'
 import { Logo } from './Sidebar'
-import { GeminiManual, GeminiMark, GoogleProChip, SignInPanel, geminiWay, withDemoSetup } from './Accounts'
+import { GeminiManual, GeminiMark, GROK_DOWNLOAD, GoogleProChip, GrokManual, SignInPanel, geminiWay, grokWay, withDemoSetup } from './Accounts'
 import './onboarding.css'
 
 /**
@@ -18,12 +18,13 @@ import './onboarding.css'
 
 type Step = 'connect' | 'task'
 
-const PROVIDERS: Record<Provider, { name: string; blurb: string; accent: 'clay' | 'green' | 'blue' }> = {
+const PROVIDERS: Record<Provider, { name: string; blurb: string; accent: 'clay' | 'green' | 'blue' | 'slate' }> = {
   // Never offered at first run: the Operator is turned on later, in Settings › Operator.
   operator: { name: 'Operator', blurb: 'Runs errands on the web with a computer and browser of its own.', accent: 'blue' },
   claude: { name: 'Claude', blurb: 'Plans, builds and checks the work. Uses your Claude Pro or Max plan.', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Plans, builds and checks the work too, and draws images. Uses your ChatGPT plan.', accent: 'green' },
   gemini: { name: 'Gemini', blurb: 'Use your Google sign-in with Antigravity CLI. No API key needed.', accent: 'blue' },
+  grok: { name: 'Grok', blurb: 'Plans, builds and checks the work too. Uses your SuperGrok or X Premium+ plan.', accent: 'slate' },
 }
 
 const keyOf = (c: AccountCandidate): string => `${c.provider}:${c.configDir || ''}`
@@ -125,10 +126,10 @@ function ConnectStep({ status, onStatus, onNext, step }: { status: SetupStatus |
   return (
     <>
       <Heading title="Connect your AI" step={step}>
-        Choose a Claude, ChatGPT or Gemini account to get started. You can add more teammates later.
+        Choose a Claude, ChatGPT, Gemini or Grok account to get started. You can add more teammates later.
       </Heading>
       <div className="mt-8 space-y-2.5">
-        {(['claude', 'chatgpt', 'gemini'] as Provider[]).map((p) => (
+        {(['claude', 'chatgpt', 'gemini', 'grok'] as Provider[]).map((p) => (
           <ProviderCard
             key={p}
             provider={p}
@@ -229,7 +230,9 @@ function ProviderCard({
   const signingAccount = signingId ? accounts.find((a) => a.id === signingId) : undefined
   const login = signingId ? logins[signingId] : undefined
   const gemini = provider === 'gemini'
-  const way = gemini ? geminiWay(status) : 'ready'
+  const way = gemini ? geminiWay(status) : provider === 'grok' ? grokWay(status) : 'ready'
+  // Its sign-in fetches the program first.
+  const fetches = way === 'download' && (!gemini || !mine.length)
   const needsInstall = provider === 'claude' && status !== null && !status.claude
   const pickedHere = !!(found && found.some((c) => picked[keyOf(c)]))
   const on = connected.length > 0 || pickedHere
@@ -248,7 +251,7 @@ function ProviderCard({
       onStatus(await api.setupStatus().catch(() => status as SetupStatus))
       if (!ok) return
     }
-    // Prefer the provider's usual folder (~/.claude, ~/.codex), so the account is the same one its own app uses.
+    // Prefer the provider's usual folder (~/.claude, ~/.codex, ~/.grok), so the account is the same one its own app uses.
     // Gemini has only that one: a Gemini already on the team, signed out, is signed in again and never added twice.
     let account: Account | null | undefined = mine.find((a) => (gemini || a.configDir === null) && statuses[a.id]?.state !== 'ready')
     if (!account) {
@@ -270,6 +273,7 @@ function ProviderCard({
     setSigning(account.id)
   }
 
+  const Manual = gemini ? GeminiManual : GrokManual
   const showInstall = installing || (needsInstall && setup && setup.stage !== 'done')
   return (
     <section aria-label={meta.name} className="onb-card p-4" data-on={on}>
@@ -355,8 +359,8 @@ function ProviderCard({
                   <span>{problem}</span>
                 </div>
               )}
-              {gemini && way === 'unsupported' ? (
-                <GeminiManual
+              {way === 'unsupported' ? (
+                <Manual
                   checking={checking}
                   onRecheck={() => {
                     setChecking(true)
@@ -369,11 +373,12 @@ function ProviderCard({
               ) : (
                 <>
                   <Button variant="secondary" className="w-full" disabled={status === null || found === null} onClick={() => void connect()}>
-                    {status === null || found === null ? <Spinner /> : needsInstall || (gemini && way === 'download' && !mine.length) ? <Download className="size-4" /> : gemini ? <GeminiMark size={14} /> : null}
-                    {needsInstall ? (setup?.stage === 'failed' ? 'Try again' : `Set up ${meta.name} and sign in`) : gemini ? (way === 'download' && !mine.length ? 'Set up Gemini and sign in with Google' : 'Sign in with Google') : `Sign in with ${meta.name}`}
+                    {status === null || found === null ? <Spinner /> : needsInstall || fetches ? <Download className="size-4" /> : gemini ? <GeminiMark size={14} /> : null}
+                    {needsInstall ? (setup?.stage === 'failed' ? 'Try again' : `Set up ${meta.name} and sign in`) : gemini ? (fetches ? 'Set up Gemini and sign in with Google' : 'Sign in with Google') : fetches ? `Set up ${meta.name} and sign in` : `Sign in with ${meta.name}`}
                   </Button>
                   {needsInstall && <p className="onb-quiet mt-2 text-center">Ensemble downloads Claude Code from Anthropic (about 350 MB) and installs it for you. It takes a few minutes.</p>}
-                  {gemini && way === 'download' && !mine.length && <p className="onb-quiet mt-2 text-center">The first time, Ensemble downloads Google’s sign-in helper (about 300 MB), then opens Google in your browser.</p>}
+                  {provider === 'grok' && fetches && <p className="onb-quiet mt-2 text-center">{GROK_DOWNLOAD}</p>}
+                  {gemini && fetches && <p className="onb-quiet mt-2 text-center">The first time, Ensemble downloads Google’s sign-in helper (about 300 MB), then opens Google in your browser.</p>}
                 </>
               )}
             </>

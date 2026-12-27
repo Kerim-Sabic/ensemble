@@ -194,6 +194,8 @@ export interface RuntimeOptions {
   speed?: string | null
   /** Folders besides the working one that the agent may read and write (the knowledge vault). */
   extraDirs?: string[]
+  /** The accounts' own folders, with their sign-ins and settings: nothing there is changed without asking. */
+  accountDirs?: string[]
   resumeId?: string
   /** Outside services, by name, in the shape this provider takes them. */
   connectors?: Record<string, Record<string, unknown>>

@@ -9,7 +9,7 @@ import { liveFrame, neighbours, type LiveEdge, type LiveFrame, type LiveNode } f
 
 export const liveGlyph = { study: Brain, source: BookOpen, line: ListTree, note: FileText, skill: GitFork, agent: Users, group: Users, site: Globe }
 
-const ACCENT: Record<LivePerson['provider'], AccentKey> = { operator: 'blue', claude: 'clay', chatgpt: 'green', gemini: 'blue' }
+const ACCENT: Record<LivePerson['provider'], AccentKey> = { operator: 'blue', claude: 'clay', chatgpt: 'green', gemini: 'blue', grok: 'slate' }
 /** An agent as everywhere in Ensemble: its own glass sphere. One that has left the team keeps its provider's colour. */
 export function AgentOrb({ person, size, live }: { person: Pick<LivePerson, 'id' | 'provider'>; size: number; live?: boolean }) {
   const account = useStore((s) => s.accounts.find((a) => a.id === person.id))

@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 9.5.0 (2026-12-28)
+
+**Send work to Grok Bot.** Press **Ctrl+K** on Windows or **Command+K** on Mac, then choose **Send work to Grok Bot**. Write a task and choose **Open in Grok Bot** to review it in the Bot app before sending.
+
+To send directly from Ensemble, connect a [Grok Bot routine with a webhook](https://docs.x.ai/grok-bot/routine-triggers#webhooks). Once connected, you can also start from an answer in a chat and edit the text before you send it. Grok Bot replies in its own app.
+
+**Grok can also join your team.** Choose **Add account → Grok** to sign in to Grok Build. It can lead a chat or take a task while you are there. Each account has its own sign-in folder.
+
 ## 9.0.1 (2026-12-27)
 
 Three repairs for long days with a big team.

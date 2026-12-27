@@ -50,7 +50,7 @@ export function ModelPill({ account, strongest, row }: { account: Account; stron
     ? newestAstra(active.filter(m => m.efforts?.includes('max') && /^gpt-\d+\.\d+-astra$/i.test(m.value))) : undefined
   const astraVersion = astra?.value.split('-')[1]
   const automatic = strongest && /astra/i.test(current?.value || '') && !account.effort ? peakEffort(current) : undefined
-  const offered = current?.efforts || (account.provider === 'gemini' ? [] : account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
+  const offered = current?.efforts || (account.provider === 'gemini' || account.provider === 'grok' ? [] : account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
   // Persistent only when the model lists it; an effort set by hand that this model lacks is kept, and said so.
   const { plain, persistent, missing } = effortChoices(offered, account.effort)
   const modelName = current?.label.replace(/\s*\(.*\)$/, '') || 'this model'

@@ -9,9 +9,12 @@ import type { CortexImportAsk, CortexImportEvent, CortexImportPreview, CortexImp
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from './connectors'
 
 /** 'operator' is the Operator teammate (src/shared/operator-ui.ts): no sign-in, it runs on its own engine. */
-export type Provider = 'claude' | 'chatgpt' | 'gemini' | 'operator'
+export type Provider = 'claude' | 'chatgpt' | 'gemini' | 'grok' | 'operator'
 
-export const PROVIDER_NAMES: Record<Provider, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', operator: 'Operator' }
+export const PROVIDER_NAMES: Record<Provider, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok', operator: 'Operator' }
+
+/** Providers whose program is only used while a person is there: their own limits on what a tool may do cannot be checked from here. */
+export const attendedOnly = (provider: string | undefined): boolean => provider === 'gemini' || provider === 'grok'
 
 export type AccentKey = 'clay' | 'violet' | 'teal' | 'blue' | 'amber' | 'rose' | 'green' | 'slate'
 export const ACCENTS: AccentKey[] = ['clay', 'violet', 'teal', 'blue', 'amber', 'rose', 'green', 'slate']
@@ -23,7 +26,7 @@ export interface Account {
   id: string
   name: string
   provider: Provider
-  /** null means the provider's default profile. Gemini uses the active Antigravity CLI sign-in. */
+  /** null means the provider's default profile (Grok: ~/.grok). Gemini uses the active Antigravity CLI sign-in. */
   configDir: string | null
   accent: AccentKey
   /** null means "whatever this account is set to use". */
@@ -1056,6 +1059,9 @@ export interface SetupStatus {
   /** Google Antigravity CLI is installed, or can be downloaded on demand during sign-in. */
   gemini?: boolean
   geminiCanDownload?: boolean
+  /** xAI's Grok Build is installed, or can be downloaded on demand during sign-in. */
+  grok?: boolean
+  grokCanDownload?: boolean
   obsidian: boolean
   /** Windows only: Git for Windows, which Claude Code uses for its shell. */
   gitBash: boolean
@@ -1067,6 +1073,8 @@ export interface LoginProgress {
   /** Download percentage when Google sign-in first needs the local helper. */
   pct?: number
   url?: string
+  /** A code to confirm on the page that opened (Grok). */
+  code?: string
   message?: string
 }
 
@@ -1541,6 +1549,13 @@ export interface EnsembleApi extends OperatorBridge {
   refreshModels(id: string): Promise<boolean>
   /** Asks Google's CLI for the Gemini allowance. `again`: the person pressed Refresh. */
   geminiAllowance(id: string, again?: boolean): Promise<GeminiAllowance>
+  /** Work for the person's Grok Bot (src/shared/grok-bot.ts), on their press only. The key never comes back to the window. */
+  grokBot(): Promise<import('./grok-bot').GrokBotStatus>
+  grokBotSave(input: { url: string; key: string }): Promise<import('./grok-bot').GrokBotStatus>
+  grokBotForget(): Promise<import('./grok-bot').GrokBotStatus>
+  grokBotSend(text: string): Promise<import('./grok-bot').GrokBotSent>
+  /** Null when Grok Bot was opened. */
+  grokBotOpen(text: string): Promise<import('./grok-bot').GrokBotSent | null>
   login(id: string): Promise<void>
   submitLoginCode(id: string, code: string): Promise<void>
   cancelLogin(id: string): Promise<void>

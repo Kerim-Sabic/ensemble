@@ -59,7 +59,7 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
     const list: { label: string; w: WindowBudget }[] = []
     if (budget.session) list.push({ label: 'of this session', w: budget.session })
     if (budget.weekly) list.push({ label: 'of this week', w: budget.weekly })
-    if (budget.top) list.push({ label: `of ${budget.top.label} this week`, w: budget.top })
+    if (budget.top) list.push({ label: budget.top.label === 'Month' ? 'of this month' : `of ${budget.top.label} this week`, w: budget.top })
     return list.sort((a, b) => a.w.left - b.w.left)[0]
   }, [budget])
   const tier = advice ? modelForTier(status?.models || [], advice.tier)?.label || (advice.tier === 'top' ? budget.top?.label || 'its strongest model' : advice.tier === 'strong' ? 'the next model down' : 'its everyday model') : null

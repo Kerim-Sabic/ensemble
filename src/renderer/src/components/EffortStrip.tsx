@@ -20,7 +20,7 @@ export function EffortStrip({ efforts, value, onPick }: { efforts: string[]; val
 export const effortSays = (effort: string | null | undefined, missing: string | null, model: string): string =>
   missing ? `${effortLabel(missing)} is kept, but ${model} does not offer it: it runs at its default` : effort ? `${effortLabel(effort)}: ${EFFORT_HINT[effort] || 'as its provider describes it'}` : 'The model’s usual effort'
 
-const FAMILY: Record<string, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini' }
+const FAMILY: Record<string, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok' }
 
 /** With several accounts of one kind: the effort of this one for all of them, instead of opening each. */
 export function useEffortForAll(account: Account | undefined): { label: string; set(): void } | null {

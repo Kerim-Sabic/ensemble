@@ -44,7 +44,7 @@ import {
   type VaultInfo,
   type SetupStatus,
   type VaultNote,
-  type WorktreeReview, type ResumedClips, type MovedMessage, baseOf } from '@shared/types'
+  type WorktreeReview, type ResumedClips, type MovedMessage, attendedOnly, baseOf } from '@shared/types'
 import { incompleteReport, saysDone } from '@shared/outcome'
 import { goneOf, movedNote, moveScope, onlyFor, plainFiles, rootOf, stopsAny, type MoveScope } from '@shared/move'
 import { Moves, type MoveEntry } from './moves'
@@ -156,6 +156,9 @@ import { clock as secs } from '@shared/youtube'
 import { ClaudeUpdates, NEW_USER, installClaude, setupStatus } from './setup'
 import { geminiAlone, GeminiRuntime } from './providers/gemini'
 import { findGemini } from './providers/gemini-cli'
+import { GrokRuntime } from './providers/grok'
+import { findGrok } from './providers/grok-cli'
+import { GrokBot } from './grok-bot'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
@@ -450,6 +453,7 @@ export class Hub implements SessionHost {
   /** The caps for unattended runs until guard.ts offers its own (as `guard`). */
   private watchGate!: UnattendedGate
   connectors: ConnectorStore
+  grokBot: GrokBot
   private social: SocialBroker
   chats = new Map<string, Chat>()
   private sessions = new Map<string, AgentSession>()
@@ -853,6 +857,7 @@ export class Hub implements SessionHost {
       ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
     })
     this.connectors = new ConnectorStore(this.dataDir, host.sealer, !!host.demo)
+    this.grokBot = new GrokBot(path.join(this.dataDir, 'grok-bot.json'), host.sealer, !!host.demo)
     this.social = new SocialBroker(this.connectors)
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and
     // notifications wait while the window is in front (the person is at the computer).
@@ -1045,7 +1050,8 @@ export class Hub implements SessionHost {
       this.checkClaudeUpdate()
       for (const a of this.accounts.accounts) {
         // Google exposes its current models in a session, not a background allowance endpoint.
-        if (a.provider === 'gemini') continue
+        // Grok's program is not started on a timer either: its allowance is asked for after each turn.
+        if (attendedOnly(a.provider)) continue
         const u = this.accounts.usage.get(a.id)
         if (!u || Date.now() - u.updatedAt > 4 * 60 * 1000) void this.accounts.refresh(a.id)
         else if (!this.host.demo && a.enabled) void this.accounts.refreshModels(a.id)
@@ -1758,7 +1764,7 @@ export class Hub implements SessionHost {
   /** Everyone who works in a chat: the accounts, then the agents that were started inside it. */
   teamOf(chat: Chat): Account[] {
     const team = [...this.accounts.accounts.filter((a) => a.enabled), ...(chat.agents || []).filter((a) => !a.spawned?.gone)]
-    return this.guard?.unattended(chat) ? team.filter(a => a.provider !== 'gemini') : team
+    return this.guard?.unattended(chat) ? team.filter(a => !attendedOnly(a.provider)) : team
   }
 
   /** How far from the lead someone is: 0 for the lead, 1 for those it works with, 2 for their sub-agents. */
@@ -1912,8 +1918,8 @@ export class Hub implements SessionHost {
   }
 
   /** How many agents of each provider are at work right now. */
-  private busyByProvider(): Record<'claude' | 'chatgpt' | 'gemini', number> {
-    const n = { claude: 0, chatgpt: 0, gemini: 0 }
+  private busyByProvider(): Record<'claude' | 'chatgpt' | 'gemini' | 'grok', number> {
+    const n = { claude: 0, chatgpt: 0, gemini: 0, grok: 0 }
     for (const x of this.sessions.values()) if (x.busy && x.account.provider !== 'operator') n[x.account.provider]++
     return n
   }
@@ -2148,7 +2154,7 @@ export class Hub implements SessionHost {
    */
   private ultraTeam(chat: Chat): string {
     const lines: string[] = []
-    for (const provider of ['claude', 'chatgpt', 'gemini'] as const) {
+    for (const provider of ['claude', 'chatgpt', 'gemini', 'grok'] as const) {
       const accs = this.teamOf(chat).filter((a) => !a.spawned && a.provider === provider && a.enabled && this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
       if (!accs.length) continue
       const list = this.choices(accs[0])
@@ -2258,7 +2264,7 @@ export class Hub implements SessionHost {
       findCode: hasTools && !!this.host.projectMap && this.settings.projectMap !== false,
       lightTalk: this.settings.lightTalk,
       holdReports: this.settings.holdReports === true,
-      menus: { claude: this.menu('claude'), chatgpt: this.menu('chatgpt'), gemini: this.guard.unattended(chat) ? '' : this.menu('gemini') },
+      menus: { claude: this.menu('claude'), chatgpt: this.menu('chatgpt'), gemini: this.guard.unattended(chat) ? '' : this.menu('gemini'), grok: this.guard.unattended(chat) ? '' : this.menu('grok') },
       vault: vault
         ? {
             name: vault.name,
@@ -2319,6 +2325,10 @@ export class Hub implements SessionHost {
     if (account.provider === 'gemini') {
       if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) throw new Error('Gemini is available in attended chats only.')
       if (!this.accounts.isReady(this.accounts.baseId(account.id))) throw new Error('Connect your Google account under Accounts before using Gemini.')
+    }
+    if (account.provider === 'grok') {
+      if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) throw new Error('Grok is available in attended chats only.')
+      if (!this.accounts.isReady(this.accounts.baseId(account.id))) throw new Error('Sign in to Grok under Accounts before using it.')
     }
     const isLead = this.lead(chat)?.id === account.id
     // A conversation that starts here has been told nothing yet.
@@ -2401,6 +2411,7 @@ export class Hub implements SessionHost {
     this.convChosen.set(session.key, account.model || '')
     if (this.host.demo) return new DemoRuntime(options, isLead)
     if (account.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
+    if (account.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir), accountDirs: this.accounts.accounts.flatMap((a) => (a.configDir ? [a.configDir] : [])) })
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
@@ -2417,8 +2428,8 @@ export class Hub implements SessionHost {
       if (until) return `${lead.name} has used up its allowance until ${clock(until)}, so it cannot answer now.`
       return this.accounts.isReady(lead.id) ? null : `${lead.name} is not signed in, so it cannot answer now.`
     },
-    // A lead that took over and has not been told what happened yet has nothing worth copying; Gemini's program copies nothing.
-    copyOf: (chat, lead) => (lead.provider === 'gemini' || chat.handoff ? null : chat.sessions[lead.id]?.providerSessionId || null),
+    // A lead that took over and has not been told what happened yet has nothing worth copying; Gemini's and Grok's programs copy nothing.
+    copyOf: (chat, lead) => (attendedOnly(lead.provider) || chat.handoff ? null : chat.sessions[lead.id]?.providerSessionId || null),
     runtime: (chat, lead, host, copy) => this.sideRuntime(chat, lead, host, copy),
     closed: (chat) => this.toolServer.unregister(`side:${chat.id}`),
     facts: (chat, lead) => this.sideFacts(chat, lead),
@@ -2486,7 +2497,7 @@ export class Hub implements SessionHost {
     const effective = selectedModel(this.choices(lead), model)
     const gated = this.guard.unattended(chat)
     const trusted = chat.permission === 'auto' || chat.permission === 'full'
-    const alone = lead.provider === 'gemini'
+    const alone = attendedOnly(lead.provider)
     const tools = alone ? [] : this.toolsFor(session, model || effective?.value).map((t) => (SIDE_TOOLS.has(t.name) ? t : { ...t, run: async () => ({ text: SIDE_NO, isError: true }) }))
     const base = this.accounts.get(this.accounts.baseId(lead.id)) || lead
     // Lighter thinking, except on a Claude model where that change alone would have the whole conversation read again.
@@ -2516,6 +2527,7 @@ export class Hub implements SessionHost {
     }
     if (this.host.demo) return new DemoSide(options)
     if (lead.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
+    if (lead.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir), accountDirs: this.accounts.accounts.flatMap((a) => (a.configDir ? [a.configDir] : [])) })
     if (lead.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
@@ -2530,8 +2542,8 @@ export class Hub implements SessionHost {
       const usage = paid ? { ...own, paid } : own
       chat.usage = addUsage(chat.usage, usage)
       this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: lead.id, account: lead.name, model, usage, provider: lead.provider, ...(ev.steps ? { steps: ev.steps } : {}) })
-    } else if (lead.provider === 'gemini' && ev.status !== 'interrupted' && ev.resultText) {
-      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: lead.id, account: lead.name, model, usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, provider: 'gemini', ms: ev.durationMs })
+    } else if (attendedOnly(lead.provider) && ev.status !== 'interrupted' && ev.resultText) {
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: lead.id, account: lead.name, model, usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, provider: lead.provider, ms: ev.durationMs })
     } else return
     this.saveChats()
     this.emit({ type: 'chat', chat })
@@ -2817,6 +2829,7 @@ export class Hub implements SessionHost {
   private providerOfModel(model: string | undefined | null): Account['provider'] | undefined {
     const m = (model || '').trim()
     if (m && (/gemini/i.test(m) || this.accounts.accounts.some(a => a.provider === 'gemini' && this.choices(a).some(x => x.value === m)))) return 'gemini'
+    if (/^grok/i.test(m) || (m && this.accounts.accounts.some((a) => a.provider === 'grok' && this.choices(a).some((x) => x.value === m)))) return 'grok'
     if (/^gpt|^o\d|codex|luna|astra|(^|[^a-z])sol([^a-z]|$)/i.test(m)) return 'chatgpt'
     if (/fable|mythos|opus|sonnet|haiku|claude/i.test(m)) return 'claude'
     return undefined
@@ -2853,7 +2866,7 @@ export class Hub implements SessionHost {
   }
 
   private smartRun(chat: Chat, a: Account, task?: Task): { model: string; effort?: string; why: string } | null {
-    if (a.provider === 'gemini') return null // The Google session supplies its own defaults and no allowance meter.
+    if (attendedOnly(a.provider)) return null // Gemini and Grok choose their own default; nothing is known here of what each of their models costs.
     if (!this.settings.smartModels || a.effort === 'persistent') return null
     const depth = this.depthOf(chat, a)
     if (a.model) return this.belowPin(chat, a, depth, task)
@@ -3055,7 +3068,7 @@ export class Hub implements SessionHost {
     const usual = all.find((m) => m.isDefault)?.label || all.find((m) => m.value === 'default')?.description
     const model = this.modelLabel(a) || usual
     const parts = [model, a.effort ? `${a.effort} effort` : ''].filter(Boolean)
-    return parts.length ? parts.join(', ') : undefined
+    return parts.length ? untagged(parts.join(', ').replace(/\s+/g, ' ')) : undefined
   }
 
   /** The model menu of one provider, as the provider itself describes it: the newest of each kind, and earlier versions by name. */
@@ -3065,8 +3078,10 @@ export class Hub implements SessionHost {
     const { now: list, earlier } = byAge(this.choices(a))
     const efforts = (list.find((m) => m.efforts?.length)?.efforts || []).filter((e) => e !== 'ultra' && e !== 'persistent')
     const persistent = list.filter(supportsPersistent).map(m => m.value)
-    const lines = list.map((m) => `  - ${m.value}${m.label.toLowerCase() !== m.value.toLowerCase() ? ` (${m.label})` : ''}${m.description ? `: ${m.description.replace(/\.$/, '')}` : ''}`)
-    return `${lines.join('\n')}${earlier.length ? `\n  Earlier versions, only when the user asks for one: ${earlier.map((m) => m.value).join(', ')}.` : ''}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}${persistent.length ? `\n  Persistent is opt-in only on ${persistent.join(', ')}. Use it only when the user asks.` : ''}`
+    // The provider's own words, on one line and unable to end the block they stand in.
+    const plain = (s: string): string => untagged(s.replace(/\s+/g, ' ').trim())
+    const lines = list.map((m) => `  - ${plain(m.value)}${m.label.toLowerCase() !== m.value.toLowerCase() ? ` (${plain(m.label)})` : ''}${m.description ? `: ${plain(m.description).replace(/\.$/, '')}` : ''}`)
+    return `${lines.join('\n')}${earlier.length ? `\n  Earlier versions, only when the user asks for one: ${earlier.map((m) => plain(m.value)).join(', ')}.` : ''}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}${persistent.length ? `\n  Persistent is opt-in only on ${persistent.join(', ')}. Use it only when the user asks.` : ''}`
   }
 
   /** Turns what the lead asked for ("opus", "Sonnet 5.5", "high") into a setting the teammate really has. */
@@ -3075,7 +3090,7 @@ export class Hub implements SessionHost {
     const list = this.choices(a)
     let chosen: ModelOption | undefined
     const m = (model || '').trim()
-    if (m && !/^(default|usual|same)$/i.test(m) && !(a.provider === 'gemini' && /^gemini$/i.test(m))) {
+    if (m && !/^(default|usual|same)$/i.test(m) && !(attendedOnly(a.provider) && m.toLowerCase() === a.provider)) {
       const k = m.toLowerCase()
       const squash = (v: string): string => v.toLowerCase().replace(/[\s._-]+/g, '')
       const version = /^astra[ ._-]*(\d+)(?:\.(\d+))?$/i.exec(k)
@@ -3303,7 +3318,7 @@ export class Hub implements SessionHost {
       const metered = !!(usage?.session || usage?.weekly)
       return {
         account: a, ready: this.accounts.isReady(a.id), lead: lead === a.id,
-        allowed: a.provider !== 'gemini' || attended,
+        allowed: !attendedOnly(a.provider) || attended,
         compatible: (!provider || provider === a.provider) && (!(model || effort) || typeof this.runFor(a, model, effort) !== 'string'),
         supply: this.accounts.limitedUntil(a.id) ? 'out' as const : this.accounts.supply(a.id).state,
         stale: metered && this.staleUsage(a), metered,
@@ -3325,7 +3340,7 @@ export class Hub implements SessionHost {
   private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string; spareLead?: boolean }): Account | null {
     const scored = this.accounts.accounts
       // The Operator takes errands named for it, never work handed to "auto".
-      .filter((a) => a.enabled && a.provider !== 'operator' && !(a.provider === 'gemini' && this.guard.unattended(chat)) && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
+      .filter((a) => a.enabled && a.provider !== 'operator' && !(attendedOnly(a.provider) && this.guard.unattended(chat)) && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
       .filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
       // roomy: only accounts that are not running low.
       .filter((a) => !opts.roomy || (this.accounts.supply(a.id).state === 'ok' && !this.staleUsage(a)))
@@ -3366,7 +3381,7 @@ export class Hub implements SessionHost {
   private successor(chat: Chat, lead: Account, strict = false): Account | null {
     const open = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
     const scored = this.accounts.accounts
-      .filter((a) => a.enabled && a.id !== lead.id && this.accounts.isReady(a.id) && !(a.provider === 'gemini' && (this.guard.unattended(chat) || geminiAlone(this.dataDir, this.host.geminiRelay))))
+      .filter((a) => a.enabled && a.id !== lead.id && this.accounts.isReady(a.id) && !(attendedOnly(a.provider) && this.guard.unattended(chat)) && !(a.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)))
       .map((a) => ({ a, supply: this.accounts.supply(a.id) }))
       .filter(({ supply }) => supply.state !== 'out' && (!strict || supply.state === 'ok'))
       .map(({ a, supply }) => {
@@ -4703,7 +4718,8 @@ ${task.brief}`.slice(0, 3000)
    * gate picked (Haiku, or the account's light ChatGPT model), with no history. The demo answers by script.
    */
   private async watchAsk(accountId: string, system: string, prompt: string, signal: AbortSignal): Promise<{ text: string; model?: string }> {
-    if (this.accounts.get(accountId)?.provider === 'gemini') throw new Error('Gemini is unavailable for unattended checks.')
+    const asked = this.accounts.get(accountId)?.provider
+    if (asked && attendedOnly(asked)) throw new Error(`${PROVIDER_NAMES[asked]} is unavailable for unattended checks.`)
     if (this.host.demo) {
       await new Promise((r) => setTimeout(r, demoTime(400, true)))
       if (signal.aborted) throw new Error('Cancelled.')
@@ -4727,7 +4743,7 @@ ${task.brief}`.slice(0, 3000)
 
   private async watchHand(w: Watch, title: string, body: string, accountId: string): Promise<string | undefined> {
     const lead = this.accounts.get(accountId)
-    if (!lead || lead.provider === 'gemini' || !this.accounts.isReady(accountId) || this.unavailable(lead)) return
+    if (!lead || attendedOnly(lead.provider) || !this.accounts.isReady(accountId) || this.unavailable(lead)) return
     if (this.watchTeamBusy()) return
     const chat = this.createChat({ cwd: w.cwd || null, title: truncate(`${w.name}: ${title}`, 80) })
     chat.watchId = w.id
@@ -6351,9 +6367,10 @@ ${task.brief}`.slice(0, 3000)
     const assignment = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (assignment?.handoff && (assignment.to !== session.account.id || assignment.handoff.attempt !== pending.handoffAttempt)) return
     this.hands.release(session)
-    // ChatGPT accounts do not report their allowance as they work, so ask after each turn.
-    if (session.account.provider === 'chatgpt') void this.accounts.refreshUsage(session.account.id)
+    // ChatGPT and Grok accounts do not report their allowance as they work, so ask after each turn.
+    if (session.account.provider === 'chatgpt' || (session.account.provider === 'grok' && ev.reason !== 'auth')) void this.accounts.refreshUsage(session.account.id)
     if (session.account.provider === 'gemini' && ev.reason === 'auth') this.accounts.googleExpired(session.account.id)
+    if (session.account.provider === 'grok' && ev.reason === 'auth') this.accounts.grokExpired(session.account.id)
     const set = this.running.get(chat.id)
     set?.delete(session.account.id)
     if (set && !set.size) this.running.delete(chat.id)
@@ -6366,9 +6383,9 @@ ${task.brief}`.slice(0, 3000)
       this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}) })
 
       this.saveChats()
-    } else if (session.account.provider === 'gemini' && ev.status !== 'interrupted' && (ev.resultText || ev.steps)) {
+    } else if (attendedOnly(session.account.provider) && ev.status !== 'interrupted' && (ev.resultText || ev.steps)) {
       // Google's CLI reports no tokens for a turn. It is still counted, so that an account at work does not look unused.
-      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, provider: 'gemini', ms: ev.durationMs, ...(session.account.spawned ? { base: baseOf(session.account) } : {}) })
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, provider: session.account.provider, ms: ev.durationMs, ...(session.account.spawned ? { base: baseOf(session.account) } : {}) })
     }
     // The task's tool steps over all its turns, for its step limit.
     const stepsOf = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
@@ -6726,7 +6743,7 @@ ${task.brief}`.slice(0, 3000)
     // Working, holding its task open, queued or cut short: those stay where their conversation is.
     const fixed = (a: Account): boolean =>
       !!this.sessions.get(`${chat.id}:${a.id}`)?.busy || this.tasksOf(chat.id).some((t) => t.to === a.id && (t.status === 'running' || t.status === 'queued' || t.status === 'interrupted'))
-    for (const provider of ['claude', 'chatgpt', 'gemini'] as const) {
+    for (const provider of ['claude', 'chatgpt', 'gemini', 'grok'] as const) {
       const all = this.accounts.accounts.filter((a) => a.enabled && a.provider === provider)
       const open = all.filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) && this.accounts.supply(a.id).state === 'ok')
       if (!open.length || all.length < 2) continue
@@ -7204,7 +7221,7 @@ ${task.brief}`.slice(0, 3000)
       base = named ? this.accounts.get(this.accounts.baseId(named.id)) : undefined
       if (!base || base.spawned || !base.enabled) return `There is no account called "${asked}". Call roster to see the accounts, or leave account out to have the best one picked.`
       if (this.accounts.statuses.get(base.id)?.state !== 'ready') return `${base.name} is not signed in right now. Leave account out to have the best one picked.`
-      if (this.settings.idleAccounts && base.provider === 'gemini' && this.guard.unattended(chat)) return 'Gemini is available in attended chats only.'
+      if (this.settings.idleAccounts && attendedOnly(base.provider) && this.guard.unattended(chat)) return `${PROVIDER_NAMES[base.provider]} is available in attended chats only.`
       const until = this.accounts.limitedUntil(base.id)
       if (until) return `${base.name} has no usage allowance left until ${clock(until)}. Leave account out to have the best one picked.`
       // A lead that names its own account for every agent would leave the rest of the team idle and
@@ -8289,7 +8306,7 @@ ${task.brief}`.slice(0, 3000)
       const model = this.settingLabel(a)
       const smart = this.smartRun(chat, a)
       const runs = model ? `, set to ${model}` : smart ? `, runs ${smart.model} unless a task says otherwise` : ''
-      const kind = a.provider === 'operator' ? OPERATOR_ROSTER_LINE : (a.provider === 'claude' ? 'Claude Code agent' : a.provider === 'gemini' ? 'Gemini agent via Google Antigravity' + (geminiAlone(this.dataDir, this.host.geminiRelay) ? ', works alone (its CLI cannot use the team tools: give it self-contained work and expect only its report back)' : '') : 'ChatGPT agent, can generate images') + runs
+      const kind = a.provider === 'operator' ? OPERATOR_ROSTER_LINE : (a.provider === 'claude' ? 'Claude Code agent' : a.provider === 'gemini' ? 'Gemini agent via Google Antigravity' + (geminiAlone(this.dataDir, this.host.geminiRelay) ? ', works alone (its CLI cannot use the team tools: give it self-contained work and expect only its report back)' : '') : a.provider === 'grok' ? 'Grok agent via xAI Grok Build' : 'ChatGPT agent, can generate images') + runs
       const role = (a.id === lead?.id ? ', team lead' : '') + (a.role?.trim() ? `; ${a.spawned ? 'for' : 'best at'}: ${a.role.trim()}` : '')
       const origin = a.spawned ? `; started by ${a.spawned.by === me.id ? 'you' : name(a.spawned.by)}, on ${name(a.spawned.base)}'s account` : ''
       let status: string
@@ -8320,7 +8337,7 @@ ${task.brief}`.slice(0, 3000)
     const spawn = this.maySpawn(chat, me) ? `\n\nYou can start ${room} more ${room === 1 ? 'agent' : 'agents'} in this chat with spawn_agent. ${this.capWhy(chat)}` : ''
     const learnt = this.depthOf(chat, me) < this.maxDepth(chat) ? this.learning.summary() : ''
     const lessons = learnt ? `\n\nWhat the team has learned about its models so far (from finished tasks and from rate_work):\n${learnt}` : ''
-    const menus = this.depthOf(chat, me) < this.maxDepth(chat) ? [this.menu('claude') && `A Claude teammate can run:\n${this.menu('claude')}`, this.menu('chatgpt') && `A ChatGPT teammate can run:\n${this.menu('chatgpt')}`, !this.guard.unattended(chat) && this.menu('gemini') && 'A Gemini teammate can run:\n' + this.menu('gemini')].filter(Boolean).join('\n') : ''
+    const menus = this.depthOf(chat, me) < this.maxDepth(chat) ? [this.menu('claude') && `A Claude teammate can run:\n${this.menu('claude')}`, this.menu('chatgpt') && `A ChatGPT teammate can run:\n${this.menu('chatgpt')}`, !this.guard.unattended(chat) && this.menu('gemini') && 'A Gemini teammate can run:\n' + this.menu('gemini'), !this.guard.unattended(chat) && this.menu('grok') && `A Grok teammate can run:\n${this.menu('grok')}`].filter(Boolean).join('\n') : ''
     return `${self}\n\nTeammates:\n${accounts.join('\n') || '(none)'}${agents.length ? `\n\nAgents started in this chat:\n${agents.join('\n')}` : ''}${spawn}${lessons}${menus ? `\n\n${menus}` : ''}`
   }
 

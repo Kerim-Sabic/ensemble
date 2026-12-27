@@ -96,6 +96,8 @@ export type Modal =
   | { kind: 'import' }
   | { kind: 'folder'; id: string }
   | { kind: 'connectors' }
+  /** Work for the person's Grok Bot, with words to start from. */
+  | { kind: 'grok-bot'; text?: string }
   | { kind: 'confirm'; title: string; body: string; action: string; safe?: boolean; run(): void }
 
 export interface Toast {

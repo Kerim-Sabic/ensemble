@@ -7,7 +7,7 @@ import type { ModelOption } from './types'
 function kindOf(m: ModelOption): { kind: string; version: number[] } {
   const read = (s: string): { kind: string; version: number[] } => {
     const version = /(\d+)(?:[.-](\d{1,2})(?!\d))?/.exec(s)
-    const kind = (s.toLowerCase().match(/[a-z]+/g) || []).filter((w) => !/^(?:claude|gpt|chatgpt|gemini|codex|latest)$/.test(w)).join(' ')
+    const kind = (s.toLowerCase().match(/[a-z]+/g) || []).filter((w) => !/^(?:claude|gpt|chatgpt|gemini|grok|codex|latest)$/.test(w)).join(' ')
     return { kind, version: version ? [Number(version[1]), Number(version[2] || 0)] : [] }
   }
   const label = read(m.label || '')
