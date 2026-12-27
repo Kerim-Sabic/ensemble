@@ -163,7 +163,8 @@ import tour90 from './tour90'
 import undo90 from './undo90'
 import time100 from './time100'
 import engine10 from './engine10'
-import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import running10 from './running10'
+import { commands as runnerCommands, edges as runnerEdges, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -362,6 +363,8 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
+  ['runner10 edges: a lost parent and hours alone and sleepers', runnerEdges],
+  ['running10: everything that runs in one list and it says that it stopped', running10],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],

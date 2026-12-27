@@ -110,6 +110,8 @@ import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { OwnWork } from './own-work'
+import { RunningNow } from './running'
+import { Stopped } from './engine/stopped'
 import { Side, SIDE_NO, SIDE_TOOLS } from './side'
 import { asideMessage, lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
 import { Asides } from './aside'
@@ -628,7 +630,7 @@ export class Hub implements SessionHost {
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     this.engine = new Engine(!!host.engine, this.engineHost())
-    if (host.engine) this.engine.use({ runs: new Runs(this.engine) })
+    if (host.engine) this.engine.use({ runs: new Runs(this.engine), stopped: new Stopped(this.engine) })
     this.ledger = new UsageLedger(this.dataDir)
     this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
@@ -6185,6 +6187,7 @@ ${task.brief}`.slice(0, 3000)
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.engine.step(session, ev)
+    this.nowRunning.step(session, ev)
     this.studies.step(session.key, ev)
     if (ev.type === 'tool-start' || ev.type === 'tool-input') {
       // One that works side by side with others has a copy of its own: the same name there is not the project's file.
@@ -6195,7 +6198,7 @@ ${task.brief}`.slice(0, 3000)
     } else if (ev.type === 'tool-end') this.undoKept?.stepEnds(session.chat.id, ev.id)
     // Stopped by the person: nothing is waited for any more. Otherwise what still runs decides.
     if (ev.type === 'background' && ev.stopped) this.own.forget(session.key)
-    else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session)
+    else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session, ev.type === 'background' ? ev.over : undefined)
   }
 
   waits(session: AgentSession): boolean {
@@ -6214,6 +6217,16 @@ ${task.brief}`.slice(0, 3000)
       const task = taskId ? this.findTask(s.chat.id, taskId) : undefined
       s.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: task?.cause ?? s.lastCause, taskId, run: task ? this.runOfTask(s.account, task) : undefined })
     },
+  })
+
+  /** Everything that runs, in one list for the window. */
+  readonly nowRunning: RunningNow = new RunningNow({
+    sessions: (chatId) => this.sessionsOf(chatId),
+    runs: (chatId) => (this.engine.on ? this.engine.runs?.list(chatId) : undefined) || [],
+    passRun: (id) => !!this.engine.runs?.pass(id),
+    stopRun: (id) => this.engine.runs?.stop(id) ?? { ok: false, why: 'There is no such command.' },
+    own: this.own,
+    emit: (ev) => this.emit(ev),
   })
 
   /** Keeps work to the time the person gave it (Chat.timeBox). */
@@ -6583,7 +6596,7 @@ ${task.brief}`.slice(0, 3000)
     // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
     const own = this.own.turnEnded(session, pending, ev)
     const goesOn = this.engine.turnEnd(session, pending, ev) || own
-    if (own) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
+    if (own) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends. Keep Ensemble open until then.` })
     if (pending.taskId) {
       const task = this.findTask(chat.id, pending.taskId)
       if (task && session.state.model) task.ranOn = session.state.model
@@ -9968,7 +9981,10 @@ ${task.brief}`.slice(0, 3000)
     return {
       dataDir: this.dataDir,
       demo: this.host.demo,
-      emit: (ev) => this.emit(ev),
+      emit: (ev) => {
+        this.emit(ev)
+        if (ev.type === 'run') this.nowRunning.changed(ev.chatId)
+      },
       chat: (id) => this.chats.get(id),
       chats: () => this.chats.values(),
       lead: (chat) => this.lead(chat),
@@ -9979,6 +9995,18 @@ ${task.brief}`.slice(0, 3000)
       cut: (chat) => chat.recovery?.tasks || [],
       atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
       busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
+      idle: (chat) => {
+        const open = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
+        if (!open.length || open.some((t) => t.parkedUntil) || chat.recovery || this.quiet.has(chat.id) || chat.goal?.status === 'paused') return null
+        if ([...this.asks.values()].some((a) => a.session.chat.id === chat.id)) return null
+        // Not even read yet, or held for allowance: it is on its way.
+        const going = this.sessionsOf(chat.id).some((s) => s.busy || s.state.queued > 0 || this.waits(s) || (this.waiting.get(s.key) || []).length > 0 || !!s.state.waitsFor?.length)
+        return going || open.some((t) => this.accounts.limitedUntil(t.to)) ? null : open
+      },
+      tell: (chatId, title, body) => {
+        const chat = this.chats.get(chatId)
+        if (chat) this.tell(title, body, chat)
+      },
       wake: (who, text, more = {}) => {
         const w = at(who)
         const job = w && this.engine.jobOf(who.chatId)
@@ -10060,6 +10088,7 @@ ${task.brief}`.slice(0, 3000)
     this.reviewer.dispose()
     this.watches.dispose()
     this.own.dispose()
+    this.nowRunning.dispose()
     this.clockwork.dispose()
     this.resources.dispose()
     this.failover.dispose()

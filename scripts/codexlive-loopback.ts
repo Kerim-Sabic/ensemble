@@ -61,7 +61,8 @@ const scripts: Record<string, () => Step[]> = {
   plain: () => [say('Done.')],
   command: () => [shell(ticks('command', 8, 250)), say('The command is done.')],
   long: () => [shell(ticks('long', 60, 200)), say('Never said.')],
-  left: () => [shell(ticks('left', 60, 200), 300), say('Left it running.')],
+  left: () => [shell(ticks('left', 400, 200), 300), say('Left it running.')],
+  leftshort: () => [shell(`${ticks('leftshort', 60, 200)}; exit 3`, 300), say('It runs. I wait for it.')],
   stream: () => [(send) => slowly(send, Array.from({ length: 80 }, (_, i) => `word${i} `), 50)],
   short: () => [(send) => slowly(send, ['a ', 'b ', 'c'], 8)],
   many: () => [
@@ -668,14 +669,49 @@ writable_roots = [${q(path.join(at, 'wide'))}]
   },
 
   async left() {
+    const jobs = (x: Agent): string[] => x.of('background').at(-1)?.jobs?.map((j) => j.id) || []
+    const over = (x: Agent): NonNullable<Extract<RuntimeEvent, { type: 'background' }>['over']>[] => x.of('background').flatMap((e) => e.over || [])
+    // It ends by itself, between two replies.
+    const s = new Agent('new')
+    await s.turn('left [[leftshort]]')
+    const step = s.of('tool-start').at(-1)!.id
+    assert.deepEqual([jobs(s).length, s.of('background').at(-1)!.jobs![0].by === step, lines('leftshort') < 60], [1, true, true])
+    await until('it ends by itself', () => over(s).length > 0)
+    assert.deepEqual([over(s).length, over(s)[0].how, over(s)[0].code, over(s)[0].by === step, lines('leftshort'), jobs(s).length], [1, 'fail', 3, true, 60, 0])
+    assert.match(over(s)[0].said!, /tick 60/)
+    s.rt.dispose()
+    pass('A command the agent left running goes on after its reply, and says how it ended.')
+  },
+
+  async leftstop() {
+    const jobs = (x: Agent): string[] => x.of('background').at(-1)?.jobs?.map((j) => j.id) || []
+    const over = (x: Agent): NonNullable<Extract<RuntimeEvent, { type: 'background' }>['over']>[] => x.of('background').flatMap((e) => e.over || [])
+    // One that goes on and on: through another reply, until it is ended by itself, by a Stop, or with the program.
     const a = new Agent('new')
     await a.turn('left [[left]]')
-    await pause(250)
     const at = lines('left')
+    await a.turn('and [[plain]]')
+    await until('it runs on through another reply', () => lines('left') > at + 2)
+    assert.equal(await a.rt.endJob!(jobs(a)[0]), true)
+    const ended = lines('left')
     await pause(900)
-    assert.equal(lines('left'), at)
+    assert.deepEqual([lines('left') - ended <= 1, jobs(a).length, over(a).at(-1)!.how], [true, 0, 'cut'])
+    await a.turn('left [[left]]')
+    a.send('long [[long]]')
+    await until('the next reply runs a command', () => lines('long') > 1)
+    await a.rt.interrupt()
+    await a.end(4)
+    await pause(300)
+    const stopped = lines('left')
+    await pause(900)
+    assert.deepEqual([lines('left'), jobs(a).length], [stopped, 0])
+    await a.turn('left [[left]]')
     a.rt.dispose()
-    pass('A command the agent left running ends with its reply, as before.')
+    await pause(1500)
+    const closed = lines('left')
+    await pause(900)
+    assert.equal(lines('left'), closed)
+    pass('What an agent left running ends on request, with Stop and with the program.')
   },
 
   async resume() {

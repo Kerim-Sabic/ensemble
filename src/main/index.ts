@@ -687,6 +687,7 @@ const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, f
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...hub.engine.api,
+    ...hub.nowRunning.api,
     ...cortexApi({
       skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,

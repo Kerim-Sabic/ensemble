@@ -29,6 +29,13 @@ export interface EngineHost {
   cut(chat: Chat): string[]
   /** How many agents are at work, over all chats. */
   atWork(): number
+  /**
+   * The open tasks of a chat in which nothing goes on: nobody writes or is about to, nothing is held for allowance, no
+   * question is open, no command of an agent's own runs. null: something does.
+   */
+  idle(chat: Chat): Task[] | null
+  /** A word to the person outside the chat, as for finished work. */
+  tell?(chatId: string, title: string, body: string): void
   /** Whether the agent is in the middle of a reply. */
   busy(who: Who): boolean
 
@@ -134,9 +141,17 @@ export interface RunsPart extends EnginePart {
   /** For the other parts: a command of the app's own (a check before a join), and its end. */
   check(job: Job, call: { command: string; cwd: string; what: string }, signal?: AbortSignal): Promise<{ run: Run; tail: string }>
   get(runId: string): Run | null
+  /** Whether the agent may be given the tools at all: only where it may use a shell. */
+  offered(session: AgentSession): boolean
+  /** Tasks of the chat wait for a free place on this computer. */
+  lined(chatId: string): boolean
   /** How many of a job's commands are not over. */
   open(jobId: string): number
   room(): RoomView
+  /** Everything of a chat that is not over, for the window's list. */
+  list(chatId: string): { run: RunView; held: boolean; why?: string; usual?: { mid: number; hi: number; atLeast?: boolean } }[]
+  /** Its agent goes on without waiting for it. */
+  pass(runId: string): boolean
   stop(runId: string): JobReply<RunView>
   first(runId: string): JobReply<RunView>
   watch(runId: string, on: boolean): JobReply<{ text: string; at: number }>

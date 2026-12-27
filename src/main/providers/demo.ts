@@ -686,6 +686,50 @@ export class DemoRuntime implements AgentRuntime {
     return text
   }
 
+  /** A command of a few minutes that holds the agent up, unless the person has it go on without waiting. */
+  private slow: { id: string; job?: string; free(how: 'aside' | 'over' | 'ended'): void } | null = null
+  private async longTests(): Promise<string> {
+    await this.say('I am running the whole test suite before I change anything.')
+    const id = uid('t')
+    this.emit({ type: 'tool-start', id, name: 'Bash', input: { command: 'npm run test:all', description: 'The whole test suite', timeout: 600_000 } })
+    const how = await new Promise<'aside' | 'over' | 'ended'>((free) => {
+      this.slow = { id, free }
+      const t = setTimeout(() => free('over'), 300_000 / SPEED)
+      t.unref?.()
+      this.wakers.add(() => free('ended'))
+    })
+    if (this.stopped) throw new Stopped()
+    const out = how === 'aside' ? 'Running in the background. You hear when it ends.' : how === 'over' ? '412 passed' : 'Ended by the person.'
+    this.emit({ type: 'tool-end', id, output: out, isError: how === 'ended' })
+    if (how !== 'aside') {
+      this.slow = null
+      await this.say(how === 'over' ? 'All 412 tests pass.' : 'The tests were stopped, so I go on without them.')
+      return 'Done with the tests.'
+    }
+    const job = (this.slow!.job = uid('b'))
+    this.emit({ type: 'background', helpers: [], jobs: [{ id: job, by: id, type: 'local_bash', what: 'The whole test suite' }] })
+    await this.say('Going on without waiting. While the tests run, I look at how the prices are put together.')
+    await this.tool('Read', { file_path: path.join(this.o.cwd, 'src/pricing/total.ts') }, 'export const total = …', 2500)
+    const text = 'The price code is read, and the tests are still running. I finish when they are over.'
+    await this.say(text)
+    return text
+  }
+  async setAside(step: string): Promise<boolean> {
+    if (this.slow?.id !== step || this.slow.job) return false
+    this.slow.free('aside')
+    return true
+  }
+  async endJob(id: string): Promise<boolean> {
+    const s = this.slow
+    if (!s || (s.id !== id && s.job !== id)) return false
+    if (!s.job) s.free('ended')
+    else {
+      this.slow = null
+      this.emit({ type: 'background', helpers: [], jobs: [], over: { by: s.id, id, how: 'cut', said: '' } })
+    }
+    return true
+  }
+
   /**
    * The same test failing the same way, run again and again. Told to step back, it lists what it knows and finds the
    * cause; asked to go on regardless, it plays an agent that does not listen until someone else is brought in.
@@ -1350,6 +1394,7 @@ export class DemoRuntime implements AgentRuntime {
     }
     if (input.text.startsWith('Note from the app: your program stopped answering')) return this.said('I am back, and carrying on where I was.')
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
+    if (input.origin.kind === 'human' && /whole test suite/i.test(input.text)) return this.longTests()
     if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()

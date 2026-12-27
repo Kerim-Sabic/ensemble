@@ -9,6 +9,9 @@ export interface OwnJob {
   since: number
   /** The task its reply was on when it started. */
   taskId?: string
+  /** The step that started it, once that is known. */
+  by?: string
+  helper?: true
   /** Work waits for it at most this long after it started. 0: never (a server, a watch without an end). */
   wait: number
 }
@@ -29,7 +32,7 @@ export function endless(command: string): boolean {
 }
 
 /** One entry of the program's list of what runs, with the input of the step that started it. */
-export function ownJob(raw: { id: string; type?: string; what?: string }, input: unknown, now: number, taskId?: string): OwnJob {
+export function ownJob(raw: { id: string; by?: string; type?: string; what?: string }, input: unknown, now: number, taskId?: string): OwnJob {
   const i = (input && typeof input === 'object' ? input : {}) as { command?: unknown; description?: unknown; timeout?: unknown; timeout_ms?: unknown; persistent?: unknown }
   const command = typeof i.command === 'string' ? i.command : ''
   const given = [i.timeout, i.timeout_ms].find((x): x is number => typeof x === 'number' && x > 0)
@@ -37,7 +40,7 @@ export function ownJob(raw: { id: string; type?: string; what?: string }, input:
   const watch = /monitor/.test(raw.type || '')
   const words = (typeof i.description === 'string' && i.description.trim()) || raw.what?.trim() || command.trim() || (helper ? 'a helper' : 'a command')
   const wait = helper ? LONGEST : i.persistent === true || endless(command) ? 0 : Math.min(given ?? (watch ? 5 * MIN : COMMAND), LONGEST) + ROOM
-  return { id: raw.id, what: words.replace(/\s+/g, ' ').slice(0, 90), since: now, taskId, wait }
+  return { id: raw.id, what: words.replace(/\s+/g, ' ').slice(0, 90), since: now, taskId, wait, ...(raw.by ? { by: raw.by } : {}), ...(helper ? { helper: true as const } : {}) }
 }
 
 /** Whether work still waits for it. */

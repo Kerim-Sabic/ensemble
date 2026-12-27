@@ -25,6 +25,8 @@ export class Engine {
   join?: JoinPart
   proof?: ProofPart
   away?: AwayPart
+  /** "It stopped, and why" (stopped.ts). */
+  stopped?: EnginePart
   /** When the window was last told of a chat's job, and what is still to be said. */
   private told = new Map<string, { at: number; timer?: NodeJS.Timeout }>()
   private closed = false
@@ -33,9 +35,9 @@ export class Engine {
     this.jobs = new Jobs(path.join(host.dataDir, 'jobs'), (job) => this.tell(job))
   }
 
-  use(parts: { runs?: RunsPart; join?: JoinPart; proof?: ProofPart; away?: AwayPart }): void {
+  use(parts: { runs?: RunsPart; join?: JoinPart; proof?: ProofPart; away?: AwayPart; stopped?: EnginePart }): void {
     Object.assign(this, parts)
-    this.parts = [this.away, this.runs, this.join, this.proof].filter((p): p is NonNullable<typeof p> => !!p)
+    this.parts = [this.away, this.runs, this.join, this.proof, this.stopped].filter((p): p is NonNullable<typeof p> => !!p)
   }
 
   /** One part that throws must not take the reply, or the other parts, with it. */

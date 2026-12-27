@@ -140,7 +140,7 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
           ) : rest ? (
             <>
               <span className="ld-who">{members[rest.accountId]?.name || 'A teammate'}</span>
-              <span className="ld-what">is waiting for {jobWords(rest.waitsFor || [])}</span>
+              <button type="button" className="ld-what ld-waits" title="Show what runs" onClick={() => openWork({ who: rest.accountId })}>is waiting for {jobWords(rest.waitsFor || [])}</button>
             </>
           ) : !first ? (
             <span className="ld-what">{waiting ? taskLabel(waiting) : 'Nothing under way'}</span>

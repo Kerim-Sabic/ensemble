@@ -161,7 +161,7 @@ function waiting(ctx: BriefingContext): string {
     case 'claude':
       return 'Never sleep or poll to wait. Start a slow command in the background and go on with the next thing. With nothing else left to do, end your turn: your work stays open, and you go on when the command ends.'
     case 'chatgpt':
-      return 'Never sleep to wait. Give a slow command one long wait rather than looking at it every few seconds, and do what does not depend on it first.'
+      return 'Never sleep or poll to wait. Leave a slow command running in your shell and end your turn: you are called with its output. It ends if the app closes.'
     default:
       return 'Never sleep or poll to wait: start a slow command once and let it finish.'
   }

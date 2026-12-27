@@ -14,6 +14,7 @@ import { useMeasured } from '../ultra/fit'
 import { useFacts } from '../team/facts'
 import { revealItem } from '../chat/Transcript'
 import { useStagePick } from '../stage/pick'
+import { Running } from '../running/Running'
 import { NeedLine } from './Answer'
 import { goToAsk, useAsk, useAskPlace } from './asks'
 import { useChatThen } from './then'
@@ -257,6 +258,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
         )}
       </div>
       <NeedLine chatId={chatId} />
+      {at === null && <Running chatId={chatId} />}
       {moment && !things ? (
         <div className="min-h-0 flex-1"><CodeThen chatId={chatId} moment={moment} /></div>
       ) : over ? (

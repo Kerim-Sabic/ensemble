@@ -113,6 +113,8 @@ export class CodexLiveRuntime implements AgentRuntime {
   static restMs = 5 * 60_000
   /** How long a stopped turn gets to end before the program is ended instead. */
   static stopMs = 5_000
+  /** How often it is asked what still runs of what a reply left running. */
+  static leftMs = 2_000
   private static resting = new Map<string, number>()
   /** Conversations whose last program is still on its way out. */
   private static leaving = new Map<string, Promise<void>>()
@@ -186,6 +188,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 
   private leave(wire: CodexWire): void {
+    this.dropLeft()
     const id = this.openId
     this.openId = null
     const gone = wire.close()
@@ -396,7 +399,10 @@ export class CodexLiveRuntime implements AgentRuntime {
     work.turnId = null
     work.asking.abort()
     work.asking = new AbortController()
-    if (work.ranCommands || this.interrupted) this.endCommands(wire)
+    if (work.ranCommands || this.left.size || this.interrupted) {
+      if (this.interrupted || end.error || this.o.side) this.endCommands(wire)
+      else await this.leftRunning(wire)
+    }
     return end
   }
 
@@ -429,11 +435,71 @@ export class CodexLiveRuntime implements AgentRuntime {
     for (const w of words) if (w.ref) this.emit({ type: 'steered', ref: w.ref })
   }
 
+  /** Commands the agent left running when its reply ended, by the program's id of their step. They stay in its sandbox and end with it. */
+  private left = new Map<string, { process: string; command: string }>()
+  private leftTimer: NodeJS.Timeout | null = null
+
+  /** What still runs after a reply. The agent goes on when it ends (src/main/own-work.ts); this program does not say so to it by itself. */
+  private async leftRunning(wire: CodexWire): Promise<void> {
+    try {
+      const r = await wire.call<{ data: { itemId: string; processId: string; command: string }[] }>('thread/backgroundTerminals/list', { threadId: this.openId }, CodexLiveRuntime.stopMs)
+      if (this.wire !== wire || this.disposed) return
+      const now = new Map(r.data.map((x) => [x.itemId, { process: x.processId, command: prettyCommand(x.command) }]))
+      const gone = [...this.left.keys()].filter((id) => !now.has(id))
+      const more = [...now.keys()].some((id) => !this.left.has(id))
+      this.left = now
+      // Its own word that a command ended comes first, with the output. This is for one that went without a word.
+      for (const id of gone) this.leftOver(id, 'cut', '')
+      if (more) this.tellLeft()
+      this.watchLeft(wire)
+    } catch {
+      // It cannot say what runs, so nothing is left running unseen.
+      if (this.wire === wire && !this.disposed) this.endCommands(wire)
+    }
+  }
+
+  private watchLeft(wire: CodexWire): void {
+    if (this.leftTimer) clearTimeout(this.leftTimer)
+    this.leftTimer = null
+    if (!this.left.size) return
+    this.leftTimer = setTimeout(() => {
+      this.leftTimer = null
+      if (this.wire === wire && !this.disposed && this.left.size) void this.leftRunning(wire)
+    }, CodexLiveRuntime.leftMs)
+    this.leftTimer.unref?.()
+  }
+
+  private tellLeft(over?: Extract<RuntimeEvent, { type: 'background' }>['over']): void {
+    this.emit({ type: 'background', helpers: [], jobs: [...this.left].map(([id, x]) => ({ id: x.process, by: this.row(id), type: 'local_bash', what: x.command })), ...(over ? { over } : {}) })
+  }
+
+  private leftOver(item: string, how: 'ok' | 'fail' | 'cut', said: string, code?: number | null): void {
+    const id = this.left.get(item)?.process
+    this.left.delete(item)
+    this.tellLeft({ by: this.row(item), id, how, said, code })
+  }
+
+  /** All of it went: with the program, or because this reply was stopped. */
+  private dropLeft(): void {
+    for (const id of [...this.left.keys()]) this.leftOver(id, 'cut', '')
+  }
+
+  /** Ends one command the agent left running. */
+  async endJob(id: string): Promise<boolean> {
+    const { wire } = this
+    const item = [...this.left].find(([, x]) => x.process === id)?.[0]
+    if (!wire || !item) return false
+    const r = await wire.call<{ terminated: boolean }>('thread/backgroundTerminals/terminate', { threadId: this.openId, processId: id }, CodexLiveRuntime.stopMs).catch(() => null)
+    if (r?.terminated && this.left.has(item)) this.leftOver(item, 'cut', '')
+    return !!r?.terminated
+  }
+
   /**
-   * Commands still running when a reply ends or is stopped end with it, as they did when the program itself ended
-   * with every reply. A program that cannot do that is let go, which ends them too.
+   * Commands still running when a reply is stopped end with it. A program that cannot do that is let go, which ends
+   * them too.
    */
   private endCommands(wire: CodexWire): void {
+    this.dropLeft()
     void wire.call('thread/backgroundTerminals/clean', { threadId: this.openId }, CodexLiveRuntime.stopMs).catch(() => {
       if (this.wire === wire) void this.letGo()
       else void wire.close()
@@ -553,6 +619,13 @@ export class CodexLiveRuntime implements AgentRuntime {
       if (text) this.emit({ type: 'notice', level: 'warn', text })
       return
     }
+    if (method === 'item/completed' && p.threadId === this.openId && this.left.has(String((p.item as LiveItem | undefined)?.id))) {
+      const item = p.item as LiveItem
+      const bad = item.status === 'failed' || item.status === 'declined' || (item.exitCode ?? 0) !== 0
+      this.leftOver(item.id, bad ? 'fail' : 'ok', liveTail(item.aggregatedOutput || ''), item.exitCode)
+    }
+    // Its sandbox can take so long to come up that the command only begins when the reply is over.
+    if (!work && method === 'item/started' && p.threadId === this.openId && (p.item as LiveItem | undefined)?.type === 'commandExecution' && this.wire && !this.interrupted) void this.leftRunning(this.wire)
     if (!work || p.threadId !== this.openId) return
     if (method === 'turn/started') {
       // Its answer to turn/start says the same; whichever comes first counts.
@@ -855,6 +928,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 
   dispose(): void {
+    if (this.leftTimer) clearTimeout(this.leftTimer)
     this.old?.dispose()
     this.old = null
     this.disposed = true
@@ -900,7 +974,9 @@ export class CodexLiveRuntime implements AgentRuntime {
       } satisfies RuntimeHost,
     })
     this.old = old
-    old.send(this.carry(work, input))
+    // Here the program ends with the reply, and its commands with it: the briefing says otherwise.
+    const all = this.carry(work, input)
+    old.send(this.o.side || this.o.guard ? all : { ...all, text: `${all.text}\n\n(From the app: in this one reply a command you leave running ends with the reply. Wait for it here.)` })
     this.briefed = true
     this.spoken = true
   }
