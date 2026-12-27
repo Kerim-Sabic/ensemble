@@ -146,7 +146,7 @@ export async function findFinds({ check, same, pause }: Ctx): Promise<void> {
 
 /** Words made of words, a list that is made again while somebody types, and what Enter opens. */
 export async function findOpens({ check, same }: Ctx): Promise<void> {
-  const tmp = temp(), w = makeWorld(path.join(tmp, 'world'), { messages: 1000, things: 120, chats: 60 }, true)
+  const tmp = temp(), w = makeWorld(path.join(tmp, 'world'), { messages: 1500, things: 250, chats: 120 }, true)
   fs.mkdirSync(path.join(w.dir, 'cortex'), { recursive: true })
   const index = new ChatIndex(path.join(w.dir, 'cortex'))
   await index.syncFiles(path.join(w.dir, 'chats'))
