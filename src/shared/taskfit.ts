@@ -44,6 +44,8 @@ export interface TaskProfile {
   visual?: VisualWork
   /** Something new that stands on its own and is opened in a browser (newPage). */
   fresh?: boolean
+  /** More than one page: what they share is written once, so none is simply written straight down. */
+  several?: boolean
   /** A second check the result needs where the main one misses part of it: the rendered screen for visual work whose main check is its tests, the tests for code named beside a screen. */
   also?: 'render' | 'tests'
   /** Film work, when the words ask for a film to be made or edited (shared/film-direction.ts): its proof is the export watched, not tests. Never set for software whose subject is video. */
@@ -292,6 +294,9 @@ const A_PAGE = /\b(?:an?|one|another|new|simple|small|little|single|eine[nr]?|je
 const IN_A_PROGRAM = /\b(?:react|vue|svelte|angular|next\.?js|component|endpoint|api|backend|server|database|repo(?:sitory)?|codebase|refactor|migrat\w+|add (?:an?|the|another)\b[^.\n]{0,30}\bpage|(?:our|the|this|my) (?:existing|current|old) (?:web ?)?(?:site|page))\b/i
 /** Something new that people open in a browser and that stands on its own: a site of a few pages, a tool in one file. */
 export const newPage = (text: string): boolean => ASKS_FOR.test(text) && A_PAGE.test(text) && !IN_A_PROGRAM.test(text)
+const SEVERAL = /\b(?:two|three|four|five|six|seven|eight|nine|ten|twelve|[2-9]|1\d|several|some|a few|multiple|many|zwei|drei|vier|fünf|sechs|mehrere\w*|dvije|tri|četiri|pet|nekoliko)\s+(?:[\p{L}-]+\s+){0,2}?(?:(?:web|sub|html)[ -]?)?(?:pages|seiten|stranic\p{L}*)(?!\p{L})|\bmulti-?page\b/iu
+/** A site of more than one page. */
+export const severalPages = (text: string): boolean => SEVERAL.test(text)
 /** What is costly in such a page too. "As few payments as possible" is a sum for friends, "pay by card" is not. */
 const COSTLY_PAGE = /\b(?:pay(?:ments?)? (?:by|with|online)|card|checkout|stripe|paypal|billing|invoices?|production|live site|security|auth(?:entication|orization)?|sign-?in|log-?in|passwords?|credentials?|secrets?|migrat\w+|data loss|irreversible|deploy(?:ment)?|legal|compliance|medical|medicine|patients?|privacy)\b/i
 export const harmless = (text: string): boolean => newPage(text) && !COSTLY_PAGE.test(text)
@@ -507,7 +512,7 @@ export function taskProfile(text: string): TaskProfile {
     !/\.(?:tsx|jsx|html|css|svg|png|jpe?g|webp)\b/i.test(said)
   return {
     kind, size, parts, objective, hard, risky, check, signals,
-    ...(skipRun ? { skipRun } : {}), ...(coding ? { coding } : {}), ...(visual ? { visual } : {}), ...(newPage(said) && visual === 'make' ? { fresh: true } : {}), ...(also ? { also } : {}), ...(advice ? { advice } : {}), ...(intent.noEdit ? { noEdit: true } : {}), ...(about ? { about } : {}),
+    ...(skipRun ? { skipRun } : {}), ...(coding ? { coding } : {}), ...(visual ? { visual } : {}), ...(newPage(said) && visual === 'make' ? { fresh: true, ...(severalPages(said) ? { several: true } : {}) } : {}), ...(also ? { also } : {}), ...(advice ? { advice } : {}), ...(intent.noEdit ? { noEdit: true } : {}), ...(about ? { about } : {}),
     ...(tied ? { coupled: true } : {}), ...(filmed ? { film } : {}), ...(steps.length ? { accept: steps, ...(steps.includes('flow') ? { surface: surfaceOf(said) } : {}) } : {}), ...(offline ? { offline } : {}),
   }
 }

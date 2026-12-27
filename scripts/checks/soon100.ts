@@ -11,7 +11,7 @@ import { autoNote } from '../../src/main/prompts'
 import { PageWriting, showsAlready, type PageText } from '../../src/shared/page-writing'
 import { PartialInput } from '../../src/shared/partial-input'
 import { shapeOf } from '../../src/shared/shape'
-import { newPage, taskProfile } from '../../src/shared/taskfit'
+import { newPage, severalPages, taskProfile } from '../../src/shared/taskfit'
 import type { Ctx } from './ctx'
 
 const HTML = '<!doctype html>\n<html><head><title>Choir</title><style>h1{color:red}</style></head>\n<body><h1>Hafenchor</h1><p>We sing on Tuesdays, from sea shanties to Bach, and new voices are welcome.</p>\nEvery week\n</body></html>\n'
@@ -64,7 +64,8 @@ function readings({ same, check }: Ctx): void {
   same('soon100: it is looked at, and one is enough for it', yes.map((t) => [taskProfile(t).visual, taskProfile(t).risky, shapeOf(t).kind]), yes.map(() => ['make', false, 'alone']))
   check('soon100: where money or a sign-in is at stake it stays careful', taskProfile('Build a web page where customers sign in and pay by card').risky)
   const notes = yes.map((t) => autoNote(taskProfile(t), { team: true, spawn: true }).note)
-  check('soon100: the note asks for the whole first version at once', notes.every((n) => /in one go/.test(n) && /show_result/.test(n) && n.length < 1800), notes.map((n) => n.length).join())
+  check('soon100: a site of several pages is not told to, for what its pages share is written once', !/in one go/.test(notes[0]) && !taskProfile(yes[1]).several && ['a site with 3 pages', 'eine kleine Webseite mit drei Seiten', 'a multi-page website'].every(severalPages) && !['a page for our 3 shops', 'one web page', 'a ten-year chart on a page'].some(severalPages), notes[0])
+  check('soon100: the note asks for the whole first version at once', notes.slice(1).every((n) => /in one go/.test(n) && /show_result/.test(n) && n.length < 1800), notes.map((n) => n.length).join())
 }
 
 async function growing({ same, check, pause }: Ctx, base: string): Promise<void> {
