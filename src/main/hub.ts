@@ -2630,6 +2630,7 @@ export class Hub implements SessionHost {
       skills: this.skills.count() ? this.skills.index(`${this.aboutOf(chat)}\n${chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' ')}`) : null,
       cwd: chat.cwd,
       worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && this.inRepo(chat.cwd),
+      copies: this.engine.givesCopies(chat),
       // Private notes are not loaded into a shared project: it has a memory of its own.
       memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? [this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }), this.claudeNotes(chat) ? this.saver.ownNotesLine(this.memory, chat.cwd) : ''].filter(Boolean).join('\n') : null,
       hasTools,
@@ -5081,6 +5082,7 @@ ${task.brief}`.slice(0, 3000)
     // How the user wants this one handled comes right before their words.
     if (mode && !brief && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
+      if (ultra && toLead) this.engine.warm(chat)
       body =
         modeNote(mode, {
           task: mode === 'ultra' ? fit : undefined,
@@ -10160,13 +10162,25 @@ ${task.brief}`.slice(0, 3000)
     if (this.settings.worktrees === false || chat.worktrees === false || this.guard.unattended(chat)) return false
     // Outside a repository the task starts at once, exactly as it did before worktrees.
     const wanted = task.worktreeWanted === true || (task.kind || kindOf(task.title, task.brief)) === 'code'
-    return wanted && this.inRepo(chat.cwd, true)
+    // In a folder without git the app has a way of its own, while the engine is on (engine/plain.ts).
+    return wanted && (this.inRepo(chat.cwd, true) || this.engine.mayCopy(chat, task))
   }
 
   /** Makes a task's worktree and then starts the task, in it when that worked and in the project folder when not. */
   private async prepareWorktree(chat: Chat, task: Task, note?: string): Promise<void> {
     this.wtTried.add(`${chat.id}:${task.id}`)
     let room: Room | undefined
+    if (!gitRoot(chat.cwd)) {
+      const own = await this.engine.ownCopy(chat, task).catch((e: unknown) => (e as Error).message)
+      // Without one it takes its turn in the folder, and says so there when it has to wait (engine/join.ts).
+      if (own && typeof own !== 'string') {
+        task.worktree = own
+        this.commitTask(task)
+        this.sessions.get(`${chat.id}:${task.to}`)?.recycle()
+      }
+      if (task.status === 'queued') this.begin(task, note)
+      return
+    }
     try {
       // Room first (storage/): the app's own finished things go, or it is made on a drive with more room.
       room = await this.storage.room({ at: this.settings.worktreeRoot || path.dirname(chat.cwd), bytes: await copyNeeds(chat.cwd), what: `the work copy of “${truncate(task.title, 60)}”`, elsewhere: 'copies' })
@@ -10195,6 +10209,7 @@ ${task.brief}`.slice(0, 3000)
   private worktreeNote(task: Task): string {
     const wt = task.worktree
     if (wt?.state !== 'active') return ''
+    if (wt.plain) return `\n\nNote from the app: others write in this project at the same time, so this task has a copy of the project folder of its own, at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). When you report, the app puts what you changed into the project folder by itself; do not copy anything there yourself. Name files by their place in the project. The copy is under git for the app's sake only: nothing has to be committed. What is installed (node_modules and the like) and what a build makes is not in the copy and is not brought back: if you will run or test anything, install it there first.`
     if (this.engine.holdMerge(task)) return `\n\nNote from the app: this task has its own git worktree, a separate checkout on branch \`${wt.branch}\`, made from the job's joined result so far (\`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the app puts it into the joined result by itself once its checks pass there. A new worktree has no installed dependencies: if you will run or test anything, install them there first and read the code while that runs.`
     return `\n\nNote from the app: this task has its own git worktree, a separate checkout of the project on branch \`${wt.branch}\` (made from \`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the user reviews the changes and merges them. A new worktree has no installed dependencies. If you will run or test anything, start installing them there first and read the code while that runs (pnpm and npm reuse what they have downloaded before).`
   }
@@ -10210,6 +10225,13 @@ ${task.brief}`.slice(0, 3000)
   private worktreeDone(task: Task): void {
     const wt = task.worktree
     if (!wt) return
+    if (wt.plain) {
+      const folder = this.chats.get(task.chatId)?.cwd
+      // The copy goes away again: what the report names is where it will be.
+      if (folder) task.result = (task.result || '').replaceAll(wt.path, folder).replaceAll(wt.path.replace(/\\/g, '/'), folder.replace(/\\/g, '/'))
+      task.result = `${task.result || ''}\n\nNote from the app: this was made in a copy of the project folder and goes into the folder by itself as soon as it fits.`
+      return
+    }
     // Part of one joined result: nobody merges it, and nobody has to.
     if (this.engine.holdMerge(task)) task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` and goes into the joined result by itself once its checks pass. Do not merge it.`
     else task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
@@ -10320,6 +10342,17 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(chatId)
     const task = this.worktreeTask(chatId, taskId)
     if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
+    if (task.worktree.plain) {
+      if (task.status === 'running' || task.status === 'queued') return { ok: false, error: `${this.accounts.get(task.to)?.name || 'The teammate'} is still working on it.` }
+      const held = this.engine.holdMerge(task)
+      if (held || !this.engine.join) return { ok: false, error: held || 'This is not ready yet.' }
+      const key = this.reviewKey(task)
+      if (this.parallelReviews.has(key)) return { ok: false, error: 'It is being put in already.' }
+      this.parallelReviews.add(key)
+      const r = await this.engine.join.bringOne(task).finally(() => this.parallelReviews.delete(key))
+      if (r.ok) this.worktreeTold(task, `You put "${task.title}" into your folder.`)
+      return r
+    }
     // Taken with the press itself, before anything is waited for: sending back, discarding or merging again wait for it.
     const key = this.reviewKey(task)
     const repo = task.parallel?.repo
@@ -10428,6 +10461,10 @@ ${task.brief}`.slice(0, 3000)
   /** What is only in a task's copy, to show before the person discards it. */
   async worktreeLoss(chatId: string, taskId: string): Promise<Loss | null> {
     const task = this.worktreeTask(chatId, taskId)
+    if (task?.worktree.plain && task.worktree.state === 'active') {
+      const v = await reviewWorktree(task.worktree)
+      return { exists: v.exists, uncommitted: v.files.map((f) => f.path), files: [], commits: 0, forGood: true, stamp: JSON.stringify(v.files) }
+    }
     return task && !task.parallel && task.worktree.state === 'active' ? this.copies.loss(task.worktree) : null
   }
 
@@ -10438,6 +10475,15 @@ ${task.brief}`.slice(0, 3000)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
+    if (task.worktree.plain) {
+      const held = this.engine.holdMerge(task)
+      if (held || !this.engine.join) return { ok: false, error: held || 'This is not ready yet.' }
+      const now = await this.worktreeLoss(chatId, taskId)
+      if (now && now.stamp !== stamp) return { ok: false, error: 'It changed since you looked.', loss: now }
+      const r = await this.engine.join.dropOne(task)
+      if (r.ok) this.worktreeTold(task, `You discarded "${task.title}". Your folder is as it was.`)
+      return r
+    }
     if (task.parallel) {
       // For protected work this action releases the claim only. Never
       // force-remove an uncertain result or erase its ignored files.
@@ -10764,7 +10810,7 @@ ${task.brief}`.slice(0, 3000)
     },
     folders: () => this.copyFolders(),
     known: () => {
-      const tasks = [...this.chats.values()].flatMap((chat) => this.tasksOf(chat.id).filter((t) => t.worktree).map((t) => ({
+      const tasks = [...this.chats.values()].flatMap((chat) => this.tasksOf(chat.id).filter((t) => t.worktree && !t.worktree.plain).map((t) => ({
         chatId: chat.id, taskId: t.id, title: t.title, status: t.status, parallel: !!t.parallel, recovering: !!chat.recovery?.tasks.includes(t.id),
         finishedAt: t.finishedAt, worktree: t.worktree!,
       })))
@@ -10852,7 +10898,7 @@ ${task.brief}`.slice(0, 3000)
     const out = new Set<string>()
     for (const c of this.chats.values()) {
       if (c.cwd) out.add(c.cwd)
-      for (const t of this.tasksOf(c.id)) if (t.worktree?.repo) out.add(t.worktree.repo)
+      for (const t of this.tasksOf(c.id)) if (t.worktree?.repo && !t.worktree.plain) out.add(t.worktree.repo)
     }
     // The scripted team never looks at a real project.
     return [...out].filter((d) => !this.host.demo || this.throwaway(d))
@@ -10972,6 +11018,9 @@ ${task.brief}`.slice(0, 3000)
         return true
       },
       bringIn: (chat, about, work) => this.undo.join(chat, about, work, async (files) => files),
+      alone: (dir, who, work) => this.folderLine.turn(dir, who, work),
+      noted: (chatId, task, since) => this.undo.noted(chatId, task, since),
+      copies: (chat) => this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && (!this.host.demo || this.throwaway(chat.cwd)),
       saveTask: (task) => this.commitTask(task),
       judge: (system, prompt, o) => this.askLight(system, prompt, o),
       evidence: (chatId, ref) => this.evidence(chatId, ref),

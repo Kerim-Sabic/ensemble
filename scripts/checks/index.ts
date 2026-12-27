@@ -195,6 +195,7 @@ import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
+import nogit10 from './nogit10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import night10 from './night10'
@@ -453,6 +454,12 @@ export const CHECKS: [string, Checks][] = [
   ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
   ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
   ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
+  ['nogit10: four at once in a folder without Git', (c) => nogit10(c, 'hands')],
+  ['nogit10: where the parts still take turns', (c) => nogit10(c, 'turns')],
+  ['nogit10: files and links and somebody at the same file', (c) => nogit10(c, 'files')],
+  ['nogit10: the checks of the project before a part goes in', (c) => nogit10(c, 'red')],
+  ['nogit10: the app ends at every moment of putting a part in', (c) => nogit10(c, 'ended')],
+  ['nogit10: the app ends at every moment and the person goes on working', (c) => nogit10(c, 'at work')],
   ['lead10: the right number of hands for a request', lead10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
   ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],

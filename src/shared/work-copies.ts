@@ -3,7 +3,7 @@
 import type { Chat, Task } from './types'
 
 /** One part of a job's joined result (src/main/engine/join.ts): it goes in by itself, and the person takes the whole. */
-export const joinsItself = (t: Task | undefined): boolean => /^ensemble\/j[0-9a-f]+$/.test(t?.worktree?.base || '')
+export const joinsItself = (t: Task | undefined): boolean => /^ensemble\/(?:j[0-9a-f]+|folder)$/.test(t?.worktree?.base || '')
 
 const finished = (t: Task): boolean => t.status === 'done' && t.worktree?.state === 'active'
 
@@ -12,7 +12,8 @@ export const awaitsReview = (t: Task | undefined): boolean => !!t && finished(t)
 
 /** What a chat's tasks leave for the person to review, or nothing. */
 export function reviewsIn(tasks: Task[]): Chat['toReview'] {
-  const parts = tasks.filter(joinsItself)
+  // In a folder without git each part goes in as soon as it fits: there is nothing to take.
+  const parts = tasks.filter((t) => joinsItself(t) && !t.worktree?.plain)
   // Parts that join are one thing to take, once nobody is at work on any of them.
   const whole = parts.some((t) => t.status === 'running' || t.status === 'queued') ? [] : parts.filter(finished)
   const waiting = [...tasks.filter(awaitsReview), ...whole]
@@ -139,6 +140,8 @@ export interface CopiesView {
 
 /** What is only in a task's copy, to show before it is discarded. */
 export interface Loss {
+  /** A copy of a folder without git: it is deleted, not put aside. */
+  forGood?: true
   /** Folder still there. */
   exists: boolean
   uncommitted: string[]
@@ -239,6 +242,7 @@ export function asideWords(h: HeldFiles | undefined, due: number | undefined): s
 /** What Discard does, and what of it is only there, for the person to read before confirming. */
 export function lossWords(l: Loss): string {
   if (l.blocked) return `${l.blocked} It cannot be discarded now.`
+  if (l.forGood) return `This task’s own copy is deleted and cannot be brought back. ${l.uncommitted.length ? `Only here: ${few(l.uncommitted)}. ` : ''}Your folder stays as it is.`
   const only = [
     l.commits ? `${l.commits === 1 ? '1 saved step that is' : `${l.commits} saved steps that are`} nowhere else` : '',
     l.uncommitted.length ? `changes not saved as a step: ${few(l.uncommitted)}` : '',

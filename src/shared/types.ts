@@ -1033,6 +1033,8 @@ export interface TaskWorktree {
   accepting?: ParallelAcceptance
   /** Rounds of "ask for changes" so far. */
   rounds?: number
+  /** A copy of a folder without git: `repo` is the app's own store for it, and the work goes into the folder by itself (src/main/engine/plain.ts). */
+  plain?: true
 }
 
 export interface WorktreeCommit {
