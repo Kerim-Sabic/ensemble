@@ -1,10 +1,38 @@
-import { useMemo } from 'react'
-import { ChevronDown, FolderOpen, FolderPlus, ScrollText, Search } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown, FolderOpen, FolderPlus, FolderSearch, ScrollText, Search } from 'lucide-react'
 import { useStore } from '@/store'
 import { api, folderLabel, tildify } from '@/lib/util'
+import { drafts, newSlot } from '../chat/drafts'
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../ui'
 
 // Where a new chat will work: the folder, and the sidebar folder it is filed under. Moved here from chat/ChatView.tsx (9.0).
+
+/** One press: a folder for what is being written, beside the person's other projects, or the one that project has already. */
+function NewProject() {
+  const home = useStore((s) => s.env.home)
+  const toast = useStore((s) => s.toast)
+  const setDraftCwd = useStore((s) => s.setDraftCwd)
+  const [words] = useState(() => { const s = useStore.getState(); return drafts.get(newSlot(s.draftCwd, s.env.platform === 'win32'))?.text || '' })
+  const [to, setTo] = useState<{ dir: string; existed: boolean } | null>(null)
+  useEffect(() => {
+    let live = true
+    void api.newProject(words, false).then((r) => live && r.ok && setTo(r), () => {})
+    return () => {
+      live = false
+    }
+  }, [words])
+  const make = async (): Promise<void> => {
+    try {
+      const r = await api.newProject(words, true)
+      if (r.ok) setDraftCwd(r.dir)
+      else toast(r.why, 'warn')
+    } catch (e) {
+      toast((e as Error).message, 'error')
+    }
+  }
+  if (to?.existed) return <MenuItem icon={<FolderOpen className="size-3.5" />} hint={tildify(to.dir, home)} onSelect={() => setDraftCwd(to.dir)}>The folder it has</MenuItem>
+  return <MenuItem icon={<FolderPlus className="size-3.5" />} disabled={!to} hint={to ? tildify(to.dir, home) : 'Write what it is first'} onSelect={() => void make()}>New project</MenuItem>
+}
 
 export function FolderPicker() {
   const cwd = useStore((s) => s.draftCwd)
@@ -55,7 +83,8 @@ export function FolderPicker() {
           <MenuSeparator />
         </>
       )}
-      <MenuItem icon={<FolderPlus className="size-3.5" />} onSelect={() => void pick()}>
+      <NewProject />
+      <MenuItem icon={<FolderSearch className="size-3.5" />} onSelect={() => void pick()}>
         Choose a folder…
       </MenuItem>
       {named && (

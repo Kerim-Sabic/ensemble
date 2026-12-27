@@ -539,14 +539,16 @@ async function hooks(c: Ctx): Promise<void> {
   let tools: TeamTool[] = []
   hub.engine.use({ runs: undefined })
   tools = hub.engine.tools(hub['session'](chat, lead))
-  same('engine: a tool whose part is not there is not offered', tools.map((t) => t.name), [])
-  // Stand-ins for the parts behind them, which are built by others.
+  same('engine: a tool whose part is not there is not offered', tools.map((t) => t.name), ['job'])
+  const points = await tools[0].run({ do: 'read' })
+  check('engine: the points of a job are there from the start', points.text !== NOT_READY, points.text)
+  // A stand-in for the part behind the commands, which has checks of its own.
   const no = async (): Promise<{ text: string; isError: boolean }> => ({ text: NOT_READY, isError: true })
   let offered = true
-  hub.engine.use({ runs: { run: no, runs: no, open: () => 0, offered: () => offered } as unknown as RunsPart, proof: { job: no } as unknown as ProofPart })
+  hub.engine.use({ runs: { run: no, runs: no, open: () => 0, offered: () => offered } as unknown as RunsPart })
   tools = hub.engine.tools(hub['session'](chat, lead))
-  same('engine: with its part, each of the three tools goes to it',
-    [tools.map((t) => t.name), await Promise.all(tools.map((t) => t.run({ command: 'npm test', what: 'Tests', do: 'read' })))], [['run', 'runs', 'job'], Array(3).fill({ text: NOT_READY, isError: true })])
+  same('engine: with its part, each of the tools goes to it',
+    [tools.map((t) => t.name), await Promise.all(tools.slice(0, 2).map((t) => t.run({ command: 'npm test', what: 'Tests' })))], [['run', 'runs', 'job'], Array(2).fill({ text: NOT_READY, isError: true })])
   offered = false
   same('engine: an agent whose commands have to stay in its own sandbox gets no `run`', hub.engine.tools(hub['session'](chat, lead)).map((t) => t.name), ['job'])
   offered = true

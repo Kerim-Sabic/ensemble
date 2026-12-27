@@ -5,17 +5,19 @@ import { useMemo, useState } from 'react'
 import type { DiagramBlock } from '@shared/iui'
 import { Notes, Sheet } from './kit'
 import { fit, seriesColor, textWidth, useWidth } from './Chart'
+import { LABEL_H, links, NODE_H } from './links'
 
-const NODE_H = 34
 const PAD_X = 14
 const MIN_W = 72
-const MAX_W = 190
+const MAX_W = 240
 const GAP_LAYER = 64
 const GAP_NODE = 16
+/** Longer words on a link are cut short; the whole is in its title. */
+const MAX_LABEL = 190
 
 type Placed = { id: string; label: string; text: string; group?: string; x: number; y: number; w: number; layer: number }
 
-export function layout(b: DiagramBlock, direction: 'right' | 'down' = b.direction): { nodes: Placed[]; width: number; height: number; back: boolean } {
+export function layout(b: DiagramBlock, direction: 'right' | 'down' = b.direction): { nodes: Placed[]; width: number; height: number } {
   const ids = b.nodes.map((n) => n.id)
   const out = new Map<string, string[]>(ids.map((id) => [id, []]))
   const into = new Map<string, string[]>(ids.map((id) => [id, []]))
@@ -80,8 +82,28 @@ export function layout(b: DiagramBlock, direction: 'right' | 'down' = b.directio
   const sizes = new Map(ids.map((id) => [id, Math.max(MIN_W, Math.min(MAX_W, textWidth(byId.get(id)!.label, 12.5, 500) + PAD_X * 2 + (byId.get(id)!.group ? 12 : 0)))]))
   // Along the flow: each layer is as deep as its widest node (across) or one node tall (down).
   const depth = layers.map((L) => (across ? Math.max(...L.map((id) => sizes.get(id)!), MIN_W) : NODE_H))
-  const lane = layers.map((L) => L.reduce((t, id) => t + (across ? NODE_H : sizes.get(id)!) + GAP_NODE, -GAP_NODE))
+  // Down the page, links that part or meet need their words beside each other: the boxes stand as far apart as the words are wide.
+  const worded = new Map<string, number>()
+  if (!across)
+    for (const e of forward) {
+      const said = b.edges.find((x) => x.from === e.from && x.to === e.to && x.label)?.label
+      const own = out.get(e.from)!.length > 1 ? e.to : into.get(e.to)!.length > 1 ? e.from : undefined
+      if (said && own) worded.set(own, Math.max(worded.get(own) || 0, Math.min(MAX_LABEL, textWidth(said, 10.5)) + 12))
+    }
+  const slot = (id: string): number => (across ? NODE_H : Math.max(sizes.get(id)!, worded.get(id) || 0))
+  const lane = layers.map((L) => L.reduce((t, id) => t + slot(id) + GAP_NODE, -GAP_NODE))
   const span = Math.max(...lane)
+  // Between two layers there is room for the words on the links that cross it: across, their width; down, a line for them.
+  const at0 = new Map(layers.flatMap((L, i) => L.map((id) => [id, i] as const)))
+  const gaps = layers.map((_, i) => {
+    const words = b.edges.filter((e) => e.label && at0.get(e.from) === i && at0.get(e.to) === i + 1).map((e) => e.label!)
+    if (!words.length) return across ? GAP_LAYER : GAP_LAYER - 18
+    // Two links the same way between the same two boxes share a line, their words one under the other.
+    const same = new Map<string, number>()
+    for (const e of b.edges) if (e.label && at0.get(e.from) === i && at0.get(e.to) === i + 1) same.set(`${e.from}>${e.to}`, (same.get(`${e.from}>${e.to}`) || 0) + 1)
+    const most = Math.min(4, Math.max(...same.values()))
+    return across ? Math.max(GAP_LAYER, Math.min(MAX_LABEL, Math.max(...words.map((w) => textWidth(w, 10.5)))) + 34) : GAP_LAYER + 4 + (most - 1) * (LABEL_H + 3)
+  })
   const nodes: Placed[] = []
   let at = 0
   layers.forEach((L, li) => {
@@ -89,83 +111,50 @@ export function layout(b: DiagramBlock, direction: 'right' | 'down' = b.directio
     for (const id of L) {
       const n = byId.get(id)!
       const w = sizes.get(id)!
-      const x = across ? at + (depth[li] - w) / 2 : off
+      const x = across ? at + (depth[li] - w) / 2 : off + (slot(id) - w) / 2
       const y = across ? off : at
       nodes.push({ id, label: n.label, text: fit(n.label, w - PAD_X * 2 - (n.group ? 12 : 0) + 2, 12.5), group: n.group, x, y, w, layer: li })
-      off += (across ? NODE_H : w) + GAP_NODE
+      off += slot(id) + GAP_NODE
     }
-    at += depth[li] + (across ? GAP_LAYER : GAP_LAYER - 18)
+    at += depth[li] + gaps[li]
   })
-  const width = across ? at - GAP_LAYER : span
-  const height = across ? span : at - (GAP_LAYER - 18)
-  const lay = new Map(nodes.map((n) => [n.id, n.layer]))
-  const back = b.edges.some((e) => (lay.get(e.to) ?? 0) <= (lay.get(e.from) ?? 0))
-  return { nodes, width: Math.max(width, 1), height: Math.max(height, NODE_H), back }
+  const end = at - gaps[gaps.length - 1]
+  const width = across ? end : span
+  const height = across ? span : end
+  return { nodes, width: Math.max(width, 1), height: Math.max(height, NODE_H) }
 }
 
 export function Diagram({ block, notes }: { block: DiagramBlock; notes?: string[] }) {
   const [box, avail] = useWidth<HTMLDivElement>()
   // The way the model asked for, unless the other way fits the space much better.
-  const { nodes, width, height, back, direction } = useMemo(() => {
-    const want = layout(block)
-    const other = block.direction === 'right' ? 'down' : 'right'
-    const alt = layout(block, other)
-    const fitOf = (l: { width: number }): number => (avail ? Math.min(1, avail / (l.width + 16)) : 1)
-    return fitOf(want) < 0.92 && fitOf(alt) > fitOf(want) + 0.08 ? { ...alt, direction: other } : { ...want, direction: block.direction }
+  const { nodes, drawn, box: room } = useMemo(() => {
+    const draw = (way: 'right' | 'down') => {
+      const l = layout(block, way)
+      const { links: drawn, box } = links(block.edges, l.nodes, way === 'right', (t) => {
+        const text = fit(t, MAX_LABEL, 10.5)
+        return { text, w: textWidth(text, 10.5) }
+      })
+      return { nodes: l.nodes, drawn, box }
+    }
+    const want = draw(block.direction)
+    const alt = draw(block.direction === 'right' ? 'down' : 'right')
+    const fitOf = (d: typeof want): number => (avail ? Math.min(1, avail / (d.box.x1 - d.box.x0 + 12)) : 1)
+    return fitOf(want) < 0.92 && fitOf(alt) > fitOf(want) + 0.08 ? alt : want
   }, [block, avail])
   const [hover, setHover] = useState<string | null>(null)
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const groups = [...new Set(nodes.map((n) => n.group).filter(Boolean))] as string[]
-  const across = direction === 'right'
   const pad = 6
-  const edges = block.edges
-    .map((e, i) => {
-      const a = byId.get(e.from)
-      const c = byId.get(e.to)
-      if (!a || !c) return null
-      let d: string
-      let mx: number
-      let my: number
-      const back = c.layer <= a.layer
-      if (across) {
-        const x1 = back ? a.x + a.w / 2 : a.x + a.w
-        const y1 = back ? a.y + NODE_H : a.y + NODE_H / 2
-        const x2 = back ? c.x + c.w / 2 : c.x - 4
-        const y2 = back ? c.y + NODE_H : c.y + NODE_H / 2
-        if (back) {
-          const dip = Math.max(y1, y2) + 30
-          d = `M${x1},${y1} C${x1},${dip} ${x2},${dip} ${x2},${y2 + 4}`
-          mx = (x1 + x2) / 2
-          my = dip - 8
-        } else {
-          const k = Math.max(24, (x2 - x1) / 2)
-          d = `M${x1},${y1} C${x1 + k},${y1} ${x2 - k},${y2} ${x2},${y2}`
-          mx = (x1 + x2) / 2
-          my = (y1 + y2) / 2
-        }
-      } else {
-        const x1 = a.x + a.w / 2
-        const y1 = a.y + NODE_H
-        const x2 = c.x + c.w / 2
-        const y2 = back ? c.y + NODE_H / 2 : c.y - 4
-        const k = Math.max(16, Math.abs(y2 - y1) / 2)
-        d = back ? `M${a.x + a.w},${a.y + NODE_H / 2} C${a.x + a.w + 40},${a.y} ${c.x + c.w + 40},${c.y + NODE_H} ${c.x + c.w + 4},${c.y + NODE_H / 2}` : `M${x1},${y1} C${x1},${y1 + k} ${x2},${y2 - k} ${x2},${y2}`
-        mx = (x1 + x2) / 2
-        my = (y1 + y2) / 2
-      }
-      const on = !hover || hover === e.from || hover === e.to
-      return { key: i, d, mx, my, label: e.label, on }
-    })
-    .filter((x): x is NonNullable<typeof x> => !!x)
-  const W = width + pad * 2 + (across || !back ? 0 : 48)
-  const H = height + pad * 2 + (back && across ? 34 : 0)
+  const edges = drawn.map((e) => ({ ...e, on: !hover || hover === e.from || hover === e.to }))
+  const W = room.x1 - room.x0 + pad * 2
+  const H = room.y1 - room.y0 + pad * 2
   // Wider than the space: drawn smaller, down to three quarters, then it scrolls.
   const scale = avail ? Math.max(0.75, Math.min(1, avail / W)) : 1
   const story = block.edges.map((e) => `${byId.get(e.from)?.label} to ${byId.get(e.to)?.label}${e.label ? ` (${e.label})` : ''}`).join('; ')
   return (
     <Sheet title={block.title} label="Diagram">
       <div ref={box} className="-mx-1 overflow-x-auto px-1 pb-1">
-        <svg width={W * scale} height={H * scale} viewBox={`${-pad} ${-pad} ${W} ${H}`} role="img" aria-label={`${block.kind === 'tree' ? 'Tree' : 'Flow'} diagram${block.title ? `: ${block.title}` : ''}. ${nodes.length} nodes. ${story}`} className="mx-auto block">
+        <svg width={W * scale} height={H * scale} viewBox={`${room.x0 - pad} ${room.y0 - pad} ${W} ${H}`} role="img" aria-label={`${block.kind === 'tree' ? 'Tree' : 'Flow'} diagram${block.title ? `: ${block.title}` : ''}. ${nodes.length} nodes. ${story}`} className="mx-auto block">
           <defs>
             <marker id="iui-arrow" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M1,1 L7,4 L1,7" fill="none" stroke="var(--ink-3)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -177,7 +166,8 @@ export function Diagram({ block, notes }: { block: DiagramBlock; notes?: string[
           {edges.map((e) =>
             e.label ? (
               <g key={`l${e.key}`} opacity={e.on ? 1 : 0.35}>
-                <rect x={e.mx - textWidth(e.label, 10.5) / 2 - 5} y={e.my - 9} width={textWidth(e.label, 10.5) + 10} height={17} rx={5} fill="var(--surface)" stroke="var(--line)" />
+                <title>{e.whole}</title>
+                <rect x={e.mx - e.lw / 2} y={e.my - LABEL_H / 2} width={e.lw} height={LABEL_H} rx={5} fill="var(--surface)" stroke="var(--line)" />
                 <text x={e.mx} y={e.my} dy="0.34em" textAnchor="middle" fontSize={10.5} fill="var(--ink-2)">
                   {e.label}
                 </text>

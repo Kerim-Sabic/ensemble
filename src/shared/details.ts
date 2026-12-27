@@ -1,4 +1,5 @@
 // Small everyday things (10.0): the rules behind them, kept apart from the screen so they can be checked.
+import { stillAnswer } from './iui-still'
 
 // ───────────── just start typing ─────────────
 
@@ -127,13 +128,13 @@ const plainLine = (line: string): string =>
 
 /**
  * An agent's answer as it can be sent on: without the "Outcome:" line and notes meant for the team, without the
- * data of live charts and forms (their title stays), and without Markdown's marks. Code is left exactly as it is.
+ * code of live answers (their figures stay, as plain lines), and without Markdown's marks. Other code is left exactly as it is.
  */
 export function cleanAnswer(text: string): string {
   const out: string[] = []
   let fence: { mark: string; live: boolean } | null = null
   let note = false
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+  for (const line of stillAnswer(text.replace(/\r\n/g, '\n'), 'plain').split('\n')) {
     const bar = /^ {0,3}(`{3,}|~{3,})\s*([\w-]*)(.*)$/.exec(line)
     if (fence) {
       if (bar && bar[1].startsWith(fence.mark) && !bar[2] && !bar[3].trim()) fence = null

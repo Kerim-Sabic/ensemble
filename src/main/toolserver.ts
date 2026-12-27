@@ -59,6 +59,9 @@ export function validRpc(body: unknown, maxBatch = TOOL_SERVER_LIMITS.maxBatch):
  * its own at 127.0.0.1 is refused, as is anything carrying a browser's Origin), and only so
  * many at once. What goes wrong inside is never described in a reply.
  */
+/** An agent's second address, where its program asks before each step: it ends with the first. */
+export const BEFORE = '#before'
+
 export class ToolServer {
   private server: http.Server | null = null
   private port = 0
@@ -110,6 +113,7 @@ export class ToolServer {
 
   /** Forgets an agent's tools once it is gone, so its address stops answering. */
   unregister(key: string): void {
+    if (!key.endsWith(BEFORE)) this.unregister(key + BEFORE)
     const token = this.tokens.get(key)
     if (!token) return
     this.tokens.delete(key)
@@ -196,7 +200,7 @@ export class ToolServer {
       const [{ McpServer }, { StreamableHTTPServerTransport }] = await Promise.all([mcpServer(), mcpHttp()])
       const mcp = new McpServer({ name: 'team', version: '1.0.0' })
       for (const t of tools) {
-        mcp.registerTool(t.name, { description: t.description, inputSchema: t.schema }, async (args: Record<string, unknown>, extra) => {
+        mcp.registerTool(t.name, { description: t.description, inputSchema: t.schema, ...(t.appOnly ? { _meta: { ui: { visibility: ['app'] } } } : {}) }, async (args: Record<string, unknown>, extra) => {
           let timer: NodeJS.Timeout | undefined
           const client = new AbortController()
           const cancel = (): void => client.abort()
@@ -204,6 +208,8 @@ export class ToolServer {
           if (res.destroyed) cancel()
           try {
             const late = new Promise<never>((_r, reject) => {
+              // The person may take their time to answer.
+              if (t.appOnly) return
               timer = setTimeout(() => {
                 reject(new Error(`this took longer than ${Math.round(this.limits.toolMs / 60000)} minutes and was given up on`))
                 cancel()

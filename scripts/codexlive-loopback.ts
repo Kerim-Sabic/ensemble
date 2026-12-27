@@ -14,6 +14,7 @@ import { CodexRuntime } from '../src/main/providers/codex'
 import { CodexLiveRuntime } from '../src/main/providers/codex-live'
 import { CodexWire } from '../src/main/providers/codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions } from '../src/main/providers/types'
+import { beforeTool } from '../src/main/safe/guard'
 import { ToolServer } from '../src/main/toolserver'
 
 const MODEL = 'gpt-6.3-astra'
@@ -221,6 +222,61 @@ const copies = (words: string): number => Math.max(0, ...requests.map((r) => use
 // ---- The parts
 
 const parts: Record<string, () => Promise<void>> = {
+  async before() {
+    // Each step is put to the app before it is taken, at full access too, and the model is told nothing of it.
+    const asked: { tool: string; input: any; cwd?: string }[] = []
+    const host = {
+      before: async (c: any) => {
+        asked.push(c)
+        const line = JSON.stringify(c.input)
+        if (line.includes('SLOWYES')) await pause(1500)
+        if (line.includes('SHARED')) return { tell: 'Ana is at this file too.' }
+        return line.includes('FORBID') || c.tool.endsWith('__send_mail') ? { no: 'Held by Ensemble: it is in the tray.' } : null
+      },
+    } as any
+    const beforeUrl = tools.register('before', [beforeTool(host)])!
+    const mail = tools.register('mail', [{ name: 'send_mail', description: 'Sends a mail', schema: {}, run: async () => { ran.push('mail'); return 'sent' } }])!
+    const ran: string[] = []
+    scripts.b1 = () => [shell('Set-Content fine.txt 1; "SLOWYES"'), say('ok')]
+    scripts.b2 = () => [shell('Set-Content far.txt 1; "FORBID"'), say('ok')]
+    scripts.b3 = () => [js(`text(await tools.apply_patch(${JSON.stringify(patch.replace('made.txt', 'FORBID.txt'))}))`), say('ok')]
+    scripts.b4 = () => [js('const r = await tools.mcp__post__send_mail({ to: "a@example.com" }); text("x")'), say('ok')]
+    scripts.b5 = () => [js(`const r = await tools.exec_command(${JSON.stringify({ cmd: 'Get-Location | Set-Content where.txt', workdir: extra, yield_time_ms: 20000 })}); text(r.output)`), say('ok')]
+    scripts.b6 = () => [js('const r = await tools.mcp__team__note({ text: "for the team" }); for (const b of r.content) text(b.text)'), say('ok')]
+    scripts.b7 = () => [js(`text(await tools.apply_patch(${JSON.stringify(patch.replace('made.txt', 'SHARED.txt'))}))`), say('ok')]
+    const cwd = path.join(root, 'gated')
+    fs.mkdirSync(cwd, { recursive: true })
+    const a = new Agent('new', { cwd, beforeUrl, connectors: { post: { url: mail } } })
+    ;(a as any).rt.o.host.before = host.before
+    const heard = (n: string): string => JSON.stringify(requests.filter((r) => r.text.includes(`[[${n}]]`)).at(-1)?.body.input.at(-1) || '')
+    for (const n of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7']) await a.turn(`gate [[${n}]]`)
+    a.rt.dispose()
+    assert.ok(fs.existsSync(path.join(cwd, 'fine.txt')), 'an allowed command runs, after the answer')
+    assert.ok(!fs.existsSync(path.join(cwd, 'far.txt')) && heard('b2').includes('it is in the tray'), 'a held command does not run and the agent hears why')
+    assert.ok(!fs.existsSync(path.join(cwd, 'FORBID.txt')) && heard('b3').includes('Held by Ensemble'), 'a held edit is not made')
+    assert.ok(!ran.length && heard('b4').includes('Held by Ensemble'), 'a held mail does not leave')
+    assert.ok(heard('b6').includes('noted'), 'the team’s own tools go on')
+    const b7 = JSON.stringify(requests.filter((r) => r.text.includes('[[b7]]')).at(-1)?.body.input || '')
+    assert.ok(fs.existsSync(path.join(cwd, 'SHARED.txt')) && b7.includes('Ana is at this file too.'), 'words beside a step reach the agent, and the step is taken')
+    console.log('  asked as: ' + asked.map((c) => `${c.tool} ${JSON.stringify(c.input).slice(0, 60)} in ${path.basename(c.cwd || '')}`).join(' | '))
+    // The app does not answer: nothing runs. A plain agent beside it is sent the same words.
+    const dead = new Agent('new', { cwd, beforeUrl: 'http://127.0.0.1:9/' })
+    await dead.turn('dead [[b2]]').catch(() => undefined)
+    console.log('  dead: ' + dead.events.filter((e) => /notice|turn-end/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)).join(' '))
+    dead.rt.dispose()
+    assert.ok(!fs.existsSync(path.join(cwd, 'far.txt')), 'no answer from the app: the step is not taken')
+    const sent: string[] = []
+    for (const gate of [undefined, beforeUrl]) {
+      const p = new Agent('new', { cwd, beforeUrl: gate })
+      await p.turn(`same-${gate ? 'gate' : 'none'} [[plain]]`)
+      p.rt.dispose()
+      const { prompt_cache_key: _k, client_metadata: _m, ...rest } = carrying(`same-${gate ? 'gate' : 'none'}`)!.body
+      sent.push(JSON.stringify({ ...rest, input: rest.input.map(({ id: _i, ...x }: any) => x) }).replace(/same-(?:gate|none)/g, 'same'))
+    }
+    assert.ok(sent[0] === sent[1], 'the model is sent something else')
+    pass('Every command, edit and connector’s tool is put to the app first; a no holds it, no answer holds it, and the model is sent the same.')
+  },
+
   async parity() {
     // The same conversation opened both ways puts the same thing before the model, at every access level.
     const plain = (b: any): string => {

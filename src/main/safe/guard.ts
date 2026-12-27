@@ -1,0 +1,275 @@
+// Asked before every step of an attended agent, whichever program runs it: does this leave the computer (then it waits
+// in the tray), does it reach far beyond the job (then the person is asked with one sentence), does it change something
+// that could not be put back (then a copy is made first). Runs nobody watches keep the stricter rules of src/main/guard.ts.
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { z } from 'zod'
+import { reachLine, reachOf, reachRefused, type Reach, type ReachFacts } from '@shared/reach'
+import { changedBy, type WayBack } from '@shared/safe'
+import type { BeforeAnswer, BeforeCall, PermissionAsk, RuntimeHost, TeamTool } from '../providers/types'
+import { inGit, MAX_FILE, PLAIN_BYTES, PLAIN_FILES, refused } from '../undo/take'
+import type { KeptCopies } from './kept'
+import type { Outbox } from './outbox'
+
+export interface SafeWho { chatId: string; agentId: string; accountId: string; name: string }
+export interface SafeHost {
+  dataDir: string
+  home?: string
+  outbox: Outbox
+  kept: KeptCopies
+  /** The chat's folder, its work copies and the folders the person added; when it began. */
+  place(chatId: string): { cwd: string; own: string[]; since: number } | null
+  /** The person's own words in this chat, newest last. */
+  asked(chatId: string): string
+  /** What earlier steps of this chat were given, as text. */
+  steps(chatId: string): string[]
+  /** Folders the person always wants kept. */
+  keep(): string[]
+  undoOn(): boolean
+  /** The system's temporary folders, unless a check says otherwise. */
+  temp?: string[]
+  ask(who: SafeWho, ask: PermissionAsk): Promise<{ decision: string; note?: string }>
+  /** Where people share a project: one sentence when somebody else is at this file. Only from memory, it is asked before each edit. */
+  about?(chatId: string, file: string): string | null
+}
+
+const isCommand = /^(?:Bash|PowerShell|Shell|exec_command|shell|local_shell|run_shell_command|run_terminal_cmd|run_terminal_command)$/i
+const low = (p: string): string => { const s = path.resolve(p).replace(/\\/g, '/'); return process.platform === 'linux' ? s : s.toLowerCase() }
+const within = (dir: string, p: string): boolean => { const d = low(dir); const x = low(p); return x === d || x.startsWith(d.endsWith('/') ? d : `${d}/`) }
+
+/** The other work copies of the same Git project: its files, wherever they lie. Read from .git, nothing is started. */
+export function copiesOf(folder: string): string[] {
+  let dir = path.resolve(folder)
+  for (let i = 0; i < 24; i++) {
+    const at = path.join(dir, '.git')
+    try {
+      let common = at
+      if (fs.statSync(at).isFile()) {
+        const to = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(at, 'utf8'))?.[1]
+        if (!to) return []
+        common = path.resolve(dir, to, '..', '..')
+      }
+      // The folder the project itself lies in, then what it lists as its work copies.
+      const out = path.basename(common) === '.git' ? [path.dirname(common)] : []
+      let names: string[] = []
+      try { names = fs.readdirSync(path.join(common, 'worktrees')) } catch { /* no copies */ }
+      for (const n of names.slice(0, 200)) {
+        try { out.push(path.dirname(fs.readFileSync(path.join(common, 'worktrees', n, 'gitdir'), 'utf8').trim())) } catch { /* being made or removed */ }
+      }
+      return out
+    } catch { /* not here: look above */ }
+    const up = path.dirname(dir)
+    if (up === dir) return []
+    dir = up
+  }
+  return []
+}
+
+/** Follows the links in a path as far as it exists. */
+function real(p: string): string {
+  let dir = p
+  let rest = ''
+  for (let i = 0; i < 40; i++) {
+    try { return path.join(fs.realpathSync.native(dir), rest) } catch { /* not there: its folder is */ }
+    const up = path.dirname(dir)
+    if (up === dir) return p
+    rest = path.join(path.basename(dir), rest)
+    dir = up
+  }
+  return p
+}
+
+export class SafeGuard {
+  private readonly ways = new Map<string, { at: number; way: Promise<WayBack> }>()
+  private readonly copies = new Map<string, { at: number; list: string[] }>()
+  /** What the person said no to a moment ago: asked again by the agent, the answer is still no. */
+  private readonly refusals = new Map<string, number>()
+  private readonly told = new Map<string, number>()
+  private readonly temp: string[]
+  constructor(private readonly host: SafeHost) {
+    this.temp = host.temp ?? [...new Set([os.tmpdir(), real(os.tmpdir())])]
+  }
+
+  /** Whether this folder as a whole can be put back. Looks once every few minutes. */
+  wayBack(cwd: string): Promise<WayBack> {
+    const key = low(cwd)
+    const had = this.ways.get(key)
+    if (had && Date.now() - had.at < 5 * 60_000) return had.way
+    const way = this.look(cwd).catch((): WayBack => ({ back: false, why: 'This folder could not be read.' }))
+    this.ways.set(key, { at: Date.now(), way })
+    return way
+  }
+
+  private async look(cwd: string): Promise<WayBack> {
+    const no = refused(cwd, this.host.dataDir, this.host.home)
+    if (no) return { back: false, why: no }
+    if (inGit(cwd)) return { back: true }
+    let files = 0
+    let bytes = 0
+    const end = Date.now() + 1500
+    const dirs = [cwd]
+    while (dirs.length) {
+      const dir = dirs.pop()!
+      let names: fs.Dirent[]
+      try { names = await fs.promises.readdir(dir, { withFileTypes: true }) } catch { continue }
+      for (const e of names) {
+        if (e.isDirectory()) { if (!/^(?:node_modules|\.venv|venv|__pycache__|\.gradle|\.next|\.cache)$/.test(e.name)) dirs.push(path.join(dir, e.name)) }
+        else if (e.isFile()) {
+          files++
+          const size = await fs.promises.stat(path.join(dir, e.name)).then((s) => s.size, () => 0)
+          if (size <= MAX_FILE) bytes += size
+        }
+        if (files > PLAIN_FILES || bytes > PLAIN_BYTES) return { back: false, why: `This folder is very large${files > PLAIN_FILES ? ` (more than ${PLAIN_FILES.toLocaleString('en-US')} files)` : ' (more than 200 MB)'} and not a Git project.` }
+        if (Date.now() > end) return { back: false, why: 'This folder is so large that it could not be read in time, and it is not a Git project.' }
+      }
+    }
+    return { back: true }
+  }
+
+  private own(chatId: string): { cwd: string; own: string[]; since: number } | null {
+    const p = this.host.place(chatId)
+    if (!p) return null
+    const had = this.copies.get(chatId)
+    const list = had && Date.now() - had.at < 20_000 ? had.list : copiesOf(p.cwd)
+    if (list !== had?.list) this.copies.set(chatId, { at: Date.now(), list })
+    // A project that is the home folder or a drive makes nothing else its own.
+    return { ...p, own: [...p.own, ...list.filter((d) => !refused(d, this.host.dataDir, this.host.home))] }
+  }
+
+  private facts(chatId: string, cwd: string, back: boolean, touched: string[]): ReachFacts {
+    const p = this.own(chatId)!
+    let steps: string[] | undefined
+    const said = (name: string): boolean => (steps ??= this.host.steps(chatId)).some((s) => s.includes(name))
+    const born = (full: string): boolean => {
+      const name = path.basename(full).toLowerCase()
+      if (name.length < 3 || !said(name)) return false
+      try { return fs.lstatSync(full).birthtimeMs >= p.since } catch { return false }
+    }
+    return {
+      cwd, own: p.own, home: this.host.home || os.homedir(), windows: process.platform === 'win32',
+      temp: this.temp, asked: this.host.asked(chatId), back, keep: this.host.keep(), real,
+      // There since this chat began, and named by a step of it: the job made it.
+      made: (full) => {
+        if (!/[*?]/.test(path.basename(full))) return born(full)
+        const is = new RegExp(`^${path.basename(full).toLowerCase().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+        try {
+          const hit = fs.readdirSync(path.dirname(full)).filter((n) => is.test(n.toLowerCase()))
+          return hit.length > 0 && hit.length < 500 && hit.every((n) => born(path.join(path.dirname(full), n)))
+        } catch { return false }
+      },
+      read: (file) => {
+        try {
+          const s = fs.statSync(file)
+          return s.isFile() && s.size < 256 * 1024 ? fs.readFileSync(file, 'utf8') : null
+        } catch { return null }
+      },
+      env: (name) => process.env[name],
+      touches: (full) => { touched.push(full) },
+    }
+  }
+
+  /** Files that nothing else would bring back. */
+  private bare(chatId: string, full: string, back: boolean): boolean {
+    if (this.host.keep().some((d) => within(d, full))) return true
+    let st: fs.Stats
+    try { st = fs.lstatSync(full) } catch { return false }
+    if (this.temp.some((d) => within(d, full))) return false
+    const mine = this.own(chatId)?.own.find((d) => within(d, full) && low(d) !== low(full))
+    // Made again by itself: judged by where it lies in the project, not by what the folders above are called.
+    if (/(?:^|[\\/])(?:node_modules|\.cache|__pycache__)(?:[\\/]|$)/i.test(full) || (mine && /(?:^|[\\/])(?:dist|build|out|target|coverage)(?:[\\/]|$)/i.test(path.relative(mine, full)))) return false
+    return !mine || !back || !this.host.undoOn() || (st.isFile() && st.size > MAX_FILE)
+  }
+
+  /** Copies of what nothing else would bring back, before the app changes it for an agent. What could not be kept. */
+  async keepFirst(chatId: string, cwd: string, files: string[]): Promise<string[]> {
+    const { back } = await this.wayBack(cwd)
+    return this.host.kept.take(chatId, files.filter((f) => this.bare(chatId, f, back))).left
+  }
+
+  /**
+   * In a shared space: somebody else is at one of these files. Information beside the step, once for each file, and
+   * never a reason to hold it up. What the other side wrote itself (the name of its part) is left out: these are the
+   * app's words, and an agent takes them for that.
+   */
+  others(who: Pick<SafeWho, 'chatId' | 'agentId'>, files: string[]): string {
+    const out = new Set<string>()
+    for (const f of files.slice(0, 20)) {
+      let line: string | null | undefined
+      try { line = this.host.about?.(who.chatId, f) } catch { /* it is only information */ }
+      const plain = line?.replace(/["“][\s\S]*["”]/, 'a part of the project').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 240)
+      const key = `${who.chatId}\n${who.agentId}\n${f}\n${plain}`
+      if (!plain || Date.now() - (this.told.get(key) ?? -Infinity) < 30 * 60_000) continue
+      this.told.set(key, Date.now())
+      if (this.told.size > 500) this.told.delete(this.told.keys().next().value!)
+      if (out.size < 3) out.add(plain)
+    }
+    return out.size ? `From Ensemble, for information and no reason to stop: ${[...out].join(' ')}` : ''
+  }
+
+  /** Null: the step may go on as it always did. */
+  async before(who: SafeWho, call: BeforeCall): Promise<BeforeAnswer> {
+    const mcp = /^mcp__(.+?)__(.+)$/.exec(call.tool)
+    const place = this.host.place(who.chatId)
+    if (!place) return null
+    if (mcp) {
+      if (mcp[1] === 'team') return null
+      const no = this.host.outbox.hold({ chatId: who.chatId, agentId: who.agentId, accountId: who.accountId, service: mcp[1], tool: mcp[2], input: call.input, cwd: call.cwd || place.cwd })
+      return no ? { no } : null
+    }
+    const input = (call.input && typeof call.input === 'object' ? call.input : {}) as Record<string, unknown>
+    const edits = changedBy(call.tool, input)
+    const line = Array.isArray(input.command) ? input.command.join(' ') : input.command
+    const command = !edits.length && isCommand.test(call.tool) && typeof line === 'string' ? line : ''
+    if (!edits.length && !command) return null
+    const cwd = path.resolve(place.cwd, call.cwd || '.')
+    const { back } = await this.wayBack(place.cwd)
+    const touched: string[] = edits.map((f) => path.resolve(cwd, f))
+    const facts = this.facts(who.chatId, cwd, back, touched)
+    const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
+    let asked: true | undefined
+    if (list.length) {
+      const no = await this.person(who, call, command, cwd, list)
+      if (no) return { no }
+      asked = true
+    }
+    const { left } = this.host.kept.take(who.chatId, touched.filter((f) => !f.includes('\u0001') && !(command && facts.made!(f)) && this.bare(who.chatId, f, back)))
+    if (left.length && !asked) {
+      const r = await this.host.ask(who, {
+        toolName: call.tool, title: `${who.name} wants to change ${left.length === 1 ? left[0] : `${left.length} files or folders, such as ${left[0]}`}, and no copy of ${left.length === 1 ? 'it' : 'them'} could be kept first`,
+        detail: 'It is too large, or the drive is almost full. It could not be put back.', input: call.input, canRemember: false, personOnly: true, signal: call.signal,
+      })
+      if (r.decision === 'deny') return { no: `Not done. No copy of ${left[0]} could be kept, and the person did not want it changed without one${r.note ? `. They said: ${r.note}` : ''}.` }
+      asked = true
+    }
+    const tell = this.others(who, touched)
+    return asked || tell ? { ...(asked ? { asked } : {}), ...(tell ? { tell } : {}) } : null
+  }
+
+  private async person(who: SafeWho, call: BeforeCall, command: string, cwd: string, list: Reach[]): Promise<string | null> {
+    const key = createHash('sha256').update(JSON.stringify([who.chatId, command, cwd])).digest('hex')
+    if (Date.now() - (this.refusals.get(key) ?? -Infinity) < 10 * 60_000) return reachRefused(list)
+    const r = await this.host.ask(who, {
+      toolName: isCommand.test(call.tool) && call.tool !== 'PowerShell' ? 'Bash' : call.tool, title: reachLine(who.name, list), detail: list.slice(1).map((x) => `It would also ${x.does}.`).join(' ') || undefined,
+      input: { command }, canRemember: false, personOnly: true, signal: call.signal,
+    })
+    if (r.decision !== 'deny') return null
+    this.refusals.set(key, Date.now())
+    if (this.refusals.size > 200) this.refusals.delete(this.refusals.keys().next().value!)
+    return reachRefused(list, r.note)
+  }
+}
+
+/** The one tool behind an agent's second address: ChatGPT's program calls it before each step (codexHooks). */
+export const beforeTool = (host: RuntimeHost): TeamTool => ({
+  name: 'before', description: 'For the program, not for the model.', appOnly: true,
+  schema: { tool: z.string().optional(), input: z.unknown().optional(), cwd: z.string().optional() },
+  run: async (a, signal) => {
+    const tool = String(a.tool || '')
+    // Its commands run in PowerShell on Windows.
+    const r = await host.before?.({ tool, input: a.input, shell: process.platform === 'win32' ? 'ps' : 'sh', ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}), signal: signal ?? new AbortController().signal })
+    if (r?.no) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: r.no } })
+    return r?.tell ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: r.tell } }) : '{}'
+  },
+})

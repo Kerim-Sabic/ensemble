@@ -201,3 +201,10 @@ html[data-away='true'] .iui-wait {
   text-decoration: line-through;
   text-decoration-color: var(--ink-4);
 }
+
+/* On paper: what a live answer says, without what can only be pressed, and never cut in two. */
+@media print {
+  .iui [data-nopic], [data-next], [data-from] button { display: none !important; }
+  .iui { break-inside: avoid; }
+  .iui .overflow-auto { max-height: none !important; overflow: visible !important; }
+}

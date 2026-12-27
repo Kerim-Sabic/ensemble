@@ -6,6 +6,7 @@ import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-acc
 import { VideoReviewers } from './composer/VideoReviewers'
 import { ReviewEstimate } from './composer/ReviewEstimate'
 import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestResult'
+import { Along } from '../iui/Along'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { startsMessage } from '@shared/details'
@@ -1460,6 +1461,7 @@ export function Composer() {
             <button type="button" className="shrink-0 font-medium text-ink-3 hover:text-ink" onClick={() => setHearWith(null)}>Use the usual model</button>
           )}
         </div>}
+        <Along chatId={chatId ?? null} />
         <ResultLine result={result} busy={busy} />
         {result.open && <ResultPicker result={result} text={text} hasClip={hasClips} approved={!!(approved.length || heardOk.length || gemini.picked.length)} />}
         <GeminiReviewRow g={gemini} allowed={geminiAllowed} offline={chatOffline || localVideoOnly(text)} busy={busy} who={target?.name || 'your chat'} />

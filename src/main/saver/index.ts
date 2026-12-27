@@ -1,7 +1,11 @@
 // The saver's part of the hub: the work gets no worse and uses less. See Saver.md in the 10.0 plan for the numbers.
 import fs from 'node:fs'
+import path from 'node:path'
 import type { Item, Task } from '@shared/types'
+import type { MemoryStore } from '../memory'
 import type { SaverHost } from './claude-hooks'
+import { ownNotesLine, takeOver } from './claude-notes'
+import { ProjectKnowledge } from './known'
 import { handBack, notesFrom, type Notes, type NotesInput } from './notes'
 import { OutsideStore } from './outside'
 
@@ -12,8 +16,25 @@ const LARGE = 120_000
 
 export class HubSaver {
   readonly outside: OutsideStore
-  constructor(dataDir: string) {
+  /** What the team learned about each project. For briefs: `known.forWork(cwd, text, notes)`, or Hub.knownFor. */
+  readonly known: ProjectKnowledge
+  private looked = new Map<string, { at: number; safe: boolean }>()
+  constructor(private dataDir: string) {
     this.outside = new OutsideStore(dataDir)
+    this.known = new ProjectKnowledge(path.join(dataDir, 'known'))
+  }
+
+  /** Claude Code's own notes for a folder are in the team's memory, all of them. Looked at again after a minute. */
+  hasOwnNotes(cwd: string, configDirs: string[], store: MemoryStore): boolean {
+    const was = this.looked.get(cwd)
+    if (was && Date.now() - was.at < 60_000) return was.safe
+    const safe = takeOver({ cwd, configDirs, store, ledger: path.join(this.dataDir, 'claude-notes.json') })
+    this.looked.set(cwd, { at: Date.now(), safe })
+    return safe
+  }
+
+  ownNotesLine(store: MemoryStore, cwd: string): string {
+    return ownNotesLine(store.notes, cwd)
   }
 
   /** What an agent's program gets. The folder is there from the start: the program is told that it may read in it. */
@@ -29,6 +50,11 @@ export class HubSaver {
 
   notes(i: NotesInput): Notes {
     return notesFrom({ stat: changedAt, ...i })
+  }
+
+  /** The checks of the latest work, for what is known about the project. Only the end of a long conversation is read. */
+  checksOf(items: Item[]): Notes['checks'] {
+    return notesFrom({ items: items.slice(-400), person: [] }).checks
   }
 
   /** What a fresh conversation is told of the one before it, without the task, which follows in full. */

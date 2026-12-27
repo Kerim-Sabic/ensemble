@@ -15,7 +15,7 @@ export function demoSiteDir(cwd: string): string {
 /** A folder by its full name: the temp folder can go by a short one, or be reached through a link. */
 const real = (dir: string): string => { try { return fs.realpathSync.native(dir) } catch { return path.resolve(dir) } }
 /** The demo's own place in temp for a folder. */
-const besideDir = (cwd: string): string => path.join(os.tmpdir(), 'ensemble-demo-site', createHash('sha256').update(path.resolve(cwd).toLowerCase()).digest('hex').slice(0, 10))
+export const besideDir = (cwd: string): string => path.join(os.tmpdir(), 'ensemble-demo-site', createHash('sha256').update(path.resolve(cwd).toLowerCase()).digest('hex').slice(0, 10))
 
 /** A paper boat on still water, drawn for the top of the page. */
 const HERO = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A paper boat on still water">
@@ -271,12 +271,12 @@ export function fitDemoSite(cwd: string): { file: string; old: string; new: stri
 export const demoSitePage = (cwd: string): string => path.join(demoSiteDir(cwd), 'pricing.html')
 
 export interface SiteEdit { file: string; old: string; new: string; said: string }
-export interface SitePlan { page: string; html: string; style: string; edits: SiteEdit[]; unsure: string[]; picture?: string; copies: { from: string; to: string }[] }
+export interface SitePlan { page: string; cssFile: string; html: string; style: string; edits: SiteEdit[]; unsure: string[]; picture?: string; copies: { from: string; to: string }[] }
 
 interface Mark { what: string; words: string; wants: string; selector: string; tried: [string, string][]; to?: string; from?: string; now: Record<string, string>; swap?: string; crop?: [number, number, number, number] }
 
 /** Reads the block that goes to the agent (src/main/preview/marks.ts), the way a model would. */
-function readMarks(text: string): { file: string; marks: Mark[] } | null {
+export function readMarks(text: string): { file: string; marks: Mark[] } | null {
   const block = /<page-marks [^>]*file="([^"]+)"[^>]*>([^]*?)<\/page-marks>/.exec(text)
   if (!block) return null
   const marks = block[2].split(/\n(?=\d+\. )/).slice(1).map((part): Mark => {
@@ -331,11 +331,11 @@ function understand(m: Mark): { styles: [string, string][]; to?: string; remove?
 const ASKED = '/* Asked for on the page */'
 
 /** Makes the changes a message with marks asks for, in the site's own files. Null when the message is not about this site. */
-export function planMarks(cwd: string, text: string): SitePlan | null {
+export function planMarks(cwd: string, text: string, page = { file: demoSitePage(cwd), css: 'pricing.css' }): SitePlan | null {
   const read = readMarks(text)
-  const file = demoSitePage(cwd)
+  const file = page.file
   if (!read || path.relative(file, read.file) !== '' || !fs.existsSync(file)) return null
-  const cssFile = path.join(path.dirname(file), 'pricing.css')
+  const cssFile = path.join(path.dirname(file), page.css)
   let html = fs.readFileSync(file, 'utf8')
   let style = fs.readFileSync(cssFile, 'utf8')
   const edits: SiteEdit[] = []
@@ -375,7 +375,9 @@ export function planMarks(cwd: string, text: string): SitePlan | null {
     if (want.to) {
       const old = [m.from, m.words].filter((s): s is string => !!s).map(escape).find((s) => html.includes(`>${s}<`) || html.includes(s))
       if (old) {
-        const row = html.split('\n').find((l) => l.includes(`>${old}<`)) || html.split('\n').find((l) => l.includes(old))!
+        // What is seen: the same words in the page's title are the tab's.
+        const rows = html.split('\n').filter((l) => !l.startsWith('<title>'))
+        const row = rows.find((l) => l.includes(`>${old}<`)) || rows.find((l) => l.includes(old)) || ''
         const next = row.replace(old, () => escape(want.to!))
         html = html.replace(row, () => next)
         reworded.set(path.dirname(file), [...(reworded.get(path.dirname(file)) || []), [`>${old}<`, `>${escape(want.to)}<`]])
@@ -395,13 +397,13 @@ export function planMarks(cwd: string, text: string): SitePlan | null {
     }
     if (!did) unsure.push(m.wants || name)
   }
-  return { page: file, html, style, edits, unsure, picture, copies }
+  return { page: file, cssFile, html, style, edits, unsure, picture, copies }
 }
 
 /** Writes what planMarks worked out. */
 export function applyMarks(p: SitePlan): void {
   for (const c of p.copies) fs.copyFileSync(c.from, c.to)
   if (p.picture) fs.writeFileSync(path.join(path.dirname(p.page), 'hero.svg'), p.picture, 'utf8')
-  fs.writeFileSync(path.join(path.dirname(p.page), 'pricing.css'), p.style, 'utf8')
+  fs.writeFileSync(p.cssFile, p.style, 'utf8')
   if (p.html !== fs.readFileSync(p.page, 'utf8')) fs.writeFileSync(p.page, p.html, 'utf8')
 }

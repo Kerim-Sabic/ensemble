@@ -3,6 +3,7 @@ import { Tooltip } from 'radix-ui'
 import { useStore } from './store'
 import { tabForKey } from './lib/stage'
 import { api } from './lib/util'
+import { OutTray } from './components/safe/OutTray'
 import { ImportDialog } from './components/ImportDialog'
 import { FolderDialog } from './components/FolderDialog'
 import { BrowserSetupDialog } from './components/BrowserSetup'
@@ -15,6 +16,7 @@ import { CortexSearch } from './components/cortex/Search'
 import { BringKnowledge } from './components/cortex/BringKnowledge'
 import { useCortex } from './components/cortex/cortexStore'
 import { WatchEditor } from './components/watches/WatchEditor'
+import { ButtonWindow } from './components/buttons/ButtonWindow'
 import { DiffDialog, TaskDialog } from './components/Inspector'
 import { ReviewDialog } from './components/ReviewDialog'
 import { AccountSheet, AddAccountDialog } from './components/Accounts'
@@ -27,7 +29,7 @@ import { HistoryDialog } from './components/chat/HistoryDialog'
 import { DeliverablesDialog } from './components/DeliverablesDialog'
 import { StudioDialog } from './components/studio/StudioDialog'
 import { FilmPlanner } from './components/studio/FilmPlanner'
-import { Onboarding } from './components/Onboarding'
+import { First } from './components/first/First'
 import { Viewer } from './components/Viewer'
 import { DropFiles } from './components/DropFiles'
 import { rendered } from '@/lib/perf'
@@ -147,14 +149,15 @@ export function App() {
 
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
-      <div className="flex h-full">
+      {/* Behind the first start nothing is there yet, for the keyboard and a screen reader too. */}
+      <div className="flex h-full" inert={!onboarded}>
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
           <Workspace />
         </div>
       </div>
-      {!onboarded && <Onboarding />}
+      {!onboarded && <First />}
       <AddAccountDialog />
       <AccountSheet />
       <GrokBotDialog />
@@ -162,9 +165,11 @@ export function App() {
       <ShortcutsDialog />
       <WhatsNewDialog />
       <ImportDialog />
+      <OutTray />
       <CortexSearch />
       <CortexImportPage />
       <WatchEditor />
+      <ButtonWindow />
       <FolderDialog />
       <ConnectorsDialog />
       <BrowserSetupDialog />

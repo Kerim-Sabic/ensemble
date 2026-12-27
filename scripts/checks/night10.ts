@@ -55,6 +55,8 @@ class Night {
   /** Programs at a task right now. */
   on = new Map<string, Set<Script>>()
   given = new Map<string, number>()
+  /** What each lead's own conversation holds, which outlives the app. */
+  heard = new Map<string, Set<string>>()
   /** Replies of a lead that ended well, by the report they had been given. */
   read = new Map<string, number>()
   asked = 0
@@ -269,12 +271,16 @@ class Script implements AgentRuntime {
     // Who takes over, or begins again with a new conversation, is told what was said before, and that holds reports
     // somebody has read already. Only one that is handed over as a report of its own is work.
     const own = text.replace(/<(handoff|recovery|earlier)\b[\s\S]*?<\/\1>/g, '')
+    const base = hub.accounts.baseId(s.account.id)
+    const mine = n.heard.get(base) || new Set<string>()
+    n.heard.set(base, mine)
+    for (const r of reports) mine.add(r)
     const again = new Set([...own.matchAll(/<task-result [^>]*>[^<]*?REPORT-(\w+) is in/g)].map((m) => m[1]))
     const done = (words: string): void => {
-      for (const r of reports) if (!n.read.get(r) || again.has(r)) n.read.set(r, (n.read.get(r) || 0) + 1)
+      for (const r of again) n.read.set(r, (n.read.get(r) || 0) + 1)
       this.emit({ type: 'turn-end', status: 'done', resultText: words, durationMs: 1 })
     }
-    const known = (t: string): boolean => (n.read.get(t) || 0) > 0 || reports.includes(t)
+    const known = (t: string): boolean => (n.read.get(t) || 0) > 0 || mine.has(t)
     const tasks = hub.tasksOf(n.chat.id)
     for (const [title, after] of PLAN) {
       const open = tasks.some((t) => t.title === title && (t.status === 'running' || t.status === 'queued' || t.status === 'interrupted'))
@@ -316,8 +322,8 @@ async function night(seed: number, loud: boolean): Promise<Night> {
     return true
   })()
   const job = (): ReturnType<Hub['engine']['jobOf']> => n.hub.engine.jobs.lastOf(n.chat.id)
-  await until(() => !!job(), 5 * HOUR)
-  if (n.handed && job()) await n.hub.engine.api.jobHandOver(job()!.id)
+  await until(() => !!job(), 60 * HOUR)
+  n.handed = n.handed && !!job() && (await n.hub.engine.api.jobHandOver(job()!.id)).ok
   const stopAt = rand() < 0.1 ? 2 + Math.floor(rand() * 5) : -1
   /** It was finished already when Stop was pressed: then there is nothing to stop. */
   let over = false

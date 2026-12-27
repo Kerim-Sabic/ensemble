@@ -42,7 +42,9 @@ function useWorkState(chatId: string): { state: WorkState; ev: Evidence | null }
     for (const st of Object.values(s.agents)) if (st.chatId === chatId) out += `${st.accountId}:${isBusy(st) ? 'busy' : st.phase};`
     return out
   })
-  const busy = agentSig.includes(':busy;')
+  // Between two rounds of a repair nobody may be at work for a moment, and it is not over.
+  const mending = useStore((s) => s.chats.find((c) => c.id === chatId)?.repair?.state === 'active')
+  const busy = agentSig.includes(':busy;') || mending
   const lead = useStore((s) => leadOf(s, chatId))
   const leadId = lead?.id
   const items = useStore((s) => (busy || !leadId ? NO_ITEMS : s.items[agentKey(chatId, leadId)] ?? NO_ITEMS))

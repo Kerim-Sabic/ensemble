@@ -47,7 +47,7 @@ const MERGES: Merge[] = [
 ]
 
 /** Seldom needed: on Claude, which can look a tool up, it begins with their names only. */
-const RARE = new Set(['channel_study', 'computer', 'your_browser', 'watch_video', 'skill_propose', 'memory_delete', 'watch', 'loop', 'goal', 'listen_audio', 'resume_work', 'notify_user', 'runs'])
+const RARE = new Set(['channel_study', 'computer', 'your_browser', 'watch_video', 'skill_propose', 'memory_delete', 'watch', 'loop', 'goal', 'listen_audio', 'resume_work', 'notify_user', 'runs', 'offer_choice', 'change_files', 'new_folder', 'keep_button'])
 /** Gone. The app learns from the tests and reviews that ran on a task; 98 of 100 of these answers were the same one. */
 const GONE = new Set(['rate_work'])
 

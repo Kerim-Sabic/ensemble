@@ -8,6 +8,7 @@ import path from 'node:path'
 import type { Chat, HubEvent, Item } from '@shared/types'
 import { codeFile, runOf, runSummary, runVerdict, type TraceRecord } from '@shared/trace'
 import type { Shown } from '@shared/preview'
+import { HANDED_IN } from '@shared/button'
 import { askedOf } from '@shared/next-steps'
 import { sepOf, sheetOf, tableOf, thingOf, type Thing } from '@shared/thing'
 
@@ -80,7 +81,7 @@ export class Things {
     const lead = this.host.lead(chat)
     const [shown, written] = await Promise.all([this.host.made(chatId).then((s) => s || []), this.host.writtenAt(chatId)])
     const held = lead && this.host.rows(chatId, lead.id)
-    const key = [chat.title, chat.updatedAt, busy, chat.recovery?.at || 0, chat.toReview?.n || 0, written, held?.length ?? -1, ...shown.map((s) => `${s.id}.${s.version}.${s.at}.${s.versions?.at(-1)?.looked || 0}.${s.versions?.at(-1)?.look || ''}`)].join('|')
+    const key = [chat.title, chat.updatedAt, busy, chat.recovery?.at || 0, chat.toReview?.n || 0, chat.repair?.at || 0, written, held?.length ?? -1, ...shown.map((s) => `${s.id}.${s.version}.${s.at}.${s.versions?.at(-1)?.looked || 0}.${s.versions?.at(-1)?.look || ''}`)].join('|')
     const had = this.kept.get(chatId)
     if (had?.key === key) return had.thing
 
@@ -119,6 +120,7 @@ export class Things {
       files: [...files],
       checks: [...checks].map(([what, passed]) => ({ what, passed })),
       review: chat.toReview?.n || 0,
+      ...(chat.repair && chat.repair.state !== 'active' && (chat.repair.at || 0) >= last.since ? { repair: chat.repair.how } : {}),
     })
     if (thing?.looks.length) thing.looks = await onDisk(thing.looks, shown.find((s) => s.id === thing.shownId))
     if (thing?.full && thing.kind === 'document') Object.assign(thing, await sheetFrom(thing.full))
@@ -190,7 +192,7 @@ function lastWords(rows: Item[], recs: TraceRecord[], leadId?: string): { since:
     let at = 0
     for (let i = rows.length - 1; i > from; i--) {
       const it = rows[i]
-      if (it.kind !== 'assistant' || !it.text?.trim()) continue
+      if (it.kind !== 'assistant' || !it.text?.trim() || HANDED_IN.test(it.text)) continue
       said = it.text
       at = it.ts
       break
@@ -205,7 +207,7 @@ function lastWords(rows: Item[], recs: TraceRecord[], leadId?: string): { since:
     if (r.t === 'turn-start' && r.kind === 'user' && (!leadId || r.agent === leadId)) {
       since = r.ts
       said = ''
-    } else if (r.t === 'turn-end' && r.said && (!leadId || r.agent === leadId)) {
+    } else if (r.t === 'turn-end' && r.said && !HANDED_IN.test(r.said) && (!leadId || r.agent === leadId)) {
       said = r.said
       at = r.ts
     }

@@ -133,6 +133,14 @@ export type RuntimeEvent =
   | { type: 'summarised'; trigger: 'auto' | 'manual'; pre: number; post?: number }
   | { type: 'exit'; error?: string }
 
+/** A step an agent's program is about to take, as that program names it. */
+export interface BeforeCall { tool: string; input: unknown; cwd?: string; shell?: 'sh' | 'ps'; signal: AbortSignal }
+/**
+ * Null: it goes on as always. `no`: it is not taken, and the agent hears why. `asked`: the person has just said yes to
+ * exactly this. `tell`: words for the agent beside the step, which goes on.
+ */
+export type BeforeAnswer = { no: string; asked?: undefined; tell?: undefined } | { asked?: true; tell?: string; no?: undefined } | null
+
 export interface RuntimeHost {
   /** Sample once per turn. A cached runtime may serve multiple turns. */
   reviewCheckpoints?(): boolean
@@ -149,8 +157,14 @@ export interface RuntimeHost {
    * a turn: it usually takes longer here (src/shared/command-times.ts).
    */
   slowCommand?(command: string, timeoutMs: number): string | undefined
+  /** Answers once there is room on the drives this work writes to; words back when there still is none after hours (src/main/storage/hold.ts). */
+  untilRoom?(signal: AbortSignal): Promise<string | undefined>
   /** The agent's own shell is about to run a command. Words back turn it away: it belongs in the team's `run` tool (src/main/engine). */
   shell?(call: { command: string; background: boolean; timeoutMs?: number }): string | undefined
+  /** Asked before a command, a file change or a connector's tool, at every access level (src/main/safe/guard.ts). */
+  before?(call: BeforeCall): Promise<BeforeAnswer>
+  /** A file was changed. Words for the agent about it (the tests that cover it), or nothing. */
+  edited?(file: string): Promise<string>
 }
 
 /** What a tool hands back: words, and sometimes pictures for the model to look at. */
@@ -169,6 +183,8 @@ export interface TeamTool {
   schema: z.ZodRawShape
   /** Seldom needed: an agent whose program can look tools up begins with its name only (src/main/fewer-tools.ts). */
   rare?: boolean
+  /** For the agent's program itself, never shown to the model (src/main/providers/codex.ts codexHooks). */
+  appOnly?: boolean
   run(args: Record<string, unknown>, signal?: AbortSignal): Promise<string | ToolOutput>
 }
 
@@ -202,6 +218,8 @@ export interface RuntimeOptions {
   speed?: string | null
   /** Folders besides the working one that the agent may read and write (the knowledge vault). */
   extraDirs?: string[]
+  /** Where what it starts puts temporary files (src/main/storage/temp.ts). Absent: the computer's own temp folder. */
+  temp?: string
   /** The accounts' own folders, with their sign-ins and settings: nothing there is changed without asking. */
   accountDirs?: string[]
   resumeId?: string
@@ -227,6 +245,8 @@ export interface RuntimeOptions {
   executable?: string | null
   /** URL of the local team-tools endpoint, for providers that reach tools over HTTP. */
   toolsUrl?: string
+  /** Where ChatGPT's program asks before each step (RuntimeHost.before), as `toolsUrl` is where it finds the team's tools. */
+  beforeUrl?: string
   geminiRelay?: string
   /** Ask the provider to predict the person's next message after each reply. */
   suggestions?: boolean
@@ -239,6 +259,8 @@ export interface RuntimeOptions {
   guard?: ToolGate
   /** Long output in short form, and what matters handed back after a summary (src/main/saver). Absent: neither. */
   saver?: import('../saver/claude-hooks').SaverHost
+  /** Claude Code's own notes for this folder are in the team's memory, so it need not carry them too. */
+  ownNotes?: boolean
   /**
    * A question on the side (src/main/side.ts): with `resumeId` and `forkSession` it carries on a copy of that conversation.
    * It may only read, whatever the chat's access level, and nothing of it is kept by the provider's program.
