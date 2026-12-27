@@ -7,6 +7,7 @@
 import fs, { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { cannotUnpack, noRoomToUnpack } from '@shared/records'
+import { breathe } from '../copy-base'
 import { readJson } from '../util'
 import { ID, MB, PART, putIndex, sameFile, SPARE, stat, total, type Index, type PartFile, type Rec } from './records-files'
 import type { RecordAnswer, RecordJob } from './records-pack'
@@ -15,7 +16,7 @@ const DAY = 86_400_000
 /** All copies together: at most this, and at most a tenth of what the drive has left for them. */
 const MOST = 4096 * MB
 /** One quiet minute: at most so many, and at most so much to read. */
-const FEW = 8
+const FEW = 40
 const MUCH = 512 * MB
 /** What packing leaves, until it is known. */
 const GUESS = 0.4
@@ -51,7 +52,13 @@ export class MonthCopies {
   }
   private async indexes(): Promise<Index[]> {
     const names = (await fsp.readdir(this.host.dir).catch(() => [] as string[])).filter((n) => n.endsWith('.json') && ID.test(n.slice(0, -5)))
-    return names.map((n) => readJson<Index | null>(path.join(this.host.dir, n), null)).filter((x): x is Index => !!x && Array.isArray(x.files))
+    const out: Index[] = []
+    for (const [i, n] of names.entries()) {
+      if (i % 20 === 19) await breathe()
+      const x = readJson<Index | null>(path.join(this.host.dir, n), null)
+      if (x && Array.isArray(x.files)) out.push(x)
+    }
+    return out
   }
 
   /** `wanted`: conversations chats of today would go on with. `packed`: moved into packed form as a whole, on the person's press. */
