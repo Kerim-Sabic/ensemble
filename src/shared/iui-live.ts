@@ -111,7 +111,11 @@ export function readArriving(src: string): Arriving {
   const body = PARTS.has(type) ? o : read(true)
   if (!body) return { type, title }
   const r = parseBlock(JSON.stringify(body), true)
-  return { type, title, block: r.ok ? r.block : undefined }
+  if (!r.ok) return { type, title }
+  // What may still turn into another form is not shown before that is settled: nothing on the screen changes its kind.
+  const b = r.block
+  const open = b.type !== type || (b.type === 'chart' && b.kind !== 'scatter' && b.x.length < 3 && b.series.length < 2) || (b.type === 'table' && b.rows.length < 2) || (b.type === 'compare' && b.options.every((p) => !p.pros.length && !p.cons.length && !p.summary && p.score == null && !p.pick && !p.scores))
+  return { type, title, block: open ? undefined : b }
 }
 
 const PLAIN: Record<string, string> = { x: 'labels', y: 'values', data: 'figures', pros: 'for', cons: 'against' }

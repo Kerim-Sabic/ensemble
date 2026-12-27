@@ -1606,7 +1606,7 @@ export function parseBlock(src: string, arriving = false): Parsed {
   const notes: string[] = []
   try {
     let block: Block = READERS[type](o, notes)
-    if (!arriving) block = bestForm(block, notes, (v, b) => formatValue(v, b.format || 'number', b.unit))
+    if (!arriving || block.type === 'chart') block = bestForm(block, notes, (v, b) => formatValue(v, b.format || 'number', b.unit))
     if (next.length) block.next = [...new Set(next)]
     if (from) block.from = from
     return { ok: true, block, notes }
