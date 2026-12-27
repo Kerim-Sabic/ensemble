@@ -1,0 +1,132 @@
+# The open half: 60 pages and 35 questions. python pages.py <folder>. Everything is invented.
+import json, os, random, sys, io
+from concurrent.futures import ProcessPoolExecutor
+sys.dont_write_bytecode = True
+from draw import make, write
+import cv2
+from PIL import Image
+def L(file, head, body, **k): return dict(kind='letter', file=file, head=head, body=body, **k)
+def R(file, top, lines, foot, **k): return dict(kind='receipt', file=file, top=top, lines=lines, foot=foot, **k)
+def F(file, head, fields, **k): return dict(kind='form', file=file, head=head, fields=fields, **k)
+def T(file, head, cols, rows, foot='', **k): return dict(kind='table', file=file, head=head, cols=cols, rows=rows, foot=foot, **k)
+P = [
+ L('Phone/IMG_20260112_081502.jpg','Lakeside Housing','Dear Ms Okafor,\nfrom 1 March the monthly rent for flat 11 rises from 840 to 872 euros. The service charge stays at 96 euros. The increase follows the index for the year 2025.\nPlease change your standing order in time. If you object, write to us before 15 February.\nKind regards,\nHelmut Drexler, lettings office',date='12 January 2026'),
+ L('Phone/IMG_20260203_174411.jpg','Lakeside Housing','Dear Ms Okafor,\nthe chimney sweep comes to your staircase on Thursday 19 February between 9 and 11. He needs to get into the kitchen and the cellar. If you are out, please leave a key with the neighbours in flat 9.\nThe visit is free of charge for you.\nKind regards,\nHelmut Drexler, lettings office',date='3 February 2026',font='cal',size=36),
+ L('Phone/IMG_20260214_113045.jpg','Willow Tree Nursery School','Dear parents,\nour spring outing goes to the otter centre on 22 April. The bus leaves at 8.15 from the lower car park and is back by half past three. Children need rubber boots, a packed lunch and a change of socks.\nThe cost of 14 euros is collected in the red tin by the door until the end of March. Four grown-ups can still come along.\nWarm wishes,\nthe badger group',font='geo',size=32),
+ L('Phone/IMG_20260301_092210.jpg','Dr. Amara Lindholm, dentist','Estimate for Mr Teodor Vance\nA ceramic crown on the lower left molar, with two appointments of an hour each. Laboratory 415 euros, treatment 290 euros, together 705 euros. Your insurance is likely to pay 60 percent of it.\nThis estimate holds for six months. Please do not chew ice or toffee on that side until then.',font='serif',size=36,date='27 February 2026'),
+ L('Phone/IMG_20260305_200133.jpg','Notice of the water works','On Tuesday 10 March the supply in Tannery Street, Dyers Row and the upper market is shut off from 7.30 until about 14.00. A valve from 1961 is being replaced.\nWhen the water is back, let the tap run for two minutes. It may look brown at first; that is rust and does no harm.\nFault line, day and night: 0555 7310',size=36),
+ L('Phone/IMG_20260311_155920.jpg','Fernhill Allotments','Rules for the new season\nThe gate is locked at nine in the evening. Hoses may be used before ten in the morning only. Bonfires are allowed on the first Saturday of the month and never when the wind blows towards the railway.\nEvery plot gives six hours of common work a year. Whoever misses them pays 12 euros an hour into the tool fund.\nThe key for the shed hangs with Mrs Pellegrini on plot 31.',font='cal',size=35),
+ L('Phone/IMG_20260318_070716.jpg','Skerry Ferries','Dear passenger,\nyour crossing of 14 March was cancelled because of the storm. We refund 126.40 euros to the card you paid with; it takes up to ten working days.\nThe night in the seamen\'s hostel is refunded as well, up to 80 euros, once you send us the bill. Please quote the number SK-77120 whenever you write.\nWith apologies,\nMairead Doyle, customer desk',date='17 March 2026'),
+ L('Phone/IMG_20260322_121212.jpg','Choir of Saint Brannoc','Rehearsals move to the old fire station from April, because the hall gets a new floor. We meet on Wednesdays at 19.30 and the altos half an hour earlier.\nThe summer concert is on 27 June. We sing the Requiem by Faure and four sea shanties. Black clothes, no perfume.\nScores cost 9 euros and are with Leopold.',font='geo',size=33),
+ L('Scans/Scan0001.png','Moorgate Insurance','Policy HH-20931, household contents\nDear Mr Achterberg,\nwe have raised the sum insured to 65,000 euros as you asked. Bicycles are covered up to 1,800 euros when they are locked, also at night. The excess for every claim is 150 euros.\nThe yearly premium is 211.60 euros and is taken from your account on 2 May.\nYours sincerely,\nPhilippa Grange',date='9 April 2026',scan=1),
+ L('Scans/Scan0002.png','Moorgate Insurance','Claim 5583, storm damage of 14 March\nDear Mr Achterberg,\nour surveyor has looked at the greenhouse. We pay 1,140 euros for the glass and the frame. The tomato plants are not covered, because growing crops are left out of the policy.\nThe money is on its way. The case is closed for us.\nYours sincerely,\nPhilippa Grange',date='30 March 2026',font='serif',size=36,scan=1),
+ L('Scans/Scan0003.jpg','Reference for Miss Yolanda Birch','Miss Birch worked in our bakery from August 2021 until January 2026, first behind the counter and then as shift leader for five people. She introduced the order book for wedding cakes and never once overslept the four o\'clock shift.\nShe leaves us at her own wish to study marine biology. We are sorry to lose her.\nRasmus Kettle, master baker',font='serif',size=38,scan=1),
+ L('Scans/Scan0004.jpg','Minutes of the owners\' meeting','Present: 14 of 18 owners. The accounts for 2025 were approved with one vote against.\nThe roof of the bicycle shed gets a layer of sedum. The cheapest offer, 6,300 euros by Greenline, was accepted.\nThe request to keep hens in the courtyard was turned down by nine votes to five.\nNext meeting: 11 November, in the reading room of the library.',size=33,scan=1),
+ L('Scans/Scan0005.png','Warranty for a washing machine','Model Aquila 7 Eco, serial number WQ 448 1902 77. Bought on 8 October 2025.\nWe repair or replace the machine free of charge for five years. The motor is guaranteed for ten. The warranty ends when limescale has blocked the heater or somebody else has opened the housing.\nService appointments: 0800 555 2210, weekdays from eight to six.',font='cal',size=36,scan=1),
+ L('Phone/IMG_20260402_183355.jpg','Lost cat','Our grey tomcat Admiral has been missing since Easter Sunday. He has a white tip on his tail, a notch in the left ear and answers to the sound of a tin opener.\nLast seen near the signal box. Please look in your sheds and garages.\nReward: 50 euros and a plum cake. Ring Bertil and Inge, 0555 2094.',font='sans',size=46),
+ R('Phone/IMG_20260107_124417.jpg',['GREENGROCER OLIVE','Market Hall 7','07/01/2026 12:44'],[('Leeks 1.2 kg','3.48'),('Blood oranges','4.90'),('Celeriac','2.35'),('Fresh dill','1.20'),('TOTAL','11.93')],['Cash 20.00','Change 8.07']),
+ R('Phone/IMG_20260109_190250.jpg',['Bike Shed Repairs','Canal Road 40','Job 2217'],[('New chain','28.00'),('Brake pads rear','16.50'),('Labour 45 min','36.00'),('TOTAL','80.50')],['Paid by card','Six months on all work'],font='sans'),
+ R('Phone/IMG_20260116_133901.jpg',['PHARMACY AT THE BRIDGE','16/01/2026 13:38'],[('Cough syrup','8.95'),('Nose spray','5.40'),('Plasters large','4.15'),('Vitamin D','12.80'),('TOTAL','31.30')],['Served by Lotte','Get well soon']),
+ R('Phone/IMG_20260124_211518.jpg',['Osteria Al Faro','Quay 3','Table 6  24/01/2026'],[('2 Risotto with cuttlefish','38.00'),('1 Fennel salad','8.50'),('1 Carafe of white wine','14.00'),('2 Tiramisu','13.00'),('TOTAL','73.50')],['Tip not included'],font='sans'),
+ R('Phone/IMG_20260131_101010.jpg',['TIMBERYARD NORTH','31/01/2026 10:09'],[('Larch planks 4 m','96.00'),('Deck screws','18.70'),('Wood glue','7.95'),('Delivery','25.00'),('TOTAL','147.65')],['Goods cut to size','are not taken back']),
+ R('Phone/IMG_20260206_162233.jpg',['Paper & Ink','Bell Street 2'],[('Fountain pen ink blue','6.80'),('Sketchbook A4','11.40'),('Envelopes 50','3.90'),('TOTAL','22.10')],['06/02/2026 16:21','Exchange within 14 days'],font='sans'),
+ R('Phone/IMG_20260219_081144.jpg',['FUEL STATION RIDGEWAY','Pump 4','19/02/2026 08:10'],[('Diesel 41.30 l','66.49'),('Screen wash','5.99'),('Coffee large','3.20'),('TOTAL','75.68')],['Drive safely']),
+ R('Phone/IMG_20260228_151607.jpg',['Garden Centre Hollis','28/02/2026'],[('Seed potatoes','7.25'),('Hazel saplings 3','41.70'),('Bird feeder','19.95'),('Compost 40 l','8.40'),('TOTAL','77.30')],['Plants grow with us'],font='sans'),
+ R('Phone/IMG_20260309_143722.jpg',['VET CLINIC PAWS','Patient Admiral'],[('Rabies vaccination','38.00'),('Worm tablets','9.60'),('Ear drops','14.30'),('TOTAL','61.90')],['Next visit March 2027']),
+ R('Phone/IMG_20260315_175530.jpg',['Museum of Clocks','15/03/2026'],[('2 Adults','24.00'),('1 Child','5.00'),('Audio guide','4.50'),('Postcards','3.60'),('TOTAL','37.10')],['Closed on Mondays'],font='sans'),
+ R('Scans/Scan0006.jpg',['HOTEL SEVEN GABLES','Room 14, 2 nights'],[('Double room','188.00'),('Breakfast 4','56.00'),('City tax','8.00'),('Parking','20.00'),('TOTAL','272.00')],['Arrival 20/03/2026'],scan=1),
+ R('Phone/IMG_20260329_120505.jpg',['CHEESE STALL ROQUE','29/03/2026'],[('Aged gouda 300 g','8.70'),('Goat cheese ash','6.20'),('Quince paste','4.80'),('TOTAL','19.70')],['Thank you, come again']),
+ F('Phone/IMG_20260120_094512.jpg','Parking permit for residents',[('Name','Cornelius Abara'),('Street','Hopfield Lane 18'),('Number plate','KR 4471 V'),('Vehicle','blue delivery van'),('Valid from','1 February 2026'),('Fee','62 euros a year')]),
+ F('Phone/IMG_20260210_111111.jpg','Swimming course for beginners',[('Child','Matilda Voss, 6 years'),('Day and time','Saturday, 10.15'),('Teacher','Mr Ferreira'),('Allergies','chlorine, mild'),('Emergency contact','grandmother, 0555 8812')]),
+ F('Phone/IMG_20260225_173849.jpg','Damage report for a rental car',[('Driver','Sunniva Falk'),('Car','white Estera Combi'),('Mileage at return','23,418 km'),('Damage','scratch on the right rear door'),('Where it happened','underground car park of the opera'),('Police informed','no')]),
+ F('Scans/Scan0007.png','Application for a library card',[('Name','Ezekiel Thornbury'),('Born','4 July 1988'),('Occupation','organ builder'),('Proof of address','electricity bill of January'),('Card number','LB 60 2247'),('Interested in','maps and old atlases')],scan=1),
+ F('Scans/Scan0008.jpg','Change of electricity supplier',[('Customer','Henrike Osei'),('Meter number','1EMH 0098 3321'),('Reading','48,207'),('New supplier','Tidewater Energy'),('Start of supply','1 May 2026'),('Yearly use','2,900 kWh')],scan=1),
+ F('Phone/IMG_20260324_080402.jpg','Order for a stage curtain',[('Theatre','Puppet Theatre Lantern'),('Cloth','burgundy velvet, flame proof'),('Width','7.40 metres'),('Height','3.10 metres'),('Hanging','brass rings, every 12 cm'),('Wanted by','20 May 2026')]),
+ F('Phone/IMG_20260404_194020.jpg','Guest house registration',[('Guest','Dragomir Pavlov'),('Passport','P 7731 0045'),('Nights','three'),('Breakfast','at seven, no eggs'),('Pets','one parrot in a cage')]),
+ F('Scans/Scan0009.png','Repair slip for a watch',[('Owner','Clementine Oyelaran'),('Watch','Meridian Automatic, steel'),('Fault','stops at night, crown is loose'),('Estimate','135 euros'),('Ready on','16 April 2026'),('Slip number','9 0412')],scan=1),
+ T('Phone/IMG_20260125_104808.jpg','Timetable of the night bus N7',[2,1,1,1],[['Stop','Fri','Sat','Sun'],['Central Station','23.40','0.10','23.10'],['Old Harbour','23.52','0.22','23.22'],['Glassworks','0.05','0.35','23.35'],['University Hospital','0.14','0.44','23.44'],['Beech Wood','0.26','0.56','23.56']],'Runs on the nights before public holidays as on Saturday.'),
+ T('Phone/IMG_20260202_071515.jpg','Bin collection, first half of 2026',[2,2,2],[['Month','Paper','Garden waste'],['January','14 and 28','none'],['February','11 and 25','18'],['March','11 and 25','4 and 18'],['April','8 and 22','1, 15 and 29'],['May','6 and 20','13 and 27'],['June','3 and 17','10 and 24']],'Bins out by six in the morning. Bulky waste only by telephone.'),
+ T('Phone/IMG_20260213_160606.jpg','Cleaning rota of the shared kitchen',[1.2,2,2.2],[['Week','Who','Also'],['7','Ottoline','defrost the freezer'],['8','Barnaby','descale the kettle'],['9','Xiomara','wash the tea towels'],['10','Ignatius','empty the crumb tray'],['11','Ottoline','clean the oven']],'Whoever swaps writes it here.'),
+ T('Scans/Scan0010.png','Price list of the piano tuner',[3,1.2],[['Service','Price'],['Tuning of an upright piano','95.00'],['Tuning of a grand piano','130.00'],['New string, bass','42.00'],['Felt for one hammer','6.50'],['Travel, each kilometre','0.60']],'Prices from January 2026. Tuning before noon only.',scan=1,font='serif',size=36),
+ T('Scans/Scan0011.jpg','Results of the soap box race',[.7,2,2,1.2],[['Place','Team','Vehicle','Time'],['1','The Flying Gherkins','bathtub','1:12.4'],['2','Nut and Bolt','wheelbarrow','1:13.9'],['3','Slow Food','cheese on wheels','1:19.0'],['4','Miss Behave','sofa','1:27.3'],['5','The Undertakers','coffin','2:04.8']],'Best costume: Slow Food.',scan=1),
+ T('Phone/IMG_20260320_090909.jpg','Class 5b, spelling and sums',[2,1,1,1],[['Pupil','Spelling','Sums','Reading'],['Adaeze','18','15','20'],['Bruno','12','19','14'],['Citlali','20','17','19'],['Dmitri','15','20','13'],['Eloise','17','11','18']],'Out of 20 points each. Parents\' evening on 26 March.'),
+ T('Phone/IMG_20260328_145050.jpg','Stock of the first aid cabinet',[2.4,1,2],[['Item','Pieces','Use before'],['Gauze bandage','14','June 2028'],['Burn gel','3','August 2026'],['Triangular sling','2','no limit'],['Eye wash','5','January 2027'],['Tweezers','1','no limit']],'Checked by Wendeline on 28 March. Order new burn gel.'),
+ T('Phone/IMG_20260406_130313.jpg','Hives at the edge of the orchard',[1,2,1.4,2],[['Hive','Queen','Frames','Remark'],['1','marked blue, 2025','9','calm'],['2','unmarked','6','feed sugar water'],['3','marked blue, 2025','11','swarmed on 2 April'],['4','marked red, 2023','5','replace the queen']],'Honey last year: 48 kilograms.',font='sans',size=30),
+ dict(kind='chat',file='Screenshots/Screenshot_20260117-203015.png',head='Rosalind',msgs=[('them','Are we still on for the trip to the lighthouse?','20:28'),('me','Yes! The boat goes at 9.40 from pier 5, tickets are 17 each','20:29'),('them','Great. I bring the thermos and the binoculars','20:29'),('me','Percival is coming too, he gets seasick so no fish sandwiches please','20:30')]),
+ dict(kind='chat',file='Screenshots/Screenshot_20260208-071102.png',head='Boiler man Gustavo',msgs=[('me','Good morning, the heating shows error F28 again and the flat is cold','07:02'),('them','F28 means no ignition. Turn the gas tap by the meter fully open and press reset for ten seconds','07:09'),('me','That did it, thank you!','07:15'),('them','If it comes back the electrode has to go, that is 85 with the visit','07:16')]),
+ dict(kind='chat',file='Screenshots/Screenshot_20260312-184455.png',head='Flat share Mill 9',msgs=[('them','The wifi has a new name, it is Pancake Palace now','18:40'),('me','And who took the ladder?','18:42'),('them','Zacharias, for the lamp in the stairwell. It is back in the cellar on Friday','18:43'),('them','Also the landlady wants 30 from each of us for the new doorbell','18:44')]),
+ dict(kind='chat',file='Screenshots/Screenshot_20260401-122608.png',head='Aunt Philomena',msgs=[('them','The secret of the goulash is a square of dark chocolate and caraway','12:20'),('me','How long does it cook?','12:22'),('them','Three hours on the small flame. Never stir with metal','12:25')]),
+ dict(kind='app',file='Screenshots/Screenshot 2026-01-28.png',bar='Mail  -  Inbox  -  Message',head='Your train booking to Trondheim',body='From: tickets@example.org\nBooking code XQ7 4TL. Coach 12, seats 61 and 62 by the window. Departure on 13 February at 6.52 from platform 9, arrival at 13.41.\nSeats can be changed free of charge until the evening before. The dining car opens after the second stop.\nBicycles need a ticket of their own, 11 euros each.'),
+ dict(kind='app',file='Screenshots/Screenshot 2026-02-17.png',bar='File  Edit  View  Help',head='Backup finished with warnings',body='Started 02:00, ended 03:47. 118,204 files copied to the drive Walrus, 3 files left out.\nLeft out because they were in use: ledger.db, calendar.lock, thumbs.idx\nFree space on the drive: 212 GB. The next backup runs on Sunday at 02:00.'),
+ dict(kind='app',file='Screenshots/Screenshot 2026-03-02.png',bar='Calendar  -  March 2026',head='Interview with the lighthouse keeper',body='Monday 23 March, 14.00 to 15.30\nPlace: keeper\'s cottage, take the coast path from the chapel, no cars.\nBring: recorder, two microphones, the photo release form.\nQuestion list is with Anselm. The keeper is called Mr Tregarthen and is hard of hearing on the right side.',size=26),
+ dict(kind='app',file='Screenshots/Screenshot 2026-04-05.png',bar='Settings  -  Router',head='Port forwarding',body='Rule 1: camera at the gate, outside port 8443, inside 192.168.20.14 port 443, active\nRule 2: game server, outside port 27015, inside 192.168.20.31, switched off since February\nThe router restarts every Monday at four in the morning. Firmware 7.2.1, last checked on 1 April.',size=24),
+]
+PDFS = {
+ 'Scans/Contract.pdf': [
+  L('','Lease of a workshop','Between Mr Balthazar Quill, owner, and Ms Nerys Ampofo, potter. Let is the ground floor of Kiln Street 5 with yard and lean-to, 74 square metres.\nThe lease begins on 1 June 2026 and runs for four years. It goes on by a year at a time unless one side gives notice nine months before the end.',font='serif',size=36),
+  L('','','Section 3. The rent is 610 euros a month, due on the fifth. For the first two months only half is paid, because the tenant paints the rooms herself.\nSection 4. The deposit is 1,830 euros and lies in a savings book with both names on it.',font='serif',size=36),
+  L('','','Section 5. The kiln may be fired on working days until ten at night. The tenant has the flue swept every spring and keeps a fire extinguisher by the door.\nSection 6. Changes to this contract are made in writing. A subtenant needs the consent of the owner.',font='serif',size=36)],
+ 'Scans/Manual pages.pdf': [
+  L('','Espresso machine Vesuvio, care','Rinse the group head after every use. Once a week put a spoon of cleaning powder into the blind filter and run the pump five times for ten seconds.\nThe seal of the group head is changed every twelve months, part number VS-1180.',font='sans',size=34),
+  T('','What to do when',[2,3],[['What you see','What helps'],['Coffee runs too fast','grind finer, press harder'],['No steam','clean the nozzle with a needle'],['Pump is loud','fill the tank, let out the air'],['Red lamp blinks','descale with citric acid']],'')],
+ 'Letters/2026 school.pdf': [
+  L('','Riverside Grammar School','Timetable change for class 9c from 13 April: chemistry moves to Monday, first and second lesson, in laboratory 2. Latin is taught by Mrs Vanterpool until the summer. The swimming lesson on Thursday is dropped while the pool is repaired.',font='cal',size=36),
+  F('','Consent for the exchange with Ljubljana',[('Pupil','Isolde Marchetti, 9c'),('Dates','8 to 16 May 2026'),('Host family','Novakovic'),('Cost','340 euros, in two parts'),('Medicine','inhaler, always in the rucksack')])],
+ 'Letters/Old papers.pdf': [
+  L('','Bill of sale for a boat','The clinker dinghy Marguerite, built in 1974, 4.2 metres, with two oars and a lug sail, is sold by Fergal Dunmore to Astrid Halloran for 950 euros. The trailer is not part of the sale. Seen and bought as she lies.\nBallyvane, 30 August 2025',font='mono',size=33),
+  L('','Birth weights of the lambs','Spring 2025. Ewe 12: twins, 4.1 and 3.8 kilograms. Ewe 15: one lamb, 5.2. Ewe 19: triplets, 3.0, 2.9 and 2.4, the smallest fed by bottle. Ewe 23: twins, 4.4 and 4.0.\nThe vet came once, for ewe 19, and charged 90 euros.',font='mono',size=33),
+  R('',['PIANO TRANSPORT ATLAS','12/09/2025'],[('Upright, third floor','260.00'),('Stair fee','45.00'),('Waiting time','30.00'),('TOTAL','335.00')],['Paid in cash'])]}
+# Question, file, page, the words that answer it.
+Q = [
+ ('What is the new rent for flat 11?','Phone/IMG_20260112_081502.jpg',1,'rises from 840 to 872 euros'),('When does the chimney sweep come?','Phone/IMG_20260203_174411.jpg',1,'on Thursday 19 February between 9 and 11'),
+ ('What do the children need for the outing to the otter centre?','Phone/IMG_20260214_113045.jpg',1,'rubber boots, a packed lunch and a change of socks'),('How much does the ceramic crown cost altogether?','Phone/IMG_20260301_092210.jpg',1,'together 705 euros'),
+ ('Which streets have no water while the valve is replaced?','Phone/IMG_20260305_200133.jpg',1,'Tannery Street, Dyers Row and the upper market'),('When are bonfires allowed at the allotments?','Phone/IMG_20260311_155920.jpg',1,'on the first Saturday of the month'),
+ ('How much does the ferry company refund for the cancelled crossing?','Phone/IMG_20260318_070716.jpg',1,'We refund 126.40 euros'),('What is the excess on the household insurance?','Scans/Scan0001.png',1,'The excess for every claim is 150 euros'),
+ ('Why are the tomato plants not covered?','Scans/Scan0002.png',1,'growing crops are left out of the policy'),('What did the owners decide about hens in the courtyard?','Scans/Scan0004.jpg',1,'turned down by nine votes to five'),
+ ('What did we pay for the leeks?','Phone/IMG_20260107_124417.jpg',1,'Leeks 1.2 kg 3.48'),('How much was the new bicycle chain?','Phone/IMG_20260109_190250.jpg',1,'New chain 28.00'),
+ ('What did the risotto with cuttlefish cost?','Phone/IMG_20260124_211518.jpg',1,'2 Risotto with cuttlefish 38.00'),('How much did the larch planks cost?','Phone/IMG_20260131_101010.jpg',1,'Larch planks 4 m 96.00'),
+ ('What did I pay for the hazel saplings?','Phone/IMG_20260228_151607.jpg',1,'Hazel saplings 3 41.70'),('What did the rabies vaccination cost?','Phone/IMG_20260309_143722.jpg',1,'Rabies vaccination 38.00'),
+ ('How much was the goat cheese?','Phone/IMG_20260329_120505.jpg',1,'Goat cheese ash 6.20'),('What is the number plate on the parking permit?','Phone/IMG_20260120_094512.jpg',1,'KR 4471 V'),
+ ('Where did the scratch on the rental car happen?','Phone/IMG_20260225_173849.jpg',1,'underground car park of the opera'),('Which cloth was ordered for the stage curtain?','Phone/IMG_20260324_080402.jpg',1,'burgundy velvet, flame proof'),
+ ('When does the night bus leave the Glassworks on Saturday?','Phone/IMG_20260125_104808.jpg',1,'Glassworks 0.05 0.35 23.35'),('Who has to descale the kettle?','Phone/IMG_20260213_160606.jpg',1,'8 Barnaby descale the kettle'),
+ ('What does the tuning of a grand piano cost?','Scans/Scan0010.png',1,'Tuning of a grand piano 130.00'),('Until when can the burn gel be used?','Phone/IMG_20260328_145050.jpg',1,'Burn gel 3 August 2026'),
+ ('From which pier does the boat to the lighthouse go?','Screenshots/Screenshot_20260117-203015.png',1,'The boat goes at 9.40 from pier 5'),('What does error F28 on the heating mean?','Screenshots/Screenshot_20260208-071102.png',1,'F28 means no ignition'),
+ ('Which seats do we have on the train to Trondheim?','Screenshots/Screenshot 2026-01-28.png',1,'seats 61 and 62 by the window'),('How high is the deposit for the workshop?','Scans/Contract.pdf',2,'The deposit is 1,830 euros'),
+ ('What helps when the red lamp of the espresso machine blinks?','Scans/Manual pages.pdf',2,'Red lamp blinks descale with citric acid'),('For how much was the dinghy sold?','Letters/Old papers.pdf',1,'to Astrid Halloran for 950 euros')]
+NONE = ['What does the subscription to the gym cost?','When is the tax return due?','Who repaired the dishwasher?','What is the flight number to Lisbon?','Which colour did we choose for the bathroom tiles?']
+def how(s, i):
+    r = random.Random(s['file'] + str(i))
+    if s.get('scan'): return dict(size=s.get('size0', [1654, 2339]), fill=1, scan=1, tilt=r.uniform(-2, 2), noise=r.uniform(2, 6), dim=r.choice([0, .06, .12]), blur=.5)
+    h = dict(tilt=r.uniform(-10, 10), angle=r.uniform(.05, .22), noise=r.uniform(3, 9), fill=r.uniform(.72, .9))
+    h[r.choice(['shadow', 'dim', 'shadow'])] = r.uniform(.25, .45)
+    if r.random() < .35: h['warm'] = r.uniform(.1, .3)
+    if r.random() < .4: h['crumple'] = r.uniform(.6, 1.2)
+    if r.random() < .3: h['blur'] = r.uniform(.6, 1.1)
+    return h
+def one(job):
+    s, i, out = job
+    if s['kind'] in ('chat', 'app'): im, w = make(s, out)
+    else: im, w = make({**s, 'photo': how(s, i), 'file': s['file'] or f'p{i}'}, out)
+    if not s['file']: b = cv2.imencode('.jpg', im, [cv2.IMWRITE_JPEG_QUALITY, 82])[1].tobytes(); return s, im.shape, w, b
+    write(os.path.join(out, s['file']), im); return s, im.shape, w, None
+def spot(words, answer):
+    n = lambda t: ''.join(c for c in t.lower() if c.isalnum()); want = [n(t) for t in answer.split()]; have = [n(w['t']) for w in words]
+    for i in range(len(have)):
+        if have[i:i + len(want)] == want: return list(range(i, i + len(want)))
+    raise SystemExit(f'not on the page: {answer}')
+def main(out):
+    jobs = [(s, i, out) for i, s in enumerate(P)]; n = len(jobs)
+    for f, l in PDFS.items():
+        for k, s in enumerate(l): jobs.append(({**s, 'scan': 1, 'pdf': f, 'size0': [1654, 2339]}, 100 + len(jobs), out))
+    truth = {}; pages = {}
+    with ProcessPoolExecutor(8) as ex:
+        for s, shape, w, b in ex.map(one, jobs):
+            e = {'size': [shape[1], shape[0]], 'words': [{'t': x['t'], 'q': x['q']} for x in w]}
+            if b: pages.setdefault(s['pdf'], []).append((Image.open(io.BytesIO(b)), e))
+            else: truth[s['file']] = {'pages': [e]}
+    for f, l in pages.items():
+        os.makedirs(os.path.dirname(os.path.join(out, f)), exist_ok=True)
+        l[0][0].save(os.path.join(out, f), save_all=True, append_images=[x[0] for x in l[1:]], resolution=200); truth[f] = {'pages': [x[1] for x in l]}
+    qs = [{'id': f'a{i + 1:02}', 'q': q, 'file': f, 'page': p, 'answer': a, 'words': spot(truth[f]['pages'][p - 1]['words'], a)} for i, (q, f, p, a) in enumerate(Q)] + [{'id': f'a{i + 31}', 'q': q, 'none': True} for i, q in enumerate(NONE)]
+    side = out.rstrip('/\\'); json.dump(truth, open(side + '-truth.json', 'w')); json.dump(qs, open(side + '-questions.json', 'w'), indent=1); print(sum(len(d['pages']) for d in truth.values()), 'pages', len(qs), 'questions')
+if __name__ == '__main__': main(sys.argv[1])

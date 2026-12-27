@@ -1220,6 +1220,7 @@ export class Hub implements SessionHost {
     })
     this.docs = new FolderDocs({
       dataDir: this.dataDir,
+      battery: () => !!this.host.outside?.().battery,
       enabled: () => !!this.host.projectMap && this.settings.projectMap !== false,
       room: async (at) => {
         const r = await this.docsRoom?.ask(20_000_000, { at, again: 'yes' })

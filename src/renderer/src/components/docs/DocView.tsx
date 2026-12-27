@@ -2,15 +2,15 @@
 // (a copy in memory carries the mark, the file is never touched); of everything else the words are shown, in their order.
 // They come from files nobody here vouches for and are only ever drawn as text.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ExternalLink, FileSpreadsheet, FileText, FolderOpen, Mail, Presentation, X } from 'lucide-react'
-import { docAt, marksIn, placeWords, tableOf, type OpenedDoc, type ShownPiece } from '@shared/docs'
+import { ExternalLink, FileSpreadsheet, FileText, FolderOpen, Image as ImageIcon, Mail, Presentation, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { docAt, marksIn, PICTURE_EXT, placeWords, tableOf, type OpenedDoc, type ShownPiece } from '@shared/docs'
 import { api, errorText } from '@/lib/util'
 import { useStore } from '@/store'
 import { IconButton, Spinner } from '../ui'
 import { closeDoc, type DocOpen } from './state'
 import './docs.css'
 
-const icon = (name: string): typeof FileText => (/\.(?:xls\w|csv|tsv)$/i.test(name) ? FileSpreadsheet : /\.ppt\w$/i.test(name) ? Presentation : /\.eml$/i.test(name) ? Mail : FileText)
+const icon = (name: string): typeof FileText => (/\.(?:xls\w|csv|tsv)$/i.test(name) ? FileSpreadsheet : /\.ppt\w$/i.test(name) ? Presentation : /\.eml$/i.test(name) ? Mail : PICTURE_EXT.test(name) ? ImageIcon : FileText)
 
 function Marked({ text, words }: { text: string; words: string }): ReactNode {
   const marks = words ? marksIn(text, words) : []
@@ -115,15 +115,67 @@ function Words({ doc }: { doc: Extract<OpenedDoc, { kind: 'text' }> }) {
   )
 }
 
+type Picture = Extract<OpenedDoc, { kind: 'picture' }>
+/** How high a marked row should at least be on the screen, and how much closer a picture is taken for it at most. */
+const ROW = 20, LEAST = 14, CLOSER = 3.2
+
+/** A picture whose words were read, with the row that counts marked on it. It opens close enough to read that row. */
+function Photo({ doc, whole }: { doc: Picture; whole: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState<{ w: number; h: number } | null>(doc.w && doc.h ? { w: doc.w, h: doc.h } : null)
+  const [wide, setWide] = useState(0)
+  const [broken, setBroken] = useState(false)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const seen = new ResizeObserver(() => setWide(el.clientWidth))
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [])
+  const fit = size && wide ? Math.min(wide - 32, size.w) : 0
+  const row = size ? Math.max(0, ...doc.marks.map((q) => Math.hypot((q[6] - q[0]) * size.w, (q[7] - q[1]) * size.h))) : 0
+  const ends = doc.marks.flatMap((q) => [q[0], q[2], q[4], q[6]]), broad = ends.length ? Math.max(...ends) - Math.min(...ends) : 0
+  const zoomed = (high: number): number => (size && fit && row ? (high * size.w) / (row * fit) : 1)
+  // As close as the row reads well; a little less when all of the mark is in sight then.
+  const closer = Math.min(CLOSER, Math.max(1, Math.min(zoomed(ROW), Math.max(zoomed(LEAST), broad && fit ? (wide - 40) / (broad * fit) : 1))))
+  const width = Math.round(fit * (whole ? 1 : closer))
+  useEffect(() => {
+    const el = box.current
+    if (!el || !size || !width) return
+    const all = Math.max(...ends) * width - Math.min(...ends) * width < el.clientWidth - 24
+    // What does not fit begins with its first row.
+    const xs = (all ? doc.marks : doc.marks.slice(0, 1)).flatMap((q) => [q[0], q[2], q[4], q[6]]), ys = doc.marks.flatMap((q) => [q[1], q[3], q[5], q[7]])
+    if (!xs.length) return
+    const high = (width * size.h) / size.w, left = Math.min(...xs) * width, right = Math.max(...xs) * width
+    el.scrollTop = Math.min(...ys) * high - el.clientHeight * 0.35
+    el.scrollLeft = right - left < el.clientWidth - 40 ? (left + right) / 2 + 16 - el.clientWidth / 2 : left - 4
+  }, [doc, size, width])
+  if (broken) return <div className="grid flex-1 place-items-center px-8 text-center"><p className="max-w-[340px] text-[13.5px] leading-[1.55] text-ink-2">This picture could not be shown here. It opens in its own program.</p></div>
+  return (
+    <div ref={box} className="dv-scroll dv-photo" tabIndex={0} aria-label="The picture">
+      <div className="dv-paper" style={{ width: width || undefined, aspectRatio: size ? `${size.w} / ${size.h}` : undefined }}>
+        <img src={doc.url} alt={doc.words ? `Picture with these words marked: ${doc.words.slice(0, 300)}` : ''} draggable={false} onLoad={(e) => { if (!size) setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight }) }} onError={() => setBroken(true)} />
+        {doc.marks.length > 0 && (
+          <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+            {doc.marks.map((q, i) => <polygon key={i} points={[0, 2, 4, 6].map((k) => `${q[k] * 1000},${q[k + 1] * 1000}`).join(' ')} />)}
+          </svg>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const Note = ({ children }: { children: ReactNode }): ReactNode => <p role="status" className="shrink-0 border-b border-line bg-surface-2 px-4 py-2 text-[12.5px] text-ink-2">{children}</p>
 
 export function DocView({ chatId, open }: { chatId: string; open: DocOpen }) {
   const [doc, setDoc] = useState<OpenedDoc | null>(null)
   const [slow, setSlow] = useState(false)
+  const [whole, setWhole] = useState(false)
   useEffect(() => {
     let gone = false
     setDoc(null)
     setSlow(false)
+    setWhole(false)
     const late = setTimeout(() => setSlow(true), 250)
     api.openDoc(chatId, open.href, open.words).catch((e): OpenedDoc => ({ kind: 'error', path: '', error: errorText(e) })).then((d) => { if (!gone) { clearTimeout(late); setDoc(d) } })
     return () => { gone = true; clearTimeout(late) }
@@ -141,6 +193,7 @@ export function DocView({ chatId, open }: { chatId: string; open: DocOpen }) {
         <h2 className="min-w-0 truncate text-[13px] font-semibold text-ink" title={at?.path}>{name}</h2>
         {place && <span className="min-w-0 shrink-[4] truncate text-[12.5px] text-ink-3">{place}</span>}
         <span className="min-w-0 flex-1" />
+        {doc?.kind === 'picture' && doc.url && doc.marks.length > 0 && <IconButton label={whole ? 'Closer to the mark' : 'The whole picture'} onClick={() => setWhole(!whole)}>{whole ? <ZoomIn className="size-3.5" /> : <ZoomOut className="size-3.5" />}</IconButton>}
         {full && <IconButton label="Open in its own program" onClick={() => go(api.openPath(full))}><ExternalLink className="size-3.5" /></IconButton>}
         {full && <IconButton label="Show in its folder" onClick={() => go(api.showInFolder(full))}><FolderOpen className="size-3.5" /></IconButton>}
         <IconButton label="Close the document" onClick={() => closeDoc(chatId)}><X className="size-4" /></IconButton>
@@ -152,7 +205,17 @@ export function DocView({ chatId, open }: { chatId: string; open: DocOpen }) {
           {!!doc.words && !doc.marked && <Note>The passage could not be marked on this page.</Note>}
           <iframe key={doc.url} src={doc.url} title={`${name}, page ${doc.page}`} className="min-h-0 w-full flex-1 border-0 bg-surface-3" />
         </>
-      ) : doc.kind === 'text' ? <Words doc={doc} /> : (
+      ) : doc.kind === 'text' ? <Words doc={doc} /> : doc.kind === 'picture' ? (
+        <>
+          {!!doc.words && !doc.marks.length && !!doc.url && <Note>The passage could not be marked on this picture.</Note>}
+          {doc.url ? <Photo key={doc.url} doc={doc} whole={whole} /> : (
+            <>
+              <Note>This kind of picture cannot be shown here. These are the words on it.</Note>
+              <Words doc={{ kind: 'text', path: doc.path, full: doc.full, title: '', pieces: [{ place: {}, text: doc.text || '' }], at: 0, words: doc.words, more: false }} />
+            </>
+          )}
+        </>
+      ) : (
         <div className="grid flex-1 place-items-center px-8 text-center"><p className="max-w-[340px] text-[13.5px] leading-[1.55] text-ink-2">{doc.error}</p></div>
       )}
     </div>

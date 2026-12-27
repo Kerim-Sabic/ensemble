@@ -844,7 +844,7 @@ export function SettingsDialog() {
                 <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
               </SRow>
               <SRow label="Know my projects"
-                hint="Agents start at the files a request is about, and find the place in your documents. Kept on this computer.">
+                hint="Agents start at the files a request is about, and find the place in your documents and photos. Kept on this computer.">
                 <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
               </SRow>
               <SRow label="Notice when an agent goes in circles"

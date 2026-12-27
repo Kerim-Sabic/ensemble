@@ -17,6 +17,8 @@ import type { FromDocs, ToDocs } from './worker'
 const LOOKED_OVER = /\.(?:pdf|docx|docm|pptx|pptm|xlsx|xlsm)$/i
 const REST_MS = 10 * 60_000
 const WAIT_MS = 28_000
+/** So long after the last question pictures are still read on. What is left then follows with the next one. */
+const READ_ON_MS = 60 * 60_000
 /** One document may take long. A thread that is silent for this long is stuck in it. */
 const STUCK_MS = 60_000
 const FALLS = 3
@@ -30,6 +32,8 @@ export interface FolderDocsOptions {
   log?(line: string): void
   /** Room for an index, before the first one of a folder is made. */
   room?(at: string): Promise<boolean>
+  /** The computer runs on its battery: pictures are not read then unless somebody waits. */
+  battery?(): boolean
   /** Only for checks. */
   file?: string
   restMs?: number
@@ -52,6 +56,7 @@ export class FolderDocs {
   private watch: NodeJS.Timeout | undefined
   private unheard = 0
   private falls = 0
+  private asked = 0
   /** Folders there was room for. */
   private roomy = new Set<string>()
   private copies = new Map<string, Uint8Array>()
@@ -86,12 +91,14 @@ export class FolderDocs {
     if (!this.file || !path.isAbsolute(root)) return { kind: 'error', path: '', error: 'Documents cannot be shown here.' }
     const a = await this.send({ op: 'open', root: path.resolve(root), href: href.slice(0, 2000), words: words.slice(0, 4000) }, WAIT_MS)
     if (!a?.doc) return { kind: 'error', path: '', error: 'This document could not be opened.' }
-    if (a.doc.kind !== 'pdf' || !a.bytes) return a.doc
+    if ((a.doc.kind !== 'pdf' && a.doc.kind !== 'picture') || !a.bytes) return a.doc
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
     this.copies.set(id, a.bytes)
     while (this.copies.size > COPIES) this.copies.delete(this.copies.keys().next().value!)
+    const at = `media://doc/${id}/${encodeURIComponent(path.basename(a.doc.path))}`
+    if (a.doc.kind === 'picture') return { ...a.doc, url: at }
     // Named after the file, so that a copy saved from the viewer is called the same.
-    return { ...a.doc, url: `media://doc/${id}/${encodeURIComponent(path.basename(a.doc.path))}#page=${a.doc.page}&toolbar=0&navpanes=0&view=FitH${a.doc.url ? `,${Math.max(0, Number(a.doc.url) - 90)}` : ''}` }
+    return { ...a.doc, url: `${at}#page=${a.doc.page}&toolbar=0&navpanes=0&view=FitH${a.doc.url ? `,${Math.max(0, Number(a.doc.url) - 90)}` : ''}` }
   }
 
   /** What is wrong with one document, read from its file (over/). Null: not a kind that can be, locked, or not in time. */
@@ -186,20 +193,28 @@ export class FolderDocs {
       const timer = setTimeout(() => done(null), ms)
       timer.unref()
       this.open.set(id, done)
-      clearTimeout(this.rest)
-      this.rest = setTimeout(() => this.close(), this.opts.restMs ?? REST_MS)
-      this.rest.unref()
+      this.asked = Date.now()
+      this.later()
+      if (this.opts.battery) w.postMessage({ op: 'power', battery: this.opts.battery() } satisfies ToDocs)
       w.postMessage({ ...m, id } as ToDocs)
       this.mind()
     })
   }
+
+  /** The thread goes when nobody has asked for a while. Pictures that are still being read get a little longer. */
+  private later(): void {
+    clearTimeout(this.rest)
+    this.rest = setTimeout(() => { if (this.reading() && Date.now() - this.asked < READ_ON_MS) this.later(); else this.close() }, this.opts.restMs ?? REST_MS)
+    this.rest.unref()
+  }
+  private reading(): boolean { return [...this.states.values()].some(({ photos: p }) => p && !p.none && p.read + p.away < p.all) }
 
   /** While there is work the thread is asked whether it is still there. */
   private mind(): void {
     if (this.watch) return
     this.unheard = 0
     this.watch = setInterval(() => {
-      const root = [...this.states].some(([, s]) => s.todo > 0)
+      const root = this.reading() || [...this.states].some(([, s]) => s.todo > 0)
       if (!this.open.size && !root && !this.unheard) { clearInterval(this.watch); this.watch = undefined; return }
       if (this.unheard >= 3) {
         this.falls++
@@ -209,6 +224,7 @@ export class FolderDocs {
       }
       this.unheard++
       this.worker?.postMessage({ op: 'ping' } satisfies ToDocs)
+      if (this.opts.battery) this.worker?.postMessage({ op: 'power', battery: this.opts.battery() } satisfies ToDocs)
     }, (this.opts.stuckMs ?? STUCK_MS) / 3)
     this.watch.unref()
   }
