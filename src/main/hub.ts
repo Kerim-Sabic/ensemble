@@ -3124,6 +3124,11 @@ export class Hub implements SessionHost {
   onSummarised(session: AgentSession, ev: Extract<RuntimeEvent, { type: 'summarised' }>): void {
     const chat = session.chat
     this.ledger.add({ ts: Date.now(), kind: 'summary', chatId: chat.id, accountId: session.account.id, model: session.state.model || undefined, taskId: this.tasksOf(chat.id).find((t) => t.to === session.account.id && t.status === 'running')?.id, trigger: ev.trigger, pre: ev.pre, ...(typeof ev.post === 'number' ? { post: ev.post } : {}) })
+    const kept = chat.sessions[session.account.id]
+    if (kept) {
+      kept.summarised = Date.now()
+      this.saveChats()
+    }
     if (this.lead(chat)?.id === session.account.id) this.noteSoon(chat)
   }
 
@@ -10142,8 +10147,10 @@ ${task.brief}`.slice(0, 3000)
         description: 'Search what was said in earlier chats with the user: the real messages come back, with who said them, when and in which chat. Use it when the user refers to past work or decisions.',
         schema: { query: z.string(), scope: z.enum(['project', 'everywhere']).optional().describe('"project": only chats in this folder. Default: every chat') },
         run: async (a) => {
-          const hits = await this.history.search(String(a.query), { exclude: chat.id, scope: a.scope === 'project' ? chat.cwd : null })
-          return hits.length ? historyLines(hits, ago) : 'No earlier chat mentions that.'
+          // This chat's own words count as earlier once the agent holds only a summary of them.
+          const since = chat.sessions[me.id]?.summarised || 0
+          const hits = (await this.history.search(String(a.query), { ...(since ? { limit: 12 } : { exclude: chat.id }), scope: a.scope === 'project' ? chat.cwd : null })).filter((h) => h.chatId !== chat.id || h.ts < since).slice(0, 8)
+          return hits.length ? historyLines(hits, ago, chat.id) : 'No earlier chat mentions that.'
         },
       })
     }
