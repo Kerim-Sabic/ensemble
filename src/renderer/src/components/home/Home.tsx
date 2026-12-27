@@ -31,6 +31,7 @@ import { firstSteps, firstTime, MOST, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
+import { HomeButtons } from '../buttons/HomeButtons'
 import './home.css'
 
 // The start page (9.0): the page of a new chat. Above the message box, the one sentence that matters most right now,
@@ -544,14 +545,14 @@ function Parts({ ways }: { ways: ReactNode }) {
   if (two) {
     return (
       <>
-        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}{part.next}</>}</div>
+        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}<HomeButtons cwd={cwd} />{part.next}</>}</div>
         <div className="home-parts home-side" role="complementary" aria-label="At work and finished">{part.work}{part.done}</div>
       </>
     )
   }
   if (ways) return <div className="home-parts">{ways}</div>
-  if (!page.length && !elsewhere.length) return null
-  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}{part.next}{part.done}</div>
+  if (!page.length && !elsewhere.length) return <HomeButtons cwd={cwd} />
+  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}<HomeButtons cwd={cwd} />{part.next}{part.done}</div>
 }
 
 export function Shortcuts() {

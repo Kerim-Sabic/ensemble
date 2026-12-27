@@ -2,6 +2,7 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
+import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -347,6 +348,9 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['button100: the form, the numbers, the offer and the words', buttonRules],
+  ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
+  ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],

@@ -188,6 +188,8 @@ import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { betterFresh, HubSaver } from './saver'
+import { Buttons } from './buttons'
+import { buttonsHost, pressByClock } from './buttons/hub'
 import { noteSections, type NotesInput } from './saver/notes'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
@@ -615,6 +617,8 @@ export class Hub implements SessionHost {
   private ledger: UsageLedger
   /** Long output outside the conversation, and what matters kept when one gets shorter (src/main/saver). */
   readonly saver: HubSaver
+  /** Finished jobs kept as a button (src/main/buttons). */
+  readonly buttons: Buttons
   /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
@@ -868,6 +872,21 @@ export class Hub implements SessionHost {
       trace: (chatId, rec) => this.tracer.guard(chatId, rec as Parameters<Tracer['guard']>[1]),
     })
     this.watchGate = fallbackGate({ file: this.file('watch-caps.json'), now: () => Date.now(), accounts: () => this.watchAccounts() })
+    this.buttons = new Buttons(buttonsHost({
+      hub: this,
+      dataDir: this.dataDir,
+      demo: host.demo,
+      ask: (system, prompt, signal, cost) => this.askLight(system, prompt, { model: 'sonnet', timeoutMs: 120_000, signal, cost }),
+      session: (chatId, agentId) => {
+        const chat = this.chats.get(chatId)
+        const a = this.accounts.get(agentId)
+        return chat && a && !a.spawned?.gone && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) ? this.session(chat, a) : undefined
+      },
+      wants: (session) => this.wants(session, 'keep_button'),
+      unattended: (chat) => this.guard.unattended(chat),
+      items: (id) => this.sessionsOf(id).flatMap((s) => s.items),
+      emit: (ev) => this.emit(ev),
+    }))
     this.watches = new Watches({
       dataDir: this.dataDir,
       demo: host.demo,
@@ -883,6 +902,7 @@ export class Hub implements SessionHost {
       busy: () => [...this.sessions.values()].some((x) => x.busy && !x.chat.watchId),
       handTo: (w, title, body, accountId) => this.watchHand(w, title, body, accountId),
       teamBusy: () => this.watchTeamBusy(),
+      button: (id, signal) => pressByClock(this.buttons, id, signal),
       github: new Github(host.demo),
       ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
     })
@@ -4778,7 +4798,7 @@ ${task.brief}`.slice(0, 3000)
    * A Claude account answers when the team has one free; otherwise a ChatGPT account does, on
    * the model of the same weight, so a team of ChatGPT accounts alone lacks none of this.
    */
-  private async askLight(system: string, prompt: string, o: { model?: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal; account?: Account; avoid?: string; picked?: (a: Account, model: string | undefined) => void } = {}): Promise<string> {
+  private async askLight(system: string, prompt: string, o: { model?: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal; account?: Account; avoid?: string; picked?: (a: Account, model: string | undefined) => void; cost?: (usd: number) => void } = {}): Promise<string> {
     // `avoid`: another account than this one when there is one (a second try).
     const ok = (a: Account): boolean => (a.provider === 'claude' || a.provider === 'chatgpt') && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) && a.id !== o.avoid
     const lead = this.lead()
@@ -4797,7 +4817,7 @@ ${task.brief}`.slice(0, 3000)
     const cwd = o.cwd && exists(o.cwd) ? o.cwd : this.dataDir
     if (pick.provider === 'claude') {
       o.picked?.(pick, o.model)
-      return askClaudeOnce({ configDir: pick.configDir, cwd, executable: findClaude(this.settings.claudePath), system, prompt, model: o.model, timeoutMs: o.timeoutMs, signal: o.signal })
+      return askClaudeOnce({ configDir: pick.configDir, cwd, executable: findClaude(this.settings.claudePath), system, prompt, model: o.model, timeoutMs: o.timeoutMs, signal: o.signal, cost: o.cost })
     }
     // Judgment goes to the everyday model (Sol); everything else to the fastest (Luna).
     const model = this.modelAt(pick, o.model === 'sonnet' ? 'strong' : 'light')?.value
@@ -4825,6 +4845,13 @@ ${task.brief}`.slice(0, 3000)
     const m = this.modelAt(a, 'light')
     if (!m) throw new Error(`${a.name} has no light model for unattended looks.`)
     return { text: await askCodexOnce({ configDir: a.configDir, cwd: this.dataDir, executable: findCodex(), system, prompt, model: m.value, timeoutMs: WATCH_RUN_MS, signal }), model: m.value }
+  }
+
+  /** "Keep this as a button" under a finished job: its agent hands over the steps, in a turn of its own. */
+  keepButton(o: { chatId: string; accountId: string; turnId: string; replaces?: string }): { ok: true; id: string } | { ok: false; why: string } {
+    const chat = this.need(o.chatId)
+    if (this.guard.unattended(chat)) return { ok: false, why: 'Nobody is watching this chat, so no button is made in it.' }
+    return this.buttons.keep({ chatId: chat.id, agentId: o.accountId, turnId: o.turnId, cwd: chat.cwd, name: chat.title, replaces: o.replaces })
   }
 
   /** A finding handed to the team: a new chat in Verified, with a goal kept small (3 rounds, 30 minutes). */
@@ -8647,7 +8674,9 @@ ${task.brief}`.slice(0, 3000)
 
   /** All an agent can have here: the team's tools, and those of a job. */
   private everyTool(session: AgentSession, runModel?: string): TeamTool[] {
-    return [...this.toolsFor(session, runModel), ...this.engine.tools(session)]
+    // Claude can look a tool up by its name; the others are given this one only while they make a button.
+    const lead = this.lead(session.chat)?.id === session.account.id && (session.account.provider === 'claude' || !!this.asksFor.get(session.key)?.has('keep_button'))
+    return [...this.toolsFor(session, runModel), ...this.engine.tools(session), ...(lead ? [this.buttons.tool(session.chat.id, session.account.id)] : [])]
   }
 
   /** This conversation's work needs a tool its program may have been started without. */
@@ -10056,6 +10085,7 @@ ${task.brief}`.slice(0, 3000)
     this.fullAccess.flush()
     this.reviewer.dispose()
     this.watches.dispose()
+    this.buttons.dispose()
     this.own.dispose()
     this.clockwork.dispose()
     this.resources.dispose()
