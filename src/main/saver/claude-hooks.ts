@@ -24,6 +24,14 @@ const add = (options: Options, event: 'PostToolUse' | 'SessionStart', hook: Hook
   options.hooks = { ...options.hooks, [event]: [...(options.hooks?.[event] || []), { ...(matcher ? { matcher } : {}), hooks: [hook] }] }
 }
 
+/**
+ * Claude Code's own notes for this folder are in the team's memory (claude-notes.ts): it need not carry them too.
+ * A question on the side needs the same, or it begins with other words than the conversation it copies and reads all of it again.
+ */
+export function restOwnNotes(options: Options): void {
+  if (options.env && options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY === undefined) options.env = { ...options.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
+}
+
 export function saverHooks(options: Options, saver: SaverHost, meter: StepMeter): void {
   add(options, 'PostToolUse', async (input) => {
     if (input.hook_event_name !== 'PostToolUse') return {}

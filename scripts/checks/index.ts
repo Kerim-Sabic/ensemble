@@ -2,7 +2,10 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
+import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
 import details10 from './details10'
+import codexsave100 from './codexsave100'
+import known100 from './known100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -388,9 +391,14 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['button100: the form, the numbers, the offer and the words', buttonRules],
+  ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
+  ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
   ['points100: a larger job is held to points that are proven', points100],
   ['repair100: a failed check repairs itself and done means proven', repair100],
   ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
+  ['known100: Claude Code’s own notes in the team’s memory, and what is known about a project', known100],
+  ['codexsave100: ChatGPT’s own program summarises earlier, and is handed back what matters (the real program, a scripted model)', codexsave100],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],

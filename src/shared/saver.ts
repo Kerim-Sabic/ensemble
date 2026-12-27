@@ -3,6 +3,7 @@
 //
 // For others: `taskCosts(rows)` is what each finished task used, by model; `savedLine(use)` is the one calm sentence.
 import { costOf, priceFor } from './prices'
+import type { ButtonCard } from './button'
 import type { LedgerRow } from './usage-report'
 
 /** What one reply did to the agent's conversation, where the provider says (Claude). A figure that is 0 is left out. */
@@ -118,9 +119,33 @@ export const taskCosts = (rows: LedgerRow[]): JobUse[] => jobUse(rows.filter((r)
  * of what was counted, says that it is an estimate and at which prices, and never adds up what was not measured.
  */
 export function savedLine(uses: JobUse[]): string {
+  const pct = savedPart(uses)
+  return !pct ? '' : `About ${pct}% less allowance used, because long output was kept outside the conversation. An estimate from the tokens left out, at list prices.`
+}
+
+/** The same as a whole percentage. 0: nothing worth a word. */
+export function savedPart(uses: JobUse[]): number {
   const used = uses.reduce((t, u) => t + (u.usd?.total || 0), 0)
   const saved = uses.reduce((t, u) => t + (u.saved.usd || 0), 0)
-  if (!used || saved < 0.01 || saved / (used + saved) < 0.01) return ''
-  const pct = Math.round((saved / (used + saved)) * 100)
-  return `About ${pct}% less allowance used, because long output was kept outside the conversation. An estimate from the tokens left out, at list prices.`
+  return !used || saved < 0.01 || saved / (used + saved) < 0.01 ? 0 : Math.round((saved / (used + saved)) * 100)
+}
+
+/** What kept buttons did in a stretch of time, against what the same jobs took the first time. Only where both were measured. */
+export function buttonsLine(buttons: Pick<ButtonCard, 'firstUsd' | 'runs' | 'steps'>[], since: number): string {
+  let runs = 0
+  let used = 0
+  let first = 0
+  for (const b of buttons) {
+    if (!b.firstUsd) continue
+    const model = b.steps.some((s) => s.who === 'model')
+    for (const r of b.runs) {
+      if (r.state !== 'done' || r.at < since || (model && r.usd === undefined)) continue
+      runs++
+      used += r.usd || 0
+      first += b.firstUsd
+    }
+  }
+  if (!runs || used >= first) return ''
+  const pct = Math.round((used / first) * 100)
+  return `Your buttons ran ${runs === 1 ? 'once' : `${runs} times`}, ${used === 0 ? 'without any allowance' : `on ${pct < 1 ? 'less than 1' : `about ${pct}`}% of the allowance the same work took the first time`}.`
 }
