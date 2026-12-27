@@ -41,6 +41,8 @@ export interface UndoHost {
   outside?(chatId: string, since: number): string[]
   /** The drive has no room for copies: a request goes on without a way back, and the line says so. */
   full?(): boolean
+  /** One writer at a time in a project's folder: runs `work` when it is this one's turn (src/main/folder-line.ts). */
+  turn?<T>(chat: { id: string; cwd: string }, about: { task: string; agent: string }, work: () => Promise<T>): Promise<T>
   log?(line: string): void
   /** Only for checks. */
   quietMs?: number
@@ -220,8 +222,14 @@ export class Undo {
   /**
    * The app brings work from a copy into the chat's folder: how it was before is kept first, and what came in is known
    * to be that work. `files`: what came in, as full paths; null when nothing did. Never in the way of the work itself.
+   * One at a time for each project, with the way back switched off too: look at the folder inside `work`, not before.
    */
-  async join<T>(chat: { id: string; cwd: string }, about: { task: string; agent: string }, work: () => Promise<T>, files: (result: T) => Promise<string[] | null>): Promise<T> {
+  join<T>(chat: { id: string; cwd: string }, about: { task: string; agent: string }, work: () => Promise<T>, files: (result: T) => Promise<string[] | null>): Promise<T> {
+    const run = (): Promise<T> => this.joinNow(chat, about, work, files)
+    return this.host.turn ? this.host.turn(chat, about, run) : run()
+  }
+
+  private async joinNow<T>(chat: { id: string; cwd: string }, about: { task: string; agent: string }, work: () => Promise<T>, files: (result: T) => Promise<string[] | null>): Promise<T> {
     if (!this.host.enabled()) return work()
     const start = Date.now()
     // The request before it is over: what it changed is written down before anything else changes.

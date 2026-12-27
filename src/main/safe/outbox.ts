@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { goesOut, outName, heldWords, type OutboxView, type OutItem, type OutPress, type OutRule, type OutWhat } from '@shared/outbox'
+import { goesOut, outName, outShown, heldWords, type OutboxView, type OutItem, type OutPiece, type OutPress, type OutRule, type OutWhat } from '@shared/outbox'
 import { readJson, uid, writeJson } from '../util'
 
 export interface OutCall { chatId: string; agentId: string; accountId: string; service: string; tool: string; input: unknown; cwd: string }
@@ -47,10 +47,11 @@ function filesIn(v: unknown, cwd: string, out = new Map<string, { path: string; 
   return [...out.values()]
 }
 
-const digestOf = (i: Pick<OutItem, 'service' | 'tool' | 'payload' | 'by' | 'rev' | 'files' | 'accountId'>): string =>
-  sha(JSON.stringify([i.accountId, i.service, i.tool, sorted(JSON.parse(i.payload)), i.by, i.rev ?? null, (i.files || []).map((f) => [f.path, f.hash])]))
+const digestOf = (i: Pick<OutItem, 'service' | 'tool' | 'payload' | 'by' | 'rev' | 'files' | 'piece' | 'accountId'>): string =>
+  sha(JSON.stringify([i.accountId, i.service, i.tool, sorted(JSON.parse(i.payload)), i.by, i.rev ?? null, (i.files || []).map((f) => [f.path, f.hash]), ...(i.piece ? [i.piece.space, i.piece.from, i.piece.to, i.piece.state] : [])]))
 
 const CHANGED = 'The connection or a file changed after this was put here, so it was not sent. Ask for it again if you still want it.'
+const NEWER = 'The files or the people changed after this was put here, so nothing was sent. This is how it stands now: look again, then press Send.'
 const LOST = 'Ensemble closed while this was being sent. It may have gone out: look at the service before you send it again.'
 const NO_WORD = 'The service did not say whether it arrived. Look there before you send it again.'
 
@@ -97,13 +98,13 @@ export class Outbox {
   }
 
   /** What was not answered in the chat in time waits here instead of being lost. */
-  put(call: OutCall & { what: OutWhat; by: OutItem['by']; serviceName: string; rev?: string }): string | null {
+  put(call: OutCall & { what: OutWhat; by: OutItem['by']; serviceName: string; rev?: string; piece?: OutPiece }): string | null {
     let payload: string
     try { payload = JSON.stringify(call.input ?? {}) } catch { return 'Not sent: what you gave cannot be shown to the person.' }
     if (payload.length > MAX_PAYLOAD) return 'Not sent: this is too large to show to the person first (256 KB at most). Send less at once, or give a link.'
     const at = this.now
-    const files = filesIn(JSON.parse(payload), call.cwd)
-    const base = { accountId: call.accountId, service: call.service, tool: call.tool, payload, by: call.by, rev: call.rev, ...(files.length ? { files } : {}) }
+    const files = call.piece ? [] : filesIn(JSON.parse(payload), call.cwd)
+    const base = { accountId: call.accountId, service: call.service, tool: call.tool, payload, by: call.by, rev: call.rev, ...(files.length ? { files } : {}), ...(call.piece ? { piece: call.piece } : {}) }
     const digest = digestOf(base)
     const mine = this.items.find((i) => i.digest === digest && i.chatId === call.chatId && /^(?:waiting|sending|granted)$/.test(i.state))
     if (mine?.state === 'granted' && at - (mine.done || 0) < GRANT_MS) {
@@ -114,8 +115,17 @@ export class Outbox {
       return 'Not sent: the computer could not write down that it leaves. Tell the person that the drive may be full.'
     }
     if (mine) return heldWords(call.what, call.serviceName, true)
+    // Handed in once more after further work: the newer one takes the place of what still waits.
+    const older = call.piece && this.items.find((i) => i.piece?.space === call.piece!.space && i.chatId === call.chatId && i.state === 'waiting' && !this.going.has(i.id) && outShown(i.payload).title === outShown(payload).title)
+    if (older) {
+      const was = { ...older }
+      Object.assign(older, base, { digest, agentId: call.agentId, at, note: 'The team changed it after it was put here. This is the newer one.' })
+      if (this.save()) return heldWords(call.what, call.serviceName)
+      Object.assign(older, was)
+      return 'The newer one could not be written down; the earlier one still waits. Tell the person that the drive may be full.'
+    }
     const item: OutItem = { id: uid('o'), chatId: call.chatId, agentId: call.agentId, at, serviceName: call.serviceName, what: call.what, ...base, digest, state: 'waiting' }
-    if (call.by !== 'social' && this.rule(call.service, call.tool)) {
+    if (call.by !== 'social' && call.by !== 'duo' && this.rule(call.service, call.tool)) {
       Object.assign(item, { state: 'sent', done: at, standing: true, note: 'You allowed this kind for good.' })
       this.items.push(item)
       this.save()
@@ -155,9 +165,10 @@ export class Outbox {
     }
     // Dropped, or sent by another press, while the ones before it were on their way.
     if (i.state !== 'waiting') return false
-    const link = i.by !== 'agent' ? this.host.link(i.service, i.accountId, i.by) : null
+    const linked = i.by === 'app' || i.by === 'social'
+    const link = i.by === 'app' || i.by === 'social' ? this.host.link(i.service, i.accountId, i.by) : null
     const files = (i.files || []).map((f) => filesIn(f.path, path.dirname(f.path))[0])
-    if ((i.by !== 'agent' && (!link || link.rev !== i.rev)) || files.some((f, n) => f?.hash !== i.files![n].hash) || digestOf(i) !== i.digest) return end('failed', CHANGED)
+    if ((linked && (!link || link.rev !== i.rev)) || files.some((f, n) => f?.hash !== i.files![n].hash) || digestOf(i) !== i.digest) return end('failed', CHANGED)
     if (i.by === 'agent') return end('granted', 'The agent may send exactly this, once.')
     Object.assign(i, { state: 'sending', done: this.now })
     if (!this.save()) {
@@ -168,6 +179,13 @@ export class Outbox {
       const r = await this.host.send(structuredClone(i))
       return end(r.ok ? 'sent' : 'failed', r.text)
     } catch (e) {
+      if (e instanceof Newer) {
+        // Nothing left. It waits again as it is now, and the press that was meant for the old one is used up.
+        Object.assign(i, { payload: JSON.stringify(e.input), piece: e.piece, state: 'waiting', done: undefined, note: NEWER })
+        i.digest = digestOf(i)
+        this.save()
+        return false
+      }
       return e instanceof NotSent ? end('failed', e.message) : end('unsure', NO_WORD)
     }
   }
@@ -185,7 +203,7 @@ export class Outbox {
   /** This kind may go for good, from the thing in front of the person. It opens nothing for other tools or services. */
   allow(press: OutPress): boolean {
     const i = this.items.find((x) => x.id === press?.id && x.digest === press.digest)
-    if (!i || i.by === 'social' || i.what === 'money' || i.what === 'delete') return false
+    if (!i || i.by === 'social' || i.by === 'duo' || i.what === 'money' || i.what === 'delete') return false
     if (!this.rule(i.service, i.tool)) this.rules.push({ service: i.service, serviceName: i.serviceName, tool: i.tool, what: i.what, at: this.now })
     return this.save()
   }
@@ -201,6 +219,21 @@ export class Outbox {
     this.save()
   }
 
+  item(id: string): OutItem | undefined { return this.items.find((i) => i.id === id) }
+
+  /** After a start: for what was cut off while it left, `gave` may know whether it did. Null: nobody knows. */
+  settle(gave: (item: OutItem) => boolean | null): void {
+    let was = false
+    for (const i of this.items) {
+      if (i.state !== 'unsure' || i.note !== LOST) continue
+      const g = gave(i)
+      if (g === null) continue
+      Object.assign(i, g ? { state: 'sent', note: 'It had gone out before Ensemble closed.' } : { state: 'waiting', done: undefined, note: 'Ensemble closed before this was sent. Nothing left; it waits for you again.' })
+      was = true
+    }
+    if (was) this.save()
+  }
+
   /** A chat was deleted: what it still wanted to send does not go. */
   forget(chatId: string): void {
     const n = this.items.length
@@ -211,5 +244,9 @@ export class Outbox {
 
 /** Certain that nothing left this computer. */
 export class NotSent extends Error {}
+/** Nothing left either: the thing is not any more what was shown, and this is what it is now. */
+export class Newer extends Error {
+  constructor(readonly input: Record<string, unknown>, readonly piece: OutPiece) { super('changed') }
+}
 
 const nice = (s: string): string => s.replace(/^claude_ai_/i, '').replace(/[_-]+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase()) || s

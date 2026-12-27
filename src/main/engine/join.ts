@@ -512,7 +512,8 @@ export class Join implements JoinPart {
     if (result) {
       const mine: { why?: string } = {}
       const files = await this.host.bringIn(chat, { task: job.id, agent: 'Ensemble' }, async () => {
-        const r = await this.intoTheirs(job, chat)
+        // It may have waited its turn: a stop, or another press, counts.
+        const r = this.engine.jobs.get(job.id)?.state === 'ready' ? await this.intoTheirs(job, chat) : 'This job is not waiting to be taken any more. Nothing was changed.'
         if (typeof r === 'string') { mine.why = r; return null }
         return r
       })

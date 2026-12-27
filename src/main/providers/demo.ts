@@ -252,6 +252,9 @@ const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 /** The small question the demo knows the answer to. */
 const NEWSLETTER = /(?:^|\n)which day is best to send a newsletter\?\s*(?:$|\n)/i
 
+/** Asked in a shared project of the demo: hand these files to the other person under this name. */
+const GIVES = /(?:^|\n)Hand over ([^:\n]{1,200}): ([^\n<]{1,100})/
+
 export class DemoRuntime implements AgentRuntime {
   /** Folders whose failing test cannot be repaired by the scripted team. */
   private static stays = new Map<string, boolean>()
@@ -522,6 +525,12 @@ export class DemoRuntime implements AgentRuntime {
     return this.said('The page for week 48 is ready to print: **weekly-w48.html**. It has the total, each day, each shop and the best sellers.')
   }
 
+  /** "Hand over src: Name" in a shared project: the agent's own tool, and then the person's tray. */
+  private async gives(text: string): Promise<string> {
+    const [, files, title] = GIVES.exec(text)!
+    return this.said(await this.call('shared_work', { do: 'offer', title: title.trim(), files: files.split(/[ ,]+/).filter(Boolean), summary: 'Looked through and tried in the browser.' }))
+  }
+
   /** The saved steps of that job, through the same tool as a real agent. The app then really runs them. */
   private async handsOver(): Promise<string> {
     await this.think('What changes next time is the file. The rest can be saved.', 600)
@@ -662,7 +671,8 @@ export class DemoRuntime implements AgentRuntime {
             'Next, compare the first reveal, camera moves and sound cues against a typical upload. ' +
             'This demo used invented counts. No channel was opened, no footage was watched and no skill was saved.'
           )
-        } else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
+        } else if (this.isLead && GIVES.test(input.text)) last = await this.gives(input.text)
+        else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
         else if (this.isLead && isWeekly(input.text)) last = await this.weekly()
         else if (this.isLead) last = await this.leadTurn(input)
         else {
