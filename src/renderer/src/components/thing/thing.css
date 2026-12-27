@@ -89,7 +89,8 @@
   /* What else there is stays one press away. */
   .wb[data-step]:has(button[data-rv-title]) .wb-words { margin-right: 188px; }
   /* "As of 14:05" stays when the rest steps back, so the words leave room for it. */
-  .wb[data-step]:has([data-rv-bar] [data-stay]) .wb-words { margin-right: 268px; }
+  .wb[data-step]:has([data-rv-bar] [data-stay]) .wb-words { margin-right: 220px; }
+  .wb[data-step]:has([data-rv-bar] [data-stay][data-long]) .wb-words { margin-right: 268px; }
   .wb[data-step] [data-rv-bar] > button[data-rv-title] { display: flex; }
   .wb[data-step] [data-rv-bar] > button[data-rv-title] > span { display: none; }
   .wb[data-step] [data-rv-bar] > button[data-rv-title] > .rv-count { display: inline; }

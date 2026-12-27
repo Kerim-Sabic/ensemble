@@ -27,7 +27,7 @@ export function AsOf({ card, short, className }: { card: StayCard; short?: boole
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button type="button" data-stay={card.state} title={stayDetail(card, now)} aria-label={`${line}. ${stayDetail(card, now)}`} className={cn(className, off && !card.repairing && 'text-warn')}>
+        <button type="button" data-stay={card.state} data-long={(!short && line.length > 17) || undefined} title={stayDetail(card, now)} aria-label={`${line}. ${stayDetail(card, now)}`} className={cn(className, off && !card.repairing && 'text-warn')}>
           <Icon className={cn('size-3.5 shrink-0', card.state === 'busy' && 'animate-spin motion-reduce:animate-none')} strokeWidth={2} aria-hidden />
           <span className="tabular truncate">{short ? timeWords(card.asOf, now) : line}</span>
         </button>
