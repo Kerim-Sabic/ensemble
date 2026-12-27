@@ -47,6 +47,8 @@ import {
   type VaultNote,
   type WorktreeReview, type ResumedClips, type MovedMessage, attendedOnly, baseOf } from '@shared/types'
 import { incompleteReport, saysDone } from '@shared/outcome'
+import { endNotice } from '@shared/notice'
+import type { Thing } from '@shared/thing'
 import { goneOf, movedNote, moveScope, onlyFor, plainFiles, rootOf, stopsAny, type MoveScope } from '@shared/move'
 import { Moves, type MoveEntry } from './moves'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
@@ -131,6 +133,7 @@ import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceF
 import { boxLine } from '@shared/timebox'
 import { jobWords } from '@shared/own-work'
 import { sameRequest } from '@shared/join'
+import { YouDecide } from './you-decide'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
 import { Undo, undoWorkerFile, type Work } from './undo'
@@ -252,7 +255,8 @@ export interface HubHost {
   trial?: boolean
   mica: boolean
   emit(ev: HubEvent): void
-  notify(title: string, body: string, target: { chatId: string; accountId?: string }): void
+  /** `more.look`: a still picture to show with it. `more.done`: it is good news, and sounds like it. */
+  notify(title: string, body: string, target: { chatId: string; accountId?: string }, more?: { look?: string; done?: boolean }): void
   isFocused(): boolean
   /** Puts a file into the recycle bin; rejects when it cannot. Absent in terminal tests. */
   trash?(at: string): Promise<void>
@@ -305,6 +309,13 @@ const REVIEW_TALK = /\b(?:clips?|videos?|references?|footage|review(?:s|ed|ing)?
 const CONTINUE = /^\s*(?:please[ ,]+)?(?:continue|carry on|go on|keep going|resume|proceed|pick (?:it )?up|go ahead|nastavi)(?:\s+(?:where (?:you|we|they) left off|the (?:work|tasks)))?(?:[ ,]+please)?[.!\s]*$/i
 /** Signs that an agent's process died, as opposed to the agent failing at its work. */
 /** What the lead is told when the person hands its work over. */
+/** What a permission is about, in one line that still says something when the card is gone. */
+const permissionWords = (it: Extract<Item, { kind: 'permission' }>): string => {
+  const command = (it.input as { command?: unknown } | undefined)?.command
+  const more = typeof command === 'string' ? command : it.toolName === 'ExitPlanMode' ? '' : it.detail || ''
+  return more && !it.title.includes(more) ? truncate(`${it.title}: ${more.replace(/\s+/g, ' ')}`, 200) : it.title
+}
+
 const awayNote = (until: number | null): string =>
   `<away>\nThe person has handed this work over and is not here${until ? ` until about ${jobClock(until)}` : ' for now'}. Finish it without them. When you ask something, put the choice you recommend first and mark it as recommended: it is taken if nobody answers and it can be changed later. What costs money, sends, deletes or opens something waits for them: go on with the rest, and list at the end what waits.\n</away>`
 
@@ -1041,6 +1052,7 @@ export class Hub implements SessionHost {
       busy: () => [...this.sessions.values()].some((x) => x.busy && !x.chat.watchId),
       handTo: (w, title, body, accountId) => this.watchHand(w, title, body, accountId),
       teamBusy: () => this.watchTeamBusy(),
+      cwdOf: (id) => this.chats.get(id)?.cwd,
       button: (id, signal) => pressByClock(this.buttons, id, signal),
       github: new Github(host.demo),
       ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
@@ -1114,6 +1126,7 @@ export class Hub implements SessionHost {
         return this.engine.waits(chat.id) ? { ...u, tasks: Math.max(1, u.tasks) } : u
       },
       started: (chat) => this.engine.goal(chat),
+      left: (chat, why, ref) => void (chat.youDecide && this.engine.aside(chat.id, { at: Date.now(), question: truncate(why.replace(/\s+/g, ' '), 200), how: 'set-aside', itemId: ref, kind: 'fork' })),
       handedOver: (chat) => !!this.engine.jobOf(chat.id)?.away,
       sweep: (chat) => this.sweepStale(chat),
       changed: (chat, checkpoint) => {
@@ -1995,6 +2008,7 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
+    this.decide.forget(id)
     this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
@@ -2504,10 +2518,10 @@ export class Hub implements SessionHost {
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
     // A quick reply has the short briefing and no tools. What the person asked to have always done still goes with it.
-    if (session.briefReply) return this.savedPreferences(session.chat)
+    if (session.briefReply) return [this.savedPreferences(session.chat), session.chat.youDecide ? this.decide.note(session.chat) : ''].filter(Boolean).join('\n') || undefined
     const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
     const ctx = this.briefingContext(session.chat, session.account, hasTools)
-    const text = turnContext(session.direct ? { ...ctx, teammates: [], spawn: 0 } : ctx)
+    const text = [turnContext(session.direct ? { ...ctx, teammates: [], spawn: 0 } : ctx), this.decide.note(session.chat)].filter(Boolean).join('\n')
     if (!text) return undefined
     const mark = createHash('sha1').update(text).digest('hex').slice(0, 16)
     if (this.contextSent.get(session.key) === mark) return undefined
@@ -4162,6 +4176,10 @@ export class Hub implements SessionHost {
     return `${session.account.name}'s account has used up its allowance for the strongest model. Carrying on with ${label}.`
   }
 
+  answersItself(session: AgentSession): boolean {
+    return !!session.chat.youDecide && this.engine.on && !this.engine.away?.lets(session.chat.id)
+  }
+
   onAttention(session: AgentSession, what: string): void {
     if (this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(what, session.chat.title, { chatId: session.chat.id, accountId: session.account.id })
@@ -4351,6 +4369,11 @@ ${task.brief}`.slice(0, 3000)
     if (attachments.some(f => f.nativeAudioFor) && !session.mediaOff && (!heard.audio || heard.audio.model !== session.runningModel)) {
       this.send(req)
       return 'sent'
+    }
+    if (req.typed) {
+      this.decide.heard(chat, req.typed)
+      // Heard once, also when it could not reach the reply under way and is sent like any other.
+      req = { ...req, typed: undefined }
     }
     const spots = this.results.noteOf(req.marks)
     const along = readAlong(req.along)
@@ -4865,6 +4888,7 @@ ${task.brief}`.slice(0, 3000)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
     if (channel || studying) this.wants(this.session(chat, account), 'channel_study')
+    if (!control && req.typed) this.decide.heard(chat, req.typed)
     // Signal the accepted explicit send before recovery or provider startup.
     if (launch && this.settings.launchAnimation !== false) this.emit({ type: 'crazy-launch', chatId: chat.id })
     // The team was cut short and you say "continue": everything that was under way is picked up.
@@ -6822,6 +6846,7 @@ ${task.brief}`.slice(0, 3000)
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void {
     // Read first: what the turn was may be moved to someone else as it is settled.
     const facts = this.studyFacts(session, pending)
+    if (this.engine.on) this.decide.read(session, pending, ev)
     try {
       this.settleTurn(session, pending, ev)
     } finally {
@@ -6970,7 +6995,7 @@ ${task.brief}`.slice(0, 3000)
     if (!this.chats.has(chat.id)) return
     // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
     const own = this.own.turnEnded(session, pending, ev)
-    const goesOn = this.engine.turnEnd(session, pending, ev) || own
+    const goesOn = [this.engine.turnEnd(session, pending, ev), own, this.decide.goesOn(session, pending, ev)].some(Boolean)
     if (own) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
     if (pending.taskId) {
       const task = this.findTask(chat.id, pending.taskId)
@@ -7067,13 +7092,20 @@ ${task.brief}`.slice(0, 3000)
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && !mending && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn || (mending && ev.status === 'done'))
     const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
-    if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
-      this.host.notify(
-        ev.status === 'done' ? `${session.account.name} finished` : `${session.account.name} stopped with a problem`,
-        truncate((ev.resultText || ev.error || chat.title).replace(/\s+/g, ' '), 160),
-        { chatId: chat.id, accountId: session.account.id },
-      )
+    if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) this.sayEnded(session, ev)
+  }
+
+  /** A notice that work has ended says what came of it, with its picture (shared/notice.ts): looked up a moment later, once the record of the reply is written. */
+  private sayEnded(session: AgentSession, ev: TurnEnd): void {
+    const { chat, account } = session
+    const since = Date.now() - Math.max(0, ev.durationMs || 0) - 5_000
+    const say = (thing: Thing | null): void => {
+      if (this.host.isFocused() || !this.chats.has(chat.id)) return
+      const n = endNotice({ who: account.name, ok: ev.status === 'done', text: ev.resultText || ev.error || '', chat: chat.title, since, thing })
+      this.host.notify(n.title, n.body, { chatId: chat.id, accountId: account.id }, { look: n.look, done: ev.status === 'done' })
     }
+    if (ev.status !== 'done' || this.lead(chat)?.id !== account.id) return say(null)
+    setTimeout(() => void this.things.one(chat.id).then(say, () => say(null)), 700)
   }
 
   /** Hands a finished task's report to whoever assigned it, waking them if idle. */
@@ -10800,15 +10832,23 @@ ${task.brief}`.slice(0, 3000)
         if (text) this.auto.finish(chat, { text, doneWhen: 'Everything that was asked for is done and was checked.' }, note, job.cause)
       },
       answer: (ask, answers, how, note) => {
-        const s = this.asks.get(ask.requestId)?.session
-        s?.patch(ask.itemId, { decided: how })
-        if (ask.kind === 'permission') this.respondPermission(ask.requestId, 'deny', note)
-        else this.respondQuestion(ask.requestId, answers)
+        const open = this.asks.get(ask.requestId)
+        open?.session.patch(ask.itemId, { decided: how })
+        if (ask.about === 'post') this.respondSocial(ask.requestId, false)
+        else if (ask.about === 'parallel') this.respondParallel(ask.requestId, 0)
+        else if (ask.about === 'plan' && how === 'default') this.respondPermission(ask.requestId, 'allow')
+        else if (open?.kind === 'permission') {
+          this.asks.delete(ask.requestId)
+          open.resolve({ decision: 'deny', note, auto: true, left: true })
+          // Claude reads the words with the refusal. The others are only told no, so they get them as a note.
+          if (note && open.session.account.provider !== 'claude') open.session.nudge(note)
+        } else this.respondQuestion(ask.requestId, answers)
       },
       tell: (chatId, title, body) => {
         const chat = this.chats.get(chatId)
         if (chat) this.tell(title, body, chat, this.lead(chat)?.id)
       },
+      goalAnswered: (chat) => this.auto.userSpoke(chat),
     }
   }
 
@@ -10828,12 +10868,13 @@ ${task.brief}`.slice(0, 3000)
   private chatNow(chat: Chat): ChatNow {
     const asks: AskNow[] = []
     for (const [requestId, a] of this.asks) {
-      if (a.session.chat.id !== chat.id || (a.kind !== 'question' && a.kind !== 'permission')) continue
+      if (a.session.chat.id !== chat.id) continue
       const it = a.session.items.findLast((i) => i.id === a.itemId)
       if (it?.kind !== 'question' && it?.kind !== 'permission' && it?.kind !== 'signin') continue
       asks.push({
         requestId, itemId: it.id, agentId: a.session.account.id, taskId: a.session.currentTaskId, kind: it.kind, at: it.ts,
-        what: it.kind === 'question' ? it.questions.map((q) => q.question).join(' ') : it.kind === 'permission' ? it.title : `Sign in to ${it.site}`,
+        what: it.kind === 'question' ? it.questions.map((q) => q.question).join(' ') : it.kind === 'permission' ? permissionWords(it) : `Sign in to ${it.site}`,
+        ...(a.kind === 'social' ? { about: 'post' as const } : a.kind === 'parallel' ? { about: 'parallel' as const } : it.kind === 'permission' && it.toolName === 'ExitPlanMode' ? { about: 'plan' as const } : {}),
         ...(it.kind === 'question' ? { questions: it.questions } : {}),
       })
     }
@@ -10869,16 +10910,34 @@ ${task.brief}`.slice(0, 3000)
     }
   }
 
-  /** "You decide": questions in this chat that can be changed later are answered by the app, and listed. */
+  /** "You decide" (you-decide.ts): questions in this chat that can be changed later are answered by the app, and listed. */
   setYouDecide(chatId: string, on: boolean): Chat {
     const chat = this.need(chatId)
-    if (on) chat.youDecide = true
-    else delete chat.youDecide
+    // Nobody watches those, and what they may do is settled when they are made.
+    if (chat.watchId || !!chat.youDecide === on) return chat
+    if (on) {
+      chat.youDecide = true
+      delete chat.asksAgain
+    } else {
+      delete chat.youDecide
+      chat.asksAgain = true
+    }
     this.saveChats()
     this.emit({ type: 'chat', chat })
     if (on) this.engine.asked(chatId)
+    // Those at work hear it now, the others with their next turn. The scripted team reads its turns word for word.
+    if (!this.host.demo || this.contextInDemo) for (const s of this.sessionsOf(chatId)) if (s.busy && !s.account.spawned?.parallel) s.nudge(this.decide.note(chat))
     return chat
   }
+
+  private readonly decide = new YouDecide({
+    set: (chat, on) => void this.setYouDecide(chat.id, on),
+    lead: (chat) => this.lead(chat),
+    asides: (chatId) => this.engine.jobOf(chatId)?.asides || [],
+    aside: (chatId, aside) => this.engine.aside(chatId, aside),
+    wake: (chatId, agentId, text) => this.engine.host.wake({ chatId, agentId }, text),
+    judge: (system, prompt) => this.host.demo ? Promise.resolve('') : this.askLight(system, prompt, { model: 'sonnet', timeoutMs: 45_000 }),
+  })
 
   private closing?: Promise<void>
 

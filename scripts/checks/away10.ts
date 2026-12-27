@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import { leaveCheck, type LeaveFacts } from '../../src/main/engine/leave-check'
-import { defaultFor, pace } from '../../src/main/engine/resume'
+import { pace } from '../../src/main/engine/resume'
+import { defaultFor } from '../../src/shared/decide'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
 import { handsOver, type Job } from '../../src/shared/job'
@@ -163,7 +164,7 @@ async function deciding(c: Ctx, hub: Hub): Promise<void> {
   const reply = await hub.engine.api.jobAnswer(r.job()!.id, green.itemId, 'Blue')
   await c.until('told', () => r.program(r.lead).heard.length > heard)
   const told = r.program(r.lead).heard.at(-1)!
-  same('away: their answer in the morning goes to the lead, with what was chosen before, and the job goes on', [reply.ok, /Their answer: Blue/.test(told), /chosen for them then: Green/.test(told), r.job()!.state], [true, true, true, 'working'])
+  same('away: their answer in the morning goes to the lead, with what was chosen before, and the job goes on', [reply.ok, /Their answer: Blue/.test(told), /What was chosen then: Green/.test(told), r.job()!.state], [true, true, true, 'working'])
   await hub.engine.api.jobAnswer(r.job()!.id, green.itemId, 'Blue')
   await wait(40)
   same('away: the same answer pressed twice is sent once', r.program(r.lead).heard.length, heard + 1)
@@ -184,7 +185,7 @@ async function deciding(c: Ctx, hub: Hub): Promise<void> {
   void s2.askPermission(publish()).then(() => { answered = true })
   void s2.askQuestion([{ question: 'Delete the old pictures?', options: [{ label: 'Yes' }, { label: 'No' }] }] as never, on).then(() => { answered = true })
   await wait(200)
-  same('away: who is here still gives every permission and every lasting answer themselves', [answered, y.job()!.asides.length], [false, 1])
+  same('away: with "You decide" on not even they are asked: a permission and a lasting answer are set aside at once', [answered, y.job()!.asides.map((a) => a.how)], [true, ['default', 'set-aside', 'set-aside']])
 
   // Rights.
   const e = room(hub, 'Rights', 'edits')
@@ -277,5 +278,23 @@ async function back(c: Ctx, hub: Hub, dir: string): Promise<void> {
   await c.until('the repair is taken up', () => kept.program(kept.lead).heard.length > seen)
   check('away: a repair cut short by the close is looked at first, once', /does not hold, and it was being repaired/.test(kept.program(kept.lead).heard.at(-1)!) && !fixed.repair?.how)
   for (const r of [given, kept, no]) hub2.stop(r.chat.id)
+
+  // Nothing is left but a report, and its reader is out of allowance: the line over the message box has something to say.
+  const h = room(hub2, 'Only a report')
+  hub2.updateSettings({ handover: false })
+  for (const a of hub2.accounts.accounts) if (a.id !== h.lead.id && a.id !== h.mate.id) a.enabled = false
+  said(hub2, h, 'Count the stock.')
+  await c.until('at work', () => !!h.program(h.lead)?.heard.length)
+  hub2['assign'](h.chat, h.lead, { to: h.mate.name, title: 'Count it', brief: 'Count the stock. Say what you find.', worktree: false })
+  await c.until('the mate has it', () => !!h.program(h.mate)?.heard.length)
+  h.program(h.lead).say({ type: 'usage', usage: { session: { utilization: 1, resetsAt: Date.now() + 3 * 3600e3, status: 'rejected' } } } as never)
+  h.program(h.lead).finish('It is being counted.')
+  await wait(50)
+  const read = h.program(h.lead).heard.length
+  h.program(h.mate).finish('Outcome: done. There are 12.')
+  const says = (): string => hub2.chats.get(h.chat.id)?.standing?.wait?.says || ''
+  await c.until('it says so', () => h.job()?.waiting?.on === 'refill' && !!says(), 6000)
+  check('away: only a report is held back for allowance: the job waits for the refill, and the chat says whose and until when', new RegExp(`^${h.lead.name} is out of allowance\\. Goes on by itself at `).test(says()) && h.program(h.lead).heard.length === read, says())
+  hub2.stop(h.chat.id)
   void hub2.dispose().catch(() => undefined)
 }

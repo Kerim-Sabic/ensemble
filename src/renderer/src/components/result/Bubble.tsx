@@ -1,11 +1,13 @@
 // The small bubble at a pin: what should change, in words, and a few controls that change the page at once so the
 // person sees it before asking for it. It holds no state of its own: every keystroke goes to the pins it is about.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeftRight, Check, Crop, Minus, Plus, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, Check, Crop, Minus, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import type { Box } from '@shared/preview'
 import { cn } from '@/lib/util'
-import { Kbd, Tip } from '../ui'
-import { cropped, empty, isLight, kindOf, offers, parseColor, placeBubble, resized, shortValue, step, toHex, wordsOf, type Area, type Pin, type Quick } from './logic'
+import { Light } from '../chat/composer/VoiceCard'
+import { Kbd, Spinner, Tip } from '../ui'
+import { cropped, empty, isLight, kindOf, offers, parseColor, placeBubble, resized, said, shortValue, step, toHex, wordsOf, type Area, type Pin, type Quick } from './logic'
+import { VoiceLevel, type Speaking } from './Speak'
 import { SwapPanel, type Swap } from './SwapPanel'
 
 const WIDTH = 304
@@ -13,7 +15,7 @@ const WIDTH = 304
 const BASIC = ['#dc2626', '#16a34a', '#2563eb', '#f59e0b', '#ffffff', '#111111']
 
 export function Bubble({
-  chatId, pins, cropping, anchor, stage, keepBottom, colors, onChange, onCrop, onKeep, onSend, onRemove, onClose,
+  chatId, pins, cropping, anchor, stage, keepBottom, colors, speaking, onChange, onCrop, onKeep, onSend, onRemove, onClose,
 }: {
   chatId: string
   /** The pins it is about: one, or several picked with Shift. */
@@ -26,6 +28,7 @@ export function Bubble({
   keepBottom: number
   /** The page's own colours. */
   colors: string[]
+  speaking: Speaking
   onChange(patch: { text?: string; tried?: Record<string, string | null>; words?: string; swap?: Swap | null; crop?: Box | null }): void
   onCrop(): void
   onKeep(): void
@@ -39,6 +42,9 @@ export function Bubble({
   const [swapping, setSwapping] = useState(false)
   const first = pins[0]
   const at = first.at
+  const hears = speaking.state.mic === 'on' && speaking.state.to.includes(first.id)
+  // Somebody who talks needs room for the page, not for controls: those are one press away.
+  const [small, setSmall] = useState(speaking.state.mic !== 'off')
   const w = Math.min(WIDTH, stage.w - 16)
   useLayoutEffect(() => {
     const el = box.current
@@ -64,6 +70,25 @@ export function Bubble({
   const current = parseColor(now(target))
   const swatches = [...new Set([...colors.slice(0, 4), ...BASIC])].slice(0, 8)
   const words = first.words ?? at?.text ?? ''
+  const quick = element && Object.entries(can).some(([k, on]) => on && k !== 'words')
+  const wish = said(first)
+  // Words that arrive while the caret stands in the middle do not carry it away.
+  const field = useRef<HTMLTextAreaElement>(null)
+  const caret = useRef<[number, number] | null>(null)
+  const typed = useRef(false)
+  useLayoutEffect(() => {
+    const el = field.current
+    if (!el || typed.current) { typed.current = false; return }
+    if (caret.current && document.activeElement === el) el.setSelectionRange(...caret.current)
+    else el.scrollTop = el.scrollHeight
+  }, [wish])
+  // Every thing that is picked can be typed about at once, also the second one after the first.
+  const which = pins.map((p) => p.id).join()
+  useLayoutEffect(() => {
+    const el = field.current
+    el?.focus({ preventScroll: true })
+    el?.setSelectionRange(el.value.length, el.value.length)
+  }, [which])
   const anyTried = Object.keys(first.tried).length > 0 || (first.words !== undefined && first.words !== at?.text) || !!first.swap || cropped(first.crop)
   // Opened again to change what it says, not to add it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -102,13 +127,14 @@ export function Bubble({
 
       <div className="px-2.5">
         <textarea
-          autoFocus
+          ref={field}
           aria-label="What should change?"
-          placeholder={can.picture ? 'What should change in this picture?' : 'What should change?'}
-          value={first.text}
+          placeholder={hears ? 'Say what should change' : can.picture ? 'What should change in this picture?' : 'What should change?'}
+          value={wish}
           maxLength={2000}
           rows={2}
-          onChange={(e) => onChange({ text: e.target.value })}
+          onChange={(e) => { typed.current = true; onChange({ text: e.target.value }) }}
+          onSelect={(e) => { const t = e.currentTarget; caret.current = t.selectionEnd < t.value.length ? [t.selectionStart, t.selectionEnd] : null }}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
             if (e.shiftKey) return
@@ -116,11 +142,11 @@ export function Bubble({
             if (e.ctrlKey || e.metaKey) onSend()
             else onKeep()
           }}
-          className="selectable block max-h-28 min-h-[52px] w-full resize-none rounded-[9px] bg-surface-2 px-2.5 py-2 text-[13px] leading-[1.45] text-ink outline-none placeholder:text-ink-4 shadow-[inset_0_0_0_1px_var(--line)] focus:shadow-[inset_0_0_0_1.5px_var(--action)]"
+          className="selectable field-sizing-content block max-h-28 min-h-[52px] w-full resize-none rounded-[9px] bg-surface-2 px-2.5 py-2 text-[13px] leading-[1.45] text-ink outline-none placeholder:text-ink-4 shadow-[inset_0_0_0_1px_var(--line)] focus:shadow-[inset_0_0_0_1.5px_var(--action)]"
         />
       </div>
 
-      {element && (
+      {element && !small && (
         <div className="flex flex-col gap-1.5 px-2.5 pt-2" data-rv-quick>
           {can.picture && !many && (
             <>
@@ -181,7 +207,11 @@ export function Bubble({
 
       <div className="flex h-10 items-center gap-2 pr-2 pl-3">
         <span className="min-w-0 flex-1 truncate text-[11px] text-ink-3">
-          {anyTried ? (
+          {hears ? (
+            <span className="flex items-center gap-2 pl-0.5 text-[11.5px] text-ink-2" data-rv-hears><Light /><VoiceLevel from={speaking.onLevel} /> Listening</span>
+          ) : first.due ? (
+            <span className="flex items-center gap-2 text-[11.5px] text-ink-2"><Spinner className="size-3" /> Writing it down</span>
+          ) : anyTried ? (
             <button onClick={() => onChange({ tried: Object.fromEntries(Object.keys(first.tried).map((k) => [k, null])), words: at?.text ?? '', swap: null, crop: null })} className="rv-focus rounded font-medium text-ink-2 hover:text-ink">
               Put it back
             </button>
@@ -189,6 +219,11 @@ export function Bubble({
             <span className="flex items-center gap-1"><Kbd>Enter</Kbd> {again ? 'keeps' : 'adds'} <Kbd className="ml-1">Ctrl Enter</Kbd> sends</span>
           )}
         </span>
+        {small && quick && (
+          <Tip label="Size, colour and more" side="top">
+            <button aria-label="Size, colour and more" onClick={() => setSmall(false)} className="rv-focus grid size-7 place-items-center rounded-[8px] text-ink-3 hover:bg-hover hover:text-ink"><SlidersHorizontal className="size-3.5" /></button>
+          </Tip>
+        )}
         <button onClick={onKeep} className="rv-focus h-7 rounded-[8px] bg-ink px-3 text-[12.5px] font-medium text-inverse hover:opacity-90">
           {again ? 'Done' : 'Add'}
         </button>

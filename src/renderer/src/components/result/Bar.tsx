@@ -143,8 +143,10 @@ function Title({ result, current, old, tiny, onPick }: { result: ResultState; cu
     <>
     {mark}
     <List trigger={
-      <button className="rv-focus no-drag flex h-7 min-w-0 items-center gap-2 rounded-[8px] pr-1.5 pl-2 hover:bg-hover data-[state=open]:bg-hover" data-rv-title title={current.title} aria-label={`${current.title}. ${shown.length} things on show`}>
+      <button data-steps-back className="rv-focus no-drag flex h-7 min-w-0 items-center gap-2 rounded-[8px] pr-1.5 pl-2 hover:bg-hover data-[state=open]:bg-hover" data-rv-title title={current.title} aria-label={`${current.title}. ${shown.length} things on show`}>
         {inner}
+        {/* Under a headline of its own the name is not said twice: then this is what the arrow opens. */}
+        <em className="rv-count tabular">{shown.length} things</em>
         <ChevronDown className="size-3.5 shrink-0 text-ink-3" />
       </button>
     }>
@@ -162,7 +164,7 @@ function Size({ size, scale, narrow, onSize }: { size: SizeKey; scale: number; n
   const small = scale < 0.995 ? `${Math.round(scale * 100)}%` : ''
   return (
     <Menu align="end" trigger={
-      <button aria-label={`Size: ${at.name}, ${at.hint}${small && `, shown at ${small}`}`} data-rv-size={size} className={cn(QUIET, 'pr-1.5')}>
+      <button data-steps-back aria-label={`Size: ${at.name}, ${at.hint}${small && `, shown at ${small}`}`} data-rv-size={size} className={cn(QUIET, 'pr-1.5')}>
         <at.icon className="size-4" strokeWidth={1.9} />
         {!narrow && <span>{at.name}</span>}
         {!narrow && small && <span className="tabular font-normal text-ink-3">{small}</span>}
@@ -183,7 +185,7 @@ function More({ result, current, page, onReload, onOnline, onStop }: {
   const out = current.url || current.full
   const running = result.run && (result.run.state === 'running' || result.run.state === 'starting') ? result.run : null
   return (
-    <Menu align="end" width={250} trigger={<button aria-label="More" data-rv-more className="rv-focus no-drag grid size-7 shrink-0 place-items-center rounded-[8px] text-ink-2 hover:bg-hover hover:text-ink data-[state=open]:bg-hover"><MoreHorizontal className="size-4" /></button>}>
+    <Menu align="end" width={250} trigger={<button data-steps-back aria-label="More" data-rv-more className="rv-focus no-drag grid size-7 shrink-0 place-items-center rounded-[8px] text-ink-2 hover:bg-hover hover:text-ink data-[state=open]:bg-hover"><MoreHorizontal className="size-4" /></button>}>
       {pageish(current) && <MenuItem icon={<RotateCw className="size-4" />} disabled={!page} onSelect={onReload}>Load again</MenuItem>}
       {out && <MenuItem icon={<ExternalLink className="size-4" />} onSelect={() => void (current.url ? api.openExternal(current.url) : api.openPath(current.full!))}>{pageish(current) ? 'Open in the browser' : 'Open'}</MenuItem>}
       {current.full && <MenuItem icon={<FolderOpen className="size-4" />} onSelect={() => void api.showInFolder(current.full!)}>Show in folder</MenuItem>}

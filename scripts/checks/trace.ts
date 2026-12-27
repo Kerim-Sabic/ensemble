@@ -5,6 +5,7 @@ import type { Ctx } from './ctx'
 import { TRACE_KEEP_FILES, Tracer } from '../../src/main/trace'
 import { admitted, commandOf, doubtsOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, exitOf, factsOf, gapsIn, goalEvidence, inputLine, pathsOf, proofOf, redact, replySpan, runOf, runPassed, runSummary, runVerdict, type TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
+import { JOIN_NOTE } from '../../src/shared/join'
 
 // The execution trace and the evidence drawn from it.
 export default async function (c: Ctx): Promise<void> {
@@ -502,6 +503,30 @@ export default async function (c: Ctx): Promise<void> {
     } else check("a moved agent's turn is recorded on the account it moved to", false, 'the demo team has no ChatGPT account')
   }
 
+  // A report that reaches the lead after it has put the work together is read, and nothing is done over. Each round
+  // over again wrote the same files again, and at the third the app stopped the reply for going in circles: a finished
+  // answer was then on record as interrupted. It takes reports that arrive one by one, as on a slow computer, so two
+  // are handed over here, each as the picture is written.
+  {
+    const late = hub.createChat({ cwd: c.work })
+    const at = hub['session'](late, lead)
+    const guard = at['loops']
+    const record = guard.record.bind(guard)
+    let reports = 0
+    let written = 0
+    guard.record = (name, input, failed, spare, wait) => {
+      if (name === 'Write' && /hero\.svg$/.test(String((input as { file_path?: unknown } | undefined)?.file_path))) {
+        written++
+        if (reports < 2 && at['runtime']!.steer!({ text: `${JOIN_NOTE}\n\n<task-result id="t${3 + reports}" title="Create the hero illustration">Done.</task-result>`, ref: `late${reports}`, origin: { kind: 'peer', name: 'the team' } })) reports++
+      }
+      return record(name, input, failed, spare, wait)
+    }
+    hub.send({ chatId: late.id, to: leadId, text: request })
+    await c.until('the team to finish beside late reports', () => hub.openChat(late.id).states.every((s) => s.phase === 'idle' && !s.queued) && !hub.tasksOf(late.id).some((t) => t.status === 'running' || t.status === 'queued') && c.rows(late).some((i) => i.kind === 'turn') && c.rows(late).some((i) => i.kind === 'assistant' && /tests pass/i.test(i.text)), 90_000)
+    const turns = c.rows(late).flatMap((i) => (i.kind === 'turn' ? [i.status] : []))
+    const stops = c.rows(late).flatMap((i) => (i.kind === 'notice' && /stopped this reply/.test(i.text) ? [i.text] : []))
+    check('a report read after the work is put together does not have it done over: the files are written once and the reply ends done', reports >= 1 && written === 1 && !stops.length && turns.every((s) => s === 'done'), JSON.stringify({ reports, written, turns, stops }))
+  }
   same('tracing never failed during these runs', hub.tracer.failures, 0)
 
   async function hasWriteNow(chatId: string): Promise<boolean> {

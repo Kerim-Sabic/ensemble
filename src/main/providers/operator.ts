@@ -321,7 +321,7 @@ export class OperatorRuntime implements AgentRuntime {
         .then(async (r) => {
           if (ctrl.signal.aborted || ended) return
           const approved = r.decision === 'allow' || r.decision === 'always'
-          decisions.push({ title: a.title, site: w.site, answer: approved ? 'approved' : 'declined', by: r.auto ? 'full access, checked by a second model' : 'you, in Ensemble', at: Date.now() })
+          decisions.push({ title: a.title, site: w.site, answer: approved ? 'approved' : 'declined', by: r.left ? 'nobody, it is on your list' : r.auto ? 'full access, checked by a second model' : 'you, in Ensemble', at: Date.now() })
           view.approval = undefined
           view.status = 'working'
           view.now = approved ? 'Carrying on' : 'Stopping that action'

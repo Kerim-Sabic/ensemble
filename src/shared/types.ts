@@ -234,6 +234,8 @@ export interface Settings {
   keepRunning: boolean
   /** Work and its result open beside the chat by themselves when there is room. Absent is on. */
   autoStage?: boolean
+  /** At the end of a job the files, the code and the checks stand open in the answer instead of behind one line. Absent is off. */
+  showDetails?: boolean
   /** Ctrl+Shift+Space brings the window up from anywhere. */
   globalHotkey: boolean
   launchAtLogin: boolean
@@ -386,6 +388,8 @@ export interface Chat {
   snippet?: string
   /** "You decide": the app answers questions that can be changed later by itself, and lists what it chose. */
   youDecide?: true
+  /** "You decide" was on in this chat and was taken back: the agents are told once more that they may ask. */
+  asksAgain?: true
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
   /** Set when the lead changed mid-chat. The new lead is caught up with its next message. */
@@ -1529,6 +1533,11 @@ export interface SendRequest {
   first?: true
   /** The person wants this ready in about so many minutes (Chat.timeBox). */
   readyIn?: number
+  /**
+   * What the person typed themselves, without what they pasted or the app added. Set only by a box they write in. It is
+   * the one thing that can switch "You decide" on or off by words (src/main/you-decide.ts).
+   */
+  typed?: string
 }
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'

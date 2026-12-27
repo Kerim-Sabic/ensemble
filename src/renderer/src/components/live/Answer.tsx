@@ -5,6 +5,7 @@ import { Hand } from 'lucide-react'
 import { accentVars } from '@/lib/util'
 import { useStore } from '@/store'
 import { askWords } from '@/lib/stage'
+import { plainAsk } from '@shared/plain-ask'
 import { Button } from '../ui'
 import { fitsOneLine, PermissionAnswers, PermissionCard, QuestionCard, SignInCard } from '../chat/Cards'
 import { askLine, goToAsk, useAsk, useAskPlace, type Asked } from './asks'
@@ -15,7 +16,7 @@ export function AnswerCard({ chatId, accountId, item }: { chatId: string; accoun
   const account = useStore((s) => s.members[accountId])
   return (
     <div style={accentVars(account?.accent)}>
-      {item.kind === 'permission' ? <PermissionCard item={item} /> : item.kind === 'question' ? <QuestionCard item={item} accountId={accountId} /> : <SignInCard item={item} chatId={chatId} accountId={accountId} />}
+      {item.kind === 'permission' ? <PermissionCard item={item} chatId={chatId} about /> : item.kind === 'question' ? <QuestionCard item={item} accountId={accountId} /> : <SignInCard item={item} chatId={chatId} accountId={accountId} />}
     </div>
   )
 }
@@ -26,16 +27,18 @@ export function NeedLine({ chatId }: { chatId: string }) {
   const place = useAskPlace(ask?.accountId)
   if (!ask || place !== 'line') return null
   const { item } = ask
-  const command = item.kind === 'permission' && item.input && typeof item.input === 'object' ? (item.input as { command?: unknown }).command : undefined
-  const direct = item.kind === 'permission' && fitsOneLine(item)
+  const root = useStore.getState().chats.find((c) => c.id === chatId)?.cwd
+  const plain = item.kind === 'permission' ? plainAsk(item.toolName, item.input, root ? [root] : []) : undefined
+  const direct = item.kind === 'permission' && fitsOneLine(item, plain!)
+  // Sure of it: in words. Otherwise the command itself, and answered here only when all of it is in the line.
+  const command = plain && !plain.sure && plain.of === 'command' ? plain.exact : ''
+  const says = command || (plain?.sure ? plain.says : askLine(item))
   return (
     <div className="ld-need" role="status">
       <Hand aria-hidden className="size-4 shrink-0 text-warn" strokeWidth={2} />
       <span className="ld-need-words">
         <b>{askWords(ask.name, item.kind)}</b>
-        <span className={typeof command === 'string' ? 'font-mono text-[11.5px]' : undefined} title={typeof command === 'string' ? command : askLine(item)}>
-          {typeof command === 'string' ? command : askLine(item)}
-        </span>
+        <span className={command ? 'font-mono text-[11.5px]' : undefined} title={plain?.exact || says}>{says}</span>
         {ask.more > 0 && <span>and {ask.more} more waiting</span>}
       </span>
       <span className="ld-need-acts">

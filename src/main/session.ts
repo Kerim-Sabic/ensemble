@@ -197,6 +197,8 @@ export interface SessionHost {
    */
   retryNote(session: AgentSession, pending: Pending, ev: TurnEnd): string | null
   onAttention(session: AgentSession, what: string): void
+  /** The app answers this agent's next request itself, at once. */
+  answersItself?(session: AgentSession): boolean
   /** A request is about to be shown: what a restart needs to find this chat and agent again goes to disk first. */
   beforeAsk?(session: AgentSession): void
   /** An unattended run's request that can still be answered after a restart (src/main/guard.ts): nobody waits on it. */
@@ -253,7 +255,7 @@ export interface SessionHost {
 
 /** A question to the person that is still on screen. `expire` settles it as dismissed. */
 export type OpenAsk = { session: AgentSession; itemId: string; expire(): void } & (
-  | { kind: 'permission'; resolve(r: { decision: PermissionDecision; note?: string }): void }
+  | { kind: 'permission'; resolve(r: { decision: PermissionDecision; note?: string; auto?: boolean; left?: boolean }): void }
   | { kind: 'social'; resolve(approve: boolean): void }
   | { kind: 'parallel'; resolve(count: number): void }
   | { kind: 'question'; resolve(r: Record<string, string> | null): void }
@@ -362,7 +364,8 @@ export class AgentSession implements RuntimeHost {
   private idleTimer: NodeJS.Timeout | null = null
   private readonly restoreGuard = new RestoreGuard()
   private restoring = false
-  private openAsks = new Map<string, { itemId: string; activity: string }>()
+  /** `quiet`: the app answers it itself in a moment ("You decide"), so nobody is told that it waits. */
+  private openAsks = new Map<string, { itemId: string; activity: string; quiet?: boolean }>()
   /** How long it really works, for the time limit of its task. */
   private readonly worked = new WorkClock()
   private underAsk?: Pick<AgentState, 'phase' | 'activity'>
@@ -700,7 +703,7 @@ export class AgentSession implements RuntimeHost {
     // A stream or a second request must never cover up an unanswered prompt.
     if (this.underAsk) Object.assign(this.state, this.underAsk)
     Object.assign(this.state, patch, { queued: this.queue.length, taskId: this.current?.taskId ?? null, cause: this.current?.cause })
-    const first = this.openAsks.values().next().value
+    const first = [...this.openAsks.values()].find((a) => !a.quiet)
     this.underAsk = first ? { phase: this.state.phase, activity: this.state.activity } : undefined
     this.state.pendingItemId = first?.itemId
     if (first) Object.assign(this.state, { phase: 'waiting', activity: first.activity })
@@ -2204,10 +2207,20 @@ export class AgentSession implements RuntimeHost {
     this.add(item)
     // It is shown and can be answered all the same; only its copy for after a crash is missing.
     if (!kept) this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'The disk would not save this request, so it may not survive a crash. Answer it while Ensemble is open, and check the free space.' })
-    this.openAsks.set(item.requestId, { itemId: item.id, activity })
+    const quiet = !!this.host.answersItself?.(this)
+    this.openAsks.set(item.requestId, { itemId: item.id, activity, ...(quiet ? { quiet } : {}) })
     this.worked.asked(true, Date.now())
     this.setState({})
-    this.host.onAttention(this, attention)
+    if (!quiet) return this.host.onAttention(this, attention)
+    // It could not after all (a disk that will not write, a job that is over): then it is the person's like any other.
+    const t = setTimeout(() => {
+      const open = this.openAsks.get(item.requestId)
+      if (!open) return
+      delete open.quiet
+      this.setState({})
+      this.host.onAttention(this, attention)
+    }, 3000)
+    t.unref?.()
   }
 
   /** A request nobody waits on (an unattended run's, src/main/guard.ts): on disk first as well. */
@@ -2266,7 +2279,7 @@ export class AgentSession implements RuntimeHost {
     })
   }
 
-  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }> {
+  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean; left?: boolean }> {
     if (this.refusesWork) return Promise.resolve({ decision: 'deny', note: 'The person stopped this work.' })
     // Full access: nothing waits for the person. The step is decided now and logged instead.
     const auto = this.level === 'full' && !ask.personOnly ? this.host.decideForYou?.(this, ask) : null
@@ -2286,7 +2299,7 @@ export class AgentSession implements RuntimeHost {
       status: 'pending',
     }, 'Waiting for your OK', `${this.account.name} needs your OK`)
     return new Promise((resolve) => {
-      const done = (r: { decision: PermissionDecision; note?: string }, status: string): void => {
+      const done = (r: { decision: PermissionDecision; note?: string; auto?: boolean; left?: boolean }, status: string): void => {
         if (!this.openAsks.delete(requestId)) return
         this.settleAsk(itemId, { status })
         // Waiting for the OK was not running.

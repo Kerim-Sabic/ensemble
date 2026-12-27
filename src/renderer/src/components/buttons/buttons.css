@@ -2,7 +2,7 @@
 .keep-note { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; }
 
 .kept-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
-.kept { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 54px; padding: 8px 14px 8px 12px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left; transition: box-shadow 0.15s, background 0.15s, transform 0.15s; }
+.kept { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 54px; padding: 8px 14px 8px 12px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left; transition: box-shadow var(--quick), background var(--quick), transform var(--quick); }
 .dark .kept { background: #101216; }
 .kept:hover { box-shadow: 0 0 0 1px var(--line-2), 0 8px 20px -16px rgba(20, 16, 8, 0.4); }
 .kept:active { transform: scale(0.99); }
@@ -34,7 +34,7 @@
 .kept-came { display: flex; flex-direction: column; gap: 6px; }
 .kept-pics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .kept-pics img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
-.kept-file { display: flex; align-items: center; gap: 10px; min-width: 0; height: 42px; padding: 0 12px; border-radius: 11px; font-weight: 550; color: var(--ink); background: var(--surface-2); text-align: left; transition: background 0.15s; }
+.kept-file { display: flex; align-items: center; gap: 10px; min-width: 0; height: 42px; padding: 0 12px; border-radius: 11px; font-weight: 550; color: var(--ink); background: var(--surface-2); text-align: left; transition: background var(--quick); }
 .kept-file:hover { background: var(--hover); }
 .kept-open { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
 .kept-note { padding-left: 12px; color: var(--ink-2); border-left: 2px solid var(--line-2); }

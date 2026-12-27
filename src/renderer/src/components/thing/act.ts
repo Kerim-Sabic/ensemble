@@ -4,6 +4,8 @@ import { useStore } from '@/store'
 import { openReviews } from '@/lib/goto'
 import { seedComposer } from '../chat/Composer'
 import { showThing } from '../result/engine'
+import { growOut } from './grow'
+import { largeOf } from './ThingPicture'
 
 const focusBox = (chatId: string): void => {
   setTimeout(() => {
@@ -14,6 +16,7 @@ const focusBox = (chatId: string): void => {
 /** Opens the thing itself. An answer is the chat; everything else stands on the stage. */
 export async function openThing(t: Thing, how: { point?: boolean } = {}): Promise<void> {
   const s = useStore.getState()
+  if (t.shownId && t.kind !== 'video') growOut(largeOf(t).path)
   if (t.shownId) showThing(t.chatId, t.shownId, { point: how.point, v: t.older ? t.version : undefined })
   if (s.chatId !== t.chatId) await s.openChat(t.chatId)
   useStore.getState().setView(t.kind === 'answer' ? 'chat' : 'result')

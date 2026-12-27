@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { decideIntent } from '@shared/decide'
 import type { ChangedFile, FolderChanges, PermissionLevel, RewindPreview } from '@shared/types'
 import { DONE_WHEN } from '@shared/github'
 import { JOIN_NOTE } from '@shared/join'
@@ -260,6 +261,8 @@ export class DemoRuntime implements AgentRuntime {
   private steerIn: TurnInput[] = []
   private disposed = false
   private turn = 0
+  /** The reply in which the lead put the work together, and what it said then. */
+  private together?: { turn: number; text: string }
   private plan: Step[] = PLAN.map((s) => ({ ...s }))
   private used = 18000
   /** Whether the turn in progress wrote files, which is what gives it an undo point. */
@@ -803,6 +806,18 @@ export class DemoRuntime implements AgentRuntime {
       }
     }
     return this.said('All 60 pages have the right headings. `npm test` passes.')
+  }
+
+  /** "You decide": it asks as it would any other day, the app answers, and the reply ends with what was chosen. */
+  private async choosing(): Promise<string> {
+    const ask = (question: string, options: { label: string; description?: string }[]): Promise<unknown> => this.o.host.askQuestion([{ question, options }], new AbortController().signal)
+    await this.think('An opening page for the Northwind café. The look comes first, then the words, then a check.', 700)
+    await ask('Which look should the page have?', [{ label: 'Warm paper', description: 'Recommended. Fits the photos in the folder.' }, { label: 'Dark roast', description: 'Black with one amber line.' }])
+    await this.tool('Write', { file_path: 'opening.html', content: '<h1>Fresh from eight</h1>' }, 'Wrote opening.html', 900)
+    await ask('What comes first on the page?', [{ label: 'Opening hours' }, { label: 'The menu' }])
+    await this.tool('Bash', { command: 'npm run build', description: 'Build the site' }, 'dist/ built in 2.1s', 700)
+    await this.o.host.askPermission({ toolName: 'Bash', title: '', input: { command: 'npm run deploy -- --prod', description: 'Deploy to production' }, canRemember: false, signal: new AbortController().signal })
+    return this.said('The opening page is built and checked at desktop and phone size. It is in `opening.html`. It is not on the live site yet.\n\n```chosen\nHeadline | “Fresh from eight” | says when you open\nPhotos | The three from the folder | no others were there\n```\n```left\nThe phone number on the page | the folder has two different ones\n```')
   }
 
   /** Everything is ready, and the last step reaches outside: asks for an OK and waits. */
@@ -1418,6 +1433,7 @@ export class DemoRuntime implements AgentRuntime {
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
+    if (input.origin.kind === 'human' && /opening page/i.test(input.text) && decideIntent(input.text) === 'on') return this.choosing()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.
     const asked = input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'assign_task') ? /(?:^|\n)ask a teammate to ([^\n]+?)\.?(?:\n|$)/i.exec(input.text)?.[1] : undefined
     if (asked) {
@@ -1453,6 +1469,9 @@ export class DemoRuntime implements AgentRuntime {
         await this.say(text)
         return text
       }
+      // Once in a reply: a report read after that changes nothing. Doing it all again would write the same files again,
+      // and the app stops a reply that gives one file the same edit a third time.
+      if (this.together?.turn === this.turn) return this.together.text
       await this.mark(finished, [5])
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
       // The page gets better first, so the tests cover what is handed over.
@@ -1497,6 +1516,7 @@ export class DemoRuntime implements AgentRuntime {
         "```ts\nexport async function createCheckout(plan: Plan) {\n  return post<Session>('/api/checkout', { plan })\n}\n```\n\n" +
         'One thing to decide: the annual discount is set to 20%. Say the word if you want a different number.'
       await this.say(text)
+      this.together = { turn: this.turn, text }
       return text
     }
     // "On my computer, ..." shows an agent working an app on the (pretend) desktop.
