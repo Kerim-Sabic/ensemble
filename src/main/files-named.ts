@@ -1,5 +1,5 @@
 // The files a command may write: agents change code with sed, a script or a here-document as often as with their edit
-// tool, and nobody reports those. Used beside an edit (faults/) and for the tests of a change (tests/).
+// tool, and nobody reports those. For the tests of a change (tests/).
 import fs from 'node:fs'
 import path from 'node:path'
 

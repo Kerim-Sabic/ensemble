@@ -12,7 +12,7 @@ export const testsIn = (text: string): string[] =>
   (/^Tests that cover it \(\d+\): (.+)$/m.exec(text)?.[1] || '').split(', ').map((s) => s.trim()).filter((s) => s && s !== '…')
 
 /** The files that use it, out of the same answer. */
-export const usersIn = (text: string): string[] =>
+const usersIn = (text: string): string[] =>
   (/^Used by \(\d+\): (.+)$/m.exec(text)?.[1] || '').split(', ').map((s) => s.trim()).filter((s) => s && s !== '…')
 
 /** The tests that reach a file: its own, or where it has none those of the files that use it. */

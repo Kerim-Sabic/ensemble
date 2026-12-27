@@ -224,8 +224,7 @@ import { FindDesk } from './find'
 import { fileNames } from './box-files'
 import { CommandTimes, DemoTimes } from './command-times'
 import { AfterStep, ORDER, stepOf, type AfterCall } from './after-step'
-import { testsOf, testsPart, usersIn } from './code/covers'
-import { Faults, FAULTS_MS } from './faults'
+import { testsOf, testsPart } from './code/covers'
 import { BesideTests, TestBook } from './tests'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
@@ -9059,7 +9058,6 @@ ${task.brief}`.slice(0, 3000)
     if (far) return far
     const session = this.sessions.get(`${chatId}:${agentId}`)
     this.beside.before(session ? this.folderOf(session) : cwd, command, cwd)
-    if (session) this.faults.command(chatId, agentId, this.folderOf(session), command, cwd)
     const r = await this.safe.before({ chatId, agentId, accountId: this.accounts.baseId(a.id), name: a.name }, { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: this.sessions.get(`${chatId}:${agentId}`)?.turnSignal ?? new AbortController().signal })
     return r?.no ?? null
   }
@@ -9073,9 +9071,8 @@ ${task.brief}`.slice(0, 3000)
     if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return Promise.resolve(null)
     const no = chat.wish && wishFence(this.wishOf(chat), call)
     if (no) return Promise.resolve({ no })
-    const files = changedBy(call.tool, call.input)
-    if (files.length) this.faults.before(chat.id, account.id, this.folderOf(session), files.map((f) => path.resolve(call.cwd || chat.cwd, f)))
-    else { const { command } = (call.input || {}) as { command?: unknown }; if (typeof command === 'string') { this.beside.before(this.folderOf(session), command, call.cwd || chat.cwd); this.faults.command(chat.id, account.id, this.folderOf(session), command, call.cwd || chat.cwd) } }
+    const { command } = (call.input || {}) as { command?: unknown }
+    if (typeof command === 'string' && !changedBy(call.tool, call.input).length) this.beside.before(this.folderOf(session), command, call.cwd || chat.cwd)
     return this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
   }
 
@@ -9098,7 +9095,6 @@ ${task.brief}`.slice(0, 3000)
     }
     const names = `${files.slice(0, 3).map((f) => path.basename(f)).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`
     const stop = signal ?? new AbortController().signal
-    this.faults.before(chat.id, account.id, root, files)
     if (chat.permission === 'ask') {
       const r = await session.askPermission({ toolName: 'mcp__team__change_files', title: `${account.name} wants to change ${names}`, detail: `${list.length} ${list.length === 1 ? 'change' : 'changes'}, all of them or none`, input: { changes: list }, canRemember: false, signal: stop })
       if (r.decision === 'deny') return r.note ? `Not done. The person said: ${r.note}` : 'The person said no to this change.'
@@ -9111,16 +9107,6 @@ ${task.brief}`.slice(0, 3000)
     return stop.aborted ? 'This work was stopped.' : null
   }
 
-  /** What an edit has just broken (src/main/faults). Programs of the project start only where agents may run them unasked, or a check of it ran before. */
-  private readonly faults = new Faults({
-    trusted: (chatId, root) => { const p = this.chats.get(chatId)?.permission; return !this.host.demo && (p === 'auto' || p === 'full' || this.times.known(root).some((k) => k.check)) },
-    users: async (root, file) => {
-      const rel = below(root, file)
-      const text = rel && this.map.usable(root) ? await this.map.find(root, '', rel).catch(() => '') : ''
-      return usersIn(text).map((f) => path.join(root, f))
-    },
-    log: (line) => console.error(line),
-  })
   /** The tests of a change run beside the work (src/main/tests), once the project's own were run here by an agent or the person. */
   private testBook: TestBook | null = null
   private readonly beside = new BesideTests({
@@ -9137,7 +9123,6 @@ ${task.brief}`.slice(0, 3000)
   /** What the app adds to the answer of an edit or a command. Each part has its own file and its place in ORDER. */
   private readonly afterStep = new AfterStep((line) => console.error(line)).add(
     { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
-    { name: 'faults', order: ORDER.faults, on: 'both', ms: FAULTS_MS, say: (s) => this.faults.say(s) },
     { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
     { name: 'beside', order: ORDER.beside, on: 'both', ms: 1600, say: (s) => this.beside.say(s) },
   )
@@ -11492,7 +11477,6 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
-    this.faults.close()
     this.beside.close()
     this.docs.close()
     this.everything?.close()

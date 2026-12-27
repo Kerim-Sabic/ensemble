@@ -49,8 +49,6 @@ export interface AfterPart {
 export const ORDER = {
   /** Somebody else is at this file. */
   others: 10,
-  /** A fault the edit has just made (G10). */
-  faults: 20,
   /** What an error in a command means: what helped the last time (G7). */
   seenBefore: 32,
   /** What is wrong with a page or a document just made (G1, G2). */

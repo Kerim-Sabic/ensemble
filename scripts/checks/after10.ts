@@ -14,7 +14,7 @@ export default async function checks(c: Ctx): Promise<void> {
   const part = (name: string, order: number, say: AfterPart['say'], on: AfterPart['on'] = 'both', ms = 150): AfterPart => ({ name, order, on, ms, say })
 
   // ───────────── what is said ─────────────
-  const three = new AfterStep().add(part('t', ORDER.tests, () => 'Tests: b.', 'edits'), part('f', ORDER.faults, () => ['Fault one\n  over two lines.', 'Fault two.'], 'edits'), part('s', ORDER.seenBefore, () => 'Seen.', 'commands'))
+  const three = new AfterStep().add(part('t', ORDER.tests, () => 'Tests: b.', 'edits'), part('f', ORDER.others, () => ['Fault one\n  over two lines.', 'Fault two.'], 'edits'), part('s', ORDER.seenBefore, () => 'Seen.', 'commands'))
   same('after: the most important first, a line for each finding, each part only where it belongs', [await three.words(edit), await three.words(command), await three.words({ ...base, edits: [], commands: [] })], ['Fault one over two lines.\nFault two.\nTests: b.', 'Seen.', ''])
   const long = (n: number, w: string): string => w.repeat(n)
   const full = await new AfterStep().add(part('a', 1, () => [long(400, 'x '), long(250, 'y')]), part('b', 2, () => ['short', 'short'])).words(edit)
