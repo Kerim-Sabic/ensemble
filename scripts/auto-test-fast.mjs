@@ -11,6 +11,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+// The scripted team plays as fast as it does on GitHub. At its normal pace a single section waits two minutes for it.
+process.env.ENSEMBLE_DEMO_SPEED ??= '6'
+
 const at = Date.now()
 const cores = os.availableParallelism()
 const jobs = Number(process.env.ENSEMBLE_JOBS) || Math.max(2, Math.min(8, Math.floor(cores / 3)))
