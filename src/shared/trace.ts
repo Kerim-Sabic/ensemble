@@ -101,6 +101,16 @@ export type TraceRecord =
     }
   | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop' | 'repair'; /** Which goal, loop or repair. */ ref?: string; event: string; title: string; text?: string; round?: number; max?: number }
   | { t: 'made'; ts: number; agent: string; path: string; media?: string }
+  | {
+      /** Files a command changed, seen on the disk: the step's own words do not name them (src/main/disk.ts). */
+      t: 'files'
+      ts: number
+      agent: string
+      paths: string[]
+      /** The check they were looked at after. `before`: they were so when it ran. */
+      step?: string
+      before?: boolean
+    }
   | { t: 'ask'; ts: number; agent: string; what: 'permission' | 'question'; title: string; answer?: string }
   | {
       /** A decision of the guard in a run nobody is watching (src/main/guard.ts). */
@@ -119,6 +129,36 @@ export type TraceRecord =
       summary?: string
       expires?: number
     }
+
+/** Which files of a project are not as they were at the look before, by the app's own look at the disk (src/main/disk.ts). */
+export type FilesRecord = Extract<TraceRecord, { t: 'files' }>
+
+/**
+ * The record with what commands changed as steps of their own, in the place where it happened: a look taken after a
+ * check says how the files were when the check ran, so what it found new belongs before that check. Leaves alone what
+ * the agents' own file steps say already. Safe to call twice.
+ */
+export function withFiles(recs: TraceRecord[]): TraceRecord[] {
+  if (!recs.some((r) => r.t === 'files')) return recs
+  const out: TraceRecord[] = []
+  let told = new Set<string>()
+  const flat = (p: string): string => p.replace(/\\/g, '/').toLowerCase()
+  for (const r of recs) {
+    if (r.t !== 'files') {
+      out.push(r)
+      if (r.t === 'tool' && r.ok) for (const p of r.paths || []) told.add(flat(p))
+      continue
+    }
+    const paths = r.paths.filter((p) => ![...told].some((t) => t === flat(p) || flat(p).endsWith(`/${t.replace(/^\.\//, '')}`)))
+    told = new Set()
+    if (!paths.length) continue
+    const step: TraceRecord = { t: 'tool', ts: r.ts, agent: r.agent, id: `files-${r.step || r.ts}`, name: 'Files', input: 'Changed by a command', ok: true, paths }
+    const at = r.before && r.step ? out.findLastIndex((x) => x.t === 'tool' && x.id === r.step) : -1
+    if (at < 0) out.push(step)
+    else out.splice(at, 0, { ...step, ts: Math.max(r.ts - (((out[at] as { ms?: number }).ms) || 0), out[at - 1]?.ts || 0) })
+  }
+  return out
+}
 
 /** What the evidence is asked about. */
 export type EvidenceRef =
@@ -326,9 +366,21 @@ function runsOf(piece: Piece, line: string, depth: number): Found[] {
   }
   for (let guard = 0; guard < 16 && i < ws.length; guard++) {
     const raw = ws[i].value
-    if (!ws[i].quoted && /^[({]+$/.test(raw)) {
+    // A bracket, or a word of the shell's own in front of a command: "then npm test".
+    if (!ws[i].quoted && /^(?:[({]+|!|if|then|elif|else|while|until|do)$/.test(raw)) {
       i++
       continue
+    }
+    // out=$(npm test 2>&1): what it says is kept, and it runs all the same.
+    const kept = /^[A-Za-z_]\w*=["']?\$\(/.exec(piece.text.slice(ws[i].start))
+    if (kept && depth <= 3) {
+      const at = ws[i].start + kept[0].length
+      const text = piece.text.slice(at)
+      let open = 1
+      let end = 0
+      for (; end < text.length; end++) if (text[end] === '(') open++
+      else if (text[end] === ')' && !--open) break
+      return findRuns(text.slice(0, end), piece.start + at, depth + 1).map((f) => ({ ...f, end: piece.end, background: f.background || background }))
     }
     if (!ws[i].quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) {
       i++ // FOO=bar before the program
@@ -646,8 +698,24 @@ function refreshes(o: { what: string; id: CheckId }, s: { what: string; id: Chec
 const spokenOf = (s: string | undefined): string | undefined =>
   !s ? undefined : /^\s*(?:Tests?|Test Files|Test Suites)\b|^\s*FAIL\b.*\.(?:test|spec)\.|# (?:fail|pass) \d/.test(s) ? 'Tests' : /^\s*✖ \d+ problems?/.test(s) ? 'Lint' : /\berror TS\d+|^Found \d+ errors?\b/.test(s) ? 'Type check' : undefined
 
+const AGAIN = /(?:^|[;&|(]\s*)(?:for\s+(?:\w+\s+in\s+(?:\$\(\s*seq\b|\{\d+\.\.\d+\}|\d+(?:\s+\d+)+)|\(\()|while\s+\(\(|until\s+\(\()[^;]*;\s*do\b|\b1\.\.\d+\s*\|\s*(?:%|foreach)/i
+
+/** The command without what it only repeats: a loop to its "done", or all that a count is piped into. */
+function onceOf(command: string): string {
+  for (let k = 0, m; k < 8 && (m = AGAIN.exec(command)); k++) {
+    const done = /\bdone\b/.exec(command.slice(m.index + m[0].length))
+    command = `${command.slice(0, m.index)};${done && /do$/.test(m[0]) ? command.slice(m.index + m[0].length + done.index + 4) : ''}`
+  }
+  return command
+}
+
+/** Whether a command runs a check many times over, to see how often it fails. */
+export const repeats = (command: string): boolean => AGAIN.test(command) && !!runPart(command)
+
 /** What a command checks: its kind and its identity (check-id.ts), the same however it is written. null when it checks nothing. */
 export function checkOf(command: string, summary?: string): { what: string; id: CheckId } | null {
+  // Run again and again to see how often it fails: a measurement, and no word on how the code stands. What ran beside it is.
+  if (AGAIN.test(command)) command = onceOf(command)
   const part = runPart(command, spokenOf(summary))
   return part ? { what: part.what, id: checkId(part.words, command) } : null
 }
@@ -674,6 +742,14 @@ export function runSays(command: string, output: string): 'ok' | 'bad' | undefin
   if (echo) {
     const label = echo[1].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const code = lines.map((l) => new RegExp(`^${label}\\s*(\\d{1,10})\\b`).exec(l)).find((m) => !!m)
+    if (code) return Number(code[1]) === 0 ? 'ok' : 'bad'
+  }
+  // Its code was put by first ("; code=$?") and said later ("echo exit $code").
+  const put = /^[^;]{0,200};\s*([A-Za-z_]\w*)=\$\?/.exec(rest)
+  const later = put && new RegExp(`\\b(?:echo|printf)\\s+["']?([^"'$;|&]*)\\$\\{?${put[1]}\\b`).exec(rest.slice(put[0].length))
+  if (later) {
+    const label = later[1].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const code = lines.map((l) => new RegExp(`^${label}\\s*(\\d{1,10})\\b`).exec(l)).findLast((m) => !!m)
     if (code) return Number(code[1]) === 0 ? 'ok' : 'bad'
   }
   if (part.what !== 'Type check' && part.what !== 'Lint') return undefined
@@ -793,11 +869,52 @@ export function stepWords(name: string, line: string, running: boolean): string 
   return words.length > 120 ? `${words.slice(0, 119)}…` : words
 }
 
+/**
+ * A script of several lines as one line that still says the same: what a here-document holds is left out, and a line
+ * end that ends a command becomes ";". Taking the line ends out alone would turn "cd app", "npm test" into one command.
+ */
+export function oneLine(command: string): string {
+  const text = command.replace(/\r\n/g, '\n').replace(/<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n(?:[\s\S]*?\n)?[ \t]*\2(?=[ \t]*(?:\n|$|\)))/g, (_m, _q, name: string, rest: string) => `<<${name}${rest}`)
+    .replace(/(@['"])\n[\s\S]*?\n(['"]@)/g, '$1 $2').replace(/[\\`]\n[ \t]*/g, ' ')
+  let out = ''
+  let quote = ''
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quote ? ch === quote : ch === '"' || ch === "'") quote = quote ? '' : ch
+    else if (quote === '"' && ch === '\\') out += text[i++]
+    if (i >= text.length) break
+    if (text[i] !== '\n') out += text[i]
+    else if (quote) out += ' '
+    // After a sign that goes on, or a word that opens a block, the next line is part of the same.
+    else out += !out.trim() || /(?:[;&|({]|\b(?:then|do|else))\s*$/.test(out) ? ' ' : '; '
+  }
+  return out
+}
+
 /** The command of a shell step, or undefined when it is not one. */
 export function commandOf(name: string, input: unknown): string | undefined {
   if (!SHELL_TOOLS.has(name)) return undefined
   const c = (input as { command?: unknown } | null)?.command
-  return typeof c === 'string' && c.trim() ? clipLine(redact(c), 600) : undefined
+  if (typeof c !== 'string' || !c.trim()) return undefined
+  const line = oneLine(redact(c.slice(0, 40_000)))
+  const short = clipLine(line, 600)
+  // A check at the end of a long script is what the step was for: then all of it is kept, within bounds.
+  return short.length < line.trim().length && line.length <= 6000 && runOf(line) && runOf(line) !== runOf(short) ? clipLine(line, 6000) : short
+}
+
+/** What changes files in a command: an edit in place, something written to a file, files moved, taken away or brought back. */
+const WRITER = /\bsed\s+(?:-\S+\s+)*(?:-[a-zA-Z]*i|--in-place)|\bperl\s+-\w*i|(?:^|[^\d&>=-])>{1,2}\s*(?!&|\/dev\/|\/tmp\/|"?\$(?:TMP|TEMP|null)|nul\b)["'\w./$~-]|\btee\s+(?!\/tmp\/|\/dev\/)|(?:^|[;&|(]\s*)(?:cp|mv|rm|patch|truncate|copy|move|del)\s|\bgit\s+(?:-C\s+\S+\s+)?(?:checkout|switch|restore|apply|am|stash|reset|revert|merge|rebase|cherry-pick|pull|rm|mv)\b|<<|--write\b|--fix\b|\b(?:set-content|out-file|add-content|new-item|remove-item|copy-item|move-item)\b/i
+const PROGRAM = /(?:^|[;&|(]\s*)(?:\w+=\S*\s+)*(?:python[\d.]*|py|node|tsx|deno|bun|bunx|npx|npm|pnpm|yarn|ruby|perl|php|pwsh|powershell|bash|sh|make|cargo|go|dotnet|gofmt|black|prettier|ruff)\s/i
+/** Whether a command may leave files other than it found them. Only looking around does not. */
+export const mayChange = (command: string): boolean => WRITER.test(command) || PROGRAM.test(command)
+/** Whether a command writes files by its own words. */
+export const mayWrite = (command: string): boolean => WRITER.test(command)
+/** Whether files were written behind the check in the same command, so that the check has not seen them. */
+export function writesAfterCheck(command: string): boolean {
+  // The last check in it: one that writes and then runs the check again has seen what it wrote.
+  const last = findRuns(command, 0, 0).findLast((f) => AT_START.some((r) => f.cands.some((c) => r.match.test(c))) && !listsOnly(f.text, f.core))
+  const next = last ? /[;\n]|&&|\|\|/.exec(command.slice(last.end)) : null
+  return !!last && !!next && WRITER.test(command.slice(last.end + next.index))
 }
 
 /** The files a step wrote or changed. */
@@ -875,7 +992,8 @@ function verdictOf(report: string): string {
 export interface RanCheck { what: string; id: CheckId; command: string; state: RunState; why?: string; summary?: string; tail?: string; /** Its step in one line, with the words the agent gave it. */ input: string; agent: string; ts: number; start: number; at: number }
 
 /** Every run of a check in a record, in order. Several from a line that ran several and passed. */
-export function checkRuns(recs: TraceRecord[]): RanCheck[] {
+export function checkRuns(given: TraceRecord[]): RanCheck[] {
+  const recs = withFiles(given)
   const out: RanCheck[] = []
   /** Where each agent's shell stands, as far as its commands say. */
   const dirs = new Map<string, string>()
@@ -911,7 +1029,8 @@ export function checkRuns(recs: TraceRecord[]): RanCheck[] {
  * were written; `from` and `to` bound the stretch; `agents`, when given, keeps only what those did.
  * `nameOf` turns an agent's id into the name the person knows.
  */
-export function evidenceOf(records: TraceRecord[], from: number, to: number, nameOf: (id: string) => string = (id) => id, agents?: Set<string>, opts: { reply?: string; /** The chat's folder: a helper file in a temporary folder outside it is no code of the project. */ cwd?: string } = {}): Evidence {
+export function evidenceOf(given: TraceRecord[], from: number, to: number, nameOf: (id: string) => string = (id) => id, agents?: Set<string>, opts: { reply?: string; /** The chat's folder: a helper file in a temporary folder outside it is no code of the project. */ cwd?: string } = {}): Evidence {
+  const records = withFiles(given)
   const home = opts.cwd ? `${opts.cwd.replace(/\\/g, '/').replace(/\/+$/, '')}/`.toLowerCase() : ''
   const counts = (p: string): boolean => {
     if (!codeFile(p)) return false
@@ -930,9 +1049,8 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   /** The latest run of each check suite, and when code (not words or pictures) last changed, and which file. */
   const lastRun = new Map<string, RanCheck & { by: string }>()
   // Code changes, in record order: a run is current only if none came after it, or while it ran.
-  const codeChanges: { ts: number; at: number; path: string }[] = []
+  const codeChanges: { ts: number; at: number; path: string; agent: string }[] = []
   let lastChangeAt = -1
-  let latestChange = 0
   const failedSteps: { at: number; paths?: string[]; name: string; input: string; tail?: string; by: string; agent: string; ts: number; command?: string }[] = []
   let lastSaid = ''
   /** Turns that were stopped, and tasks that did not finish: told together, after the records are read. */
@@ -966,9 +1084,8 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
       if (r.paths?.length && r.ok) {
         const code = r.paths.find(counts)
         if (code) {
-          codeChanges.push({ ts: r.ts, at, path: code })
+          codeChanges.push({ ts: r.ts, at, path: code, agent: r.agent })
           lastChangeAt = at
-          latestChange = Math.max(latestChange, r.ts)
         }
         r.paths.forEach((p, i) => {
           const e = changed.find((c) => same(c.path, p))
@@ -1031,12 +1148,15 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   const runs: CheckRun[] = []
   // Code that changed after a run was recorded, or while it ran (it began before the change was made),
   // was not what it checked. Same timestamps are told apart by record order.
-  const changedSince = (s: { start: number; at: number }): boolean => lastChangeAt > s.at || latestChange > s.start
-  const changeAfter = (s: { start: number; at: number }): string => {
+  // An agent's own steps go one after the other, also when it asked for several in one go: what it changed itself and
+  // ended before its check did, the check has seen. A step's time runs from when it was asked for, not from its turn.
+  const during = (c: { ts: number; agent: string }, s: { start: number; agent: string }): boolean => c.agent !== s.agent && c.ts > s.start
+  const changedSince = (s: { start: number; at: number; agent: string }): boolean => lastChangeAt > s.at || codeChanges.some((c) => during(c, s))
+  const changeAfter = (s: { start: number; at: number; agent: string }): string => {
     for (let k = codeChanges.length - 1; k >= 0; k--) {
       const c = codeChanges[k]
       if (c.at > s.at) return `${c.path} changed after it passed, and it was not run again.`
-      if (c.ts > s.start) return `${c.path} changed while it was running, and it was not run again.`
+      if (during(c, s)) return `${c.path} changed while it was running, and it was not run again.`
     }
     return ''
   }

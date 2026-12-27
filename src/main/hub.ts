@@ -67,7 +67,7 @@ import { HandoffStore } from './handoff-store'
 const AHEAD_MIN = 8
 import { Failover } from './failover'
 import { describeTool, plainFile } from '@shared/tools'
-import { handoverLine } from '@shared/failover'
+import { firstWords, handText, type HandOver, type HandWhy, type Passed } from '@shared/handover'
 import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, newestAstra, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
 import { resetsForRoster } from '@shared/resets'
 import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
@@ -283,6 +283,8 @@ interface Waiting {
   itemIds: string[]
   user?: boolean
 }
+/** Agents that lose their account within this long of each other share one line. */
+const SAME_MOVE_MS = 2 * 60 * 1000
 /** Past this much conversation, a smaller model would have to cut the conversation down to fit it. */
 const LIGHT_LIMIT = 110_000
 /** Words that mean "pick up where you were", said to a team that was cut short. */
@@ -839,6 +841,8 @@ export class Hub implements SessionHost {
       items: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || [],
       tasks: (chatId) => this.tasks.get(chatId) || [],
       output: (id) => this.engine.runs?.tail?.(id) || '',
+      // The scripted team changes no files. A checked chat (a watch) and one working in the home folder are told by their commands' own folder.
+      folder: (chatId, agent) => (host.demo ? null : this.tasksOf(chatId).find((t) => t.to === agent && t.status === 'running' && t.worktree?.state === 'active')?.worktree?.path || this.chats.get(chatId)?.cwd || null),
     })
     this.moves = Moves.in(this.dataDir)
     const folders = (id: string): string[] | null => {
@@ -3667,7 +3671,7 @@ export class Hub implements SessionHost {
     // Messages lined up behind the old lead's last reply would run on an account with nothing left.
     const queued = old?.drain() || []
     // Runs to the end at once: the old lead is between replies, so nothing has to be stopped first.
-    void this.setChatLead(chat.id, to.id, false, { why, until }).catch(() => undefined)
+    void this.setChatLead(chat.id, to.id, false, { why, until, along: queued.flatMap((p) => (p.kind === 'user' || p.kind === 'team' ? this.alongOf(old, { text: p.text, itemIds: p.itemIds, user: p.kind === 'user' }) : [])) }).catch(() => undefined)
     if (this.lead(chat)?.id !== to.id) {
       // It did not take: what was drained waits for the old lead after all.
       for (const p of queued) if (p.kind === 'user' || p.kind === 'team') this.hold(chat, from, { text: p.text, itemIds: p.itemIds, user: p.kind === 'user' }, false)
@@ -3685,6 +3689,29 @@ export class Hub implements SessionHost {
         text: this.catchUp(chat, to) + (warning ? 'No media was approved for this account. Keep the files local.\n\n' : '') + p.text,
         cause: p.cause ?? (old ? this.causeOf(old, p) : undefined), itemIds: [], run: undefined })
     }
+  }
+
+  /** What one waiting entry is called in the list of what went along with a hand-over. */
+  private alongOf(old: AgentSession | undefined, w: Waiting): Passed[] {
+    const seen = w.itemIds.flatMap((id): Passed[] => {
+      const it = old?.items.find((i) => i.id === id)
+      if (it?.kind === 'user') return [{ what: 'message', text: firstWords(it.text) }]
+      return it?.kind === 'peer' ? [{ what: it.tag === 'result' ? 'report' : 'note', text: firstWords(it.title || it.text) }] : []
+    })
+    return seen.length ? seen : w.text.trim() ? [{ what: w.user ? 'message' : 'note', text: firstWords(w.text) }] : []
+  }
+
+  /** The one line a hand-over gets. Agents that lose the same account at the same moment share one. */
+  private handedOver(session: AgentSession, h: HandOver, id = uid('n')): void {
+    const name = (who: string): string => this.accounts.get(who)?.name || 'a teammate'
+    const last = h.of === 'agent' ? session.items.slice(-12).findLast((i) => i.kind === 'notice' && i.handover?.of === 'agent' && i.handover.from === h.from && i.handover.why === h.why && Date.now() - i.ts < SAME_MOVE_MS) : undefined
+    if (last?.kind === 'notice' && last.handover) {
+      const was = last.handover
+      const also = [...new Set([...(was.also || []), h.to])].filter((x) => x !== was.to)
+      const both: HandOver = { ...was, names: [...new Set([...(was.names || []), ...(h.names || [])])], passed: [...(was.passed || []), ...(h.passed || [])].slice(0, 40), ...(also.length ? { also } : {}) }
+      return void session.patch(last.id, { handover: both, text: handText(both, name(was.to), name(was.from), clock) })
+    }
+    session.add({ id, kind: 'notice', ts: Date.now(), level: 'info', text: handText(h, name(h.to), name(h.from), clock), handover: h })
   }
 
   /** The user's own messages that a new lead takes over are shown in its transcript too, so the chat reads on. */
@@ -6986,7 +7013,7 @@ ${task.brief}`.slice(0, 3000)
     const owner = this.session(chat, assigner)
     const card = owner.items.find((i) => i.kind === 'delegate' && i.taskId === task.id)
     if (card) owner.patch(card.id, { to: next.id })
-    owner.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${from.name} ran out of allowance, so ${next.name} picked up "${task.title}".` })
+    this.handedOver(owner, { from: from.id, to: next.id, why: 'out', until: this.accounts.limitedUntil(from.id), of: 'task', names: [task.title], passed: [{ what: 'past', text: `The task as it was given${memory ? `, and what ${from.name} had done of it` : ''}` }] })
     const target = this.session(chat, next)
     const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: assigner.id, tag: 'task', text: task.brief, taskId: task.id, title: task.title, queued: target.busy }
     target.add(item)
@@ -7025,7 +7052,7 @@ ${task.brief}`.slice(0, 3000)
     this.saveChats()
     this.emit({ type: 'chat', chat })
     const by = this.accounts.get(sp.by)
-    if (by && !opts.quiet) this.session(chat, by).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${agent.name} moved from ${from.name}'s account to ${to.name}'s: ${from.name} ran out of usage. It carries on with a summary of its work so far.` })
+    if (by && !opts.quiet) this.handedOver(this.session(chat, by), { from: from.id, to: to.id, why: 'out', until: this.accounts.limitedUntil(from.id), of: 'agent', names: [agent.name], passed: memory ? [{ what: 'past', text: `${agent.name}: a summary of its work so far` }] : [] })
     return { from, to, memory }
   }
 
@@ -8347,7 +8374,7 @@ ${task.brief}`.slice(0, 3000)
    * A goal under way then carries on with the new lead, loops move with it, and the chat gets one
    * handover line instead of the usual notes.
    */
-  async setChatLead(id: string, accountId: string, retry = false, auto?: { why: 'out' | 'low'; until: number | null }): Promise<Chat> {
+  async setChatLead(id: string, accountId: string, retry = false, auto?: { why: 'out' | 'low'; until: number | null; along?: Passed[] }, why: HandWhy = 'chosen'): Promise<Chat> {
     const chat = this.need(id)
     const next = this.accounts.get(accountId)
     if (!next || !next.enabled) throw new Error('That teammate is not on the team.')
@@ -8356,6 +8383,7 @@ ${task.brief}`.slice(0, 3000)
     if (prev?.id === next.id) return chat
     // What was waiting for the old lead (reports, notes, a message it never got to) goes to the new one.
     let moved: Waiting[] = []
+    const along: Passed[] = []
 
     if (prev) {
       // A goal under way waits for the user rather than going on with a lead in the middle of changing,
@@ -8367,6 +8395,9 @@ ${task.brief}`.slice(0, 3000)
       // A command it still waited for is no reason to start it again: the work is the new lead's.
       this.own.forget(`${id}:${prev.id}`)
       moved = this.takeEntries(chat, prev)
+      along.push(...moved.flatMap((w) => this.alongOf(old, w)), ...(auto?.along || []))
+      if (chat.goal && chat.goal.status !== 'met' && chat.goal.status !== 'stopped') along.push({ what: 'goal', text: firstWords(chat.goal.text) })
+      if (auto) for (const l of chat.loops || []) if (l.to === next.id && l.status !== 'done') along.push({ what: 'loop', text: firstWords(l.prompt) })
       for (const w of moved) for (const itemId of w.itemIds) old?.patch(itemId, { queued: false })
       // Offers to switch that were on screen have been taken.
       for (const it of old?.items || []) {
@@ -8377,10 +8408,12 @@ ${task.brief}`.slice(0, 3000)
         if (t.from === prev.id && (t.status === 'running' || t.status === 'queued')) {
           t.from = next.id
           this.commitTask(t)
+          along.push({ what: 'task', text: firstWords(t.title) })
         }
       }
       const own = this.foldOwn(chat, next)
       const talked = (old?.items.length || 0) > 0
+      if (talked) along.push({ what: 'past', text: 'What was asked, said and done in this chat so far' })
       chat.handoff = talked ? { from: prev.id, reason: retry || auto ? 'limit' : 'manual', own: own.length ? own : undefined } : null
     }
     chat.leadId = next.id === this.lead()?.id ? null : next.id
@@ -8393,17 +8426,14 @@ ${task.brief}`.slice(0, 3000)
     this.emit({ type: 'chat', chat })
 
     const s = this.session(chat, next)
-    if (row && prev && auto) {
-      s.add({ id: row, kind: 'notice', ts: Date.now(), level: 'info', text: handoverLine(next.name, prev.name, auto.why, auto.until, clock), handover: { from: prev.id, to: next.id, why: auto.why, until: auto.until } })
-    } else s.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: prev ? `${next.name} now leads this chat, taking over from ${prev.name}.` : `${next.name} now leads this chat.` })
+    if (prev) this.handedOver(s, { from: prev.id, to: next.id, why: auto?.why || (retry ? 'out' : why), until: auto ? auto.until : this.accounts.limitedUntil(prev.id), of: 'lead', passed: along.slice(0, 40) }, row || undefined)
+    else s.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${next.name} now leads this chat.` })
     if (moved.length) {
       const user = moved.some((w) => w.user)
-      const n = moved.reduce((k, w) => k + Math.max(1, w.itemIds.length), 0)
       const was = auto && prev ? this.sessions.get(`${id}:${prev.id}`) : undefined
       if (was) for (const w of moved) if (w.user) this.carryAsked(was, s, w.itemIds)
       const old = prev ? this.sessions.get(`${id}:${prev.id}`) : undefined
       const movedFor = old ? this.causeOf(old, { kind: user ? 'user' : 'team', text: '', origin: { kind: 'human' }, itemIds: moved.flatMap((w) => w.itemIds) }) : undefined
-      if (!auto) s.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `Passed on what was waiting for ${prev?.name || 'the old lead'}: ${n} ${n === 1 ? 'message or report' : 'messages and reports'}.` })
       s.enqueue({
         kind: user ? 'user' : 'team',
         text: `${this.catchUp(chat, next)}${moved.map((w) => w.text).join('\n\n')}`,

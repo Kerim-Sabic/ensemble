@@ -8,6 +8,7 @@ import { useStore } from '@/store'
 import { useStagePick } from '../stage/Workspace'
 import { showThing } from './engine'
 import { CARDS, lookOf, madeIn, madeLine, type MadeThing } from './cards'
+import { fixNow, tried } from './fix'
 import { askToFix } from './LookChip'
 import { KIND_ICON } from './Views'
 import './made.css'
@@ -31,7 +32,7 @@ function Look({ m }: { m: MadeThing }) {
 /** What the app found when it opened this version itself. Quiet when all is well. */
 function Checked({ chatId, m, going, onFix }: { chatId: string; m: MadeThing; going: boolean; onFix(): void }) {
   // The app is having it repaired by itself.
-  const mending = useStore((s) => s.chats.find((c) => c.id === chatId)?.repair?.state === 'active')
+  const repair = useStore((s) => s.chats.find((c) => c.id === chatId)?.repair)
   const found = lookOf(m)
   if (!found) return null
   const line = lookLine(found)
@@ -40,7 +41,7 @@ function Checked({ chatId, m, going, onFix }: { chatId: string; m: MadeThing; go
     <span className="made-check made-bad" data-made-look={found.length}>
       <TriangleAlert aria-hidden strokeWidth={2} />
       <span>{line}</span>
-      {!going && !mending && <button type="button" className="made-fix" onClick={onFix} title="Puts a request in your message. You send it.">Fix it</button>}
+      {!going && repair?.state !== 'active' && !tried(repair, m.at.at) && <button type="button" className="made-fix" onClick={onFix} title="The lead is sent to put it right, and the app opens it again">Fix it</button>}
     </span>
   )
 }
@@ -78,7 +79,7 @@ export function MadeList({ chatId, things, within, going }: { chatId: string; th
   const more = things.length - cards.length
   return (
     <div className={cn('made', within && 'made-within')} data-n={cards.length} data-made-row data-on-bench={going || undefined}>
-      {cards.map((m) => <Card key={m.shown.id} chatId={chatId} m={m} one={cards.length === 1} going={!!going} onOpen={() => open(m)} onFix={() => void askToFix(chatId, m.shown)} />)}
+      {cards.map((m) => <Card key={m.shown.id} chatId={chatId} m={m} one={cards.length === 1} going={!!going} onOpen={() => open(m)} onFix={() => void fixNow(chatId, () => void askToFix(chatId, m.shown))} />)}
       {more > 0 && <button type="button" className="made-more" onClick={() => pick('result')}>and {more} more</button>}
     </div>
   )

@@ -43,7 +43,7 @@ export function FinishCard({ chatId, things, status, time, facts, repair, files,
   apart?: ReactNode
   doubts: Doubt[]
   /** What can be asked for about a doubt, in a word or two. */
-  move?(d: Doubt): { label: string; run(): void } | null
+  move?(d: Doubt): { label: string; now?: true; run(): void } | null
   open: boolean
   onOpen?(): void
   /** Real buttons, the most useful first. */
@@ -104,7 +104,7 @@ export function FinishCard({ chatId, things, status, time, facts, repair, files,
                 {LABEL[d.kind] ? <><b>{LABEL[d.kind]}: </b>{d.text}</> : upper(d.text)}
                 {d.by && <span className="text-ink-3"> · found by {d.by}</span>}
               </span>
-              {next && <button type="button" className="fin-ask" title="Puts the request into the message box, for you to read and send" onClick={next.run}>{next.label}</button>}
+              {next && <button type="button" className="fin-ask" title={next.now ? 'The lead is sent to put it right, and it is checked again' : 'Puts the request into the message box, for you to read and send'} onClick={next.run}>{next.label}</button>}
             </div>
           )
         })}

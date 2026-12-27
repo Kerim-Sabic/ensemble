@@ -6,7 +6,7 @@
 
 import type { Account, Chat, Item, Repair, Settings, Task } from '@shared/types'
 import type { Finding } from '@shared/look'
-import { FILE_TOOLS, type Evidence, type TraceRecord } from '@shared/trace'
+import { FILE_TOOLS, commandOf, mayChange, type Evidence, type TraceRecord } from '@shared/trace'
 import { backNote, endWords, freshBrief, LEAVE_IT, lookOver, Progress, repairAnswer, troubleWords, withoutAnswer, workingLine, type Ending, type Look, type Trouble } from '@shared/repair'
 import type { AgentSession, Pending, TurnEnd } from './session'
 import { demoTime, truncate, uid } from './util'
@@ -51,7 +51,7 @@ const ADRIFT_MS = 30_000
 
 type RepairRow = Extract<Item, { kind: 'auto' }>
 /** What is known of a repair while it runs. The chat keeps only what the window and a restart need. */
-interface Live { progress: Progress; first: Trouble[]; own: Trouble[]; told: Set<string>; adrift: number; errors: number; retryAt: number; spoke?: boolean; ev?: TurnEnd }
+interface Live { began: number; progress: Progress; first: Trouble[]; own: Trouble[]; told: Set<string>; adrift: number; errors: number; retryAt: number; spoke?: boolean; ev?: TurnEnd }
 
 export class Repairs {
   private live = new Map<string, Live>()
@@ -168,7 +168,7 @@ export class Repairs {
 
   /** Whether there is anything to look at: something was changed, or a part failed. Anything else is not held up for a moment. */
   private worked(chat: Chat, from: number): boolean {
-    return this.since(chat, from).some((i) => i.kind === 'tool' && FILE_TOOLS.has(i.name)) || this.host.tasks(chat).some((t) => t.createdAt >= from && t.status === 'failed')
+    return this.since(chat, from).some((i) => i.kind === 'tool' && (FILE_TOOLS.has(i.name) || mayChange(commandOf(i.name, i.input) || ''))) || this.host.tasks(chat).some((t) => t.createdAt >= from && t.status === 'failed')
   }
 
   /** Looks at the record, once the chat is quiet. */
@@ -200,11 +200,41 @@ export class Repairs {
     )
   }
 
-  private async see(chat: Chat, from: number): Promise<Look> {
+  /**
+   * "Fix it", pressed by the person: the same rounds as when the app begins by itself, for whatever fails, also when
+   * nothing was changed or it failed before. Why not, in a sentence, or '' once it is under way.
+   */
+  async now(chatId: string): Promise<string> {
+    const chat = this.host.chat(chatId)
+    const lead = chat && this.host.lead(chat)
+    if (!chat || !lead) return 'That chat is no longer there.'
+    if (chat.repair?.state === 'active') return ''
+    if (!this.host.quiet(chat, lead) || this.looking.has(chatId)) return 'The team is still at work. What fails after that is looked at by itself.'
+    const n = this.void(chatId)
+    this.looking.add(chatId)
+    try {
+      const asked = this.host.sessions(chat).flatMap((s) => s.items).filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent && !i.copyOf).sort((a, b) => a.ts - b.ts)
+      // The latest request, or the one before it where that one ran nothing.
+      for (const it of asked.slice(-4).reverse()) {
+        const look = await this.see(chat, it.ts, true)
+        if (this.seq.get(chatId) !== n) return 'Something new came in. It goes first.'
+        if (!look.own.length) continue
+        const at = this.host.lead(chat)
+        if (!at || !this.host.quiet(chat, at)) return 'The team is still at work. What fails after that is looked at by itself.'
+        this.begin(chat, at, { from: it.ts, cause: [it.id], ev: { type: 'turn-end', status: 'done' } as TurnEnd }, look.own)
+        return ''
+      }
+      return 'Nothing the app has seen fails now.'
+    } finally {
+      if (this.seq.get(chatId) === n) this.looking.delete(chatId)
+    }
+  }
+
+  private async see(chat: Chat, from: number, pressed = false): Promise<Look> {
     const steps = this.since(chat, from)
     const words = steps.flatMap((i) => (i.kind === 'user' && !i.withdrawn && !i.unsent && !i.queued ? [i.text] : []))
     const [recs, ev, pages] = await Promise.all([this.host.records(chat.id, from - BEFORE_MS), this.host.evidence(chat.id, from), this.host.pages(chat.id, from)])
-    const look = lookOver({ recs, from, to: Date.now(), words, runs: ev.runs || [], changed: ev.changed.length > 0, tasks: this.host.tasks(chat), pages, steps, told: this.live.get(chat.id)?.told })
+    const look = lookOver({ recs, from, to: Date.now(), words, runs: ev.runs || [], changed: ev.changed.length > 0, tasks: this.host.tasks(chat), pages, steps, told: this.live.get(chat.id)?.told, pressed })
     // What a repair could not do, or was stopped at, is still this work's own when the person writes on.
     const open = new Set(chat.repair && chat.repair.state !== 'active' && !chat.repair.left ? chat.repair.keys : [])
     if (open.size && look.hands === 'free') {
@@ -225,20 +255,17 @@ export class Repairs {
         else if (chat.repair && look.hands === 'free' && !look.own.length) this.forget(chat)
         return this.over(chat, lead, due.ev)
       }
-      const live: Live = { progress: new Progress(), first: look.own, own: look.own, told: new Set(), adrift: 0, errors: 0, retryAt: 0, ev: due.ev }
-      live.progress.take(look.own)
-      this.live.set(chat.id, live)
-      const repair: Repair = { id: uid('R'), state: 'active', from: due.from, cause: due.cause, by: lead.id, row: uid('o'), round: 0, keys: look.own.map((t) => t.key) }
-      chat.repair = repair
-      this.host.session(chat, lead).add({ id: repair.row, kind: 'auto', ts: Date.now(), of: 'repair', event: 'check', ref: repair.id, title: workingLine(look.own, false) })
-      return this.back(chat, repair, lead, 'on')
+      return this.begin(chat, lead, due, look.own)
     }
     const live = this.live.get(chat.id)
     if (!live) return this.forget(chat)
     live.ev = due.ev
     live.errors = 0
     if (!look.own.length) {
-      const was = live.first.every((t) => t.kind === 'busy') && r.round === 1 ? 'alone' : live.first.every((t) => t.kind === 'again') && r.round === 1 ? 'checked' : 'repaired'
+      const only = (...k: Trouble['kind'][]): boolean => live.first.every((t) => k.includes(t.kind))
+      const wrote = look.changedAt > live.began
+      // Told for what it was: green without a change is no repair, and a failure met on the way and put right is one.
+      const was = only('busy') && r.round === 1 ? 'alone' : only('again') && !(wrote && look.failedAt > live.began) ? 'checked' : only('failed', 'busy', 'again') && !wrote ? 'luck' : 'repaired'
       // What turned out to be there before is named for what it is.
       return look.before.length && was !== 'alone' && look.before.some((t) => r.keys?.includes(t.key)) ? this.end(chat, 'before', true, undefined, look.before) : this.end(chat, was)
     }
@@ -257,6 +284,17 @@ export class Repairs {
     if (r.anew) return this.end(chat, 'stuck')
     r.anew = true
     this.another(chat, r, lead)
+  }
+
+  /** The first round. */
+  private begin(chat: Chat, lead: Account, due: { from: number; cause: string[]; ev: TurnEnd }, own: Trouble[]): void {
+    const live: Live = { began: Date.now(), progress: new Progress(), first: own, own, told: new Set(), adrift: 0, errors: 0, retryAt: 0, ev: due.ev }
+    live.progress.take(own)
+    this.live.set(chat.id, live)
+    const repair: Repair = { id: uid('R'), state: 'active', from: due.from, cause: due.cause, by: lead.id, row: uid('o'), round: 0, keys: own.map((t) => t.key) }
+    chat.repair = repair
+    this.host.session(chat, lead).add({ id: repair.row, kind: 'auto', ts: Date.now(), of: 'repair', event: 'check', ref: repair.id, title: workingLine(own, false) })
+    this.back(chat, repair, lead, 'on')
   }
 
   /** It failed before this work and nobody asked for it: said, and left alone. */
@@ -354,7 +392,7 @@ export class Repairs {
     r.how = how
     r.at = Date.now()
     r.wait = undefined
-    if (how === 'repaired' || how === 'alone' || how === 'checked') r.keys = []
+    if (e.event === 'met') r.keys = []
     r.title = e.title
     r.text = e.text
     const lead = this.host.lead(chat)

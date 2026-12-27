@@ -15,6 +15,7 @@ import { Tip } from '../ui'
 import { EvidenceDetail, FACT_TONE, rowsIn, useEvidence } from '../evidence/Evidence'
 import { openWork } from '../live/open'
 import { runAt } from '../live/useWork'
+import { fixNow } from '../result/fix'
 import { useMade } from '../result/MadeCards'
 import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
@@ -247,7 +248,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
         chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} repair={mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
         move={!now || asked?.kind !== 'user' ? undefined : (d) => {
           const m = moveFor(d, onlyLooking([asked.text]))
-          return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }
+          return m && { label: m.label, now: m.now, run: () => (m.now ? void fixNow(chatId, () => seedWork(chatId, m.prompt, asked.id)) : seedWork(chatId, m.prompt, asked.id)) }
         }}
         apart={waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)}
         open={open && shown} onOpen={wanted ? () => setOpen(!open) : undefined} fresh={fresh} old={!now}

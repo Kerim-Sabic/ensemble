@@ -579,7 +579,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     this.retryAt.delete(goal.id)
     this.errs.delete(goal.id)
     this.adrift.delete(goal.id)
-    this.row(chat, next, { of: 'goal', event: 'resumed', ref: goal.id, title: `Goal carries on with ${next.name} as lead`, round: goal.round + 1, max: goal.maxRounds })
+    this.row(chat, next, { of: 'goal', event: 'resumed', ref: goal.id, title: `Goal carries on with ${next.name} as lead`, round: goal.round + 1, max: goal.maxRounds, handed: true })
     if (!this.due.has(goal.id) && !goal.checking) {
       this.wake.add(goal.id)
       this.wakeWhy.set(goal.id, 'lead')
