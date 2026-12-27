@@ -1016,7 +1016,7 @@ export class Storage {
       // Said once, when it gets that far, not at every look.
       if (after && ['tight', 'full'].includes(this.level(at)) && was !== is && !(was === 'full' && is === 'tight')) this.host.toast('warn', tightWords(at, after.free, rate, after.size) + (await this.writerWords()))
     }
-    await this.alone(() => this.temporary())
+    await this.alone(() => this.endTemps())
     await this.unused()
     if (!busy) await this.alone(() => this.look())
     if (this.level(this.host.dataDir) === 'ok' && !this.host.demo) await this.reserve.make()
@@ -1030,7 +1030,7 @@ export class Storage {
   }
 
   /** Whether somebody works or not: some chats work for days. */
-  private async temporary(): Promise<void> {
+  private async endTemps(): Promise<void> {
     if (this.host.demo && !this.host.temp) return
     await this.lookTemps(() => this.closed)
     if (this.temps().some((e) => (e.parts || []).some((p) => !p.step && !p.why && surely(p, this.tempQuiet(e, false))))) await this.free(null, Infinity, false, () => this.closed)
