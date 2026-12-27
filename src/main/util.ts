@@ -56,7 +56,7 @@ interface Sum {
   cur: string
   prev?: string
 }
-const readSum = (file: string): Sum | null => {
+export const readSum = (file: string): Sum | null => {
   try {
     const v = JSON.parse(fs.readFileSync(`${file}.sum`, 'utf8')) as Sum
     return typeof v?.cur === 'string' && /^[0-9a-f]{64}$/.test(v.cur) ? v : null
@@ -71,7 +71,7 @@ interface Copy {
   mtime: number
 }
 /** Rows as the text of their file, each on a line of its own. It is the same JSON to every reader, and can be read a line at a time. */
-const LINE = ',\n'
+export const LINE = ',\n'
 const linesOf = (rows: unknown[]): string => `[${rows.map((r) => JSON.stringify(r)).join(LINE)}]`
 
 /** Transcripts read ahead of the moment they are needed (readAhead), each handed out once. */
@@ -203,7 +203,8 @@ export function readJson<T>(file: string, fallback: T): T {
   }
   const pending = load(`${file}.pending`)
   // Files from before checksums, or whose sum was lost: a main file that parses is the state, unless a save is waiting beside it.
-  if (live && !sum && !pending) return live.value as T
+  // Rows saved after it was written whole name it themselves (row-log.ts), so they count without its sum too.
+  if (live && !sum && !pending) return (withLog(file, live.hash, live.value) ?? live.value) as T
   const bak = load(`${file}.bak`)
   const temps = tempsOf(file)
   // A save on its way, by this process or another living one: its checksum is already recorded while the
@@ -406,7 +407,7 @@ export function writeJson(file: string, data: unknown, text?: string, again = fa
         if (i === 0) keepLastGood(file, trusted)
         saveIo.rename(tmp, file)
         remember(file)
-        turnLog(file)
+        turnLog(file, sha(json))
         fs.rmSync(`${file}.pending`, { force: true })
         return true
       } catch (e) {
@@ -650,7 +651,7 @@ export class Saver {
           await saveIo.renameAsync(tmp, this.file, () => epoch === this.epoch)
           if (epoch !== this.epoch) return
           remember(this.file)
-          turnLog(this.file)
+          turnLog(this.file, hash)
           this.atWhole(hash, paid)
           fs.rmSync(this.file + '.pending', { force: true })
           this.committed(receipts)

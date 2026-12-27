@@ -6,7 +6,7 @@ import { look, type Tree } from '../copy-base'
 
 const FOLDER = /^(?:\.git|\.hg|\.svn|\.jj|\.claude.*|\.codex.*|\.gemini.*|\.grok.*|\.cursor|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.password-store|user data|local storage|indexeddb|savegames?|saved games)$/
 const FILE = /^(?:login data.*|cookies(?:-journal)?|web data|local state|key[34]\.db|logins\.json|cookies\.sqlite|\.env(?:\..+)?|\.?credentials(?:\.json)?|auth\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|\.netrc|\.npmrc|\.pgpass)$/
-const KIND = /\.(?:db|db3|sqlite3?|sqlite-wal|mdb|accdb|mdf|ldf|dump|vhdx?|avhdx?|vmdk|vdi|qcow2|hdd|bak|bkf|tib|tibx|gho|vbk|ost|pst|kdbx?|key|pem|p12|pfx|jks|keystore|sav)$/
+const KIND = /\.(?:db|db3|sqlite3?|sqlite-wal|mdb|accdb|mdf|ldf|dump|ndf|ibd|fdb|gdb|realm|mdbx|rdb|vhdx?|avhdx?|vmdk|vdi|qcow2?|hdd|ova|vmem|vmsn|img|wim|sparseimage|bak|bkf|tib|tibx|gho|vbk|ost|pst|kdbx?|key|pem|p12|pfx|jks|keystore|sav)$/
 
 const WHAT: [RegExp, string][] = [[/^\.(?:git|hg|svn|jj)$/, 'a project with its own history'], [FOLDER, 'sign-ins, settings or saved games'], [FILE, 'sign-ins or keys']]
 

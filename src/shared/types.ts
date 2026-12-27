@@ -285,6 +285,8 @@ export interface Settings {
   projectMap?: boolean
   /** Keep copies of a chat's files, so what a request changed can be taken back (on unless false). src/main/undo. */
   keepUndo?: boolean
+  /** Folders that are always kept, whatever a job is: files in them are copied before a change, and deleting there always asks. */
+  keepFolders?: string[]
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
@@ -374,6 +376,8 @@ export interface Chat {
   /** When the person last wrote in it: its place in the list. What agents do meanwhile moves nothing. */
   askedAt?: number
   permission: PermissionLevel
+  /** Why nothing in its folder can be put back as a whole, once the person has been told (src/main/safe). */
+  noWayBack?: string
   pinned?: boolean
   /** In a shared project (joined by a code): its name, who else is in it, and whether it is connected. */
   shared?: import('./rooms').ChatShared
@@ -426,6 +430,8 @@ export interface Chat {
   pace?: Pace
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
+  /** What the app sent the lead back for by itself, and how that stands (src/main/repair.ts). */
+  repair?: Repair
   /** The request under way: since when, and how long ones like it usually take when enough is known (src/shared/pace.ts). Set by the app; gone when it ends. */
   expect?: import('./pace').Expect
   /** Finished work that waits for the person's review in copies of its own: how many, and when the last of it finished. Set by the app. */
@@ -455,6 +461,34 @@ export interface TimeBox {
   endedAt?: number
   /** The lead is not set going by the end of the time: it was once already ('told'), or the person stopped it and has not spoken since. */
   hush?: 'told' | 'stopped'
+}
+
+/** The app sends the lead back when a request left something failed behind, before it is called done. */
+export interface Repair {
+  id: string
+  /** 'active' while it is at it. 'met': repaired. 'stopped': it ended with something open. 'paused': the person stopped it, or the app closed. */
+  state: 'active' | 'met' | 'stopped' | 'paused'
+  /** When the request began, and the messages it is there for. */
+  from: number
+  cause: string[]
+  /** Whose transcript its row is in, and which row. */
+  by: string
+  row: string
+  round: number
+  /** What is still open, by key. */
+  keys?: string[]
+  /** What it waits for. */
+  wait?: 'allowance' | 'retry' | 'lead'
+  /** The way was changed once, and whom or what that brought in. */
+  anew?: boolean
+  fresh?: string
+  /** When and how it ended, and the words of its row. */
+  at?: number
+  how?: 'repaired' | 'alone' | 'checked' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
+  title?: string
+  text?: string
+  /** The person let it be. */
+  left?: boolean
 }
 
 // ───────────── goals, loops and ways of working ─────────────
@@ -806,7 +840,7 @@ export type Item =
        * back, ran it again, ended it. Shown as a slim card in the transcript.
        */
       kind: 'auto'
-      of: 'goal' | 'loop'
+      of: 'goal' | 'loop' | 'repair'
       event: 'set' | 'check' | 'met' | 'blocked' | 'paused' | 'resumed' | 'stopped' | 'run' | 'done'
       /** The goal's or the loop's id. */
       ref: string
@@ -1389,6 +1423,8 @@ export type HubEvent =
   | { type: 'login'; progress: LoginProgress }
   | { type: 'chat'; chat: Chat }
   | { type: 'chat-removed'; chatId: string }
+  /** What waits to go out, or went (src/shared/outbox.ts). */
+  | { type: 'outbox'; view: import('./outbox').OutboxView }
   | { type: 'undo'; chatId: string; requests: import('./undo').UndoRequest[] }
   | { type: 'folders'; folders: Folder[] }
   | { type: 'agent'; state: AgentState }
@@ -1421,6 +1457,7 @@ export type HubEvent =
   | { type: 'connectors' }
   /** What is known of old work copies changed (Settings asks again). */
   | { type: 'copies' }
+  | { type: 'storage' }
   /** The window was brought up from the tray or the global shortcut. */
   | { type: 'summon'; fresh?: boolean }
   /** What a chat has to show beside the conversation changed (src/shared/preview.ts). */
@@ -1751,6 +1788,18 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   rewind(chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string): Promise<RewindPreview>
   listImages(): Promise<LibraryImage[]>
   /** What can still be taken back in a chat, newest request first (src/shared/undo.ts). */
+  outboxView(): Promise<import('./outbox').OutboxView>
+  /** Exactly these, as they were shown. */
+  outboxSend(presses: import('./outbox').OutPress[]): Promise<{ sent: number; not: number }>
+  outboxDrop(ids: string[]): Promise<void>
+  outboxAllow(press: import('./outbox').OutPress): Promise<boolean>
+  outboxForbid(service: string, tool: string): Promise<void>
+  outboxClear(): Promise<void>
+  /** Copies of files outside a chat's folder, newest first. */
+  keptList(chatId?: string): Promise<import('./safe').KeptCopy[]>
+  keptBack(id: string): Promise<{ ok: boolean; error?: string }>
+  /** Whether a folder has a way back, before anything is asked for there. */
+  wayBack(cwd: string): Promise<import('./safe').WayBack>
   undoList(chatId: string): Promise<import('./undo').UndoRequest[]>
   undoPreview(chatId: string, reqId: string): Promise<import('./undo').UndoPreview>
   undoDiff(chatId: string, reqId: string, file: string): Promise<import('./undo').UndoDiff>
@@ -1918,6 +1967,20 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: import('./work-copies').Loss; /** Where the files git does not have are. */ aside?: string }>
   /** Worktrees waiting for review, stale ones, and free space, for Settings. */
   worktreeSummary(): Promise<{ waiting: number; freeGb: number | null }>
+  /** The folder for a new project out of the first words about it: beside the others, or the one it has. `make`: false only names it. */
+  newProject(words: string, make: boolean): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }>
+  /** What fills the drives. Answers from what is known; looking goes on in the background ('storage' events). */
+  storageView(again?: boolean): Promise<import('./disk-map').DiskView>
+  /** The line for the sidebar while a drive is short, else null. Starts nothing. */
+  storageLine(): Promise<import('./disk-map').StorageLine | null>
+  /** Runs a program's own clean command for one kind of cache. */
+  storageClean(id: string): Promise<{ ok: boolean; words: string }>
+  /** Lets one kind of cache be cleaned by itself from now on, or not any more. */
+  storageAlways(id: string, on: boolean): Promise<void>
+  /** One file of the person's into the recycle bin. `id`: from the view, for exactly the file that was shown. */
+  storageTrash(id: string): Promise<{ ok: boolean; words: string }>
+  /** The same file to another built-in drive: copied, compared, then taken away. */
+  storageMove(id: string, drive: string): Promise<{ ok: boolean; words: string }>
   /** Old work copies, why each one stays, and what was cleaned up. Answers at once; looking goes on in the background ('copies' events). */
   workCopies(refresh?: boolean): Promise<import('./work-copies').CopiesView>
   /** Removes the folders of the copies that are safe to go now. `only`: these ones, which merely look like the app's and the person chose. Every branch stays. */

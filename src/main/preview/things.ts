@@ -80,7 +80,7 @@ export class Things {
     const lead = this.host.lead(chat)
     const [shown, written] = await Promise.all([this.host.made(chatId).then((s) => s || []), this.host.writtenAt(chatId)])
     const held = lead && this.host.rows(chatId, lead.id)
-    const key = [chat.title, chat.updatedAt, busy, chat.recovery?.at || 0, chat.toReview?.n || 0, written, held?.length ?? -1, ...shown.map((s) => `${s.id}.${s.version}.${s.at}.${s.versions?.at(-1)?.looked || 0}.${s.versions?.at(-1)?.look || ''}`)].join('|')
+    const key = [chat.title, chat.updatedAt, busy, chat.recovery?.at || 0, chat.toReview?.n || 0, chat.repair?.at || 0, written, held?.length ?? -1, ...shown.map((s) => `${s.id}.${s.version}.${s.at}.${s.versions?.at(-1)?.looked || 0}.${s.versions?.at(-1)?.look || ''}`)].join('|')
     const had = this.kept.get(chatId)
     if (had?.key === key) return had.thing
 
@@ -119,6 +119,7 @@ export class Things {
       files: [...files],
       checks: [...checks].map(([what, passed]) => ({ what, passed })),
       review: chat.toReview?.n || 0,
+      ...(chat.repair && chat.repair.state !== 'active' && (chat.repair.at || 0) >= last.since ? { repair: chat.repair.how } : {}),
     })
     if (thing?.looks.length) thing.looks = await onDisk(thing.looks, shown.find((s) => s.id === thing.shownId))
     if (thing?.full && thing.kind === 'document') Object.assign(thing, await sheetFrom(thing.full))

@@ -1,0 +1,9 @@
+.repair { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
+.repair-icon { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.repair[data-repair='open'] .repair-icon { color: var(--warn-ink); }
+.repair-words { min-width: 0; overflow-wrap: anywhere; }
+.repair-title { font-weight: 500; color: var(--ink-2); }
+/* On the card that closes the work: what a repair could not do, in full. */
+.fin-open { margin: 6px 0 0 26px; line-height: 18px; color: var(--ink-2); overflow-wrap: anywhere; }
+.fin-open b { display: block; font-weight: 600; color: var(--ink); }
+.fin-open .fin-ask { margin: 6px 0 0; }

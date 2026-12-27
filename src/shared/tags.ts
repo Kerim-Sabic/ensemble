@@ -3,7 +3,7 @@
 // by anyone, so it can neither end the block it stands in nor begin one of its own.
 
 const OURS = [
-  'task', 'task-result', 'team-message', 'team-now', 'question', 'answer', 'handoff', 'recovery', 'recalled', 'memory', 'skills', 'note', 'way-of-working', 'goal', 'goal-check', 'loop',
+  'repair', 'points', 'task', 'task-result', 'team-message', 'team-now', 'question', 'answer', 'handoff', 'recovery', 'recalled', 'memory', 'skills', 'note', 'way-of-working', 'goal', 'goal-check', 'loop',
   'page-marks', 'on-the-side', 'right-now', 'record-of-the-chat', 'asked-earlier-on-the-side',
   'first-request', 'brought-back', 'own-command', 'team-briefing', 'team-balance', 'time-limit', 'project-times', 'from-github', 'imported-conversation', 'shared-project-message', 'shared-project-memory',
   'service-open', 'shared-files', 'native-review-open', 'full-access-refusal', 'full-access-held',

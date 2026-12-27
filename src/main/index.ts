@@ -187,7 +187,7 @@ const quick: QuickBar = new QuickBar({
     const chat = hub.chats.get(id)
     const lead = chat && hub.lead(chat)
     // Between two steps nobody is at work for a moment: a piece handed out, a message that waits, a goal being checked.
-    return !!chat && (chat.goal?.status === 'active' || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
+    return !!chat && (chat.goal?.status === 'active' || hub.repairs.busy(id) || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
   },
   ended: async (id) => {
     const lead = hub.lead(hub.chats.get(id))
@@ -922,6 +922,15 @@ function registerIpc(): void {
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
     listImages: () => hub.listImages(),
+    outboxView: () => hub.outbox.view(),
+    outboxSend: (presses: Parameters<typeof hub.outbox.send>[0]) => hub.outbox.send(presses),
+    outboxDrop: (ids: string[]) => hub.outbox.drop(Array.isArray(ids) ? ids.map(String) : []),
+    outboxAllow: (press: Parameters<typeof hub.outbox.allow>[0]) => hub.outbox.allow(press),
+    outboxForbid: (service: string, tool: string) => hub.outbox.forbid(String(service), String(tool)),
+    outboxClear: () => hub.outbox.clear(),
+    keptList: (chatId?: string) => hub.kept.view(chatId ? String(chatId) : undefined),
+    keptBack: (id: string) => hub.kept.putBack(String(id)),
+    wayBack: (cwd: string) => hub.wayBack(String(cwd)),
     undoList: (chatId: string) => hub.undo.list(String(chatId)),
     undoPreview: (chatId: string, reqId: string) => hub.undo.preview(String(chatId), String(reqId)),
     undoDiff: (chatId: string, reqId: string, file: string) => hub.undo.diff(String(chatId), String(reqId), String(file)),
@@ -996,6 +1005,13 @@ function registerIpc(): void {
     worktreeLoss: (chatId: string, taskId: string) => hub.worktreeLoss(String(chatId), String(taskId)),
     worktreeDiscard: (chatId: string, taskId: string, stamp?: string) => hub.worktreeDiscard(String(chatId), String(taskId), typeof stamp === 'string' ? stamp : undefined),
     worktreeSummary: () => hub.worktreeSummary(),
+    newProject: (words: string, make: boolean) => hub.newProject(String(words), make === true),
+    storageView: (again?: boolean) => hub.disk.view(again === true),
+    storageLine: async () => hub.disk.line(),
+    storageClean: (id: string) => hub.disk.clean(String(id)),
+    storageAlways: async (id: string, on: boolean) => hub.disk.always(String(id), on === true),
+    storageTrash: (id: string) => hub.disk.trash(String(id)),
+    storageMove: (id: string, drive: string) => hub.disk.moveTo(String(id), String(drive)),
     workCopies: async (refresh?: boolean) => hub.copies.show(refresh === true),
     cleanWorkCopies: (only?: string[]) => hub.copies.clean('button', Array.isArray(only) ? only.map(String) : undefined),
     bringBackCopy: (id: string, anew?: boolean) => hub.copies.back(String(id), anew === true),
@@ -1130,6 +1146,8 @@ function registerIpc(): void {
     if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
+    // A press that sends counts only in the app's own window: never from a page shown inside it.
+    if (/^outbox(?!View)/.test(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     if (!fn) throw new Error(`Unknown method ${method}`)
     return await fn(...(args as never[]))
   })
@@ -1372,6 +1390,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       mica: MICA,
       emit: send,
       notify,
+      trash: (at) => shell.trashItem(at),
       // Connector keys are encrypted with the Windows account's own key, so a copied data folder does not give them away.
       // The Operator's real engine; the demo team gets the scripted stand-in instead (src/main/operator/demo.ts).
       operator: DEMO

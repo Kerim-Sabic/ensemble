@@ -3,7 +3,8 @@
 // of operations to execute. Only a successful full snapshot can retire the record.
 import fs from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { readJson, writeJson } from './util'
+import { readJson } from './util'
+import { TaskLog } from './task-log'
 import type { Task } from '../shared/types'
 
 type Stamp = { epoch: number; id: string }
@@ -55,6 +56,8 @@ export class HandoffStore {
   private active = new Map<string, Active>()
   private refused = new Set<string>()
   private dirty = new Set<string>()
+  /** Writes the rows that changed; the stamp that retires a record goes in the same line. */
+  readonly disk = new TaskLog()
 
   /** A queued ordinary edit or a delivered receipt must also survive the next acknowledgement. */
   ordinaryEdit(file: string): void {
@@ -66,6 +69,7 @@ export class HandoffStore {
   }
 
   drop(file: string): void {
+    this.disk.forget(file)
     this.active.delete(file)
     this.refused.delete(file)
     this.dirty.delete(file)
@@ -78,6 +82,10 @@ export class HandoffStore {
   /** On a damaged or unreadable committed record, keep the evidence intact and prohibit replay. */
   read(file: string, chat: string): Task[] {
     if (this.refused.has(file)) return []
+    if (this.disk.broken(file)) {
+      this.refused.add(file)
+      return []
+    }
     const rows = readJson<Task[]>(file, [])
     const source = fileOf(file)
     try {
@@ -103,12 +111,12 @@ export class HandoffStore {
   snapshot(file: string, rows: Task[]): boolean {
     if (this.refused.has(file)) return false
     const prior = this.active.get(file)?.base ?? stamp(rows)
-    if (!prior && !rows.some(t => t.handoff)) return writeJson(file, rows)
+    if (!prior && !rows.some(t => t.handoff)) return this.disk.save(file, rows)
     if (!rows.length || (prior && !valid(prior))) return false
     const base = { epoch: (prior?.epoch ?? 0) + 1, id: randomUUID() }
     const copy: Snapshot[] = rows.slice()
     copy[0] = { ...copy[0], savedHandoffs: base }
-    if (!writeJson(file, copy)) return false
+    if (!this.disk.save(file, copy)) return false
     const old = this.active.get(file)
     this.active.set(file, { chat: rows[0].chatId, base, count: rows.length, changes: new Map() })
     this.dirty.delete(file)
@@ -123,7 +131,7 @@ export class HandoffStore {
   save(file: string, rows: Task[], changed: Task[]): boolean {
     if (this.refused.has(file)) return false
     const state = this.active.get(file)
-    if (!state || state.count > rows.length || !changed.length || this.dirty.has(file)) return this.snapshot(file, rows)
+    if (!state || state.count > rows.length || !changed.length || this.dirty.has(file) || this.disk.unsure.has(file)) return this.snapshot(file, rows)
     const changes = new Map(state.changes)
     for (const row of changed) {
       const i = rows.indexOf(row)

@@ -250,6 +250,8 @@ const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 const NEWSLETTER = /(?:^|\n)which day is best to send a newsletter\?\s*(?:$|\n)/i
 
 export class DemoRuntime implements AgentRuntime {
+  /** Folders whose failing test cannot be repaired by the scripted team. */
+  private static stays = new Map<string, boolean>()
   private stopped = false
   /** A turn is being played, so words can be steered into it. */
   private running = false
@@ -724,6 +726,28 @@ export class DemoRuntime implements AgentRuntime {
     await this.tool('Edit', { file_path: `${this.o.cwd}\\src\\pricing\\total.test.ts`, old_string: 'toBe(80)', new_string: 'toBe(96)' }, 'Applied 1 edit', 400)
     await this.tool('Bash', { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }, ' Test Files  1 passed (1)\n      Tests  7 passed (7)', 900)
     return this.said('The code was right. The test still expected the price from the spring offer, which has ended. It now expects 96, and all 7 tests pass.')
+  }
+
+  /** Its own work leaves a test failed. Sent back by the app, it finds the cause, or does not. */
+  private async leftFailed(input: TurnInput): Promise<string> {
+    const afresh = input.text.includes('A piece of work ends with something')
+    const round = afresh ? 9 : Number(/<repair round="(\d+)"/.exec(input.text)?.[1] || 0)
+    if (!round) DemoRuntime.stays.set(this.o.cwd, /old price list/i.test(input.text))
+    const stays = !!DemoRuntime.stays.get(this.o.cwd)
+    const file = `${this.o.cwd}\\src\\pricing\\total.ts`
+    const test = { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }
+    const bad = ' FAIL  src/pricing/total.test.ts > takes the yearly discount off once\nAssertionError: expected 80 to be 96\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)'
+    if (!round) {
+      await this.tool('Edit', { file_path: file, old_string: 'return months * price', new_string: 'return months * price * (1 - 2 * off)' }, 'Applied 1 edit', 500)
+      await this.tool('Bash', test, bad, 700, true)
+      return this.said('The yearly discount is in the totals, with a test for it.')
+    }
+    await this.think('What was asked for, what the test expects, and what the code does. One of them is wrong.', 400)
+    await this.tool('Read', { file_path: file }, 'return months * price * (1 - 2 * off)', 300)
+    await this.tool('Edit', { file_path: file, old_string: '(1 - 2 * off)', new_string: stays ? `(1 - off / ${round})` : '(1 - off)' }, 'Applied 1 edit', 500)
+    await this.tool('Bash', test, stays ? bad : ' Test Files  1 passed (1)\n      Tests  7 passed (7)', 900, stays)
+    if (afresh) return this.said('Outcome: partial\n\nThe code does what the request says. The test expects a price that is written down nowhere, so either may be right.')
+    return this.said(stays ? 'The yearly discount is in the totals. Its test still expects another price.\nRepair: done' : 'Yearly plans now cost 20% less: $96 instead of $120. The discount was taken off twice, which its test caught; it is taken off once now, and all 7 tests pass.\nRepair: done')
   }
 
   /**
@@ -1368,6 +1392,8 @@ export class DemoRuntime implements AgentRuntime {
     if (input.text.startsWith('Note from the app: your program stopped answering')) return this.said('I am back, and carrying on where I was.')
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
     if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
+    // "Add the yearly discount, with a test": its own test fails first, and the app has it repaired. "… from the old price list": it stays failed.
+    if (/<repair round=/.test(input.text) || (input.origin.kind === 'human' && /yearly discount\b[^\n]*\btest/i.test(input.text))) return this.leftFailed(input)
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
@@ -1576,6 +1602,7 @@ export class DemoRuntime implements AgentRuntime {
   }
 
   private async memberTurn(input: TurnInput): Promise<string> {
+    if (input.text.includes('A piece of work ends with something') && DemoRuntime.stays.get(this.o.cwd)) return this.leftFailed(input)
     if (this.o.guard && /read the release notes page/i.test(input.text)) return this.unwatched()
     if (/<loop /.test(input.text)) return this.loopRun(input)
     // A teammate's question: a short answer, nothing else.
