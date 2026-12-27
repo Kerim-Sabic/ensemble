@@ -429,10 +429,17 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
         if (!sameRows(next, spanRef.current)) setTick((t) => t + 1)
       })
     }
+    // Something in a row was opened to be read or written in: it stays in view while the work below goes on (MeantLine).
+    const held = (): void => {
+      stick.current = false
+      setAway(el.scrollHeight - el.scrollTop - el.clientHeight >= 90)
+    }
+    el.addEventListener('hold-view', held)
     el.addEventListener('scroll', onScroll, { passive: true })
     for (const t of HAND) el.addEventListener(t, touched, { passive: true })
     window.addEventListener('keydown', keyed)
     return () => {
+      el.removeEventListener('hold-view', held)
       el.removeEventListener('scroll', onScroll)
       for (const t of HAND) el.removeEventListener(t, touched)
       window.removeEventListener('keydown', keyed)

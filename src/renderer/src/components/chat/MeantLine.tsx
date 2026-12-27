@@ -5,13 +5,23 @@ import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import './meant.css'
 
+/** What is half written, kept while its row is out of view and not drawn. */
+const drafts = new Map<string, string>()
+
 /**
  * How the lead understood a job, in one quiet line under the words that asked for it. It opens to what will be made and
  * what was taken for granted. "Change" puts the lines into a box; what is said there reaches everybody at work.
  */
 export const MeantLine = memo(function MeantLine({ chatId, itemId, meant }: { chatId: string; itemId: string; meant: Meant }) {
   const [open, setOpen] = useState(false)
-  const [text, setText] = useState<string | null>(null)
+  const [text, setDraft] = useState<string | null>(drafts.get(itemId) ?? null)
+  const setText = (t: string | null): void => {
+    if (t === null) drafts.delete(itemId)
+    else drafts.set(itemId, t)
+    setDraft(t)
+  }
+  /** The chat stays here while it is read or changed, however much is written below. */
+  const hold = (e: { currentTarget: HTMLElement }): void => void e.currentTarget.dispatchEvent(new CustomEvent('hold-view', { bubbles: true }))
   const [sending, setSending] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const change = useRef<HTMLButtonElement>(null)
@@ -63,11 +73,11 @@ export const MeantLine = memo(function MeantLine({ chatId, itemId, meant }: { ch
   return (
     <div className="meant" data-changed={meant.was ? true : undefined}>
       <div className="meant-line">
-        <button type="button" className="meant-open" aria-expanded={more.length ? open : undefined} aria-controls={more.length ? rest : undefined} disabled={!more.length} onClick={() => setOpen(!open)}>
+        <button type="button" className="meant-open" aria-expanded={more.length ? open : undefined} aria-controls={more.length ? rest : undefined} disabled={!more.length} onClick={(e) => { if (!open) hold(e); setOpen(!open) }}>
           <span className="meant-words">{meant.was ? 'You meant' : 'Understood as'} {meantWords(meant)}</span>
           {more.length > 0 && <ChevronDown aria-hidden className={cn('meant-chev', open && 'is-open')} strokeWidth={2} />}
         </button>
-        <button ref={change} type="button" className="meant-act" onClick={() => setText(meant.lines.join('\n'))}>Change</button>
+        <button ref={change} type="button" className="meant-act" onClick={(e) => { hold(e); setText(meant.lines.join('\n')) }}>Change</button>
       </div>
       {open && more.length > 0 && <div id={rest} className="meant-more selectable">{more.map((l, i) => <p key={i}>{l}</p>)}</div>}
     </div>
