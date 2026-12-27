@@ -384,8 +384,11 @@ export const useStore = create<State>((set, get) => {
       case 'accounts':
         return { accounts: ev.accounts, members: membersOf(ev.accounts, s.chats) }
       case 'account-status':
+        // Told again with nothing new in it: nobody has to redraw for that.
+        if (sameJson(s.statuses[ev.status.accountId], ev.status)) return null
         return { statuses: withAgents({ ...s.statuses, [ev.status.accountId]: ev.status }, s.chats) }
       case 'account-usage':
+        if (sameJson(s.usage[ev.usage.accountId], ev.usage)) return null
         return { usage: withAgents({ ...s.usage, [ev.usage.accountId]: ev.usage }, s.chats) }
       case 'capacity':
         return { capacity: ev.capacity }
@@ -1230,22 +1233,19 @@ export function accountWorkSignature(s: Pick<State, 'agents' | 'members'>): stri
  * What each account's sign-in is doing right now: how many agents work on it (its own, and those
  * started on it), and what the first of them is doing, its own first.
  */
-export function useWorkByAccount(): Record<string, { count: number; phase: AgentPhase; activity?: string }> {
-  const sig = useStore(accountWorkSignature)
-  return useMemo(() => {
-    const out: Record<string, { count: number; phase: AgentPhase; activity?: string; own: boolean }> = {}
-    if (!sig) return out
-    for (const row of sig.split(ROW)) {
-      const [base, own, phase, activity] = row.split(SEP)
-      const e = out[base]
-      if (!e) out[base] = { count: 1, phase: phase as AgentPhase, activity: activity || undefined, own: own === '1' }
-      else {
-        e.count++
-        if (own === '1' && !e.own) Object.assign(e, { phase: phase as AgentPhase, activity: activity || undefined, own: true })
-      }
+export function workByAccount(sig: string): Record<string, { count: number; phase: AgentPhase; activity?: string }> {
+  const out: Record<string, { count: number; phase: AgentPhase; activity?: string; own: boolean }> = {}
+  if (!sig) return out
+  for (const row of sig.split(ROW)) {
+    const [base, own, phase, activity] = row.split(SEP)
+    const e = out[base]
+    if (!e) out[base] = { count: 1, phase: phase as AgentPhase, activity: activity || undefined, own: own === '1' }
+    else {
+      e.count++
+      if (own === '1' && !e.own) Object.assign(e, { phase: phase as AgentPhase, activity: activity || undefined, own: true })
     }
-    return out
-  }, [sig])
+  }
+  return out
 }
 
 /** The agents of one chat, by account id. A new object only when one of them changes. */

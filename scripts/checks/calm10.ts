@@ -151,7 +151,7 @@ export default async function calm10(c: Ctx): Promise<void> {
   const last = [...begun, ...quiet, report('t2'), report('t3'), say('Still waiting for the others.'), turn()]
   check('chat: the last words of finished work stay, whatever they say', texts(show(last, { busy: false, fresh: false }).blocks).includes('Still waiting for the others.'))
   // "Noted: prices with VAT" is written under the person's words and can be taken back there, during the work and after it.
-  const noted = row({ kind: 'notice', level: 'info', text: 'Noted: prices with VAT', noted: ['n1'] })
+  const noted = row({ kind: 'notice', level: 'info', text: 'Noted: prices with VAT', noted: { ids: ['n1'] } })
   const has = (v: Settled, it: Item): boolean => v.blocks.some((b) => b.type === 'item' && b.item.id === it.id)
   const [first, ...later] = begun
   const steps = [1, 2, 3, 4].flatMap((i) => [say(`Looking at part ${i}.`), tool('Bash', { input: { command: `npm test part${i}` } })])

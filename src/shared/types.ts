@@ -2,6 +2,7 @@ import type { TurnUsage, UsageTotal } from './usage'
 import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { JobApi, JobEvent } from './job'
+import type { RunningApi, RunningEvent } from './running'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
 import type { CortexImportAsk, CortexImportEvent, CortexImportPreview, CortexImportResult, CortexImportStatus, CortexImportVerify, CortexLibraryRecord, DetectedVault } from './cortex-import-types'
@@ -494,7 +495,7 @@ export interface Repair {
   fresh?: string
   /** When and how it ended, and the words of its row. */
   at?: number
-  how?: 'repaired' | 'alone' | 'checked' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
+  how?: 'repaired' | 'alone' | 'checked' | 'changed' | 'luck' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
   title?: string
   text?: string
   /** The person let it be. */
@@ -748,7 +749,7 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
+  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; /** Stretches of the text they did not type (pasted, dropped, put in by the app): where each begins and how long it is. */ foreign?: [number, number][]; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -843,8 +844,10 @@ export type Item =
       text: string
       /** A one-click way out of the problem the notice describes. */
       action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[]; left?: boolean }
-      /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
-      handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
+      /** Work went from one agent or account to another: one calm line, with what went along behind a press (src/shared/handover.ts). */
+      handover?: import('./handover').HandOver
+      /** What was noted in the person's own words since they last wrote: the notes' ids. `earlier`: said before this version. */
+      noted?: { ids: string[]; earlier?: true }
       /**
        * A native video review's checkpoint: per clip, what came back of pictures and sound, as bounded numbers
        * (src/shared/review-progress.ts). `text` keeps the 7.0.8 wording for older readers. Read only through
@@ -869,6 +872,8 @@ export type Item =
       /** Which round or run this was, and out of how many when there is a limit. */
       round?: number
       max?: number
+      /** A change of lead set this off: the hand-over line beside it says so already, so the window leaves this row out. */
+      handed?: boolean
     })
   /** Something an agent made or found: a picture, or with `media` set, a sound or a video. */
   | (ItemBase & { kind: 'image'; path: string; caption?: string; media?: 'audio' | 'video' })
@@ -1075,6 +1080,8 @@ export interface MemoryNote {
   replaces?: string
   retires?: boolean
   forgottenAt?: number
+  /** Set while the person has not been told of it yet (one line where they are next). 'earlier': said before this version. */
+  untold?: 'new' | 'earlier'
 }
 
 /** What goes into a chat's prompts from memory right now, for the window. */
@@ -1429,6 +1436,8 @@ export type HubEvent =
   | OperatorHubEvent
   /** A chat's job, its commands and the computer's room for them (src/shared/job.ts). */
   | JobEvent
+  /** What runs for a chat right now (src/shared/running.ts). */
+  | RunningEvent
   | { type: 'capacity'; capacity: Capacity }
   /** The watches changed (made, changed, ran, removed). */
   | { type: 'watches'; watches: import('./watches').Watch[] }
@@ -1527,6 +1536,8 @@ export interface SendRequest {
   fromControl?: boolean
   /** What the person set in live answers since their last message, a line each (src/shared/along.ts). */
   along?: string[]
+  /** Set by the engine: where the words are that they did not type, once `typed` has been read (src/shared/own-words.ts). */
+  foreign?: [number, number][]
   /** "Think longer" on a quick reply: the same words again, never run light. */
   thorough?: boolean
   /** A new person's very first request, from the first-start screen (src/shared/first.ts). */
@@ -1590,7 +1601,7 @@ export interface RemoteInfo {
 }
 
 /** The typed bridge exposed on window.ensemble. */
-export interface EnsembleApi extends OperatorBridge, JobApi {
+export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 
@@ -1801,6 +1812,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   olderClips(chatId: string, noticeId: string): Promise<ResumedClips>
   /** The clips attached to one of the person's own messages in this chat, still there and unapproved, to attach again. */
   reuseClips(chatId: string, accountId: string, itemId: string): Promise<ResumedClips>
+  /** "Fix it": the app sends the lead to what fails now, round by round, as it does by itself. Why not, in a sentence, or '' once it is under way. */
+  repairNow(chatId: string): Promise<string>
   exportChat(id: string): Promise<string | null>
   folderChanges(id: string): Promise<FolderChanges>
   /** First run: a folder's top-level names and whether it is a git repository (read only). */
@@ -2082,6 +2095,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   forgetMemory(id: string): Promise<void>
   undoMemory(id: string): Promise<MemoryNote | null>
   decideMemory(id: string, yes: boolean): Promise<MemoryNote | null>
+  /** The person has seen, on the start page, that these were noted. */
+  toldMemory(ids: string[]): Promise<void>
   memoryCore(chatId?: string | null): Promise<MemoryCore>
   reviewMemory(chatId: string): Promise<string>
   /** The skills library: a skill's whole file (the one in use, or the proposal waiting for its check), switching one off or on, removing a learned one, its earlier versions and bringing one back. Each change also arrives as a `skills` event. */

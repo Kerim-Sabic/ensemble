@@ -143,7 +143,7 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
           ) : rest ? (
             <>
               <span className="ld-who">{members[rest.accountId]?.name || 'A teammate'}</span>
-              <span className="ld-what">is waiting for {jobWords(rest.waitsFor || [])}</span>
+              <button type="button" className="ld-what ld-waits" title="Show what runs" onClick={() => openWork({ who: rest.accountId })}>is waiting for {jobWords(rest.waitsFor || [])}</button>
             </>
           ) : !first ? (
             <span className="ld-what">{waiting ? taskLabel(waiting) : 'Nothing under way'}</span>
@@ -216,7 +216,8 @@ function OnlyTheCard({ chatId }: { chatId: string }) {
 
 /** `slim`: the line alone, while something else on the page already draws the agents. `seen`: the stage beside the chat shows the work, so its heading is the line. */
 export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId: string; slim?: boolean; seen?: boolean }) {
-  const states = useChatAgents(chatId)
+  // Beside Live only a card can stand here: then nothing the agents do is followed.
+  const states = useChatAgents(seen ? null : chatId)
   const focus = useStore(focusOf)
   const ask = useAsk(chatId)
   const place = useAskPlace(ask?.accountId)

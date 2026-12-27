@@ -21,9 +21,20 @@ import { Blank, SceneView } from './SceneView'
 const EMPTY: Item[] = []
 const NOTHING: Shown[] = []
 
+/** Everybody's name by id: the same object for as long as no name changed, however often the agents themselves do. */
+let namesFor: Record<string, Account> | null = null
+let names: Record<string, string> = {}
+function namesOf(members: Record<string, Account>): Record<string, string> {
+  if (members === namesFor) return names
+  namesFor = members
+  const ids = Object.keys(members)
+  if (ids.length === Object.keys(names).length && ids.every((id) => names[id] === members[id].name)) return names
+  return (names = Object.fromEntries(ids.map((id) => [id, members[id].name])))
+}
+
 export function useNames(): (id: string) => string {
-  const members = useStore((s) => s.members)
-  return useCallback((id: string) => members[id]?.name || 'a teammate', [members])
+  const by = useStore((s) => namesOf(s.members))
+  return useCallback((id: string) => by[id] || 'a teammate', [by])
 }
 
 /** What an agent's window shows, now or at a moment. `steps`: only what it makes, runs and reads. */
