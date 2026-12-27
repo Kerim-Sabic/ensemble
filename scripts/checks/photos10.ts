@@ -11,7 +11,7 @@ import { ask } from '../../src/main/docs/ask'
 import { docsWorkerFile, FolderDocs } from '../../src/main/docs/folder'
 import { documents } from '../../src/main/docs/list'
 import { mark } from '../../src/main/docs/mark'
-import { Eyes, wordsOf, type NoWords, type Seen } from '../../src/main/docs/see/eyes'
+import { Eyes, noughts, wordsOf, type NoWords, type Seen } from '../../src/main/docs/see/eyes'
 import { lackWords, Tongues, unreadable } from '../../src/main/docs/see/langs'
 import { marksOn, pack, Photos, PHOTOS_MAX, unpack } from '../../src/main/docs/see/photos'
 import { join, pageText, placeIn, type Word } from '../../src/main/docs/see/rows'
@@ -81,6 +81,7 @@ export async function photosRows({ check, same }: Ctx): Promise<void> {
   // What the two systems say, in one form.
   const lean = wordsOf({ id: 1, w: 1000, h: 1000, angle: 90, words: '0\t400\t100\t200\t50\tHello' })[0]
   check('photos10: a place on a leaning page is turned back to where it lies', Math.abs(lean.q[0] - 0.9) < 1e-6 && Math.abs(lean.q[1] - 0.4) < 1e-6, JSON.stringify(lean))
+  same('photos10: noughts read as letters are put right, and nothing else is guessed', ['E46.OO', '38.6Ø', '35,OOO', '4.5o.', '2284.00', 'E684.', '12.Oct', 'OO7', 'v2.Oslo', '14.OOh'].map(noughts), ['E46.00', '38.60', '35,000', '4.50.', '2284.00', 'E684.', '12.Oct', 'OO7', 'v2.Oslo', '14.OOh'])
   same('photos10: corners given as such stay', wordsOf({ id: 1, w: 10, h: 10, corners: 1, words: '3\t0.1\t0.2\t0.3\t0.2\t0.3\t0.4\t0.1\t0.4\tHi' })[0], { l: 3, q: [0.1, 0.2, 0.3, 0.2, 0.3, 0.4, 0.1, 0.4], t: 'Hi' })
 
   // The link of a picture.
@@ -125,6 +126,7 @@ export async function photosFound({ check, same }: Ctx): Promise<void> {
     const a = say(s, 'What did the rabies vaccination cost?')
     const [p] = passagesIn(a.text)
     check('photos10: the answer names the picture', a.level === 'sure' && p?.href === 'Photos/IMG_1.jpg#picture=1' && /38\.00/.test(p.text), a.text.slice(0, 800))
+    check('photos10: figures off a picture are said to be read by a machine, those of a document are not', /can be wrong by a character/.test(a.text) && /can be wrong by a character/.test(show(s, 'Photos/IMG_1.jpg', { picture: 1 }) || '') && !/can be wrong/.test(show(s, 'scan.pdf', { page: 2 }) || 'can be wrong'))
     const spot = marksOn(s, 'Photos/IMG_1.jpg', 0, s.toMark('Photos/IMG_1.jpg', 0, p.text)), want = seen(says['IMG_1.jpg'], 4).words.find((w) => w.t === '38.00')!
     check('photos10: and the mark lies on the row that says it', spot?.quads.length === 1 && Math.abs(spot.quads[0][1] - want.q[1]) < 0.03 && Math.abs(spot.quads[0][5] - want.q[5]) < 0.03, JSON.stringify([spot, want]))
     const order = say(s, 'When does the chimney sweep come?').text

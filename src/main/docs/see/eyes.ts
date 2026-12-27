@@ -167,16 +167,19 @@ function back(l: Word[], turn: number): Word[] {
   return l.map((w) => ({ ...w, q: [0, 2, 4, 6].flatMap((i) => one(w.q[i], w.q[i + 1])) }))
 }
 
+/** The noughts of an amount are often read as letters: "46.OO". Which sign stood before it cannot be told again (a £ is read as E, or as 2). */
+export const noughts = (t: string): string => t.replace(/^(\D?)(\d[\dOoØø]*(?:[.,][\dOoØø]{2,3})+)(?=[.,;:)]*$)/, (_, sign: string, n: string) => sign + n.replace(/[OoØø]/g, '0'))
+
 /** What the helper said, as words with the corners they have in the picture, in shares of it. */
 export function wordsOf(a: Said): Word[] {
   const W = a.w!, H = a.h!, t = ((a.angle || 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
   return (a.words || '').split('\n').flatMap((l) => {
     const x = l.split('\t')
-    if (a.corners) return x.length > 9 ? [{ l: Number(x[0]), q: x.slice(1, 9).map(Number), t: x.slice(9).join(' ') }] : []
+    if (a.corners) return x.length > 9 ? [{ l: Number(x[0]), q: x.slice(1, 9).map(Number), t: noughts(x.slice(9).join(' ')) }] : []
     if (x.length < 6) return []
     // Windows gives places on the page as it would lie straight: turned round the middle of the picture by its lean.
     const [n, X, Y, w, h] = x.map(Number)
     const at = (px: number, py: number): number[] => [(W / 2 + (px - W / 2) * c - (py - H / 2) * s) / W, (H / 2 + (px - W / 2) * s + (py - H / 2) * c) / H]
-    return [{ l: n, q: [...at(X, Y), ...at(X + w, Y), ...at(X + w, Y + h), ...at(X, Y + h)], t: x.slice(5).join(' ') }]
+    return [{ l: n, q: [...at(X, Y), ...at(X + w, Y), ...at(X + w, Y + h), ...at(X, Y + h)], t: noughts(x.slice(5).join(' ')) }]
   })
 }

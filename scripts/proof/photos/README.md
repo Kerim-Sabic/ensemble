@@ -43,3 +43,12 @@ date asked for as "which day", a bus time in a table, "still to pay" for "balanc
 
 It is strict with "not in there": 17 of the 60 answers that it did find it handed over as "not in these words, the nearest
 passages". The passage was the right one in each; an agent reads it, but may ask a second time.
+
+Found after the first run, on the sealed pages: the recognition of Windows (English) knows no £. None of the 59 amounts with
+one kept it: most come out as "E46.00" or "€38.00", six gained a digit ("2284.00" for £284.00) and some lost one. Reading at
+four other sizes and with American English changed nothing. The sign cannot be told again from the words, so it is not
+guessed: an answer that rests on figures from a picture tells the agent that they may be wrong by a character and that a sum
+is worth a look at the mark. Noughts read as letters ("46.OO") are put right.
+
+Counted again with that change (a second run, so it does not decide): the same 60 of 60, 54 of 60 and 10 of 10; 15 instead of
+17 "nearest passages"; 120 pages in 33 s with the computer 53 % busy, longest pause 29 ms.
