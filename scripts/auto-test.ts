@@ -482,7 +482,7 @@ if (mainToo) try {
     check('lead and teammates are told to check facts on the web', web(brief) && (!member || web(hub.briefingFor(chat.id, member.id))))
     const bar = (b: string): boolean => /## What good work looks like/.test(b) && /lorem ipsum/.test(b) && /TODOs/.test(b)
     check('lead and teammates get the bar for good work in every mode', bar(brief) && (!member || bar(hub.briefingFor(chat.id, member.id))))
-    const live = (b: string): number => b.split('## Charts, forms and small apps in a reply').length - 1
+    const live = (b: string): number => b.split('## The form of a reply').length - 1
     same('the lead gets the Live answers section once; a teammate when the person writes to it (light10)', [live(brief), member ? live(hub.briefingFor(chat.id, member.id)) : 0], [1, 0])
     if (process.env.ENSEMBLE_DUMP_NOTES) fs.writeFileSync('.shots/briefings.md', `# Lead
 

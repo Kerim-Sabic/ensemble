@@ -68,6 +68,8 @@ export interface Connector {
   test?: ConnectorTest
   /** The service's own sign-in (OAuth): client registration and tokens, sealed as one JSON string. Never sent to the window. */
   oauth?: string
+  /** New with every change to the connection or its sign-in. */
+  stamp?: string
   createdAt: number
 }
 

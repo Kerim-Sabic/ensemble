@@ -237,13 +237,125 @@ async function undoPlacing(c: Carry): Promise<{ done: boolean; why?: string }> {
 /** After the app was ended in the middle. `done`: put right, and the journal can go. `why`: what the person should know. */
 export async function recoverCarry(c: Carry, stop?: () => boolean): Promise<{ done: boolean; why?: string }> {
   if (!/^[0-9a-f]{10}$/.test(c.key) || !['copying', 'placing', 'removing'].includes(c.step)) return { done: true }
-  for (const x of [c.from, c.to]) if (!(await there(path.dirname(x)))) return { done: false, why: `${path.dirname(x)} is not there now.` }
+  if (c.step === 'placing' && !(await there(path.dirname(c.to))) && (await there(awayOf(c))) && !(await there(c.from))) await fs.promises.rename(awayOf(c), c.from).catch(() => undefined)
+  for (const x of [c.from, c.to]) if (!(await there(path.dirname(x)))) return { done: false, why: `${path.dirname(x)} is not there now.${(await there(awayOf(c))) ? ` What was there before is at ${awayOf(c)}.` : ''}` }
   if (c.step === 'placing') return undoPlacing(c)
   try {
     if (c.step === 'removing') {
       if ((await there(awayOf(c))) && !(await there(c.to))) return { done: false, why: `What is left of it is at ${awayOf(c)}.` }
       if (await there(awayOf(c))) await deleteTree(awayOf(c), stop)
     } else await drop(partOf(c))
+    return { done: true }
+  } catch (e) {
+    return { done: false, why: (e as Error).message }
+  }
+}
+
+// ───────────── one file ─────────────
+
+/** A file on its way to another drive. The same three steps, with one file on each side. */
+export interface FileCarry { step: 'copying' | 'placing' | 'removing'; key: string; from: string; to: string; hash?: string }
+
+export async function carryFile(from: string, to: string, h: Omit<CarryHooks, 'journal'> & { journal(j: FileCarry | null): boolean }): Promise<Carried> {
+  const no = (why: string): Carried => ({ ok: false, why })
+  from = path.resolve(from)
+  to = path.resolve(to)
+  const was = await fs.promises.lstat(from).catch(() => null)
+  if (!was?.isFile() || was.isSymbolicLink()) return no('It is not a file.')
+  if (was.nlink > 1) return no('It has a second name on this drive, so moving it would free nothing.')
+  if (await there(to)) return no('There is something with that name at the new place already.')
+  const same = async (at: string): Promise<boolean> => fs.promises.lstat(at).then((s) => s.isFile() && s.size === was.size && s.mtimeMs === was.mtimeMs, () => false)
+  if ((await h.room(path.dirname(to))) < was.size + 4096) return no('There is not enough room at the new place.')
+  const c: FileCarry = { step: 'copying', key: randomBytes(5).toString('hex'), from, to }
+  const part = partOf(c)
+  const away = awayOf(c)
+  if (!h.journal({ ...c })) return no('Nothing can be written to disk.')
+  const undo = async (why: string): Promise<Carried> => {
+    const r = await recoverFile(c)
+    if (r.done) h.journal(null)
+    return no(r.why ? `${why} ${r.why}` : why)
+  }
+  try {
+    await fs.promises.copyFile(from, part, fs.constants.COPYFILE_EXCL)
+    await h.between?.('copied', part)
+    const mode = (await fs.promises.stat(part)).mode
+    if (!(mode & 0o200)) await fs.promises.chmod(part, 0o666)
+    await fs.promises.utimes(part, was.atime, was.mtime)
+    await settle(part)
+    if (!(mode & 0o200)) await fs.promises.chmod(part, mode & 0o7777)
+    if (h.stop?.()) return await undo('The app is closing.')
+    c.hash = await hash(from)
+    if (c.hash !== (await hash(part))) return await undo('The copy was not the same, so it stays where it is.')
+    if (h.stop?.()) return await undo('The app is closing.')
+    if (!(await same(from))) return await undo('It changed meanwhile, so it stays where it is.')
+    c.step = 'placing'
+    if (!h.journal({ ...c })) return await undo('Nothing can be written to disk.')
+    // A second name first: it fails when something is there, where a rename would put itself over it.
+    await fs.promises.link(part, to)
+    await fs.promises.unlink(part)
+    await h.between?.('placed', to)
+    const held = await sideStep(from, away, () => h.still?.() ?? null)
+    if (held) return await undo('said' in held ? held.said : 'A program has it open.')
+    await h.between?.('aside', away)
+    if (!(await same(away))) return await undo('It changed meanwhile, so it stays where it is.')
+    if (!h.journal({ ...c, step: 'removing' })) return await undo('Nothing can be written to disk.')
+  } catch (e) {
+    return await undo((e as NodeJS.ErrnoException).code === 'ENOSPC' ? 'There is not enough room at the new place.' : `It could not be moved: ${(e as Error).message}`)
+  }
+  await h.between?.('removing', away)
+  try {
+    await fs.promises.unlink(away).catch(async () => {
+      await fs.promises.chmod(away, 0o666)
+      await fs.promises.unlink(away)
+    })
+    h.journal(null)
+  } catch {
+    /* it is at its new place; the next start takes the old one away */
+    return { ok: true, bytes: 0 }
+  }
+  return { ok: true, bytes: was.size }
+}
+
+export async function recoverFile(c: FileCarry): Promise<{ done: boolean; why?: string }> {
+  if (!/^[0-9a-f]{10}$/.test(c.key) || !['copying', 'placing', 'removing'].includes(c.step)) return { done: true }
+  const part = partOf(c)
+  const away = awayOf(c)
+  if ((await there(path.dirname(c.from))) && !(await there(path.dirname(c.to))) && (await there(away)) && !(await there(c.from))) {
+    // The other drive is not there now: the old one goes back under its name first, whatever becomes of the new one.
+    try {
+      await fs.promises.rename(away, c.from)
+    } catch (e) {
+      return { done: false, why: `It is at ${away}: ${(e as Error).message}` }
+    }
+    if (c.step === 'removing') return { done: true, why: `${path.dirname(c.to)} is not there now, so it is back in its old place too.` }
+  }
+  for (const x of [c.from, c.to]) if (!(await there(path.dirname(x)))) return { done: false, why: `${path.dirname(x)} is not there now.` }
+  const whole = async (at: string): Promise<boolean> => !!c.hash && (await hash(at).catch(() => '')) === c.hash
+  const away1 = async (at: string): Promise<void> => {
+    if (!(await there(at))) return
+    await fs.promises.chmod(at, 0o666).catch(() => undefined)
+    await fs.promises.unlink(at)
+  }
+  try {
+    if (c.step === 'removing') {
+      // Only when the new one is surely the same is the old one taken away.
+      if (!(await there(away))) return { done: true }
+      if (await whole(c.to)) {
+        await away1(away)
+        return { done: true }
+      }
+    }
+    if (await there(away)) {
+      if (await there(c.from)) return { done: true, why: `It is at ${away}: something else is in its place.` }
+      await fs.promises.rename(away, c.from)
+    }
+    if (!(await there(c.from))) return { done: true, why: `It is not at ${c.from} any more.` }
+    if (c.step === 'placing' && (await there(c.to))) {
+      // The copy made here goes; the original is there, and may even be newer.
+      if (await whole(c.to)) await away1(c.to)
+      else return { done: true, why: `There is another one at ${c.to}, so both stay.` }
+    }
+    await away1(part)
     return { done: true }
   } catch (e) {
     return { done: false, why: (e as Error).message }

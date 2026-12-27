@@ -11,6 +11,8 @@ import { lookLine } from './look'
 import { opening } from './away'
 import { incompleteReport } from './outcome'
 import type { Shown, ShownKind, ShownVersion } from './preview'
+import { repairMove } from './repair'
+import type { Repair } from './types'
 
 export type ThingKind = ShownKind | 'change' | 'answer'
 
@@ -91,6 +93,8 @@ export interface ThingFacts {
   checks: { what: string; passed: boolean }[]
   /** Changes that wait for a look. */
   review: number
+  /** The app had it repaired by itself, and this is how that ended (src/main/repair.ts): what it offers then is not the same again. */
+  repair?: Repair['how']
 }
 
 // ───────────── which one ─────────────
@@ -345,13 +349,22 @@ const wrongLine = (found: Finding[]): string => {
   return `Something is not right yet: ${lookLine(found).replace(/^./, (c) => c.toLowerCase())}.`
 }
 
+/** The app tried to repair what failed, and it still fails: whatever was made, the work is not done. */
+const UNMET = new Set<Repair['how']>(['stuck', 'blocked', 'stopped', 'closed', 'time'])
+
+/** The next step after the app tried a repair of its own: what is left for the person, or no more than any other work. */
+const repaired = (how: Repair['how']): ThingStep => {
+  const move = repairMove(how)
+  return move ? { do: 'write', label: move.label, text: move.prompt } : { do: 'change', label: 'Change something' }
+}
+
 /** The one thing a chat has to show for its last request. Null only while work goes on and there is nothing yet, or where nothing was ever done. */
 export function thingOf(f: ThingFacts): Thing | null {
   const wants = wantedKinds(f.request)
   const fresh = f.shown.filter((s) => s.at >= f.since - SLACK)
   const paths = new Set(f.shown.map((s) => (s.full || '').replace(/\\/g, '/').toLowerCase()).filter(Boolean))
   const parts = f.files.filter((p) => !paths.has(p.replace(/\\/g, '/').toLowerCase()))
-  const state: Thing['state'] = f.busy ? 'growing' : f.cut || f.status === 'interrupted' || f.status === 'error' ? 'stopped' : f.said && incompleteReport(f.said) ? 'partial' : 'ready'
+  const state: Thing['state'] = f.busy ? 'growing' : f.cut || f.status === 'interrupted' || f.status === 'error' ? 'stopped' : (f.repair && UNMET.has(f.repair)) || (f.said && incompleteReport(f.said)) ? 'partial' : 'ready'
 
   const best = (list: Shown[]): Shown | undefined => list.map((s, n) => ({ s, w: weigh(s, f, wants) - Math.min(n, 9) })).sort((a, b) => b.w - a.w)[0]?.s
   let pick = best(fresh)
@@ -383,6 +396,7 @@ export function thingOf(f: ThingFacts): Thing | null {
     const { v, older } = goodVersion(pick)
     const now = pick.versions?.at(-1)
     const wrong = !!now?.found?.length
+    const failing = !!f.repair && UNMET.has(f.repair) && !f.busy && !earlier
     // Several pictures of one request are one thing: they are looked at together.
     const group = pick.kind === 'picture' ? (earlier ? [pick] : fresh.filter((s) => s.kind === 'picture' && (s === pick || !BY_THE_WAY.test(nameOf(s.path || s.full || ''))))) : [pick]
     const looks = pick.kind === 'picture' ? group.slice(0, 4).flatMap((s) => (s.versions?.at(-1)?.look || s.full ? [s.versions?.at(-1)?.look || s.full!] : [])) : v?.look ? [v.look] : []
@@ -392,6 +406,8 @@ export function thingOf(f: ThingFacts): Thing | null {
         ? f.asked
         : wrong
           ? wrongLine(now!.found!)
+          : failing && f.checks.some((c) => !c.passed)
+          ? `${checkedLine(f.checks)}.`
           : pick.note && !earlier
             ? pick.note
             : earlier || f.busy
@@ -412,7 +428,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       ...(pick.full && (pick.kind === 'video' || pick.kind === 'audio' || pick.kind === 'document' || pick.kind === 'table') ? { full: pick.full } : {}),
       ...(wrong ? { wrong } : {}),
       more: Math.max(0, (earlier ? f.shown : fresh).length - group.length),
-      step: step(wrong && !f.busy ? { do: 'write', label: 'Have it fixed', text: `${older || now!.found!.some((x) => x.kind !== 'wide' && x.kind !== 'viewport') ? `“${name}” does not open well` : `“${name}” does not fit a phone`}: ${lookLine(now!.found!).replace(/^./, (c) => c.toLowerCase())}. Please fix it.` } : { do: 'change', label: 'Change something' }),
+      step: step(((wrong && !f.busy) || failing) && f.repair ? repaired(f.repair) : wrong && !f.busy ? { do: 'write', label: 'Have it fixed', text: `${older || now!.found!.some((x) => x.kind !== 'wide' && x.kind !== 'viewport') ? `“${name}” does not open well` : `“${name}” does not fit a phone`}: ${lookLine(now!.found!).replace(/^./, (c) => c.toLowerCase())}. Please fix it.` } : { do: 'change', label: 'Change something' }),
     }
   }
   if (f.busy) return null
@@ -436,7 +452,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       ...(f.said ? { sheet: sheetOf(f.said) } : {}),
       ...(bad ? { wrong: true } : {}),
       more: 0,
-      step: step(bad ? { do: 'write', label: 'Have it fixed', text: `${checked}. Please fix that.` } : { do: 'change', label: 'Change something' }),
+      step: step(bad && f.repair ? repaired(f.repair) : bad ? { do: 'write', label: 'Have it fixed', text: `${checked}. Please fix that.` } : { do: 'change', label: 'Change something' }),
     }
   }
   if (!f.said.trim()) return null

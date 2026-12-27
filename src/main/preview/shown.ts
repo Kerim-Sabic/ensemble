@@ -84,7 +84,7 @@ export function pictureName(file: string): string {
 export function filesWritten(name: string, input: unknown): string[] {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   if (/^(Edit|Write|MultiEdit)$/.test(name)) return typeof i.file_path === 'string' ? [i.file_path] : []
-  if (name === 'FileChange' && Array.isArray(i.changes))
+  if (/^(?:FileChange|mcp__team__change_files)$/.test(name) && Array.isArray(i.changes))
     return (i.changes as { path?: unknown; kind?: unknown }[]).filter((c) => typeof c?.path === 'string' && c.kind !== 'delete').map((c) => c.path as string).slice(0, 200)
   return []
 }

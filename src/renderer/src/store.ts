@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { takeAlong } from '@/lib/along'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { reviewKey, reviewPaths } from './components/studio/review'
@@ -95,6 +96,8 @@ export type Modal =
   | { kind: 'import' }
   | { kind: 'folder'; id: string }
   | { kind: 'connectors' }
+  /** What waits to go out. */
+  | { kind: 'outbox' }
   /** Work for the person's Grok Bot, with words to start from. */
   | { kind: 'grok-bot'; text?: string }
   | { kind: 'confirm'; title: string; body: string; action: string; safe?: boolean; /** The dialog this was asked from, which comes back after either answer. */ back?: Modal; run(): void }
@@ -139,6 +142,8 @@ export interface State {
   /** What each chat has to show beside the conversation (src/shared/preview.ts). */
   /** What can still be taken back, by chat (src/shared/undo.ts). */
   undos: Record<string, import('@shared/undo').UndoRequest[]>
+  /** What the team wants to send, and what went (src/shared/outbox.ts). */
+  outbox: import('@shared/outbox').OutboxView | null
   results: Record<string, ResultState>
   /** What each chat's job made, the one thing to put in front of the person (src/shared/thing.ts). Null: asked, and there is none. */
   things: Record<string, import('@shared/thing').Thing | null>
@@ -155,6 +160,7 @@ export interface State {
   /** Bumped when connectors change in the background, so an open Connectors window re-reads them. */
   connectorsTick: number
   copiesTick: number
+  storageTick: number
   /** null means the blank "new chat" screen. */
   chatId: string | null
   /** Which teammate each chat is showing. */
@@ -228,6 +234,8 @@ export interface SendOptions {
   readyIn?: number
   /** What the person pointed at in a page of this chat (SendRequest.marks). */
   marks?: PageMarks
+  /** A new person's very first request (SendRequest.first). */
+  first?: true
   /** A Live answers control sent this (a choice, a form, a mini app's offer), not the person typing. */
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
@@ -391,6 +399,8 @@ export const useStore = create<State>((set, get) => {
         if (!chat.agents?.length || chat.agents === was?.agents) return { chats, focus }
         return { chats, focus, members: membersOf(s.accounts, chats), statuses: withAgents(s.statuses, chats), usage: withAgents(s.usage, chats) }
       }
+      case 'outbox':
+        return { outbox: ev.view }
       case 'undo':
         return { undos: { ...s.undos, [ev.chatId]: ev.requests } }
       case 'chat-removed':
@@ -480,6 +490,8 @@ export const useStore = create<State>((set, get) => {
         return { setup: { stage: ev.stage, pct: ev.pct, message: ev.message } }
       case 'connectors':
         return { connectorsTick: s.connectorsTick + 1 }
+      case 'storage':
+        return { storageTick: s.storageTick + 1 }
       case 'copies':
         return { copiesTick: s.copiesTick + 1 }
       case 'crazy-launch':
@@ -655,6 +667,7 @@ export const useStore = create<State>((set, get) => {
     tasks: {},
     changes: {},
     undos: {},
+    outbox: null,
     results: {},
     things: {},
     screens: {},
@@ -674,6 +687,7 @@ export const useStore = create<State>((set, get) => {
     setup: null,
     connectorsTick: 0,
     copiesTick: 0,
+    storageTick: 0,
     view: 'chat',
     modal: null,
     viewer: null,
@@ -687,6 +701,7 @@ export const useStore = create<State>((set, get) => {
       api.onEvent(receive)
       startFrames()
       const b = await api.bootstrap()
+      void api.outboxView().then((outbox) => set((st) => (st.outbox ? {} : { outbox })), () => undefined)
       await settleMoves(b.env.platform === 'win32')
       const mq = window.matchMedia('(prefers-color-scheme: dark)')
       mq.addEventListener('change', (e) => set({ dark: e.matches }))
@@ -900,6 +915,7 @@ export const useStore = create<State>((set, get) => {
         s.toast('Add an account first.', 'warn')
         return false
       }
+      let along: ReturnType<typeof takeAlong> | undefined
       try {
         let chatId = s.chatId
         if (!chatId) {
@@ -939,10 +955,16 @@ export const useStore = create<State>((set, get) => {
         if (opts?.marks?.marks.length) req.marks = opts.marks
         if (opts?.fromControl) req.fromControl = true
         if (opts?.thorough) req.thorough = true
+        if (opts?.first) req.first = true
         if (opts?.readyIn && !req.fromControl) req.readyIn = opts.readyIn
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope
+        // What they set in live answers since they last wrote (lib/along.ts). An app command is no message to the team.
+        if (req.fromControl || !/^\s*\//.test(text)) {
+          along = takeAlong(chatId)
+          if (along.lines.length) req.along = along.lines
+        }
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
         if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview && !req.scope) {
           if (opts.liveGemini) req.liveGemini = true
@@ -962,6 +984,7 @@ export const useStore = create<State>((set, get) => {
         if (!opts?.fromControl) uiBus.dispatchEvent(new CustomEvent('sent', { detail: key(chatId, target) }))
         return true
       } catch (e) {
+        along?.back()
         s.toast(errorText(e), 'error')
         return false
       }

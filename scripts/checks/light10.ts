@@ -200,9 +200,9 @@ async function tools(c: Ctx): Promise<void> {
     const claude = hub.accounts.accounts.find((a) => a.provider === 'claude' && a.id !== lead.id)!
     const m = h.session(chat, claude)
     const brief = h.brief(chat, claude, true)
-    c.check('A teammate is not given the drawing of charts or tools it does not have', ![member, brief].some((b) => /Charts, forms and small apps in a reply|collaboration\.|rate_work|task_status/.test(b)) && /never a helper of your own program/.test(member))
+    c.check('A teammate is not given the drawing of charts or tools it does not have', ![member, brief].some((b) => /The form of a reply|collaboration\.|rate_work|task_status/.test(b)) && /never a helper of your own program/.test(member))
     const first = h.memberNotes(m, 'Which one is better?', true)
-    c.check('It comes when the person writes to it, once', /## Charts, forms and small apps in a reply/.test(first) && h.memberNotes(m, 'And now?', true) === '')
+    c.check('It comes when the person writes to it, once', /## The form of a reply/.test(first) && h.memberNotes(m, 'And now?', true) === '')
     c.check('And the picture method with work to look at, once', /moodboard/.test(h.memberNotes(m, 'Redesign the landing page', false)) && h.memberNotes(m, 'Redesign the other page', false) === '' && h.memberNotes(s, 'Redesign the page', true) === '')
   } finally { await hub.dispose() }
 }

@@ -4,6 +4,10 @@ import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { Check, Copy } from 'lucide-react'
 import { IMAGE_EXT } from '@shared/tools'
+import { BLOCK_TYPES, parseBlockCached } from '@shared/iui'
+import { fenceBlock } from '@shared/iui-fit'
+import { nextOf } from '@shared/iui-live'
+import { Next } from './iui/Next'
 import { isLocalHref, linkAction, localTarget } from '@shared/links'
 import { api, baseName, cn, errorText } from '@/lib/util'
 import { useStore } from '@/store'
@@ -15,6 +19,7 @@ import { MdTable, scopeOf, TaskBox, TaskScope } from './iui/MdTable'
 import { linked, useCites, type Cites } from './sources/cites'
 import { SourceMark, SourcesLine } from './sources/SourceMark'
 
+const NO_NEXT: string[] = []
 const ABS_PATH = /^(?:[A-Za-z]:[\\/]|\/)[^\n]*$/
 
 function textOf(node: ReactNode): string {
@@ -69,6 +74,7 @@ const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
   const end = useContext(WritingEnd)
   const whole = useContext(WholeText)
   const outer = useContext(PlaceContext)
+  const { msg } = useContext(IuiContext)
   const code = (node as Hast | undefined)?.children?.find((c) => c.type === 'element' && c.tagName === 'code')
   const cls = code?.properties?.className
   const lang = (Array.isArray(cls) ? cls : [cls]).map(String).find((c) => c.startsWith('language-'))?.slice(9).toLowerCase()
@@ -81,6 +87,16 @@ const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
         {lang === 'ui' ? <UiFence source={source} open={writing} /> : <AppFence source={source} meta={code.data?.meta || undefined} open={writing} />}
       </PlaceContext.Provider>
     )
+  }
+  // A drawing or a live answer in an agent's message under another fence name (```mermaid, ```chart, ```json): drawn when it can be read whole, and code as before when not.
+  if (code && lang && msg && !(end != null && ((node as Hast).position?.end?.offset ?? 0) >= end)) {
+    const block = fenceBlock(lang, hastText(code).replace(/\n$/, ''), BLOCK_TYPES)
+    if (block && parseBlockCached(block).ok)
+      return (
+        <PlaceContext.Provider value={`${outer}/f${whole.from + ((node as Hast).position?.start?.offset ?? 0)}`}>
+          <UiFence source={block} />
+        </PlaceContext.Provider>
+      )
   }
   return <CodeBlock>{children}</CodeBlock>
 }
@@ -355,12 +371,14 @@ export const Markdown = memo(function Markdown({
   // Only an agent's own message has sources: not notes, not what the person wrote.
   const cites = useCites(msg || '', text, !streaming && !!msg && !onNote)
   const said = useMemo(() => ({ replyTo, msg }), [replyTo, msg])
+  const next = useMemo(() => (msg && !streaming && !onNote ? nextOf(text) : NO_NEXT), [msg, streaming, onNote, text])
   out = <TaskScope.Provider value={streaming ? '' : scopeOf(text)}><WholeText.Provider value={{ text, from: 0 }}>{out}</WholeText.Provider></TaskScope.Provider>
   // Always there, so what has been done inside the answer is kept when its sources are found.
   out = (
     <CiteContext.Provider value={cites}>
       {out}
       {cites && <SourcesLine cites={cites} text={text} />}
+      {next.length > 0 && <IuiContext.Provider value={said}><Next say={next} source={text} /></IuiContext.Provider>}
     </CiteContext.Provider>
   )
   // A tab inside a live answer keeps the message it is in.

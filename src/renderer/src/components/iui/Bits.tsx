@@ -4,7 +4,9 @@ import { ArrowDownRight, ArrowUpRight, Check } from 'lucide-react'
 import type { ChecklistBlock, StatsBlock, StepsBlock, TabsBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { Markdown } from '../Markdown'
-import { Foot, PlaceContext, Sheet, useKeepKey, useKept, Writing } from './kit'
+import { ticksAlong } from '@shared/iui-live'
+import { useWidth } from './Chart'
+import { Foot, PlaceContext, Sheet, useGoesAlong, useKeepKey, useKept, Writing } from './kit'
 
 const StillWriting = ({ kind }: { kind: string }) => (
   <Foot>
@@ -16,25 +18,43 @@ const StillWriting = ({ kind }: { kind: string }) => (
 
 // ───────────── stats ─────────────
 
+const Delta = ({ it }: { it: StatsBlock['items'][number] }) => (
+  <span className={cn('tabular inline-flex items-center gap-0.5 font-medium', it.tone === 'good' ? 'text-ok' : it.tone === 'bad' ? 'text-bad' : 'text-ink-2')}>
+    {it.tone === 'flat' ? null : /^\s*[-−–▼↓]/.test(it.delta!) ? <ArrowDownRight className="size-3.5" aria-hidden /> : <ArrowUpRight className="size-3.5" aria-hidden />}
+    {it.tone === 'flat' && /^[+-]?0(\.0+)?%?$/.test(it.delta!.trim()) ? 'No change' : it.delta!.replace(/^[▲▼↑↓]\s*/, '')}
+    <span className="sr-only">{it.tone === 'good' ? ' (good)' : it.tone === 'bad' ? ' (bad)' : ''}</span>
+  </span>
+)
+
 export function Stats({ block, arriving }: { block: StatsBlock; arriving?: boolean }) {
-  const long = block.items.some((i) => i.value.length > 11)
+  const [box, wide] = useWidth<HTMLDivElement>()
+  // One figure is a sentence, not a dashboard.
+  if (block.items.length === 1 && !arriving) {
+    const it = block.items[0]
+    return (
+      <p className="iui my-3 text-[14.5px] leading-relaxed text-ink" data-one>
+        {it.label}: <span className="tabular font-semibold">{it.value}</span>
+        {it.delta && <> <Delta it={it} /></>}
+        {it.hint && <span className="text-ink-3"> {it.hint}</span>}
+      </p>
+    )
+  }
+  const least = block.items.some((i) => i.value.length > 11) ? 180 : 138
+  // As many beside each other as there is room for, but never one alone on the last row.
+  const n = block.items.length
+  const room = Math.max(1, Math.floor((wide + 28) / (least + 28)))
+  const cols = !arriving && n > room && room > 2 && n % room === 1 ? room - 1 : room
   return (
     <Sheet title={block.title} label="Key figures">
       {/* Fixed places: a figure that arrives later never moves the ones before it. */}
-      <div className="grid gap-x-7 gap-y-4 pb-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${long ? 180 : 138}px, 1fr))` }}>
+      <div ref={box} className="grid gap-x-7 gap-y-4 pb-1" style={{ gridTemplateColumns: wide ? `repeat(${cols}, minmax(0, 1fr))` : `repeat(auto-fill, minmax(${least}px, 1fr))` }}>
         {block.items.map((it, i) => (
           <div key={i} className="min-w-0">
             <div className="text-[12.5px] leading-snug text-ink-3">{it.label}</div>
             <div className="tabular mt-1 text-[25px] leading-[1.15] font-semibold tracking-[-0.028em] break-words text-ink">{it.value}</div>
             {(it.delta || it.hint) && (
               <div className="mt-1 text-[12.5px] leading-snug text-ink-3">
-                {it.delta && (
-                  <span className={cn('tabular inline-flex items-center gap-0.5 font-medium', it.tone === 'good' ? 'text-ok' : it.tone === 'bad' ? 'text-bad' : 'text-ink-2')}>
-                    {it.tone === 'flat' ? null : /^\s*[-−–▼↓]/.test(it.delta) ? <ArrowDownRight className="size-3.5" aria-hidden /> : <ArrowUpRight className="size-3.5" aria-hidden />}
-                    {it.tone === 'flat' && /^[+-]?0(\.0+)?%?$/.test(it.delta.trim()) ? 'No change' : it.delta.replace(/^[▲▼↑↓]\s*/, '')}
-                    <span className="sr-only">{it.tone === 'good' ? ' (good)' : it.tone === 'bad' ? ' (bad)' : ''}</span>
-                  </span>
-                )}
+                {it.delta && <Delta it={it} />}
                 {it.delta && it.hint && ' '}
                 {it.hint}
               </div>
@@ -92,7 +112,13 @@ export function Steps({ block, arriving }: { block: StepsBlock; arriving?: boole
 // ───────────── checklist ─────────────
 
 export function Checklist({ block, source, arriving }: { block: ChecklistBlock; source: string; arriving?: boolean }) {
-  const [kept, setTicks] = useKept<boolean[] | null>(useKeepKey('check', source), null)
+  const key = useKeepKey('check', source)
+  const [kept, keepTicks] = useKept<boolean[] | null>(key, null)
+  const along = useGoesAlong(key)
+  const setTicks = (t: boolean[]): void => {
+    keepTicks(t)
+    along(ticksAlong(block.title, block.items, t))
+  }
   const ticks = kept?.length === block.items.length ? kept : block.items.map((i) => i.done)
   const done = ticks.filter(Boolean).length
   return (

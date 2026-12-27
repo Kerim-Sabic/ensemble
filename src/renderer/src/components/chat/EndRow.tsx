@@ -4,7 +4,7 @@ import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, Play, Shi
 import type { Item } from '@shared/types'
 import { clockTime, minutes } from '@shared/timebox'
 import { calledFor, headlineOf } from '@shared/thing'
-import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf } from '@shared/trace'
+import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf, onlyPaper } from '@shared/trace'
 import { goOn, moveFor, onlyLooking, stoppedAfter } from '@shared/work'
 import { awaitsReview } from '@shared/work-copies'
 import { agentKey, leadOf, useStore } from '@/store'
@@ -24,6 +24,7 @@ import { seedWork } from './Composer'
 import { FinishCard, IN_WORDS } from './FinishCard'
 import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
+import { repairMove } from '@shared/repair'
 import { GoBackUnder } from '../time/GoBackUnder'
 import './rows.css'
 
@@ -142,11 +143,15 @@ const WAIT = 1_100
 /** What is behind the line under an answer: the technical part of every reply that makes it up. */
 const restOf = (items: Item[] | undefined, ids: string): string => (ids ? ids.split(' ') : []).map((id) => items?.find((i) => i.id === id)).map((i) => (i?.kind === 'assistant' ? splitAnswer(i.text).rest : '')).filter(Boolean).join('\n\n')
 
-export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, due, compact, by, answer }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string; /** Its result stands on the stage: the replies that are the answer, by their ids. */ answer?: string }) {
+export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: on, from, due, compact, by, answer }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string; /** Its result stands on the stage: the replies that are the answer, by their ids. */ answer?: string }) {
   rendered('EndRow')
   const rest = useStore((s) => (answer ? restOf(s.items[agentKey(chatId, accountId)], answer) : ''))
   const latest = useStore((s) => s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'turn')?.id === item.id)
   const isLead = useStore((s) => leadOf(s, chatId)?.id === accountId)
+  // Something failed is being repaired: the work is not over, though nobody may be at it for a moment. Then, how that ended.
+  const repair = useStore((s) => (latest && isLead ? s.chats.find((c) => c.id === chatId)?.repair : undefined))
+  const interim = on || repair?.state === 'active'
+  const mended = repair && repair.state !== 'active' && (repair.at || 0) >= item.ts ? repair : undefined
   // Something newer was asked: what this one offers next is over. The message it answered, for what a doubt leads to.
   const newer = useStore((s) => latest && !!s.items[agentKey(chatId, accountId)]?.some((i) => i.kind === 'user' && i.ts > item.ts && !i.withdrawn && !i.unsent))
   const asked = useStore((s) => (latest && isLead ? s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'user' && i.ts <= item.ts && !i.withdrawn && !i.unsent) : undefined))
@@ -186,6 +191,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
     return () => clearTimeout(t)
   }, [late])
 
+  const now = latest && !newer
   // Stopped while others were still at it: the lead's own last reply had ended well, the work had not.
   const cut = useStore((s) => {
     const at = isLead && !interim ? stoppedAfter(item, s.tasks[chatId] || []) : 0
@@ -204,7 +210,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const undoable = !!closing && closing.files > 0
   const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
   const place = useMemo(() => (ev && copies && request?.state === 'done' ? placeFiles(ev.changed, request, JSON.parse(copies), cwd) : null), [ev, copies, request, cwd])
-  const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length })
+  const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length || (!!ev && !ev.uncertain.length && onlyPaper(ev.changed.map((c) => c.path))) })
   // Plain talk needs no line of its own; what it took is there when pointed at.
   const talk = status === 'done' && !item.steps && !canUndo && !undoable && took < 20_000 && took < item.durationMs + 3000
   const quiet = !undoable && (interim || (talk && !item.eased))
@@ -218,13 +224,15 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
   const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
+  const go = now && asked?.kind === 'user' && mended ? repairMove(mended.how) : null
   const time = duration(took)
   // Said only of work the person gave a time. "About": a minute more is still in time.
   const kept = !due ? '' : item.ts <= due + 60_000 ? ', in time' : `, ${minutes(item.ts - due)} late`
   // About the thing itself where there is one, and in no case about the seconds.
   const one = things.length === 1 ? things[0].shown : undefined
-  const about = one ? headlineOf(calledFor(one.title, one.kind), status === 'done' ? 'ready' : 'stopped') : status === 'interrupted' ? 'Stopped before it was finished' : status === 'error' ? 'It ended with an error' : 'Done'
-  const said = quiet ? time : item.eased ? 'Quick reply' : `${about}${kept}`
+  const broken = !!mended && mended.state !== 'met' && mended.how !== 'before'
+  const about = broken ? 'Not finished' : one ? headlineOf(calledFor(one.title, one.kind), status === 'done' ? 'ready' : 'stopped') : status === 'interrupted' ? 'Stopped before it was finished' : status === 'error' ? 'It ended with an error' : 'Done'
+  const said = quiet ? time : item.eased ? 'Quick reply' : `${about}${broken ? '' : kept}`
   const model = [item.model, item.requestedEffort ? `${effortLabel(item.requestedEffort)} effort` : '', item.tokens ? `${compactNumber(item.tokens)} tokens` : ''].filter(Boolean).join(' · ')
   const show = (): void => {
     const run = runAt(chatId, item.ts)
@@ -235,12 +243,12 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
       <button type="button" className={className} onClick={show}>{words}</button>
     </Tip>
   )
-  const now = latest && !newer
   const doubts = shown && item.status !== 'error' ? doubtsOf(ev) : []
   const move = !now || asked?.kind !== 'user' ? undefined : (d: (typeof doubts)[number]): { label: string; run(): void } | null => {
     const m = moveFor(d, onlyLooking([asked.text]))
     return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }
   }
+  const repaired = mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }
   const copiesLeft = waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)
   const review = now && offers.first === 'review' && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>
   const undo = (className: string): React.ReactNode => (
@@ -252,17 +260,17 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   )
   if (calm) {
     // What stands against the work and is not said in words above comes first in the line.
-    const against = facts.filter((f) => (f.tone === 'bad' || f.tone === 'warn') && !(doubts.length && IN_WORDS.test(f.text))).map((f) => f.text)
+    const against = facts.filter((f) => (f.tone === 'bad' || f.tone === 'warn') && !((doubts.length || broken) && IN_WORDS.test(f.text))).map((f) => f.text)
     const behind = [...against, behindWords(facts.filter((f) => f.tone !== 'bad' && f.tone !== 'warn').map((f) => f.text), { rest, code: /^\s{0,3}(?:```|~~~)/m.test(rest) }).replace(/^[A-Z](?=[a-z ])/, (c) => (against.length ? c.toLowerCase() : c))].filter(Boolean).join(', ')
     return (
       <CalmEnd
-        chatId={chatId} things={things} status={status} words={behind ? behind.charAt(0).toUpperCase() + behind.slice(1) : 'How it was made'} doubts={doubts} move={move}
+        chatId={chatId} things={things} status={status} words={behind ? behind.charAt(0).toUpperCase() + behind.slice(1) : 'How it was made'} doubts={doubts} move={move} repair={repaired}
         apart={copiesLeft} review={review} open={open} onOpen={() => setOpen(!open)} fresh={fresh} old={!now}
       >
         <AnimatePresence initial={false}>
           {open && (
             <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
-              <div className="fin-open">
+              <div className="fin-told">
                 {rest && <div className="fin-rest-of"><Markdown text={rest} replyTo={accountId} /></div>}
                 {place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Go back covers what is in your project.'}</p>}
                 {shown && <div className="fin-record"><EvidenceDetail chatId={chatId} ev={ev} /></div>}
@@ -297,7 +305,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   if (card) {
     return (
       <FinishCard
-        chatId={chatId} things={things} status={status} time={clock('fin-time')} facts={facts} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={doubts} move={move} apart={copiesLeft}
+        chatId={chatId} things={things} status={status} time={clock('fin-time')} facts={facts} repair={repaired} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={doubts} move={move} apart={copiesLeft}
         open={open && shown} onOpen={wanted ? () => setOpen(!open) : undefined} fresh={fresh} old={!now}
         actions={now ? (
           <>

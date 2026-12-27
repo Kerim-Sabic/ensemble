@@ -22,7 +22,9 @@ import { useOperatorView } from './operator/state'
 import mark from '../ensemble.svg'
 import { openReleases, useUpdate } from './updateControls'
 import { BrowserInvite } from './BrowserSetup'
+import { OutNotice } from './safe/OutTray'
 import { CopiesNotice } from './settings/CopiesNotice'
+import { StorageNotice } from './settings/Storage'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
 import { UpdatedNotice } from './WhatsNew'
 
@@ -605,7 +607,7 @@ function VersionMenu() {
         </MenuLabel>
       )}
       {view.actions.filter((a) => a !== 'releases').map((a) => (
-        <MenuItem key={a} onSelect={() => run(a)}>{a === 'restart' ? 'Restart to update' : a === 'later' ? 'Install when I quit' : labelOf(a)}</MenuItem>
+        <MenuItem key={a} onSelect={() => run(a)}>{a === 'restart' ? (view.actions[0] === 'quiet' ? 'Restart to update now' : 'Restart to update') : a === 'quiet' ? 'Restart when the team is done' : a === 'later' ? 'Install when I quit' : labelOf(a)}</MenuItem>
       ))}
       {view.tone === 'ready' && <MenuItem onSelect={() => run('check')}>Check for updates</MenuItem>}
       <MenuItem onSelect={() => setModal({ kind: 'whats-new' })}>What’s new in this version</MenuItem>
@@ -877,6 +879,8 @@ export function Sidebar() {
           <NowButton />
           <UpdateCard />
           <UpdatedNotice />
+          <OutNotice />
+          <StorageNotice />
           <CopiesNotice />
           <BrowserInvite />
         </div>

@@ -120,13 +120,13 @@ export function driveName(at: string): string {
 }
 
 const listed = (x: string[]): string => (x.length < 2 ? x.join('') : `${x.slice(0, -1).join(', ')} and ${x[x.length - 1]}`)
-const things = (f: Freed): string => listed([
+export const thingsWords = (f: Pick<Freed, 'folders' | 'copies' | 'kept'>): string => listed([
   f.folders ? `${f.folders === 1 ? '1 finished temporary folder' : `${f.folders} finished temporary folders`}` : '',
   f.copies ? `${f.copies === 1 ? '1 finished work copy' : `${f.copies} finished work copies`}` : '',
   f.kept ? 'older files it can do without' : '',
 ].filter(Boolean))
 
-export const cleanedWords = (at: string, f: Freed): string => `${driveName(at)} was getting full, so Ensemble cleaned up ${things(f)} of its own and freed ${sizeWords(f.bytes)}.`
+export const cleanedWords = (at: string, f: Freed): string => `${driveName(at)} was getting full, so Ensemble cleaned up ${thingsWords(f)} of its own and freed ${sizeWords(f.bytes)}.`
 export const movedWords = (from: string, to: string, what: string, free: number): string => `${driveName(from)} is nearly full, so ${what} is on ${driveName(to)}, which has ${sizeWords(free)} free.`
 export const noRoomWords = (at: string, free: number, bytes: number, what: string): string => `Only ${sizeWords(free)} is free on ${driveName(at)} and ${what} needs about ${sizeWords(bytes)}, so it was not made.`
 export function tightWords(at: string, free: number, perHour: number, size: number): string {
@@ -134,6 +134,14 @@ export function tightWords(at: string, free: number, perHour: number, size: numb
   const left = hours < 0.75 ? ' At this speed it is full in less than an hour.' : hours < 24 ? ` At this speed it is full in about ${Math.round(hours) === 1 ? 'an hour' : `${Math.round(hours)} hours`}.` : ''
   return `${driveName(at)} has only ${sizeWords(free)} left.${left} Ensemble has nothing more of its own to clean up there.`
 }
+
+/** For an agent whose program cannot be made to wait. */
+export const fullNoteWords = (at: string, free: number, enough: number): string => `Note from Ensemble: ${driveName(at)} is full, only ${sizeWords(free)} left. If the command you just started writes a lot, stop it. Start no build, install, download or export there until ${sizeWords(enough)} are free. Go on with what needs no room, delete nothing to make room, and tell the person in one sentence.`
+
+/** While a command waits. */
+export const waitsWords = (at: string, free: number): string => `Waiting for room: ${driveName(at)} has ${sizeWords(free)} left. It goes on by itself.`
+export const heldWords = (at: string, free: number): string => `${driveName(at)} is full (${sizeWords(free)} left), so commands that write a lot are waiting. They go on by themselves once there is room.`
+export const stillFullWords = (at: string, free: number): string => `Not run: ${driveName(at)} has only ${sizeWords(free)} left and nobody made room for hours. Do what needs no room, and tell the person in one sentence that ${driveName(at)} is full.`
 
 // ───────────── names ─────────────
 
@@ -151,6 +159,21 @@ export function tidyName(text: string, otherwise = 'work'): string {
     name = name ? `${name}-${w}` : w.slice(0, 40)
   }
   return !name || RESERVED.test(name) ? otherwise : name
+}
+
+/** What people begin a wish with, and what says nothing about the thing itself. */
+const WISH = new Set(['i', 'me', 'we', 'us', 'it', 'is', 'this', 'that', 'can', 'could', 'would', 'should', 'you', 'want', 'need', 'like', 'let', 'lets', 'help', 'now', 'just', 'make', 'build', 'create', 'write', 'design', 'develop', 'program', 'code', 'start', 'set', 'up', 'add', 'give', 'some', 'small', 'simple', 'little', 'quick', 'nice', 'good', 'great', 'beautiful', 'modern', 'complete', 'full', 'project', 'one', 'page', 'from', 'scratch', 'opening', 'local', 'what', 'how', 'who', 'where', 'when', 'adds', 'shows', 'does', 'has', 'mach', 'mir', 'eine', 'einen', 'ein', 'erstelle', 'bitte', 'kleine', 'kleinen', 'napravi', 'mi', 'jednu', 'jedan', 'malu', 'mali', 'molim'])
+
+/** A name for a project out of the first thing somebody says about it: "Make a one-page website for a small flower shop: …" → flower-shop-website. '' when it says nothing. */
+export function projectNameOf(text: string): string {
+  const first = text.replace(/\b(?:https?|file):\S+/gi, ' ').trim().split(/[\n:;!?]|[.,](?:\s|$)/).find((x) => /[\p{L}]{3}/u.test(x)) || ''
+  const said = (x = ''): string[] => x.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !WISH.has(w.toLowerCase()) && !FILLER.has(w.toLowerCase()) && tidyName(w, ''))
+  const [what, ...whom] = first.split(/\s(?:for|für|fur|za|about|that|which|with)\s/i)
+  const thing = said(what)
+  const of = said(whom[0])
+  // "a website for a flower shop" is called flower shop website.
+  const words = of.length && thing.length ? [...of.slice(0, 3), thing[thing.length - 1]] : (thing.length ? thing : of).slice(0, 4)
+  return words.length ? tidyName(words.join(' '), '') : ''
 }
 
 /** The folder a project of this name has already, out of the known ones (the most recent first). */

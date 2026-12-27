@@ -56,8 +56,8 @@ export interface Pending {
    * app sends by itself on the user's standing instruction: the next round of a goal, a loop's run.
    */
   kind: 'user' | 'task' | 'team' | 'ask' | 'auto'
-  /** For an 'auto' turn that belongs to a loop: which one. */
-  auto?: { of: 'goal' | 'loop'; ref: string }
+  /** For an 'auto' turn that belongs to a loop, or to the repair of something that failed: which one. */
+  auto?: { of: 'goal' | 'loop' | 'repair' | 'points'; ref: string }
   /** One self-contained user request. Never inherited by later turns. */
   jsonOnly?: boolean
   /** Narrower lead briefing only. Permissions and available tools do not change. */
@@ -163,6 +163,8 @@ export interface SessionHost {
   /** How long commands take in each project (src/main/command-times.ts); null when the person has that off. */
   commandTimes?(): CommandTimes | null
   deferForRestore?(cwd: string, resume: () => void): boolean
+  /** Answers once the drives this agent writes to have room (src/main/storage/). `say` gets the sentence while it waits. */
+  untilRoom?(session: AgentSession, signal: AbortSignal, say: (words: string) => void): Promise<string | undefined>
   emit(ev: HubEvent): void
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): false | void
@@ -171,6 +173,10 @@ export interface SessionHost {
   onStep?(session: AgentSession, ev: RuntimeEvent): void
   /** The agent's own shell is about to run a command. Words: it is turned away with them (src/main/engine). */
   engine?: { shell(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined }
+  /** Asked before a step that could leave, reach far or not be put back (src/main/safe/guard.ts). */
+  before?(session: AgentSession, call: import('./providers/types').BeforeCall): Promise<import('./providers/types').BeforeAnswer>
+  /** The tests that cover a file it has just changed; said once for each file in a reply (src/main/code/covers.ts). */
+  edited?(session: AgentSession, file: string, turn: object): Promise<string>
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
   waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
@@ -272,6 +278,8 @@ export const SAVE_SOON_KINDS: ReadonlySet<string> = new Set(['peer', 'ask', 'del
 export const SAVE_SOON_MS = 2500
 const MAX_INPUT_JSON = 12000
 
+const cut = (v: unknown, most: number): unknown => (typeof v === 'string' && v.length > most ? `${v.slice(0, most)}\n… ${v.length - most} more characters` : v)
+
 function trimInput(input: unknown): unknown {
   if (input === undefined) return undefined
   try {
@@ -280,7 +288,7 @@ function trimInput(input: unknown): unknown {
     // Keep the shape readable but drop the bulk (file contents, long patches).
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
-      out[k] = typeof v === 'string' && v.length > 2000 ? `${v.slice(0, 2000)}\n… ${v.length - 2000} more characters` : v
+      out[k] = k === 'changes' && Array.isArray(v) ? v.slice(0, 60).map((c) => (c && typeof c === 'object' ? Object.fromEntries(Object.entries(c).map(([n, x]) => [n, cut(x, 600)])) : c)) : cut(v, 2000)
     }
     return out
   } catch {
@@ -1322,7 +1330,20 @@ export class AgentSession implements RuntimeHost {
         this.heldOnce.add(found.key)
         return holdWords(found.usual, timeoutMs)
       },
+      untilRoom: async (signal) => {
+        if (!this.host.untilRoom || lifetime !== this.turnSignal || lifetime.aborted || !this.current) return
+        let held = false
+        const no = await this.host.untilRoom(this, AbortSignal.any([signal, lifetime]), (words) => {
+          held = true
+          this.signal('status')
+          this.setState({ activity: words })
+        })
+        if (held && !lifetime.aborted) this.setState({ activity: 'Working' })
+        return no
+      },
       shell: call => this.host.engine?.shell(this, call),
+      before: call => lifetime.aborted ? Promise.resolve({ no: 'This work was stopped.' }) : this.host.before?.(this, call) ?? Promise.resolve(null),
+      edited: file => lifetime.aborted ? Promise.resolve('') : this.host.edited?.(this, file, lifetime) ?? Promise.resolve(''),
     }
   }
 
@@ -2220,6 +2241,7 @@ export class AgentSession implements RuntimeHost {
         this.settleAsk(itemId, { status })
         resolve({
           approved: status === 'allowed',
+          late: status === 'expired' && !signal.aborted && Date.now() >= expiresAt - 1000,
           mark: result => this.patch(itemId, { social: { ...request, result } }),
         })
       }

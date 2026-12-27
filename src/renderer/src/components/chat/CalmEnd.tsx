@@ -5,14 +5,15 @@ import { api, cn } from '@/lib/util'
 import { useStore } from '@/store'
 import type { MadeThing } from '../result/cards'
 import { MadeList } from '../result/MadeCards'
-import { Doubts } from './FinishCard'
+import { besideRepair, type Mended } from './finish'
+import { Doubts, StillOpen } from './FinishCard'
 import './rows.css'
 import './finish.css'
 
 // The end of a job whose result stands on the stage (10.0). First what needs the person, in full: what was stopped,
 // what waits for a look, what nobody has shown to be right. Then one line that says what is behind it: the files, the
 // code, the checks, and who did what in which time. EndRow works it out; this only draws it.
-export function CalmEnd({ chatId, things, status, words, apart, review, doubts, move, open, onOpen, fresh, old, children }: {
+export function CalmEnd({ chatId, things, status, words, apart, review, repair, doubts, move, open, onOpen, fresh, old, children }: {
   chatId: string
   things: MadeThing[]
   status: 'done' | 'interrupted' | 'error'
@@ -21,6 +22,8 @@ export function CalmEnd({ chatId, things, status, words, apart, review, doubts, 
   /** What is not in the project yet, in a sentence, and the way to it. */
   apart?: ReactNode
   review?: ReactNode
+  /** What the app tried to repair by itself, and how that ended. */
+  repair?: Mended
   doubts: Doubt[]
   move?(d: Doubt): { label: string; run(): void } | null
   open: boolean
@@ -35,7 +38,8 @@ export function CalmEnd({ chatId, things, status, words, apart, review, doubts, 
       {things.length > 0 && <MadeList chatId={chatId} things={things} />}
       {status !== 'done' && <div className="fin-doubt fin-cut"><CircleStop aria-hidden strokeWidth={2} /><span className="fin-words">{status === 'interrupted' ? 'Stopped before it was finished' : 'It ended with an error'}</span></div>}
       {apart && <div className="fin-doubt fin-cut"><GitMerge aria-hidden strokeWidth={2} /><span className="fin-words">{apart}</span>{review}</div>}
-      <Doubts doubts={doubts} move={move} open={open} onOpen={onOpen} />
+      <StillOpen repair={repair} />
+      <Doubts doubts={besideRepair(doubts, repair)} move={move} open={open} onOpen={onOpen} />
       <button type="button" className="fold fin-behind" data-behind aria-expanded={open} title={open ? 'Fold it again' : 'Show the files, the code and the checks'} onClick={onOpen}>
         <ChevronRight aria-hidden className={cn('fold-mark', open && 'rotate-90')} strokeWidth={2} />
         <span className="min-w-0">{words}</span>

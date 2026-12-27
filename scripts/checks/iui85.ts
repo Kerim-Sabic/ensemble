@@ -36,7 +36,7 @@ const checks: Checks = async (c) => {
 
   // ── blocks from before 8.5 ──
   const old: [string, unknown][] = [
-    ['chart', { type: 'chart', kind: 'line', title: 'Revenue', x: ['Q1', 'Q2'], series: [{ name: 'Revenue', data: [40, 52] }] }],
+    ['chart', { type: 'chart', kind: 'line', title: 'Revenue', x: ['Q1', 'Q2', 'Q3'], series: [{ name: 'Revenue', data: [40, 52, 61] }] }],
     ['compare', { type: 'compare', options: [{ name: 'Plan A', pros: ['$5 a month'], cons: ['No offline use'], score: 4 }, { name: 'Plan B', pick: true, score: 4.5 }] }],
     ['form', { type: 'form', fields: [{ name: 'size', label: 'Team size', type: 'number', required: true }] }],
     ['choices', { type: 'choices', options: ['Yes', 'No'] }],
@@ -198,8 +198,11 @@ const checks: Checks = async (c) => {
     }
     c.check(name, got === true, typeof got === 'string' ? got : JSON.stringify(got))
   }
+  // How values are read, whatever form they end in: from 10.0 one or two figures are said, not drawn, so a second row keeps it a chart.
   const chartOf = (o: Record<string, unknown>): { b: ChartBlock; notes: string[] } => {
-    const r = parseBlock(JSON.stringify({ type: 'chart', kind: 'bar', ...o }))
+    const x = o.x as unknown[] | undefined
+    const few = Array.isArray(x) && x.length < 3 && (o.series as unknown[])?.length === 1
+    const r = parseBlock(JSON.stringify({ type: 'chart', kind: 'bar', ...o, ...(few ? { series: [...(o.series as unknown[]), { name: 'Beside', data: x.map(() => null) }] } : {}) }))
     if (!r.ok) throw new Error(r.reason)
     return { b: r.block as ChartBlock, notes: r.notes }
   }
@@ -491,7 +494,7 @@ const checks: Checks = async (c) => {
 
   // ── what agents are told ──
   const taught = fences(IUI_BRIEFING).map((s) => parseBlock(s))
-  c.check('the briefing teaches criteria and scores, and its examples read', /scores\?/.test(IUI_BRIEFING) && /criteria\?/.test(IUI_BRIEFING) && taught.length >= 2 && taught.every((r) => r.ok))
+  c.check('the briefing teaches criteria and scores, and its examples read', /scores\?/.test(IUI_BRIEFING) && /criteria\?/.test(IUI_BRIEFING) && taught.length >= 2 && taught.every((r) => r.ok || !!r.from))
   c.check('and still says never to make figures up', /never make up numbers or scores/.test(IUI_BRIEFING))
 
   // ── the mini app box is as locked as before ──

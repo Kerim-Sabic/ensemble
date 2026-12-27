@@ -7,8 +7,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
+import type { RunView } from '@shared/job'
 import { heldStep } from '@shared/command-times'
-import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -83,6 +84,8 @@ export interface TraceHost {
   /** The rows of one agent in a chat, to find what it said last. */
   items(chatId: string, accountId: string): Item[]
   tasks(chatId: string): Task[]
+  /** The last lines of a command the app runs for an agent. */
+  output?(runId: string): string
 }
 
 export interface TurnStart {
@@ -232,6 +235,8 @@ export class Tracer {
   /** The link of the last record written for each chat: the next one is chained to it. */
   private tips = new Map<string, string>()
   /** Steps under way: what they were called with, until they end. */
+  /** Commands of the app that are over and written down. */
+  private over = new Set<string>()
   private open = new Map<string, { chatId: string; agent: string; name: string; input: unknown; ts: number; wrote?: number }>()
   /** The last status written for each task, so only changes are written. */
   private taskSeen = new Map<string, string>()
@@ -378,10 +383,20 @@ export class Tracer {
       if (ev.type === 'item') this.item(ev.chatId, ev.accountId, ev.item)
       else if (ev.type === 'item-patch') this.patch(ev.chatId, ev.accountId, ev.id, ev.patch)
       else if (ev.type === 'task') this.task(ev.task)
+      else if (ev.type === 'run') this.commandOver(ev.chatId, ev.run)
       else if (ev.type === 'chat-removed') this.forget(ev.chatId)
     } catch {
       this.failures++
     }
+  }
+
+  /** A command the app runs for an agent is over, maybe long after the step that started it: that is when it counts. */
+  private commandOver(chatId: string, run: RunView): void {
+    // One of the app's own (a check before a join) belongs to nobody's work.
+    if (!run.by || run.state !== 'ended' || run.code === undefined || this.over.has(run.id)) return
+    this.over.add(run.id)
+    const from = run.startedAt || run.endedAt || Date.now()
+    this.tool(chatId, run.by, `run-${run.id}`, 'Bash', { command: run.command, description: run.what }, run.code === 0, Math.max(0, (run.endedAt || Date.now()) - from), this.host.output?.(run.id) || '', from)
   }
 
   private item(chatId: string, agent: string, it: Item): void {
@@ -424,6 +439,8 @@ export class Tracer {
       if (o) o.input = patch.input
       if (o && typeof patch.wroteMs === 'number') o.wrote = patch.wroteMs
     }
+    // A repair is one row that changes as it goes: each change is a line of the record.
+    if (patch.of === 'repair') this.write(chatId, { t: 'auto', ts: Date.now(), agent, of: 'repair', ref: String(patch.ref), event: String(patch.event), title: clip(String(patch.title || ''), 200), text: patch.text ? clip(redact(String(patch.text)), 600) : undefined, round: typeof patch.round === 'number' ? patch.round : undefined })
     const status = patch.status
     if (status === 'done' || status === 'error') {
       const o = this.open.get(id)
@@ -462,7 +479,8 @@ export class Tracer {
     // A command held back with a warning did not run: it is no failed check.
     if (what && command && !(!ok && heldStep(output))) {
       const summary = output ? runSummary(output) : undefined
-      rec.run = { what, passed: runPassed(ok, summary, command), summary }
+      const says = output !== undefined ? runSays(command, output) : undefined
+      rec.run = { what, passed: runPassed(ok, summary, command) || (says === 'ok' && !summary), summary, ...(says ? { says } : {}) }
     }
     const url = urlOf(name, input)
     if (url) rec.url = url
@@ -528,9 +546,9 @@ export class Tracer {
   }
 
   /** Everything the team did since a moment (Work: since the person's request), marked partial when the records read do not reach back to it. */
-  private since(recs: TraceRecord[], from: number, partial: boolean): Evidence {
+  private since(chatId: string, recs: TraceRecord[], from: number, partial: boolean): Evidence {
     const nameOf = (id: string): string => this.host.who(id)?.name || id
-    const e = evidenceOf(recs, from, Date.now(), nameOf)
+    const e = evidenceOf(recs, from, Date.now(), nameOf, undefined, { cwd: this.host.chat(chatId)?.cwd })
     return partial ? { ...e, partial: true } : e
   }
 
@@ -600,7 +618,7 @@ export class Tracer {
     const recs = back.records()
     const partial = !back.reached && (back.cut || fs.existsSync(this.file(chatId, TRACE_KEEP_FILES)))
     if (!recs.length) return { ...NO_EVIDENCE, from: back.from, partial: partial || undefined }
-    return this.since(recs, back.from, partial)
+    return this.since(chatId, recs, back.from, partial)
   }
 
   /** An agent and whoever it started (and they started) in a stretch of the trace. */
@@ -645,7 +663,7 @@ export class Tracer {
       }
       if (!span.own) span.to = next >= 0 ? recs[next].ts - 1 : Math.max(span.to, recs[recs.length - 1].ts)
       // The lead's reply stands for the whole team's work; a teammate's stands for its own and its helpers'.
-      return evidenceOf(recs, span.from, span.to, nameOf, span.own ? this.family(recs, ref.accountId, span.from, span.to) : undefined, { reply: ref.itemId })
+      return evidenceOf(recs, span.from, span.to, nameOf, span.own ? this.family(recs, ref.accountId, span.from, span.to) : undefined, { reply: ref.itemId, cwd: this.host.chat(chatId)?.cwd })
     }
     if (ref.kind === 'task') {
       const mine = recs.filter((r) => r.t === 'task' && r.id === ref.taskId) as Extract<TraceRecord, { t: 'task' }>[]
@@ -655,13 +673,13 @@ export class Tracer {
       const start = Math.min(began ?? Infinity, mine.find((r) => r.status === 'running')?.ts ?? mine[0].ts)
       const end = [...mine].reverse().find((r) => r.status === 'done' || r.status === 'failed' || r.status === 'cancelled' || r.status === 'interrupted')?.ts ?? Date.now()
       // The owner, and whoever it started while the task ran.
-      return evidenceOf(recs, start, end, nameOf, this.family(recs, mine[mine.length - 1].to, start, end))
+      return evidenceOf(recs, start, end, nameOf, this.family(recs, mine[mine.length - 1].to, start, end), { cwd: this.host.chat(chatId)?.cwd })
     }
     // The goal: from the last time one was set.
     let from = 0
     for (const r of recs) if (r.t === 'auto' && r.of === 'goal' && r.event === 'set') from = r.ts
     if (!from) return NO_EVIDENCE
     const over = recs.find((r) => r.t === 'auto' && r.of === 'goal' && r.ts > from && (r.event === 'met' || r.event === 'stopped'))
-    return evidenceOf(recs, from, over ? over.ts : Date.now(), nameOf)
+    return evidenceOf(recs, from, over ? over.ts : Date.now(), nameOf, undefined, { cwd: this.host.chat(chatId)?.cwd })
   }
 }

@@ -7,7 +7,10 @@ import { endNotice, toastXml } from '../../src/shared/notice'
 import { plainAsk } from '../../src/shared/plain-ask'
 import { callOf } from '../../src/shared/watches'
 import type { Thing } from '../../src/shared/thing'
-import type { Item } from '../../src/shared/types'
+import type { Doubt } from '../../src/shared/trace'
+import type { Item, Repair } from '../../src/shared/types'
+import { endedWords, stillOpen } from '../../src/renderer/src/lib/stage'
+import { besideRepair } from '../../src/renderer/src/components/chat/finish'
 import type { Ctx } from './ctx'
 
 // What stands around the result (10.0) and may be folded away: the lead's waiting, and the technical part of an answer.
@@ -205,6 +208,14 @@ export default async function calm10(c: Ctx): Promise<void> {
   same('notice: it is about the thing and shows it', endNotice({ ...end, thing: page }), { title: 'Your pricing page is ready', body: 'Now with yearly prices', look: 'C:\\w\\look.png' })
   same('notice: what this reply did not make is not its news, and a problem is said as one', [endNotice({ ...end, thing: { ...page, at: 900 } }), endNotice({ ...end, thing: null }), endNotice({ ...end, thing: { ...page, state: 'growing' } }), endNotice({ ...end, ok: false, thing: page })].map((x) => [x.title, x.body, x.look]), [['Main finished', 'It is built. All of it.', undefined], ['Main finished', 'It is built. All of it.', undefined], ['Main finished', 'It is built. All of it.', undefined], ['Main stopped with a problem', 'It is built. All of it.', undefined]])
   same('notice: words cannot break the frame Windows reads', toastXml({ title: 'A "B" <c> & \u0007d', body: "it's" }, 'file:///C:/a%20b.png', true), '<toast activationType="foreground"><visual><binding template="ToastGeneric"><text>A &quot;B&quot; &lt;c&gt; &amp; d</text><text>it&apos;s</text><image placement="hero" src="file:///C:/a%20b.png" alt=""/></binding></visual><audio silent="true"/></toast>')
+
+  // ───────────── work that ended with something still failing ─────────────
+  const run = { from: 1000, to: 9000 }
+  const mend = (more: Partial<Repair>): Repair => ({ id: 'R', state: 'stopped', how: 'stuck', from: 1000, cause: [], by: 'a', row: 'r', round: 2, at: 9500, title: '2 tests still fail', ...more })
+  same('end: what the app could not repair is the headline, whatever was made', [mend({}), mend({ how: 'blocked' }), mend({ how: 'time' }), mend({ state: 'paused', how: 'closed' }), mend({ title: undefined })].map((r) => endedWords('done', run, { ...page, at: 9000 }, stillOpen(r, run))), ['2 tests still fail', '2 tests still fail', '2 tests still fail', '2 tests still fail', 'Something still fails'])
+  same('end: not when it was repaired, is being repaired, failed before this work, or was other work', [mend({ state: 'met', how: 'repaired' }), mend({ state: 'active', at: undefined }), mend({ how: 'before' }), mend({ at: 500 }), undefined].map((r) => endedWords('done', run, { ...page, at: 9000 }, stillOpen(r, run))), Array(5).fill('Your pricing page is ready'))
+  const doubt = (kind: string, text: string): Doubt => ({ kind, text }) as Doubt
+  same('end: what still fails is said once, and what else is not verified stays', besideRepair([doubt('failed', 'Tests failed'), doubt('other', 'nobody tried a refund')], { title: '2 tests still fail', met: false }).map((d) => d.text), ['nobody tried a refund'])
 
   // ───────────── an approval in plain words ─────────────
   const roots = ['C:\\Users\\ada\\shop', 'C:/copies/shop-task-3']

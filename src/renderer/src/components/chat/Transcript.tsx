@@ -9,6 +9,7 @@ import { MediaStrip } from '../Media'
 import { Orb } from '../Orb'
 import { Markdown } from '../Markdown'
 import { useMessage } from '../iui/kit'
+import { ForkCard } from '../iui/Fork'
 import { ActivityGroup } from './ToolRows'
 import { ScreenCard } from '../screen/ScreenCard'
 import { BotButton } from '../GrokBotDialog'
@@ -181,6 +182,8 @@ const Row = memo(function Row({
       return <NoticeRow item={it} chatId={chatId} accountId={accountId} />
     case 'image':
       return <ImageCard item={it} />
+    case 'fork':
+      return <ForkCard item={it} chatId={chatId} accountId={accountId} />
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':

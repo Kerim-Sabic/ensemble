@@ -6,7 +6,7 @@ import { agentKey, useStore } from '@/store'
 import { accentVars, api, cn, duration } from '@/lib/util'
 import { outcomeOf } from '@/lib/outcome'
 import { within } from '@/lib/scene'
-import { endedWords, plainPaths, replyOf, replyRows } from '@/lib/stage'
+import { endedWords, plainPaths, replyOf, replyRows, stillOpen } from '@/lib/stage'
 import { saidFor } from '@/lib/pace'
 import { estimateLine } from '@shared/pace'
 import { Orb, OrbStack } from '../Orb'
@@ -77,6 +77,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onA
   const spent = useMemo(() => spentOn(Object.fromEntries(lanes.map((l) => [l.account.id, l.lane])), from, to), [lanes, from, to])
   const dark = useStore((s) => s.dark)
   const thing = useStore((s) => s.things[chatId])
+  const open = useStore((s) => (run && !run.live ? stillOpen(s.chats.find((c) => c.id === chatId)?.repair, run) : undefined))
   // Beside the chat the answer is already on screen, a hand's width away.
   const beside = useStage((s) => s.both)
   // The same word and the same time as the card under the answer.
@@ -100,10 +101,10 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onA
       <header className="la-top">
         <div className="min-w-0 flex-1">
           <h2>
-            {run.live ? <>At work for <Since at={run.from} /></> : endedWords(reply.ending, run, thing)}
+            {run.live ? <>At work for <Since at={run.from} /></> : endedWords(reply.ending, run, thing, open)}
           </h2>
           <p className="truncate">{run.title}</p>
-          {!run.live && <p className="tabular">{estimated && reply.ending === 'done' ? estimateLine(estimated, Math.max(0, reply.took - waitedForYou)) : `It took ${duration(reply.took)}`}</p>}
+          {!run.live && <p className="tabular">{estimated && reply.ending === 'done' && !open ? estimateLine(estimated, Math.max(0, reply.took - waitedForYou)) : `It took ${duration(reply.took)}`}</p>}
         </div>
         {out.answer && !run.live && !beside && (
           <Button size="sm" onClick={() => onAnswer(out.answer!.id)}>
