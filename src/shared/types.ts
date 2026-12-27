@@ -1414,6 +1414,8 @@ export type HubEvent =
   | { type: 'capacity'; capacity: Capacity }
   /** The watches changed (made, changed, ran, removed). */
   | { type: 'watches'; watches: import('./watches').Watch[] }
+  /** The kept buttons: made, pressed, at a step, done (src/shared/button.ts). */
+  | { type: 'buttons'; buttons: import('./button').ButtonCard[] }
   /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
   | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
@@ -1997,6 +1999,19 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */
   githubItem(q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }): Promise<import('./github').GhItem>
+  /** Jobs kept as a button. Each change also arrives as a `buttons` event. */
+  buttons(): Promise<import('./button').ButtonCard[]>
+  /** Asks the agent that did a finished job for its steps. `replaces`: the button this one takes the place of. */
+  keepButton(o: { chatId: string; accountId: string; turnId: string; replaces?: string }): Promise<{ ok: true; id: string } | { ok: false; why: string }>
+  /** What stands against these inputs, before anything runs; null when nothing does. */
+  checkButton(id: string, inputs: Record<string, string>): Promise<string | null>
+  runButton(id: string, inputs: Record<string, string>): Promise<import('./button').ButtonAnswer>
+  stopButton(id: string): Promise<void>
+  /** The team does what a run could not: the id of its chat. */
+  handButton(id: string, runId: string): Promise<string | null>
+  buttonSteps(id: string): Promise<{ name: string; text: string }[]>
+  renameButton(id: string, name: string): Promise<void>
+  removeButton(id: string): Promise<void>
   /** Watches: jobs Ensemble runs by itself. Each change also arrives as a `watches` event. */
   watches(): Promise<import('./watches').Watch[]>
   /** Makes a watch, or changes one (`input.id`). The window speaks for the user: it may turn on a watch an agent made, and make a 'command' watch. */

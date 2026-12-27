@@ -27,6 +27,8 @@ import { WorkMoves } from './WorkBar'
 import { repairMove } from '@shared/repair'
 import { GoBackUnder } from '../time/GoBackUnder'
 import { MOVE } from '@/lib/motion'
+import { KeepAsButton } from '../buttons/KeepAsButton'
+import { LONG_JOB, SavedOnJob } from '../usage/Saved'
 import './rows.css'
 
 // The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
@@ -210,6 +212,8 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   // With no copy kept, Claude's own undo of a reply still stands. That there is no way back is said only of files that did change.
   const undoable = !!closing && closing.files > 0
   const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
+  // Every file it left or changed, for whether this is a job that comes back.
+  const made = useMemo(() => [...new Set([...(ev?.changed.map((c) => c.path) || []), ...things.flatMap((t) => t.shown.path || [])])], [ev, things])
   const place = useMemo(() => (ev && copies && request?.state === 'done' ? placeFiles(ev.changed, request, JSON.parse(copies), cwd) : null), [ev, copies, request, cwd])
   const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length || (!!ev && !ev.uncertain.length && onlyPaper(ev.changed.map((c) => c.path))) })
   // Plain talk needs no line of its own; what it took is there when pointed at.
@@ -252,6 +256,9 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const repaired = mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }
   const copiesLeft = waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)
   const review = now && offers.first === 'review' && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>
+  // Offered only under a job that is likely to come back; then the same place holds the button itself (Saver's).
+  const keep = now && isLead && status === 'done' && !bad && asked?.kind === 'user' && <KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} since={asked.ts} made={made} />
+  const saved = now && isLead && took >= LONG_JOB && asked && <SavedOnJob chatId={chatId} since={asked.ts} until={item.ts} />
   const undo = (className: string): React.ReactNode => (
     <>
       {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className={className} />}
@@ -266,7 +273,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
     return (
       <CalmEnd
         chatId={chatId} things={things} status={status} words={behind ? behind.charAt(0).toUpperCase() + behind.slice(1) : 'How it was made'} doubts={doubts} move={move} repair={repaired}
-        apart={copiesLeft} review={review} open={open} onOpen={() => setOpen(!open)} fresh={fresh} old={!now}
+        apart={copiesLeft} review={review} keep={keep} open={open} onOpen={() => setOpen(!open)} fresh={fresh} old={!now}
       >
         <AnimatePresence initial={false}>
           {open && (
@@ -280,6 +287,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
                   {now && offers.check && <CheckButton accountId={accountId} again={offers.check === 'details'} className="fin-act" />}
                   {undo('fin-act fin-act-quiet')}
                 </div>
+                {saved}
                 <p className="fin-foot">{clock('fin-foot-act tabular', `Took ${time}${kept}`)}<ShowAlways className="fin-foot-act" /></p>
               </div>
             </motion.div>
@@ -313,11 +321,13 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
             {review}
             {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
+            {keep}
             {undo('fin-act fin-act-quiet')}
           </>
         ) : undefined}
         extra={now ? undefined : request ? <span className="fin-extra"><GoBackUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
       >
+        {saved}
         {detail}
       </FinishCard>
     )

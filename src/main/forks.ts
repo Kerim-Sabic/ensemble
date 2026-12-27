@@ -35,6 +35,10 @@ const PICTURE = /\.(png|jpe?g|webp|gif|avif|svg)$/i
 const PAGE = /\.html?$/i
 /** The largest page shown on a card. */
 const PAGE_BYTES = 300_000
+/** All pictures beside it together. */
+const PICTURE_BYTES = 6_000_000
+/** src="hero.jpg" and url(hero.jpg) in a page. */
+const BESIDE = /(\bsrc\s*=\s*["']|\burl\(\s*["']?)([^"'()<>]{1,400}?\.(?:png|jpe?g|webp|gif|avif|svg)(?:[?#][^"'()<>]{0,80})?)(["']|\s*\))/gi
 
 export class Forks {
   constructor(private readonly host: ForkHost) {}
@@ -110,7 +114,33 @@ export class Forks {
     if (!look || !PAGE.test(look)) return null
     const full = await this.find(chatId, look)
     if (!full || ((await fs.promises.stat(full).catch(() => null))?.size ?? Infinity) > PAGE_BYTES) return null
-    return fs.promises.readFile(full, 'utf8').catch(() => null)
+    const html = await fs.promises.readFile(full, 'utf8').catch(() => null)
+    return html && this.whole(chatId, full, html)
+  }
+
+  /** The page with the pictures that lie beside it inside it: its frame may load nothing by itself. */
+  private async whole(chatId: string, page: string, html: string): Promise<string> {
+    const held = new Map<string, string>()
+    let room = PICTURE_BYTES
+    for (const m of html.matchAll(BESIDE)) {
+      const name = m[2]
+      if (held.has(name) || held.size >= 24 || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(name)) continue
+      let plain = name.replace(/[?#].*$/, '')
+      try {
+        plain = decodeURIComponent(plain)
+      } catch {
+        /* as it is written */
+      }
+      const file = await this.find(chatId, path.resolve(path.dirname(page), plain))
+      const kind = file && PICTURE.exec(file)?.[1].toLowerCase()
+      const size = kind ? ((await fs.promises.stat(file).catch(() => null))?.size ?? Infinity) : Infinity
+      if (!file || !kind || size > room) continue
+      const bytes = await fs.promises.readFile(file).catch(() => null)
+      if (!bytes) continue
+      room -= bytes.length
+      held.set(name, `data:image/${kind === 'svg' ? 'svg+xml' : kind === 'jpg' ? 'jpeg' : kind};base64,${bytes.toString('base64')}`)
+    }
+    return held.size ? html.replace(BESIDE, (all, before: string, name: string, after: string) => (held.has(name) ? `${before}${held.get(name)}${after}` : all)) : html
   }
 
   /** The person's pick. It counts whenever it comes; the same as what is being worked with is only noted. */

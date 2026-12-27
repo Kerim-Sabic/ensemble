@@ -34,6 +34,7 @@ import { firstSteps, firstTime, MOST, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
+import { HomeButtons } from '../buttons/HomeButtons'
 import { frontOf } from './front'
 import { About, Also, Lead } from './Lead'
 import { useThing, useThings } from './things'
@@ -592,6 +593,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
                 <ArrowUpRight size={14} />
               </button>
             ))}</div>}
+            <HomeButtons cwd={cwd} />
           </div>
         )}
         {aside && (
@@ -599,6 +601,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
             {beside.length > 0 && <NeedsPart wants={beside} show={3} front />}
             {working.length > 0 && <WorkPart chats={working} live={live} show={2} />}
             {settled && nexts.length > 0 && <NextPart steps={nexts} show={beside.length || working.length ? 1 : 2} where="" onDismiss={dismiss} />}
+            {!top.lead && !elsewhere.length && <HomeButtons cwd={cwd} />}
           </div>
         )}
       </div>
@@ -607,14 +610,14 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
   if (two) {
     return (
       <>
-        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}{part.next}</>}</div>
+        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}<HomeButtons cwd={cwd} />{part.next}</>}</div>
         <div className="home-parts home-side" role="complementary" aria-label="At work and finished">{part.work}{part.done}</div>
       </>
     )
   }
   if (ways) return <div className="home-parts">{ways}</div>
-  if (!page.length && !elsewhere.length) return null
-  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}{part.next}{part.done}</div>
+  if (!page.length && !elsewhere.length) return <HomeButtons cwd={cwd} />
+  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}<HomeButtons cwd={cwd} />{part.next}{part.done}</div>
 }
 
 /** Whether the start page opens on what was made: from the first chat on. Before that it shows the ways to start. */

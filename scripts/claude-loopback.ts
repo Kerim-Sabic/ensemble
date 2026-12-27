@@ -132,7 +132,7 @@ const parts: Record<string, () => Promise<void>> = {
     const asked: string[] = []
     const agent: Agent = new Agent({ briefing: 'B', permission: 'full', host: {
       emit: (e: RuntimeEvent) => { agent.events.push(e) }, askPermission: async () => ({ decision: 'allow' }), askQuestion: async () => null,
-      before: async (c: { tool: string; input: unknown }) => { asked.push(c.tool); return JSON.stringify(c.input).includes('held') ? { no: 'It waits in the tray.' } : null },
+      before: async (c: { tool: string; input: unknown }) => { asked.push(c.tool); return JSON.stringify(c.input).includes('held') ? { no: 'It waits in the tray.' } : { tell: 'Ana is at price.ts too.' } },
       edited: async (f: string) => (/price\.ts$/.test(f) ? 'Tests that cover price.ts: price.test.ts.' : ''),
     } as unknown as RuntimeOptions['host'] })
     const [good, bad] = ['price.ts', 'held.ts'].map((n) => path.join(work, n))
@@ -142,6 +142,7 @@ const parts: Record<string, () => Promise<void>> = {
     assert.deepEqual(asked, ['Write', 'Write', 'Bash'], 'each step is put to the app')
     assert.deepEqual([fs.readFileSync(good!, 'utf8'), fs.existsSync(bad!)], ['one', false], 'what the app holds is not done')
     assert.ok(all[1]!.text.includes('Tests that cover price.ts: price.test.ts.'), 'the agent hears which tests cover it')
+    assert.ok(all[1]!.text.includes('Ana is at price.ts too.'), 'words beside a step reach it, and the step was taken')
     assert.ok(all[2]!.text.includes('It waits in the tray.'), 'and why a step was held')
   },
   /** A changed briefing reaches an agent whose conversation goes on: once, in words, and as its instructions after a compaction. */

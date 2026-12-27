@@ -13,7 +13,7 @@ import './finish.css'
 // The end of a job whose result stands on the stage (10.0). First what needs the person, in full: what was stopped,
 // what waits for a look, what nobody has shown to be right. Then one line that says what is behind it: the files, the
 // code, the checks, and who did what in which time. EndRow works it out; this only draws it.
-export function CalmEnd({ chatId, things, status, words, apart, review, repair, doubts, move, open, onOpen, fresh, old, children }: {
+export function CalmEnd({ chatId, things, status, words, apart, review, keep, repair, doubts, move, open, onOpen, fresh, old, children }: {
   chatId: string
   things: MadeThing[]
   status: 'done' | 'interrupted' | 'error'
@@ -22,6 +22,8 @@ export function CalmEnd({ chatId, things, status, words, apart, review, repair, 
   /** What is not in the project yet, in a sentence, and the way to it. */
   apart?: ReactNode
   review?: ReactNode
+  /** Keep it as a button, where it is work that comes back. */
+  keep?: ReactNode
   /** What the app tried to repair by itself, and how that ended. */
   repair?: Mended
   doubts: Doubt[]
@@ -40,6 +42,7 @@ export function CalmEnd({ chatId, things, status, words, apart, review, repair, 
       {apart && <div className="fin-doubt fin-cut"><GitMerge aria-hidden strokeWidth={2} /><span className="fin-words">{apart}</span>{review}</div>}
       <StillOpen repair={repair} />
       <Doubts doubts={besideRepair(doubts, repair)} move={move} open={open} onOpen={onOpen} />
+      {keep && <div className="fin-keep">{keep}</div>}
       <button type="button" className="fold fin-behind" data-behind aria-expanded={open} title={open ? 'Fold it again' : 'Show the files, the code and the checks'} onClick={onOpen}>
         <ChevronRight aria-hidden className={cn('fold-mark', open && 'rotate-90')} strokeWidth={2} />
         <span className="min-w-0">{words}</span>
