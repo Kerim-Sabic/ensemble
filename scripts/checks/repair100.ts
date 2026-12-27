@@ -45,6 +45,7 @@ function words({ check, same }: Ctx): void {
     'One test fails. Repairing it.', 'Two tests still fail. Repairing it.', 'A check failed while the computer was busy. Running it again on its own.', 'Something changed after the last check. Running it again.',
     'A page does not open right. Repairing it.', 'One part is not finished. Finishing it.', 'A check only passes because it was made easier. Putting that right.'])
   same('repair100: several at once in one line', troubleWords([T(), T({ key: 'b', what: 'Type check' }), T({ key: 'c', kind: 'page' })]), 'One test fails, the type check fails and a page does not open right')
+  check('repair100: it quotes the check that fails, not one that passed and is stale', /It last said: 1 failed, 6 passed\./.test(endWords({ how: 'stuck', was: [T()], own: [T({ kind: 'again', said: '87 passed' }), T({ key: 'x' })], rounds: 3 }).text || ''))
   const all = (['repaired', 'alone', 'checked', 'before', 'stuck', 'blocked', 'stopped', 'closed', 'time'] as const).map((how) => endWords({ how, was: [T()], own: [T()], rounds: 3, fresh: 'Nova', note: 'The key of the payment service' }))
   const sentences = (t = ''): number => (t.replace(/\d\.\d/g, '').match(/[.!?…](?:\s|$)/g) || []).length
   check('repair100: an end is said in three sentences at most', all.every((e) => sentences(e.text) <= 3), JSON.stringify(all.filter((e) => sentences(e.text) > 3)))
@@ -57,7 +58,7 @@ function words({ check, same }: Ctx): void {
   same('repair100: what a result line counts', [tallyOf('Tests  2 failed | 5 passed (7)'), tallyOf('12 passing'), tallyOf('nothing')], [{ failed: 2, passed: 5, skipped: 0 }, { failed: 0, passed: 12, skipped: 0 }, null])
   const p = new Progress()
   same('repair100: progress is fewer failures or another cause, and not the same thing again', [p.take([T({ count: 3 })]), p.take([T({ count: 1 })]), p.take([T({ count: 1 })]), p.take([T({ count: 1, said: 'Cannot find module x' })]), p.take([T({ count: 1, said: 'Another one' })]), p.take([T({ count: 1, said: 'And another' })])], [true, true, false, true, false, false])
-  same('repair100: a button stays only for what it did not go on with', [repairMove('before')?.label, repairMove('stopped')?.label, repairMove('stuck'), repairMove('blocked'), repairMove('repaired')], ['Repair it too', 'Go on with the repair', null, null, null])
+  same('repair100: a button stays only for what it did not go on with', [repairMove('before')?.label, repairMove('stopped')?.label, repairMove('stuck')?.label, repairMove('blocked'), repairMove('repaired')], ['Repair it too', 'Go on with the repair', 'Say what is right', null, null])
   same('repair100: the row belongs to the work it is in', [autoTurn({ kind: 'auto', of: 'repair', event: 'check' } as Item), autoTurn({ kind: 'auto', of: 'goal', event: 'check' } as Item)], [false, true])
 }
 
@@ -206,6 +207,7 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
     const r = begin(`Real ${a.provider}`, 'Build the totals module with its tests.', (t, _n, w) => (t.includes('<repair') ? { do: [change(w.s.account), test(true)], say: 'The totals module is built and its tests pass.\nRepair: done' } : { do: [change(w.s.account, 'x', 'y'), test(false)], say: 'The totals module is built.' }), a.id)
     await over(r, `repaired with ${a.provider}`)
     same(`repair100: ${a.provider}: a real failure is repaired without the person`, [r.lead.provider, how(r), backs(r.s.key).length, r.rows().map((x) => `${x.event} ${x.title}`)], [a.provider, 'repaired rounds 1', 1, ['met Repaired: the tests']])
+    same(`repair100: ${a.provider}: the line for the app is not in the person’s answer`, r.s.items.flatMap((i) => (i.kind === 'assistant' ? [i.text] : [])).at(-1), 'The totals module is built and its tests pass.')
     same(`repair100: ${a.provider}: the person hears of it once, when it is right`, told.slice(before).map((t) => /tests pass/.test(t)), [true])
   }
 

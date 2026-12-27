@@ -7,7 +7,7 @@
 import type { Account, Chat, Item, Repair, Settings, Task } from '@shared/types'
 import type { Finding } from '@shared/look'
 import { FILE_TOOLS, type Evidence, type TraceRecord } from '@shared/trace'
-import { backNote, endWords, freshBrief, LEAVE_IT, lookOver, Progress, repairAnswer, troubleWords, workingLine, type Ending, type Look, type Trouble } from '@shared/repair'
+import { backNote, endWords, freshBrief, LEAVE_IT, lookOver, Progress, repairAnswer, troubleWords, withoutAnswer, workingLine, type Ending, type Look, type Trouble } from '@shared/repair'
 import type { AgentSession, Pending, TurnEnd } from './session'
 import { demoTime, truncate, uid } from './util'
 
@@ -116,6 +116,7 @@ export class Repairs {
       if (this.due.has(chat.id)) setImmediate(() => this.go(chat.id))
       return false
     }
+    if (pending.auto?.of === 'repair' || r) this.tidy(session)
     // A goal has a check of its own and sends the lead back itself.
     if (chat.goal?.status === 'active' || pending.auto?.of === 'goal') {
       if (r) this.forget(chat)
@@ -139,6 +140,14 @@ export class Repairs {
     if (goesOn || !this.host.quiet(chat, lead)) return !!r
     this.go(chat.id)
     return true
+  }
+
+  /** The last line of a repair's reply is for the app: the person's answer ends before it. */
+  private tidy(session: AgentSession): void {
+    const last = session.items.findLast((i) => i.kind === 'assistant')
+    if (last?.kind !== 'assistant') return
+    const text = withoutAnswer(last.text)
+    if (text !== last.text) session.patch(last.id, { text })
   }
 
   /** When the request this reply belongs to was sent. */
@@ -353,7 +362,7 @@ export class Repairs {
     holder?.patch(r.row, { of: 'repair', ref: r.id, event: e.event, title: e.title, text: e.text, round: r.round || undefined })
     this.host.changed(chat)
     if (tell && e.event === 'met' && lead && live?.ev && this.host.held?.(chat)) this.over(chat, lead, live.ev)
-    else if (tell && how !== 'stopped' && how !== 'closed' && lead) this.host.over(this.host.session(chat, lead), e.event === 'met' ? `${lead.name} finished` : `${lead.name} finished, but not everything holds`, e.event === 'met' ? live?.ev?.resultText || e.title : `${e.title}. ${e.text || ''}`)
+    else if (tell && how !== 'stopped' && how !== 'closed' && lead) this.host.over(this.host.session(chat, lead), e.event === 'met' ? `${lead.name} finished` : `${lead.name} finished, but not everything holds`, e.event === 'met' ? withoutAnswer(live?.ev?.resultText || '') || e.title : `${e.title}. ${e.text || ''}`)
   }
 
   /** Nothing is left failed. Work that is held to points is over when those are settled. */
@@ -379,7 +388,7 @@ export class Repairs {
   }
 
   private done(chat: Chat, lead: Account, ev: TurnEnd): void {
-    this.host.over(this.host.session(chat, lead), `${lead.name} finished`, ev.resultText || chat.title)
+    this.host.over(this.host.session(chat, lead), `${lead.name} finished`, withoutAnswer(ev.resultText || '') || chat.title)
   }
 
   private forget(chat: Chat): void {

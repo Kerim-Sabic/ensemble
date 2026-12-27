@@ -214,7 +214,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const time = duration(took)
   // Said only of work the person gave a time. "About": a minute more is still in time.
   const kept = !due ? '' : item.ts <= due + 60_000 ? ', in time' : `, ${minutes(item.ts - due)} late`
-  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : status === 'interrupted' ? `Stopped after ${time}` : status === 'error' ? `Ended after ${time}` : `Done in ${time}${kept}`
+  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : status === 'interrupted' ? `Stopped after ${time}` : status === 'error' || (mended && mended.state !== 'met' && mended.how !== 'before') ? `Ended after ${time}` : `Done in ${time}${kept}`
   const model = [item.model, item.requestedEffort ? `${effortLabel(item.requestedEffort)} effort` : '', item.tokens ? `${compactNumber(item.tokens)} tokens` : ''].filter(Boolean).join(' · ')
   const show = (): void => {
     const run = runAt(chatId, item.ts)

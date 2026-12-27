@@ -153,6 +153,7 @@ import { byAge } from '@shared/model-list'
 import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
+import { FRESH_TITLE } from '@shared/repair'
 import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
 import { ListenError, ListenStopped, listenWindow } from './audio'
 import { clock as secs } from '@shared/youtube'
@@ -7404,7 +7405,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
-  private freshHead(chat: Chat, lead: Account, brief: string, role = 'repairs what still fails, with a fresh eye', title = 'Repair what still fails'): string | null {
+  private freshHead(chat: Chat, lead: Account, brief: string, role = 'repairs what still fails, with a fresh eye', title = FRESH_TITLE): string | null {
     if (this.spawnRoom(chat, lead) <= 0) return null
     const before = new Set((chat.agents || []).map((a) => a.id))
     this.spawn(chat, lead, { role })

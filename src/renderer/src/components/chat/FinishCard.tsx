@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop } from 'lucide-react'
 import type { Doubt, Fact } from '@shared/trace'
+import { FRESH_TITLE } from '@shared/repair'
 import { cn } from '@/lib/util'
 import { FACT_TONE } from '../evidence/Evidence'
 import type { MadeThing } from '../result/cards'
@@ -24,6 +25,9 @@ const IN_WORDS = / not (?:verified|finished|run again after changes)$| failed$|^
 const FILES = /^\d+ files? changed$/
 
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** Nothing is unfinished but the fresh look at what the repair says itself. */
+const onlyFresh = (text: string): boolean => text.startsWith(`“${FRESH_TITLE}”`) && !/ and |”, “/.test(text)
 
 export function FinishCard({ chatId, things, status, time, facts, repair, files, apart, doubts, move, open, onOpen, actions, extra, fresh, old, children }: {
   chatId: string
@@ -54,7 +58,7 @@ export function FinishCard({ chatId, things, status, time, facts, repair, files,
   const bad = status === 'done' && (facts.some((f) => f.tone === 'bad') || (!!repair && !repair.met))
   const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
   // What failed is said by the repair, in full: not a second time as a doubt.
-  const open_ = repair && !repair.met ? doubts.filter((d) => d.kind !== 'failed' && d.kind !== 'untested') : doubts
+  const open_ = repair && !repair.met ? doubts.filter((d) => d.kind !== 'failed' && d.kind !== 'untested' && !(d.kind === 'unfinished' && onlyFresh(d.text))) : doubts
   const told = open_.slice(0, DOUBTS)
   const rest = open_.length - told.length
   // Said in words right below, so not as a number too.

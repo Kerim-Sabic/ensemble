@@ -310,6 +310,11 @@ export function repairAnswer(reply: string): { how: 'done' | 'before' | 'blocked
   return { how: how === 'before' || how === 'blocked' ? how : 'done', note: clip(m[2].replace(/[*_`]/g, ''), 240) }
 }
 
+/** The reply as the person reads it: its last line is for the app. A reply that is nothing else stays. */
+export function withoutAnswer(reply: string): string {
+  return repairAnswer(reply) ? reply.trimEnd().replace(ANSWER, '').trimEnd() || reply : reply
+}
+
 const fact = (t: Trouble): string => {
   const said = t.said ? `: ${JSON.stringify(clip(t.said, 200).replace(/</g, '‹').replace(/>/g, '›'))}` : ''
   const cmd = t.command ? ` (${clip(t.command, 160).replace(/</g, '‹').replace(/>/g, '›')})` : ''
@@ -357,6 +362,8 @@ export function endWords(o: { how: NonNullable<Repair['how']>; was: Trouble[]; o
   const upper = names.charAt(0).toUpperCase() + names.slice(1)
   const said = o.note ? o.note.replace(/([^.!?])$/, '$1.') : ''
   const tried = `${o.rounds === 1 ? 'One repair was tried' : `${o.rounds} repairs were tried`}${o.fresh ? `, the last by ${o.fresh}` : ''}.`
+  // What a check said while it still passed explains nothing: the one that fails speaks.
+  const worst = o.own.find((t) => t.kind !== 'again' && t.said) || o.own[0]
   switch (o.how) {
     case 'repaired': return { event: 'met', title: `Repaired: ${names}`, text: o.rounds > 1 ? `It took ${o.rounds} rounds.` : undefined }
     case 'alone': return { event: 'met', title: `${upper} passed when run again alone`, text: 'The computer was busy the first time.' }
@@ -366,7 +373,7 @@ export function endWords(o: { how: NonNullable<Repair['how']>; was: Trouble[]; o
     case 'time': return { event: 'stopped', title: `${troubleWords(o.own, true)}`, text: `${o.rounds ? `${tried} ` : ''}The time you gave is over.` }
     case 'stopped': return { event: 'paused', title: `Stopped. ${troubleWords(o.own, true)}` }
     case 'closed': return { event: 'paused', title: `${troubleWords(o.own, true) || 'A repair was not finished'}`, text: 'Ensemble closed while it was being repaired.' }
-    default: return { event: 'stopped', title: `${troubleWords(o.own, true)}`, text: `${tried} ${o.own[0]?.said && o.own[0].kind !== 'weaker' ? `It last said: ${clip(o.own[0].said, 120).replace(/([^.!?…])$/, '$1.')} ` : o.own[0]?.kind === 'weaker' ? `In the way: ${clip(o.own[0].said || '', 120)}. ` : ''}It needs somebody who knows how this part should behave: say it in a sentence and the work goes on.` }
+    default: return { event: 'stopped', title: `${troubleWords(o.own, true)}`, text: `${tried} ${worst?.said && worst.kind !== 'weaker' && worst.kind !== 'again' ? `It last said: ${clip(worst.said, 120).replace(/([^.!?…])$/, '$1.')} ` : worst?.kind === 'weaker' ? `In the way: ${clip(worst.said || '', 120)}. ` : ''}It needs somebody who knows how this part should behave: say it in a sentence and the work goes on.` }
   }
 }
 
@@ -375,6 +382,9 @@ export function repairMove(how: Repair['how']): { label: string; prompt: string 
   switch (how) {
     case 'before': return { label: 'Repair it too', prompt: 'What failed before this work should be repaired as well. Find the cause, repair it, run the check again after your last change, and tell me what it showed.' }
     case 'stopped': case 'closed': case 'time': return { label: 'Go on with the repair', prompt: 'Go on with the repair of what still fails. Look at what is already done first, run the check again after your last change, and tell me what it showed.' }
+    case 'stuck': return { label: 'Say what is right', prompt: 'This is how it should behave: ' }
     default: return null
   }
 }
+/** What the app hands to a fresh agent when its own tries did not help. The repair says how that went, so nothing else does. */
+export const FRESH_TITLE = 'Repair what still fails'
