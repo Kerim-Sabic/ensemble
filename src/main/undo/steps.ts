@@ -158,6 +158,8 @@ export function writesTo(command: string, cwd: string): string[] {
 
 const EDITS = /^(Edit|Write|MultiEdit|NotebookEdit)$/
 const COMMANDS = /^(Bash|PowerShell|Shell)$/
+/** Several changes in one step (src/main/safe/edits.ts). */
+const TOGETHER = 'mcp__team__change_files'
 
 function filesOf(name: string, input: Record<string, unknown>, cwd: string): { full: string; op: Op }[] {
   const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
@@ -171,6 +173,19 @@ function filesOf(name: string, input: Record<string, unknown>, cwd: string): { f
     const list = Array.isArray(input.edits) ? (input.edits as Record<string, unknown>[]).map(edit) : [edit(input)]
     const content = name === 'NotebookEdit' ? undefined : str(input.content)
     return [{ full: path.resolve(cwd, file), op: content !== undefined ? { write: content } : list.length && list.every(Boolean) ? { edits: list as { old: string; new: string; all: boolean }[] } : null }]
+  }
+  if (name === TOGETHER && Array.isArray(input.changes)) {
+    const by = new Map<string, Op>()
+    for (const c of (input.changes as Record<string, unknown>[]).slice(0, MAX_NAMES)) {
+      const [file, old, to] = [str(c?.path), str(c?.old), str(c?.new)]
+      if (!file) continue
+      const full = path.resolve(cwd, file)
+      const had = by.get(full)
+      if (to === undefined || had === null || (had && !('edits' in had))) by.set(full, null)
+      else if (!old) by.set(full, had ? null : { write: to })
+      else by.set(full, { edits: [...(had?.edits || []), { old, new: to, all: c.all === true }] })
+    }
+    return [...by].map(([full, op]) => ({ full, op }))
   }
   if (name === 'FileChange' && Array.isArray(input.changes)) {
     const diffs = Array.isArray(input.diffs) ? (input.diffs as unknown[]) : []
@@ -190,7 +205,7 @@ export class Steps {
     const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
     let o = this.open.get(id)
     if (!o) {
-      if (!name || !(EDITS.test(name) || COMMANDS.test(name) || name === 'FileChange')) return
+      if (!name || !(EDITS.test(name) || COMMANDS.test(name) || name === 'FileChange' || name === TOGETHER)) return
       if (this.open.size > 500) this.open.delete(this.open.keys().next().value!)
       this.open.set(id, (o = { at: Date.now(), name, cwd, pre: new Map(), ops: new Map() }))
     }

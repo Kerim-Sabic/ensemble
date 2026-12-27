@@ -5,6 +5,7 @@ import type { Pays } from '@shared/billing'
 import { acpSdk } from '../lazy'
 import { authError, speakAcp } from './acp-client'
 import type { AcpConnect } from './acp-runtime'
+import { withTemp } from '../storage/temp'
 import { grokEnv } from './grok-cli'
 
 type Fields = Record<string, unknown>
@@ -13,8 +14,8 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' && v.tri
 const number = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 /** One program per connection, with this account's own folder. `--no-leader`: never through a program another account shares. */
-export const connectGrok = (configDir: string | null): AcpConnect => (exe: string, cwd: string, app: ClientApp): ClientConnection =>
-  speakAcp(spawn(exe, ['--no-auto-update', 'agent', '--no-leader', 'stdio'], { cwd, env: grokEnv(configDir), windowsHide: true }), app,
+export const connectGrok = (configDir: string | null): AcpConnect => (exe: string, cwd: string, app: ClientApp, temp?: string): ClientConnection =>
+  speakAcp(spawn(exe, ['--no-auto-update', 'agent', '--no-leader', 'stdio'], { cwd, env: withTemp(grokEnv(configDir), temp), windowsHide: true }), app,
     'Grok Build stopped. Check your installation and try again.')
 
 /** Signing in again replaces it (accounts.ts, grokLogin): there is no other way to renew it from here. */

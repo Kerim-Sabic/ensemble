@@ -35,7 +35,7 @@ export interface Notes {
   last: string
 }
 
-const EDITS = /^(Write|Edit|MultiEdit|NotebookEdit|apply_patch|FileChange|file_change|edit_file|write_file)$/i
+const EDITS = /^(Write|Edit|MultiEdit|NotebookEdit|apply_patch|FileChange|mcp__team__change_files|file_change|edit_file|write_file)$/i
 const SHELL = /^(Bash|PowerShell|shell|local_shell|command_execution|exec_command)$/i
 const CHECK = /\b(tests?|vitest|jest|pytest|mocha|tsc|typecheck|lint|eslint|build|check|cargo (?:test|build)|go (?:test|build))\b/i
 /** English, German and Bosnian, the languages seen in use. What it misses still stands among the latest messages. */

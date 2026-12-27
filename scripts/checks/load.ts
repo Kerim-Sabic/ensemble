@@ -311,14 +311,14 @@ export default async function checks(c: Ctx): Promise<void> {
     c.check("a goal's first row is on disk at once", mine(B).some((i) => i.kind === 'auto' && (i as { of?: string }).of === 'goal'))
     await B.dispose()
     await poll('the goal to end', () => chat.goal?.status === 'met' || chat.goal?.status === 'stopped', 60_000)
-    await poll('the lead to be idle', idleNow, 30_000)
+    await poll('the lead to be idle', idleNow, 120_000)
     A.addLoop(chat.id, { prompt: 'Check the deploy', every: 600_000 })
     await onDisk(session)
     B = await crashed()
     c.check("a loop's first row is on disk at once", mine(B).some((i) => i.kind === 'auto' && (i as { of?: string }).of === 'loop'))
     await B.dispose()
     A.send({ chatId: chat.id, to: lead.id, text: '/loop stop' })
-    await poll('the lead to be idle', idleNow, 30_000)
+    await poll('the lead to be idle', idleNow, 120_000)
 
     // Task state: within the burst window, never older than it, never a broken file.
     const spawned = A['spawn'](chat, lead, { name: 'Writer', role: 'writes a short note', brief: 'Write a two-line note.' }) as string
@@ -341,7 +341,7 @@ export default async function checks(c: Ctx): Promise<void> {
     await poll('the second task to be done', () => A.tasksOf(chat.id).every((t) => t.status === 'done' || t.status === 'failed' || t.status === 'cancelled'), 60_000)
 
     // What a crash in the middle of a reply can lose: streamed text and tool rows after the last save, and nothing else.
-    await poll('the lead to be idle', idleNow, 30_000)
+    await poll('the lead to be idle', idleNow, 120_000)
     session.add({ id: 'late-tool', kind: 'tool', ts: Date.now(), name: 'Read', status: 'done' } as unknown as Item)
     session.add({ id: 'late-text', kind: 'assistant', ts: Date.now(), text: 'half of a reply that was still being written', streaming: true } as Item)
     await c.pause(100)

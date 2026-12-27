@@ -151,7 +151,7 @@ export class Buttons {
     for (const f of files) fs.writeFileSync(path.join(dir, f.name), String(f.text))
     fs.writeFileSync(path.join(dir, 'button.json'), button)
     const scripts = filesUnder(dir).filter((f) => f !== 'button.json').map((f) => ({ f, text: fs.readFileSync(path.join(dir, f), 'utf8') }))
-    const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere. A button only makes things here.` : this.host.reach?.(`node ${s.f}`, s.text, k.cwd))).find(Boolean)
+    const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere. A button only makes things here.` : this.host.reach?.(`${/\.ps1$/i.test(s.f) ? 'powershell -File' : /\.py$/i.test(s.f) ? 'python' : 'node'} ${s.f}`, s.text, k.cwd))).find(Boolean)
     if (far) return again([far])
     const no = await this.host.allowed(m.chatId, m.agentId, scripts.map((s) => ({ command: s.f, text: s.text })), m.abort.signal)
     if (no) {

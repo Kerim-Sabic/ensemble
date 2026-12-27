@@ -437,7 +437,7 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const root = fs.realpathSync.native(folder('serve', { 'index.html': '<h1>Now</h1>', 'css/a.css': 'now{}', 'same.js': 'same()' }))
       const kept = new Map<string, () => Buffer | null>([['index.html', () => Buffer.from('<h1>Then</h1>')], ['css/a.css', () => Buffer.from('then{}')], ['later.png', () => null], ['.env', () => Buffer.from('KEY=1')], ['run.exe', () => Buffer.from('MZ')]])
       put(root, 'later.png', 'x')
-      const site: Site = { id: 'x', root, page: 'index.html', online: false, asked: new Set(), then: kept }
+      const site: Site = { id: 'x', root: await fs.promises.realpath(root), page: 'index.html', online: false, asked: new Set(), then: kept }
       const get = async (p: string, range?: string): Promise<[number, string]> => { const r = await serveSite(site, { url: `ensemble-site://x/${p}`, method: 'GET', range }); return [r.status, await r.text()] }
       const [page, css, js, later, env, exe, part] = [await get('index.html'), await get('css/a.css'), await get('same.js'), await get('later.png'), await get('.env'), await get('run.exe'), await get('css/a.css', 'bytes=0-3')]
       same('the page then: its files of then, the rest as it is, and what was not there is not there', [page[0], page[1].includes('Then'), css, js, later[0], part], [200, true, [200, 'then{}'], [200, 'same()'], 404, [206, 'then']])

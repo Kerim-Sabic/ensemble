@@ -1077,10 +1077,11 @@ export class AccountManager {
     this.cancelLogin(id)
     if (this.host.demo) {
       this.progress({ accountId: id, state: 'waiting', url: 'https://example.com/sign-in' })
-      setTimeout(() => {
+      this.demoLogins.set(id, setTimeout(() => {
+        this.demoLogins.delete(id)
         this.setStatus({ accountId: id, state: 'ready', email: 'new@example.com', plan: demoPlan(a.provider), models: demoModels(a.provider), checkedAt: Date.now() })
         this.progress({ accountId: id, state: 'success' })
-      }, 6000)
+      }, 6000))
       return
     }
     if (a.provider === 'grok') {
@@ -1135,6 +1136,7 @@ export class AccountManager {
     this.logins.get(id)?.stdin?.write(code.trim() + '\n')
   }
 
+  private demoLogins = new Map<string, NodeJS.Timeout>()
   cancelLogin(id: string): void {
     if (this.googleQueued?.account.id === id) {
       // A sign-in still waiting for the sign-out to end: it never starts.
@@ -1160,6 +1162,12 @@ export class AccountManager {
       grok.abort.abort()
       // Cancelling a second sign-in signs nobody out.
       this.setStatus(grok.prev?.state === 'ready' ? { ...grok.prev, checkedAt: Date.now() } : { accountId: id, state: 'signed-out', checkedAt: Date.now() })
+      this.progress({ accountId: id, state: 'cancelled' })
+      return
+    }
+    if (this.demoLogins.has(id)) {
+      clearTimeout(this.demoLogins.get(id))
+      this.demoLogins.delete(id)
       this.progress({ accountId: id, state: 'cancelled' })
       return
     }

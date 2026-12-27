@@ -1,11 +1,13 @@
 // What the buttons need of the app, kept out of hub.ts: how an agent is asked for its steps, whose OK a first try
 // needs, what a small question costs, and what a button pressed by the clock says.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { Chat, HubEvent, Item } from '@shared/types'
 import type { Buttons, ButtonsHost } from './index'
 import type { AgentSession } from '../session'
 import type { Hub } from '../hub'
+import { reachOf } from '../../shared/reach'
 import { jobUse } from '../../shared/saver'
 import { cleanEnv } from '../util'
 import { program } from './programs'
@@ -48,6 +50,12 @@ export function buttonsHost(n: Needs): ButtonsHost {
       n.wants(s)
       s.enqueue({ kind: 'auto', text, origin: { kind: 'human' }, itemIds: [], onDone: (ev) => n.hub.buttons.turnEnded(chatId, agentId, ev.status === 'done' ? ev.resultText : 'It was stopped before the button was made.') })
       return true
+    },
+    // Beyond the folder (deleting elsewhere, sending, installing): the rule every agent's command is held to. Nobody is asked
+    // here, because a button runs again and again and also by the clock.
+    reach: (command, text, cwd) => {
+      const far = reachOf(command, { cwd, home: os.homedir(), windows: process.platform === 'win32', own: [cwd], temp: [os.tmpdir()], read: () => text }, /^powershell/.test(command) ? 'ps' : 'sh')
+      return far.length ? `${command.split(' ').pop()} would ${far[0].does}. A button only makes new files here.` : null
     },
     // The same rule as for the agent's own commands: where the chat asks before a command, it asks before this one.
     allowed: async (chatId, agentId, commands, signal) => {

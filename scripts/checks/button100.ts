@@ -157,6 +157,11 @@ export async function whole(c: Ctx): Promise<void> {
     await until('the page is made', () => ended().length === 1 && fs.existsSync(path.join(cwd, 'weekly-w48.html')), 60_000)
     same('the demo knows the job', [isWeekly(WEEKLY_REQUEST), comesBack(WEEKLY_REQUEST, ['weekly-w48.html'], 0)], [true, true])
 
+    const far = (hub.buttons as unknown as { host: { reach(command: string, text: string, cwd: string): string | null } }).host
+    const elsewhere = path.join(os.homedir(), 'Documents', 'plans').replace(/\\/g, '/')
+    check('a script that deletes outside its folder is refused by the rule for every command', !!far.reach('node tidy.mjs', `import fs from 'node:fs'\nfs.rmSync('${elsewhere}', { recursive: true, force: true })\n`, cwd), String(far.reach('node tidy.mjs', `import fs from 'node:fs'\nfs.rmSync('${elsewhere}', { recursive: true, force: true })\n`, cwd)))
+    same('one that only makes a page is not', far.reach('node page.mjs', "import fs from 'node:fs'\nfs.writeFileSync('out/page.html', fs.readFileSync(process.argv[2], 'utf8'))\n", cwd), null)
+
     const turn = ended()[0]
     const kept = hub.keepButton({ chatId: chat.id, accountId: lead.id, turnId: turn.id })
     check('it is being made, and said so', kept.ok && hub.buttons.list()[0].state === 'making')

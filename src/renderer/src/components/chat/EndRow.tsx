@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, Play, ShieldCheck, Undo2 } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { clockTime, minutes } from '@shared/timebox'
-import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf } from '@shared/trace'
+import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf, onlyPaper } from '@shared/trace'
 import { goOn, moveFor, onlyLooking, stoppedAfter } from '@shared/work'
 import { awaitsReview } from '@shared/work-copies'
 import { agentKey, leadOf, useStore } from '@/store'
@@ -20,6 +20,7 @@ import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
 import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
+import { repairMove } from '@shared/repair'
 import { GoBackUnder } from '../time/GoBackUnder'
 import { KeepAsButton } from '../buttons/KeepAsButton'
 import { LONG_JOB, SavedOnJob } from '../usage/Saved'
@@ -135,10 +136,14 @@ const JUST_NOW = 4_000
 /** How long the end waits for the record, so that it comes in once and in one piece. */
 const WAIT = 1_100
 
-export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, due, compact, by }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string }) {
+export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: on, from, due, compact, by }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string }) {
   rendered('EndRow')
   const latest = useStore((s) => s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'turn')?.id === item.id)
   const isLead = useStore((s) => leadOf(s, chatId)?.id === accountId)
+  // Something failed is being repaired: the work is not over, though nobody may be at it for a moment. Then, how that ended.
+  const repair = useStore((s) => (latest && isLead ? s.chats.find((c) => c.id === chatId)?.repair : undefined))
+  const interim = on || repair?.state === 'active'
+  const mended = repair && repair.state !== 'active' && (repair.at || 0) >= item.ts ? repair : undefined
   // Something newer was asked: what this one offers next is over. The message it answered, for what a doubt leads to.
   const newer = useStore((s) => latest && !!s.items[agentKey(chatId, accountId)]?.some((i) => i.kind === 'user' && i.ts > item.ts && !i.withdrawn && !i.unsent))
   const asked = useStore((s) => (latest && isLead ? s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'user' && i.ts <= item.ts && !i.withdrawn && !i.unsent) : undefined))
@@ -178,6 +183,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
     return () => clearTimeout(t)
   }, [late])
 
+  const now = latest && !newer
   // Stopped while others were still at it: the lead's own last reply had ended well, the work had not.
   const cut = useStore((s) => {
     const at = isLead && !interim ? stoppedAfter(item, s.tasks[chatId] || []) : 0
@@ -197,7 +203,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   // Every file it left or changed, for whether this is a job that comes back.
   const made = useMemo(() => [...new Set([...(ev?.changed.map((c) => c.path) || []), ...things.flatMap((t) => t.shown.path || [])])], [ev, things])
   const place = useMemo(() => (ev && copies && request?.state === 'done' ? placeFiles(ev.changed, request, JSON.parse(copies), cwd) : null), [ev, copies, request, cwd])
-  const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length })
+  const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length || (!!ev && !ev.uncertain.length && onlyPaper(ev.changed.map((c) => c.path))) })
   // Plain talk needs no line of its own; what it took is there when pointed at.
   const talk = status === 'done' && !item.steps && !canUndo && !undoable && took < 20_000 && took < item.durationMs + 3000
   const quiet = !undoable && (interim || (talk && !item.eased))
@@ -210,10 +216,11 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
   const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
+  const go = now && asked?.kind === 'user' && mended ? repairMove(mended.how) : null
   const time = duration(took)
   // Said only of work the person gave a time. "About": a minute more is still in time.
   const kept = !due ? '' : item.ts <= due + 60_000 ? ', in time' : `, ${minutes(item.ts - due)} late`
-  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : status === 'interrupted' ? `Stopped after ${time}` : status === 'error' ? `Ended after ${time}` : `Done in ${time}${kept}`
+  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : status === 'interrupted' ? `Stopped after ${time}` : status === 'error' || (mended && mended.state !== 'met' && mended.how !== 'before') ? `Ended after ${time}` : `Done in ${time}${kept}`
   const model = [item.model, item.requestedEffort ? `${effortLabel(item.requestedEffort)} effort` : '', item.tokens ? `${compactNumber(item.tokens)} tokens` : ''].filter(Boolean).join(' · ')
   const show = (): void => {
     const run = runAt(chatId, item.ts)
@@ -224,7 +231,6 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
       <button type="button" className={className} onClick={show}>{said}</button>
     </Tip>
   )
-  const now = latest && !newer
   const detail = (
     <AnimatePresence initial={false}>
       {open && shown && (
@@ -242,7 +248,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   if (card) {
     return (
       <FinishCard
-        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
+        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} repair={mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
         move={!now || asked?.kind !== 'user' ? undefined : (d) => {
           const m = moveFor(d, onlyLooking([asked.text]))
           return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }

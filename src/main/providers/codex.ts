@@ -14,6 +14,7 @@ import { nativeSocial } from '../connectors'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 import type { TurnUsage } from '@shared/usage'
 import { NativeTimeline } from './video-timeline'
+import { withTemp } from '../storage/temp'
 import { mediaRecord, shortenedReceipt, type MediaRecord } from './codex-media'
 
 /**
@@ -85,6 +86,23 @@ export function codexSocialBlocks(o: Pick<RuntimeOptions, 'configDir'>): Record<
   return out
 }
 
+/** The name of the server behind `beforeUrl`. The model is told nothing of it: its one tool is for the program alone. */
+export const GATE = 'ensemble_gate'
+/** As long as the person may take to answer. */
+const GATE_SEC = 6 * 3600
+
+/**
+ * Codex runs commands, edits and connectors without asking the app. This makes it ask before each: a hook of its own,
+ * for this conversation only, that calls the app's local address. When the app does not answer, the step is not taken.
+ * `trust` is the program's own fingerprint of exactly this hook; hooks from anywhere else stay as untrusted as they were.
+ */
+export function codexHooks(trust?: { key: string; hash: string }): Record<string, unknown> {
+  return {
+    PreToolUse: [{ hooks: [{ type: 'mcp_tool', server: GATE, tool: 'before', input: { tool: '${tool_name}', input: '${tool_input}', cwd: '${cwd}' }, timeout: GATE_SEC, onFailure: 'block' }] }],
+    ...(trust ? { state: { [trust.key]: { trusted_hash: trust.hash } } } : {}),
+  }
+}
+
 export function allowNativeVideo(o: RuntimeOptions, input: TurnInput): boolean {
   return !o.guard && !o.jsonOnly && input.origin.kind === 'human' && input.nativeVideoFor === o.account.id
 }
@@ -95,8 +113,8 @@ export function allowNativeVideo(o: RuntimeOptions, input: TurnInput): boolean {
  * without asking anyone first, so the only calls it may make are the team's, which the hub checks
  * where they run.
  */
-export function codexServers(o: Pick<RuntimeOptions, 'connectors' | 'toolsUrl' | 'guard'>): Record<string, unknown> {
-  return { ...(o.guard ? {} : o.connectors || {}), ...(o.toolsUrl ? { team: { url: o.toolsUrl, default_tools_approval_mode: 'approve', tool_timeout_sec: 900 } } : {}) }
+export function codexServers(o: Pick<RuntimeOptions, 'connectors' | 'toolsUrl' | 'guard'> & { beforeUrl?: string }): Record<string, unknown> {
+  return { ...(o.guard ? {} : o.connectors || {}), ...(o.toolsUrl ? { team: { url: o.toolsUrl, default_tools_approval_mode: 'approve', tool_timeout_sec: 900 } } : {}), ...(o.beforeUrl ? { [GATE]: { url: o.beforeUrl, tool_timeout_sec: GATE_SEC } } : {}) }
 }
 
 export function threadOptions(o: RuntimeOptions, level: PermissionLevel): ThreadOptions {
@@ -235,7 +253,7 @@ export class CodexRuntime implements AgentRuntime {
     // are only handed over between turns, so that waiting holds back the very thing it waits for.
     const config = { ...codexConfig(servers, nativeVideo), ...(o.saver ? summaryPoint(codexHome(o.configDir)) : {}), ...(o.speed ? { service_tier: o.speed } : {}) } as unknown as CodexOptions['config']
     const codex = new Codex({
-      env: codexEnv(o.configDir),
+      env: withTemp(codexEnv(o.configDir), o.temp),
       ...(o.executable ? { codexPathOverride: o.executable } : {}),
       config,
     })

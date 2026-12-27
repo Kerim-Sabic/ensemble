@@ -288,6 +288,8 @@ export default async function work8(c: Ctx): Promise<void> {
 
     // ---- the hub: the record goes only with a person's message that asks for it, from this chat only ----
     hub.buildRuntime = (s: AgentSession, r?: RunSpec) => new Fake(s, r)
+    // What the person asks for with a Work move is checked here; what the app repairs by itself is in repair100.
+    hub.repairs.afterTurn = () => false
     const lead = hub.accounts.accounts.find((a) => a.provider === 'chatgpt')!
     const other = hub.accounts.accounts.find((a) => a.id !== lead.id && a.enabled && a.provider !== 'chatgpt' && hub.accounts.isReady(a.id))!
     const a = hub.createChat({ cwd: dir, title: 'Northwind pricing' })
