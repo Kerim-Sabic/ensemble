@@ -32,7 +32,7 @@ export default function checks(c: Ctx): void {
 
   // ---- the tabs ----
   c.same('tabs: always these, in this order, each with its key', STAGE_TABS.map((t) => `${t.key} ${t.label} ${t.value}`), ['1 Chat chat', '2 Live live', '3 Result result', '4 Team flow', '5 Sources sources'])
-  c.same('tabs: the keys lead to them, other keys lead nowhere, and side by side lights Live', [['1', '2', '3', '4', '5', '6', 'a'].map((k) => tabForKey(k) ?? '-'), tabOf('team'), tabOf('flow')], [['chat', 'live', 'result', 'flow', 'sources', '-', '-'], 'live', 'flow'])
+  c.same('tabs: the keys lead to them, other keys lead nowhere, and the team is a page of Live, as a map or side by side', [['1', '2', '3', '4', '5', '6', 'a'].map((k) => tabForKey(k) ?? '-'), tabOf('team'), tabOf('flow')], [['chat', 'live', 'result', 'flow', 'sources', '-', '-'], 'live', 'live'])
 
   // ---- what opens by itself, and what stays still ----
   const f = (more: Partial<StageFacts> = {}): StageFacts => ({ view: 'chat', both: true, held: null, working: false, worth: false, opened: false, result: undefined, seen: 0, sourced: false, touching: false, looking: false, ...more })

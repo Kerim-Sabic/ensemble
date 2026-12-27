@@ -26,7 +26,7 @@ The app is free and runs on your computer. The AI itself runs at the company who
 
 **Which account does it?** If Claude’s or ChatGPT’s own program is already signed in on this computer (a tab open in your browser does not count), the screen names it and says what it counts toward. Otherwise it asks who should do it and takes you to that company's sign-in page. Your sentence is kept if the sign-in is broken off, the plan is used up or there is no network. Your first files are saved in **Documents**, in a folder named **Ensemble**, unless you choose another.
 
-**No account yet?** The first screen can show you an example, marked as written beforehand. **Try the demo team** (in Settings and in the **Ctrl+K** search) restarts Ensemble with scripted agents, with no sign-in and no cost.
+**No account yet?** The first screen can show you an example, marked as written beforehand. **Try the demo team** (in the **Ctrl+K** search) restarts Ensemble with scripted agents, with no sign-in and no cost.
 
 If you work on programs, [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. Otherwise you can skip it.
 
@@ -37,13 +37,17 @@ If you work on programs, [Git for Windows](https://git-scm.com/downloads/win) he
 1. From the [latest release](https://github.com/Kerim-Sabic/ensemble/releases/latest), download `Ensemble-<version>-arm64.dmg` for Apple silicon or `Ensemble-<version>-x64.dmg` for an Intel Mac. [Verify the download](#check-a-download).
 2. Open the disk image and drag Ensemble into Applications. The build lacks Apple notarization, so macOS may ask you to approve it.
 
-A Mac has no computer control and no automatic updates. **Settings → On this computer → Software updates → Mac downloads** opens the latest release. Where this guide says **Alt**, press **Option**. If the window stays grey, try **Reload window**, or quit and run `open -a Ensemble --args --disable-gpu` once. If it is still blank, include your macOS version, chip and the recent lines of `~/Library/Application Support/Ensemble/data/ensemble.log` in your report, without personal information.
+A Mac has no computer control and no automatic updates. **Settings → General → Software updates → Mac downloads** opens the latest release. Where this guide says **Alt**, press **Option**. If the window stays grey, try **Reload window**, or quit and run `open -a Ensemble --args --disable-gpu` once. If it is still blank, include your macOS version, chip and the recent lines of `~/Library/Application Support/Ensemble/data/ensemble.log` in your report, without personal information.
 
 <a id="the-start-page"></a>
 
 ## The start page
 
-A new chat says what matters most right now, with one button for it. Under the message box you see the folder and how much the team may do. Below that are **Needs you**, what is **at work now**, **next steps** for your folder and what **finished lately**, each only when there is something in it. An OK that is waiting stands beside the thing it is about, and a job that was cut short offers to carry on. Just start typing: the letters land in the box.
+Ensemble has four places. **Home** is where you start, and where you see everything at once. **The work** is a chat with what it makes beside it. **Memory** is what the team keeps. **Settings** is the rest. [Where everything went](four-places.md) lists every place, page, key and command of before.
+
+Home opens with what was made last, large, and one button for what to do with it. Under it stand what **needs you** and what is **at work now**, each only when there is something in it. An OK that is waiting stands beside the thing it is about, and a job that was cut short offers to carry on. Under the message box you see the folder and how much the team may do. Just start typing: the letters land in the box.
+
+At the top right are the three pages of Home. **Today** is this one. **Running** (**Ctrl+0**) shows every chat at work and what runs by itself, with **Stop everything**. **Made** holds everything the team has made, by day, with a search.
 
 **What you started elsewhere** is here too. **Go on with something from another app** lists your conversations from Claude Code, Codex, Gemini and Grok on this computer, by project. Choose one and **Go on here**. Nothing is changed in the other app, and nothing comes in unless you choose it.
 
@@ -55,14 +59,14 @@ A new chat says what matters most right now, with one button for it. Under the m
 
 The result opens beside your chat as soon as there is a first version, and improves in place. Its heading says it is taking shape and who is on what. The chat stays short meanwhile.
 
-The tabs keep their places: **Chat**, **Live**, **Result**, **Team** and **Sources** (**Ctrl+1** to **Ctrl+5**). Ensemble does not take away a view you picked. To open the work only yourself, turn off **Settings → General → Open the work beside the chat**.
+At the top right stand **Result**, **Live** and **Sources**, each only when there is something to see. **Ctrl+1** is the chat alone, **Ctrl+2** Live, **Ctrl+3** the Result, **Ctrl+4** the team and **Ctrl+5** the Sources. Ensemble does not take away a view you picked. To open the work only yourself, turn off **Settings → General → Open the work beside the chat**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-view-dark.png" />
   <img width="100%" src="screenshots/live-view.png" alt="The Live view with the demo team: one agent writes a file in the large window, another works in a smaller one, and a timeline below shows who did what" />
 </picture>
 
-**Live** shows each agent as it goes: the file being written, the command and what it prints, the page it reads. **Team** shows who works for whom, as a **Map** or a **List**.
+**Live** shows each agent as it goes: the file being written, the command and what it prints, the page it reads. **Team**, in Live, shows who works for whom, as a **Map**, a **List** or side by side.
 
 <a id="choices"></a>
 
@@ -128,7 +132,7 @@ Under the result, every moment stands on one line: before you began, and after e
 - Files that may hold your own changes are not touched unless you tick them.
 - Wait until nobody is working in that folder.
 - **Not covered:** files your `.gitignore` leaves out (such as `.env` and `node_modules`), files over 5 MB, work you add from a task's own copy, and what a command changed somewhere else, such as at a service. A home folder, a whole drive, or a very large folder without Git has no way back. The card then says so.
-- Copies stay on your computer for 14 days. The switch is **Settings → Team → Advanced → Keep a way back**, on by default.
+- Copies stay on your computer for 14 days. The switch is **Settings → Memory and storage → Keep a way back**, on by default.
 
 ## What leaves your computer
 
@@ -138,7 +142,7 @@ Under the result, every moment stands on one line: before you began, and after e
 
 **Commands that reach far.** Before a command that would delete outside the job's folder, change the system, rewrite shared history or send files away, you are asked in one sentence.
 
-**Copies first.** A file that the line of time could not bring back is copied before an agent changes it, and can be put back with one press. Under **Settings → Team → Advanced → Always keep these folders**, add folders whose files are always copied first and where deleting always asks.
+**Copies first.** A file that the line of time could not bring back is copied before an agent changes it, and can be put back with one press. Under **Settings → Memory and storage → Always keep these folders**, add folders whose files are always copied first and where deleting always asks.
 
 This is a safety net, not a wall. What a program changes or sends while it runs by itself is not always seen.
 
@@ -172,9 +176,9 @@ Over any program, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> opens a small
 
 Ensemble keeps an eye on the free space. When a drive runs low, it clears its own finished leftovers so that work can go on, and says so in one sentence. When a new project or a big download is about to start, it looks for room first.
 
-<img width="100%" src="screenshots/on-this-computer.png" alt="Settings, On this computer, in the demo: how full each drive is, what other programs keep that comes back by itself, and what is yours to decide" />
+<img width="100%" src="screenshots/on-this-computer.png" alt="Settings, Memory and storage, in the demo: how full each drive is, what other programs keep that comes back by itself, and what is yours to decide" />
 
-**Settings → On this computer** says what fills your drives, in three groups. What other programs keep and can fetch again is cleaned with their own commands, when you press **Clean** or switch on **Always**. What is **yours to decide**, such as large files or a project's installed packages, Ensemble never touches by itself. Ensemble's own copies and records stay within one limit, and the oldest go first.
+**Settings → Memory and storage** says what fills your drives, in three groups. What other programs keep and can fetch again is cleaned with their own commands, when you press **Clean** or switch on **Always**. What is **yours to decide**, such as large files or a project's installed packages, Ensemble never touches by itself. Ensemble's own copies and records stay within one limit, and the oldest go first.
 
 Coding tasks work in their own copies of your project. Removed copies keep what your project's history does not have, such as an `.env` file, for 30 days, and **Bring back** restores it.
 
@@ -222,7 +226,7 @@ A dollar figure is what the work would cost at API prices. **Covered by your pla
 
 ## Connect things
 
-**Connectors → Explore services** searches by what you want to do. New connections start with only the accounts you choose.
+**Settings → Connected apps → Explore more** searches by what you want to do. New connections start with only the accounts you choose.
 
 - **Vercel** reads projects and deployments. It needs a [token](https://vercel.com/account/tokens) for your team.
 - **YouTube Public** needs a [YouTube Data API key](https://developers.google.com/youtube/v3/getting-started). **YouTube** (your own channel) needs a Google [desktop OAuth client](https://developers.google.com/youtube/v3/guides/auth/installed-apps) and a sign-in.
@@ -230,13 +234,13 @@ A dollar figure is what the work would cost at API prices. **Covered by your pla
 
 <a id="train-and-render-in-google-colab"></a>
 
-**Google Colab.** Agents can run code in a notebook at Google, with a GPU when your Colab has one. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then **Connectors → Google Colab**. You are asked once in each chat. Save the notebook to Drive before you close it.
+**Google Colab.** Agents can run code in a notebook at Google, with a GPU when your Colab has one. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then **Connected apps → Google Colab**. You are asked once in each chat. Save the notebook to Drive before you close it.
 
 <a id="social-accounts-and-ads"></a>
 
 ### Social accounts and ads
 
-**Connectors → Social & ads** connects [Buffer](https://developers.buffer.com/guides/integrations/mcp.html) or [Meta Ads](https://www.facebook.com/business/tools/ads-mcp-server). Leave **Read only** on, or choose **Ask before changes**: each change then needs your OK on this computer, also at Full access. Ads can spend money. Check amounts, currency and dates before you approve.
+**Connected apps → Social & ads** connects [Buffer](https://developers.buffer.com/guides/integrations/mcp.html) or [Meta Ads](https://www.facebook.com/business/tools/ads-mcp-server). Leave **Read only** on, or choose **Ask before changes**: each change then needs your OK on this computer, also at Full access. Ads can spend money. Check amounts, currency and dates before you approve.
 
 <a id="use-your-own-brave-or-chrome"></a>
 
@@ -244,7 +248,7 @@ A dollar figure is what the work would cost at API prices. **Covered by your pla
 
 Agents have a browser of their own. To let them use yours, with your sign-ins:
 
-1. **Connectors → Browser extension** → choose Brave or Chrome, open `brave://extensions` or `chrome://extensions` and turn on **Developer mode**.
+1. **Settings → Permissions → Your browser** → choose Brave or Chrome, open `brave://extensions` or `chrome://extensions` and turn on **Developer mode**.
 2. **Copy folder path**, then **Load unpacked** in the browser and paste it.
 3. **Get a pairing code** and paste it into the extension.
 
@@ -254,27 +258,26 @@ Agents have a browser of their own. To let them use yours, with your sign-ins:
 
 ## Memory
 
-Ensemble searches your notes before a request, and a chat that had substance leaves a note behind. It uses your Obsidian vault, or makes one. **Cortex** shows them.
+Ensemble searches your notes before a request, and a chat that had substance leaves a note behind. It uses your Obsidian vault, or makes one. **Memory**, in the sidebar, has three pages: **Remembered** is what the team keeps from one chat to the next, **Notes** are the notes themselves, and the **Map** shows how they hang together and what was studied.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/what-i-learned-dark.png" />
-  <img width="100%" src="screenshots/what-i-learned.png" alt="What I learned: notes the team keeps, each with where it came from and a way to forget it" />
+  <img width="100%" src="screenshots/what-i-learned.png" alt="Remembered: what the team keeps, each with where it came from and a way to forget it" />
 </picture>
 
-Every note says where it came from: your own words, a check that passed, or an agent's guess, which waits for your yes. **Forget** removes it everywhere. `/learn how to …` studies a topic; **Watch in Cortex** shows the pages it opens, and nothing becomes a skill without its check. The timeline under **Cortex → Graph** shows what changed on which day.
+Every note says where it came from: your own words, a check that passed, or an agent's guess, which waits for your yes. **Forget** removes it everywhere. `/learn how to …` studies a topic; **Watch in Memory** shows the pages it opens, and nothing becomes a skill without its check. The timeline under **Memory → Map** shows what changed on which day.
 
 <a id="watches-and-the-inbox"></a>
 
-## Watches, the Inbox and your phone
+## Watches and your phone
 
-**Watches** look for you: on a schedule, at failed builds, new issues, a web page or a folder. Ask in plain words or type `/watch`. A look uses no model unless something changed. Unattended runs keep to [stricter rules](SECURITY.md): their own folder, sites you approve, and nothing goes out without your OK. **Mission control** (**Ctrl+0**) holds **Now**, **Inbox**, **Watches** and **Usage**.
+**Watches** look for you: on a schedule, at failed builds, new issues, a web page or a folder. Ask in plain words or type `/watch`. A look uses no model unless something changed. Unattended runs keep to [stricter rules](SECURITY.md): their own folder, sites you approve, and nothing goes out without your OK. They stand under **Home → Running**, with what they found.
 
 **While you were away** is one short page: **Needs you**, **Went wrong**, **Got done**.
 
 **Your phone:** turn on **Phone and remote** in Settings and scan the code. Follow chats, write to the lead, stop, approve or deny. It works on the same Wi-Fi, over a private network such as Tailscale, or through [a relay on your own Cloudflare account](../relay/README.md), encrypted end to end. It has not been tried on a real iPhone, and the Cloudflare relay only through a stand-in.
 
 <!-- open: two people on one project (Duo) -->
-<!-- open: four places instead of eleven (Claude 3): names of places, settings pages and commands change here and above -->
 
 ## Video, sound and channels
 
@@ -286,7 +289,7 @@ Every note says where it came from: your own words, a check that passed, or an a
 
 <a id="gemini-media-review"></a>
 
-**Gemini media review.** **Connectors → Gemini media review** takes a Gemini API key and lets any chat ask about public YouTube links, direct media links and recordings. What you select goes to Google under [its terms](https://ai.google.dev/gemini-api/terms) and [prices](https://ai.google.dev/gemini-api/docs/pricing).
+**Gemini media review.** **Connected apps → Gemini media review** takes a Gemini API key and lets any chat ask about public YouTube links, direct media links and recordings. What you select goes to Google under [its terms](https://ai.google.dev/gemini-api/terms) and [prices](https://ai.google.dev/gemini-api/docs/pricing).
 
 **Watching a YouTube link.** Without that key, agents can sample frames and read captions in a separate, signed-out, muted player. Say *work offline* to keep everything local.
 
@@ -351,4 +354,4 @@ pnpm dist       # build the installer into dist/
 
 [MIT](../LICENSE)
 
-The brain mesh in Cortex's graph view has its own CC BY-SA 4.0 license. Cortex after "Brain for Blender" by Anderson M. Winkler (brainder.org), CC BY-SA 3.0, as adapted by Z-Anatomy (CC BY-SA 4.0). Deep structures, brainstem and cerebellum from BodyParts3D, © The Database Center for Life Science, CC BY 4.0. See [brain model credits](../src/renderer/src/components/cortex/graph/assets/brain/CREDITS.md).
+The brain mesh on the Map in Memory has its own CC BY-SA 4.0 license. Cortex after "Brain for Blender" by Anderson M. Winkler (brainder.org), CC BY-SA 3.0, as adapted by Z-Anatomy (CC BY-SA 4.0). Deep structures, brainstem and cerebellum from BodyParts3D, © The Database Center for Life Science, CC BY 4.0. See [brain model credits](../src/renderer/src/components/cortex/graph/assets/brain/CREDITS.md).

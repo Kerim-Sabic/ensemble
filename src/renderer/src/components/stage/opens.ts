@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { atWork, leadOf, agentKey, useStore } from '@/store'
 import { nextStage, PATIENCE, ROOM_FOR_BOTH, unnamed, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
+import { cites } from '@shared/sources'
 import { citesOf, webCount } from '../sources/cites'
 import { useAsk } from '../live/asks'
 import { freshLook, useLiveUi } from '../live/ui'
@@ -46,7 +47,7 @@ function useSourced(chatId: string | null, over: boolean): boolean {
       const it = rows[i]
       if (it.kind === 'user' && !it.steered && !it.queued) return false
       if (it.kind !== 'assistant' || !it.text) continue
-      if (it.ts < START || !it.text.includes('http')) return false
+      if (it.ts < START || !cites(it.text)) return false
       return (citesOf(chatId, it.id, it.text)?.list || []).filter((c) => c.source?.visits.length).length >= 2
     }
     return false

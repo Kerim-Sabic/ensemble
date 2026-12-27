@@ -59,6 +59,8 @@ import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { taskProfile, taskRoute, type TaskProfile } from '@shared/taskfit'
 import { craftOf } from '@shared/craft'
+import { LeadStarts } from './lead-start'
+import { careNote } from '@shared/lead-model'
 import { requestScope, scopeFilm, scopeNote } from '@shared/request-scope'
 import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
@@ -201,7 +203,9 @@ import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { FullNotes } from './storage/hold'
 import { projectNameOf } from '@shared/storage'
-import { Storage, type StorageHost } from './storage/storage'
+import { Storage, type Keeping, type StorageHost } from './storage/storage'
+import { below } from './safe/lies'
+import { docAt, docHref, type OpenedDoc } from '@shared/docs'
 import { DiskMap, type MapHost } from './storage/map'
 import { newFolderTool } from './storage/tool'
 import { writer } from './storage/writers'
@@ -212,7 +216,9 @@ import { FolderLine } from './folder-line'
 import { routeOf } from '@shared/shape'
 import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
-import { ProjectMap } from './code/map'
+import { PACK_WAIT_MS, ProjectMap } from './code/map'
+import { carry } from './code/carry'
+import { FolderDocs } from './docs/folder'
 import { CommandTimes, DemoTimes } from './command-times'
 import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
@@ -691,6 +697,9 @@ export class Hub implements SessionHost {
   readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
+  /** The documents in the chats' folders (src/main/docs). */
+  readonly docs: FolderDocs
+  private docsRoom?: Keeping
   /** How long commands take in each project (src/main/command-times.ts). */
   private times: CommandTimes
   /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
@@ -1132,6 +1141,16 @@ export class Hub implements SessionHost {
       state: (map) => this.emit({ type: 'project-map', map }),
       log: (line) => console.error(line),
     })
+    this.docs = new FolderDocs({
+      dataDir: this.dataDir,
+      enabled: () => !!this.host.projectMap && this.settings.projectMap !== false,
+      room: async (at) => {
+        const r = await this.docsRoom?.ask(20_000_000, { at, again: 'yes' })
+        if (r?.ok) r.done()
+        return !r || r.ok
+      },
+      log: (line) => console.error(line),
+    })
     this.times = host.demo ? new DemoTimes(this.dataDir) : new CommandTimes(this.dataDir)
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
@@ -1191,6 +1210,7 @@ export class Hub implements SessionHost {
       },
       unattended: (chat) => this.guard.unattended(chat),
       changed: (chat) => {
+        if (chat.repair?.state === 'active') this.leadStarts.up(chat, 'a check did not pass', true)
         this.saveChats()
         this.emit({ type: 'chat', chat })
       },
@@ -1298,6 +1318,7 @@ export class Hub implements SessionHost {
     this.copies.start()
     this.storage.keeper(this.undo.keeper())
     this.storage.keeper(this.kept.keeper())
+    this.docsRoom = this.storage.keeper(this.docs.keeper())
     setTimeout(() => this.kept.tidy(), 60_000).unref?.()
     this.saver.outside.attach(this.storage)
     this.storage.start()
@@ -1493,7 +1514,7 @@ export class Hub implements SessionHost {
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
     if (before.keepUndo !== false && this.settings.keepUndo === false) void this.undo.off()
-    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.times.forget() }
+    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.docs.forget(); this.times.forget() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
     }
@@ -2770,6 +2791,26 @@ export class Hub implements SessionHost {
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
 
+  /** The lead's model where it was left to the app. */
+  readonly leadStarts = new LeadStarts({
+    settings: () => this.settings,
+    chats: () => this.chats.values(),
+    held: (chat) => !!this.ultraOf(chat) || !!chat.watchId || chat.goal?.status === 'active' || this.guard.unattended(chat),
+    strong: (a) => {
+      const usual = this.choices(a).find((m) => m.isDefault) || this.modelAt(a, 'strong')
+      const mid = this.modelAt(a, 'mid')
+      return usual && mid && tierOfModel(mid.value) === 'mid' && TIER_ORDER.indexOf(tierOfModel(usual.value) || 'light') < TIER_ORDER.indexOf('mid') ? usual.label : null
+    },
+    lead: (chat) => this.lead(chat),
+    renew: (chat, a, line) => {
+      const s = this.sessions.get(`${chat.id}:${a.id}`)
+      if (!s) return
+      s.recycle()
+      s.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: line })
+    },
+    save: () => this.saveChats(),
+  })
+
   // ----- a question on the side (src/main/side.ts) -----
 
   readonly side = new Side({
@@ -3123,6 +3164,7 @@ export class Hub implements SessionHost {
     // The words of a second look (circleWords) promise nothing.
     w.watch.marked(c, !c.still || !!from)
     w.told++
+    if (this.lead(session.chat)?.id === session.account.id) this.leadStarts.up(session.chat, 'it was going in circles', true)
     session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: circleLine(c, session.account.name, { asker: from?.asker.name, other: other?.name }) })
     if (!from) return
     const asker = this.session(session.chat, from.asker)
@@ -3293,6 +3335,12 @@ export class Hub implements SessionHost {
     let tier = advice?.tier
     let why = advice?.why
     let effort = advice?.effort
+    // A chat that began with something plain (src/main/lead-start.ts). An account short of allowance may be lower still.
+    if (depth === 0 && chat.leadOn?.on === 'mid' && a.provider === 'claude' && !this.ultraOf(chat) && this.settings.economy !== 'quality' && (!tier || TIER_ORDER.indexOf(tier) < TIER_ORDER.indexOf('mid'))) {
+      tier = 'mid'
+      effort = undefined
+      why = `Enough for this: ${chat.leadOn.why}. The chat goes on with the stronger model as soon as it is not`
+    }
     // In Ultra nobody is stepped down to save allowance: an agent whose model was not named runs the best its account can afford.
     const usualCap = this.ultraOf(chat) ? null : this.capFor(depth)
     // Depth alone is insufficient evidence for a lightweight model on a
@@ -3639,7 +3687,7 @@ export class Hub implements SessionHost {
       return { refused: 'No Gemini review. Use a new online message on the account you approved.' }
     }
     const access = this.connectors.mediaReviewAccess(approval.connectorId, base)
-    if (!access) return { refused: 'Gemini media review is unavailable. Check the connection and account access in Connectors.' }
+    if (!access) return { refused: 'Gemini media review is unavailable. Check the connection and account access in Settings › Connected apps.' }
     const controller = this.reviewAccess.get(chat) || new AbortController()
     this.reviewAccess.set(chat, controller)
     try {
@@ -4592,7 +4640,10 @@ ${task.brief}`.slice(0, 3000)
   private placesFor(chat: Chat, to: Account, ref: string, text: string, task = false): Pending['places'] {
     if (!this.host.projectMap || this.settings.projectMap === false || chat.shared || chat.imported || to.provider === 'operator') return
     return async () => {
-      const found = await this.map.pack(chat.cwd, text, { checks: task, coding: !task || !!taskProfile(text).coding })
+      const coding = !task || !!taskProfile(text).coding
+      const [small, places] = await Promise.all([coding ? carry(chat.cwd, PACK_WAIT_MS) : null, this.map.pack(chat.cwd, text, { checks: task, coding })])
+      if (small) return small
+      const found = places
       if (found) this.emit({ type: 'project-map', given: { chatId: chat.id, accountId: to.id, ref, places: found.files.length, ms: found.ms, files: found.files } })
       return found
     }
@@ -4661,7 +4712,7 @@ ${task.brief}`.slice(0, 3000)
     // The same path can hold another version after an update.
     const exe = real ? findClaude(this.settings.claudePath) : null
     try { if (exe) program = `${exe}:${fs.statSync(exe).mtimeMs}` } catch { /* gone: Send says what is wrong */ }
-    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program])
+    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program, chat.leadOn?.on])
   }
 
   private spareStamp(session: AgentSession): string {
@@ -4730,6 +4781,7 @@ ${task.brief}`.slice(0, 3000)
     const first = !chat.sessions[account.id]?.providerSessionId && !session.items.length
     const coding = light === 'follow' ? session.hasCodingRuntime
       : !run && plain && !!text && ((first && !!taskProfile(text).coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
+    if (first) this.leadStarts.first(chat, account, text, !run && plain && !!text)
     return session.prepare({ run, coding })
   }
 
@@ -4780,7 +4832,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // The same for "/watch": a watch is made on the make-a-watch screen, never by passing the line to an agent.
     if (/^\/watch(\s|$)/i.test(text) && !attachments.length) {
-      this.emit({ type: 'toast', level: 'info', text: 'A watch is made on the computer: type /watch in the message box, or open Inbox, Watches.' })
+      this.emit({ type: 'toast', level: 'info', text: 'A watch is made on the computer: type /watch in the message box, or open Home, Running.' })
       return
     }
     // "/side" that came some other way than through the window's own box (a phone, a schedule): asked beside the work, never in it.
@@ -5005,6 +5057,8 @@ ${task.brief}`.slice(0, 3000)
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
+    if (toLead && first) this.leadStarts.first(chat, account, text, plainAuto && !jsonOnly, fit)
+    else if (toLead && !control) this.leadStarts.next(chat, text, !!goalIn || (!!mode && !['quick', 'direct', 'plan'].includes(mode)))
     // Start small and stay there across adjacent coding turns. Once the full
     // instructions are in history, switching back only invalidates the cache.
     const coding = plainAuto && ((first && !!fit.coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
@@ -5030,7 +5084,7 @@ ${task.brief}`.slice(0, 3000)
       const shape = this.engine.shape(chat, text, fit, hands ? Math.max(this.spawnRoom(chat, account), this.teamOf(chat).filter((a) => !a.spawned).length - 1) : 0)
       const auto = autoNote(fit, { route: shape && routeOf(shape, taskRoute(fit, { hands })), split: shape?.kind === 'split' ? { parts: shape.parts.map((x) => x.name), mates: this.teamOf(chat).filter((a) => a.id !== account.id && !a.spawned?.gone && a.enabled).map((a) => a.name) } : undefined, team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, craft: craftOf(text, fit), told })
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
-      body = this.engine.underway(chat) + auto.note + body
+      body = this.engine.underway(chat) + auto.note + (first ? careNote(chat.leadOn) : '') + body
     }
     // A small follow-up goes without the team's notes: one line that it needs none.
     else if (followUp) body = LIGHT_NOTE + body
@@ -6595,7 +6649,7 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
-  /** How much finished work in this chat waits for the person, kept on the chat: the sidebar and Mission control say it without its tasks. */
+  /** How much finished work in this chat waits for the person, kept on the chat: the sidebar and Running say it without its tasks. */
   private countReviews(chatId: string): void {
     const chat = this.chats.get(chatId)
     const list = this.tasks.get(chatId)
@@ -6616,6 +6670,7 @@ ${task.brief}`.slice(0, 3000)
   // ----- studies as they happen (src/main/live-study.ts) -----
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
+    if (ev.type === 'tool-page') return this.results.drafts.hear(session.chat.id, session.account.id, ev.id, session.chat.cwd, ev.piece)
     this.engine.step(session, ev)
     this.nowRunning.step(session, ev)
     this.studies.step(session.key, ev)
@@ -8334,7 +8389,7 @@ ${task.brief}`.slice(0, 3000)
         const list = this.services(account)
         const s = asked(String(args.name || ''), list, claude)
         const names = list.map((x) => x.name).join(', ') || 'none'
-        if (!s) return { text: `No connected service is called that. Connected: ${names}. The user adds one in Connectors${claude ? ', or on claude.ai' : ''}.`, isError: true }
+        if (!s) return { text: `No connected service is called that. Connected: ${names}. The user adds one in Settings › Connected apps${claude ? ', or on claude.ai' : ''}.`, isError: true }
         const open = this.openIn(chat, account, true)
         const find = claude ? `Find them with ToolSearch, for example "${s.name}".` : ''
         if (!open || open.has(s.id)) return `${s.name} is open: its tools are named ${toolPrefix(s)}<tool>. ${find}`.trim()
@@ -8342,7 +8397,7 @@ ${task.brief}`.slice(0, 3000)
         if (live) {
           const base = this.accounts.get(this.accounts.baseId(account.id)) || account
           const wrong = this.host.demo ? null : await live(this.connectorsFor(base, new Set([s.id])))
-          if (wrong) return { text: `${s.name} did not connect (${wrong}). Go on without it, or tell the user to check it in Connectors.`, isError: true }
+          if (wrong) return { text: `${s.name} did not connect (${wrong}). Go on without it, or tell the user to check it in Settings › Connected apps.`, isError: true }
           this.openMore(session, [s.id])
           return `${s.name} is open: its tools are named ${toolPrefix(s)}<tool>. ${find}`.trim()
         }
@@ -8378,7 +8433,7 @@ ${task.brief}`.slice(0, 3000)
    * whoever is let in can read and change all of it. A yes to that is for that notebook and never opens another.
    */
   private async allowColab(session: AgentSession, signal?: AbortSignal): Promise<Leave> {
-    if (!this.connectors.colabFor(this.accounts.baseId(session.account.id))) return 'Google Colab is no longer connected for this account. The user can check it in Connectors.'
+    if (!this.connectors.colabFor(this.accounts.baseId(session.account.id))) return 'Google Colab is no longer connected for this account. The user can check it in Settings › Connected apps.'
     const chat = session.chat.id
     const { colab } = this.connectors
     const at = await colab.at(chat)
@@ -9779,7 +9834,7 @@ ${task.brief}`.slice(0, 3000)
     tools.push(newFolderTool(() => this.storage, () => ({ chatId: chat.id, taskId: session.currentTaskId || undefined, project: chat.cwd })))
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
-      tools.push(findCodeTool(this.map, () => this.folderOf(session)))
+      tools.push(findCodeTool(this.map, () => this.folderOf(session), this.docs))
     }
     // At “Ask” ChatGPT's own program can only read; this tool gives it no way round that.
     if (!this.guard.unattended(chat) && !(session.account.provider === 'chatgpt' && chat.permission === 'ask')) {
@@ -10029,6 +10084,15 @@ ${task.brief}`.slice(0, 3000)
   async previewRoot(chatId: string) {
     const { cwd } = this.need(chatId)
     return this.host.demo ? cwd : (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim() || cwd
+  }
+
+  /** A document of the chat's folder for the window, at the place a link names, with some words in it marked. */
+  async openDoc(chatId: string, href: string, words: string): Promise<OpenedDoc> {
+    const root = this.need(chatId).cwd, at = docAt(href)
+    // An agent may have written the whole path.
+    const inside = at && (path.isAbsolute(at.path) ? below(root, at.path) : at.path)
+    if (!at || !inside) return { kind: 'error', path: at?.path || '', error: 'This document is not in the folder of this chat.' }
+    return this.docs.show(root, docHref(inside, at.place), words)
   }
 
   async previewDeliverable(chatId: string, rel: string) {
@@ -11133,6 +11197,7 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
+    this.docs.close()
     this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()

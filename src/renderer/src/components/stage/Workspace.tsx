@@ -1,13 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { isGlobalView, useStore, type View } from '@/store'
+import { agentKey, isGlobalView, leadOf, useStore, type View } from '@/store'
 import { chatWidth, onStage } from '@/lib/stage'
+import { homePage, workPage } from '@/lib/places'
 import { rendered } from '@/lib/perf'
+import { requestStart } from '../ultra/activity'
 import { useMeasured } from '../ultra/fit'
 import { ChatView } from '../chat/ChatView'
 import { LiveHub } from '../live/LiveHub'
-import { TeamFlow } from '../TeamFlow'
 import { Workbench } from './Workbench'
 import { SourcesView } from '../sources/SourcesView'
+import { DocView } from '../docs/DocView'
+import { closeDoc, useDoc } from '../docs/state'
 import { useStage } from './state'
 import { useOpensItself } from './opens'
 import { WholeView } from './whole'
@@ -21,16 +24,28 @@ function StageView({ view, chatId, beside }: { view: View; chatId: string; besid
   switch (view) {
     case 'live':
     case 'team':
-      return <LiveHub beside={beside} />
     case 'flow':
-      return <TeamFlow />
+      return <LiveHub beside={beside} />
     case 'result':
-      return <Workbench chatId={chatId} />
+      return <ResultStage chatId={chatId} />
     case 'sources':
       return <SourcesView chatId={chatId} />
     default:
       return null
   }
+}
+
+/** What was made; or the document the person opened from an answer, until they close it or a later request made something. */
+function ResultStage({ chatId }: { chatId: string }) {
+  const doc = useDoc((s) => s.open[chatId])
+  const newer = useStore((s) => {
+    const t = s.things[chatId]
+    if (!doc || !t || t.kind === 'answer' || t.state === 'growing' || t.at <= doc.at) return false
+    const lead = leadOf(s, chatId)
+    return !!lead && (requestStart(s.items[agentKey(chatId, lead.id)]) || 0) > doc.at
+  })
+  useEffect(() => { if (newer) closeDoc(chatId, false) }, [newer, chatId])
+  return doc && !newer ? <DocView key="doc" chatId={chatId} open={doc} /> : <Workbench key="bench" chatId={chatId} />
 }
 
 /** The edge between the two: drag it, move it with the arrow keys, or double-click for the usual width. */
@@ -107,22 +122,22 @@ export function Workspace() {
   return (
     <main ref={measure} className="ws" data-both={both || undefined}>
       {(now === 'chat' || both) && (
-        <section key="chat" className="ws-panel ws-chat" aria-label="Chat" style={both ? { flex: `0 0 ${width}px` } : undefined}>
+        <section key="chat" className="ws-panel ws-chat" aria-label={chatId ? 'Chat' : 'Home'} data-page={homePage(now, chatId) || undefined} style={both ? { flex: `0 0 ${width}px` } : undefined}>
           <ChatView beside={both ? stage : null} />
         </section>
       )}
       {both && <Edge key="edge" width={width} area={area} />}
       {stage && chatId && (
-        <section key="stage" className="ws-panel ws-stage" aria-label="Stage" data-view={stage}>
-          <div key={stage === 'team' ? 'live' : stage} className="ws-view h-full animate-fade-in">
-            {/* Live says who waits in its own heading; the other views would not say it at all. */}
-            {stage !== 'live' && stage !== 'team' && <NeedLine chatId={chatId} />}
+        <section key="stage" className="ws-panel ws-stage" aria-label="Stage" data-view={workPage(stage) || stage}>
+          <div key={workPage(stage) || stage} className="ws-view h-full animate-fade-in">
+            {/* Live says who waits in its own heading; the other pages would not say it at all. */}
+            {workPage(stage) !== 'live' && <NeedLine chatId={chatId} />}
             <StageView view={stage} chatId={chatId} beside={both} />
           </div>
         </section>
       )}
       {isGlobalView(now) && (
-        <section key={now} className="ws-panel animate-fade-in">
+        <section key={now === 'inbox' ? 'now' : now} className="ws-panel animate-fade-in" data-page={homePage(now, chatId) || undefined}>
           <WholeView view={now} />
         </section>
       )}

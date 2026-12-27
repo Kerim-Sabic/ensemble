@@ -8,7 +8,7 @@ import type { Checks } from './harness'
  * read from the person's own words, given once in a conversation, and never for work on code.
  */
 const ASKED: [string, string | undefined][] = [
- ['Can you make me a website for my dog salon?', 'page'], ['I need a homepage for our choir, one page is enough', 'page'], ['Napravi mi web stranicu za kafić', 'page'], ['Erstelle eine Webseite für meine Tischlerei', 'page'],
+ ['Can you make me a website for my dog salon?', 'page'], ['I need a small invitation page for my father, he turns 60', 'page'], ['make an invitation for our summer party', 'paper'], ['I need a homepage for our choir, one page is enough', 'page'], ['Napravi mi web stranicu za kafić', 'page'], ['Erstelle eine Webseite für meine Tischlerei', 'page'],
  ['make slides about our school trip for the parents', 'deck'], ['Erstelle eine Präsentation über Wale', 'deck'], ['Treba mi prezentacija o pčelama za školu', 'deck'], ["Parents' evening is on Tuesday and I have to present our garden project. Can you make me the slides?", 'deck'],
  ['I need a quote for a customer, garden fence 24 m', 'paper'], ['make a flyer for our flea market', 'paper'], ['Can you write my CV from these notes?', 'paper'], ['Schreib mir ein Angebot für Frau Maier', 'paper'], ['make a one page description of the garage as a PDF', 'paper'],
  ['sales.csv is last year. Can you make me a report out of it?', 'report'], ['Mach mir bitte einen Bericht aus zahlen.xlsx', 'report'],

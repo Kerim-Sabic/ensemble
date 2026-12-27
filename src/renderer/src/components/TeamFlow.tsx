@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, Hourglass, List, ListChecks, Map as MapIcon, MessageCircleQuestion, PanelRightClose, PanelRightOpen, Play, Reply, Square, StickyNote, UserPlus } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, Hourglass, ListChecks, MessageCircleQuestion, PanelRightClose, PanelRightOpen, Play, Reply, Square, StickyNote, UserPlus } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { agentKey, leadOf, useStore, useTeam } from '@/store'
 import { useLazyStore } from '@/lib/lazy'
@@ -10,6 +10,7 @@ import { YOU, layoutTimeline, teamBeats, turnSpans, type Beat, type BeatKind, ty
 import { Button, Segmented, Tip } from './ui'
 import { Orb } from './Orb'
 import { Stage, type Packet } from './team/Stage'
+import { useListed } from './team/Ways'
 import { TeamList } from './team/TeamBoard'
 import { StatusMark } from './team/parts'
 import { useFacts, type Fact } from './team/facts'
@@ -250,7 +251,7 @@ function Feed({ beats, tasks, accounts, lit, replaying, onHide, over }: { beats:
 
 // ───────────── the job, and what waits for you ─────────────
 
-function Header({ count, view, setView, beats, feedOpen, beside, onFeed }: { count: Tally; view: View; setView(v: View): void; beats: number; feedOpen: boolean; beside: boolean; onFeed(): void }) {
+function Header({ count, beats, feedOpen, beside, onFeed }: { count: Tally; beats: number; feedOpen: boolean; beside: boolean; onFeed(): void }) {
   const all = count.tasks > 0 && count.done === count.tasks
   const now = ([['working', 'working'], ['queued', 'lined up'], ['problem', 'with a problem']] as const).filter(([k]) => count[k] > 0)
   return (
@@ -275,15 +276,7 @@ function Header({ count, view, setView, beats, feedOpen, beside, onFeed }: { cou
           ))}
         </span>
         <span className="min-w-0 flex-1" />
-        <Segmented<View>
-          value={view}
-          onChange={setView}
-          options={[
-            { value: 'stage', label: <><MapIcon className="size-3.5" /> Map</> },
-            { value: 'list', label: <><List className="size-3.5" /> List</> },
-          ]}
-        />
-        {!beside && <button onClick={onFeed} aria-expanded={feedOpen} className={cn('-ml-2 flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] font-medium transition-colors', feedOpen ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}>
+        {!beside && <button onClick={onFeed} aria-expanded={feedOpen} className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] font-medium transition-colors', feedOpen ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}>
           <PanelRightOpen className="size-[15px]" /> <span className="hidden @[600px]:inline">Between them</span>
           {beats > 0 && <span className="tabular rounded-full bg-active px-1.5 text-[10.5px] leading-[15px]">{beats}</span>}
         </button>}
@@ -329,8 +322,6 @@ function NeedsYou({ chatId, who, onOpen }: { chatId: string; who: { account: Acc
   )
 }
 
-type View = 'stage' | 'list'
-
 /** The team at work: who is on it, what each is doing now, and what passes between them. */
 export function TeamFlow() {
   const chatId = useStore((s) => s.chatId) || ''
@@ -344,7 +335,7 @@ export function TeamFlow() {
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
   const [now, setNow] = useState(() => Date.now())
   const [feed, setFeed] = useRemembered('ensemble.flow.between', false)
-  const [listed, setListed] = useRemembered('ensemble.flow.list', false)
+  const { listed, setListed } = useListed()
   // With little room the conversation slides over the team instead of squeezing it.
   const [frame, frameW] = useMeasured<HTMLDivElement>()
   const narrow = frameW > 0 && frameW < 1060
@@ -465,7 +456,7 @@ export function TeamFlow() {
   return (
     <div ref={frame} className="relative flex h-full min-h-0 bg-surface">
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <Header count={count} view={listed ? 'list' : 'stage'} setView={(v) => setListed(v === 'list')} beats={beats.length} feedOpen={feedOpen} beside={beside} onFeed={() => setFeedOpen(!feedOpen)} />
+        <Header count={count} beats={beats.length} feedOpen={feedOpen} beside={beside} onFeed={() => setFeedOpen(!feedOpen)} />
         <NeedsYou chatId={chatId} who={needing} onOpen={openAgent} />
         {listed ? <TeamList team={team} leadId={leadId} facts={facts} onOpen={openAgent} /> : <Stage chatId={chatId} team={team} leadId={leadId} tasks={tasks} facts={facts} packets={packets} replaying={replaying} latest={latest} onOpen={openAgent} />}
         <When spans={spans} replaying={replaying} canReplay={beats.length > 0} onReplay={replay} />

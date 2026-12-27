@@ -34,7 +34,7 @@ export function CortexConnectRows({ Row }: { Row: RowLike }) {
     try {
       const r = how === 'connect' ? await api.cortexConnect(target, { skill: skill && !!plan?.skill?.allowed }) : await api.cortexDisconnect(target)
       if (!r.ok) toast(r.error || 'That did not work.', 'error')
-      else toast(how === 'connect' ? `Cortex is connected to ${LABEL[target]}.${r.backup ? ' The old file was kept as a backup.' : ''}` : `Cortex is no longer in ${LABEL[target]}.`)
+      else toast(how === 'connect' ? `Your notes are connected to ${LABEL[target]}.${r.backup ? ' The old file was kept as a backup.' : ''}` : `Your notes are no longer in ${LABEL[target]}.`)
       setPlan(null)
       load()
     } catch (e) {
@@ -56,10 +56,10 @@ export function CortexConnectRows({ Row }: { Row: RowLike }) {
               ? `Connected to an older copy of Ensemble. Connect again to point it at this one.`
               : !s.installed
                 ? `${name} was not found on this computer. Connecting still adds the entry, ready for when it is installed.`
-                : `${name} gets Cortex's tools: the best passages for a question, search, read, links, related notes, recent changes and locked writes. It works when Ensemble is closed.`
+                : `${name} gets tools for your notes: the best passages for a question, search, read, links, related notes, recent changes and locked writes. It works when Ensemble is closed.`
         return (
           <div key={s.target}>
-            <Row label={`Use Cortex in ${name}`} hint={hint}>
+            <Row label={`Use the notes in ${name}`} hint={hint}>
               {s.current && (
                 <span className="flex items-center gap-1 text-[12px] text-ok">
                   <Check className="size-3.5" strokeWidth={2.75} /> Connected
@@ -89,7 +89,7 @@ export function CortexConnectRows({ Row }: { Row: RowLike }) {
                   <label className="mt-3 flex cursor-pointer items-start gap-2 text-[12.5px] text-ink-2">
                     <input type="checkbox" className="mt-0.5" checked={skill && plan.skill.allowed} disabled={!plan.skill.allowed} onChange={(e) => setSkill(e.target.checked)} />
                     <span>
-                      Also add a short Cortex skill, so Claude reaches for your notes before it answers or plans
+                      Also add a short skill, so Claude reaches for your notes before it answers or plans
                       <span className="block font-mono text-[11px] text-ink-3">{plan.skill.allowed ? plan.skill.file : `${plan.skill.file} is yours already and stays as it is`}</span>
                     </span>
                   </label>

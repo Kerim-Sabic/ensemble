@@ -3,6 +3,7 @@ import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut
 import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider, type SetupStatus } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { leadOf, useStore } from '@/store'
+import { openSettingsAt } from './settings/at'
 import { useWhile } from '@/lib/while'
 import { changeModel } from '@/lib/changeModel'
 import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, effortLabel, tildify, until } from '@/lib/util'
@@ -565,7 +566,7 @@ export function AccountSheet() {
   // The Operator has no sign-in or allowance of its own: everything about it lives in Settings › Operator.
   const operator = account?.provider === 'operator'
   useEffect(() => {
-    if (operator) setModal({ kind: 'settings' })
+    if (operator) openSettingsAt('Operator')
   }, [operator, setModal])
 
   if (!account || operator) return <Modal open={false} onClose={() => setModal(null)} title="Account" children={null} />

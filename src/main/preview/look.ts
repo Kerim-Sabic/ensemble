@@ -13,7 +13,10 @@ import { LOOK_SIZES, cleanFindings, type Finding } from '@shared/look'
 import { firstBytes, serveSite, type Site, SITE_SCHEME, siteFolder, siteParts, siteUrl } from './site'
 
 /** `found`: absent when the look could not be sure of anything. `used`: the files the page was made of, at either size. */
-export interface Look { jpg: Buffer | null; found?: Finding[]; used?: string[] }
+export interface Look { jpg: Buffer | null; found?: Finding[]; used?: string[]; /** For the agent that made it: all of the page at each size. */ eyes?: Eye[] }
+export interface Eye { name: string; jpg: Buffer }
+/** `version`: one of several to choose from. `eyes`: an agent waits for the pictures. */
+export interface LookFor { version?: boolean; eyes?: boolean }
 
 const { desktop: DESK, phone: PHONE } = LOOK_SIZES
 /** Sharp where it stands large: on the start page it is about this wide. */
@@ -357,6 +360,26 @@ async function tallOf(wc: WebContents): Promise<Buffer | null> {
   return null
 }
 
+// ----- the pictures an agent looks at -----
+
+/** As much of a page as one picture holds with its words still readable. */
+const EYE_TALL = { desk: 2_880, phone: 3_000 }
+const DARK = `(()=>{const t=/prefers-color-scheme|light-dark\\(/;if(t.test(document.documentElement.outerHTML))return true;for(const s of document.styleSheets)try{for(const r of s.cssRules)if(t.test(r.cssText))return true}catch{}return false})()`
+/** Once down the page and back: what comes in when it is reached is there. */
+const WALK = `(async()=>{const s=document.scrollingElement||document.documentElement,p=ms=>new Promise(r=>setTimeout(r,ms));document.documentElement.style.scrollBehavior='auto';for(let y=0,n=0;y<s.scrollHeight&&n<8;y+=innerHeight*.9,n++){scrollTo(0,y);await p(40)}scrollTo(0,0);await p(260);return Math.ceil(s.scrollHeight)})()`
+
+const LONG = `Math.ceil((document.scrollingElement||document.documentElement).scrollHeight)`
+/** `walked`: the page was gone down a moment ago, and what comes in on the way is there. */
+async function eye(w: BrowserWindow, name: string, width: number, most: number, scale: number, walked = false): Promise<Eye[]> {
+  if (walked) await pause(150)
+  const long = Number(await run<number>(w.webContents, walked ? LONG : WALK, 2_000)) || 0
+  if (!long) return []
+  const r = await within(w.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 72, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(most, long), scale } }) as Promise<{ data: string }>, 2_500)
+  return r?.data ? [{ name: long > most ? `${name}, the top ${Math.round((most / long) * 100)} %` : name, jpg: Buffer.from(r.data, 'base64') }] : []
+}
+
+const shade = (wc: WebContents, value: '' | 'light' | 'dark'): Promise<unknown> => within(wc.debugger.sendCommand('Emulation.setEmulatedMedia', { features: value ? [{ name: 'prefers-color-scheme', value }] : [] }), 500)
+
 async function phone(w: BrowserWindow, seen: Watch): Promise<{ found: Finding[]; sure: boolean }> {
   const found: Finding[] = []
   if (!(await resize(w, PHONE))) return { found, sure: false }
@@ -378,7 +401,43 @@ async function phone(w: BrowserWindow, seen: Watch): Promise<{ found: Finding[];
   return { found, sure: true }
 }
 
-async function open(kind: Kind, url: string, there: (url: string) => Promise<boolean>, site?: Site, version?: boolean): Promise<Look> {
+/** The narrowest phone still in use. Said with the picture, so nobody has to open the page once more to know. */
+const NARROW = { width: 320, height: 640 }
+async function narrow(w: BrowserWindow): Promise<string> {
+  const m = (await resize(w, NARROW)) ? await run<Measure>(w.webContents, MEASURE, 1_000) : null
+  if (!m || Math.abs(m.width - NARROW.width) > 20) return ''
+  return m.over > 1 ? ` (at 320 px wide it is ${Math.round(m.over)} px too wide${/^[\w.# >-]{1,60}$/.test(m.selector) ? `: ${m.selector}` : ''})` : ' (fits down to 320 px)'
+}
+
+/** The pages beside it that it leads to: a site of four pages is looked at with one call, not with four. */
+const LINKS = `[...new Set([...document.querySelectorAll('a[href]')].slice(0,400).map(a=>String(a.href).replace(/[?#].*$/,'')))].filter(h=>/\\.html?$/i.test(h)).slice(0,40)`
+const BESIDES = 5
+async function besides(w: BrowserWindow, url: string, there: (url: string) => Promise<boolean>): Promise<Eye[]> {
+  const wc = w.webContents
+  const here = new URL(url)
+  const links = await run<string[]>(wc, LINKS, 800)
+  const out: Eye[] = []
+  let n = 0
+  for (const link of Array.isArray(links) ? links : []) {
+    if (n >= BESIDES) break
+    const u = URL.canParse(String(link)) ? new URL(String(link)) : null
+    if (!u || u.protocol !== here.protocol || u.host !== here.host || u.pathname === here.pathname || !(await there(u.href))) continue
+    n++
+    w.setContentSize(DESK.width, DESK.height)
+    if (!(await within(wc.loadURL(u.href).then(() => true, () => false), 3_000))) continue
+    void wc.insertCSS('::-webkit-scrollbar { display: none !important }', { cssOrigin: 'user' }).catch(() => undefined)
+    await run<boolean>(wc, REST, SETTLED)
+    const name = decodeURIComponent(u.pathname.split('/').pop()!).replace(/[^\p{L}\p{N}._ -]+/gu, '_').slice(0, 60)
+    out.push(...(await eye(w, `${name}, desktop`, DESK.width, 2_400, 0.45)))
+    if (!(await resize(w, PHONE))) continue
+    const small = await eye(w, `${name}, phone`, PHONE.width, 2_600, 0.8, true)
+    const fits = await narrow(w)
+    out.push(...small.map((e) => ({ ...e, name: e.name + fits })))
+  }
+  return out
+}
+
+async function open(kind: Kind, url: string, there: (url: string) => Promise<boolean>, site?: Site, { version, eyes }: LookFor = {}): Promise<Look> {
   const w = await hidden(kind)
   const wc = w.webContents
   const seen = (watch = new Watch(kind, url))
@@ -426,23 +485,45 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
       if (m && m.over > 1) more.push({ kind: 'wide', at: 'desk', over: m.over, selector: m.selector, text: m.text })
       jpg = (await tallOf(wc)) || jpg
     }
+    const views: Eye[] = []
+    const dark = !!eyes && !!jpg && !!(await run<boolean>(wc, DARK, 800))
+    if (eyes && jpg) {
+      // A picture waits for the next frame, and here an agent waits for the pictures.
+      wc.setFrameRate(60)
+      await shade(wc, 'light')
+      views.push(...(await eye(w, 'desktop', DESK.width, EYE_TALL.desk, 0.6)))
+      if (dark) {
+        await shade(wc, 'dark')
+        views.push(...(await eye(w, 'desktop, dark', DESK.width, EYE_TALL.desk, 0.45, true)))
+        await shade(wc, 'light')
+      }
+    }
     // Nothing yet, on a page that was still busy: that says nothing about the page, so it is tried again.
     if (!jpg && !still) throw late()
     if (site) seen.kept(site.asked)
     const at = still && load.state === 'loaded' ? await phone(w, seen) : { found: [], sure: false }
     if (version && at.sure) more.push(...(await overlaps(wc, 'phone')).filter((f) => !more.some((m) => m.text === f.text && m.on === f.on)))
+    if (eyes && jpg && at.sure) {
+      const small = await eye(w, 'phone', PHONE.width, EYE_TALL.phone, 0.9, true)
+      const fits = await narrow(w)
+      views.splice(1, 0, ...small.map((e) => ({ ...e, name: e.name + fits })))
+    }
     const found = await seen.found(there)
     if (seen.gone) return { jpg: null }
     const sure = at.sure && !seen.web && !seen.server && !seen.odd && wc.debugger.isAttached()
     if (nothing && !seen.web && !seen.server && !seen.odd) found.push({ kind: 'blank' })
     const clean = cleanFindings([...found, ...more, ...at.found])
-    return { jpg, ...(clean.length || (sure && !seen.pictures && (jpg || nothing)) ? { found: clean } : {}) }
+    const used = site && [...(sites.get(site.id)?.used || [])]
+    if (eyes && jpg && at.sure && site) views.push(...(await besides(w, url, there)))
+    if (eyes) await shade(wc, '')
+    return { jpg, ...(used?.length ? { used } : {}), ...(views.length ? { eyes: views } : {}), ...(clean.length || (sure && !seen.pictures && (jpg || nothing)) ? { found: clean } : {}) }
   } catch (e) {
     drop()
     throw e
   } finally {
     watch = null
     if (win && !win.isDestroyed()) {
+      win.webContents.setFrameRate(10)
       void win.loadURL('about:blank').catch(() => undefined)
       ending = setTimeout(drop, KEPT)
       ending.unref?.()
@@ -450,7 +531,7 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
   }
 }
 
-async function page(file: string, bound: string, version?: boolean): Promise<Look | null> {
+async function page(file: string, bound: string, how?: LookFor): Promise<Look | null> {
   const from = await siteFolder(file, bound)
   if (!from) return null
   // Its policy lets the web through as far as the filter of this window, which stops all of it and sees what it was.
@@ -466,15 +547,15 @@ async function page(file: string, bound: string, version?: boolean): Promise<Loo
         if (await fs.promises.stat(path.join(d, ...parts)).catch(() => null)) return true
         if (d === site.root || path.relative(top, d).startsWith('..') || d === path.dirname(d)) return false
       }
-    }, site, version)
-    return { ...seen, used: [...site.used] }
+    }, site, how)
+    return { ...seen, used: seen.used || [...site.used] }
   } finally {
     sites.delete(site.id)
   }
 }
 
 /** A program that runs on this computer. Its address was checked before (localUrl), and it is asked for nothing but pages. */
-async function running(url: string): Promise<Look | null> {
+async function running(url: string, how?: LookFor): Promise<Look | null> {
   const u = new URL(url)
   if (u.protocol !== 'http:' || !/^(localhost|127\.0\.0\.1)$/.test(u.hostname) || u.username || u.password) return null
   const ses = await room('app')
@@ -483,7 +564,7 @@ async function running(url: string): Promise<Look | null> {
   host = u.host
   await ses.setProxy({ mode: 'fixed_servers', proxyRules: NOWHERE, proxyBypassRules: `<-loopback>;${host}` })
   try {
-    return await open('app', u.href, async () => false)
+    return await open('app', u.href, async () => false, undefined, how)
   } finally {
     drop()
     host = ''
@@ -506,5 +587,5 @@ async function picture(file: string): Promise<Look | null> {
  * `version`: one of several to choose from. The picture shows more than its first screen, and text on text is a fault.
  * `target` is a file, or the address of a running program. One at a time: whoever calls this waits for the one before.
  */
-export const drawLook = (kind: 'page' | 'app' | 'picture', target: string, bound: string, version?: boolean): Promise<Look | null> =>
-  kind === 'page' ? page(target, bound, version) : kind === 'app' ? running(target) : picture(target)
+export const drawLook = (kind: 'page' | 'app' | 'picture', target: string, bound: string, how?: LookFor): Promise<Look | null> =>
+  kind === 'page' ? page(target, bound, how) : kind === 'app' ? running(target, how) : picture(target)

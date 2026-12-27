@@ -1,0 +1,442 @@
+{
+ "documents": 200,
+ "scans": [
+  "Scans/Lieferschein_unterschrieben.pdf",
+  "Scans/Alte_Baugenehmigung.pdf",
+  "Scans/Signed_Receipt.pdf",
+  "Scans/Quittung_Taxi.pdf"
+ ],
+ "questions": [
+  {
+   "q": "What did we agree with the landlord of the office about the heating?",
+   "lang": "en",
+   "file": "Vertraege/Mietvertrag_Buero_Lindenallee.pdf",
+   "words": "bis höchstens 480 Euro im Jahr",
+   "page": 2,
+   "of": 6
+  },
+  {
+   "q": "Mit welcher Frist können wir das Büro in der Lindenallee kündigen?",
+   "lang": "de",
+   "file": "Vertraege/Mietvertrag_Buero_Lindenallee.pdf",
+   "words": "mit einer Frist von neun Monaten",
+   "page": 4,
+   "of": 6
+  },
+  {
+   "q": "Wie viel Gewicht hält der Boden im Lager Hafenstraße aus?",
+   "lang": "de",
+   "file": "Vertraege/Mietvertrag_Lager_Hafenstrasse.pdf",
+   "words": "2.500 Kilogramm je Quadratmeter",
+   "page": 2,
+   "of": 5
+  },
+  {
+   "q": "Dürfen wir einen Teil des Showrooms in Bristol untervermieten?",
+   "lang": "de",
+   "file": "Contracts/Lease_Bristol_Showroom.pdf",
+   "words": "may sublet up to 40 square metres",
+   "page": 4,
+   "of": 5
+  },
+  {
+   "q": "Wie viele Kopien im Monat sind beim Leasing der Kopierer dabei?",
+   "lang": "de",
+   "file": "Vertraege/Leasing_Kopierer_Kanter.pdf",
+   "words": "12.000 Seiten im Monat",
+   "page": 1,
+   "of": 3
+  },
+  {
+   "q": "Until when are the prices of Brightwell fixed?",
+   "lang": "en",
+   "file": "Contracts/Framework_Agreement_Brightwell_Paper.pdf",
+   "words": "stay unchanged until 31 March 2027",
+   "page": 2,
+   "of": 4
+  },
+  {
+   "q": "How quickly does the lift company have to come when somebody is stuck?",
+   "lang": "en",
+   "file": "Vertraege/Wartungsvertrag_Aufzug_Hebelin.pdf",
+   "words": "innerhalb von 45 Minuten",
+   "page": 2,
+   "of": 4
+  },
+  {
+   "q": "Wie hoch ist unser Eigenanteil, wenn die Betriebshaftpflicht zahlt?",
+   "lang": "de",
+   "file": "Versicherungen/Betriebshaftpflicht_Police_2026.pdf",
+   "words": "1.500 Euro je Schadenfall",
+   "page": 2,
+   "of": 4
+  },
+  {
+   "q": "Are goods insured when they stay in the van overnight?",
+   "lang": "en",
+   "file": "Insurance/Goods_in_Transit_Policy.pdf",
+   "words": "between 9 pm and 6 am",
+   "page": 3,
+   "of": 4
+  },
+  {
+   "q": "Welche Gutschrift bekommen wir, wenn der Hosting-Anbieter die Verfügbarkeit nicht einhält?",
+   "lang": "de",
+   "file": "Contracts/Service_Agreement_Cloudharbor_Hosting.pdf",
+   "words": "credit of 5 percent of the monthly fee",
+   "page": 2,
+   "of": 4
+  },
+  {
+   "q": "Wie lange dauert es, bis der Gabelstapler geliefert wird?",
+   "lang": "de",
+   "file": "Angebote/Angebot_Gabelstapler_Rothmann.pdf",
+   "words": "14 Wochen ab Auftragsbestätigung",
+   "page": 1,
+   "of": 3
+  },
+  {
+   "q": "What do we pay per kilowatt hour of electricity?",
+   "lang": "en",
+   "file": "Vertraege/Stromliefervertrag_2026.pdf",
+   "words": "27,4 Cent je Kilowattstunde",
+   "page": 2,
+   "of": 3
+  },
+  {
+   "q": "Welcher Mangel wurde bei der Fluchttür festgestellt?",
+   "lang": "de",
+   "file": "Gutachten/Brandschutzgutachten_Lindenallee.pdf",
+   "words": "öffnet entgegen der Fluchtrichtung",
+   "page": 4,
+   "of": 7
+  },
+  {
+   "q": "How did our business in Scandinavia develop?",
+   "lang": "en",
+   "file": "Reports/Annual_Report_2025.pdf",
+   "words": "Revenue in the Nordic countries grew by 18 percent",
+   "page": 3,
+   "of": 7
+  },
+  {
+   "q": "Wie viel Geld haben wir für Garantiefälle zurückgestellt?",
+   "lang": "de",
+   "file": "Finanzen/Jahresabschluss_2025.pdf",
+   "words": "betragen 64.000 Euro",
+   "page": 3,
+   "of": 5
+  },
+  {
+   "q": "Wann muss das Öl der Hydraulikpresse gewechselt werden?",
+   "lang": "de",
+   "file": "Handbuecher/Handbuch_Hydraulikpresse_HX200.pdf",
+   "words": "alle 2.000 Betriebsstunden",
+   "page": 4,
+   "of": 7
+  },
+  {
+   "q": "What does error E17 on the label printer mean?",
+   "lang": "en",
+   "file": "Manuals/Label_Printer_ZT410_Manual.pdf",
+   "words": "the ribbon sensor is dirty",
+   "page": 3,
+   "of": 4
+  },
+  {
+   "q": "Was ergab die Wasserprobe auf Legionellen?",
+   "lang": "de",
+   "file": "Gutachten/Pruefbericht_Trinkwasser_2026.pdf",
+   "words": "80 KBE je 100 ml",
+   "page": 1,
+   "of": 2
+  },
+  {
+   "q": "Wie lange müssen wir nach Vertragsende gegenüber Halvorsen schweigen?",
+   "lang": "de",
+   "file": "Contracts/NDA_Halvorsen_Tools.pdf",
+   "words": "survive for five years",
+   "page": 3,
+   "of": 4
+  },
+  {
+   "q": "Was hat der Maler Krug für das Treppenhaus berechnet?",
+   "lang": "de",
+   "file": "Rechnungen/Rechnung_2026-0417_Malerbetrieb_Krug.pdf",
+   "words": "3.867,50",
+   "page": 1,
+   "of": 1
+  },
+  {
+   "q": "Did the movers charge us for waiting?",
+   "lang": "en",
+   "file": "Invoices/Invoice_HB-5521_Harbour_Movers.pdf",
+   "words": "Waiting time at the loading bay",
+   "page": 1,
+   "of": 1
+  },
+  {
+   "q": "What majority is needed before a shareholder can sell their shares?",
+   "lang": "en",
+   "file": "Vertraege/Gesellschaftsvertrag_Talbach.pdf",
+   "words": "75 Prozent der abgegebenen Stimmen",
+   "page": 3,
+   "of": 5
+  },
+  {
+   "q": "Was passiert, wenn der Dachdecker nicht rechtzeitig fertig wird?",
+   "lang": "de",
+   "file": "Vertraege/Bauvertrag_Dachsanierung_Wenzel.pdf",
+   "words": "0,2 Prozent der Auftragssumme je Werktag",
+   "page": 2,
+   "of": 4
+  },
+  {
+   "q": "What does it cost to pay back the bank loan early?",
+   "lang": "en",
+   "file": "Finance/Loan_Agreement_Northbank.pdf",
+   "words": "against a fee of one percent",
+   "page": 2,
+   "of": 4
+  },
+  {
+   "q": "How many days of holiday does Mara Lindqvist have?",
+   "lang": "en",
+   "file": "Personal/Arbeitsvertrag_Lindqvist.docx",
+   "words": "28 Arbeitstage",
+   "heading": "Urlaub"
+  },
+  {
+   "q": "Wie viele Tage in der Woche darf Ike Okafor von zu Hause arbeiten?",
+   "lang": "de",
+   "file": "HR/Employment_Contract_Okafor.docx",
+   "words": "up to two days a week",
+   "heading": "Working time and place"
+  },
+  {
+   "q": "Wie viel Gewinn wurde im März an die Gesellschafter ausgeschüttet?",
+   "lang": "de",
+   "file": "Protokolle/Protokoll_Gesellschafterversammlung_2026-03.docx",
+   "words": "120.000 Euro an die Gesellschafter",
+   "heading": "Ergebnisverwendung"
+  },
+  {
+   "q": "Why did the board postpone the new merchandise system?",
+   "lang": "en",
+   "file": "Minutes/Board_Minutes_2026-06.docx",
+   "words": "the stock data is not clean yet",
+   "heading": "Merchandise system"
+  },
+  {
+   "q": "Wie teuer darf ein Hotel auf einer Dienstreise sein?",
+   "lang": "de",
+   "file": "Richtlinien/Reiserichtlinie_2026.docx",
+   "words": "140 Euro je Nacht",
+   "heading": "Übernachtung"
+  },
+  {
+   "q": "Wie viele Korrekturrunden sind im Angebot für die Webseite enthalten?",
+   "lang": "de",
+   "file": "Angebote/Angebot_Webseite_Pixelhof.docx",
+   "words": "zwei Korrekturschleifen",
+   "heading": "Leistungen"
+  },
+  {
+   "q": "Nach welcher Zeit rechnet sich die Automatisierung des Lagers?",
+   "lang": "de",
+   "file": "Proposals/Warehouse_Automation_Proposal.docx",
+   "words": "after 3.4 years",
+   "heading": "What it costs and what it brings"
+  },
+  {
+   "q": "Zu welchem Datum haben wir den Telefonvertrag gekündigt?",
+   "lang": "de",
+   "file": "Schriftverkehr/Kuendigung_Telefonvertrag_Fernklang.docx",
+   "words": "zum 30. November 2026",
+   "heading": "Kündigung"
+  },
+  {
+   "q": "How long do we keep the documents of rejected applicants?",
+   "lang": "en",
+   "file": "Datenschutz/Verzeichnis_Verarbeitungstaetigkeiten.docx",
+   "words": "sechs Monate nach der Absage",
+   "heading": "Bewerbungen"
+  },
+  {
+   "q": "Wie viel Budget haben wir 2026 für Messen eingeplant?",
+   "lang": "de",
+   "file": "Finanzen/Budget_2026.xlsx",
+   "words": "Messen und Ausstellungen",
+   "sheet": "Marketing",
+   "row": 3
+  },
+  {
+   "q": "Where in the warehouse is the torque wrench?",
+   "lang": "en",
+   "file": "Warehouse/Inventory_Bristol.xlsx",
+   "words": "Torque wrench 40-200 Nm",
+   "sheet": "Stock",
+   "row": 418
+  },
+  {
+   "q": "What did we sell to Kestrel Outdoor in 2025?",
+   "lang": "en",
+   "file": "Vertrieb/Umsatz_nach_Kunden_2025.xlsx",
+   "words": "Kestrel Outdoor",
+   "sheet": "Umsatz",
+   "row": 11
+  },
+  {
+   "q": "Wann muss der Transporter L-NW 482 zur Hauptuntersuchung?",
+   "lang": "de",
+   "file": "Operations/Vehicle_Fleet.xlsx",
+   "words": "L-NW 482",
+   "sheet": "Vehicles",
+   "row": 4
+  },
+  {
+   "q": "Wer hat am 24. Juni Frühschicht?",
+   "lang": "de",
+   "file": "Personal/Schichtplan_Juni_2026.xlsx",
+   "words": "2026-06-24",
+   "sheet": "Juni",
+   "row": 22
+  },
+  {
+   "q": "Who is responsible for the new packaging design?",
+   "lang": "en",
+   "file": "Projects/Project_Timeline.xlsx",
+   "words": "Packaging redesign",
+   "sheet": "Projects",
+   "row": 3
+  },
+  {
+   "q": "In welcher Stadt wollen wir 2027 eine Filiale eröffnen?",
+   "lang": "de",
+   "file": "Strategie/Strategie_2027.pptx",
+   "words": "Filiale in Graz",
+   "slide": 4
+  },
+  {
+   "q": "From what amount of orders on do sales people get the higher commission?",
+   "lang": "en",
+   "file": "Sales/Sales_Kickoff_2026.pptx",
+   "words": "once yearly orders pass 250,000 euros",
+   "slide": 4
+  },
+  {
+   "q": "Worüber beschweren sich unsere Kunden am häufigsten?",
+   "lang": "de",
+   "file": "Marketing/Customer_Survey_2026.pptx",
+   "words": "missing delivery notes",
+   "slide": 4
+  },
+  {
+   "q": "Was schreibt die Hausverwaltung zu den Parkplätzen im Hof?",
+   "lang": "de",
+   "file": "Mails/2026-02-11_Hausverwaltung_Stellplaetze.eml",
+   "words": "Stellplätze 7 bis 9",
+   "mail": true
+  },
+  {
+   "q": "By how much is Halvorsen raising its prices?",
+   "lang": "en",
+   "file": "Mails/2026-07-03_Halvorsen_new_prices.eml",
+   "words": "by 6 percent",
+   "mail": true
+  },
+  {
+   "q": "What does the tax adviser need from us for the July payroll, and by when?",
+   "lang": "en",
+   "file": "Mails/2026-07-28_Steuerkanzlei_Lohnunterlagen.eml",
+   "words": "bis zum 12. August",
+   "mail": true
+  },
+  {
+   "q": "Which batch of chargers is being recalled?",
+   "lang": "en",
+   "file": "Mails/2026-05-19_Voltara_safety_notice.eml",
+   "words": "chargers of batch 7741",
+   "mail": true
+  },
+  {
+   "q": "Was kostet die Klimaanlage laut dem Angebot?",
+   "lang": "de",
+   "file": "Mails/2026-06-02_Kaeltetechnik_Angebot.eml",
+   "words": "9.850 Euro netto",
+   "attachment": "Angebot_Klimaanlage.pdf",
+   "page": 1
+  },
+  {
+   "q": "Welche Zolltarifnummer haben unsere Möbelbeschläge?",
+   "lang": "de",
+   "file": "Notizen/Telefonat_Zoll.md",
+   "words": "8302 42 00",
+   "heading": "Ergebnis"
+  },
+  {
+   "q": "Was ziehen wir ab, wenn ein Kunde Ware erst nach 30 Tagen zurückgibt?",
+   "lang": "de",
+   "file": "Wiki/Returns_Policy.html",
+   "words": "restocking fee of 15 percent",
+   "heading": "After 30 days"
+  },
+  {
+   "q": "Who has the spare key to the server room?",
+   "lang": "en",
+   "file": "Notes/server_room.txt",
+   "words": "kept by Priya Raman",
+   "whole": true
+  },
+  {
+   "q": "What did we agree with the landlord about solar panels on the roof?",
+   "lang": "en",
+   "absent": true
+  },
+  {
+   "q": "Wie hoch ist die Abfindung von Mara Lindqvist?",
+   "lang": "de",
+   "absent": true
+  },
+  {
+   "q": "When does our patent on the folding hinge expire?",
+   "lang": "en",
+   "absent": true
+  },
+  {
+   "q": "Welche Versicherung haben wir gegen Hackerangriffe?",
+   "lang": "de",
+   "absent": true
+  },
+  {
+   "q": "What does Brightwell pay when it delivers late?",
+   "lang": "en",
+   "absent": true
+  },
+  {
+   "q": "Wann kommt das Finanzamt zur Betriebsprüfung?",
+   "lang": "de",
+   "absent": true
+  },
+  {
+   "q": "How much did our stand at the fair in Milan cost?",
+   "lang": "en",
+   "absent": true
+  },
+  {
+   "q": "Welche Allergien hat Ike Okafor?",
+   "lang": "de",
+   "absent": true
+  },
+  {
+   "q": "What is the wifi password for guests in Bristol?",
+   "lang": "en",
+   "absent": true
+  },
+  {
+   "q": "Welche Bank finanziert den neuen Gabelstapler?",
+   "lang": "de",
+   "absent": true
+  }
+ ]
+}

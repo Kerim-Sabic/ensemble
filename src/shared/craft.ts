@@ -1,7 +1,7 @@
 // What lifts a thing of one kind from right to the one a person keeps: a page, slides, a document to send, a report, a
 // letter, a small tool, a plan, advice that rests on facts. Told once, ahead of the first request of that kind in a
 // conversation, in place of the software method, and never in the briefing. Each line is here because it won a blind
-// comparison of made-up jobs (docs/better.md); what won nothing went out again.
+// comparison of made-up jobs; what won nothing went out again.
 import type { TaskProfile } from './taskfit'
 
 export type CraftKind = 'page' | 'deck' | 'paper' | 'report' | 'letter' | 'tool' | 'plan' | 'advice'
@@ -12,7 +12,7 @@ const MAKE = /\b(?:make|plan|build|create|write|design|draft|prepare|put togethe
 const IS: [CraftKind, RegExp][] = [
   ['deck', /\b(?:pitch ?decks?|decks?|slides?|slideshow|presentation|powerpoint|pptx|keynote|folien|präsentation\w*|prezentacij\w*|predstavitev)\b/i],
   ['tool', /\b(?:calculator|converter|quiz|timer|tracker|generator|configurator|planner app|(?:little|small|simple|tiny) (?:app|tool|game)|mini ?app|(?:kalkulator|rechner|kalkulator)\w*)\b/i],
-  ['page', /\b(?:web ?sites?|web ?pages?|landing ?pages?|home ?pages?|one[- ]pager? (?:web|site)|online shop page|webseite\w*|internetseite\w*|web ?stranic\w*|spletn\w+ stran\w*)\b/i],
+  ['page', /\b(?:(?:invitation|event|wedding|party|menu|order|booking|sign-?up) pages?|web ?sites?|web ?pages?|landing ?pages?|home ?pages?|one[- ]pager? (?:web|site)|online shop page|webseite\w*|internetseite\w*|web ?stranic\w*|spletn\w+ stran\w*)\b/i],
   ['report', /\b(?:reports?|evaluation|bericht\w*|auswertung\w*|izvje[šs]taj\w*|izve[šs]taj\w*|poro[čc]il\w*)\b/i],
   ['letter', /\b(?:letters?|e-?mails?|reply to|answer to (?:him|her|them)|complaint|apolog\w+|cover letter|resignation|brief(?: an)?\b(?= an| zu| f)|schreiben an|pismo|dopis)\b/i],
   ['paper', /\b(?:offers?|quotes?|quotation|estimate|invoices?|flyers?|leaflets?|brochures?|posters?|menus?|cvs?|résumés?|resumes?|certificates?|invitations?|handouts?|fact ?sheets?|one[- ]pagers?|one page (?:pdf|document|description)|(?:as|a) (?:a )?(?:pdf|word (?:file|document|doc))|docx|angebot\w*|rechnung\w*|lebenslauf|ponud\w*|letak|predra[čc]un\w*)\b/i],
@@ -37,7 +37,7 @@ export function craftOf(text: string, p?: Pick<TaskProfile, 'kind' | 'coding' | 
 const START = 'A first version of this is usually right and ordinary. What makes it the one a person keeps:'
 
 const TEXT: Record<CraftKind, string> = {
-  page: `- Decide first, in one sentence each: who opens it and where (mostly a phone), what they want to know in the first five seconds, and what would make them want to come. The first screen answers all three: what it is, the feeling of being there, the next date or opening, and one button that does the thing (a call, a mail with subject and text already filled in).
+  page: `- Decide first, in one sentence each: who opens it and where (mostly a phone), what they want to know in the first five seconds, and what would make them want to come. The first screen, on the phone too, answers all three: what it is, when and where, what it costs, and one button that does the thing (a call, a mail with subject and text already filled in). A picture never pushes any of that out: it stands beside or behind it, or comes after.
 - One large picture of this very business, drawn by you in SVG with care: a real scene with depth, light from one side, the colours of the material itself, not an icon and not a grey stand-in. It sets the palette; the page is warm or bold where the business is.
 - After the facts comes what the visitor asks next: how it goes, what is included, who it is for, how to get there, what happens after they write. Answer from what the person told you and what is true of the thing anywhere; never invent a promise, a name, a review or a rule. What only the owner knows goes into your message, not on the page.
 - Write like the owner talks to a guest, in whole short sentences that make one want to go; not a list of data repeated twice.

@@ -7,6 +7,7 @@ import details10 from './details10'
 import codexsave100 from './codexsave100'
 import known100 from './known100'
 import warm100 from './warm100'
+import lead100 from './lead100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -128,6 +129,7 @@ import safe10 from './safe10'
 import swift100 from './swift100'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
+import four10 from './four10'
 import noted100 from './noted100'
 import recall from './recall'
 import inboxui from './inboxui'
@@ -182,6 +184,7 @@ import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
 import proof100 from './proof100'
+import soon100 from './soon100'
 import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
@@ -189,6 +192,7 @@ import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
+import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
@@ -318,6 +322,7 @@ export const CHECKS: [string, Checks][] = [
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
+  ['four10: four places with everything of before in them and every setting found by the words people use', four10],
   ['noted100: what was corrected once is known next time', noted100],
   ['watches and inbox in the window', inboxui],
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
@@ -428,6 +433,7 @@ export const CHECKS: [string, Checks][] = [
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
   ['warm100: a large conversation at rest is kept at hand, and a new chat is briefed alike in every folder of one kind', warm100],
+  ['lead100: a plain request starts on the mid-sized model, steps up for good at the first sign, and a picked model is never touched', lead100],
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
@@ -468,4 +474,9 @@ export const CHECKS: [string, Checks][] = [
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
   ['better100: a guide for the kind of thing that is asked for', better100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
+  ['folderask10 finds: PDF and Word and tables and talks and mails with the exact place', folderFinds],
+  ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
+  ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
+  ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
+  ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
 ]

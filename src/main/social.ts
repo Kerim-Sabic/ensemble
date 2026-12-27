@@ -131,7 +131,7 @@ export class SocialBroker {
         if (!found || !remote.client.callTool) throw new NotSent('The service does not offer this any more. Nothing was sent.')
         if (!this.store.socialLinks(accountId).some((l) => l.id === link.id && l.ready && l.access === 'confirm' && l.revision === link.revision)) throw new NotSent('The social connection changed. Nothing was sent.')
       } catch (e) {
-        throw e instanceof NotSent ? e : new NotSent(e instanceof NeedsSignIn ? 'Sign in again under Social & ads in Connectors. Nothing was sent.' : 'The service could not be reached. Nothing was sent.')
+        throw e instanceof NotSent ? e : new NotSent(e instanceof NeedsSignIn ? 'Sign in again under Social & ads in Settings › Connected apps. Nothing was sent.' : 'The service could not be reached. Nothing was sent.')
       }
       this.recent.set(requestId(link.id, tool, payload), Date.now())
       const out = answer(await remote.client.callTool!(tool, JSON.parse(payload), signal), remote.scrub)
@@ -144,8 +144,8 @@ export class SocialBroker {
     const who = host.active()
     if (!who || cancel?.aborted) return fail(CHANGED)
     const link = this.store.socialLinks(who.accountId).find(l => l.slug === args.connection)
-    if (!link) return fail('This connection is unavailable to this account. Check Social & ads in Connectors.')
-    if (!link.ready) return fail('Open Social & ads in Connectors and sign in first.')
+    if (!link) return fail('This connection is unavailable to this account. Check Social & ads in Settings › Connected apps.')
+    if (!link.ready) return fail('Open Social & ads in Settings › Connected apps and sign in first.')
     const tool = String(args.tool ?? '')
     const payload = listing ? undefined : socialPayload(args.params)
     if (!listing && (!payload || !toolName.test(tool))) return fail('Provide one valid request of up to 24 KB, with no secrets or hidden formatting. Use strings for account IDs.')
@@ -227,7 +227,7 @@ export class SocialBroker {
         verdict.mark('unknown')
         return fail(UNKNOWN)
       }
-      if (e instanceof NeedsSignIn) return fail('Sign in again under Social & ads in Connectors.')
+      if (e instanceof NeedsSignIn) return fail('Sign in again under Social & ads in Settings › Connected apps.')
       return fail(signal.aborted ? 'The social request ended before a result was received.' : 'Could not reach the social service. Test the connection or sign in again under Social & ads.')
     } finally {
       closed = true
