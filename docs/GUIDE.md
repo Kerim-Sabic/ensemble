@@ -264,6 +264,7 @@ When the team makes a page, a program that runs on your computer, a picture or a
 
 - **Try the sizes.** Pages can be shown at phone, tablet or desktop width, or fill the space.
 - **Point.** Choose **Point at what should change**, click a spot or drag over an area, and say what should be different. You can change size, weight, spacing, corners, colour or words on the page to try a look first. **Keep** holds the change, and **Send** (**Ctrl+Enter**) sends all your marks to the lead in one message.
+- **Point and talk.** While you point, press **Speak** (**Alt+V**), click one thing after the other and say what should change. What you say after a click belongs to that thing, and you can correct it by typing. **Escape** switches the microphone off, nothing is sent until you press **Send**, and your voice never leaves this computer.
 - **Versions.** Pick an older version in the bar above the page. You can **Compare** it with the newest, or choose **Bring this version back**. Ensemble first says which files it would write. While the team works, you can ask the lead for it instead. A very large or old version may be kept only as a picture.
 - **Compare.** Hold **B** to look at the version before.
 - **Ask about words.** Select words in an answer and choose **Ask about this** or **Change this**. They go into your message as a quote.

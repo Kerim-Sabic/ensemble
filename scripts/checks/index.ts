@@ -56,6 +56,7 @@ import stage90 from './stage90'
 import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
+import point10 from './point10'
 import look90 from './look90'
 import phone10 from './phone10'
 import thing10 from './thing10'
@@ -272,6 +273,7 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
+  ['pointing and talking: twenty spoken changes, late words, corrections and one microphone (point10)', point10],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
