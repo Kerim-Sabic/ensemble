@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import type { Aside, JobView } from '@shared/job'
 import { api, cn } from '@/lib/util'
+import { useStore } from '@/store'
 import { Button, inputClass } from '../ui'
 import { press, useJob } from './state'
 import { waitsFor } from './waits'
@@ -26,7 +27,7 @@ export function JobMorning({ chatId, bare, brief }: { chatId: string; bare?: boo
         <div>
           <h4 className="text-[12px] font-medium text-ink-3">What it came through</h4>
           <ul className="mt-1 space-y-0.5">
-            {came.slice(-6).map((l) => <li key={`${l.at}${l.text}`} className="flex gap-2.5 leading-snug text-ink-2"><span className="tabular shrink-0 text-ink-3">{at(l.at)}</span><span className="min-w-0">{l.text}</span></li>)}
+            {came.slice(-6).map((l) => <li key={`${l.at}${l.text}`} className="flex gap-2.5 leading-snug text-ink-2"><span className="tabular shrink-0 text-ink-3">{at(l.at)}</span><span className="min-w-0">{l.text}{l.look && <> <button type="button" className="text-ink-3 underline decoration-line underline-offset-2 hover:text-ink" data-job-joined onClick={() => useStore.getState().setModal({ kind: 'joined', chatId, id: l.look! })}>Look</button></>}</span></li>)}
           </ul>
         </div>
       )}

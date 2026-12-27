@@ -203,7 +203,7 @@ function Acts({ chatId, line, moment, beside, note }: { chatId: string; line: Ti
       <span className="tm-what" role="status">
         <b>{moment.title}</b>
         <span className="tm-when tabular">{whenWords(moment.at)}</span>
-        {about && <span className="tm-about">{about}</span>}
+        {about ? <span className="tm-about">{about}</span> : moment.both && <button type="button" className="tm-about tm-both" title={`${moment.both.words} Look at them.`} data-time-joined onClick={() => useStore.getState().setModal({ kind: 'joined', chatId, id: moment.both!.id })}>{moment.both.words}</button>}
       </span>
       <Tip label="Then on the left, now on the right" side="top">
         <button type="button" className="tm-beside" aria-pressed={beside} aria-label="Beside now" data-time-beside onClick={() => useTimeUi.getState().set({ beside: !beside })}>

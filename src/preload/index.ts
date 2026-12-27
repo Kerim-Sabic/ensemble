@@ -163,6 +163,7 @@ const METHODS = [
   'undoRedo',
   'whyLine',
   'timeLine',
+  'joinedLook',
   'timePlan',
   'timeGo',
   'timeThing',

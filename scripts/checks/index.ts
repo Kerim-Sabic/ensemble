@@ -207,6 +207,7 @@ import { storage as keepsafeStorage, time as keepsafeTime } from './keepsafe10'
 import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
+import joins10, { joinsTexts } from './joins10'
 import folder10 from './folder10'
 import presses10 from './presses10'
 import { papersRead, papersTold } from './papers10'
@@ -560,5 +561,10 @@ export const CHECKS: [string, Checks][] = [
   ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
   ['why10: every line knows which request it is from', why10],
   ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
+  ['joins10 texts: two changes in one place join by themselves and a contradiction never does', joinsTexts],
+  ['joins10 places: a copy that is brought back', (c) => joins10(c, 'copies')],
+  ['joins10 places: the parts of a job', (c) => joins10(c, 'job')],
+  ['joins10 places: the parts of a job in a folder without Git', (c) => joins10(c, 'plain')],
+  ['joins10 places: two people on one project', (c) => joins10(c, 'two')],
   ['differ10: what is different between two moments, as it is seen and nothing else', differ10],
 ]
