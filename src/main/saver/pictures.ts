@@ -11,7 +11,9 @@ import { deflate, inflate } from 'node:zlib'
 const [pack, unpack] = [promisify(deflate), promisify(inflate)]
 /** From this many pixels on it is given smaller, and to about as many. Text of a page stays readable at two thirds. */
 export const ROOMY = 1_600_000
-const LEAST = 0.5, MOST_BYTES = 30_000_000, MOST_PIXELS = 40_000_000
+/** Claude Code itself brings the longest side down to this. */
+const EDGE = 2576
+const MOST_BYTES = 30_000_000, MOST_PIXELS = 40_000_000
 const HEAD = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 const SUMS = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0 })
 const sum = (b: Buffer): number => { let c = 0xffffffff; for (const x of b) c = SUMS[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
@@ -91,8 +93,8 @@ export class Pictures {
     if (this.shown.has(key)) return null
     const png = await fs.promises.readFile(file)
     const s = pngSize(png)
-    if (!s || s.w * s.h <= ROOMY * 1.15 || s.w * s.h > MOST_PIXELS) return null
-    const part = Math.max(LEAST, Math.sqrt(ROOMY / (s.w * s.h)))
+    if (!s || s.w * s.h > MOST_PIXELS || s.w * s.h * Math.min(1, EDGE / Math.max(s.w, s.h)) ** 2 <= ROOMY * 1.15) return null
+    const part = Math.sqrt(ROOMY / (s.w * s.h))
     const less = await smaller(png, part)
     if (!less) return null
     const to = path.join(this.folder, `picture-${key}.png`)

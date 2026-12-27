@@ -137,7 +137,7 @@ export default async function lead100(c: Ctx): Promise<void> {
   const first = await pics.instead(full)
   const got = first && pngSize(fs.readFileSync(first.file))!
   check('lead100: a large picture it has just made is given smaller, with a word that it is', !!got && got.w * got.h < 1.62e6 && got.w * got.h > 1.5e6 && /shown at 66 % .*Open it again/.test(first!.note), first)
-  same('lead100: opened again it comes in full; a phone shot, an older picture and what is not there are left as they are', [await pics.instead(full), await pics.instead(phone), await pics.instead(old), await pics.instead(path.join(shots, 'none.png'))], [null, null, null, null])
+  same('lead100: opened again it comes in full; a phone shot, a very tall one the program itself makes smaller, an older picture and what is not there are left as they are', [await pics.instead(full), await pics.instead(phone), await pics.instead(put('tall.png', 800, 6000)), await pics.instead(old), await pics.instead(path.join(shots, 'none.png'))], [null, null, null, null, null])
   fs.writeFileSync(full, png(1425, 2542, 3, () => [1, 2, 3]))
   check('lead100: taken anew, it is a new picture', !!(await pics.instead(full)))
 
