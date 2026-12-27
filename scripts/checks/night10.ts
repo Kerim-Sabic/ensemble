@@ -123,8 +123,14 @@ class Night {
     const old = this.hub
     // Most of a night the last change is older than the half second such a change may take to reach the disk.
     if (end !== 'crash') void old.dispose().catch(() => undefined)
-    else if (this.rand() < 0.8) old.flushBeforeUpdate()
-    else this.hard++
+    else {
+      old.flushBeforeUpdate()
+      // Now and then it is not: half a second is nothing at this speed, so this is up to half an hour of a night.
+      if (this.rand() < 0.2) {
+        this.hard++
+        await sleep(this.rand() * 5)
+      }
+    }
     const next = path.join(root, `n${this.seed}`, `data-${this.life}`)
     fs.cpSync(this.dir, next, { recursive: true, filter: (f) => !/cortex|\.sqlite/.test(f) })
     this.life++
@@ -133,11 +139,15 @@ class Night {
     this.dir = next
     void old.dispose().then(() => fs.promises.rm(was, { recursive: true, force: true, maxRetries: 3 })).catch(() => undefined)
     await sleep(this.rand() * gone * MIN)
+    const c = this.crashes
+    if (c.length > 3 && c.at(-1)! - c.at(-4)! < 3) this.loop = true
     this.crashes = computer || end === 'close' ? [] : [...this.crashes, this.total()]
     await this.open(computer)
   }
   /** Steps of work done so far, at each crash since the last ordinary end. */
   crashes: number[] = []
+  /** Four in a row with next to nothing done between them: pausing is right. */
+  loop = false
   total(): number {
     return [...this.steps.values()].reduce((a, b) => a + b, 0)
   }
@@ -347,7 +357,7 @@ async function night(seed: number, loud: boolean): Promise<Night> {
       n.hub.respondQuestion(ask, { 'Which colour should the buttons have?': 'Blue' })
       if (!(await until(() => job()?.state === 'ready', 3 * HOUR))) n.bad(`answered, and it is ${job()?.state}`)
     }
-  } else if (last?.state === 'paused' && /three times/.test(last.why || '') && n.crashes.length > 3 && n.crashes.at(-1)! - n.crashes.at(-4)! < 3) n.tell('a real crash loop')
+  } else if (last?.state === 'paused' && /three times/.test(last.why || '') && (n.loop || n.crashes.length > 3 && n.crashes.at(-1)! - n.crashes.at(-4)! < 3)) n.tell('a real crash loop')
   else {
     const s = n.hub['session'](n.hub.chats.get(n.chat.id)!, n.hub['lead'](n.hub.chats.get(n.chat.id)!)!)
     n.bad(`never ended: ${last?.state} ${last?.waiting?.on || ''} ${last?.why || last?.waiting?.what || ''} ${JSON.stringify({ ...n.hub['chatNow'](n.chat), agents: n.hub['sessionsOf'](n.chat.id).filter((x) => x.busy || x.state.queued).map((x) => `${x.account.name} ${x.state.phase} ${x.currentTaskId || ''}`), rows: s.items.slice(-4).map((i) => i.kind + ('status' in i ? ` ${i.status}` : '')), goal: n.chat.goal?.status, read: [...n.read], asked: n.asked })}`)
@@ -355,7 +365,8 @@ async function night(seed: number, loud: boolean): Promise<Night> {
   // Nothing twice: a task is begun again only for a cut or a failure, and a report is worked on once.
   for (const [r, times] of n.read) if (times > 1 + n.hard) n.bad(`the report on “${r}” was worked on ${times} times`)
   for (const [t] of PLAN) if ((n.steps.get(t) || 0) > STEPS + 1 + n.hard) n.bad(`“${t}” was done again after it was finished (${n.steps.get(t)})`)
-  const doubles = n.hub.tasksOf(n.chat.id).map((t) => t.title).filter((t, i, all) => all.indexOf(t) !== i)
+  // What somebody was at when they took over the lead is theirs as the lead, and may be given out anew.
+  const doubles = n.hub.tasksOf(n.chat.id).filter((t) => t.status !== 'cancelled' && t.status !== 'failed').map((t) => t.title).filter((t, i, all) => all.indexOf(t) !== i)
   if (doubles.length) n.bad(`handed out twice: ${doubles.join(', ')}`)
   if (n.handed && last?.asides.filter((a) => a.answer !== 'Green' || a.how !== 'default').length) n.bad('a question was not answered with what was recommended')
   if (last && last.state !== 'stopped' && LEVELS.indexOf(last.rights.permission) > LEVELS.indexOf(n.most)) n.bad(`its rights grew to ${last.rights.permission}`)

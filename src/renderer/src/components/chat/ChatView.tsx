@@ -185,6 +185,11 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   const setFocus = useStore((s) => s.setFocus)
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
+  // Handed over, one line says how it goes; the goal behind it says it a second time only when it stands still.
+  const handed = useStore((s) => {
+    const job = chatId ? s.jobs[chatId] : null
+    return !!job?.away && (job.state === 'working' || job.state === 'waiting') && s.chats.find((c) => c.id === chatId)?.goal?.status === 'active'
+  })
   const inspector = useStore((s) => s.settings.inspector)
   const wide = useWide(1180)
   // Beside the stage there is no room for a third column, and what the panel says is on the stage.
@@ -199,7 +204,7 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
         <div className={chatId ? 'contents' : 'launchpad calm'}>
           {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : <EmptyState />}
           {chatId && <Job key={'job' + chatId} chatId={chatId} />}
-          {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
+          {chatId && <Bar chatId={chatId} hideGoal={brain.on || handed} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
           {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside)} />}

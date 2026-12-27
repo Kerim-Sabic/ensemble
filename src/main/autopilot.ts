@@ -61,6 +61,8 @@ export interface AutoHost {
    * What the app can check of a goal by itself, from the chat's trace (From GitHub goals: see ghProof).
    * null when it has nothing to say about this goal; a goal is not met while this says not ok.
    */
+  /** The person handed the chat's work over and is not here. */
+  handedOver?(chat: Chat): boolean
   /** A goal was set. */
   started?(chat: Chat): void
   proof?(chat: Chat, goal: Goal): Promise<{ ok: boolean; why: string; next?: string } | null>
@@ -141,6 +143,8 @@ export class Autopilot {
   private idle = new Map<string, number>()
   /** Since when an active goal has had nothing under way, by goal id. */
   private adrift = new Map<string, number>()
+  /** The round in which a goal of somebody who is away was set going again after it had fallen idle. */
+  private sentBack = new Map<string, number>()
   /** A round of work on the goal ended and its check has not been made yet, by goal id. */
   private due = new Map<string, Due>()
   /** The latest check started for each goal. A verdict from any earlier check is thrown away. */
@@ -333,6 +337,7 @@ export class Autopilot {
     this.claims.delete(goal.id)
     this.idle.delete(goal.id)
     this.adrift.delete(goal.id)
+    this.sentBack.delete(goal.id)
     this.due.delete(goal.id)
     this.wake.delete(goal.id)
     this.wakeWhy.delete(goal.id)
@@ -1306,6 +1311,12 @@ ${lines.join(' ')}
           }
         } else if (now - (this.adrift.get(goal.id) || now) > this.wait(ADRIFT_MS)) {
           this.adrift.delete(goal.id)
+          // Handed over: nobody is there to press Resume, so the lead is sent back to it, once in each round.
+          if (this.host.handedOver?.(chat) && this.sentBack.get(goal.id) !== goal.round) {
+            this.sentBack.set(goal.id, goal.round)
+            this.sendResume(chat, goal, lead)
+            continue
+          }
           this.pauseGoal(chat, goal, lead, 'Paused because nothing was under way on it. Resume to carry on.')
           this.host.tell('Goal paused', 'Nothing was under way on the goal, so it was paused rather than left looking busy. Resume to carry on.', chat, lead.id)
         }
