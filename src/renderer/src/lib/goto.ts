@@ -139,7 +139,14 @@ export function openNeeds(): void {
 export function openReviews(chatId: string): void {
   const s = useStore.getState()
   const first = s.tasks[chatId]?.find(awaitsReview)
-  if (first) s.setModal({ kind: 'review', chatId, taskId: first.id })
+  if (first) return s.setModal({ kind: 'review', chatId, taskId: first.id })
+  // Parts that joined by themselves are no reviews of their own: the person takes the whole, over the message box.
+  const look = (tries: number): void => {
+    const take = [...document.querySelectorAll<HTMLElement>('[data-job="ready"] button')].find((b) => b.textContent?.trim() === 'Take it')
+    if (take) return take.focus()
+    if (tries && useStore.getState().chatId === chatId) requestAnimationFrame(() => look(tries - 1))
+  }
+  look(30)
 }
 
 // Reading a reply immediately removes it from the list. Keep the next destination by id

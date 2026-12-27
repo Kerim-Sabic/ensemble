@@ -112,6 +112,8 @@ export default async function decide10hands(c: Ctx): Promise<void> {
     if (process.env.ENSEMBLE_HANDS) fs.writeFileSync(process.env.ENSEMBLE_HANDS, JSON.stringify({ told, back, handed, phases: [...new Set(phases)], notices: rows().filter((i) => i.kind === 'notice' || i.kind === 'auto'), asks: rows().filter((i) => ['question', 'permission', 'signin'].includes(i.kind)), asides: j.asides, log: j.log, standing: chat.standing, result: j.result, away: j.away }, null, 1))
     check('hands: the scene is real: a clash and a red check each went back once', back.filter((b) => b === 'b clash' || b === 'a clash').length >= 1 && back.includes('c red'), back.join(', '))
     same('hands: all of it is in one result', j.parts.map((p) => p.state), ['joined', 'joined', 'joined', 'joined'])
+    // The notice looks for the picture of what was made first, so it comes a moment later.
+    await until(() => told.length > 0, 5000)
     same('hands: one notice, that it is finished, and none while others are at it', told, ['Main finished | All four parts are in and checked.'])
     check('hands: nobody was shown as waiting for them', phases.length > 5 && !phases.includes('waiting'))
     same('hands: the list has what teammates and lead chose, and what waits', j.asides.map((a) => [a.question, a.how]).sort(), [['Opening hours', 'default'], ['Prices', 'default'], ['Send the address to the map service?', 'set-aside'], ['Which look should the menu have?', 'default']])
