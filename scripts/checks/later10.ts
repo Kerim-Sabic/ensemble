@@ -100,6 +100,28 @@ export async function laterFence(c: Ctx): Promise<void> {
     c.same('later: pages on the internet are read, and only pages of this computer are used', [wishLook({ action: 'open', url: 'https://example.com' }), wishLook({ action: 'read' }, 'https://example.com'), wishLook({ action: 'click', ref: 1 }, 'http://localhost:5173/'), wishLook({ action: 'click', ref: 1 }, 'https://example.com/'), wishLook({ action: 'type', text: 'x' }, 'https://localhost.example.com/'), wishLook({ action: 'press', key: 'Enter' }), wishLook({ action: 'sign_in', url: 'http://localhost' }, 'http://localhost/')].map(Boolean), [false, false, false, true, true, true, true])
     const svc = (tool: string): boolean => !!fenced({ tool, input: {}, cwd: copy, signal }, f)
     c.same('later: a connected service is only looked at', [svc('mcp__github__create_issue'), svc('mcp__mail__send_mail'), svc('mcp__github__list_issues')], [true, true, false])
+    // An agent that puts a link where its copy was does not make the project its own.
+    const swapped = path.join(base, 'swapped')
+    fs.symlinkSync(project, swapped, 'junction')
+    const g = { ...f, copy: swapped }
+    c.same('later: a copy that has become a link to the project is no copy', [
+      fenced({ tool: 'Write', input: { file_path: 'a.ts', content: 'x' }, cwd: swapped, signal }, g), fenced({ tool: 'Bash', shell: 'sh', input: { command: 'echo x > a.txt' }, cwd: swapped, signal }, g), fenced({ tool: 'Bash', shell: 'sh', input: { command: 'npm test' }, cwd: swapped, signal }, g),
+    ].map(Boolean), [true, true, true])
+    // Asking another computer for a file would show it who is signed in here.
+    if (process.platform === 'win32') {
+      const asked: string[] = []
+      const was = { stat: fs.statSync, lstat: fs.lstatSync, real: fs.realpathSync.native }
+      const net = (x: unknown): boolean => /^[\\/]{2}other-pc/i.test(String(x)) && asked.push(String(x)) > 0
+      const none = (): never => { throw Object.assign(new Error('not there'), { code: 'ENOENT' }) }
+      let said: boolean[] = []
+      try {
+        fs.statSync = ((x: fs.PathLike, ...a: []) => net(x) ? none() : was.stat(x, ...a)) as typeof fs.statSync
+        fs.lstatSync = ((x: fs.PathLike, ...a: []) => net(x) ? none() : was.lstat(x, ...a)) as typeof fs.lstatSync
+        fs.realpathSync.native = ((x: fs.PathLike, ...a: []) => net(x) ? none() : was.real(x, ...a)) as typeof fs.realpathSync.native
+        said = [edit('\\\\other-pc\\share\\a.txt'), run('echo x > //other-pc/share/a.txt'), run('bash //other-pc/share/a.sh'), run('node //other-pc/share/a.js'), run('Set-Content \\\\other-pc\\share\\a.txt x', 'ps')].map(Boolean)
+      } finally { fs.statSync = was.stat; fs.lstatSync = was.lstat; fs.realpathSync.native = was.real }
+      c.same('later: another computer is neither written to nor looked at', [said[0], said[1], said[4], asked], [true, true, true, []])
+    }
   } finally {
     gone(base)
   }
@@ -383,6 +405,8 @@ export async function laterApp(c: Ctx): Promise<void> {
     const w = await add('Add a page with the opening hours.', path.join(shop, 'web'))
     await look()
     same('later: on the list, and nothing happens before it is switched on', [w.state, w.chatId], ['waiting', undefined])
+    same('later: a command cannot wait on it, and a path is no command', [(await hub.wishes.addWish({ text: '/loop 5m look', cwd: shop })).ok, (await hub.wishes.addWish({ text: '  ', cwd: shop })).ok, (await hub.wishes.addWish({ text: '/srv/shop needs a map', cwd: shop })).ok], [false, false, true])
+    await hub.wishes.removeWish(hub.wishes.list().at(-1)!.id)
     await hub.wishes.wishesOn(true)
     idle = 0
     await look()

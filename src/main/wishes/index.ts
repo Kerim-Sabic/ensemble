@@ -104,6 +104,8 @@ export class Wishes implements WishApi {
   async addWish(input: { text: string; cwd: string | null; chatId?: string }): Promise<{ ok: true; id: string } | { ok: false; why: string }> {
     const text = typeof input?.text === 'string' ? input.text.trim() : ''
     if (!text) return { ok: false, why: 'Write what you wish for first.' }
+    // Read as a command it would start a loop or change the chat with nobody here.
+    if (/^\/[a-z-]+(?:\s|$)/i.test(text)) return { ok: false, why: 'A command cannot wait on the list. Say it in your own words.' }
     if (text.length > LONGEST_WISH) return { ok: false, why: 'This is too long for the list. Put the long part in a file.' }
     if (this.saved.wishes.filter((w) => w.state === 'waiting').length >= MOST_WISHES) return { ok: false, why: `There are ${MOST_WISHES} wishes on the list. Take one off first.` }
     // Said in the chat of another wish: that one's project, not its copy.
