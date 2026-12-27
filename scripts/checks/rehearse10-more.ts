@@ -4,9 +4,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Hub } from '../../src/main/hub'
-import { rehearser, rehearseWorkerFile } from '../../src/main/safe/rehearse'
+import { rehearser, rehearseWorkerFile, tidyRehearsals } from '../../src/main/safe/rehearse'
 import { MOST } from '../../src/main/safe/rehearse/git'
 import { trial, type Trial } from '../../src/main/safe/rehearse/play'
+import type { PermissionAsk } from '../../src/main/providers/types'
+import { SafeGuard } from '../../src/main/safe/guard'
+import { KeptCopies } from '../../src/main/safe/kept'
+import { Outbox, type OutHost } from '../../src/main/safe/outbox'
 import type { Chat, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 import { each, picture, really, standIn } from './rehearse10'
@@ -22,7 +26,7 @@ type Shell = 'sh' | 'ps'
 const tried = async (at: string, shell: Shell, command: string, o: { kept?: string[]; ms?: number; stop?: AbortSignal; cwd?: string } = {}): Promise<Trial> => {
   fs.mkdirSync(path.join(root, 'rooms'), { recursive: true })
   const room = fs.mkdtempSync(path.join(root, 'rooms', 'r'))
-  const t = await trial({ command, shell, cwd: o.cwd ?? path.join(at, 'shop'), home: path.join(at, 'home'), room, kept: o.kept ?? [], until: Date.now() + (o.ms ?? 10_000) }, o.stop ?? new AbortController().signal)
+  const t = await trial({ command, shell, cwd: o.cwd ?? path.join(at, 'shop'), home: path.join(at, 'people', 'me'), room, kept: o.kept ?? [], until: Date.now() + (o.ms ?? 10_000) }, o.stop ?? new AbortController().signal)
   gone(room)
   return t
 }
@@ -201,6 +205,8 @@ export async function rehearseMore(c: Ctx): Promise<void> {
     same('rehearse: no time left, no sentence', (await tried(at, 'sh', 'rm -rf ../notes', { ms: -1 })).why, 'the time is over')
     const data = path.join(at, 'app')
     fs.mkdirSync(path.join(data, 'rehearsal', 'left-over', 'x'), { recursive: true })
+    await tidyRehearsals(data)
+    same('rehearse: what a run that ended in the middle left behind is taken away', fs.readdirSync(path.join(data, 'rehearsal')), [])
     const stop = new AbortController()
     const halfway = rehearser({ dataDir: data, trial })({ command: 'git -C ../site reset --hard', shell: 'sh', cwd: path.join(at, 'shop') }, () => [], stop.signal)
     setTimeout(() => stop.abort(), 60)
@@ -208,7 +214,21 @@ export async function rehearseMore(c: Ctx): Promise<void> {
     same('rehearse: once the question is answered it stops and says nothing', await halfway, undefined)
     check('rehearse: and stops soon', Date.now() - began < 3000, `${Date.now() - began}`)
     await c.until('its copies to be gone', () => !fs.readdirSync(path.join(data, 'rehearsal')).length, 10_000)
-    check('rehearse: nothing is left of its copies, nor of a run that ended in the middle', !fs.readdirSync(path.join(data, 'rehearsal')).length)
+    check('rehearse: nothing is left of its copies', !fs.readdirSync(path.join(data, 'rehearsal')).length)
+    // Another computer: nothing there is looked at before the yes, so nothing is tried either.
+    const looked: string[] = []
+    const kept = new KeptCopies(data)
+    kept.would = (paths) => { looked.push(...paths); return [] }
+    const asks: PermissionAsk[] = []
+    const guard = new SafeGuard({
+      dataDir: data, home: path.join(at, 'people', 'me'), outbox: new Outbox({ file: path.join(data, 'out.json') } as OutHost), kept, place: () => ({ cwd: path.join(at, 'shop'), own: [path.join(at, 'shop')], since: Date.now() + 60_000 }),
+      asked: () => '', steps: () => [], keep: () => [], undoOn: () => true, temp: [], rehearse: async (job) => { looked.push(job.command); return 'x' }, ask: async (_w, a) => { asks.push(a); return { decision: 'deny' } },
+    })
+    const who = { chatId: 'c', agentId: 'a', accountId: 'x', name: 'Claude' }
+    await guard.before(who, { tool: 'Bash', shell: 'sh', input: { command: 'rm -rf //nowhere.invalid/share/notes' }, signal: new AbortController().signal })
+    same('rehearse: a place on another computer is asked about, and not looked at', [asks.length, asks[0]?.would, looked], [1, undefined, []])
+    await guard.before(who, { tool: 'Bash', shell: 'sh', input: { command: 'rm -rf ../notes' }, signal: new AbortController().signal })
+    same('rehearse: a place on this one is', [asks.length, await asks[1]?.would, looked], [2, 'x', ['rm -rf ../notes']])
     const broken = rehearser({ dataDir: path.join(at, 'shop.db') , trial })
     same('rehearse: a folder that cannot be written in means no sentence, not an error', await broken({ command: 'rm -rf ../notes', shell: 'sh', cwd: path.join(at, 'shop') }, () => { throw new Error('x') }, new AbortController().signal), undefined)
   } finally {

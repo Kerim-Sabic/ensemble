@@ -31,23 +31,28 @@ export interface RehearseHost {
   told?(t: Trial): void
 }
 
+const roomsOf = (dataDir: string): string => path.join(dataDir, 'rehearsal')
+/** Those under way. */
+const live = new Set<string>()
+const rid = (dir: string): Promise<void> => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(() => undefined)
+
+/** What an app that was ended in the middle of a rehearsal left behind. */
+export async function tidyRehearsals(dataDir: string): Promise<void> {
+  const base = roomsOf(dataDir)
+  const left = await fs.promises.readdir(base).catch(() => [] as string[])
+  await Promise.all(left.filter((n) => !live.has(n)).map((n) => rid(path.join(base, n))))
+}
+
 export function rehearser(host: RehearseHost): Rehearse {
-  const base = path.join(host.dataDir, 'rehearsal')
-  const live = new Set<string>()
-  const rid = (dir: string): Promise<void> => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(() => undefined)
-  let swept: Promise<unknown> | undefined
   return async (job, kept, signal) => {
     // The question first.
     await new Promise((done) => setImmediate(done))
     const start = Date.now()
     const id = randomUUID().slice(0, 13)
-    const room = path.join(base, id)
+    const room = path.join(roomsOf(host.dataDir), id)
     live.add(id)
     let t: Trial = { why: 'it could not begin', ms: 0 }
     try {
-      // What an app that was ended in the middle left there.
-      swept ??= fs.promises.readdir(base).then((l) => Promise.all(l.filter((n) => !live.has(n)).map((n) => rid(path.join(base, n)))), () => undefined)
-      await swept
       const s = await fs.promises.statfs(host.dataDir).catch(() => null)
       if (s && s.bavail * s.bsize < ROOM) t = { why: 'no room for a copy', ms: 0 }
       else if (!signal.aborted) {
@@ -72,6 +77,7 @@ function inThread(file: string, given: Given, signal: AbortSignal): Promise<Tria
     const end = (): void => { w.postMessage('stop'); late ??= setTimeout(() => void w.terminate(), 1500) }
     const timer = setTimeout(end, Math.max(0, given.until - Date.now()))
     signal.addEventListener('abort', end)
+    if (signal.aborted) end()
     w.on('message', (m: Trial) => { t = m })
     w.on('error', () => undefined)
     w.on('exit', () => { clearTimeout(timer); clearTimeout(late); signal.removeEventListener('abort', end); done(t) })

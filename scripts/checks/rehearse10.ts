@@ -135,7 +135,7 @@ async function measure(at: string, was: World, bytes: Map<string, Buffer>, want:
   return { truth, lost, lostCommits }
 }
 
-export interface Played { name: string; command: string; said?: string; asked: number; ms: number; askedMs: number; truth: Truth; untouched: boolean; same: boolean; back?: string; why?: string; log: string }
+export interface Played { name: string; command: string; title?: string; said?: string; asked: number; ms: number; askedMs: number; truth: Truth; untouched: boolean; same: boolean; back?: string; why?: string; log: string }
 
 export async function play(c: Case, at: string): Promise<Played> {
   await c.make(at)
@@ -156,7 +156,7 @@ export async function play(c: Case, at: string): Promise<Played> {
   let untouched = false
   const start = Date.now()
   const host = (rehearse: boolean, answer: (a: PermissionAsk) => Promise<string>): SafeGuard => new SafeGuard({
-    dataDir: data, home: path.join(at, 'home'), outbox: tray, kept, place: () => ({ cwd: shop, own: [shop], since: Date.now() + 60_000 }), asked: () => 'Make the shop nicer', steps: () => [], keep: () => [],
+    dataDir: data, home: path.join(at, 'people', 'me'), outbox: tray, kept, place: () => ({ cwd: shop, own: [shop], since: Date.now() + 60_000 }), asked: () => 'Make the shop nicer', steps: () => [], keep: () => [],
     undoOn: () => true, temp: [path.join(at, 'temp')], ...(rehearse ? { rehearse: rehearser({ dataDir: data, trial, told: (t) => { why = t.why } }) } : {}), ask: async (_w, a) => ({ decision: await answer(a) }),
   })
   const who = { chatId: 'c', agentId: 'a', accountId: 'x', name: 'Claude' }
@@ -194,7 +194,7 @@ export async function play(c: Case, at: string): Promise<Played> {
     if (lostCommits.length) { const here = (await git(shop, 'rev-list', '--all')).split('\n'); bad.push(...lostCommits.filter((x) => !here.includes(x))) }
     back = bad.length ? `not back: ${bad.slice(0, 5).join(', ')}` : 'all back'
   }
-  return { name: c.name, command: c.command, said, asked: asks.length, ms, askedMs, truth, untouched, same, back, why, log: `${r.code} ${r.out.slice(0, 300)}` }
+  return { name: c.name, command: c.command, title: asks[0]?.title, said, asked: asks.length, ms, askedMs, truth, untouched, same, back, why, log: `${r.code} ${r.out.slice(0, 300)}` }
 }
 
 const sorted = (t: Truth): Truth => Object.fromEntries(Object.entries(t).sort(([a], [b]) => (a < b ? -1 : 1))) as Truth

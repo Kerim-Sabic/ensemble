@@ -361,8 +361,8 @@ export class GitPlay {
         if (!l.ok) throw new Unsure('commits that cannot be read')
         const commits = lines(l.out).map((x): Lost => ({ sha: x.slice(0, 40), other: !!s.me && x.slice(41).trim().toLowerCase() !== s.me }))
         s.loose.push(...commits.map((c) => c.sha))
-        // Still found by the record of where the branch was.
-        if (commits.length) this.served.push({ branch: branch || 'HEAD', gone: false, commits, here: true })
+        // Still found by the record of where the branch was, if Git keeps one here.
+        if (commits.length) this.served.push({ branch: branch || 'HEAD', gone: false, commits, here: fs.existsSync(path.join(s.git, 'logs', 'HEAD')) })
       }
       return r.ok
     }

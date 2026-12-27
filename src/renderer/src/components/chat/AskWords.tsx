@@ -61,7 +61,7 @@ export function AskWords({ item, chatId }: { item: Permission; chatId?: string }
       {would}
       {ask.exact && (
         <>
-          <p className="ask-note">{ask.note || (ask.of === 'command' ? 'Ensemble cannot tell for sure what this command does. Word for word:' : 'Ensemble cannot tell for sure what this does. Word for word:')}</p>
+          <p className="ask-note">{ask.note || (item.would ? 'The command, word for word:' : ask.of === 'command' ? 'Ensemble cannot tell for sure what this command does. Word for word:' : 'Ensemble cannot tell for sure what this does. Word for word:')}</p>
           <Exact text={ask.exact} />
         </>
       )}

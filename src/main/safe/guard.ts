@@ -305,7 +305,8 @@ export class SafeGuard {
     const { back } = await this.wayBack(place.cwd)
     const touched: string[] = edits.map((f) => path.resolve(cwd, f)).map((f) => (this.elsewhere(place, f) ? f : realPath(f)))
     const born: string[] = edits.length ? touched.filter((f) => !this.elsewhere(place, f)) : []
-    const facts = this.facts(who, cwd, back, touched, born, command ? await this.silent(command) : [])
+    const silent = command ? await this.silent(command) : []
+    const facts = this.facts(who, cwd, back, touched, born, silent)
     const shell = call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')
     const list = command ? reachOf(command, facts, shell) : []
     // What the job made goes without a question. Somebody may have written in it since, so a copy is kept where one can be.
@@ -319,7 +320,9 @@ export class SafeGuard {
     }
     let asked: true | undefined
     if (list.length) {
-      const no = await this.person(who, call, command, cwd, list, (signal) => this.host.rehearse?.({ command, shell, cwd, home: this.host.home }, () => { const c = copies(); return [...this.host.kept.would(c.can), ...this.host.kept.would(c.must)] }, signal))
+      // On another computer, or on a drive that does not answer: nothing there is looked at before the yes.
+      const near = !!this.host.rehearse && [cwd, ...touched].every((f) => !shareOf(f) && !silent.includes(path.parse(path.resolve(f)).root.toLowerCase()))
+      const no = await this.person(who, call, command, cwd, list, (signal) => (near ? this.host.rehearse!({ command, shell, cwd, home: this.host.home }, () => { const c = copies(); return [...this.host.kept.would(c.can), ...this.host.kept.would(c.must)] }, signal) : undefined))
       if (no) {
         const held = this.held.get(who.chatId) || new Set<string>()
         // The record keeps the first 2,000 characters of a long command.

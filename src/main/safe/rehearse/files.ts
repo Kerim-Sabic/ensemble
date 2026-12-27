@@ -18,12 +18,15 @@ export interface Play {
 export type Went = boolean | undefined
 
 const win = process.platform === 'win32'
+/** Its programs are others: an option after a name is a name, and a folder with a stroke at its end is what is in it. */
+const mac = process.platform === 'darwin'
 const options = (args: string[], known: RegExp, more: (o: string) => void): string[] => {
   const of: string[] = []
   let rest = false
   for (const a of args) {
     if (rest || !a.startsWith('-') || a === '-') of.push(a)
     else if (a === '--') rest = true
+    else if (mac && of.length) throw new Unsure('an option after a name')
     else if (known.test(a)) more(a)
     else throw new Unsure(`the option ${a}`)
   }
@@ -120,6 +123,7 @@ export async function rm(p: Play, args: string[]): Promise<Went> {
 export async function find(p: Play, args: string[]): Promise<Went> {
   const first = args.findIndex((a) => a.startsWith('-'))
   if (first < 0) return undefined
+  if (mac && !first) throw new Unsure('where it looks')
   const dirs = await spreadAll(p, first ? args.slice(0, first) : ['.'])
   const tests: ((n: Node) => boolean)[] = []
   let [min, max] = [0, Infinity]
@@ -226,6 +230,7 @@ export async function cp(p: Play, args: string[]): Promise<Went> {
   let deep = false
   const of = await spreadAll(p, options(args, /^(?:-[rRafpv]+|--recursive|--force|--archive|--verbose)$/, (o) => { deep ||= /^-[^-]*[rRa]|^--[ra]/.test(o) }))
   if (of.length < 2) return false
+  if (mac && of.some((w) => /\/$/.test(w))) throw new Unsure('what is in a folder, by its stroke')
   const to = await target(p, of)
   if (!to) return false
   let went = true

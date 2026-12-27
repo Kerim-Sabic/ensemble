@@ -96,7 +96,7 @@ import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { KeptCopies } from './safe/kept'
 import { beforeTool, SafeGuard } from './safe/guard'
-import { rehearser, rehearseWorkerFile } from './safe/rehearse'
+import { rehearser, rehearseWorkerFile, tidyRehearsals } from './safe/rehearse'
 import { changeFilesTool, finishEdits, type Change } from './safe/edits'
 import { editRules } from './engine/shell-rights'
 import { Outbox } from './safe/outbox'
@@ -1376,7 +1376,7 @@ export class Hub implements SessionHost {
     this.storage.keeper(this.undo.keeper())
     this.storage.keeper(this.kept.keeper())
     this.docsRoom = this.storage.keeper(this.docs.keeper())
-    setTimeout(() => this.kept.tidy(), 60_000).unref?.()
+    setTimeout(() => { this.kept.tidy(); void tidyRehearsals(this.dataDir) }, 60_000).unref?.()
     this.saver.outside.attach(this.storage)
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
