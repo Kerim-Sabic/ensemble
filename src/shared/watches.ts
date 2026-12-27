@@ -65,9 +65,11 @@ export interface Watch {
   runs: WatchRun[]
   /** Failed runs in a row. */
   failures: number
+  /** It presses this button when it is due, instead of looking at something (src/main/buttons). Only the person sets it. */
+  button?: string
 }
 
-export type WatchInput = Pick<Watch, 'name' | 'prompt' | 'trigger'> & Partial<Pick<Watch, 'id' | 'cwd' | 'account' | 'hours' | 'onFind' | 'status'>>
+export type WatchInput = Pick<Watch, 'name' | 'prompt' | 'trigger'> & Partial<Pick<Watch, 'id' | 'cwd' | 'account' | 'hours' | 'onFind' | 'status' | 'button'>>
 
 /** `needs-you`: a decision or approval is waiting. `found`: a watch has news. `failed`: a watch keeps failing. */
 export type InboxKind = 'needs-you' | 'found' | 'failed'

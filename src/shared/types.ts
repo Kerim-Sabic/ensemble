@@ -428,6 +428,8 @@ export interface Chat {
   worktrees?: boolean
   /** How quickly the team's models answer in this chat. Absent: the providers' standard speed. */
   pace?: Pace
+  /** While work is under way: what is done and left, and what it waits for (src/main/standing.ts). Every screen reads this one. */
+  standing?: import('./standing').Standing
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
   /** What the app sent the lead back for by itself, and how that stands (src/main/repair.ts). */
@@ -1414,6 +1416,8 @@ export type HubEvent =
   | { type: 'capacity'; capacity: Capacity }
   /** The watches changed (made, changed, ran, removed). */
   | { type: 'watches'; watches: import('./watches').Watch[] }
+  /** The kept buttons: made, pressed, at a step, done (src/shared/button.ts). */
+  | { type: 'buttons'; buttons: import('./button').ButtonCard[] }
   /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
   | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
@@ -1674,6 +1678,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   resetLearning(): Promise<void>
   /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
   paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
+  /** Before a big job starts: who has room, and what happens when it runs out. In one line, or null. */
+  roomFor(chatId: string | null, leadId?: string | null): Promise<string | null>
   /** How many finished jobs the time estimates rest on. */
   paceKnown(): Promise<number>
 
@@ -1729,6 +1735,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   roomLeave(chatId: string): Promise<void>
   /** Adds a note to the shared project memory. Returns a line saying what happened. */
   roomNote(chatId: string, title: string, body: string): Promise<string>
+  /** Two people on one project, carried by its Git remote (src/main/duo): every call goes through this one door. */
+  space<K extends keyof import('./duo').DuoCalls>(what: K, ...args: Parameters<import('./duo').DuoCalls[K]>): ReturnType<import('./duo').DuoCalls[K]>
   /** A chat's execution trace: what the team did, written down as it happened. Oldest first. */
   trace(chatId: string, q?: { agent?: string; since?: number; until?: number; limit?: number }): Promise<import('./trace').TraceRecord[]>
   /** What changed, what ran, what passed and what is still uncertain, for a reply, a task or the chat's goal. */
@@ -1999,6 +2007,19 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */
   githubItem(q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }): Promise<import('./github').GhItem>
+  /** Jobs kept as a button. Each change also arrives as a `buttons` event. */
+  buttons(): Promise<import('./button').ButtonCard[]>
+  /** Asks the agent that did a finished job for its steps. `replaces`: the button this one takes the place of. */
+  keepButton(o: { chatId: string; accountId: string; turnId: string; replaces?: string }): Promise<{ ok: true; id: string } | { ok: false; why: string }>
+  /** What stands against these inputs, before anything runs; null when nothing does. */
+  checkButton(id: string, inputs: Record<string, string>): Promise<string | null>
+  runButton(id: string, inputs: Record<string, string>): Promise<import('./button').ButtonAnswer>
+  stopButton(id: string): Promise<void>
+  /** The team does what a run could not: the id of its chat. */
+  handButton(id: string, runId: string): Promise<string | null>
+  buttonSteps(id: string): Promise<{ name: string; text: string }[]>
+  renameButton(id: string, name: string): Promise<void>
+  removeButton(id: string): Promise<void>
   /** Watches: jobs Ensemble runs by itself. Each change also arrives as a `watches` event. */
   watches(): Promise<import('./watches').Watch[]>
   /** Makes a watch, or changes one (`input.id`). The window speaks for the user: it may turn on a watch an agent made, and make a 'command' watch. */

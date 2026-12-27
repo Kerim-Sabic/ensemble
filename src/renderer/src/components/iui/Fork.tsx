@@ -1,6 +1,6 @@
 // A choice while the work goes on (src/shared/fork.ts). Small, never in the way, and clearly no question that holds
 // anything: it says first what the team goes on with. One press picks, now or tomorrow.
-import { memo, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import { forkNow, type Fork as ForkData } from '@shared/fork'
 import type { Item } from '@shared/types'
@@ -16,29 +16,47 @@ const isPicture = (p: string): boolean => !/\.html?$/i.test(p)
 /** A page is laid out at this size and shown small, as it would look. */
 const PAGE = { w: 960, h: 600 }
 
-function Look({ item, chatId, at }: { item: ForkItem; chatId: string; at: number }) {
+/** A picture may still be on its way to the disk when the card comes: looked at again after these, then the card goes without it. */
+const AGAIN = [1500, 6000]
+
+/** One option as it looks. A calm empty place until it is there; `lost` when it cannot be shown, and the card has no picture then. */
+function Look({ item, chatId, at, lost }: { item: ForkItem; chatId: string; at: number; lost(at: number): void }) {
   const look = item.options[at].look!
   const [box, width] = useWidth<HTMLDivElement>()
   const [ref, near] = useNear<HTMLDivElement>(300)
-  const [html, setHtml] = useState<string | null | undefined>(undefined)
-  const [gone, setGone] = useState(false)
+  const [html, setHtml] = useState('')
+  const [there, setThere] = useState(false)
+  const [turn, setTurn] = useState(0)
+  const wait = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(wait.current), [])
+  const failed = useCallback((): void => {
+    clearTimeout(wait.current)
+    if (turn >= AGAIN.length) lost(at)
+    else wait.current = setTimeout(() => setTurn(turn + 1), AGAIN[turn])
+  }, [turn, at, lost])
   useEffect(() => {
     if (!near || isPicture(look)) return
     let live = true
-    void api.forkPage(chatId, item.id, at).then((h) => live && setHtml(h), () => live && setHtml(null))
+    void api.forkPage(chatId, item.id, at).then((h) => live && (h?.trim() ? setHtml(h) : failed()), () => live && failed())
     return () => void (live = false)
-  }, [near, look, chatId, item.id, at])
+  }, [near, look, chatId, item.id, at, failed])
   return (
-    <div ref={ref} className="overflow-hidden rounded-[8px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]" style={{ aspectRatio: `${PAGE.w} / ${PAGE.h}` }} aria-hidden>
+    <div ref={ref} className="overflow-hidden rounded-[8px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]" style={{ aspectRatio: `${PAGE.w} / ${PAGE.h}` }} data-look={there || html ? 'there' : 'coming'} aria-hidden>
       <div ref={box} className="pointer-events-none relative size-full overflow-hidden">
-        {!near ? null : isPicture(look) && !gone ? (
-          <img src={api.fileUrl(look)} alt="" onError={() => setGone(true)} className="size-full object-cover" />
-        ) : html ? (
+        {near && isPicture(look) && (
+          <img
+            key={turn}
+            src={`${api.fileUrl(look)}${turn ? `?again=${turn}` : ''}`}
+            alt=""
+            onLoad={(e) => (e.currentTarget.naturalWidth ? setThere(true) : failed())}
+            onError={failed}
+            className={cn('size-full object-cover transition-opacity duration-200', !there && 'opacity-0')}
+          />
+        )}
+        {html && (
           <div style={{ width: PAGE.w, height: PAGE.h, transform: `scale(${width / PAGE.w})`, transformOrigin: '0 0' }} inert>
-            <PagePreview html={html} onNote={() => undefined} />
+            <PagePreview html={html} onNote={() => undefined} quiet />
           </div>
-        ) : (
-          <div className="flex size-full items-center justify-center text-[12px] text-ink-3">{html === undefined && !gone ? <Spinner /> : 'No preview'}</div>
         )}
       </div>
     </div>
@@ -50,7 +68,9 @@ export const ForkCard = memo(function ForkCard({ item, chatId, accountId }: { it
   const [busy, setBusy] = useState<number | null>(null)
   const [open, setOpen] = useState(!item.own && item.picked == null)
   const now = item.picked ?? item.favourite
-  const looks = item.options.some((o) => o.look)
+  const [gone, setGone] = useState<readonly number[]>([])
+  const lost = useCallback((i: number) => setGone((was) => (was.includes(i) ? was : [...was, i])), [])
+  const looks = item.options.some((o, i) => o.look && !gone.includes(i))
   const pick = async (i: number): Promise<void> => {
     if (busy != null || i === item.picked) return
     setBusy(i)
@@ -88,7 +108,7 @@ export const ForkCard = memo(function ForkCard({ item, chatId, accountId }: { it
               onClick={() => (i === now && item.picked != null ? setOpen(false) : void pick(i))}
               className={cn('flex min-w-0 flex-col gap-2 rounded-[11px] p-2 text-left transition-shadow enabled:hover:bg-hover', i === now ? 'shadow-[inset_0_0_0_1.5px_var(--ink)]' : 'shadow-[inset_0_0_0_1px_var(--line-2)]')}
             >
-              {o.look && <Look item={item} chatId={chatId} at={i} />}
+              {o.look && !gone.includes(i) && <Look item={item} chatId={chatId} at={i} lost={lost} />}
               <span className="px-1 pb-0.5">
                 <span className="flex items-center gap-1.5 text-[13.5px] leading-snug font-medium text-ink">
                   <span className="min-w-0 [overflow-wrap:anywhere]">{o.label}</span>

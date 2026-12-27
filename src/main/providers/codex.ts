@@ -8,6 +8,7 @@ import type { PermissionLevel } from '@shared/types'
 import { rateLimited, VIDEO_BOUNDS, videoBudget, videoFailure, videoReceipt, videoToolInput, videoToolKind, type VideoToolKind } from '@shared/astra'
 import { isLimitText } from '@shared/limits'
 import { IMAGE_EXT } from '@shared/tools'
+import { summaryPoint } from '../saver/codex'
 import { cleanEnv, clip, uid } from '../util'
 import { nativeSocial } from '../connectors'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
@@ -250,7 +251,7 @@ export class CodexRuntime implements AgentRuntime {
     const servers = { ...codexSocialBlocks(o), ...codexServers(o) }
     // Codex gives its models a sleep tool, and they use it to wait for a teammate's report. Reports
     // are only handed over between turns, so that waiting holds back the very thing it waits for.
-    const config = { ...codexConfig(servers, nativeVideo), ...(o.speed ? { service_tier: o.speed } : {}) } as unknown as CodexOptions['config']
+    const config = { ...codexConfig(servers, nativeVideo), ...(o.saver ? summaryPoint(codexHome(o.configDir)) : {}), ...(o.speed ? { service_tier: o.speed } : {}) } as unknown as CodexOptions['config']
     const codex = new Codex({
       env: withTemp(codexEnv(o.configDir), o.temp),
       ...(o.executable ? { codexPathOverride: o.executable } : {}),

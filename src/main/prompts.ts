@@ -1,5 +1,6 @@
 import type { Account, ModelOption, WorkMode } from '@shared/types'
 import { IUI_BRIEFING } from './iui'
+import { duoBriefing } from '@shared/duo'
 import { sharedBriefing } from '@shared/rooms'
 import { SMALL_TALK, taskRoute, taskWords, type TaskProfile, type TaskRoute } from '@shared/taskfit'
 import type { AcceptStep, Surface } from '@shared/outcome-fit'
@@ -46,7 +47,7 @@ export interface BriefingContext {
   /** The instructions of the folder the chat is filed under, when it has some. */
   project?: { name: string; text: string } | null
   /** The shared project this chat is in (joined by a code), and who else is in it. */
-  shared?: { name: string; people: string[] } | null
+  shared?: { name: string; people: string[]; space?: boolean } | null
   /** The app started this chat by itself (a watch) and nobody is watching it. */
   unattended?: boolean
   /** The skills library as this chat sees it: the lines that fit (already within the fixed budget) and how many active skills there are. Absent when there are none. */
@@ -379,7 +380,7 @@ function unattendedSection(ctx: BriefingContext): string {
 }
 
 function sharedSection(ctx: BriefingContext): string {
-  return ctx.shared ? `\n\n${sharedBriefing(ctx.shared.name, ctx.shared.people)}` : ''
+  return ctx.shared ? `\n\n${(ctx.shared.space ? duoBriefing : sharedBriefing)(ctx.shared.name, ctx.shared.people)}` : ''
 }
 
 function memorySection(ctx: BriefingContext): string {

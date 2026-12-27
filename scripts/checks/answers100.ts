@@ -174,6 +174,23 @@ const checks: Checks = async (c) => {
     const answer = String(await give('Look of the page'))
     c.check('offered: the agent is told at once to go on, and is still at work', Date.now() - t0 < 1000 && /Go on with “Calm”/.test(answer) && session.busy, answer)
     c.check('a picture from outside the chat’s folder is not shown', /outside\.png/.test(answer) && !forks()[0].options[1].look)
+    // What a card can show, and what it cannot: a page brings the pictures beside it, never one from outside, and a file that is gone, empty or too large is no page.
+    const site = path.join(c.work, `look-${Date.now()}`)
+    fs.mkdirSync(site, { recursive: true })
+    const px = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+    fs.writeFileSync(path.join(site, 'a b.png'), px)
+    fs.writeFileSync(path.join(path.dirname(c.work), 'beyond.png'), px)
+    const pageOf = (html: string): string => { const f = path.join(site, 'p.html'); fs.writeFileSync(f, html); return f }
+    const at = { ...forks()[0], id: 'look', options: [{ label: 'x', look: fs.realpathSync(pageOf('<img src="a%20b.png"><div style="background:url(\'a%20b.png?v=2\')"></div><img src="../../beyond.png"><img src="https://example.com/x.png">')) }, { label: 'y' }] } as Fork
+    session.items.push(at)
+    const page = String(await hub.forks.page(chat.id, 'look', 0))
+    c.same('a page on a card has the pictures beside it in it, none from outside the folder', [page.match(/data:image\/png;base64/g)?.length, /src="\.\.\/\.\.\/beyond\.png"/.test(page), /https:\/\/example/.test(page)], [2, true, true])
+    pageOf('x'.repeat(300_001))
+    const large = await hub.forks.page(chat.id, 'look', 0)
+    fs.rmSync(site, { recursive: true, force: true })
+    fs.rmSync(path.join(path.dirname(c.work), 'beyond.png'), { force: true })
+    c.same('a page that is too large, or gone since, is no page: the card goes without', [large, await hub.forks.page(chat.id, 'look', 0)], [null, null])
+    session.items.splice(session.items.indexOf(at), 1)
     c.check('the card is no question and no permission: nothing waits', forks().length === 1 && !hub.openChat(chat.id).items[lead.id].some((i) => (i.kind === 'permission' || i.kind === 'question') && i.status === 'pending') && session.state.phase !== 'waiting')
     const told: string[] = []
     const real = session.nudge.bind(session)

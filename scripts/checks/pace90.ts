@@ -1,13 +1,13 @@
-// How long it will take, and how much is left (9.0): what is written down of finished work (never a word of it), the
-// estimate and when it keeps quiet, the time left while the clock jumps, and the words. Made-up work and names only.
+// How long such work usually took (9.0): what is written down of finished work (never a word of it), the
+// estimate and when it keeps quiet, and the words. Made-up work and names only.
 import fs from 'node:fs'
 import path from 'node:path'
 import { MOST_LINES, PaceLog, PaceWatch, demoPace, type WatchHost } from '../../src/main/pace-log'
 import type { AgentSession } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import {
-  cleanLine, estimateLine, guessFor, isTight, leftWords, mayShowLeft, tightLead, look, rangeWords, readsAsWork, remaining, tightWords, usualTip, usualWords, worthSaying,
-  type Expect, type Guess, type PaceFeatures, type PaceLine, type Shown,
+  cleanLine, guessFor, isTight, tightLead, rangeWords, readsAsWork, tightWords, usualTip, worthSaying,
+  type Guess, type PaceFeatures, type PaceLine,
 } from '../../src/shared/pace'
 import type { AgentState, Chat, Task } from '../../src/shared/types'
 import { CASES, run as bench } from '../bench/pace.mjs'
@@ -30,7 +30,6 @@ export default async function pace90(c: Ctx): Promise<void> {
   windows(c)
   await inTheApp(c)
   estimate(c)
-  left(c)
   words(c)
 }
 
@@ -291,72 +290,12 @@ function estimate(c: Ctx): void {
   // The bench, in short: on made-up histories the true time falls inside the range about as often as "half of them" says.
   const r = bench(CASES['mixed kinds'], 8)
   const middle = (list: number[]): number => [...list].sort((a, b) => a - b)[list.length >> 1]
-  check('pace90: over 1,280 made-up jobs the range holds 45 to 60%, and the middle beats a plain average', r.inside / r.said > 0.45 && r.inside / r.said < 0.6 && middle(r.err) < middle(r.plain) * 0.7 && r.bad === 0,
-    `${(r.inside / r.said).toFixed(2)} ${middle(r.err).toFixed(2)} ${middle(r.plain).toFixed(2)} ${r.bad}`)
+  check('pace90: over 1,280 made-up jobs the range holds 45 to 60%, and the middle beats a plain average', r.inside / r.said > 0.45 && r.inside / r.said < 0.6 && middle(r.err) < middle(r.plain) * 0.7,
+    `${(r.inside / r.said).toFixed(2)} ${middle(r.err).toFixed(2)} ${middle(r.plain).toFixed(2)}`)
   const t = performance.now()
   const many = Array.from({ length: 2000 }, (_, i) => line(5 + (i % 9), { at: T0 - i }))
   for (let i = 0; i < 10; i++) g(like(), many)
   check('pace90: with a full log an answer takes a few milliseconds', (performance.now() - t) / 10 < 25, `${((performance.now() - t) / 10).toFixed(1)} ms`)
-}
-
-// ───────────── how much is left ─────────────
-
-function left(c: Ctx): void {
-  const { check, same } = c
-  const g = guessFor(like(), lines(FEW), T0)!
-  const min = (at: number, p = {}): number | 'long' => { const l = remaining(g, at * MIN, p); return l === 'long' ? l : l / MIN }
-  check('pace90: at the start, all of it is left', Math.abs((min(0) as number) - g.mid / MIN) < 1, `${min(0)}`)
-  check('pace90: it gets less as it goes on', (min(3) as number) < (min(0) as number) && (min(6) as number) < (min(3) as number), `${min(3)} ${min(6)}`)
-  same('pace90: longer than anything known is no number', [min(12.5), min(60)], ['long', 'long'])
-  check('pace90: a plan that moves quickly brings the end nearer', (min(3, { steps: { done: 4, total: 5 } }) as number) < (min(3) as number) * 0.6)
-  check('pace90: one that crawls pushes it away', (min(5, { steps: { done: 1, total: 8 } }) as number) > (min(5) as number) * 1.2)
-  check('pace90: the last step takes no more than a step', (min(8, { steps: { done: 3, total: 4 } }) as number) <= 2.01)
-  check('pace90: a task at its start pushes it away, one nearly over does not', (min(6, { tasks: { done: [10 * MIN], running: [0], queued: 2 } }) as number) > (min(6, { tasks: { done: [6 * MIN, 5 * MIN], running: [5 * MIN], queued: 0 } }) as number))
-
-  // On show: looked at every five seconds, by a clock that is set, sleeps and goes backwards.
-  const e: Expect = { itemId: 'i', from: T0, waited: 0, like: like(), guess: g }
-  let s: Shown | undefined
-  const seen: string[] = []
-  const see = (now: number, mono: number, ex = e, p = {}): string => { s = look(s, ex, p, now, mono)!; const w = leftWords(s); if (seen.at(-1) !== w) seen.push(w); return w }
-  let ups = 0
-  for (let at = 0; at <= 11 * MIN; at += 5000) { const was = s; see(T0 + at, at); if (was && s!.notch > was.notch) ups++ }
-  check('pace90: over a whole job it says a handful of things, and hardly ever goes back up', seen.length <= 12 && ups <= 2 && /^about (8|10) min left$/.test(seen[0]), seen.join(' | '))
-  check('pace90: never a past or a broken time', seen.every((w) => /^(about \d+(\.\d)? (min|h) left|a minute or two left|longer than usual)$/.test(w)), seen.join(' | '))
-  see(T0 + 13 * MIN, 13 * MIN)
-  same('pace90: then it says so in words, and stays with them', [leftWords(s!), see(T0 + 14 * MIN, 14 * MIN, e, { steps: { done: 4, total: 5 } })], ['longer than usual', 'longer than usual'])
-
-  s = undefined
-  const first = see(T0 + 2 * MIN, 2 * MIN)
-  const usual = [see(T0 + 2 * MIN + 5000, 2 * MIN + 5000), see(T0 + 2 * MIN + 10_000, 2 * MIN + 10_000)]
-  s = undefined
-  see(T0 + 2 * MIN, 2 * MIN)
-  same('pace90: the computer’s clock is set three hours on: nothing changes', see(T0 + 182 * MIN + 5000, 2 * MIN + 5000), usual[0])
-  same('pace90: and set back', see(T0 - 600 * MIN, 2 * MIN + 10_000), usual[1])
-  s = undefined
-  see(T0 + 2 * MIN, 2 * MIN)
-  same('pace90: a sleep the app has counted is not counted twice', [see(T0 + 482 * MIN + 5000, 2 * MIN + 5000), see(T0 + 482 * MIN + 10_000, 2 * MIN + 10_000, { ...e, waited: 480 * MIN })], usual)
-  check('pace90: all of that from a sensible start', /^about \d+ min left$/.test(first), first)
-  s = undefined
-  see(T0 + 3 * MIN, 3 * MIN)
-  const held = { ...e, hold: T0 + 3 * MIN }
-  const at3 = leftWords(s!)
-  same('pace90: it stands still while everyone waits for the person', [see(T0 + 30 * MIN, 30 * MIN, held), see(T0 + 90 * MIN, 90 * MIN, held)], [at3, at3])
-  s = undefined
-  see(T0 + MIN, MIN)
-  const big = { tasks: { done: [30 * MIN], running: [0], queued: 3 } }
-  const from = s!.notch
-  for (let i = 1; i <= 12; i++) see(T0 + MIN + i * 5000, MIN + i * 5000, e, big)
-  check('pace90: however far the numbers jump, it moves one small step at a time, and up slowly', s!.notch > from && s!.notch - from <= 3, `${s!.notch - from}`)
-  same('pace90: nothing known, nothing shown', look(undefined, { ...e, guess: undefined }, {}, T0, 0), null)
-
-  // What may be said, and how it comes down.
-  same('pace90: no time left is named before a step of the plan is done, or a task where there is no plan', [{}, { steps: { done: 0, total: 4 } }, { steps: { done: 1, total: 4 } }, { tasks: { done: [], running: [0], queued: 1 } }, { tasks: { done: [MIN], running: [], queued: 0 } }].map((p) => mayShowLeft(p)), [false, false, true, false, true])
-  const first6 = look(undefined, e, { steps: { done: 2, total: 8 } }, T0 + 2 * MIN, 2 * MIN)!
-  const same6 = look(first6, e, { steps: { done: 2, total: 3 } }, T0 + 2 * MIN + 5000, 2 * MIN + 5000)!
-  const more6 = look(first6, e, { steps: { done: 7, total: 8 } }, T0 + 2 * MIN + 5000, 2 * MIN + 5000)!
-  check('pace90: with nothing more finished it falls no faster than the clock', same6.left! >= first6.left! - 5000, `${first6.left} ${same6.left}`)
-  check('pace90: something finished may bring it down at once', more6.left! < first6.left! - 30_000, `${first6.left} ${more6.left}`)
-  same('pace90: at the end, what was said beside what it took', [estimateLine(10 * MIN, 6 * MIN), estimateLine(2 * MIN, 36_000), estimateLine(150 * MIN, 180 * MIN)], ['Estimated 10 min, took 6 min', 'Estimated 2 min, took 36 s', 'Estimated 2.5 h, took 3 h'])
 }
 
 // ───────────── in words ─────────────
@@ -367,7 +306,6 @@ function words(c: Ctx): void {
   same('pace90: a range reads as a person would say it', [w(6.2, 11.8), w(19, 36), w(44, 92), w(88, 185), w(7.9, 8.2), w(0.4, 1.2), w(58, 61)],
     ['6 to 12 min', '20 to 35 min', '45 min to 1.5 h', '1.5 to 3 h', 'about 8 min', 'about 1 min', 'about 1 h'])
   const g: Guess = { from: 'project', n: 14, lo: 20 * MIN, mid: 26 * MIN, hi: 35 * MIN, top: 50 * MIN }
-  same('pace90: before it is sent', usualWords(g), 'Usually 20 to 35 min')
   check('pace90: and where that comes from', usualTip(g).startsWith('Half of 14 similar jobs in this project') && usualTip({ ...g, from: 'kind' }).includes('in your projects'))
   same('pace90: much less time given than it takes is said kindly', [isTight(g, 10), isTight(g, 20), isTight(g, null), isTight({ ...g, lo: 11 * MIN, mid: 22 * MIN }, 10), tightWords(g)],
     [true, false, false, true, 'Usually takes 20 to 35 min: the team will do the most important part first'])

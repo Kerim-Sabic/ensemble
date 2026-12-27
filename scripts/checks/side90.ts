@@ -163,10 +163,12 @@ async function whileItWorks(c: Ctx): Promise<void> {
   await pause(80)
   const before = shown(b)
   const spent = JSON.stringify(b.chat.usage || null)
+  ;(b.hub as Any).claudeNotes = () => true
   b.hub.side.ask(b.chat.id, 'What is left?')
   const a = Answers.last
   same('side90: while the lead writes: a copy of its conversation, on its model, reading only', [a.o.resumeId, a.o.forkSession, a.o.permission, !!a.o.side, a.o.effort, b.turn().status, b.turn().how], ['talk-1', true, 'ask', true, a.o.effort, 'answering', 'copy'])
-  check('side90: the copy has the same briefing and tools listed as the lead, so what it read is reused', a.o.briefing === (b.hub as Any).brief(b.chat, b.lead, true, b.s.coding) && a.o.tools.length === (b.hub as Any).toolsFor(b.s).length)
+  check('side90: the copy has the same briefing and tools listed as the lead, so what it read is reused', a.o.briefing === (b.hub as Any).brief(b.chat, b.lead, true, b.s.coding) && a.o.tools.length === (b.hub as Any).everyTool(b.s).length)
+  same('side90: and Claude Code’s own notes rest for it as they do for the lead: other words at the start would have all of it read again', a.o.ownNotes, true)
   check('side90: the question comes with the plan and who is at work', /1 of 3 steps done/.test(b.facts()) && /not started: Test them/.test(b.facts()) && b.facts().includes(`- ${b.lead.name}: `), b.facts())
   a.words('Two steps ', 'are ', 'left.')
   await until('the words are shown', () => b.turn().answer === 'Two steps are left.', 2000)

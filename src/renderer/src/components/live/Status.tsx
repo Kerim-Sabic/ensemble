@@ -2,27 +2,15 @@
 // say it with the same parts, so the two can never tell different stories.
 
 import type { Account, AgentState, Item } from '@shared/types'
+import { farShort, farWords } from '@shared/standing'
 import { useStore } from '@/store'
 import { planFrom } from '@/lib/derive'
 import { cn } from '@/lib/util'
 import { labelOf } from '@/lib/scene'
-import { usePaceLeft } from '@/lib/pace'
+import { useStanding } from '@/lib/standing'
 import { Since } from '../team/parts'
 import { Counts, useScene } from './AgentWindow'
 import { TimeLeft } from './TimeLeft'
-
-/** The steps of the present plan as "done|all|the step under way", or nothing. Read from the last request on. */
-export function planLine(items: Item[]): string {
-  let from = Math.max(0, items.length - 800)
-  for (let i = items.length - 1; i >= from; i--) {
-    const it = items[i]
-    if (it.kind === 'user' && !it.steered && !it.queued && !it.withdrawn) from = i
-  }
-  const plan = planFrom(items.slice(from))
-  if (plan.length < 2) return ''
-  const now = plan.find((s) => s.status === 'in_progress')
-  return `${plan.filter((s) => s.status === 'completed').length}|${plan.length}|${now ? now.active || now.text : ''}`
-}
 
 /** "Claude 3 · Writing Pricing.tsx +42" for a lone agent: its task, and what it is on, from its window where that knows more than its last word. */
 export function Alone({ chatId, run, account, task }: { chatId: string; run: AgentState; account: Account | undefined; task?: string }) {
@@ -49,17 +37,21 @@ export function Together({ names, step }: { names: string[]; step: string }) {
 }
 
 /**
- * One time and no more: what the person asked for if they gave a time, else about how long is left, else how long it
- * has been. `paused` while everyone waits for the person.
+ * How far it is, and one time and no more: what the person asked for if they gave a time, else how long it has been.
+ * Never when it will be done: that cannot be known (src/shared/standing.ts). `paused` while everyone waits for the person.
  */
 export function OneTime({ chatId, since, paused }: { chatId: string; since?: number; paused?: boolean }) {
   const boxed = useStore((s) => {
     const box = s.chats.find((c) => c.id === chatId)?.timeBox
     return !!box && !box.ended
   })
-  const left = usePaceLeft(chatId)
-  if (paused) return left && !boxed ? <span className="ld-time" title="The time left stands still while it waits for you">{left.text}, paused</span> : null
-  if (boxed) return <TimeLeft chatId={chatId} />
-  if (left) return <span className="ld-time pace-left" title={left.tip} tabIndex={0}>{left.text}</span>
-  return since ? <span className="ld-time" title="How long this has been going on"><Since at={since} /></span> : null
+  const far = useStanding(chatId)?.far
+  const done = far && <span className="ld-time" title={farWords(far)} tabIndex={0}>{farShort(far)}</span>
+  if (paused) return done || null
+  return (
+    <>
+      {done}
+      {boxed ? <TimeLeft chatId={chatId} /> : since ? <span className="ld-time" title="How long this has been going on"><Since at={since} /></span> : null}
+    </>
+  )
 }

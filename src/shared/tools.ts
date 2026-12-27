@@ -156,6 +156,21 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'team', doing: 'Messaging', done: 'Messaged', target: str(i.to) }
       case 'ask':
         return { icon: 'team', doing: 'Asking', done: 'Asked', target: str(i.to) }
+      case 'shared_work': {
+        const file = baseName(str(i.file))
+        if (i.do === 'offer') return { icon: 'team', doing: 'Handing over to the other person', done: 'Handed over to the other person', target: oneLine(str(i.title), 60) }
+        if (i.do === 'claim') return { icon: 'team', doing: 'Taking a part', done: 'Took a part', target: oneLine(str(i.part), 60) }
+        if (i.do === 'done') return { icon: 'team', doing: 'Ticking off a part', done: 'Ticked off a part', target: oneLine(str(i.part), 60) }
+        if (i.do === 'clash') return { icon: 'note', doing: 'Comparing both versions', done: 'Compared both versions', target: file }
+        if (i.do === 'solve') return { icon: 'edit', doing: 'Proposing a version for both', done: 'Proposed a version for both', target: file }
+        return { icon: 'team', doing: 'Looking at the shared work', done: 'Looked at the shared work', target: '' }
+      }
+      case 'shared_project_message':
+        return { icon: 'team', doing: "Writing to the other person's team", done: "Wrote to the other person's team", target: '' }
+      case 'shared_memory_save':
+        return { icon: 'note', doing: 'Saving a shared note', done: 'Saved a shared note', target: oneLine(str(i.title), 60) }
+      case 'shared_memory_search':
+        return { icon: 'note', doing: 'Looking through the shared notes', done: 'Looked through the shared notes', target: oneLine(str(i.query), 60) }
       case 'cancel_task':
         return { icon: 'team', doing: 'Cancelling a task', done: 'Cancelled a task', target: str(i.id) }
       case 'task_status':

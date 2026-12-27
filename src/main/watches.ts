@@ -76,6 +76,8 @@ export interface WatchHost {
   handTo(w: Watch, title: string, body: string, accountId: string): Promise<string | undefined>
   /** A team chat a watch started is still working: watches hand over one at a time, so the next finding is told, not handed. */
   teamBusy?(): boolean
+  /** Presses a kept button with what is new since the last time. No model looks; what does not fit is said, or handed to the team. */
+  button?(id: string, signal: AbortSignal): Promise<{ state: 'nothing' } | { state: 'done'; title: string; body: string } | { state: 'handed'; title: string; body: string } | { state: 'failed'; why: string }>
   /** GitHub, read only (src/main/github.ts). */
   github: { list(q: { cwd?: string | null; address?: string | null }): Promise<GhList> }
   /** Overrides for the demo and the checks. */
@@ -91,6 +93,8 @@ interface Store {
 
 /** The most kept in the inbox; done items go first. */
 const INBOX_KEPT = 300
+/** A button may work longer than a look: its scripts read and write real files. */
+const BUTTON_RUN_MS = 15 * 60_000
 /** How late a due time may be before it counts as missed. */
 const LATE_MS = 10 * 60_000
 /** When the user's own work is running, a run waits this long and tries again (a few times at most). */
@@ -293,6 +297,7 @@ export class Watches {
       prompt,
       trigger,
       cwd: input.cwd || undefined,
+      ...(by === 'user' && input.button ? { button: String(input.button) } : {}),
       account: input.account || 'auto',
       hours,
       onFind: input.onFind === 'team' ? 'team' : 'tell',
@@ -454,9 +459,10 @@ export class Watches {
     this.busyTries.delete(w.id)
     const abort = new AbortController()
     this.aborts.add(abort)
-    const limit = setTimeout(() => abort.abort(), WATCH_RUN_MS)
+    const limit = setTimeout(() => abort.abort(), w.button ? BUTTON_RUN_MS : WATCH_RUN_MS)
     limit.unref?.()
     try {
+      if (w.button) return await this.press(w, t0, abort.signal, stale)
       // First step: look and compare, with no model.
       const look = await this.look(w, abort.signal)
       if (stale()) return 'stale'
@@ -531,6 +537,27 @@ export class Watches {
       clearTimeout(limit)
       this.aborts.delete(abort)
     }
+  }
+
+  /** Its button, pressed by the clock: saved steps, so no allowance is asked for unless the team has to take over. */
+  private async press(w: Watch, t0: number, signal: AbortSignal, stale: () => boolean): Promise<WatchOutcome | 'stale'> {
+    const r = await this.host.button?.(w.button!, signal)
+    if (stale()) return 'stale'
+    if (!r || r.state === 'failed') throw new Error(r?.why || 'Its button is not there any more.')
+    w.failures = 0
+    const ms = this.now - t0
+    if (r.state === 'nothing') {
+      this.record(w, { at: t0, ms, outcome: 'quiet', note: 'Nothing new to do it with.' })
+      return 'quiet'
+    }
+    const item = this.add({ kind: r.state === 'done' ? 'found' : 'needs-you', ref: `button:${w.id}:${t0}`, watchId: w.id, title: r.title, body: r.body })
+    const handoff = r.state === 'handed' && w.onFind === 'team' ? await this.handTo(w, r.title, r.body) : undefined
+    if (handoff && item) {
+      item.chatId = handoff.chatId
+      this.inboxChanged()
+    }
+    this.record(w, { at: t0, ms, outcome: handoff ? 'handed' : 'found', note: r.title, ...(handoff ? { chatId: handoff.chatId, teamAccountId: handoff.accountId } : {}) })
+    return handoff ? 'handed' : 'found'
   }
 
   private async handTo(w: Watch, title: string, body: string): Promise<{ chatId: string; accountId: string } | undefined> {
