@@ -14,7 +14,7 @@ export type Moved = { ok: true; job: Job } | { ok: false; why: string }
 /** Fields anyone may write. State, rights and what a job belongs to have calls of their own. */
 export type JobPatch = Partial<Pick<Job, 'title' | 'cause' | 'away' | 'limits' | 'points' | 'parts' | 'asides' | 'result' | 'starts' | 'did' | 'log' | 'spare'>>
 
-const logged = (job: Job, text: string): NonNullable<Job['log']> => [...(job.log || []).slice(-59), { at: Date.now(), text }]
+const logged = (job: Job, text: string, look?: string): NonNullable<Job['log']> => [...(job.log || []).slice(-59), { at: Date.now(), text, ...(look ? { look } : {}) }]
 
 const NO_ROOM = 'It could not be written down, so it was not done. Check the free space on this drive.'
 const failed = (e: unknown): string => {
@@ -240,9 +240,9 @@ export class Jobs {
   }
 
   /** One line of what it came through. */
-  note(id: string, text: string): Moved {
+  note(id: string, text: string, look?: string): Moved {
     const job = this.get(id)
-    return job ? this.set(id, { log: logged(job, text) }) : { ok: false, why: 'There is no such job.' }
+    return job ? this.set(id, { log: logged(job, text, look) }) : { ok: false, why: 'There is no such job.' }
   }
 
   /**

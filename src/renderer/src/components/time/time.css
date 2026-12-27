@@ -43,6 +43,8 @@
 .tm-what b { min-width: 0; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
 .tm-when { flex: none; font-size: 12px; white-space: nowrap; }
 .tm-about { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; white-space: nowrap; }
+.tm-both { flex: 0 1 auto; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.tm-both:hover { color: var(--ink); }
 .tm-beside { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; font-weight: 500; white-space: nowrap; color: var(--ink-2); }
 .tm-beside:hover { background: var(--hover); color: var(--ink); }
 .tm-beside[aria-pressed='true'] { background: var(--active); color: var(--ink); }
