@@ -712,8 +712,9 @@ export class Space {
     const title = cleanName(o.title, 120)
     if (!title) return 'A piece needs a title: what is finished, in a few words.'
     if (!o.first && !(await this.standsRight())) return 'This folder is on another line of the project than when you began working together. Go back to it first.'
-    const { tree } = await this.box.snapshot()
-    const { go, left } = await this.box.allowed(await this.box.changes(s.mark, tree))
+    const { tree, left: aside } = await this.box.snapshot()
+    const { go, left: more } = await this.box.allowed(await this.box.changes(s.mark, tree))
+    const left = [...new Map([...aside, ...more].map((l) => [l.path, l])).values()]
     const want = (o.files || []).map((f) => cleanPath(f).replace(/\/+$/, '')).filter(Boolean)
     const only = o.only && new Set(o.only)
     const prefix = this.box.project!.prefix
