@@ -66,10 +66,11 @@ export class Things {
     return (await Promise.all(ids.map((id) => this.one(id).catch(() => null)))).filter((t): t is Thing => !!t)
   }
 
-  one(chatId: string): Promise<Thing | null> {
+  /** `anew`: something has changed since, so an answer on its way, which may still say "at work", will not do. */
+  one(chatId: string, anew = false): Promise<Thing | null> {
     const now = this.going.get(chatId)
-    if (now) return now
-    const run = this.read(chatId).finally(() => this.going.delete(chatId))
+    if (now && !anew) return now
+    const run: Promise<Thing | null> = (now ? now.catch(() => null).then(() => this.read(chatId)) : this.read(chatId)).finally(() => { if (this.going.get(chatId) === run) this.going.delete(chatId) })
     this.going.set(chatId, run)
     return run
   }
@@ -79,9 +80,11 @@ export class Things {
     if (!chat) return null
     const busy = this.host.busy(chatId)
     const lead = this.host.lead(chat)
-    const [shown, written] = await Promise.all([this.host.made(chatId).then((s) => s || []), this.host.writtenAt(chatId)])
+    const [shown, recorded] = await Promise.all([this.host.made(chatId).then((s) => s || []), this.host.writtenAt(chatId)])
     const held = lead && this.host.rows(chatId, lead.id)
-    const key = [chat.title, chat.updatedAt, busy, chat.recovery?.at || 0, chat.toReview?.n || 0, chat.repair?.at || 0, written, held?.length ?? -1, ...shown.map((s) => `${s.id}.${s.version}.${s.at}.${s.versions?.at(-1)?.looked || 0}.${s.versions?.at(-1)?.look || ''}`)].join('|')
+    // The rows and the start of a table or a text are read from the file, and the file may be another by now.
+    const written = shown.filter((s) => s.full && (s.kind === 'table' || s.kind === 'document')).slice(-3).map((s) => fs.promises.stat(s.full!).then((x) => x.mtimeMs, () => 0))
+    const key = [...(await Promise.all(written)), chat.title, chat.updatedAt, busy, chat.recovery?.at || 0, chat.toReview?.n || 0, chat.repair?.at || 0, recorded, held?.length ?? -1, ...shown.map((s) => `${s.id}.${s.version}.${s.at}.${s.versions?.at(-1)?.looked || 0}.${s.versions?.at(-1)?.look || ''}`)].join('|')
     const had = this.kept.get(chatId)
     if (had?.key === key) return had.thing
 
@@ -152,11 +155,16 @@ export class Things {
     else if (ev.type === 'item' && (ev.item.kind === 'turn' || (ev.item.kind === 'user' && !ev.item.queued))) this.soon(ev.chatId)
   }
 
+  /** Something no event tells of: the app has finished looking, or has made the thing anew itself. */
+  again(chatId: string): void {
+    if (!this.over) this.soon(chatId)
+  }
+
   private soon(chatId: string): void {
     if (this.timers.has(chatId)) return
     const t = setTimeout(() => {
       this.timers.delete(chatId)
-      void this.one(chatId).then((thing) => {
+      void this.one(chatId, true).then((thing) => {
         const said = JSON.stringify(thing)
         if (this.over || this.told.get(chatId) === said) return
         this.told.set(chatId, said)

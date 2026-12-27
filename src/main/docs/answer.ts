@@ -26,10 +26,11 @@ function link(d: Known, p: Place, before: string): string {
   const said = p.kind === 'part' && !p.file ? (p.page ? `page ${p.page}` : p.name ? label(p.name).slice(0, 50) : '') : placeWords(at)
   return `[${label([name(d.path), said].filter(Boolean).join(', '))}](${docHref(before + d.path, at)})`
 }
+/** What else is said of it. A name or a title that holds a link of its own does not become one. */
 const under = (d: Known, p: Place): string => [
   /%/.test(docHref(d.path, {})) && line(d.path, 200), d.title && d.title !== name(d.path) && `"${line(d.title, 100)}"`, d.from && `from ${line(d.from, 80)}`, d.date && line(d.date, 30),
   p.name && p.kind !== 'sheet' && `under "${line(p.name, 100)}"`,
-].filter(Boolean).join(' · ')
+].filter(Boolean).join(' · ').replace(/\](?=[([])/g, '] ')
 
 /** As much of a passage as fits, around the sentence that counts. */
 function part(p: Passage & { mark?: string }, most = PASSAGE): string {
