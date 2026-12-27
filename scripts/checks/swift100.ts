@@ -77,6 +77,9 @@ export default async function (c: Ctx): Promise<void> {
     const late = ['Later', 'Dialogs', 'ConnectorsDialog', 'ReviewDialog', 'DeliverablesDialog', 'ImportDialog', 'studio/StudioDialog', 'studio/FilmPlanner', 'cortex/BringKnowledge', 'settings/Storage', 'cortex/Editor', 'cortex/graph/CortexGraph', 'stage/Views', 'NowView', 'LibraryView', 'cortex/CortexView', 'watches/InboxView', 'away/AwayView']
     same('and without the dialogs nobody has opened', late.filter((n) => names.includes(`renderer/src/components/${n}.tsx`)), [])
     check('our own code in it stays within its measure', kB(win) <= WINDOW_KB, `${kB(win)} kB of ${WINDOW_KB}`)
+    // Fading the start page's large picture takes 12 MB of graphics memory, and keeps it: its words fade, the picture is there.
+    const front = fs.readFileSync('src/renderer/src/components/home/front.css', 'utf8')
+    same('the start page fades in its words and not its large picture', [/\.front-(?:in|main|lead|pic)\s*\{[^}]*animation:/.test(front), /\.front-words[^{]*\{ animation: home-in/.test(front)], [false, true])
     const main = reads('src/main/index.ts')
     check('and so does the main program', kB(main) <= MAIN_KB, `${kB(main)} kB of ${MAIN_KB}`)
 
