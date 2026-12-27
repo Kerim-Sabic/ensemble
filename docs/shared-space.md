@@ -38,10 +38,10 @@ How `src/main/duo` works, what it relies on, and why. The checks are in `scripts
 1. The project's Git remote, not a direct connection, is the main way: it also works when one computer is off. The direct line of 9.0 stays for notes and messages over one network.
 2. Whoever is in needs their own access to the repository. Ensemble never hands on a sign-in.
 3. No remote: one sentence, and the offer of a folder both can open (a network drive, a synced folder), or the direct line.
-4. Only a person takes a piece. Agents may put their part on the list, hand over, write, and propose a version for a clash.
+4. Only a person takes a piece. Agents may put their part on the list, hand over, write, and propose a version for a clash. When an agent edits a file the other person is at, it is told so with the answer of that edit, as information (Claude and ChatGPT agents).
 5. The project as it stands is taken without asking only in the folder that was just made for it.
 6. Up to 7 people, although it is made for two.
 7. Presence is what was last heard ("here 3m ago"), not a promise: there is no server that could know better.
 
 ## Not there yet
-A nudge over one network so news arrives in a second instead of up to 45 s; a warning at the moment an agent edits a file the other is changing (`hub.duo.about(chatId, file)` answers it, nothing asks yet); a real push to GitHub or GitLab; a Mac. Git older than 2.38 is told so in one sentence.
+A nudge over one network so news arrives in a second instead of up to 45 s; what an agent hands over waiting in the tray "Going out" until its own person presses once (until then it goes at once); a real push to GitHub or GitLab; a Mac. Git older than 2.38 is told so in one sentence.

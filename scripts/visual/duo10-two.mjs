@@ -61,7 +61,7 @@ function run(who, name, steps, on = () => {}) {
         if (m) {
           got[m[1]] = JSON.parse(m[2])
           on(m[1], got[m[1]])
-        } else if (/^\[(script error|unhandled)|page error/.test(l)) console.log(`     ${name}: ${l.trim().slice(0, 300)}`)
+        } else if (/^\[(script error|unhandled)|page error|look took/.test(l)) console.log(`     ${name}: ${l.trim().slice(0, 300)}`)
       }
     })
     p.on('exit', () => {
@@ -82,7 +82,7 @@ const say = (key, js, more = {}) => ({ js: `const v = await (async () => { ${js}
 
 // 1. Kerim: one press, one code. Then his computer goes off.
 const a1 = await run('kerim', 'a1', [
-  say('chat', `const c = await window.ensemble.createChat({ cwd: ${JSON.stringify(his)}, title: 'Website' }); await window.__ensemble.getState().openChat(c.id); window.chat = c.id; rooms({ kind: 'share', chatId: c.id }); if (!(await till(() => box(/Kerim/), 20000))) return document.querySelector('[role=dialog]').innerText; write(box(/Kerim/), 'Kerim'); return document.querySelector('[role=dialog]').innerText`, { wait: 600, shot: 'duo-1-agree.png' }),
+  say('chat', `const c = await window.ensemble.createChat({ cwd: ${JSON.stringify(his)}, title: 'Website' }); await window.__ensemble.getState().openChat(c.id); window.chat = c.id; const t = Date.now(); const l = await window.ensemble.space('look', c.id); console.warn('look took ' + (Date.now() - t) + ' ms, ok: ' + l.ok); rooms({ kind: 'share', chatId: c.id }); if (!(await till(() => box(/Kerim/), 40000))) return document.querySelector('[role=dialog]').innerText; write(box(/Kerim/), 'Kerim'); return document.querySelector('[role=dialog]').innerText`, { wait: 600, shot: 'duo-1-agree.png' }),
   say('code', `press(/Agree and get the code/); const i = await till(async () => { const i = await mine(); return i && i.code && !i.waiting ? i : null }); return i && i.code`, { wait: 1200 }),
 ])
 check('Kerim reads what goes and what stays before anything is sent', /Goes to/.test(a1.chat) && /deploy\.pem/.test(a1.chat) && /1 file you changed/.test(a1.chat), a1.chat)
