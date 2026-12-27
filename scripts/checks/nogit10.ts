@@ -478,6 +478,27 @@ async function files(c: Ctx): Promise<void> {
   for (const act of ['save', 'make', 'delete'] as const) for (let n = 0; n < steps.length; n++) await race(n, act)
   same(`files: the person saves, makes or deletes the same file at each of ${steps.length} moments of putting a part in: theirs always stays, and the rest is whole`, [lost, tried.size, steps.length >= 8], [[], steps.length * 3, true])
 
+  // The lead is woken the moment a part is in, or in the middle of it: the part keeps its own moment and can still be taken back.
+  for (const when of ['during', 'after'] as const) {
+    const dir = folder(`woken-${when}`, { 'a.txt': 'a\n', 'old.txt': 'old\n' })
+    const undo = new Undo({ dataDir: path.join(root, `woken-${when}-data`), workerFile: null, enabled: () => true, changed: () => {}, titleOf: () => 'Go on', taskOf: () => 'Build it', quietMs: 10 })
+    const wake = (): void => undo.starting({ id: 'w', cwd: dir }, { fresh: false, gather: () => ({ work: [], others: [], shared: false, turnIds: [] }) })
+    const wt = await part(dir)
+    put(wt.path, 'a.txt', 'a2\n'); put(wt.path, 'new.txt', 'n\n'); fs.rmSync(path.join(wt.path, 'old.txt'))
+    await plain.save(wt, 'x')
+    io.step = (at) => { if (when === 'during' && at === 'ready') wake() }
+    await undo.join({ id: 'w', cwd: dir }, { task: 't1', agent: 'Bo' }, async () => { const r = await plain.put(wt); return r.ok ? r.files : null }, async (f) => f)
+    io.step = () => {}
+    if (when === 'after') wake()
+    undo.turnOver('w', () => true)
+    await c.pause(60)
+    await undo.settled()
+    const tl = await undo.line('w')
+    const went = await undo.go('w', tl.moments[0].id, false, [])
+    same(`files: the lead is woken ${when} a join: the part is one moment, and can be taken back whole`, [tl.moments.map((m) => m.kind), went.ok, went.left, all(dir)], [['start', 'joined'], true, [], { 'a.txt': 'a\n', 'old.txt': 'old\n' }])
+    undo.dispose()
+  }
+
   // Nothing is left behind, and what is installed or linked is not deleted with a copy.
   for (const s of plain.list()) await plain.drop(s.key, () => false)
   same('files: clearing up takes the app’s own away and nothing else', [fs.readdirSync(path.join(root, 'files-data', 'side')), read(links, 'node_modules/tool/x.js'), read(out, 'secret.txt')], [[], 'x\n', 'theirs\n'])

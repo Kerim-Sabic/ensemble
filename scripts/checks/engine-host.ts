@@ -10,7 +10,9 @@ export function engineHost(own: Partial<EngineHost> & Pick<EngineHost, 'dataDir'
     tasks: () => [], rights: () => ({ permission: 'auto', accounts: [], folder: own.dataDir }), cut: () => [], atWork: () => 0, busy: () => false,
     wake: () => false, notice: () => {}, ask: async () => ({ decision: 'deny' }), gate: () => undefined, waitsFor: () => {}, runtime: () => null,
     begin: () => {}, next: () => {}, proven: () => {}, free: () => undefined, moveTo: () => false, sendBack: async () => ({ ok: false }), saveTask: () => true,
-    judge: none, evidence: none, results: none, storage: none, times: () => null, rows: () => [],
+    judge: none, evidence: none, results: none,
+    // A drive with room, and nobody who clears up.
+    storage: () => ({ room: async (r: { at: string }) => ({ ok: true, at: r.at, done: () => {} }), keeper: () => {} }) as never, times: () => null, rows: () => [],
     now: () => ({ busy: false, asks: [], open: false, held: false, commands: false, repairing: false, cut: false, unread: false }),
     relevel: () => {},
     // A close by the app's own update: what was going on goes on at once, without a minute to say "Not now".
