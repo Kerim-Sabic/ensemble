@@ -495,7 +495,7 @@ export interface Repair {
   fresh?: string
   /** When and how it ended, and the words of its row. */
   at?: number
-  how?: 'repaired' | 'alone' | 'checked' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
+  how?: 'repaired' | 'alone' | 'checked' | 'changed' | 'luck' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
   title?: string
   text?: string
   /** The person let it be. */
@@ -844,8 +844,8 @@ export type Item =
       text: string
       /** A one-click way out of the problem the notice describes. */
       action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[]; left?: boolean }
-      /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
-      handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
+      /** Work went from one agent or account to another: one calm line, with what went along behind a press (src/shared/handover.ts). */
+      handover?: import('./handover').HandOver
       /** What was noted in the person's own words since they last wrote: the notes' ids. `earlier`: said before this version. */
       noted?: { ids: string[]; earlier?: true }
       /**
@@ -872,6 +872,8 @@ export type Item =
       /** Which round or run this was, and out of how many when there is a limit. */
       round?: number
       max?: number
+      /** A change of lead set this off: the hand-over line beside it says so already, so the window leaves this row out. */
+      handed?: boolean
     })
   /** Something an agent made or found: a picture, or with `media` set, a sound or a video. */
   | (ItemBase & { kind: 'image'; path: string; caption?: string; media?: 'audio' | 'video' })
@@ -1806,6 +1808,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   olderClips(chatId: string, noticeId: string): Promise<ResumedClips>
   /** The clips attached to one of the person's own messages in this chat, still there and unapproved, to attach again. */
   reuseClips(chatId: string, accountId: string, itemId: string): Promise<ResumedClips>
+  /** "Fix it": the app sends the lead to what fails now, round by round, as it does by itself. Why not, in a sentence, or '' once it is under way. */
+  repairNow(chatId: string): Promise<string>
   exportChat(id: string): Promise<string | null>
   folderChanges(id: string): Promise<FolderChanges>
   /** First run: a folder's top-level names and whether it is a git repository (read only). */

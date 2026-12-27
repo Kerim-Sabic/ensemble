@@ -8,6 +8,7 @@ import { findingRow, fixRequest, lookLine } from '@shared/look'
 import { useStore } from '@/store'
 import { Button } from '../ui'
 import { intoMessage } from '../chat/into'
+import { fixNow } from './fix'
 import { ago } from './logic'
 
 /** Puts what is wrong with this version in the message box, as a request. */
@@ -57,8 +58,8 @@ export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; sh
             })}
           </ul>
           <div className="mt-3 flex items-center gap-3">
-            <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-ink-3">Puts a request in your message. You send it.</span>
-            <Button size="sm" variant="primary" data-rv-fix disabled={mending} title={mending ? 'It is being repaired already' : undefined} onClick={() => { setOpen(false); void askToFix(chatId, shown) }}>Fix it</Button>
+            <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-ink-3">The lead is sent to put it right, and the app opens it again.</span>
+            <Button size="sm" variant="primary" data-rv-fix disabled={mending} title={mending ? 'It is being repaired already' : undefined} onClick={() => { setOpen(false); void fixNow(chatId, () => void askToFix(chatId, shown)) }}>Fix it</Button>
           </div>
         </Popover.Content>
       </Popover.Portal>

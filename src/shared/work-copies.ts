@@ -2,13 +2,21 @@
 
 import type { Chat, Task } from './types'
 
+/** One part of a job's joined result (src/main/engine/join.ts): it goes in by itself, and the person takes the whole. */
+export const joinsItself = (t: Task | undefined): boolean => /^ensemble\/j[0-9a-f]+$/.test(t?.worktree?.base || '')
+
+const finished = (t: Task): boolean => t.status === 'done' && t.worktree?.state === 'active'
+
 /** A task that waits for the person: finished in its own copy, not merged or thrown away yet. */
-export const awaitsReview = (t: Task | undefined): boolean => !!t && t.status === 'done' && t.worktree?.state === 'active'
+export const awaitsReview = (t: Task | undefined): boolean => !!t && finished(t) && !joinsItself(t)
 
 /** What a chat's tasks leave for the person to review, or nothing. */
 export function reviewsIn(tasks: Task[]): Chat['toReview'] {
-  const waiting = tasks.filter(awaitsReview)
-  return waiting.length ? { n: waiting.length, at: Math.max(...waiting.map((t) => t.finishedAt || t.createdAt)) } : undefined
+  const parts = tasks.filter(joinsItself)
+  // Parts that join are one thing to take, once nobody is at work on any of them.
+  const whole = parts.some((t) => t.status === 'running' || t.status === 'queued') ? [] : parts.filter(finished)
+  const waiting = [...tasks.filter(awaitsReview), ...whole]
+  return waiting.length ? { n: waiting.length - Math.max(0, whole.length - 1), at: Math.max(...waiting.map((t) => t.finishedAt || t.createdAt)) } : undefined
 }
 
 /** Work nobody looked at for a week is left alone by the person: it stays in its chat, and is no longer called for elsewhere. */

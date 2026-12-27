@@ -179,6 +179,7 @@ import disk901 from './disk901'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import proof100 from './proof100'
 import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
@@ -188,6 +189,7 @@ import join10 from './join10'
 import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
+import decide10hands from './decide10-hands'
 import away10 from './away10'
 import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
@@ -411,6 +413,7 @@ export const CHECKS: [string, Checks][] = [
   ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
   ['points100: a larger job is held to points that are proven', points100],
   ['repair100: a failed check repairs itself and done means proven', repair100],
+  ['proof100: the self-repair as real models met it and a hand-over in one line', proof100],
   ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
   ['known100: Claude Code’s own notes in the team’s memory, and what is known about a project', known100],
   ['codexsave100: ChatGPT’s own program summarises earlier, and is handed back what matters (the real program, a scripted model)', codexsave100],
@@ -427,6 +430,7 @@ export const CHECKS: [string, Checks][] = [
   ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
   ['lead10: the right number of hands for a request', lead10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
+  ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
   ['away10: a job handed over and taken back in the morning', away10],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
