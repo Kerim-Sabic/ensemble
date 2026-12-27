@@ -12,6 +12,7 @@ import { useStage } from '../stage/state'
 import { Since } from '../team/parts'
 import { useAlone } from './lone'
 import { TimeLeft } from './TimeLeft'
+import { MOVE } from '@/lib/motion'
 import './live.css'
 
 /** A run that has gone quiet, in a few words. Redraws only when the words change. */
@@ -88,7 +89,7 @@ export const LoneLine = memo(function LoneLine({ chatId, accountId, said }: { ch
   return (
     <AnimatePresence initial={false}>
       {who === accountId && since && !beside && (
-        <motion.div key={since} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+        <motion.div key={since} exit={{ height: 0, opacity: 0 }} transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
           <Line chatId={chatId} run={run} since={since} said={said} />
         </motion.div>
       )}

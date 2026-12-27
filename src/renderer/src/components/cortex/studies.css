@@ -119,8 +119,8 @@
 .study-link { stroke: var(--tone) }
 .study-inspector .study-neuron-icon { background: color-mix(in srgb, var(--tone) 10%, transparent); color: var(--tone) }
 @media (prefers-reduced-motion:no-preference) {
-  .study-dot, .study-link { animation: study-connect .42s ease-out; transition: opacity .16s }
-  .study-core { transition: transform .2s, background-color .2s }
+  .study-dot, .study-link { animation: study-connect var(--arrive) ease-out; transition: opacity var(--quick) }
+  .study-core { transition: transform var(--move), background-color var(--move) }
   @keyframes study-connect { from { opacity: 0 } }
 }
 @container study-layout (max-width: 835px) {

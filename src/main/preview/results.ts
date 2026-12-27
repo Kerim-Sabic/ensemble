@@ -12,7 +12,7 @@ import { pointedWords, type BackResult, type OpenPreview, type ResultState, type
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
 import { SITE_SCHEME, siteFolder, siteUrl, type Site } from './site'
-import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore, shownKind, titleOf, worthShowing } from './shown'
+import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore, shownKind, stylesNamed, titleOf, worthShowing } from './shown'
 import { DevRuns } from './dev'
 import { listening } from './who'
 import { cleanMarks, lookupOf, marksNote, plainName, searchPlaces, type Places } from './marks'
@@ -55,6 +55,8 @@ export interface Open extends OpenPreview {
 }
 
 const CLOSE_AFTER = 1_000
+/** How long a new page waits for the style files it names, while somebody is still writing them. */
+const DRESS = 12_000
 /** How many of a chat's things get a picture. */
 const DRAWN = 6
 /** How long show_result waits to hear what is wrong with the page. */
@@ -84,6 +86,8 @@ export class Results {
   /** Chats whose agents changed files since their running programs were last looked at. */
   private touched = new Set<string>()
   private changing = new Map<string, NodeJS.Timeout>()
+  /** New pages whose style files are not there yet, since when. */
+  private bare = new Map<string, number>()
   /** Programs on the list that are known to be up, by chat and address: hearing of one again is not news. */
   private up = new Set<string>()
   private first = new Map<string, Promise<void>>()
@@ -594,6 +598,7 @@ export class Results {
       if ((this.store.of(chatId, { full })?.at ?? -1) >= since) continue
       const head = kind === 'page' ? await start(full) : ''
       if (kind === 'page' && (!head.trim() || needsBuilding(head))) continue
+      if (kind === 'page' && !this.store.of(chatId, { full }) && (await this.undressed(chatId, full, head, { by, at, row }))) continue
       const list = this.store.list(chatId)
       if (kind === 'picture' && !row) {
         // A picture that stands in a page on show is seen there: the page is newer, and the list stays short.
@@ -609,6 +614,31 @@ export class Results {
       news = true
     }
     return news
+  }
+
+  /**
+   * An agent writes a page before the style files the page names. Put on show at that moment it is bare text, and that
+   * would be the first thing a person sees of the work. So it comes a moment later, dressed. One whose styles never come
+   * is shown as it is: after a while, or as soon as nobody is at work any more.
+   */
+  private async undressed(chatId: string, full: string, head: string, made: Made): Promise<boolean> {
+    const since = this.bare.get(full) ?? Date.now()
+    const waits = !!this.host.busy?.(chatId) && Date.now() - since < DRESS
+      && !(await Promise.all(stylesNamed(head).map((f) => isFile(path.resolve(path.dirname(full), f))))).every(Boolean)
+    if (!waits) {
+      this.bare.delete(full)
+      return false
+    }
+    this.bare.set(full, since)
+    const t = setTimeout(() => {
+      if (this.over) return
+      let q = this.queued.get(chatId)
+      if (!q) this.queued.set(chatId, (q = new Map()))
+      if (!q.has(full)) q.set(full, made)
+      if (!this.timers.has(chatId)) this.timers.set(chatId, setTimeout(() => this.takeNow(chatId), 50))
+    }, 350)
+    t.unref?.()
+    return true
   }
 
   // ----- an agent puts something on show -----

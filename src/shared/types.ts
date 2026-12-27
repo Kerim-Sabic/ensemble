@@ -234,6 +234,8 @@ export interface Settings {
   keepRunning: boolean
   /** Work and its result open beside the chat by themselves when there is room. Absent is on. */
   autoStage?: boolean
+  /** At the end of a job the files, the code and the checks stand open in the answer instead of behind one line. Absent is off. */
+  showDetails?: boolean
   /** Ctrl+Shift+Space brings the window up from anywhere. */
   globalHotkey: boolean
   launchAtLogin: boolean

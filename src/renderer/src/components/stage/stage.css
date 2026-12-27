@@ -42,7 +42,7 @@
   background: var(--ink-4);
   opacity: 0;
   transform: translateY(-50%);
-  transition: opacity 0.15s;
+  transition: opacity var(--quick);
 }
 .ws-edge:hover::after,
 .ws-edge:focus-visible::after,
@@ -74,7 +74,7 @@
   pointer-events: none;
 }
 .ws[data-both] .ws-stage {
-  animation: ws-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: ws-in var(--move) cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes ws-in {
   from {

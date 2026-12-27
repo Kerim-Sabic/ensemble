@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { atWork, leadOf, agentKey, useChatAgents, useStore } from '@/store'
-import { nextStage, ROOM_FOR_BOTH, worthShowing } from '@/lib/stage'
+import { nextStage, PATIENCE, ROOM_FOR_BOTH, unnamed, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
 import { citesOf, webCount } from '../sources/cites'
 import { useAsk } from '../live/asks'
@@ -69,6 +69,20 @@ export function useWorking(chatId: string | null): boolean {
     return () => clearTimeout(t)
   }, [now, chatId])
   return now || (!!chatId && was === chatId)
+}
+
+/** What was just made has no name yet: for a moment the stage stays as it was. */
+export function useUnnamed(chatId: string): boolean {
+  const newest = useStore((s) => worthShowing(s.results[chatId])?.at || 0)
+  const thing = useStore((s) => s.things[chatId])
+  const [, look] = useState(0)
+  const on = unnamed(newest, thing, Date.now())
+  useEffect(() => {
+    if (!on) return
+    const t = setTimeout(() => look((n) => n + 1), Math.max(0, newest + PATIENCE - Date.now()) + 20)
+    return () => clearTimeout(t)
+  }, [on, newest])
+  return on
 }
 
 /**

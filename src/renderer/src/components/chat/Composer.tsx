@@ -30,6 +30,7 @@ import { RoomLine } from './composer/Room'
 import { WaysLine } from './composer/WaysLine'
 import { asksWays } from '@shared/ways'
 import { TightLine, useUsual } from './composer/Usual'
+import { BetterLine } from './BetterLine'
 import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, LIST_ID, optionId, type Popup } from './composer/Popup'
@@ -59,6 +60,7 @@ import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChan
 import { ArrivedLine } from './MoveMessage'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
+import { MOVE } from '@/lib/motion'
 
 /** Lets other parts of the screen put text into the message box. */
 export const composerBus = new EventTarget()
@@ -1276,7 +1278,7 @@ export function Composer() {
               // A typed command overrides the switches: the row stays, faded, until the command goes.
               animate={{ height: 'auto', opacity: command ? 0.45 : 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }}
               className="overflow-hidden"
             >
               <div className="pb-1">
@@ -1588,6 +1590,7 @@ export function Composer() {
           )}
         </div>
         <WaysLine text={text} value={extras.ways} onChange={(ways) => { patch({ ways }); ref.current?.focus() }} chatId={chatId} cwd={draftCwd} off={working > 0 || enhancing || !!extras.kind || hasGoal || attachments.length > 0 || extras.mode !== 'chat' || (!!focusId && focusId !== leadId)} />
+        {!!chatId && !command && <BetterLine text={text} onText={(t) => { setText(t); focusEnd() }} />}
         <TightLine guess={usual} readyIn={extras.readyIn} />
         <RoomLine text={text} way={ultra && extras.mode === 'chat' ? 'ultra' : extras.mode} chatId={chatId} to={focusId ?? leadId} off={working > 0 || enhancing} />
         <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">

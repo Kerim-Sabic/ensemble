@@ -262,6 +262,8 @@ export class DemoRuntime implements AgentRuntime {
   private steerIn: TurnInput[] = []
   private disposed = false
   private turn = 0
+  /** The reply in which the lead put the work together, and what it said then. */
+  private together?: { turn: number; text: string }
   private plan: Step[] = PLAN.map((s) => ({ ...s }))
   private used = 18000
   /** Whether the turn in progress wrote files, which is what gives it an undo point. */
@@ -1485,6 +1487,9 @@ export class DemoRuntime implements AgentRuntime {
         await this.say(text)
         return text
       }
+      // Once in a reply: a report read after that changes nothing. Doing it all again would write the same files again,
+      // and the app stops a reply that gives one file the same edit a third time.
+      if (this.together?.turn === this.turn) return this.together.text
       await this.mark(finished, [5])
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
       // The page gets better first, so the tests cover what is handed over.
@@ -1529,6 +1534,7 @@ export class DemoRuntime implements AgentRuntime {
         "```ts\nexport async function createCheckout(plan: Plan) {\n  return post<Session>('/api/checkout', { plan })\n}\n```\n\n" +
         'One thing to decide: the annual discount is set to 20%. Say the word if you want a different number.'
       await this.say(text)
+      this.together = { turn: this.turn, text }
       return text
     }
     // "On my computer, ..." shows an agent working an app on the (pretend) desktop.

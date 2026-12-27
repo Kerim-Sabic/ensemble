@@ -1,5 +1,8 @@
 // What the card at the end of a piece of work offers, and what its number of files is made of. No drawing here.
 
+import type { Doubt } from '@shared/trace'
+import { FRESH_TITLE } from '@shared/repair'
+
 export interface FinishState {
   /** Finished changes that wait for a look. */
   waiting: number
@@ -64,3 +67,14 @@ export function placeFiles(changed: { path: string; by: string[] }[], undo: { fi
 
 /** "4 in your project, 2 waiting for your review". */
 export const placeWords = (p: FilesPlace): string => [p.project ? `${p.project} in your project` : '', `${p.waiting} waiting for your review`].filter(Boolean).join(', ')
+
+// ───────────── the app's own repair ─────────────
+
+/** Nothing is unfinished but the fresh look at what the repair says itself. */
+const onlyFresh = (text: string): boolean => text.startsWith(`“${FRESH_TITLE}”`) && !/ and |”, “/.test(text)
+
+/** How the app's own repair ended. */
+export interface Mended { title: string; text?: string; met: boolean; move?: { label: string; run(): void } }
+
+/** What failed is said by the repair, in full: not a second time as a doubt. */
+export const besideRepair = (doubts: Doubt[], repair?: Mended): Doubt[] => (repair && !repair.met ? doubts.filter((d) => d.kind !== 'failed' && d.kind !== 'untested' && !(d.kind === 'unfinished' && onlyFresh(d.text))) : doubts)
