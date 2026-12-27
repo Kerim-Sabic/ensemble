@@ -270,9 +270,13 @@ export async function holding(c: Ctx): Promise<void> {
     if (!p.ok) throw new Error(p.why)
     put(p.dir, 'a.bin', 60 * MB)
     await two.s.tick()
-    pass(clock, 2 * HOUR)
     put(own, 'others/film.bin', 38 * MB)
     const heard: string[] = []
+    const leave = new AbortController()
+    await two.s.untilRoom([own], { say: () => leave.abort(), signal: leave.signal, every: 5 })
+    check('within its days it stays, and the sentence about the waiting names it', fs.existsSync(p.dir) && two.said.some((x) => /are waiting\..*“old” \(60 MB\) is temporary work kept for 3 more days, as promised\. To let it go now, open Settings/.test(x)), JSON.stringify(two.said))
+    // Longer than the three days it was promised.
+    pass(clock, 4 * DAY)
     same('a drive that Ensemble can clean itself holds nobody up', [await two.s.untilRoom([own], { say: (w) => void heard.push(w) }), heard.length, fs.existsSync(p.dir)], [undefined, 0, false])
   } finally {
     await two.s.dispose()
@@ -318,10 +322,8 @@ export async function folders(c: Ctx): Promise<void> {
     known.push(at('work', 'boat-plans'))
     await s.tick()
     check('it stays the first day', fs.existsSync(at('work', 'paper-planes')))
-    const today = s.now
-    s.now = () => today() + 25 * HOUR
+    pass(clock, 25 * HOUR)
     await s.tick()
-    s.now = today
     same('after a day only the empty one that no chat works in is gone', ['paper-planes', 'kite-plans', 'boat-plans'].map((x) => fs.existsSync(at('work', x))), [false, true, true])
     const tool = newFolderTool(() => s, () => ({ chatId: 'chat' }))
     check('the tool says what is there already', /^This project has a folder already: .*shop\nWork there\./.test(String(await tool.run({ kind: 'project', name: 'shop' }))))

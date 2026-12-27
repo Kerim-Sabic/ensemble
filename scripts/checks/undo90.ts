@@ -466,10 +466,19 @@ export default async function (c: Ctx): Promise<void> {
       same('carried on: still one request, and what the person changed in between is not ticked', [engine.list('c').length, engine.list('c')[0].id, by(engine.preview('c', reqId).files)['a.txt'], ticked(engine.preview('c', reqId).files)], [1, reqId, 'changed/ready/unticked/Ana', ['b.txt']])
       const blobs = (): number => fs.readdirSync(path.join(data, 'undo', 'blobs'), { recursive: true }).filter((f) => String(f).length > 40).length
       const some = blobs()
-      engine.sweep(Date.now() + 15 * 86400e3)
+      engine.sweep()
+      const [clock, up] = [Date.now(), os.uptime() * 1000]
+      Object.assign(engine, { now: () => clock + 15 * 86400e3, up: () => up })
+      engine.sweep()
+      same('a clock that jumps ahead is not 14 days', [blobs() > 0, engine.list('c').length], [true, 1])
+      Object.assign(engine, { now: () => clock + 15 * 86400e3, up: () => up + 15 * 86400e3 })
+      engine.sweep()
       same('kept 14 days: after that the copies and the entry go', [some > 0, blobs(), engine.list('c')], [true, 0, []])
       const small = new Engine({ dir: path.join(temp('data-cap'), 'undo'), data: temp('data-cap2'), cap: 1 })
       await request(small, 'z', root, () => { put(root, 'a.txt', 'z\n'); return [edit('Ana', 'a.txt')] })
+      small.sweep()
+      same('over its size: nothing goes before its three days are over', small.list('z').length, 1)
+      small.up = () => up + 4 * 86400e3
       small.sweep()
       same('over its size: the oldest go', small.list('z'), [])
       const r2 = await request(engine, 'gone', root, () => { put(root, 'a.txt', 'q\n'); return [edit('Ana', 'a.txt')] })

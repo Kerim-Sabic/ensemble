@@ -4,9 +4,12 @@
 // Kept in <data>/outside/<chat>/<agent>/<step>.txt, at most a week and 300 MB. The disk budget of the whole app decides
 // what goes earlier (src/main/storage), and on a full drive nothing is written here: long output is then given whole.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { Kept, Level } from '@shared/storage'
 import type { Keeper } from '../storage/storage'
+import { agesOf, surely } from '../sure-time'
+import { readJson, writeJson } from '../util'
 import { kindOf, LIMITS, shorten, tidy, type Kind } from './shorten'
 
 /** Saves a whole text and says where, or null when it could not be saved. */
@@ -189,14 +192,20 @@ export class OutsideStore {
     }
   }
 
-  /** What is over a week old goes, then the oldest over the limit. A clock that jumped ahead cannot empty it: at most half at once. */
-  async tidyUp(now = Date.now(), most = MOST): Promise<number> {
+  /**
+   * What is over a week old goes, then the oldest over the limit, and nothing within the days the budget promises. How old
+   * is counted here: a clock that is wrong makes nothing old.
+   */
+  async tidyUp(now = Date.now(), most = MOST, up = os.uptime() * 1000): Promise<number> {
     const all = (await this.list()).sort((a, b) => a.used - b.used)
+    if (!all.length) return 0
+    const file = path.join(this.root, 'ages.json')
+    const is = agesOf(readJson<unknown>(file, null), all, now, up)
+    writeJson(file, is)
     let total = all.reduce((t, k) => t + k.bytes, 0)
     let gone = 0
     for (const k of all) {
-      if (gone >= Math.ceil(all.length / 2)) break
-      if (now - k.used <= WEEK && total <= most) break
+      if (!surely(is.of[k.key], total > most ? SURE : WEEK)) continue
       if (await this.drop(k.key)) {
         gone++
         total -= k.bytes

@@ -183,6 +183,7 @@ import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
 import { storage as attackStorage, time as attackTime } from './attack10-files'
+import { storage as keepsafeStorage, time as keepsafeTime } from './keepsafe10'
 import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
@@ -454,6 +455,8 @@ export const CHECKS: [string, Checks][] = [
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
   ['attack10: the storage page never talks a person out of a file', attackStorage],
   ['attack10: the line of time never costs what it promised to keep', attackTime],
+  ['keepsafe10: the storage page and the kept copies, the sisters of the ten', keepsafeStorage],
+  ['keepsafe10: a way back whose drive is away, and files from outside', keepsafeTime],
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],

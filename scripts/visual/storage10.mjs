@@ -26,7 +26,7 @@ const start = async () => {
     await nap(500)
   }
   need(!document.querySelector('[data-storage-notice]'), 'no line while there is room')
-  window.__storageLine = { name: 'C:', free: 9.4 * 1024 ** 3, level: 'tight', win: 27 * 1024 ** 3 }
+  window.__storageLine = { name: 'C:', free: 9.4 * 1024 ** 3, level: 'tight', win: 27 * 1024 ** 3, kept: { name: 'trade-fair-render', bytes: 2.1 * 1024 ** 3, days: 2, others: 0 } }
   window.__ensemble.setState((s) => ({ storageTick: s.storageTick + 1 }))
   await until(() => document.querySelector('[data-storage-notice]'), 'the line is there')
   return document.querySelector('[data-storage-notice]').textContent
@@ -108,8 +108,9 @@ const press = async () => {
   packages.click()
   await nap(300)
   need(!button(/^Put northwind-shop/), 'packages of projects are explained, not offered')
+  need(button(/^Put trade-fair-render/) && !button(/^Move trade-fair-render/) && /Kept for 2 more days, as promised/.test(page().textContent), 'what is kept as promised says so and can be let go')
+  button(/^Put trade-fair-render/).scrollIntoView({ block: 'center' })
   said.push(lead())
-  page().scrollIntoView({ block: 'start' })
   return said.join(' | ')
 }
 const wide = async () => {
