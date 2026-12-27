@@ -137,6 +137,7 @@ export default async function decide10(c: Ctx): Promise<void> {
       if (leads !== provider) { check(`${provider}: there is an account to lead`, false, leads); continue }
       const answers: unknown[] = []
       let round = 0
+      const handed: string[] = []
       stage.got = []
       stage.told = []
       stage.phases = []
@@ -156,7 +157,8 @@ export default async function decide10(c: Ctx): Promise<void> {
           answers[7] = await host.askQuestion([q('Buy northwind.example for €12 a year?', 'Yes', 'No')], never())
           answers[9] = await s.reviewSocial({ service: 'buffer', tool: 'create_post', payload: JSON.stringify({ text: 'We are open.' }) } as never, never())
           const mate = stage.hub.accounts.accounts.find((a) => a.enabled && a.id !== lead)!
-          stage.hub['assign'](chat, s.account, { to: mate.name, title: 'Check the page', brief: 'Check it.', worktree: false })
+          // One piece of work: the app turns the first hand-out away with a reason (engine/lead.ts). A lead that means it asks again.
+          for (let k = 0; k < 2; k++) handed.push(stage.hub['assign'](chat, s.account, { to: mate.name, title: 'Check the page', brief: 'Check it.', worktree: false }))
           return 'The team is on it.'
         }
         if (/Your reply ended by asking/.test(_text)) return 'Everything is done.\n\n```chosen\nPhotos | From the folder | no others were there\n```\n```left\nPut it on the live site | goes out in your name\n```'
@@ -166,6 +168,7 @@ export default async function decide10(c: Ctx): Promise<void> {
       check(`${provider}: said in words, it is on at once`, chat.youDecide === true)
       const ended = await until(() => round >= 3 && stage.quiet(chat) && stage.job(chat)?.state === 'ready', 15_000)
       check(`${provider}: the job ends by itself`, ended, `${round} ${stage.job(chat)?.state} ${stage.job(chat)?.waiting?.what} ${JSON.stringify(answers)}`)
+      check(`${provider}: a needless hand-out is turned away once with a reason, and goes through when it is meant`, handed.length === 2 && /^Not handed out\..*hand it out again and it goes through/s.test(handed[0]) && !/^Not /.test(handed[1]) && stage.hub.tasksOf(chat.id).length === 1, JSON.stringify(handed))
       const a = answers as Record<string, unknown>[]
       same(`${provider}: 1 to 4, a choice, an order, an open question and a form are chosen`, [a[0], a[1], a[2], a[3]], [
         { 'Which colour should the buttons have?': 'Green' }, { 'Which order should the sections be in?': 'Products first' }, { 'What should the headline say?': OWN_CHOICE }, { 'Which font?': 'Inter', 'Round corners?': 'Yes' }])
@@ -187,6 +190,22 @@ export default async function decide10(c: Ctx): Promise<void> {
       check(`${provider}: every agent was told`, stage.got.filter((g) => g.text.includes(DECIDE_NOTE)).map((g) => g.who).filter((x, i, l) => l.indexOf(x) === i).length === 2)
       same(`${provider}: asked back once, not for ever`, round, 3)
     }
+
+    // ───── a hand-out turned away, and the lead does it itself ─────
+    const alone = stage.chat()
+    let no = ''
+    stage.told = []
+    stage.play = async (s, _t, host) => {
+      const mate = stage.hub.accounts.accounts.find((a) => a.enabled && a.id !== alone.lead)!
+      no = stage.hub['assign'](alone.chat, s.account, { to: mate.name, title: 'Check the page', brief: 'Check it.', worktree: false })
+      await host.askQuestion([q('Publish the page now?', 'Yes', 'No')], never())
+      return 'Built and checked.\n\n```chosen\nPage width | 1100 px | reads best\n```'
+    }
+    stage.say(alone.chat, 'Build the Northwind shop page. You decide everything.')
+    const done = await until(() => stage.quiet(alone.chat) && stage.job(alone.chat)?.state === 'ready')
+    check('Turned away, the lead does it itself: the job ends, and the refusal reaches nobody', done && /^Not handed out/.test(no) && !stage.hub.tasksOf(alone.chat.id).length && !stage.told.some((t) => !/finished/.test(t))
+      && !stage.hub['sessionsOf'](alone.chat.id).some((s) => s.items.some((i) => i.kind === 'notice')), `${no} ${JSON.stringify(stage.told)}`)
+    same('and the list is the same', stage.job(alone.chat)?.asides.map((a) => [a.question, a.how]), [['Publish the page now?', 'set-aside'], ['Page width', 'default']])
 
     // ───── a change is taken up ─────
     const { chat, lead } = stage.chat()

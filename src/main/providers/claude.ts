@@ -435,7 +435,9 @@ export class ClaudeRuntime implements AgentRuntime {
       includePartialMessages: true,
       permissionMode: MODE[this.level],
       allowDangerouslySkipPermissions: this.level === 'full',
-      systemPrompt: { type: 'preset', preset: 'claude_code', ...(o.briefing ? { append: o.briefing } : {}) },
+      // The folder, its notes and its git state come with the first message instead: a system prompt that names them is another one
+      // in every folder, and all of it, the briefing included, is then written anew where it could be read again for a fortieth.
+      systemPrompt: { type: 'preset', preset: 'claude_code', excludeDynamicSections: true, ...(o.briefing ? { append: o.briefing } : {}) },
       thinking: { type: 'adaptive', display: 'summarized' },
       enableFileCheckpointing: true,
       promptSuggestions: !!o.suggestions,
@@ -840,6 +842,21 @@ export class ClaudeRuntime implements AgentRuntime {
   private turnSeen = false
   private helpersOpen(): string[] {
     return [...this.helpers.values()].filter(Boolean)
+  }
+
+  async setAside(step: string): Promise<boolean> {
+    // The program can only do it once it has said that the command began, which takes seconds on a busy computer.
+    for (let i = 0; i < 100 && this.inTurn && ![...this.starters.values()].includes(step); i++) await new Promise((r) => setTimeout(r, 50))
+    return this.inTurn && (await this.q?.backgroundTasks(step).catch(() => false)) === true
+  }
+
+  async endJob(id: string): Promise<boolean> {
+    const { q } = this
+    if (!q) return false
+    const job = [...this.starters].find(([task, step]) => task === id || step === id)?.[0]
+    if (!job) return false
+    await q.stopTask(job)
+    return true
   }
 
   private background(m: Record<string, unknown>): void {

@@ -10,8 +10,10 @@ const notReady = async (): Promise<{ text: string; isError: boolean }> => ({ tex
 
 /** The three tools of an agent whose chat can have a job. */
 export function jobTools(engine: Engine, session: AgentSession): TeamTool[] {
+  // An agent that may use no shell, or whose own is the only one that keeps to its limits, is not offered another.
+  const shell = !engine.runs || engine.runs.offered(session)
   return [
-    {
+    ...(!shell ? [] : [{
       name: 'run',
       description:
         'Run a command that takes more than a few seconds (a build, tests, a render, a download). It goes on when your reply ends and when the app restarts. Over within `wait`: you get the result at once. Otherwise you get its id and are called when it ends: do something else or end your reply, never sleep. `runs` shows or stops it.',
@@ -23,7 +25,7 @@ export function jobTools(engine: Engine, session: AgentSession): TeamTool[] {
         wait: z.number().optional().describe('Seconds to wait for its end (default 20, at most 60)'),
         fresh: z.boolean().optional().describe('true: run a check that passed even if nothing changed since'),
       },
-      run: (a, signal) => engine.runs?.run(session, a as unknown as RunCall, signal) ?? notReady(),
+      run: (a: Record<string, unknown>, signal?: AbortSignal) => engine.runs?.run(session, a as unknown as RunCall, signal) ?? notReady(),
     },
     {
       name: 'runs',
@@ -33,8 +35,8 @@ export function jobTools(engine: Engine, session: AgentSession): TeamTool[] {
         stop: z.boolean().optional().describe('true to end it'),
         tail: z.number().optional().describe('How many of its last lines to show'),
       },
-      run: (a) => engine.runs?.runs(session, a as RunsCall) ?? notReady(),
-    },
+      run: (a: Record<string, unknown>) => engine.runs?.runs(session, a as RunsCall) ?? notReady(),
+    }]),
     {
       name: 'job',
       description:

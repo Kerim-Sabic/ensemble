@@ -27,7 +27,7 @@ export function CalmEnd({ chatId, things, status, words, apart, review, keep, re
   /** What the app tried to repair by itself, and how that ended. */
   repair?: Mended
   doubts: Doubt[]
-  move?(d: Doubt): { label: string; run(): void } | null
+  move?(d: Doubt): { label: string; now?: boolean; run(): void } | null
   open: boolean
   onOpen(): void
   fresh: boolean

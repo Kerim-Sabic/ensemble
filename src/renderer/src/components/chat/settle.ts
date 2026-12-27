@@ -196,7 +196,7 @@ function staying(blocks: Block[], from: number, to: number, shown = false): Set<
     if (it.kind === 'image') pictures.push(i)
     // The person's own words, what the app did for a goal, a change of lead, and anything that still offers a way on:
     // what was noted from the person's words can be taken back there.
-    else if (it.kind === 'user' || it.kind === 'auto' || (it.kind === 'fork' && !it.own) || (it.kind === 'notice' && (it.handover || it.review || (it.action && !it.action.done) || (it as { noted?: string[] }).noted?.length))) keep.add(i)
+    else if (it.kind === 'user' || it.kind === 'auto' || (it.kind === 'fork' && !it.own) || (it.kind === 'notice' && (it.handover || it.review || (it.action && !it.action.done) || it.noted))) keep.add(i)
   }
   if (!shown) for (const i of pictures.slice(-PICTURES)) keep.add(i)
   return keep

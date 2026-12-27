@@ -4,7 +4,7 @@
 
 import { checkKey } from './check-id'
 import { findingWords, type Finding } from './look'
-import { codeFile, FILE_TOOLS, redact, SHELL_TOOLS, checkRuns, type CheckRun, type RanCheck, type TraceRecord } from './trace'
+import { codeFile, FILE_TOOLS, redact, repeats, SHELL_TOOLS, checkRuns, runOf, withFiles, type CheckRun, type RanCheck, type TraceRecord } from './trace'
 import { onlyLooking } from './work'
 import type { Item, Repair, Task } from './types'
 
@@ -35,6 +35,10 @@ export interface Trouble {
   count: number
   /** The record has seen it pass, so "it failed before" is not true of it. */
   passed?: boolean
+  /** The answer names it and says it is older than this work. Nothing in the record shows that yet. */
+  claimed?: boolean
+  /** It passes and fails by turns on the same code, and the answer says so. */
+  turns?: boolean
 }
 
 export interface Look {
@@ -44,6 +48,9 @@ export interface Look {
   before: Trouble[]
   /** Nothing may be changed: the person only wanted an answer or a look, or nothing was changed. */
   hands: 'free' | 'off'
+  /** When code last changed, and when a check last failed. 0 for never. */
+  changedAt: number
+  failedAt: number
 }
 
 const KINDS = new Set(['Tests', 'Build', 'Lint', 'Type check'])
@@ -60,9 +67,20 @@ const FEWER = /\b(?:remov\w*|delet\w*|drop\w*|skip\w*|disabl\w*|clean ?up|get ri
 /** The person lets it be. */
 export const LEAVE_IT = /^\s*(?:(?:ok(?:ay)?|no|it'?s fine|fine)[ ,.!]*)?(?:leave (?:it|them|that|this)|never ?mind|don['’]?t (?:bother|fix|repair)|do not (?:bother|fix|repair)|forget (?:it|about it)|let it be|good enough|that['’]?s enough|stop (?:fixing|repairing)|ostavi\w*|pusti\w*|ne (?:popravljaj|diraj)\w*)\b/i
 
+/** The code as it was before the work, taken out to be run: put aside, copied out of the commit, or checked out beside it. */
+const OLD_CODE = /\bgit\s+(?:-C\s+\S+\s+)?(?:stash|archive|clone|worktree\s+add|show\s+\S*:|checkout\s+(?:HEAD|[0-9a-f]{7,40}|main|master)\b)/i
+/** The answer says a failure is older than the work. Only counts beside a run on the old code. */
+const FAILED_BEFORE = /\bfail\w*\b[^\n]{0,240}\b(?:before (?:my|the|this|any)\b|without (?:my|the|this|it)\b|(?:on|in|with) the (?:original|old|untouched|unchanged)|original (?:code|commit|version)|pre-?existing|unrelated|untouched)|\b(?:already|also|even)\b[^.\n]{0,80}\b(?:fail\w*|red|broken)\b/i
+
+/** The answer says a failure is not from this work, or that it comes and goes. */
+const NOT_OURS = /\b(?:nothing to do with|unrelated|not (?:caused|introduced|related|from|part)\b|(?:did ?n['’]t|did not|never|does ?n['’]t|not) (?:touch|change)|already\b|was failing|pre-?existing|before (?:my|the|this|any)\b|older than|untouched|outside (?:the|this|my)\b)/i
+const BY_TURNS = /\b(?:flak\w*|random\w*|by chance|luck\w*|intermittent\w*|unreliabl\w*|reliabl[ey]|now and then|sometimes|occasional\w*|race\b|at times|half (?:of )?the (?:time|runs))/i
+
 /** How many tests a result line counts. null when it counts none. */
 export function tallyOf(said: string | undefined): { failed: number; passed: number; skipped: number } | null {
   if (!said) return null
+  // "3 of 20 failed": three did.
+  said = said.replace(/\b(\d+)\s*(?:of|out of|\/)\s*\d+(?=\s+(?:(?:tests?|checks?|runs?|times?)\s+)?(?:failed|passed)\b)/gi, '$1')
   const n = (re: RegExp): number => Math.max(0, ...[...said.matchAll(re)].map((m) => Number(m[1] ?? m[2]) || 0))
   const failed = n(/\b(\d+)\s+(?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failed|failures|errors|# fail)\s*[:= ]\s*(\d+)\b/gi)
   const passed = n(/\b(\d+)\s+(?:tests? )?(?:passed|passing|ok)\b|\b(?:passed|# pass)\s*[:= ]\s*(\d+)\b/gi)
@@ -91,6 +109,8 @@ export interface LookInput {
   tasks: Task[]
   /** Pages on show that were made or changed in it, with what the app found when it opened them. */
   pages: { id: string; title: string; found: Finding[] }[]
+  /** The person pressed "Fix it": whatever fails is to be put right, whoever broke it. */
+  pressed?: boolean
   /** Everything written and every command in it, for a check made easier. */
   steps: Item[]
   /** Parts the lead was already asked about: its word stands. */
@@ -100,23 +120,38 @@ export interface LookInput {
 /** What a finished request left behind. */
 export function lookOver(i: LookInput): Look {
   const said = i.words.join('\n')
+  i = { ...i, recs: withFiles(i.recs) }
   const all = checkRuns(i.recs)
   const mine = all.filter((r) => r.ts >= i.from && r.ts <= i.to)
   const key = (r: RanCheck): string => `${r.what}|${checkKey(r.id)}`
   const firstChange = i.recs.findIndex((r) => r.t === 'tool' && r.ts >= i.from && r.ok && !!r.paths?.some(codeFile))
-  const asked = PUT_RIGHT.test(said)
-  const showing = SHOW_IT.test(said) && !/\b(?:fix\w*|repair\w*|popravi\w*)\b/i.test(said)
+  const asked = !!i.pressed || PUT_RIGHT.test(said)
+  const showing = !i.pressed && SHOW_IT.test(said) && !/\b(?:fix\w*|repair\w*|popravi\w*)\b/i.test(said)
   const own: Trouble[] = []
   const before: Trouble[] = []
+  const last = i.steps.findLast((s) => s.kind === 'assistant' && !!s.text.trim())
+  const lastWords = last?.kind === 'assistant' ? last.text : ''
+  // The paragraphs of the answer that own up to a failure, without those about a test this work wrote or changed itself.
+  const touched = i.recs.flatMap((r) => (r.t === 'tool' && r.ts >= i.from && r.ok ? r.paths || [] : [])).filter((p) => TEST_FILE.test(p)).map((p) => p.split(/[\\/]/).pop()!)
+  const owned = lastWords.split(/\n\s*\n|\n(?=\s*[-*])/).filter((p) => /\bfail|\bred\b|does ?n['’]t pass|not pass/i.test(p) && !touched.some((f) => p.includes(f)))
+  const claimed = !asked && owned.some((p) => NOT_OURS.test(p))
+  const lastChange = i.recs.findLastIndex((r) => r.t === 'tool' && r.ok && !!r.paths?.some(codeFile))
+  // Run many times over on the code as it is now, or seen to pass and to fail on it.
+  const byTurns = !asked && owned.some((p) => BY_TURNS.test(p))
+  const manyTimes = byTurns && i.recs.some((r, n) => n >= lastChange && r.t === 'tool' && r.ts >= i.from && !!r.command && repeats(r.command))
+  const baseline = i.recs.some((r) => r.t === 'tool' && r.ts >= i.from && !!r.command && OLD_CODE.test(r.command) && !!runOf(r.command))
   // What passed and is older than the last change: one of each kind is enough, and none where that kind passed on the final code.
   const holds = new Set(i.runs.filter((r) => r.state === 'passed').map((r) => r.what))
   const old = new Map<string, Trouble>()
   for (const run of i.runs) {
-    if (run.state !== 'failed' && run.state !== 'stale') continue
+    if (run.state !== 'failed' && run.state !== 'stale' && run.state !== 'unknown') continue
     const r = mine.findLast((x) => x.command === run.command && x.what === run.what)
     if (!r) continue
-    if (run.state === 'stale') {
-      if (!holds.has(r.what)) old.set(r.what, trouble(r, 'again'))
+    // What a run showed may be unclear; that code changed after it is not.
+    if (run.state === 'unknown' && lastChange <= r.at) continue
+    if (run.state !== 'failed') {
+      // A later run of that kind on the final code says how it stands, also when it failed.
+      if (!holds.has(r.what) && !i.runs.some((x) => x.what === r.what && x.state === 'failed' && !x.since && x.ts > run.ts)) old.set(r.what, trouble(r, 'again'))
       continue
     }
     if (showing || MEANT.test(r.input)) continue
@@ -129,16 +164,32 @@ export function lookOver(i: LookInput): Look {
       before.push(now)
       continue
     }
+    // Seen to fail on the code from before as well (put aside, or a copy of the commit), and said so: not this work's.
+    if (!asked && baseline && FAILED_BEFORE.test(lastWords)) {
+      // The run on the old code is the same failure once more, not another one.
+      const twin = before.find((t) => t.what === now.what)
+      if (twin) twin.count = Math.max(twin.count, now.count)
+      else before.push(now)
+      continue
+    }
     const changedSince = (at: number): boolean => i.recs.some((x, n) => n > at && x.t === 'tool' && x.ok && !!x.paths?.some(codeFile))
     const flaky = same.some((x) => x.state === 'passed' && x.ts >= i.from && !changedSince(x.at))
+    if (byTurns && (manyTimes || flaky)) {
+      before.push({ ...now, turns: true })
+      continue
+    }
     // The same way twice on the same code is no bad day of the computer.
     const twice = same.some((x) => x.state === 'failed' && !changedSince(x.at))
     const crowded = !twice && CROWDED.test(`${r.tail || ''} ${r.summary || ''}`)
-    own.push({ ...now, passed: same.some((x) => x.state === 'passed') || undefined, kind: run.since ? 'again' : flaky || crowded ? 'busy' : 'failed' })
+    own.push({ ...now, passed: same.some((x) => x.state === 'passed') || undefined, claimed: (claimed && !run.since && !same.some((x) => x.state === 'passed')) || undefined, kind: run.since ? 'again' : flaky || crowded ? 'busy' : 'failed' })
   }
   own.push(...old.values())
   for (const w of weakened(i.steps, mine, said)) own.push(w)
-  for (const p of i.pages) if (p.found.length) own.push({ key: `page|${p.id}`, kind: 'page', what: clip(p.title, 60), said: p.found.map(findingWords).join('; '), count: p.found.length })
+  for (const p of i.pages) {
+    // A file the person named and that is nowhere is theirs to give: no round of repairing makes their photo.
+    const found = p.found.filter((f) => !(f.kind === 'missing' && f.file && said.toLowerCase().includes((f.file.split(/[\\/]/).pop() || f.file).toLowerCase())))
+    if (found.length) own.push({ key: `page|${p.id}`, kind: 'page', what: clip(p.title, 60), said: found.map(findingWords).join('; '), count: found.length })
+  }
   for (const t of i.tasks) {
     if (t.status !== 'failed' || t.createdAt < i.from || i.told?.has(`part|${t.id}`)) continue
     if (i.tasks.some((o) => o !== t && o.title === t.title && o.createdAt >= t.createdAt && o.status !== 'failed' && o.status !== 'cancelled')) continue
@@ -147,8 +198,9 @@ export function lookOver(i: LookInput): Look {
   // What fails now comes ahead of what nobody ran again.
   own.sort((a, b) => Number(a.kind === 'again') - Number(b.kind === 'again'))
   // Only looking, or nothing changed: whatever failed was found, not made.
-  const hands = onlyLooking(i.words) || (!i.changed && !own.some((t) => t.kind === 'part' || t.kind === 'page')) ? 'off' : 'free'
-  return { own, before, hands }
+  const hands = i.pressed ? 'free' : onlyLooking(i.words) || (!i.changed && !own.some((t) => t.kind === 'part' || t.kind === 'page')) ? 'off' : 'free'
+  const failed = mine.findLast((r) => r.state === 'failed')
+  return { own, before, hands, changedAt: i.recs[lastChange]?.ts || 0, failedAt: failed?.ts || 0 }
 }
 
 // ───────────── a check made easier ─────────────
@@ -286,7 +338,10 @@ export function troubleWords(own: Trouble[], still = false): string {
   const out: string[] = []
   const num = (k: number): string => ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'][k] || String(k)
   const of = (k: TroubleKind, what?: string): Trouble[] => own.filter((t) => t.kind === k && (!what || t.what === what))
-  const tests = of('failed', 'Tests').reduce((a, t) => a + t.count, 0)
+  // One file run by itself is part of the whole run: its failures are not counted twice.
+  const failing = of('failed', 'Tests')
+  const whole = failing.filter((t) => t.key.endsWith('|'))
+  const tests = Math.max(whole.reduce((a, t) => a + t.count, 0), failing.filter((t) => !whole.includes(t)).reduce((a, t) => a + t.count, 0))
   if (tests) out.push(`${num(tests)} ${tests === 1 ? `test ${s}fails` : `tests ${s}fail`}`)
   for (const [what, name] of [['Type check', 'The type check'], ['Build', 'The build'], ['Lint', 'The linter'], ['Checks', 'A check']] as const) if (of('failed', what).length) out.push(what === 'Lint' ? `The linter ${s}complains` : `${name} ${s}fails`)
   const pages = of('page')
@@ -303,7 +358,7 @@ export function troubleWords(own: Trouble[], still = false): string {
 export function workingLine(own: Trouble[], still: boolean): string {
   const kinds = new Set(own.map((t) => t.kind))
   const only = (...k: TroubleKind[]): boolean => [...kinds].every((x) => k.includes(x))
-  const act = only('busy') ? 'Running it again on its own.' : only('again', 'busy') ? 'Running it again.' : only('weaker') ? 'Putting that right.' : only('part') ? 'Finishing it.' : 'Repairing it.'
+  const act = own.length && own.every((t) => t.claimed) ? `Checking whether ${own.length === 1 && own[0].count === 1 ? 'it' : 'that'} failed before this work.` : only('busy') ? 'Running it again on its own.' : only('again', 'busy') ? 'Running it again.' : only('weaker') ? 'Putting that right.' : only('part') ? 'Finishing it.' : 'Repairing it.'
   return `${troubleWords(own, still)}. ${act}`
 }
 
@@ -330,7 +385,7 @@ const fact = (t: Trouble): string => {
     case 'page': return `- The page ${JSON.stringify(t.what)}${said}. Show it again when it is right.`
     case 'part': return `- The part ${JSON.stringify(t.what)} (${t.key.replace(/^part\|/, '')}) was not finished. Finish it, or say where you covered it.`
     case 'weaker': return `- ${t.what} pass only because less is checked${said}. Put the check back as it was and repair the cause.`
-    default: return `- ${t.what} failed${cmd}${said}`
+    default: return `- ${t.what} failed${cmd}${said}${t.claimed ? '. You say this is older than this work, and nothing in the record shows it yet' : ''}`
   }
 }
 /** The facts alone, as the app recorded them. */
@@ -341,10 +396,11 @@ const CLOSE = 'End with one last line: "Repair: done", "Repair: before. <what sh
 
 /** What the lead is sent back with. `way` 1: the first time, and while it gets somewhere. 2: another way is needed. */
 export function backNote(own: Trouble[], round: number, way: 'on' | 'anew'): string {
+  const show = way === 'on' && own.length > 0 && own.every((t) => t.claimed)
   return `<repair round="${round}">
 From the app, before the person is told that this is done. It recorded:
 ${factLines(own)}
-${way === 'on' ? 'Find the cause first, then repair it, then run the failed check again and the ones around it.' : 'The last tries did not help. Drop the explanation you had: start from these facts, look at what changed since it last worked, and prove the cause with the smallest test before you change anything.'} ${RULES}
+${show ? 'Run just what failed once on the code as it was before your work (git archive or git worktree into a temporary folder). If it fails there too, leave it and say so. If it passes there, it is yours: repair it and run the check again.' : way === 'on' ? 'Find the cause first, then repair it, then run the failed check again and the ones around it.' : 'The last tries did not help. Drop the explanation you had: start from these facts, look at what changed since it last worked, and prove the cause with the smallest test before you change anything.'} ${RULES}
 In your reply, give the person the finished answer to their request in full, not a report about this. ${CLOSE}
 </repair>`
 }
@@ -374,7 +430,9 @@ export function endWords(o: { how: NonNullable<Repair['how']>; was: Trouble[]; o
     case 'repaired': return { event: 'met', title: `Repaired: ${names}`, text: o.rounds > 1 ? `It took ${o.rounds} rounds.` : undefined }
     case 'alone': return { event: 'met', title: `${upper} passed when run again alone`, text: 'The computer was busy the first time.' }
     case 'checked': return { event: 'met', title: `Checked again: ${names}` }
-    case 'before': return { event: 'stopped', title: `${troubleWords(o.own)}, as before this work`, text: `${said || 'It failed the same way before anything was changed.'} It was left alone because you did not ask for it.` }
+    case 'changed': return { event: 'met', title: `Changed once more and checked: ${names}` }
+    case 'luck': return { event: 'met', title: `${upper} passed when run again`, text: 'Nothing was changed for it, so it may fail again.' }
+    case 'before': return o.own.length && o.own.every((t) => t.turns) ? { event: 'stopped', title: o.own.length === 1 && o.own[0].count === 1 && o.own[0].what === 'Tests' ? 'One test passes and fails by turns' : 'A check passes and fails by turns', text: 'It does so on the same code. It was left alone because you did not ask for it.' } : { event: 'stopped', title: `${troubleWords(o.own)}, as before this work`, text: `${said || 'It failed the same way before anything was changed.'} It was left alone because you did not ask for it.` }
     case 'blocked': return { event: 'stopped', title: `${troubleWords(o.own, true)}`, text: `${tried} It needs this from you: ${said || 'the last reply says what.'}` }
     case 'time': return { event: 'stopped', title: `${troubleWords(o.own, true)}`, text: `${o.rounds ? `${tried} ` : ''}The time you gave is over.` }
     case 'stopped': return { event: 'paused', title: `Stopped. ${troubleWords(o.own, true)}` }
@@ -386,7 +444,7 @@ export function endWords(o: { how: NonNullable<Repair['how']>; was: Trouble[]; o
 /** The one button that is left: for what the app did not go on with by itself. The words beside it say why. */
 export function repairMove(how: Repair['how']): { label: string; prompt: string } | null {
   switch (how) {
-    case 'before': return { label: 'Repair it too', prompt: 'What failed before this work should be repaired as well. Find the cause, repair it, run the check again after your last change, and tell me what it showed.' }
+    case 'before': return { label: 'Repair it too', prompt: 'What still fails, or fails now and then, should be repaired as well, also where it is older than this work. Find the cause, repair it, run the check again after your last change, and tell me what it showed.' }
     case 'stopped': case 'closed': case 'time': return { label: 'Go on with the repair', prompt: 'Go on with the repair of what still fails. Look at what is already done first, run the check again after your last change, and tell me what it showed.' }
     case 'stuck': return { label: 'Say what is right', prompt: 'This is how it should behave: ' }
     default: return null

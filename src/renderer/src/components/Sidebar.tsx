@@ -6,7 +6,8 @@ import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '@shared/budget'
 import { supplyNow, supplyWords } from '@shared/failover'
-import { leadOf, placedAt, useAccounts, useLiveByChat, useStore, isGlobalView, useWorkByAccount, useWorkSummary } from '@/store'
+import { leadOf, placedAt, useAccounts, useLiveByChat, useStore, isGlobalView, accountWorkSignature, workByAccount, workSummary, useWorkSummary } from '@/store'
+import { useLazyStore } from '@/lib/lazy'
 import { openSettingsAt } from './settings/at'
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
 import { backInTime } from './time/state'
@@ -595,13 +596,13 @@ function ChatList() {
 
 function VersionMenu() {
   const env = useStore(s => s.env)
-  const { working } = useWorkSummary()
+  const several = useStore((s) => workSummary(s).working > 1)
   const { view, run, labelOf } = useUpdate()
   const setModal = useStore((s) => s.setModal)
   return (
     <Menu trigger={
       <button className="no-drag rounded-lg hover:bg-hover" aria-label={markLabel(view, env?.version)} title={view.mark === 'none' ? 'Version and updates' : view.title + (typeof view.percent === 'number' ? ` · ${view.percent}%` : '')}>
-        <span className={cn('block', working > 1 && view.mark === 'none' && 'ensemble-working')}>
+        <span className={cn('block', several && view.mark === 'none' && 'ensemble-working')}>
           <UpdateMark view={view} size={30}><Logo size={30} /></UpdateMark>
         </span>
       </button>
@@ -667,8 +668,9 @@ function TeamDock() {
   const leadId = useStore((s) => leadOf(s)?.id)
   const statuses = useStore((s) => s.statuses)
   const usage = useStore((s) => s.usage)
-  // What each sign-in is doing; redraws only when that changes.
-  const work = useWorkByAccount()
+  // What each sign-in is doing: a report, so it is drawn a moment later and never ahead of what you type.
+  const doing = useLazyStore(accountWorkSignature)
+  const work = useMemo(() => workByAccount(doing), [doing])
   const smart = useStore((s) => s.settings.smartModels)
   const setModal = useStore((s) => s.setModal)
   const accounts = useStore((s) => s.accounts)

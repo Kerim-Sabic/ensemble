@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AppWindow, ArrowRight, ChevronRight, X } from 'lucide-react'
 import { useStore } from '@/store'
+import { useWhile } from '@/lib/while'
 import { api, cn } from '@/lib/util'
 import { Modal, Button } from './ui'
 import { YourBrowserCard, braveChip } from './YourBrowser'
@@ -71,7 +72,7 @@ export function BrowserSetupDialog() {
   const setModal = useStore(s => s.setModal)
   const run = useStore(s => s.run)
   const accounts = useStore(s => s.accounts)
-  const statuses = useStore(s => s.statuses)
+  const statuses = useWhile(open, s => s.statuses)
   const ready = accounts.filter(a => a.provider !== 'operator' && !a.spawned && a.enabled && statuses[a.id]?.state === 'ready')
   const close = () => setModal(null)
   if (!open) return null

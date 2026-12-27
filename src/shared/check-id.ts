@@ -30,9 +30,17 @@ const flat = (s: string): string => s.replace(/\\/g, '/').replace(/^\.\//, '').r
 /** A folder as one spelling: /c/work, C:\work and "C:/work/" are one. */
 const folder = (s: string): string => flat(s.replace(/^["']|["']$/g, '')).replace(/^\/([a-z])(?=\/|$)/, '$1:')
 
+const CD = /(?:^|[;&|\n({]\s*)(?:cd|pushd|set-location|sl)\s+(?:\/d\s+|-(?:literal)?path\s+)?("[^"]+"|'[^']+'|[^\s;&|)]+)/i
+
+/** The same as it was written, for the disk: "/c/work" as "C:/work" (Git Bash). '' when it does not say. */
+export function goesTo(command: string, windows: boolean): string {
+  const to = (CD.exec(command)?.[1] || '').replace(/^["']|["']$/g, '')
+  return windows ? to.replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:') : to
+}
+
 /** The folder a command line goes to first, or '' when it does not say. */
 export function folderOf(command: string): string {
-  const m = /(?:^|[;&|\n({]\s*)(?:cd|pushd|set-location|sl)\s+(?:\/d\s+|-(?:literal)?path\s+)?("[^"]+"|'[^']+'|[^\s;&|)]+)/i.exec(command)
+  const m = CD.exec(command)
   return m ? folder(m[1]) : ''
 }
 
