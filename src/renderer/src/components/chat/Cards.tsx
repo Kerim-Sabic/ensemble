@@ -1,3 +1,4 @@
+import { OWN_CHOICE } from '@shared/decide'
 import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
@@ -807,7 +808,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item, chatId, abou
       <div className="my-1.5 flex items-center gap-2 text-[13px] text-ink-2">
         {always ? <Check className="size-[15px] shrink-0 text-ok" strokeWidth={2.25} /> : <X className="size-[15px] shrink-0 text-ink-3" strokeWidth={2.25} />}
         <span className="min-w-0 truncate">
-          {always ? (browserChat ? 'You always allow' : 'You chose to always allow this') : 'You declined'}
+          {always ? (browserChat ? 'You always allow' : 'You chose to always allow this') : item.decided ? 'Left for you' : 'You declined'}
           <span className="ml-1.5 text-ink-3">{what}</span>
         </span>
       </div>
@@ -877,7 +878,7 @@ export const SignInCard = memo(function SignInCard({ item, chatId, accountId }: 
     return (
       <div className="my-1.5 flex items-center gap-2 text-[12.5px] text-ink-3">
         <KeyRound className="size-[15px] shrink-0" strokeWidth={1.75} />
-        {item.status === 'done' ? `You signed in to ${item.site}` : item.status === 'skipped' ? `You skipped signing in to ${item.site}` : `The request to sign in to ${item.site} ended`}
+        {item.status === 'done' ? `You signed in to ${item.site}` : item.status === 'skipped' ? (item.decided ? `Signing in to ${item.site} was left for you` : `You skipped signing in to ${item.site}`) : `The request to sign in to ${item.site} ended`}
       </div>
     )
   }
@@ -979,7 +980,8 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
         {item.status === 'answered' && item.answers ? (
           Object.entries(item.answers).map(([q, a]) => (
             <div key={q} className="py-0.5">
-              <span className="text-ink-3">{q}</span> <span className="ml-1 font-medium">{a}</span>
+              <span className="text-ink-3">{q}</span> <span className="ml-1 font-medium">{item.decided === 'set-aside' ? 'Left for you' : a === OWN_CHOICE ? 'Left to the team' : a}</span>
+              {item.decided === 'default' && a !== OWN_CHOICE && <span className="text-ink-3"> · chosen for you</span>}
             </div>
           ))
         ) : (
@@ -1252,6 +1254,9 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
   const [busy, setBusy] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
   const said = friendlyError(item.level === 'error' ? item.text : undefined)
+  // It goes on by itself in a moment, and the line over the message box says so with the same choice.
+  const goesOn = useStore((s) => item.action?.kind === 'resume' && s.jobs[chatId]?.waiting?.on === 'start')
+  if (goesOn && item.action?.kind === 'resume' && !item.action.done && !item.action.asks) return null
   if (item.action?.kind === 'resume') {
     // The app closed in the middle of work. One click puts everyone back on what they were doing.
     const open = !item.action.done

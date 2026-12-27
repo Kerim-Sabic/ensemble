@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, Check, Clipboard, Copy, Folder, FileText, MonitorUp, Square, X } from 'lucide-react'
 import type { Attachment, Item } from '@shared/types'
+import { Typed } from '@shared/decide'
 import { addRecent, clipInline, clipName, giveBack, holds, progressLine, quickWay, readRecent, readUnsent, RESUME_MS, screenAllowed, startsAnew, UNSENT_KEY, walk, withClip, writeUnsent, type Box, type Recent } from '@shared/quick'
 import { Markdown } from '@/components/Markdown'
 import { VoiceButton } from '@/components/chat/composer/VoiceButton'
@@ -68,6 +69,7 @@ export function Quick() {
   const [before] = useState(() => readUnsent(localStorage.getItem(UNSENT_KEY)))
   const back = useRef(before)
   const [text, setText] = useState(before?.text || '')
+  const typed = useRef(new Typed())
   const [files, setFiles] = useState<Attachment[]>(before?.files || [])
   // A longer copied text the person asked to send along. Shorter ones go straight into the box.
   const [clip, setClip] = useState(before?.clip || '')
@@ -288,6 +290,7 @@ export function Quick() {
     useStore.setState({ toasts: [] })
     const ok = await useStore.getState().send(clip ? withClip(words, clip) : words, attachments.length ? attachments : undefined, undefined, {
       ...(way ? { mode: way } : {}),
+      typed: typed.current.words(words),
       // Told before the message goes, so its first rows reach this window.
       onCreated: (id) => {
         void api.quickWatch(id, true)
@@ -404,6 +407,7 @@ export function Quick() {
           rows={1}
           value={text}
           onChange={(e) => {
+            typed.current.changed(text, e.target.value, (e.nativeEvent as InputEvent).inputType)
             setText(e.target.value)
             setNote('')
           }}

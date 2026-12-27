@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ARRIVE, MOVE, QUICK } from '../../src/renderer/src/lib/motion'
-import { calmTitle } from '../../src/renderer/src/components/away/words'
+import { calmTitle, leftBy } from '../../src/renderer/src/components/away/words'
 import { needRows } from '../../src/renderer/src/components/watches/words'
 import { needCount, needsPerson, wantDetail, wants, wantSignature, wantWords } from '../../src/renderer/src/lib/travel'
 import { headline } from '../../src/shared/away'
@@ -221,6 +221,11 @@ export default async function calm10(c: Ctx): Promise<void> {
   const wrong = yes.flatMap((working) => yes.flatMap((asks) => yes.flatMap((needs) => yes.flatMap((stuck) => yes.flatMap((told) => (['ask', 'edits', 'auto', 'full'] as const).flatMap((level) => [0, 1e5, 1e7].map((elapsed) => ({ working, asks, needs, stuck, told, level, elapsed }))))))))
     .filter((f) => (f.asks || f.needs || f.stuck || !f.working) && safeToLeave(f))
   same('leave: in no mix of the facts while something waits', wrong.length, 0)
+
+  // ───────────── coming back to a job that went on alone ─────────────
+  const aside = (how: 'default' | 'set-aside') => ({ at: 1, question: 'Which shop first?', how, itemId: 'q1' })
+  same('away: what a job left for the person or chose for them stands on the page, never behind its line', [leftBy({ state: 'ready', asides: [aside('set-aside')] }), leftBy({ state: 'working', asides: [aside('default')] }), leftBy({ state: 'paused', asides: [aside('set-aside')] }), leftBy({ state: 'ready', asides: [] }), leftBy({ state: 'taken', asides: [aside('default')] }), leftBy(null)], [true, true, true, false, false, false])
+  check('away: the calm page draws it itself', /chats\.map\(\(c\) => <Left /.test(fs.readFileSync(path.resolve('src/renderer/src/components/away/Calm.tsx'), 'utf8')))
 
   // ───────────── the end is told once ─────────────
   const at0 = 1_000_000

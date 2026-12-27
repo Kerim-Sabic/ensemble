@@ -17,6 +17,7 @@ import { CutAskList } from '../chat/CutAsk'
 import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
 import { useAtWork, useNeeds as useAllNeeds } from '../home/needs'
+import { JobMorning } from '../job/JobMorning'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { About } from '../home/Lead'
 import { useThing, useThings } from '../home/things'
@@ -170,7 +171,7 @@ export function AwayView() {
     ].filter(Boolean)
     return (
       <div ref={page} tabIndex={-1} role="region" aria-label="While you were away" className="h-full overflow-y-auto bg-surface outline-none" data-away-page="calm" data-view-scope>
-        <Calm title={calmTitle(counts, needCount(wanted), !!absence)} when={note} corner={corner} thing={made} needs={wanted} rest={parts.length ? `${parts.join(', ')}, and who did what` : 'Who did what, and when'} onAll={() => setWhole(true)} />
+        <Calm title={calmTitle(counts, needCount(wanted), !!absence)} when={note} corner={corner} thing={made} needs={wanted} chats={[...done, ...broke, ...running].map((s) => ({ id: s.chatId, title: s.title }))} rest={parts.length ? `${parts.join(', ')}, and who did what` : 'Who did what, and when'} onAll={() => setWhole(true)} />
       </div>
     )
   }
@@ -610,6 +611,7 @@ function Body({ story, names, lead, before }: { story: AwayStory; names: Names; 
         </div>
       )}
       <Made story={story} lead={lead} />
+      <JobMorning chatId={story.chatId} />
       <Evidence story={story} />
       <Parts story={story} names={names} />
     </>

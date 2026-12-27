@@ -109,8 +109,12 @@ export interface RoutingPolicy {
   protectHard: boolean
   /** Work with stakes (stakesOf) is never a trial, never steps down on ratings, and steps down on quality only on independent checks of tasks with the same stakes. */
   protectStakes?: boolean
+  /** False: a rating by whoever handed the task out counts only when it says the work fell short. "Enough" was given 98 times in 100 and told nothing. */
+  ratings?: boolean
 }
 export const POLICY: RoutingPolicy = { conflicts: true, costs: true, protectHard: true, protectStakes: true }
+/** With the engine: what was proven decides, not what was said. */
+export const PROVEN_POLICY: RoutingPolicy = { ...POLICY, ratings: false }
 /** Routing as it was before measured costs (5.6): kept so the checks can run both on the same tasks. */
 export const LEGACY_POLICY: RoutingPolicy = { conflicts: false, costs: false, protectHard: false }
 
@@ -659,6 +663,20 @@ export class Learning {
   }
 
   /**
+   * The project's own checks ran on this work together with everybody else's, by the app's hand (engine/join.ts).
+   * That outranks what the task's own runs said: a part that passes alone and breaks the whole fell short.
+   */
+  proven(model: Model, task: RoutingTask, ok: boolean): void {
+    const r = this.rec(model)
+    if (!r) return
+    const a = (this.row(task).attempts[r.family] ||= {})
+    a.run = ok ? a.run ?? 'pass' : 'fail'
+    r.updatedAt = this.now()
+    this.changes++
+    this.save()
+  }
+
+  /**
    * A goal found met by a checker who did none of the work: the tasks finished in the round it
    * judged share the credit. A goal the lead marks met by itself is not independent and counts for nothing.
    */
@@ -705,6 +723,11 @@ export class Learning {
   }
 
   /** The evidence per tier on tasks like `row`, from the given rows. */
+  /** An attempt without the assigner's own praise, where only proof counts. */
+  private heard(a: Attempt): Attempt {
+    return this.policy.ratings === false && a.vote && a.vote !== 'too_weak' ? { ...a, vote: undefined } : a
+  }
+
   private tally(mode: Grouping, row: Observation, tiers: Tier[], from: Observation[]): Tally[] {
     const out = tiers.map(zero)
     const now = this.now()
@@ -715,7 +738,7 @@ export class Learning {
       for (const [family, a] of Object.entries(s.attempts)) {
         const i = tiers.indexOf(familyOf(family)?.tier as Tier)
         // The plain counts in the sentence take only tasks at least half alike.
-        if (i >= 0) add(out[i], a, w, like >= 0.5, this.policy.conflicts)
+        if (i >= 0) add(out[i], this.heard(a), w, like >= 0.5, this.policy.conflicts)
       }
     }
     return out
@@ -744,7 +767,7 @@ export class Learning {
             score[mode].se += (Number(!a.ok) - f) ** 2
             score[mode].w += 1
           }
-          const q = quality(a, this.policy.conflicts)
+          const q = quality(this.heard(a), this.policy.conflicts)
           if (q) {
             const p = (e.bad + 1) / (e.judged + 2)
             score[mode].se += q.w * (q.bad / q.w - p) ** 2

@@ -6,15 +6,29 @@ import type { Thing } from '@shared/thing'
 import { goWant, openNeeds, type Want } from '@/lib/goto'
 import { needCount } from '@/lib/travel'
 import { Lead } from '../home/Lead'
+import { JobMorning } from '../job/JobMorning'
+import { useJob } from '../job/state'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { Timed } from './Note'
+import { leftBy } from './words'
 import '../home/front.css'
 import '../chat/rows.css'
 
 /** So many are named here. The list itself stands on the start page. */
 const NAMED = 2
 
-export function Calm({ title, when, corner, thing, needs, rest, onAll }: { title: string; when: string; corner?: ReactNode; /** The newest thing that was made while the person was away. */ thing?: Thing; /** The one list of what needs the person, as every place counts it. */ needs: Want[]; /** What is behind the line: "2 more finished, 1 still at work". */ rest: string; onAll(): void }) {
+/** What a job left for the person, and what was chosen for them while it went on alone: whole, with its buttons. */
+function Left({ chatId, title }: { chatId: string; title: string }) {
+  if (!leftBy(useJob(chatId))) return null
+  return (
+    <section className="away-left" aria-label={`Left for you: ${title}`} data-away-left>
+      <h2 className="home-label">{title}</h2>
+      <JobMorning chatId={chatId} brief />
+    </section>
+  )
+}
+
+export function Calm({ title, when, corner, thing, needs, chats, rest, onAll }: { title: string; when: string; corner?: ReactNode; /** The newest thing that was made while the person was away. */ thing?: Thing; /** The one list of what needs the person, as every place counts it. */ needs: Want[]; /** The chats that worked in this time. */ chats: { id: string; title: string }[]; /** What is behind the line: "2 more finished, 1 still at work". */ rest: string; onAll(): void }) {
   const count = needCount(needs)
   return (
     <div className="away-calm">
@@ -39,6 +53,7 @@ export function Calm({ title, when, corner, thing, needs, rest, onAll }: { title
           </section>
         )}
       </div>
+      {chats.map((c) => <Left key={c.id} chatId={c.id} title={c.title} />)}
       <button type="button" className="fold away-rest" data-away-all onClick={onAll} aria-expanded={false}>
         <ChevronRight aria-hidden className="fold-mark" strokeWidth={2} />
         <span className="min-w-0">{rest}</span>
