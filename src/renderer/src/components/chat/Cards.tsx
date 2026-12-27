@@ -1,11 +1,12 @@
 import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldQuestion, Timer, UserPlus, X } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn, purposeOf } from '@shared/tools'
 import { closedNoticeText } from '@shared/asks'
+import { HeldAnswers, onePress } from '@shared/details'
 import { reportWords } from '@shared/outcome'
 import { clockTime } from '@shared/timebox'
 import { MediaStrip, MediaView } from '../Media'
@@ -888,10 +889,67 @@ export const SignInCard = memo(function SignInCard({ item, chatId, accountId }: 
   )
 })
 
+/** Answers pressed and not yet sent: for the whole window, so switching chats does not lose one. */
+const heldAnswers = new HeldAnswers()
+
+/**
+ * The keys 1 to 4 for the one question card that is lowest on the screen. They work with nothing chosen and in an
+ * empty message box; in a box with words, or under anything that covers the card, the keys are somebody else's.
+ * Escape takes a pressed answer back.
+ */
+function useAnswerKeys(card: React.RefObject<HTMLDivElement | null>, on: boolean, pick: (n: number) => boolean, undo: (() => void) | null): void {
+  const now = useRef({ pick, undo })
+  now.current = { pick, undo }
+  useEffect(() => {
+    if (!on) return
+    const seen = (el: Element): boolean => {
+      const first = el.querySelector('[data-answer]')
+      if (!first) return false
+      const at = first.getBoundingClientRect()
+      return first.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2))
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      const back = e.key === 'Escape' && !!now.current.undo
+      if (!back && !/^[1-4]$/.test(e.key)) return
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+      const t = e.target as HTMLElement | null
+      const emptyBox = t instanceof HTMLTextAreaElement && t.hasAttribute('data-composer') && !t.value
+      if (!emptyBox && t?.closest?.('input, textarea, select, [contenteditable="true"], .ws-stage')) return
+      if ([...document.querySelectorAll('[data-one-press]')].filter(seen).pop() !== card.current) return
+      if (back) now.current.undo!()
+      else if (!now.current.pick(Number(e.key) - 1)) return
+      e.preventDefault()
+      // One key, one thing: Live has the digits too, and Escape is Stop.
+      e.stopPropagation()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [on, card])
+}
+
 export const QuestionCard = memo(function QuestionCard({ item, accountId }: { item: Of<'question'>; accountId: string }) {
   const account = useAccountOf(accountId)
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [other, setOther] = useState<Record<string, string>>({})
+  const card = useRef<HTMLDivElement>(null)
+  const held = useSyncExternalStore(heldAnswers.watch, () => heldAnswers.get(item.requestId))
+  const pending = item.status === 'pending' && !item.parallel
+  // One question with one choice, and nothing final about it: the press is the answer.
+  const quick = pending && onePress(item.questions) && !other[item.questions[0].question]?.trim()
+  const answer = (label: string): void => {
+    const { question } = item.questions[0]
+    setPicked({ [question]: [label] })
+    heldAnswers.hold(item.requestId, label, () => void api.respondQuestion(item.requestId, { [question]: label }))
+  }
+  useAnswerKeys(card, pending && onePress(item.questions), (n) => {
+    const option = quick ? item.questions[0].options[n] : undefined
+    if (option) answer(option.label)
+    return !!option
+  }, held ? () => heldAnswers.takeBack(item.requestId) : null)
+  // Answered or ended from somewhere else (the phone, Stop): what was held is not sent after it.
+  useEffect(() => {
+    if (item.status !== 'pending') heldAnswers.takeBack(item.requestId)
+  }, [item.status, item.requestId])
 
   if (item.parallel) return <ParallelCard key={item.requestId} item={item} plan={item.parallel} />
   if (item.status !== 'pending') {
@@ -931,7 +989,7 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
   const quiet = (text: string, paths: string[]): string => paths.reduce((t, p) => t.replace(p, baseName(p)), text)
 
   return (
-    <div className="my-3 animate-rise rounded-[14px] bg-surface p-4 shadow-float" style={accentVars(account?.accent)}>
+    <div ref={card} data-one-press={quick || held ? '' : undefined} className="my-3 animate-rise rounded-[14px] bg-surface p-4 shadow-float" style={accentVars(account?.accent)}>
       <div className="mb-3 flex items-center gap-2 text-[12.5px] font-semibold">
         <Orb account={account} size={16} /> {account?.name} has a question
       </div>
@@ -941,20 +999,28 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
             <div className="mb-2 text-[13.5px] font-medium">{q.question}</div>
             {mediaPathsIn(q.question).length > 0 && <MediaStrip paths={mediaPathsIn(q.question)} className="mb-2" />}
             <div className="space-y-1.5">
-              {q.options.map((o) => {
-                const on = (picked[q.question] || []).includes(o.label)
+              {q.options.map((o, i) => {
+                const on = held ? held.label === o.label : (picked[q.question] || []).includes(o.label)
+                const key = (quick || !!held) && i < 4 ? i + 1 : 0
                 return (
                   <button
                     key={o.label}
-                    onClick={() => toggle(q.question, o.label, q.multiSelect)}
+                    data-answer
+                    aria-pressed={on}
+                    aria-keyshortcuts={key ? String(key) : undefined}
+                    onClick={() => (quick ? answer(o.label) : toggle(q.question, o.label, q.multiSelect))}
                     className={cn(
                       'flex w-full items-start gap-2.5 rounded-[10px] px-3 py-2 text-left transition-all',
                       on ? 'bg-[var(--a-soft)] shadow-[inset_0_0_0_1.5px_var(--a2)]' : 'shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover',
                     )}
                   >
-                    <span className={cn('mt-[3px] flex size-3.5 shrink-0 items-center justify-center border', q.multiSelect ? 'rounded-[4px]' : 'rounded-full', on ? 'border-[var(--a2)] bg-[var(--a2)]' : 'border-ink-4')}>
-                      {on && <Check className="size-2.5 text-white" strokeWidth={3.5} />}
-                    </span>
+                    {key && !on ? (
+                      <span aria-hidden className="mt-px flex size-[17px] shrink-0 items-center justify-center rounded-[5px] text-[10.5px] font-semibold text-ink-3 tabular-nums shadow-[inset_0_0_0_1px_var(--line-2)]">{key}</span>
+                    ) : (
+                      <span className={cn('flex shrink-0 items-center justify-center border', key ? 'mt-px size-[17px]' : 'mt-[3px] size-3.5', q.multiSelect ? 'rounded-[4px]' : 'rounded-full', on ? 'border-[var(--a2)] bg-[var(--a2)]' : 'border-ink-4')}>
+                        {on && <Check className="size-2.5 text-white" strokeWidth={3.5} />}
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-medium">{o.label}</span>
                       {o.description && <span className="block text-[12px] leading-snug [overflow-wrap:anywhere] text-ink-3">{quiet(o.description, media(o))}</span>}
@@ -973,23 +1039,52 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
                 className={cn(inputClass, 'h-8')}
                 placeholder="Something else…"
                 value={other[q.question] || ''}
-                onChange={(e) => setOther((o) => ({ ...o, [q.question]: e.target.value }))}
+                onChange={(e) => {
+                  heldAnswers.takeBack(item.requestId)
+                  setOther((o) => ({ ...o, [q.question]: e.target.value }))
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && ready) void api.respondQuestion(item.requestId, answers())
+                }}
               />
             </div>
           </div>
         ))}
       </div>
-      <div className="mt-4 flex gap-2">
-        <Button variant="primary" size="sm" disabled={!ready} onClick={() => void api.respondQuestion(item.requestId, answers())}>
-          Send answer
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => void api.respondQuestion(item.requestId, null)}>
-          Skip
-        </Button>
-      </div>
+      {held ? (
+        <div className="mt-4 flex items-center gap-2 text-[12.5px] text-ink-2">
+          <span role="status" className="min-w-0 truncate">
+            Sending “{held.label}” <Countdown until={held.until} />
+          </span>
+          <Button size="sm" className="ml-auto shrink-0" aria-keyshortcuts="Escape" onClick={() => heldAnswers.takeBack(item.requestId)}>
+            Take back
+          </Button>
+        </div>
+      ) : (
+        <div className="mt-4 flex gap-2">
+          {!quick && (
+            <Button variant="primary" size="sm" disabled={!ready} onClick={() => void api.respondQuestion(item.requestId, answers())}>
+              Send answer
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" className={quick ? '-ml-2' : undefined} onClick={() => void api.respondQuestion(item.requestId, null)}>
+            Skip
+          </Button>
+        </div>
+      )}
     </div>
   )
 })
+
+/** The seconds left, for the eyes only: a screen reader is told once what is being sent. */
+function Countdown({ until }: { until: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(t)
+  }, [])
+  return <span aria-hidden className="text-ink-3 tabular-nums">in {Math.max(1, Math.ceil((until - now) / 1000))} s</span>
+}
 
 // ───────────── small rows ─────────────
 

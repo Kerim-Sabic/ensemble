@@ -277,7 +277,7 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
             </section>
 
             <section className="cp-sec">
-              <h3 className="cp-h">Orphans <em>{report.orphans.length ? `${plural(report.orphans.length, 'note')} nothing links to` : 'none'}</em></h3>
+              <h3 className="cp-h">Notes without links <em>{report.orphans.length ? plural(report.orphans.length, 'note') : 'none'}</em></h3>
               {report.orphans.length === 0 ? (
                 <p className="cp-small">Every note is linked to something.</p>
               ) : (

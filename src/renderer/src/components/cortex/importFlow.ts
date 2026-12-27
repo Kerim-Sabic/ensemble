@@ -499,7 +499,7 @@ export function allVerified(rows: readonly DoneRow[]): boolean {
 
 /** "7 things are worth a look: ...", empty for none. */
 export function reviewLine(n: number): string {
-  return n > 0 ? `${plural(n, 'thing is', 'things are')} worth a look: conflicting facts, missing sources, orphans.` : ''
+  return n > 0 ? `${plural(n, 'thing is', 'things are')} worth a look: conflicting facts, missing sources, notes without links.` : ''
 }
 
 // ───────────── the arriving-notes graph ─────────────
