@@ -1,5 +1,5 @@
 // What the chat made, to look at and to point at. Fills the stage: a slim bar, then the thing itself.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GlobeLock, X } from 'lucide-react'
 import type { OpenPreview, ResultState, Shown } from '@shared/preview'
 import { api, cn } from '@/lib/util'
@@ -14,9 +14,12 @@ import { showMoment, useTime } from '../time/state'
 import { CodeThen, FileThen, noteOf, useThen } from '../time/then'
 import { TimeLine } from '../time/TimeLine'
 import { Work } from '../time/Work'
+import { DifferLine } from '../differ/Line'
+import { useDifference, useDifferUi } from '../differ/state'
 import './result.css'
 
 const SIZE_KEY = 'ensemble.result.size'
+const DifferStage = lazy(() => import('../differ/Stage').then((m) => ({ default: m.DifferStage })))
 
 /** What the thing on show has to say for a moment. `came`: only that a new version is there. */
 export type Says = { text: string; id: number; came?: true } | null
@@ -194,6 +197,9 @@ export function ResultView({ chatId, onShows, heard, onSays }: {
   const room = useMemo(() => ({ w: stage.w, h: Math.max(0, stage.h - dock) }), [stage.w, stage.h, dock])
   const f = useMemo(() => fit(size, room), [size, room])
   const other: Other | null = then && !then.thing?.same ? { key: then.moment, name: then.title, open: then.thing?.open || null, opens: !then.thing, none: then.thing?.none, picture: then.picture } : null
+  // What is different against the moment before, said on the line of time and marked on the thing when that is pressed.
+  const differs = useDifference(chatId, current, moment, pageish(current) ? f : stage, anyBusy || beside || pointing || peek)
+  const marked = useDifferUi((s) => s.on) && !!differs?.found?.things.length
   const online = async (on: boolean): Promise<void> => {
     if (!page) return
     try { setOpen(await engine().online(page.id, on)); setNonce((n) => n + 1) } catch (e) { say(e instanceof Error ? e.message : String(e)) }
@@ -241,6 +247,7 @@ export function ResultView({ chatId, onShows, heard, onSays }: {
           ) : then && !then.thing?.same ? <FileThen chatId={chatId} shown={current} then={then} beside={beside} stage={stage} />
           : <FileStage chatId={chatId} shown={current} />}
 
+        {marked && current && <Suspense fallback={null}><DifferStage chatId={chatId} shown={current} d={differs} page={page} frame={other ? other.open?.id || '' : page?.id || ''} f={f} stage={stage} /></Suspense>}
         {line && !current && (
           <div key={line.id} role="status" className="rv-line pointer-events-none absolute top-3 left-1/2 z-40 -translate-x-1/2 max-w-[calc(100%-24px)] truncate rounded-full bg-ink px-3 py-1 text-[12px] font-medium text-inverse shadow-float" data-rv-line>
             {line.text}
@@ -257,7 +264,7 @@ export function ResultView({ chatId, onShows, heard, onSays }: {
           </div>
         )}
       </div>
-      <TimeLine chatId={chatId} wide={wide} onWide={setWide} note={noteOf(then)}><Work chatId={chatId} /></TimeLine>
+      <TimeLine chatId={chatId} wide={wide} onWide={setWide} tools={<DifferLine d={differs} />} note={noteOf(then)}><Work chatId={chatId} /></TimeLine>
     </div>
   )
 }

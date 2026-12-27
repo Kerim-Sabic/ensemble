@@ -223,7 +223,8 @@ function facts(a: Snap, b: Snap): Fact[] {
   const pairs = parted(a, b, to)
   const looksOf = (x: Part): string => [x.bg, x.line, x.round, x.shade].join('|')
   const byName = (list: Part[], n: string): Set<string> => new Set(list.filter((x) => x.n === n).map(looksOf))
-  for (const [x, y] of pairs.both) {
+  for (const [x, z] of pairs.both) {
+    const y = x.corner !== undefined && x.corner === z.corner && !/seen/.test(`${x.round}${z.round}`) ? { ...z, round: x.round } : z
     const place: Place = { then: x.p, now: y.p }, at = y.a[0]
     if (looksOf(x) !== looksOf(y) && !ripple(x.p, y.p, looksOf(x), looksOf(y), () => byName(a.parts, x.n), () => byName(b.parts, y.n))) {
       if ((x.bg || '') !== (y.bg || '')) say('colour', `colour ${x.bg || ''}>${y.bg || ''}`, place, at)

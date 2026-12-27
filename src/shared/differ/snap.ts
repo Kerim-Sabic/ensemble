@@ -41,6 +41,8 @@ export interface Part {
   a: [number, number]
   /** Its ground, lines, corners and shadow; nothing where it looks like what it lies on. */
   bg?: string; line?: string; round?: string; shade?: string
+  /** Its corners as they are meant: how round they can be follows from how high it is. */
+  corner?: number
   pad: string
   /** Meant sizes. */
   d: string
@@ -54,7 +56,9 @@ export interface SnapFor { most?: number; /** Go down the page once and bring mo
 
 export async function snap(root: Element | null, o: SnapFor = {}): Promise<Snap> {
   const D = document, W = window, most = o.most || 12_000
-  const rest = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  // Out of sight a page's own time runs faster (main/preview/both.ts): what is waited for here is time as it is.
+  const own = W.__own || {}, later: (f: () => void, ms: number) => unknown = own.later || setTimeout, clock: () => number = own.clock || (() => performance.now()), frame: (f: () => void) => unknown = own.frame || W.requestAnimationFrame?.bind(W)
+  const rest = (ms: number): Promise<void> => new Promise((r) => later(r as () => void, ms))
   const top = root || D.body
   const atoms: Atom[] = [], parts: Part[] = []
   if (!top) return { atoms, parts, w: 0, h: 0 }
@@ -71,20 +75,21 @@ export async function snap(root: Element | null, o: SnapFor = {}): Promise<Snap>
     await Promise.race([Promise.all([D.fonts?.ready, ...[...D.images].slice(0, 80).map((i: any) => { i.loading = 'eager'; return i.complete ? 0 : i.decode().catch(() => 0) })]), rest(900)])
     // What comes in when it is reached is there after one walk down.
     const s = D.scrollingElement || D.documentElement, was = D.documentElement.style.scrollBehavior
-    if (s.scrollHeight > W.innerHeight + 8 && (W.__scrolls === undefined || W.__scrolls)) {
+    if (s.scrollHeight > W.innerHeight + 8 && own.scrolls !== false) {
       D.documentElement.style.scrollBehavior = 'auto'
-      for (let y = W.innerHeight * 0.8, n = 0; y < s.scrollHeight && n < 14; y += W.innerHeight * 0.8, n++) { W.scrollTo(0, y); await Promise.race([new Promise((r) => W.requestAnimationFrame(() => W.requestAnimationFrame(r))), rest(40)]) }
+      for (let y = W.innerHeight * 0.8, n = 0; y < s.scrollHeight && n < 14; y += W.innerHeight * 0.8, n++) { W.scrollTo(0, y); await Promise.race([new Promise((r) => frame(() => frame(r as () => void))), rest(40)]) }
       W.scrollTo(0, 0)
       D.documentElement.style.scrollBehavior = was
       await rest(30)
     }
     still()
     // Figures that count up and lists that are filled come to rest first.
-    let changed = performance.now()
-    const eye = new MutationObserver(() => { changed = performance.now() })
+    const from = clock()
+    let changed = from
+    const eye = new MutationObserver(() => { changed = clock() })
     eye.observe(D.documentElement, { subtree: true, childList: true, characterData: true, attributes: true })
     await rest(50)
-    for (const end = performance.now() + 1_800; performance.now() - changed < 100 && performance.now() < end;) await rest(20)
+    while (clock() - from < 1_800 && (clock() - changed < 100 || (own.waits > 0 && clock() - from < 400))) await rest(20)
     eye.disconnect()
     still()
     await rest(16)
@@ -196,7 +201,7 @@ export async function snap(root: Element | null, o: SnapFor = {}): Promise<Snap>
       if (sides.some(Boolean)) part.line = sides.every((v) => v === sides[0]) ? sides[0] : sides.join(', ')
       const cast = s.boxShadow === 'none' ? '' : s.boxShadow.replace(/rgba?\([^)]*\)/g, (c: string) => { const v = rgba(c); return v[3] < 0.02 ? 'none' : hex(v) + Math.round(v[3] * 20) })
       if (cast && !/^none/.test(cast)) part.shade = cast
-      if (part.bg || part.line || part.shade) { const round = num(s.borderTopLeftRadius); part.round = String(Math.min(round, Math.round(Math.min(box.w, box.h) / 2))) }
+      if (part.bg || part.line || part.shade) { const round = num(s.borderTopLeftRadius); part.corner = round; part.round = String(Math.min(round, Math.round(Math.min(box.w, box.h) / 2))) }
     }
     if (Number(s.opacity) < 0.95) part.round = `${part.round || ''} seen ${Math.round(Number(s.opacity) * 20) * 5} %`
     const next: In = { path: from.path, ground, clip }
@@ -328,7 +333,7 @@ export async function snap(root: Element | null, o: SnapFor = {}): Promise<Snap>
     const key = [Math.round(p.x), Math.round(p.y), Math.round(p.w), Math.round(p.h)].join()
     const was = p.p && at.get(key)
     if (!was || !p.p.startsWith(was.p)) { at.set(key, p); out.push(p); continue }
-    for (const k of ['bg', 'line', 'shade', 'round', 'cols', 'of', 'gap'] as const) if (p[k] !== undefined && (k !== 'round' || (p[k] !== '0' && p[k] !== ''))) (was as unknown as Record<string, unknown>)[k] = p[k]
+    for (const k of ['bg', 'line', 'shade', 'round', 'cols', 'of', 'gap'] as const) if (p[k] !== undefined && (k !== 'round' || (p[k] !== '0' && p[k] !== ''))) { if (k === 'round') was.corner = p.corner; (was as unknown as Record<string, unknown>)[k] = p[k] }
     if (/[1-9]/.test(p.pad)) was.pad = p.pad.split(' ').map((v, i) => Number(v) + Number(was.pad.split(' ')[i] || 0)).join(' ')
   }
   return { atoms, parts: out, w: D.documentElement.scrollWidth, h: D.documentElement.scrollHeight, ...(atoms.length >= most ? { cut: true } : {}) }

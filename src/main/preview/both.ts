@@ -11,13 +11,17 @@ import { pageStart } from '@shared/page-start'
 import { snap, type Snap } from '@shared/differ/snap'
 import { serveSite, SITE_SCHEME, siteUrl, type Site } from './site'
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// The start of a page (START) runs in the page itself; this process knows no such things.
+declare const window: unknown, EventTarget: any
+
 type From = Pick<Site, 'root' | 'page' | 'then' | 'kept'>
 export interface Both { then: [Snap, Snap]; now: [Snap, Snap] }
 
 /** The window waits this long for the next pair before it goes. */
 const KEPT = 15_000
-/** A page that has not said anything by then is not compared. */
-const MOST = 7_000
+/** A page that has not said anything by then is not compared. The computer may be busy with what was just made. */
+const MOST = 12_000
 
 const sites = new Map<string, { site: Site; twice: boolean }>()
 let room: Promise<Session> | null = null
@@ -27,9 +31,53 @@ let turn: Promise<unknown> = Promise.resolve()
 
 /**
  * Chance falls the same for both versions, and otherwise the second time; that time is another day as well. What waits
- * until it is scrolled to is told at once that it is in view; only a page that listens to scrolling is walked down.
+ * until it is scrolled to is told at once that it is in view; only a page that listens to scrolling is walked down. And
+ * the page's own time runs faster, so that figures that count up are at their end soon: `__own` is time as it is.
  */
-const luck = (twice: boolean): string => `<script>(()=>{let a=${twice ? 77_003 : 1_234_567};Math.random=()=>{a=(a+0x6D2B79F5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296};window.__scrolls=false;const L=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(t,...x){if(t==='scroll')window.__scrolls=true;return L.call(this,t,...x)};const I=window.IntersectionObserver;window.IntersectionObserver=class extends I{constructor(f,o){super(()=>{},o);this.f=f}observe(e){super.observe(e);queueMicrotask(()=>setTimeout(()=>{const r=e.getBoundingClientRect();this.f([{target:e,isIntersecting:true,intersectionRatio:1,boundingClientRect:r,intersectionRect:r,rootBounds:null,time:performance.now()}],this)}))}};${twice ? 'const D=Date,o=99871000,N=D.now;const S=function(...x){return new.target?(x.length?new D(...x):new D(N()+o)):String(new D(N()+o))};S.prototype=D.prototype;S.now=()=>N()+o;S.parse=D.parse;S.UTC=D.UTC;window.Date=S;' : ''}document.currentScript.remove()})()</script>`
+function START(twice: boolean): void {
+  const W = window as unknown as Record<string, any>, FAST = 6, SHORT = 2_000
+  let a = twice ? 77_003 : 1_234_567
+  Math.random = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const later = W.setTimeout.bind(W), never = W.clearTimeout.bind(W), every = W.setInterval.bind(W), frame = W.requestAnimationFrame.bind(W), clock = W.performance.now.bind(W.performance)
+  const own = (W.__own = { later, clock, frame, waits: 0, scrolls: false }), p0 = clock(), D = Date, n0 = D.now(), short = new Set<number>()
+  W.performance.now = () => p0 + (clock() - p0) * FAST
+  W.requestAnimationFrame = (f: (t: number) => void) => frame((t: number) => f(p0 + (t - p0) * FAST))
+  W.setTimeout = (f: any, ms?: number, ...x: unknown[]) => {
+    if (typeof f !== 'function' || (ms || 0) > SHORT) return later(f, ms, ...x)
+    own.waits++
+    const id = later((...y: unknown[]) => { if (short.delete(id)) own.waits--; f(...y) }, (ms || 0) / FAST, ...x)
+    short.add(id)
+    return id
+  }
+  W.clearTimeout = (id: number) => { if (short.delete(id)) own.waits--; never(id) }
+  W.setInterval = (f: any, ms?: number, ...x: unknown[]) => every(f, (ms || 0) <= 100 ? (ms || 0) / FAST : ms, ...x)
+  const off = twice ? 99_871_000 : 0
+  const now = (): number => n0 + off + (clock() - p0) * FAST
+  if (twice) {
+    const S = function (this: unknown, ...x: any[]): unknown { return new.target ? (x.length ? new (D as any)(...x) : new D(D.now() + off)) : String(new D(D.now() + off)) } as any
+    const real = D.now.bind(D)
+    D.now = real
+    S.prototype = D.prototype; S.now = now; S.parse = D.parse; S.UTC = D.UTC
+    W.Date = S
+  } else {
+    // The day itself is asked of the clock as it is.
+    const S = function (this: unknown, ...x: any[]): unknown { return new.target ? new (D as any)(...x) : String(new D()) } as any
+    S.prototype = D.prototype; S.now = now; S.parse = D.parse; S.UTC = D.UTC
+    W.Date = S
+  }
+  const listen = EventTarget.prototype.addEventListener
+  EventTarget.prototype.addEventListener = function (this: any, t: any, ...x: any[]) { if (t === 'scroll') own.scrolls = true; return (listen as any).call(this, t, ...x) } as any
+  const I = W.IntersectionObserver
+  W.IntersectionObserver = class extends I {
+    private f: any
+    constructor(f: any, o: any) { super(() => undefined, o); this.f = f }
+    observe(e: any): void {
+      super.observe(e)
+      later(() => { const r = e.getBoundingClientRect(); this.f([{ target: e, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: clock() }], this) }, 0)
+    }
+  }
+}
+const luck = (twice: boolean): string => `<script>(()=>{const __name=(f)=>f;(${START.toString()})(${twice});document.currentScript.remove()})()</script>`
 
 async function made(): Promise<Session> {
   const ses = session.fromPartition('ensemble-both')
@@ -87,23 +135,25 @@ async function read(frame: WebFrameMain): Promise<Snap | null> {
 }
 
 async function open(then: From, now: From, w: number, h: number): Promise<Both | null> {
-  const v = await hidden(w, h), wc = v.webContents
+  const t0 = performance.now(), v = await hidden(w, h), wc = v.webContents, t1 = performance.now()
   const four = [then, then, now, now].map((from, i) => { const site: Site = { id: randomBytes(12).toString('hex'), online: false, asked: new Set(), ...from }; sites.set(site.id, { site, twice: i % 2 === 1 }); return site })
   try {
     const list = JSON.stringify(four.map(siteUrl))
     const loaded = await Promise.race([
       wc.executeJavaScript(`(async()=>{document.documentElement.innerHTML='<body style="margin:0">';await Promise.all(${list}.map(u=>new Promise(r=>{const f=document.createElement('iframe');f.sandbox='${PREVIEW_SANDBOX}';f.style='position:absolute;left:0;top:0;border:0;background:#fff;width:${w}px;height:${h}px';f.onload=()=>r();f.src=u;document.body.append(f)})));return true})()`).catch(() => false),
-      new Promise<boolean>((r) => setTimeout(() => r(true), MOST - 2_500)),
+      new Promise<boolean>((r) => setTimeout(() => r(true), MOST - 4_000)),
     ])
     if (!loaded) return null
     const frames = four.map((s) => wc.mainFrame.frames.find((f) => f.url.startsWith(`${SITE_SCHEME}://${s.id}/`)))
     if (frames.some((f) => !f)) return null
-    const [a, b, c, d] = await Promise.all(frames.map((f) => read(f!)))
+    const t2 = performance.now(), [a, b, c, d] = await Promise.all(frames.map((f) => read(f!)))
+    if (process.env.PLAY) console.log(`[script both] window ${Math.round(t1 - t0)} load ${Math.round(t2 - t1)} read ${Math.round(performance.now() - t2)}`)
     return a && b && c && d ? { then: [a, b], now: [c, d] } : null
   } finally {
     for (const s of four) sites.delete(s.id)
-    if (win && !win.isDestroyed()) {
-      void win.webContents.executeJavaScript("document.body.textContent=''").catch(() => undefined)
+    // Another may be at work in a window of its own by now: only this one's is emptied.
+    if (win === v && !v.isDestroyed()) {
+      void wc.executeJavaScript("document.body.textContent=''").catch(() => undefined)
       ending = setTimeout(drop, KEPT)
       ending.unref?.()
     }

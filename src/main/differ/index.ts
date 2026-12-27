@@ -61,10 +61,10 @@ export async function timeDiffer(undo: Undo, results: Results, chatId: string, t
     const a = await shownThen(undo, chatId, shown, id, top)
     // What was not kept cannot be held against anything, and neither can what is older.
     if (!a) return null
-    if (a.key === b.key) continue
+    if (a.key === b.key) { if (then.length === 1) return { then: id, things: [] }; continue }
     const found = await differ(shown.kind === 'page', shown.full, a, b, size)
     if (!found) return null
-    if (found.things.length || found.texts || ++tries >= BACK) return { then: id, ...found }
+    if (found.things.length || found.texts || then.length === 1 || ++tries >= BACK) return { then: id, ...found }
   }
   return null
 }
