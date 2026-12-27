@@ -8,6 +8,7 @@ import codexsave100 from './codexsave100'
 import known100 from './known100'
 import warm100 from './warm100'
 import lead100 from './lead100'
+import tune10 from './tune10'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -453,6 +454,7 @@ export const CHECKS: [string, Checks][] = [
   ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
   ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
   ['lead10: the right number of hands for a request', lead10],
+  ['tune10: it tunes itself to this person’s work', tune10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
   ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
   ['away10: a job handed over and taken back in the morning', away10],

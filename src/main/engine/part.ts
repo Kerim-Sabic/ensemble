@@ -75,6 +75,8 @@ export interface EngineHost {
    * stays open meanwhile. False: it is not to be woken (stopped, gone, or the job may not go on).
    */
   wake(who: Who, text: string, more?: { taskId?: string; cause?: string[] }): boolean
+  /** The shape that proved better for this person's work of its kind (src/main/tuner.ts), or the same. */
+  tuned?(chat: Chat, text: string, shape: import('@shared/shape').Shape): import('@shared/shape').Shape
   /** One quiet line in the agent's transcript. */
   notice(who: Who, text: string, level?: 'info' | 'warn'): void
   /** Asks the person exactly as the agent's own shell would, Full access and its second model included. */

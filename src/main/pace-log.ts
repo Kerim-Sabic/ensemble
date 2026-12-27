@@ -171,6 +171,8 @@ export interface WatchHost {
   /** The person's message still waits in the line. */
   waits(chat: Chat, accountId: string, itemId: string): boolean
   changed(chat: Chat): void
+  /** A request and all it set off are over. */
+  over?(chat: Chat, ms: number, waited: number, more: number, cut: boolean): void
 }
 
 interface Run {
@@ -309,6 +311,7 @@ export class PaceWatch {
     if (cut !== null) {
       const ms = this.span(e.from, run.mono, e.waited)
       this.log.add({ ...e.like, of: 'request', at: this.now(), ms, waited: Math.min(ms, e.waited), out: this.outSince(chat.id, e.from), more: run.more, cut })
+      this.host.over?.(chat, ms, Math.min(ms, e.waited), run.more, cut)
     }
     this.host.changed(chat)
   }

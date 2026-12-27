@@ -831,6 +831,8 @@ function registerIpc(): void {
     },
     learning: () => hub.learning.list(),
     resetLearning: () => hub.resetLearning(),
+    tuned: () => hub.tuner.lines(),
+    forgetTuned: (id: string) => hub.tuner.forget(String(id)),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
     roomFor: (chatId: string | null, leadId?: string | null) => hub.roomFor(chatId, leadId),
     waysFor: (chatId: string | null, cwd: string | null) => hub.waysFor(chatId, cwd),

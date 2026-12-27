@@ -86,7 +86,7 @@ export const SETTINGS: readonly Setting[] = [
     ['Keep team talk light', 'messages chatter usage tokens cheaper questions teammate each other small model wasting asking'],
     ['Read finished reports together', 'results wait batch slow fast speed allowance for all bundle updates helpers less at once'],
     ['Save tasks in case of a crash', 'protect handoffs recovery crash retry deduplicate tasks disk failure power cut resume interrupted safely lost'],
-    ['What it has learned', 'learning models allowance rated ratings task cheaper falling short start over reset history track record which ai is good at what best model for each job performance scores'],
+    ['What it has learned', 'learning models allowance rated ratings task cheaper falling short start over reset history track record which ai is good at what best model for each job performance scores several agents or one alone checker pays tunes itself adapts to my work forget this'],
   ]),
   ...at('Team and usage', 'Limits on one task', [
     ['Task limits: Same step repeated', 'loop looping stuck circles retry retries runaway guard identical attempts repeating doing the same thing stop kill'],

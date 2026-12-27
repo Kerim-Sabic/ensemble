@@ -2,7 +2,8 @@
 // checker pays. Learned from inside each job, not from comparing jobs: how long work takes differs so much from one job
 // to the next that three tries in thirty prove nothing by the clock.
 // - Several hands: what everybody was busy with together is what one agent would have needed, and what the others had to
-//   read first is what they cost more. Held against ten real jobs of 27 December 2026 in scripts/checks/tune10.ts.
+//   read first is what they cost more. On nine real jobs of 27 December 2026 (scripts/checks/tune10.ts) that was right in
+//   eight; it does not see what several write twice, so three booklets with new helpers looked even and had lost 18 %.
 // - A checker: something was changed after its report, or nothing was.
 // - A checker that was taken away comes back when the work falls short again (a failed check, a repair, sent back).
 // Not in here, because the proof failed (scripts/bench/tune.ts): effort, which leaves nothing to measure inside a job, and

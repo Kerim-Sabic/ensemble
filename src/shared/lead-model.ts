@@ -69,9 +69,22 @@ export const careNote = (on: LeadStart | undefined): string => (on?.on === 'mid'
 
 /** How many of the latest chats that started lower are looked at, and how many may have fallen short. */
 const LAST = 20, ENOUGH = 5, SHARE = 0.3
+type Started = Iterable<Pick<Chat, 'leadOn' | 'createdAt'>>
+/** `since`: the person said to forget what was before. */
+function started(chats: Started, since: number): { last: number; fell: number } {
+  const last = [...chats].filter((c) => c.leadOn && c.createdAt >= since).sort((a, b) => b.createdAt - a.createdAt).slice(0, LAST)
+  return { last: last.length, fell: last.filter((c) => c.leadOn!.fell).length }
+}
+/** The same for the person, once there is enough of it to say so. */
+export function leadStartLine(chats: Started, since = 0): string | null {
+  const all = [...chats], { last, fell } = started(all, since)
+  if (last < ENOUGH) return null
+  return startsPay(all, since)
+    ? `Short and clear first requests: a chat starts on the mid-sized model. In ${last - fell} of ${last} that was enough.`
+    : `Short and clear first requests: a chat starts on the strong model again. The mid-sized one fell short in ${fell} of ${last}.`
+}
 /** Chats started lower keep falling short on this computer: they start on the usual model again until older ones have gone out of view. */
-export function startsPay(chats: Iterable<Pick<Chat, 'leadOn' | 'createdAt'>>): boolean {
-  const last = [...chats].filter((c) => c.leadOn).sort((a, b) => b.createdAt - a.createdAt).slice(0, LAST)
-  const fell = last.filter((c) => c.leadOn!.fell).length
-  return fell < ENOUGH || fell / last.length <= SHARE
+export function startsPay(chats: Started, since = 0): boolean {
+  const { last, fell } = started(chats, since)
+  return fell < ENOUGH || fell / last <= SHARE
 }
