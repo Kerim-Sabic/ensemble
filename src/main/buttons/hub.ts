@@ -71,6 +71,7 @@ export function buttonsHost(n: Needs): ButtonsHost {
         canRemember: false,
         signal,
       })
+      if (r.left) return 'Trying the steps needs your OK, so they were not tried. It is on the list in the chat.'
       return r.decision === 'deny' ? 'You did not want the steps to be tried.' : null
     },
     room: async (folder) => (n.hub.storage.level(folder) === 'full' ? 'The drive is full, so nothing was started.' : undefined),

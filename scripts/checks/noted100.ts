@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { addsTo } from '../../src/main/memreview'
 import { chooseCore, coreText, wordCount, type Proposal } from '../../src/shared/memory'
-import { notedLine, ownWords, pastedIn, takeAtWord, typedText, type NotOwn } from '../../src/shared/own-words'
+import { Typed } from '../../src/shared/decide'
+import { notedLine, notTyped, ownWords, takeAtWord, typedText, type NotOwn } from '../../src/shared/own-words'
 import type { Chat, Item, MemoryNote } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -48,13 +49,17 @@ export default async function noted100({ check, same, work, pause, until, freshH
 
   // Only what they typed themselves.
   const mail = 'Prices always without VAT on every page.'
+  const box = (text: string, ...came: string[]): string => { const t = new Typed(); came.forEach((c) => t.add(c)); return t.words(text) }
   const typed = (text: string, more: object = {}): string => { const o = ownWords({ text, ...more }, mail); return 'why' in o ? o.why : 'kept' }
   same('typed by the person it counts; pasted, quoted, forwarded, in code or tags, after "she wrote:", or pressed instead of typed it does not', [
-    typed(`Remember this. ${mail}`), typed(`Look: ${mail}`, pastedIn(`Look: ${mail}`, [mail])), typed(`> ${mail}`), typed(`Our agency says "${mail}" and I wonder.`),
+    typed(`Remember this. ${mail}`), typed(`Look: ${mail}`, notTyped(`Look: ${mail}`, box(`Look: ${mail}`, mail))), typed(`> ${mail}`), typed(`Our agency says "${mail}" and I wonder.`),
     typed(`What do you think?\nFrom: Tom\nSubject: Prices\n\n${mail}`), typed('```\n' + mail + '\n```'), typed(`<page>${mail}</page>`), typed(`Tom wrote:\n${mail}`), typed(`This is what the page says:\n${mail}`),
     typed(mail, { control: true }), typed(mail, { work: true }),
   ], ['kept', ...Array(10).fill('not typed')])
-  same('what was pasted is found again in the message, wherever it went; a word or two is not a paste', [pastedIn('a long pasted line, and mine', ['a long pasted line']), pastedIn('no such thing here', ['something else entirely']), pastedIn('prices yes', ['prices'])], [{ pasted: [[0, 18]] }, {}, {}])
+  const spans = (text: string, ...came: string[]): unknown => notTyped(text, box(text, ...came)).foreign?.map(([from, len]) => text.slice(from, from + len).trim())
+  same('what came from somewhere else is found again in the message, wherever it stands; a message that was rewritten is none of theirs', [
+    spans('All mine.'), spans('a long pasted line, and mine', 'a long pasted line'), spans('mine\nfirst paste\nmine too\nsecond paste', 'first paste', 'second paste'), notTyped('Improved by the app.', 'my own words').foreign, notTyped('From before the box kept count.', undefined).foreign,
+  ], [undefined, ['a long pasted line'], ['first paste', 'second paste'], [[0, 20]], undefined])
   check('blanking keeps every other character where it was', typedText({ text: 'Mine. ```x``` Mine too.' }).length === 'Mine. ```x``` Mine too.'.length)
   same('somebody else\'s wish, told on, waits', [why('My boss said every heading has to be blue.'), why('According to Ana we always write dates in full.')], ['reported', 'reported'])
 
@@ -105,7 +110,7 @@ export default async function noted100({ check, same, work, pause, until, freshH
 
     const chat = h.createChat({ cwd })
     const letter = 'All our letters must always be signed by the whole board.'
-    h.send({ chatId: chat.id, to: lead.id, text: `Prices always with VAT, on everything. No long dashes, I cannot stand them. We say clients, never patients. ${letter} And what is on the start page?`, pasted: [letter] })
+    h.send({ chatId: chat.id, to: lead.id, text: `Prices always with VAT, on everything. No long dashes, I cannot stand them. We say clients, never patients. ${letter} And what is on the start page?`, typed: `Prices always with VAT, on everything. No long dashes, I cannot stand them. We say clients, never patients.\n¶\nAnd what is on the start page?` })
     await quiet(chat)
     const row = users(chat)[0]
     const shown = [{ label: 'r1', item: row, accountId: lead.id }]

@@ -22,8 +22,8 @@ export interface TypedRow {
   /** Pressed, not typed: a choice in a reply, a Work move. */
   control?: boolean
   work?: boolean
-  /** Stretches of `text` that were pasted: where each begins and how long it is. */
-  pasted?: [number, number][]
+  /** Stretches of `text` they did not type: where each begins and how long it is. */
+  foreign?: [number, number][]
 }
 
 // ───────────── what the person typed ─────────────
@@ -38,7 +38,7 @@ export function typedText(row: TypedRow): string {
   const each = (re: RegExp): void => {
     for (const m of [...t.matchAll(re)]) blank(m.index!, m[0].length)
   }
-  for (const [from, len] of row.pasted || []) blank(from, len)
+  for (const [from, len] of row.foreign || []) blank(from, len)
   each(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)/g)
   each(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi)
   each(/^[ \t]*>.*$/gm)
@@ -235,13 +235,21 @@ export function notedLine(titles: string[], earlier = false): string {
   return `Noted: ${titles.slice(0, 2).join(' · ')} and ${n - 2} more`
 }
 
-/** Where in a message the pasted pieces are, for the row that keeps it. */
-export function pastedIn(text: string, pasted: string[] | undefined): { pasted?: [number, number][] } {
+/**
+ * Where in a message the words are that the person did not type, from what its box kept as typed (Typed in decide.ts:
+ * a ¶ stands where something else was). When the typed words are not in the message at all, it was rewritten since,
+ * and none of it is taken for theirs.
+ */
+export function notTyped(text: string, typed: string | undefined): { foreign?: [number, number][] } {
+  if (typed === undefined) return {}
   const out: [number, number][] = []
-  for (const p of (Array.isArray(pasted) ? pasted : []).slice(0, 40)) {
-    const t = typeof p === 'string' ? p.trim() : ''
-    if (t.length < 8) continue
-    for (let at = text.indexOf(t); at >= 0 && out.length < 80; at = text.indexOf(t, at + t.length)) out.push([at, t.length])
+  let at = 0
+  for (const part of typed.split(/\n¶\n/).map((p) => p.trim()).filter(Boolean)) {
+    const found = text.indexOf(part, at)
+    if (found < 0) return text.length ? { foreign: [[0, text.length]] } : {}
+    if (text.slice(at, found).trim()) out.push([at, found - at])
+    at = found + part.length
   }
-  return out.length ? { pasted: out } : {}
+  if (text.slice(at).trim()) out.push([at, text.length - at])
+  return out.length ? { foreign: out } : {}
 }

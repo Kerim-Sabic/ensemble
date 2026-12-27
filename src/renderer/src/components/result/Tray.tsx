@@ -5,10 +5,11 @@ import { useState } from 'react'
 import { ArrowUp, Check, ChevronUp, Clock, Pencil, X } from 'lucide-react'
 import { cn } from '@/lib/util'
 import { Kbd, Spinner, Tip } from '../ui'
-import { changes, kindOf, noteOf, pinLine, wordsOf, type Pin } from './logic'
+import { changes, kindOf, noteOf, pinLine, tailOf, wordsOf, type Pin } from './logic'
+import { Speak, type Speaking } from './Speak'
 
 export function Tray({
-  pins, width, height, most, style, tiny, lead, busy, sending, active, onJump, onEdit, onRemove, onSend, onStop, onClear,
+  pins, width, height, most, style, tiny, lead, busy, sending, speaking, pointing, active, onJump, onEdit, onRemove, onSend, onStop, onClear,
 }: {
   pins: Pin[]
   /** Of the stage. */
@@ -23,6 +24,8 @@ export function Tray({
   /** The team is at work: the changes reach the work under way. */
   busy: boolean
   sending: boolean
+  speaking: Speaking
+  pointing: boolean
   /** Pins whose bubble is open. */
   active: string[]
   onJump(id: string): void
@@ -40,15 +43,29 @@ export function Tray({
   const narrow = width < 480
   const list = drafts.length ? drafts : [...sent, ...done]
   const seen = done.filter((p) => p.changed?.length).length
+  const { mic, first } = speaking.state
+  const listens = mic !== 'off'
+  // What was said before anything was pointed at is read here until it has its place.
+  const waits = first ? (
+    <span className="flex min-w-0 flex-1 items-center gap-1" data-rv-first>
+      <span className="min-w-0 truncate"><span className="font-medium text-ink">“{tailOf(first, narrow ? 30 : 60)}”</span>{!narrow && <span className="text-ink-3"> Click what it is about</span>}</span>
+      <Tip label="Not this" side="top">
+        <button aria-label="Take these words away" onClick={() => speaking.talk.forgetFirst()} className="rv-focus grid size-6 shrink-0 place-items-center rounded-[7px] text-ink-3 hover:bg-hover hover:text-ink"><X className="size-3.5" /></button>
+      </Tip>
+    </span>
+  ) : null
   if (!pins.length)
     return (
       <div className="rv-dock pointer-events-auto absolute inset-x-0 z-20 flex items-center gap-2 border-t border-line bg-surface pr-2 pl-4 text-[12.5px] text-ink-2" style={style} data-rv-hint>
-        <span className="min-w-0 flex-1 truncate">
-          <span className="font-medium text-ink">Click what should change</span>
-          {!tiny && <span className="text-ink-3">, or drag for an area</span>}
-        </span>
-        {width > 640 && <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-3"><Kbd>↑</Kbd><Kbd>↓</Kbd> what it sits in</span>}
-        <button onClick={onStop} className="rv-focus flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 hover:bg-hover hover:text-ink">Stop pointing {!narrow && <Kbd>Esc</Kbd>}</button>
+        {waits || (
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium text-ink">{listens ? 'Point at it and say what should change' : 'Click what should change'}</span>
+            {!tiny && !listens && <span className="text-ink-3">, or drag for an area</span>}
+          </span>
+        )}
+        {width > 720 && !listens && !first && <span className="flex shrink-0 items-center gap-1 text-[12px] text-ink-3"><Kbd>↑</Kbd><Kbd>↓</Kbd> what it sits in</span>}
+        <Speak is={speaking} narrow={narrow} pointing={pointing} />
+        {!listens && <button onClick={onStop} className="rv-focus flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2 text-[12.5px] font-medium text-ink-2 hover:bg-hover hover:text-ink">{narrow ? 'Stop' : 'Stop pointing'} {!narrow && <Kbd>Esc</Kbd>}</button>}
       </div>
     )
   return (
@@ -87,7 +104,7 @@ export function Tray({
         </ul>
       )}
       <div className="flex h-full items-center gap-1.5 px-1.5">
-        <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rv-focus flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[9px] px-2 text-left hover:bg-hover">
+        {waits ? <span className="flex min-w-0 flex-1 px-2 text-[12.5px]">{waits}</span> : <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rv-focus flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[9px] px-2 text-left hover:bg-hover">
           {drafts.length ? (
             <span className="flex shrink-0 -space-x-1">
               {drafts.slice(0, 3).map((p) => <Dot key={p.id} pin={p} ring />)}
@@ -98,7 +115,8 @@ export function Tray({
             {!drafts.length && !narrow && sent.length > 0 && <span className="ml-1.5 font-normal text-ink-3">{lead} has {sent.length > 1 ? 'them' : 'it'}</span>}
           </span>
           <ChevronUp className={cn('size-3.5 shrink-0 text-ink-3 transition-transform duration-150', open && 'rotate-180')} />
-        </button>
+        </button>}
+        {(pointing || drafts.length > 0) && <Speak is={speaking} narrow={narrow} pointing={pointing} />}
         {drafts.length > 0 ? (
           <Tip label={busy ? `Reaches ${lead}'s work under way` : `Sends to ${lead}`} kbd="Ctrl Enter" side="top">
             <button onClick={onSend} disabled={sending} data-rv-send className="rv-focus flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] bg-ink pr-3 pl-2.5 text-[13px] font-medium text-inverse hover:opacity-90 disabled:opacity-50">

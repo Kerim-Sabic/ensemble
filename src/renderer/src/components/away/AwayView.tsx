@@ -7,6 +7,8 @@ import { awayFor, countsOf, endOf, headline, opening, partWords, type AwayBefore
 import { agentKey, leadOf, useStore, type Modal } from '@/store'
 import { goWant, openInbox, useWants } from '@/lib/goto'
 import type { Want } from '@/lib/travel'
+import { useStanding } from '@/lib/standing'
+import { farShort, farWords, waitWords, type Standing } from '@shared/standing'
 import { accentVars, api, baseName, cn, folderLabel, relative } from '@/lib/util'
 import { friendlyError } from '@/lib/friendlyError'
 import { plain } from '../auto/plain'
@@ -15,6 +17,7 @@ import { CutAskList } from '../chat/CutAsk'
 import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
 import { useAtWork } from '../home/needs'
+import { JobMorning } from '../job/JobMorning'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { About } from '../home/Lead'
 import { useThing, useThings } from '../home/things'
@@ -97,6 +100,9 @@ export function AwayView() {
   const needs = useNeeds(digest)
   const [every, setEvery] = useState(false)
   const { things } = useThings()
+  // As one text, so the page is drawn again only when somebody's record says something else.
+  const standing = useStore((s) => JSON.stringify(Object.fromEntries(s.chats.flatMap((c) => (c.standing ? [[c.id, c.standing]] : [])))))
+  const stands = useMemo(() => JSON.parse(standing) as Record<string, Standing>, [standing])
 
   // The button that opened the page is gone by now. Its keys go on here: Tab to the first action, Page Down to read.
   const page = useRef<HTMLDivElement>(null)
@@ -154,7 +160,7 @@ export function AwayView() {
   const lines: NoteLine[] = [
     ...broke.map((s) => ({ id: s.chatId, story: s, at: s.at, title: s.title, end: 'broke' as const, says: s.state === 'failed' && !s.part ? friendlyError(s.why).text : s.why || 'It was stopped before it finished.' })),
     ...done.map((s) => ({ id: s.chatId, story: s, at: s.at, title: s.title, end: ends.get(s.chatId)!, says: s.words ? plain(opening(s.words.text, 160).text) : s.fileCount ? several(s.fileCount, 'file changed', 'files changed') : 'Finished' })),
-    ...running.map((s) => ({ id: s.chatId, story: s, title: s.title, end: 'running' as const, says: s.resumesAt ? `Out of allowance. Goes on by itself at ${clock(s.resumesAt)}` : s.later ? 'It ended after you came back' : 'Not done yet' })),
+    ...running.map((s) => ({ id: s.chatId, story: s, title: s.title, end: 'running' as const, says: s.later ? 'It ended after you came back' : standsAt(stands[s.chatId], s.resumesAt) || 'Not done yet' })),
   ]
 
   // Beside whatever comes first on the page.
@@ -584,6 +590,7 @@ function Body({ story, names, lead, before }: { story: AwayStory; names: Names; 
         </div>
       )}
       <Made story={story} lead={lead} />
+      <JobMorning chatId={story.chatId} />
       <Evidence story={story} />
       <Parts story={story} names={names} />
     </>
@@ -749,6 +756,10 @@ function Parts({ story, names }: { story: AwayStory; names: Names }) {
 
 // ───────────── at the side ─────────────
 
+/** What it waits for, else how far it is: the chat's own record, the same words as everywhere. */
+const standsAt = (s: Standing | undefined, resumesAt: number | undefined): string =>
+  s?.wait?.says || (resumesAt ? waitWords({ on: 'refill', until: resumesAt }, Date.now()) : s?.far ? farWords(s.far) : '')
+
 function Running({ story }: { story: AwayStory }) {
   // What somebody is doing now, from the live state, one line per chat.
   const line = useStore((s) => {
@@ -757,6 +768,7 @@ function Running({ story }: { story: AwayStory }) {
   })
   const [id, activity, n] = line.split('\u0001')
   const agent = useStore((s) => s.members[id])
+  const standing = useStanding(story.chatId)
   const since = story.runs.filter((r) => r.end === 'running').map((r) => r.from)
   return (
     <li data-story={story.chatId} className="scroll-mt-4">
@@ -764,7 +776,8 @@ function Running({ story }: { story: AwayStory }) {
         <Orb account={agent} size={18} live className="mt-0.5 shrink-0" />
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium">{story.title}</span>
-          <span className="block truncate text-[12px] text-ink-3">{activity || (id ? 'At work' : story.later ? 'It ended after you came back' : story.resumesAt ? `Out of allowance. Goes on by itself at ${clock(story.resumesAt)}` : 'Waiting to start')}{Number(n) > 1 ? ` · ${n} agents` : ''}</span>
+          <span className="block truncate text-[12px] text-ink-3">{standing?.wait?.says || activity || (id ? 'At work' : story.later ? 'It ended after you came back' : standsAt(standing, story.resumesAt) || 'Waiting to start')}{Number(n) > 1 && !standing?.wait ? ` · ${n} agents` : ''}</span>
+          {standing?.far && <span className="block truncate text-[12px] text-ink-3 tabular" title={farWords(standing.far)}>{farShort(standing.far)}</span>}
           {since.length > 0 && !story.later && <span className="block text-[12px] text-ink-3">since <span className="tabular">{clock(Math.min(...since))}</span> · {relative(Math.min(...since))}</span>}
         </span>
       </button>
