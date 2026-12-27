@@ -11,7 +11,8 @@
 //             it lives. Made by the app: "0", and the command never starts. So a start that was cut short is certain.
 //   out.log   what it said. Past the first part: out.1, out.2 …, of which the last are kept and added at the end
 //   stop      the app wants it ended, with everything it started
-//   swept     another keeper has cleared up after one that was killed
+//   sweeping  another keeper clears up after one that was killed: touched as long as it is at it
+//   swept     it is done with that
 //   exit      written last, by a rename: "<code> <ended, ms> <ended|stopped|left>"
 export const KEEPER = String.raw`use strict; use warnings; use POSIX qw(:sys_wait_h setsid); use Fcntl; use Time::HiRes qw(time);
 my $dir = $ENV{ENSEMBLE_RUN_DIR} or exit 2; delete $ENV{ENSEMBLE_RUN_DIR};
@@ -21,13 +22,14 @@ sub slurp { my ($f) = @_; open(my $h, '<', $f) or return undef; binmode $h; loca
 sub ms { int(time() * 1000) }
 my ($mark, $child) = ('', 0);
 # When the command's keeper began, and what each program answered when it was asked for the mark.
-my ($since, %said, %mute) = (0);
-# A program that hangs, whoever's it is, answers only after seconds. So only what began after the command is asked, each
-# once, and one that gives no answer twice at most.
+my ($since, $found, $sweep, %said, %mute) = (0, 0, 0);
+sub at_it { if ($sweep && open(my $h, '>', "$dir/sweeping")) { close $h } }
+# A program that hangs, whoever's it is, answers only after seconds. So only what began after the command is asked, and
+# each once.
 sub marked {
   my ($p) = @_; my $began = (stat "/proc/$p")[10] or return 0; return 0 if $began < $since;
-  my $who = "$p $began"; return $said{$who} if defined $said{$who}; return 0 if ($mute{$who} || 0) > 1;
-  my $e = slurp("/proc/$p/environ"); if (!defined $e || index($e, '=') < 0) { $mute{$who}++; return 0 }
+  my $who = "$p $began"; return $said{$who} if defined $said{$who}; return 0 if $mute{$who};
+  my $e = slurp("/proc/$p/environ"); if (!defined $e || index($e, '=') < 0) { $mute{$who}++; at_it(); return 0 }
   return $said{$who} = index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 ? 1 : 0;
 }
 # Everything of the command: what carries its mark or is in a session of what does, and what those started (on Windows by
@@ -37,7 +39,14 @@ sub tree {
   if ($win) {
     opendir(my $d, '/proc') or return; my @all = grep { /^\d+$/ && $_ != $$ } readdir $d; closedir $d;
     my %of; for my $p (@all) { my $s = slurp("/proc/$p/sid"); next unless defined $s; chomp $s; $of{$p} = $s }
-    for my $p (keys %of) { $sid{$of{$p}} = $in{$p} = 1 if !$sid{$of{$p}} && marked($p) }
+    # Its own session is known to its keeper. For another keeper what began right after the first is asked first. What is
+    # found then is ended before anybody else is asked.
+    if ($child && !$found) { my @own = grep { $of{$_} eq $child } keys %of; if (@own) { $found = 1; return @own } }
+    my %began = map { $_ => (stat "/proc/$_")[10] || 0 } keys %of;
+    for my $p (sort { $began{$a} <=> $began{$b} } keys %of) {
+      next if $sid{$of{$p}} || !marked($p);
+      $sid{$of{$p}} = $in{$p} = 1; last if !$found++;
+    }
     for my $p (keys %of) { $in{$p} = 1 if $sid{$of{$p}} }
     return keys %in;
   }
@@ -86,6 +95,7 @@ sub end_orphans {
 sub end_all { note_far(); end_near(); end_orphans() }
 sub end_near {
   for (1 .. 5) {
+    at_it();
     my @p = tree() or last; my @far; my $kid;
     if ($win) {
       # Only these can have children the shell knows nothing of. The system's own way to find them can take seconds.
@@ -110,7 +120,7 @@ sub end_near {
 ($mark) = $dir =~ m{([^/]+/[^/]+)$};
 if (delete $ENV{ENSEMBLE_RUN_SWEEP}) {
   # A clock may have been set a little meanwhile.
-  $since = int($1 / 1000) - 10 if (slurp("$dir/pid") || '') =~ /^1 \d+ (\d+)/;
+  $sweep = 1; $since = int($1 / 1000) - 10 if (slurp("$dir/pid") || '') =~ /^1 \d+ (\d+)/;
   end_all(); open(my $h, '>', "$dir/swept"); exit 0;
 }
 my $me = $win ? slurp("/proc/$$/winpid") : $$; chomp $me;

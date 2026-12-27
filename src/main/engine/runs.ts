@@ -10,7 +10,7 @@ import type { RuntimeEvent, ToolOutput } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import { readJson, uid, writeJson } from '../util'
 import type { Engine } from './index'
-import { askStop, claim, dropOutput, endHard, findShell, isOurs, launch, lifeOf, newOutput, prepare, sizeOnDisk, swept, tailOf, type Life, type Place, type Shell } from './keeper'
+import { askStop, claim, dropOutput, endHard, findShell, isOurs, launch, lifeOf, newOutput, prepare, sizeOnDisk, sweeping, swept, tailOf, type Life, type Place, type Shell } from './keeper'
 import type { RunsPart, Who } from './part'
 import { Room } from './room'
 import { mayUseShell } from './shell-rights'
@@ -32,6 +32,8 @@ const COME_MS = 15_000
 const STILL_MS = 30_000
 /** The keeper ends everything within a second. After this the app does it itself. */
 const STOP_MS = 8000
+/** Clearing up after a killed keeper may take this long, as long as it shows that it is at it. */
+const SWEEP_MS = 2 * 60_000
 /** A round waits this long for a look at a command that takes its time. */
 const LOOK_MS = 400
 const TELL_AFTER_MS = 30 * 60_000
@@ -617,7 +619,8 @@ export class Runs implements RunsPart {
         x.sweepAt = now()
         launch(dir, this.dir, shell, true).catch(() => { x.sweepAt = -Infinity })
       }
-      if (shell && now() - x.sweepAt! < this.times.stop * 2) return
+      const took = now() - x.sweepAt!
+      if (shell && (took < this.times.stop * 2 || (took < SWEEP_MS && sweeping(dir, this.times.stop * 2)))) return
       // Not certain that it is over: then never twice.
       x.run.again = false
     }

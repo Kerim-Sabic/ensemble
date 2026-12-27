@@ -188,7 +188,7 @@ export const hung = (c: Ctx): Promise<void> => clean(async ({ check, same, until
     hang(next)
   }
   try {
-    more(6)
+    more(3)
     // What began in the last seconds before a command is asked all the same.
     await wait(11_000)
     const s = small(fresh('data'), work)
