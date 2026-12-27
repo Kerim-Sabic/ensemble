@@ -19,7 +19,7 @@ export function DiagnoseControl({ open, count, options, onOptions, onToggle }: P
       width={288}
       trigger={({ open: menu, toggle, ref }) => (
         <div className="cp-split" data-open={menu ? 'true' : undefined} data-on={open ? 'true' : undefined}>
-          <button className="cp-go" aria-pressed={open} onClick={onToggle} aria-label="Diagnose: what is going wrong?" title="What's going wrong? Say what is bad and Cortex looks for the notes behind it.">
+          <button className="cp-go" aria-pressed={open} onClick={onToggle} aria-label="Diagnose: what is going wrong?" title="What's going wrong? Say what is bad and Ensemble looks for the notes behind it.">
             <Stethoscope aria-hidden="true" />
             <span>Diagnose</span>
             {count > 0 && <span className="cp-count" aria-label={`${count} tumors`}>{count}</span>}

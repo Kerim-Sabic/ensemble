@@ -41,7 +41,7 @@ export function AboutLicences({ Section, Row }: { Section: ComponentType<Section
         {toggle('license', 'Apache-2.0')}
         {toggle('notice', 'NOTICE')}
       </Row>
-      <Row label="Brain model" hint="The brain in Cortex's Graph tab is built from anatomy models shared under Creative Commons licences (CC BY-SA 4.0 for the mesh files). Their credit comes with Ensemble, as those licences ask.">
+      <Row label="Brain model" hint="The brain on the Map in Memory is built from anatomy models shared under Creative Commons licences (CC BY-SA 4.0 for the mesh files). Their credit comes with Ensemble, as those licences ask.">
         {toggle('brain', 'Credit')}
       </Row>
       {shown && (

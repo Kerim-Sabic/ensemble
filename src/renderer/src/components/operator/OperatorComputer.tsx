@@ -60,7 +60,7 @@ export function OperatorComputer({ view }: { view: OperatorView | null }) {
     )
 
   return (
-    <div className="srow py-3">
+    <div className="srow py-3" data-setting="The Operator’s computer">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1 text-[13px] font-medium">The Operator’s computer</div>
         <div className="flex shrink-0 items-center gap-2">{chip}</div>

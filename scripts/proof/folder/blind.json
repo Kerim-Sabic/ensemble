@@ -1,0 +1,306 @@
+[
+ {
+  "q": "Was soll ein höhenverstellbarer Schreibtisch kosten?",
+  "lang": "de",
+  "file": "Angebote/Angebot_Büromöbel.pdf",
+  "words": "zu je 389 Euro",
+  "answer": "389 euros per desk",
+  "page": 1
+ },
+ {
+  "q": "How many catalogues was the print shop going to run off for us?",
+  "lang": "en",
+  "file": "Angebote/Angebot_Druck_Katalog.pdf",
+  "words": "Druck von 5.000 Katalogen",
+  "answer": "5,000 catalogues",
+  "page": 1
+ },
+ {
+  "q": "What's the price for switching the warehouse lamps over to LED?",
+  "lang": "en",
+  "file": "Angebote/Angebot_Beleuchtung_Lager.pdf",
+  "words": "gegen LED für 7.300 Euro",
+  "answer": "7,300 euros",
+  "page": 1
+ },
+ {
+  "q": "Wie oft werden unsere Rolltore überprüft?",
+  "lang": "de",
+  "file": "Vertraege/Wartungsvertrag_Rolltore.pdf",
+  "words": "zweimal im Jahr geprüft",
+  "answer": "twice a year",
+  "page": 1
+ },
+ {
+  "q": "By what time in the morning does the showroom have to be cleaned?",
+  "lang": "en",
+  "file": "Contracts/Cleaning_agreement.pdf",
+  "words": "every weekday before 8 am",
+  "answer": "before 8 am on weekdays",
+  "page": 1
+ },
+ {
+  "q": "How many days a month can we have the consultant at most?",
+  "lang": "en",
+  "file": "Contracts/Consultancy_agreement.pdf",
+  "words": "up to six days a month",
+  "answer": "six days a month",
+  "page": 1
+ },
+ {
+  "q": "Up to what value is one truckload insured while it's on the road?",
+  "lang": "en",
+  "file": "Insurance/Goods_in_Transit_Policy.pdf",
+  "words": "up to 60,000 pounds per load",
+  "answer": "60,000 pounds per load",
+  "page": 1
+ },
+ {
+  "q": "What were they asking per carpet tile for the showroom?",
+  "lang": "en",
+  "file": "Quotes/Quote_carpet_showroom.pdf",
+  "words": "at 24 pounds each",
+  "answer": "24 pounds per tile",
+  "page": 1
+ },
+ {
+  "q": "Was würde die Kameraüberwachung mit Rekorder kosten?",
+  "lang": "de",
+  "file": "Quotes/Quote_security_cameras.pdf",
+  "words": "with recorder for 3,900 pounds",
+  "answer": "3,900 pounds",
+  "page": 1
+ },
+ {
+  "q": "Wann wurden die Wasserproben für die Legionellenprüfung gezogen?",
+  "lang": "de",
+  "file": "Gutachten/Pruefbericht_Trinkwasser_2026.pdf",
+  "words": "am 3. Februar 2026",
+  "answer": "3 February 2026",
+  "page": 1
+ },
+ {
+  "q": "Wie viele Leute haben Ende 2025 in der ganzen Gruppe gearbeitet?",
+  "lang": "de",
+  "file": "Reports/Annual_Report_2025.pdf",
+  "words": "end of the year 64 people worked",
+  "answer": "64 people",
+  "page": 4
+ },
+ {
+  "q": "What did Ebner bill us for the freight to Bristol?",
+  "lang": "en",
+  "file": "Rechnungen/Rechnung_2026-1105_Ebner.pdf",
+  "words": "Fracht nach Bristol | 1 | 117,00",
+  "answer": "117 euros",
+  "page": 1
+ },
+ {
+  "q": "Once an order is confirmed, how quickly does Brightwell deliver?",
+  "lang": "en",
+  "file": "Contracts/Framework_Agreement_Brightwell_Paper.pdf",
+  "words": "within five working days",
+  "answer": "five working days",
+  "page": 2
+ },
+ {
+  "q": "How long are we locked into the Hafenstraße warehouse before we can give normal notice?",
+  "lang": "en",
+  "file": "Vertraege/Mietvertrag_Lager_Hafenstrasse.pdf",
+  "words": "erstmals nach fünf Jahren",
+  "answer": "five years, then twelve months notice",
+  "page": 4
+ },
+ {
+  "q": "Was will Pixelhof für die neue Webseite pauschal haben?",
+  "lang": "de",
+  "file": "Angebote/Angebot_Webseite_Pixelhof.docx",
+  "words": "Der Festpreis beträgt 18.600 Euro netto",
+  "answer": "18,600 euros net",
+  "heading": "Preis"
+ },
+ {
+  "q": "Ab welcher Fahrtdauer darf ich im Zug erster Klasse buchen?",
+  "lang": "de",
+  "file": "Richtlinien/Reiserichtlinie_2026.docx",
+  "words": "ab vier Stunden Fahrt in der ersten",
+  "answer": "four hours or more",
+  "heading": "Bahn und Flug"
+ },
+ {
+  "q": "Was verdient Ike Okafor im Jahr?",
+  "lang": "de",
+  "file": "HR/Employment_Contract_Okafor.docx",
+  "words": "yearly salary is 46,500 pounds",
+  "answer": "46,500 pounds",
+  "heading": "Pay"
+ },
+ {
+  "q": "How long do we keep the camera footage from the warehouse gate?",
+  "lang": "en",
+  "file": "Datenschutz/Verzeichnis_Verarbeitungstaetigkeiten.docx",
+  "words": "nach 72 Stunden überschrieben",
+  "answer": "72 hours",
+  "heading": "Videoüberwachung"
+ },
+ {
+  "q": "Wann kann ein neuer Kollege am Empfang seine Schlüsselkarte abholen?",
+  "lang": "de",
+  "file": "Letters/Onboarding_guide.docx",
+  "words": "at reception between 8 and 9",
+  "answer": "between 8 and 9"
+ },
+ {
+  "q": "Wie viele Shuttle-Roboter sind im Vorschlag zur Lagerautomatisierung vorgesehen?",
+  "lang": "de",
+  "file": "Proposals/Warehouse_Automation_Proposal.docx",
+  "words": "Six shuttle robots bring the shelves",
+  "answer": "six",
+  "heading": "What we propose"
+ },
+ {
+  "q": "How many kilometres has the estate car done?",
+  "lang": "en",
+  "file": "Operations/Vehicle_Fleet.xlsx",
+  "words": "Mileage km: 69000",
+  "answer": "69,000 km",
+  "sheet": "Vehicles",
+  "row": 3
+ },
+ {
+  "q": "In welchem Regal liegen die 36er Zinkmeißel im Lager Bristol?",
+  "lang": "de",
+  "file": "Warehouse/Inventory_Bristol.xlsx",
+  "words": "Chisel zinc 36 mm | Shelf: F-6",
+  "answer": "shelf F-6",
+  "sheet": "Stock",
+  "row": 494
+ },
+ {
+  "q": "Wer kümmert sich um das Projekt mit den Regaletiketten?",
+  "lang": "de",
+  "file": "Projects/Project_Timeline.xlsx",
+  "words": "Shelf labels | Responsible: Signe Holt",
+  "answer": "Signe Holt",
+  "sheet": "Projects",
+  "row": 4
+ },
+ {
+  "q": "What do we charge for the 12 mm pipe clamp on the UK list?",
+  "lang": "en",
+  "file": "Price_Lists/Price_List_Hinges.csv",
+  "words": "Pipe clamp 12 mm | Price GBP: 12.91",
+  "answer": "12.91 pounds",
+  "row": 13
+ },
+ {
+  "q": "Ab wann schicken wir die Lieferscheine per Mail, wie nach der Kundenumfrage geplant?",
+  "lang": "de",
+  "file": "Marketing/Customer_Survey_2026.pptx",
+  "words": "Delivery notes by mail from May",
+  "answer": "from May",
+  "slide": 5
+ },
+ {
+  "q": "Where is everyone supposed to gather if there's a fire?",
+  "lang": "en",
+  "file": "Praesentationen/Schulung_Brandschutz.pptx",
+  "words": "Sammelplatz im Hof",
+  "answer": "in the yard",
+  "slide": 2
+ },
+ {
+  "q": "How many indoor units were in that air conditioning offer from Marlow?",
+  "lang": "en",
+  "file": "Mails/2026-06-02_Kaeltetechnik_Angebot.eml",
+  "words": "Split-Klimaanlage mit drei Innengeräten",
+  "answer": "three",
+  "mail": true,
+  "attachment": "Angebot_Klimaanlage.pdf",
+  "page": 1
+ },
+ {
+  "q": "Who is standing in for Elif Holt over the summer?",
+  "lang": "en",
+  "file": "Mails/2026-03-13_Urlaubsvertretung.eml",
+  "words": "im August vertritt mich Jonas Keller",
+  "answer": "Jonas Keller (in August)",
+  "mail": true
+ },
+ {
+  "q": "Wann wollte der Glaser wegen der kaputten Scheibe kommen?",
+  "lang": "de",
+  "file": "Mails/2026-02-22_Broken_window.eml",
+  "words": "the glazier comes on Wednesday morning",
+  "answer": "Wednesday morning",
+  "mail": true
+ },
+ {
+  "q": "Zahlen wir Zoll, wenn die Beschläge aus der Türkei kommen?",
+  "lang": "de",
+  "file": "Notizen/Telefonat_Zoll.md",
+  "words": "Einfuhr aus der Türkei ist null",
+  "answer": "no, the duty rate is zero",
+  "heading": "Ergebnis"
+ },
+ {
+  "q": "Wie lange haben wir Garantie auf die höhenverstellbaren Schreibtische?",
+  "lang": "de",
+  "absent": true,
+  "why": "The office furniture offer gives price per desk and terms only; no warranty period anywhere."
+ },
+ {
+  "q": "What would the print shop charge us for the catalogue run?",
+  "lang": "en",
+  "absent": true,
+  "why": "The catalogue print offer states 5,000 copies of 132 pages but no price."
+ },
+ {
+  "q": "Wie hoch ist die Kaution für den Showroom in Bristol?",
+  "lang": "de",
+  "absent": true,
+  "why": "The Bristol lease gives rent, size, subletting and break date, but no deposit."
+ },
+ {
+  "q": "What excess do we have to pay ourselves on a goods-in-transit claim?",
+  "lang": "en",
+  "absent": true,
+  "why": "The transit policy gives the limit, the night exclusion and the claim deadline, no excess; the only excess (1,500 euros) is in the liability policy."
+ },
+ {
+  "q": "Wie viele Urlaubstage hat Ike Okafor?",
+  "lang": "de",
+  "absent": true,
+  "why": "His contract covers start date, hours, remote work and salary, no holiday; the 28 days belong to Mara Lindqvist."
+ },
+ {
+  "q": "What's the consultant's daily rate?",
+  "lang": "en",
+  "absent": true,
+  "why": "The consultancy agreement says up to six days a month but names no fee."
+ },
+ {
+  "q": "Was kostet uns die Wartung der Rolltore im Jahr?",
+  "lang": "de",
+  "absent": true,
+  "why": "The roller door contract says twice-yearly checks and the term, no price; 2,940 euros is the lift contract."
+ },
+ {
+  "q": "What is the current door code for the server room?",
+  "lang": "en",
+  "absent": true,
+  "why": "The server room note only says the code changes every quarter and who keeps the spare key."
+ },
+ {
+  "q": "Wer ist bei uns Datenschutzbeauftragter?",
+  "lang": "de",
+  "absent": true,
+  "why": "The record of processing activities lists retention periods but names no data protection officer."
+ },
+ {
+  "q": "Where is the forklift training going to be held?",
+  "lang": "en",
+  "absent": true,
+  "why": "The mail gives only the dates 7 and 8 October, no place."
+ }
+]

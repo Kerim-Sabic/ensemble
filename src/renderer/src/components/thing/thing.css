@@ -47,6 +47,8 @@
 /* Over the stage: what this is, in one sentence, and one next step. */
 .wb { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .wb > :last-child { flex: 1; min-height: 0; }
+/* The page while it is being written (stage/Growing.tsx): as white as a browser leaves a page that says nothing. */
+.wb-draft { display: block; width: 100%; border: 0; background: #fff; }
 .wb-head { display: flex; flex: none; align-items: center; gap: 16px; padding: 13px 14px 12px 18px; border-bottom: 1px solid var(--line); }
 .wb-words { flex: 1; min-width: 0; }
 .wb-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 24px; font-weight: 620; letter-spacing: -0.022em; color: var(--ink); }

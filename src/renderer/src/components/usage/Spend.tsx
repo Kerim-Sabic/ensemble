@@ -1,4 +1,4 @@
-// What everything cost, at the top of Mission control › Usage. One call, usageSpend(), answers it (investors'
+// What everything cost, at the top of the full page of What it cost. One call, usageSpend(), answers it (investors'
 // report, src/shared/spend.ts); this file only lays it out:
 //  - the two-second answer: this month, the month at this pace, all time, and the plans against the same work on the API;
 //  - over time, by account (with each plan's price, which the person can correct), by model (every kind of token,

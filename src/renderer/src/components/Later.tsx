@@ -8,7 +8,6 @@ import { BrowserSetupDialog } from './BrowserSetup'
 import { ButtonWindow } from './buttons/ButtonWindow'
 import { MoveDialog } from './chat/MoveMessage'
 import { HistoryDialog } from './chat/HistoryDialog'
-import { ConnectorsDialog } from './ConnectorsDialog'
 import { BringKnowledge } from './cortex/BringKnowledge'
 import { useCortex } from './cortex/cortexStore'
 import { CortexSearch } from './cortex/Search'
@@ -41,7 +40,6 @@ export default function Later(): ReactElement | null {
       <WatchEditor />
       <ButtonWindow />
       <FolderDialog />
-      <ConnectorsDialog />
       <BrowserSetupDialog />
       <TaskDialog />
       <DiffDialog />

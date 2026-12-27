@@ -1,15 +1,12 @@
-// The inbox: the way to the one list of what needs the person (it stands on the start page, home/Home.tsx NeedsPart; the
-// number is the same everywhere: home/needs.ts), then replies nobody has read, then what the watches found, then watches
-// that keep failing. Each says what it is in a line or two; nothing about machinery.
+// What the watches found, for the page Running: news first, then watches that keep failing, then questions nobody can answer
+// any more. What needs the person stands on Home (home/Home.tsx NeedsPart; the number is the same everywhere:
+// home/needs.ts), replies to read above on the page. Each says what it is in a line or two; nothing about machinery.
 import { memo, useEffect, useState } from 'react'
-import { AlertTriangle, ArrowUpRight, CheckCheck, ChevronRight, Inbox as InboxIcon } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, CheckCheck, ChevronRight } from 'lucide-react'
 import type { InboxItem, Watch } from '@shared/watches'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { goWant } from '@/lib/goto'
-import { needCount } from '@/lib/travel'
-import { useNeeds, useReady } from '../home/needs'
-import { NeedsLine, NeedsYouRow, wantKey } from '../NeedsYou'
 import { Button } from '../ui'
 import { AskRow, DoneButton, Meta, type AskActs } from './AskRow'
 import { groupInbox, tooLate } from './words'
@@ -19,7 +16,7 @@ import { plain } from '../auto/plain'
 function Group({ title, count, hint, name, children }: { title: string; count: number; hint?: string; /** For the checks: which part of the page this is. */ name?: string; children: React.ReactNode }) {
   if (!count) return null
   return (
-    <section className="mb-7" aria-label={title} data-inbox-part={name} data-count={count}>
+    <section className="mb-5" aria-label={title} data-inbox-part={name} data-count={count}>
       <h2 className="mb-2 flex items-baseline gap-2 text-[12px] font-semibold text-ink-2">
         {title}
         <span className="tabular font-normal text-ink-4">{count}</span>
@@ -119,40 +116,15 @@ export function InboxAsk({ item }: { item: InboxItem }) {
 export function InboxList({ now }: { now: number }) {
   const items = useWatches((s) => s.inbox)
   const watches = useWatches((s) => s.watches)
-  const needs = useNeeds()
-  const ready = useReady()
   const chats = useStore((s) => s.chats)
   const nameOf = (i: InboxItem): string | undefined => chats.find((c) => c.id === (i.approval?.chatId || i.chatId))?.title
   const [showDone, setShowDone] = useState(false)
   const byId = new Map((watches || []).map((w) => [w.id, w]))
   const g = groupInbox(items || [])
   const late = tooLate(items || [])
-  const count = needCount(needs)
-  const open = count + ready.length + late.length + g.found.length + g.failed.length
-  if (!open) {
-    // The list of what the watches found is still on its way: nothing is said before it is known.
-    if (!items) return null
-    return (
-      <div className="mx-auto mt-16 max-w-[400px] text-center" data-inbox-empty>
-        <span className="mx-auto mb-4 flex size-11 items-center justify-center rounded-[14px] bg-surface-2 text-ink-3 shadow-card">
-          <InboxIcon className="size-5" strokeWidth={1.7} />
-        </span>
-        <div className="text-[15px] font-semibold text-ink">Nothing needs you</div>
-        <p className="m-0 mt-1.5 text-[13px] leading-relaxed text-ink-2">
-          What your watches find and replies you have not read show up here. What needs you stands on the start page.
-        </p>
-        {g.done.length > 0 && <p className="m-0 mt-3 text-[12px] text-ink-3">{g.done.length} done</p>}
-      </div>
-    )
-  }
+  if (!g.found.length && !g.failed.length && !late.length && !g.done.length) return null
   return (
     <div>
-      {count > 0 && <div className="mb-7"><NeedsLine count={count} /></div>}
-      <Group title="Ready to read" name="ready" count={ready.length}>
-        {ready.map((w) => (
-          <li key={wantKey(w)} className="px-1.5 py-1"><NeedsYouRow want={w} dense /></li>
-        ))}
-      </Group>
       <Group title="Found for you" name="found" count={g.found.length} hint={g.found.some((i) => !i.read) ? `${g.found.filter((i) => !i.read).length} new` : undefined}>
         {g.found.map((i) => (
           <Found key={i.id} item={i} watch={i.watchId ? byId.get(i.watchId) : undefined} />
@@ -169,13 +141,13 @@ export function InboxList({ now }: { now: number }) {
         ))}
       </Group>
       {g.done.length > 0 && (
-        <button onClick={() => setShowDone((v) => !v)} aria-expanded={showDone} className="flex h-7 items-center gap-1.5 rounded-[8px] px-1.5 text-[12px] text-ink-3 hover:bg-hover hover:text-ink">
+        <button onClick={() => setShowDone((v) => !v)} aria-expanded={showDone} className="mb-3 flex h-7 items-center gap-1.5 rounded-[8px] px-1.5 text-[12px] text-ink-3 hover:bg-hover hover:text-ink">
           <ChevronRight className={cn('size-3.5 transition-transform', showDone && 'rotate-90')} />
           Done <span className="tabular text-ink-4">{g.done.length}</span>
         </button>
       )}
       {showDone && (
-        <ul className="mt-1 divide-y divide-line rounded-[12px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]">
+        <ul className="mb-4 divide-y divide-line rounded-[12px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]">
           {g.done.slice(0, 30).map((i) => (
             <li key={i.id} className="flex items-center gap-2.5 px-4 py-2 text-[12.5px] text-ink-3">
               <CheckCheck className="size-3.5 shrink-0" />

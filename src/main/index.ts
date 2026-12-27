@@ -920,6 +920,7 @@ function registerIpc(): void {
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
     previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),
+    openDoc: (id: string, href: string, words: string) => hub.openDoc(String(id), String(href), String(words || '')),
     saveDeliverableCopy: async (id: string, folder: string, name: string, text: string) => {
       const file = await savePreviewCopy(name, text, async (filename, ext) => {
         if (!win) return null
@@ -1175,7 +1176,7 @@ function registerIpc(): void {
       send: (channel, payload) => toWindow(channel, payload),
       pickFolder: async () => {
         if (!win) return null
-        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your Cortex library' })
+        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your notes' })
         return r.canceled ? null : r.filePaths[0]
       },
       // Build the words-only index of the new library now, so it opens fast later. Never fails the transfer.
@@ -1195,7 +1196,7 @@ function registerIpc(): void {
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
     if (PREVIEW_CALLS.has(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
-    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
+    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'openDoc', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
     // A press that sends counts only in the app's own window: never from a page shown inside it.
@@ -1416,6 +1417,11 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     protocol.handle('media', async (req) => {
       try {
         const u = new URL(req.url)
+        if (u.host === 'doc') {
+          // A copy of a PDF with a passage marked (src/main/docs/folder.ts). It may do nothing but be looked at.
+          const bytes = hub.docs.copy(u.pathname.split('/')[1] || '')
+          return new Response(bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>]) : 'Not found', { status: bytes ? 200 : 404, headers: { 'Content-Type': bytes ? 'application/pdf' : 'text/plain', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+        }
         const p = decodeURIComponent(u.pathname.replace(/^\//, ''))
         if (!MEDIA_EXT.test(p) || !path.isAbsolute(p)) return new Response('Not found', { status: 404 })
         if (IMAGE_EXT.test(p)) return net.fetch(pathToFileURL(p).toString())

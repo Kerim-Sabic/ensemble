@@ -56,7 +56,7 @@ export default async function checks(c: Ctx): Promise<void> {
   check('live study: with automatic notes, the note is in the library by itself', !!note?.made && fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('ensemble_skill: test-checkout-flows'), JSON.stringify(s.notes))
   check('live study: it links to the note that cites the same page, and that note is untouched', fs.readFileSync(file, 'utf8').includes('[[Knowledge/Checkout flows]]') && s.links.some((l) => l.ref === 'Knowledge/Checkout flows.md' && l.sources?.length === 1) && !fs.readFileSync(path.join(root, 'Knowledge/Checkout flows.md'), 'utf8').includes('Study - '))
   check('live study: nothing a page said is kept', !JSON.stringify(s).includes('Events can arrive twice'))
-  same('live study: the line in the chat', studyLine(summary(s)), { lead: 'Learned how to test checkout flows', rest: `${pagesText(pageCounts(s))} · saved in Cortex` })
+  same('live study: the line in the chat', studyLine(summary(s)), { lead: 'Learned how to test checkout flows', rest: `${pagesText(pageCounts(s))} · saved in Memory` })
   const other = study(hub, b)
   check('live study: two at once stay apart', other.state === 'finished' && !other.sources.some((x) => /payments|checkout/.test(x.url || '')) && !s.sources.some((x) => /revit/.test(x.url || '')) && other.chatId === b)
 

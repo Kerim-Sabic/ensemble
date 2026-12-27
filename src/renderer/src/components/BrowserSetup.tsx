@@ -22,7 +22,7 @@ function useBrowserStatus() {
   return status
 }
 
-/** The update invite never reopens a dialog or grants access. A permanent entry lives in Connectors. */
+/** The update invite never reopens a dialog or grants access. A permanent entry lives in Settings › Connected apps. */
 export function BrowserInvite() {
   const upgraded = useStore(s => s.env.upgraded)
   const setting = useStore(s => s.settings.yourBrowser)
@@ -42,7 +42,7 @@ export function BrowserInvite() {
         <span className="text-[12px] leading-snug text-ink-3">{reload ? 'Refresh the extension to reconnect.' : 'Connect Brave or Chrome once for the whole team.'}</span>
         <span className="mt-0.5 flex items-center gap-1 text-[12px] font-medium text-accent">{reload ? 'Show steps' : 'Set up extension'} <ArrowRight className="size-3.5" /></span>
       </button>
-      <button aria-label="Dismiss browser setup" title="Find it later in Connectors" className="rounded-lg p-1.5 text-ink-3 hover:bg-hover hover:text-ink" onClick={() => { setClosed(true); if (!reload) hide() }}><X className="size-3.5" /></button>
+      <button aria-label="Dismiss browser setup" title="Find it later in Settings › Connected apps" className="rounded-lg p-1.5 text-ink-3 hover:bg-hover hover:text-ink" onClick={() => { setClosed(true); if (!reload) hide() }}><X className="size-3.5" /></button>
     </div>
   )
 }

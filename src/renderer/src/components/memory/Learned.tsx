@@ -7,6 +7,7 @@ import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Button, Tip, inputClass } from '../ui'
 import { revealItem } from '../chat/Transcript'
+import { useCortex } from '../cortex/cortexStore'
 
 const KIND: Record<NoteKind, string> = { preference: 'How you like it', fact: 'Fact', decision: 'Decision', lesson: 'Lesson' }
 
@@ -167,6 +168,7 @@ export function CoreCard({ core, notes }: { core: MemoryCore | null; notes: Memo
 
 /** The feed of what the team learned, newest first, grouped by day, with a filter by project. */
 export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
+  const vault = useStore((s) => s.vault)
   const chatId = useStore((s) => s.chatId)
   const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || null)
   const here = scopeKey(cwd)
@@ -250,6 +252,11 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
               ? 'Try other words, another project, or Everything.'
               : 'When a chat goes quiet, the team looks back at it and keeps what will still matter, with the words it rests on. You can also tell the lead "remember that I prefer TypeScript".'}
           </p>
+          {!notes.length && vault && (
+            <Button size="sm" className="mt-4" onClick={() => useCortex.getState().setTab('notes')} data-to-notes>
+              See the notes in {vault.name}
+            </Button>
+          )}
         </div>
       )}
     </div>

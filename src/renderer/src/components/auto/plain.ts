@@ -14,9 +14,10 @@ export function lately(text: string, cut: boolean): string {
   return `…${words.slice(words.indexOf(' ') + 1)}`
 }
 
-/** A found passage as plain words: no markdown marks, code fences or table bars. */
+/** A found passage as plain words: no markdown marks, code fences or table bars, and nothing of a block that is drawn (a chart, a form). */
 export function plain(text: string): string {
   return text
+    .replace(/```(?:ui|app)\b[\s\S]*?(?:```|$)/g, ' ')
     .replace(/```[a-z0-9]*/gi, ' ')
     .replace(/`/g, '')
     .replace(/\*\*|__|~~/g, '')
