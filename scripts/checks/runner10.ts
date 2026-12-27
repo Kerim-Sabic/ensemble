@@ -519,7 +519,8 @@ export const restarts = (c: Ctx): Promise<void> => clean(async ({ same, check, u
   }
   const e = small(data, work)
   e.runs.stop(stopped)
-  await until('all are settled', () => [off, foreign, unborn, stopped].every((id) => over(e, id)), 40_000)
+  // On a full computer clearing up after a killed keeper may take the app its two minutes (SWEEP_MS), and it says nothing before that.
+  await until('all are settled', () => [off, foreign, unborn, stopped].every((id) => over(e, id)), 150_000)
   same('runner: after a restart each is what it is: cut off, not ours any more, never begun and so started now, stopped', [off, foreign, unborn, stopped].map((id) => e.runs.get(id)!.state), ['lost', 'lost', 'ended', 'stopped'])
   check('runner: the one with somebody else’s number was left alone, and what was never begun ran once', there(process.pid) && read(path.join(work, 'unborn.txt')).trim() === 'ran')
   same('runner: nothing is left behind', pids.map(there), [false, false, false])

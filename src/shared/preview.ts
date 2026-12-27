@@ -34,6 +34,9 @@ export interface ShownVersion {
   looked?: number
   /** What is certainly wrong with it. Empty: it opened cleanly and fits a phone. Absent: not looked at, or not sure. */
   found?: Finding[]
+  /** When its buttons, links and boxes were tried, and how many there were (main/preview/press.ts). */
+  pressed?: number
+  tried?: number
   /** Copies of the files it was made of, as they were: it can be opened again and put back. Absent: only its picture was kept. */
   files?: KeptFile[]
   /** Files it used that were too large to keep. */

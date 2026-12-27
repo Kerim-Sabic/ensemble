@@ -11,6 +11,7 @@ import { neverSaved, readJson, writeJson } from '../../src/main/util'
 import { coloursFrom, hasCode, loadColours, rehypeColour } from '../../src/renderer/src/lib/highlight'
 import * as library from '../../src/renderer/src/lib/highlight-late'
 import type { Account, Chat } from '../../src/shared/types'
+import { builtBeside, THREADS } from '../../src/main/beside'
 import type { Ctx } from './ctx'
 
 // 10.0 is no slower than 9.0, though ten large parts came in. What is counted here is work, not time: what is read
@@ -101,6 +102,16 @@ export default async function (c: Ctx): Promise<void> {
     writeJson(none, [{ id: 'T1' }])
     fs.renameSync(none, `${none}.bak`)
     same('and a list of which only the copy is left comes back', readJson(none, []), [{ id: 'T1' }])
+
+    // ───── the threads are found, also by what is read later ─────
+    const config = fs.readFileSync('electron.vite.config.ts', 'utf8')
+    same('every thread that is built is known to the app, so that the packed app looks for each', [...config.matchAll(/'([\w-]+-worker)': resolve/g)].map((m) => m[1]).sort(), [...THREADS].sort())
+    const inSrc = fs.readdirSync(source, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f)).map((f) => f.replace(/\\/g, '/'))
+    same('nobody asks by themselves where the program lies: what is read later lies one folder deeper', inSrc.filter((f) => /import\.meta\.dirname/.test(fs.readFileSync(path.join(source, f), 'utf8')) && !/^main\/(?:beside|index|providers\/demo-(?:button|stay))\.ts$/.test(f)), [])
+    const built = path.join(dir, 'built', 'chunks')
+    fs.mkdirSync(built, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'built', 'find-worker.js'), '')
+    same('found from the program and from what it reads later, and not where there is none', [builtBeside('find-worker', path.dirname(built)), builtBeside('find-worker', built), builtBeside('undo-worker', built)], [path.join(dir, 'built', 'find-worker.js'), path.join(dir, 'built', 'find-worker.js'), null])
 
     // ───── a program's own settings ─────
     const home = path.join(dir, 'home'), account = { id: 'a', provider: 'claude', configDir: home } as Account, file = path.join(home, '.claude.json')

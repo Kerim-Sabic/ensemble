@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { ProjectMapState } from '@shared/code-map'
+import { builtBeside } from '../beside'
 import { isUsableRoot } from '../project-signals'
 import { FIND_MAX } from './find'
 import type { Pack } from './pack'
@@ -33,14 +34,7 @@ export interface ProjectMapOptions {
 }
 
 /** The built worker (out/main/code-worker.js), when this program was built with one. */
-export function mapWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['code-worker.js', 'code-worker.mjs'] : []) {
-    const p = path.join(here, name)
-    if (fs.existsSync(p)) return p
-  }
-  return null
-}
+export const mapWorkerFile = (): string | null => builtBeside('code-worker')
 
 /** An absolute path somewhere in the words. */
 const NAMES_FOLDER = /(?:^|[\s"'`(])(?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|*?]{2,}/

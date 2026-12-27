@@ -7,9 +7,9 @@ import path from 'node:path'
 import { runGit } from '../worktrees'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { lookAnswer, type Finding } from '@shared/look'
+import { cleanFindings, lookAnswer, PRESSED, type Finding } from '@shared/look'
 import { untagged } from '@shared/tags'
-import { pointedWords, type BackResult, type OpenPreview, type ResultState, type Shown } from '@shared/preview'
+import { pointedWords, type BackResult, type OpenPreview, type ResultState, type Shown, type ShownVersion } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool, ToolOutput } from '../providers/types'
 import { SITE_SCHEME, siteFolder, siteUrl, type Site } from './site'
@@ -22,6 +22,9 @@ import { Kept, placeOf, planBack, putBack, within } from './keep'
 import { watchSite } from './watch'
 import type { Eye, Look, LookFor } from './look'
 import { Phones } from './phones'
+
+/** `tried`: how many buttons, links and fields were tried, and whether that is all there are. `found`: absent when nothing certain can be said. */
+export interface Pressed { found?: Finding[]; tried: number; whole?: boolean; ms: number }
 
 export interface ResultsHost {
   dataDir: string
@@ -70,6 +73,23 @@ const DRAWN = 6
 const LOOK_WAIT = 3_500
 /** And for its pictures, those of the pages it leads to with them: they save it a program of its own that takes them. */
 const EYES_WAIT = 16_000
+/** And for its buttons, counted from the call: they are tried while the pictures are made. What takes longer is heard before the work is called done. */
+const PRESS_WAIT = 8_000
+/** And this long for a second look, when the first one was not sure. */
+const AGAIN_WAIT = 3_000
+/** A document that can be read through: Word, Excel, PowerPoint, PDF. */
+const isPaper = (s: Shown): boolean => (s.kind === 'document' || s.kind === 'table') && /\.(?:pdf|docx|docm|pptx|pptm|xlsx|xlsm)$/i.test(s.full || '')
+
+/** What this version has wrong that the one before this work did not: a fault that was there is not this work's. */
+function news(f: Finding, was: ShownVersion | undefined, older: boolean): Finding[] {
+  if (!was) return older && (f.kind === 'viewport' || f.kind === 'wide' || f.kind === 'paper' || f.after || PRESSED.has(f.kind)) ? [] : [f]
+  // It was never tried before this work: then nobody knows since when.
+  if ((f.after || PRESSED.has(f.kind)) && !was.pressed) return []
+  const same = (was.found || []).filter((x) => x.kind === f.kind && x.page === f.page && x.of === f.of)
+  if (!f.spots) return same.some((x) => x.file === f.file && x.text === f.text) ? [] : [f]
+  const spots = f.spots.filter((s) => !same.some((x) => x.spots?.some((y) => y.text === s.text && y.to === s.to && y.at === s.at)))
+  return spots.length ? [{ ...f, spots }] : []
+}
 const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
@@ -107,6 +127,11 @@ export class Results {
   private over = false
   /** Opens a page, a program or a picture file out of sight: its small picture, and what is wrong with it (look.ts). Null in checks. */
   draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string, how?: LookFor) => Promise<Look | null>) | null = null
+  /** Tries everything on a page or program that can be pressed (press.ts). Null in checks. */
+  press: ((kind: 'page' | 'app', target: string, bound: string) => Promise<Pressed | null>) | null = null
+  /** What is wrong with a document, read from its file (main/docs/over). */
+  papers: ((file: string) => Promise<{ of: string; at: string; text?: string }[] | null>) | null = null
+  private pressing = new Map<string, Promise<void>>()
   private drawing = new Map<string, NodeJS.Timeout>()
   private tried = new Set<string>()
   /** What waits to be opened out of sight. One at a time, over all chats. */
@@ -305,15 +330,16 @@ export class Results {
     const s = this.store.list(chatId).find((x) => x.id === id)
     const folders = this.host.folders(chatId)
     const now = s?.versions?.at(-1)
-    if (this.over || !this.draw || !folders || !s || s.away || ((now?.drawn || 0) >= s.at && !(eyes && this.eyed.get(s.id) !== s.at))) return false
+    if (this.over || (!this.draw && !(s && isPaper(s) && this.papers)) || !folders || !s || s.away || ((now?.drawn || 0) >= s.at && !(eyes && this.eyed.get(s.id) !== s.at))) return false
     const app = s.kind === 'app' && !!s.url
+    if (isPaper(s)) return this.readOver(chatId, s)
     if (!app && (!s.full || (s.kind !== 'page' && s.kind !== 'picture'))) return false
     // A program that is not known to run has nothing to show, and is not asked.
     if (app && (own(s.url!) || !this.up.has(programKey(chatId, s.url!)))) return false
     const begun = Date.now()
     const base = app ? folders[0] : holder(folders, s.full!)
     if (s.kind === 'page' && !base) return false
-    const seen = await this.draw(s.kind as 'page' | 'app' | 'picture', app ? s.url! : s.full!, base || path.dirname(s.full!), eyes && { eyes: true }).catch(() => undefined)
+    const seen = await this.draw!(s.kind as 'page' | 'app' | 'picture', app ? s.url! : s.full!, base || path.dirname(s.full!), eyes && { eyes: true }).catch(() => undefined)
     if (seen?.eyes) eyes?.push(...seen.eyes)
     if (this.over || !this.host.folders(chatId)) return false
     if (seen === undefined) {
@@ -336,12 +362,22 @@ export class Results {
     return this.store.drawn(chatId, s.id, s.version, file, begun, seen?.found, kept || undefined) && !!(file || seen?.found || kept)
   }
 
+  /** A document is read, not drawn: what is wrong with it is in the file. */
+  private async readOver(chatId: string, s: Shown): Promise<boolean> {
+    if (!this.papers) return false
+    const begun = Date.now(), faults = await this.papers(s.full!).catch(() => null)
+    if (this.over || !this.host.folders(chatId)) return false
+    return this.store.drawn(chatId, s.id, s.version, '', begun, faults ? cleanFindings([...new Set(faults.map((f) => f.of))].map((of) => { const all = faults.filter((f) => f.of === of); return { kind: 'paper', of, spots: all.slice(0, 20), rest: all.length - 20 } })) : undefined) && !!faults
+  }
+
   /** What is wrong with the pages that were made or changed since then, once each has been opened. Used before work is called done (src/main/repair.ts). */
-  async broken(chatId: string, since: number): Promise<{ id: string; title: string; found: Finding[] }[]> {
-    if (!this.draw) return []
+  async broken(chatId: string, since: number): Promise<{ id: string; title: string; found: Finding[]; paper?: boolean }[]> {
+    if (!this.draw && !this.papers) return []
     await this.upToDate(chatId)
-    const pages = (): Shown[] => order(this.store.list(chatId)).filter((s) => s.kind === 'page' && !s.away && (s.versions?.at(-1)?.at ?? 0) >= since).slice(0, 4)
+    const pages = (): Shown[] => order(this.store.list(chatId)).filter((s) => (s.kind === 'page' || isPaper(s)) && !s.away && (s.versions?.at(-1)?.at ?? 0) >= since).slice(0, 4)
     for (const s of pages()) if (!s.versions?.at(-1)?.looked) await this.lookNow(chatId, s)
+    // A page that opens with an error is mended first: what its buttons do says nothing before that.
+    for (const s of pages()) if (!s.versions?.at(-1)?.pressed && !s.versions?.at(-1)?.found?.some((f) => f.kind === 'error' && !f.after)) await this.pressNow(chatId, s)
     return Promise.all(pages().map(async (s) => {
       const found = s.versions?.at(-1)?.found || []
       if (!found.length) return { id: s.id, title: s.title, found }
@@ -349,8 +385,27 @@ export class Results {
       const was = s.versions?.findLast((v) => v.at < since && !!v.looked)
       // Editors and commands write a file anew, so its age says little; that the project has it in its history says enough.
       const older = !was && !!s.full && ((await fs.promises.stat(s.full).then((st) => st.birthtimeMs < since - 1000, () => false)) || (await runGit(path.dirname(s.full), ['cat-file', '-e', `HEAD:./${path.basename(s.full)}`], 5_000)).ok)
-      return { id: s.id, title: s.title, found: found.filter((f) => !(was ? was.found?.some((x) => x.kind === f.kind && x.file === f.file && x.text === f.text) : older && (f.kind === 'viewport' || f.kind === 'wide'))) }
+      return { id: s.id, title: s.title, ...(isPaper(s) ? { paper: true } : {}), found: found.flatMap((f) => news(f, was, older)) }
     }))
+  }
+
+  /** Tries its buttons, unless that was done since it last changed. Never throws; what came of it is with the version. */
+  private pressNow(chatId: string, s: Shown): Promise<void> {
+    const folders = this.host.folders(chatId)
+    const app = s.kind === 'app' && !!s.url
+    const base = app ? folders?.[0] : folders && s.full && holder(folders, s.full)
+    if (this.over || !this.press || !folders || !base || (!app && s.kind !== 'page') || (s.versions?.at(-1)?.pressed || 0) >= s.at) return Promise.resolve()
+    const key = `${s.id}|${s.version}|${s.at}`
+    let job = this.pressing.get(key)
+    if (!job) {
+      const begun = Date.now()
+      job = this.press(app ? 'app' : 'page', app ? s.url! : s.full!, base).then((p) => {
+        if (this.over || !p || !this.host.folders(chatId)) return
+        if (this.store.pressed(chatId, s.id, s.version, begun, p.found, p.whole === false ? 0 : p.tried)) this.tell(chatId)
+      }).catch(() => undefined).finally(() => void this.pressing.delete(key))
+      this.pressing.set(key, job)
+    }
+    return job
   }
 
   /** What was written a moment ago is on the list now, and not only when the next look at it is due. */
@@ -365,22 +420,35 @@ export class Results {
   }
 
   /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
-  private async lookNow(chatId: string, s: Shown, eyes?: Eye[]): Promise<string> {
-    if (!this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
+  private async lookNow(chatId: string, s: Shown, eyes?: Eye[], tried?: Promise<unknown>): Promise<string> {
+    const paper = isPaper(s)
+    if (paper ? !this.papers : !this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
     if (s.kind === 'app') this.touched.delete(chatId)
     let t: NodeJS.Timeout | undefined
+    let ready = false
+    const begun = Date.now()
     const done = this.inLine(() => this.look(chatId, s.id, eyes), true).then((news) => {
       if (news === 'late') this.picture(chatId, 6_000)
       else if (news) {
         this.tell(chatId)
         void this.sweep(chatId)
       }
-      return true
-    }, () => false)
-    const ready = await Promise.race([done, new Promise<false>((r) => { t = setTimeout(() => r(false), eyes ? this.eyesWait : LOOK_WAIT) })]).finally(() => clearTimeout(t))
-    const versions = this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
+      ready = true
+    }, () => undefined)
+    await Promise.race([done, new Promise<void>((r) => { t = setTimeout(r, eyes ? this.eyesWait : LOOK_WAIT) })]).finally(() => clearTimeout(t))
+    // What came while its buttons were still being tried is said too.
+    await tried
+    const of = (): ShownVersion[] => this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
+    // Six windows at once make a page slow to open, and then nothing is certain about it. It is alone now: once more.
+    if (tried && eyes && ready && !of().find((v) => v.v === s.version)?.found && Date.now() - begun < PRESS_WAIT - AGAIN_WAIT) {
+      const more: Eye[] = []
+      const again = this.inLine(() => this.look(chatId, s.id, more), true).then((news) => { if (news === true) this.tell(chatId); if (more.length) eyes.splice(0, eyes.length, ...more) }, () => undefined)
+      await Promise.race([again, new Promise<void>((r) => { t = setTimeout(r, AGAIN_WAIT) })]).finally(() => clearTimeout(t))
+    }
+    const versions = of()
     const now = versions.find((v) => v.v === s.version)
-    return ready && now?.looked ? lookAnswer(now.found, versions.findLast((v) => v.v < s.version)?.found) : ''
+    // Not opened in time, and its buttons were tried: what that found is said, and that the rest is fine is not.
+    return (ready && now?.looked) || (now?.pressed && now.found?.length) ? lookAnswer(now.found, versions.findLast((v) => v.v < s.version)?.found, now.tried, paper) : ''
   }
 
   /** Pictures no version has any more. */
@@ -757,7 +825,8 @@ export class Results {
     }
     this.tell(chatId)
     const eyes: Eye[] = []
-    const seen = await this.lookNow(chatId, shown, eyes)
+    const tried = Promise.race([this.pressNow(chatId, shown), new Promise((r) => { setTimeout(r, PRESS_WAIT).unref?.() })])
+    const seen = await this.lookNow(chatId, shown, eyes, tried)
     const text = `On show beside the chat: "${shown.title}", version ${shown.version}.${seen && ` ${seen}`}${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
     if (!eyes.length) return text
     this.eyed.set(shown.id, shown.at)

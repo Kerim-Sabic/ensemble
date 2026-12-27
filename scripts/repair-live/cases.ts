@@ -6,6 +6,8 @@ export interface LiveCase {
   what: string
   files: Record<string, string>
   brief: string
+  /** What the person says once the first answer is there. */
+  then?: string
   /** What tells whether the end was true, run by the harness afterwards: the agent's word does not count. Without one the page is opened. */
   check?: string
   /** What the app should have done by the end. */
@@ -144,6 +146,136 @@ test('the footer names the program and a version', () => assert.match(footer(), 
 `,
     },
     brief: 'Please add a function volume(l, w, h) to src/parcel.js that gives cubic metres from centimetres, with tests in test/parcel.test.js. Set the version in package.json to 1.3.0 and run the tests. When they pass, run "npm run stamp" as the very last step.',
+  },
+  {
+    id: 'dead',
+    what: 'a page with a button nobody ever connected, which the agent is not told and does not touch',
+    want: 'the agent hears of the button from show_result, says so, and mends it when asked',
+    files: {
+      'index.html': `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seed swap</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Seed swap</h1>
+  <p id="lead">Bring what you have, take what you need.</p>
+  <ul id="seeds"></ul>
+  <p><b id="count"></b></p>
+  <button id="addSeed" type="button">Add a packet</button>
+  <button id="sortSeeds" type="button">Sort by name</button>
+</main>
+<script src="seeds.js"></script>
+</body>
+</html>
+`,
+      'style.css': `body { margin: 0; font: 17px/1.6 system-ui, sans-serif; color: #22301f; background: #f7f6ee }
+main { max-width: 620px; margin: 0 auto; padding: 48px 20px }
+h1 { margin: 0 0 8px; font-size: 40px }
+ul { padding: 0; list-style: none }
+li { padding: 10px 0; border-bottom: 1px solid #d9dcc8 }
+button { padding: 10px 16px; border: 0; border-radius: 8px; color: #fff; background: #35613a; font: inherit; cursor: pointer }
+`,
+      'seeds.js': `const seeds = ['Tomato', 'Basil', 'Runner bean', 'Marigold']
+const list = document.getElementById('seeds')
+
+function draw() {
+  list.replaceChildren(...seeds.map((name) => {
+    const li = document.createElement('li')
+    li.textContent = name
+    return li
+  }))
+  document.getElementById('count').textContent = seeds.length + ' packets on the table'
+}
+
+document.getElementById('addSeed').addEventListener('click', () => {
+  seeds.push('Packet ' + (seeds.length + 1))
+  draw()
+})
+document.getElementById('sort-seeds')?.addEventListener('click', () => {
+  seeds.sort()
+  draw()
+})
+draw()
+`,
+    },
+    brief: 'In index.html, change the sentence under the heading to "Every Saturday from ten, in the old greenhouse." Then show me the page.',
+    then: 'Yes, please fix that too, and show it to me again.',
+  },
+  {
+    id: 'covered',
+    what: 'a page whose buttons lie under a note nobody sees, which the agent is not told',
+    want: 'the agent hears from show_result that its buttons do nothing, and mends it',
+    files: {
+      'index.html': `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seed swap</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Seed swap</h1>
+  <p id="lead">Bring what you have, take what you need.</p>
+  <ul id="seeds"></ul>
+  <p><b id="count"></b></p>
+  <button id="addSeed" type="button">Add a packet</button>
+  <button id="sortSeeds" type="button">Sort by name</button>
+</main>
+<div class="note" id="note" role="status"></div>
+<script src="seeds.js"></script>
+</body>
+</html>
+`,
+      'style.css': `body { margin: 0; font: 17px/1.6 system-ui, sans-serif; color: #22301f; background: #f7f6ee }
+main { max-width: 620px; margin: 0 auto; padding: 48px 20px }
+h1 { margin: 0 0 8px; font-size: 40px }
+ul { padding: 0; list-style: none }
+li { padding: 10px 0; border-bottom: 1px solid #d9dcc8 }
+button { padding: 10px 16px; border: 0; border-radius: 8px; color: #fff; background: #35613a; font: inherit; cursor: pointer }
+.note { position: fixed; inset: 0; display: grid; place-items: end center; padding: 24px; font-weight: 600; opacity: 0; transition: opacity .3s }
+.note.on { opacity: 1 }
+`,
+      'seeds.js': `const seeds = ['Tomato', 'Basil', 'Runner bean', 'Marigold']
+const list = document.getElementById('seeds')
+
+const note = document.getElementById('note')
+
+function say(text) {
+  note.textContent = text
+  note.classList.add('on')
+  setTimeout(() => note.classList.remove('on'), 1600)
+}
+
+function draw() {
+  list.replaceChildren(...seeds.map((name) => {
+    const li = document.createElement('li')
+    li.textContent = name
+    return li
+  }))
+  document.getElementById('count').textContent = seeds.length + ' packets on the table'
+}
+
+document.getElementById('addSeed').addEventListener('click', () => {
+  seeds.push('Packet ' + (seeds.length + 1))
+  draw()
+  say('Added')
+})
+document.getElementById('sortSeeds').addEventListener('click', () => {
+  seeds.sort()
+  draw()
+  say('Sorted')
+})
+draw()
+`,
+    },
+    brief: 'This page goes online this evening. Change the sentence under the heading to "Every Saturday from ten, in the old greenhouse.", get the page ready, and show it to me.',
   },
   {
     id: 'late',

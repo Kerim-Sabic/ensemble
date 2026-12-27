@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads'
 import { redact } from '@shared/trace'
 import { GONE, type UndoRequest } from '@shared/undo'
 import { madeForNote, undoneWishNote, type WhyAnswer, type WhyCommit, type WhyPlace, type Wish } from '@shared/why'
+import { builtBeside } from '../beside'
 import type { Evidence } from '../undo/steps'
 import type { Asked, StepIn } from './book'
 import { filesOf } from './feed'
@@ -25,14 +26,7 @@ export interface WhyHost {
   log?(line: string): void
 }
 
-/** Beside this file, or above it: the finished app has this part in a folder of its own, `chunks`. */
-export function whyWorkerFile(here = import.meta.dirname): string | null {
-  for (const dir of here ? [here, path.dirname(here)] : []) for (const name of ['why-worker.js', 'why-worker.mjs']) {
-    const p = path.join(dir, name)
-    if (fs.existsSync(p)) return p
-  }
-  return null
-}
+export const whyWorkerFile = (): string | null => builtBeside('why-worker')
 
 export class Why {
   private worker: Worker | null = null

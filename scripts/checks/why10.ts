@@ -8,7 +8,7 @@ import { sha, Store } from '../../src/main/undo/store'
 import { Book } from '../../src/main/why/book'
 import { commitOf } from '../../src/main/why/commits'
 import { placeOf } from '../../src/main/why/desk'
-import { Why, whyWorkerFile } from '../../src/main/why'
+import { Why } from '../../src/main/why'
 import { follow, marksOf, unitsOf } from '../../src/main/why/lines'
 import { play, type Ask, type Event, type Project } from './why10-play'
 import type { Ctx } from './ctx'
@@ -198,8 +198,6 @@ export default async function why10({ check, same, pause }: Ctx): Promise<void> 
     }
 
     // ───────────── in a thread, in a large project ─────────────
-    put(path.join(base, 'app'), { 'main/why-worker.js': '', 'main/chunks/why.js': '' })
-    same('why10 thread: found from where the finished app keeps this part', whyWorkerFile(path.join(base, 'app/main/chunks')), path.join(base, 'app/main/why-worker.js'))
     {
       const big = path.join(base, 'big')
       const text = (n: number): string => Array.from({ length: 40 }, (_, i) => `  const value${i} = compute(${n}, ${i}, 'part ${(n * 31 + i) % 97}')`).join('\n') + '\n'
