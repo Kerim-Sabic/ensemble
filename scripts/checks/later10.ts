@@ -329,9 +329,10 @@ export async function laterApp(c: Ctx): Promise<void> {
     hub.wishWith = { loaded: () => false }
     await hub.start()
   }
+  let pays: 'plan' | 'api' | undefined = 'plan'
   const usage = (): void => {
     for (const a of hub.accounts.accounts) {
-      hub.accounts.statuses.set(a.id, { ...hub.accounts.statuses.get(a.id)!, pays: 'plan' })
+      hub.accounts.statuses.set(a.id, { ...hub.accounts.statuses.get(a.id)!, pays })
       hub.accounts.setUsage(a.id, { session: { utilization: 0.1, resetsAt: Date.now() + 3 * HOUR }, weekly: { utilization: used[a.id] ?? 0.95, resetsAt: refill }, scoped: a.provider === 'claude' ? [{ label: 'Strongest', utilization: 0.3, resetsAt: refill }] : [] })
     }
   }
@@ -388,6 +389,18 @@ export async function laterApp(c: Ctx): Promise<void> {
     same('later: nor while they are here', [w.state, w.chatId], ['waiting', undefined])
     // Input is what happened at a moment: they leave, and two hours pass.
     const leave = (): void => { idle = 2 * HOUR; Object.assign((hub.away as unknown as { presence: object }).presence, { seenAt: Date.now() - 2 * HOUR, inputAt: Date.now() - 2 * HOUR }); (hub as unknown as { spokeAt: number }).spokeAt = 0 }
+    // Everything speaks for it except how the accounts pay.
+    const paid: unknown[] = []
+    for (const how of ['api', undefined] as const) {
+      pays = how
+      usage()
+      leave()
+      await look()
+      paid.push([w.state, w.chatId, programs.size])
+    }
+    same('later: an account that pays by use, or does not say how it pays, is never used for it', paid, [['waiting', undefined, 0], ['waiting', undefined, 0]])
+    pays = 'plan'
+    usage()
     leave()
     await look()
     await until('it began', () => !!w.chatId && !!prog(w)?.heard.length)
@@ -442,6 +455,17 @@ export async function laterApp(c: Ctx): Promise<void> {
     await look()
     await until('it goes on', () => prog(w).heard.length > heard)
     same('later: gone again, it goes on in the same chat and the same copy', [w.state, w.chatId, hub.engine.jobOf(chat.id)?.state, /put aside in the middle/.test(prog(w).heard.at(-1)!)], ['working', chat.id, 'working', true])
+
+    // The account begins to pay by use in the middle of it.
+    pays = 'api'
+    usage()
+    await look()
+    same('later: an account that begins to pay by use is left at once', [w.state, w.why], ['held', 'Its account pays for what it uses.'])
+    pays = 'plan'
+    usage()
+    const upTo = prog(w).heard.length
+    await look()
+    await until('it goes on with the plan', () => prog(w).heard.length > upTo)
 
     // The account has nothing more to spare: another one goes on.
     used[one.id] = 0.93
@@ -569,6 +593,8 @@ export async function laterApp(c: Ctx): Promise<void> {
     pace.wait = was.wait
     console.error = was.error
     programs.clear()
+    // What is kept to take changes back is written a moment after the end.
+    await new Promise((r) => setTimeout(r, 400))
     gone(root)
   }
 }
