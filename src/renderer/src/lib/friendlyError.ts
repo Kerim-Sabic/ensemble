@@ -10,10 +10,10 @@ export interface Friendly {
 
 const RULES: [RegExp, string][] = [
   // The vault's own refusals (written for the agent that made the call).
-  [/does not exist yet\.\s*Use mode "create"/i, 'The team tried to add to a note that is not in the vault yet, so nothing was written.'],
-  [/already exists\.\s*Read it, then add to it/i, 'That note is already in the vault, so the team did not overwrite it.'],
-  [/outside the vault/i, 'The team tried to write outside your vault, which is not allowed.'],
-  [/Folders that start with a dot/i, "The team tried to write into a hidden folder that holds the vault's own settings, which is not allowed."],
+  [/does not exist yet\.\s*Use mode "create"/i, 'The team tried to add to a note that is not there yet, so nothing was written.'],
+  [/already exists\.\s*Read it, then add to it/i, 'That note is already there, so the team did not overwrite it.'],
+  [/outside the vault/i, 'The team tried to write outside your folder of notes, which is not allowed.'],
+  [/Folders that start with a dot/i, "The team tried to write into a hidden folder that holds settings, which is not allowed."],
   [/characters Windows does not allow/i, 'The note name has characters Windows does not allow, so nothing was written.'],
   [/Give a path inside the vault|There is nothing to write|Say which heading/i, 'A note could not be saved because its name or its text was missing.'],
   // The AI service.

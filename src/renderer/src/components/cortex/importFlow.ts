@@ -64,7 +64,7 @@ export function openedLabel(ts: number | undefined, now = Date.now()): string {
 }
 
 /** What Cortex promises, said under the title of the first screen. */
-export const COPY_PROMISE = 'Cortex makes its own copy of your notes and pictures, checks every file, and never writes to the original.'
+export const COPY_PROMISE = 'Ensemble makes its own copy of your notes and pictures, checks every file, and never writes to the original.'
 
 /** The sentence under the title of the first screen: `n` is how many vaults Obsidian listed. */
 export function foundLead(n: number): string {
@@ -205,7 +205,7 @@ export function reduce(s: FlowState, a: FlowAction): FlowState {
       const k = pathKey(a.path)
       const next: FlowState = { ...s, scanning: s.scanning === k ? null : s.scanning, scanFailed: s.scanFailed.includes(k) ? s.scanFailed : [...s.scanFailed, k] }
       // On the first screen a failed look is silent (the card just has no numbers); on the second it is the error.
-      return s.step === 'preview' && s.picked && pathKey(s.picked) === k ? { ...next, step: 'error', error: a.message || 'Cortex could not read that folder.', returnTo: 'found' } : next
+      return s.step === 'preview' && s.picked && pathKey(s.picked) === k ? { ...next, step: 'error', error: a.message || 'Ensemble could not read that folder.', returnTo: 'found' } : next
     }
     case 'destination':
       return { ...s, destination: a.path }
@@ -225,7 +225,7 @@ export function reduce(s: FlowState, a: FlowAction): FlowState {
     case 'resulted':
       return s.step === 'running' && s.jobId === a.result.id ? { ...s, step: 'done', result: a.result, pct: 100 } : s
     case 'resultFailed':
-      return s.step === 'running' ? { ...s, step: 'error', error: a.message || 'The copy finished, but Cortex could not read its verification. Run it again to be sure.', returnTo: 'preview' } : s
+      return s.step === 'running' ? { ...s, step: 'error', error: a.message || 'The copy finished, but Ensemble could not read its verification. Run it again to be sure.', returnTo: 'preview' } : s
     case 'cancelling':
       // The button answers at once; the 'cancelled' event confirms it later and is ignored.
       return s.step === 'running' ? { ...s, step: 'cancelled', returnTo: 'preview' } : s

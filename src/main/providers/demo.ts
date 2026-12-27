@@ -1421,7 +1421,7 @@ export class DemoRuntime implements AgentRuntime {
     const passed = /check passed/i.test(said)
     const sources = finalSources(plan)
     return this.said(passed
-      ? `Done. I studied **${topic}** and the team now has one skill for it: \`${name}\`.\n\n- **What it rests on:** ${sources.length} sources, each with its date, and one small exercise in \`${name}-practice.md\`.\n- **What the check said:** ${said === first ? 'it passed.' : 'the first version did not pass, because one step had no source. I replaced that step, and the second version passed.'}\n- **Not verified:** the pages in the demo are made up; a real run reads them.\n\nYou can watch how it came together in Cortex.`
+      ? `Done. I studied **${topic}** and the team now has one skill for it: \`${name}\`.\n\n- **What it rests on:** ${sources.length} sources, each with its date, and one small exercise in \`${name}-practice.md\`.\n- **What the check said:** ${said === first ? 'it passed.' : 'the first version did not pass, because one step had no source. I replaced that step, and the second version passed.'}\n- **Not verified:** the pages in the demo are made up; a real run reads them.\n\nYou can watch how it came together in Memory.`
       : `I studied **${topic}**, but the check did not pass, so \`${name}\` is not in use yet.\n\n${said}`)
   }
 

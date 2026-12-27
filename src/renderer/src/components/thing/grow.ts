@@ -1,7 +1,7 @@
 // A thing goes where it went (10.0): opened from a card, its picture grows out of the card into the place where the thing
 // will stand, and there the thing itself takes over. Only a picture moves, over everything and out of the way of the
 // mouse, so nothing waits for it. Without a card in sight, or where less motion is asked for, the thing simply stands there.
-import { ARRIVE, MOVE, still } from '@/lib/motion'
+import { ARRIVE, QUICK, still } from '@/lib/motion'
 import { api } from '@/lib/util'
 
 /** How long the place it goes to may take to be there. */
@@ -50,9 +50,9 @@ export function growOut(path: string | undefined): void {
       }
       if (to && performance.now() < end) requestAnimationFrame(follow)
       else {
+        // The thing stands under its picture at once and only the picture goes: two half-seen pages over each other read as a fault.
         hidden?.cancel()
-        stage()?.animate([{ opacity: 0 }, { opacity: 1 }], MOVE * 1000)
-        img.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOVE * 1000, fill: 'forwards' }).finished.catch(() => undefined).finally(() => img.remove())
+        img.animate([{ opacity: 1 }, { opacity: 0 }], { duration: QUICK * 1000, fill: 'forwards' }).finished.catch(() => undefined).finally(() => img.remove())
       }
     }
     follow()

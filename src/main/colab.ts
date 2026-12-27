@@ -26,7 +26,7 @@ export const OPEN_TOOL = 'open_colab_browser_connection'
 export const COLAB_TOOLS = ['colab_open', 'colab_run'] as const
 
 export const CLOSED = 'That notebook was closed meanwhile. Call colab_open again.'
-export const OFF = 'Google Colab is no longer available here. The user can check it in Connectors.'
+export const OFF = 'Google Colab is no longer available here. The user can check it in Settings › Connected apps.'
 const MINUTE = 60_000
 const late = (e: unknown): boolean => /timed? ?out|-32001/i.test(String((e as Error)?.message || e))
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) + ' …' : s)

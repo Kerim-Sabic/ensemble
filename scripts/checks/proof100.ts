@@ -169,6 +169,23 @@ async function disk({ check, same }: Ctx, temp: (name: string) => string): Promi
   same('proof100: changed behind the check in one command: out of date', await over(), 'stale a.js')
   await step('npm test && npm run stamp', '# pass 3\n# fail 0', () => put('src/b.js', 'four\n'))
   same('proof100: changed by a program behind the check in one command: out of date too', await over(), 'stale b.js')
+
+  // A project opened through a link, as many a Mac's is, and an agent that names its files by where they lie.
+  const link = path.join(temp('link'), 'project')
+  fs.symlinkSync(dir, link, 'junction')
+  const tl = new Tracer({ dataDir: temp('data'), chat: () => ({ id: 'c2', agents: [], cwd: link }) as Any, who: (id) => ({ id, name: id }) as Any, items: () => rows, tasks: () => [], folder: () => link }, 1_000_000)
+  const beside = path.join(temp('other'), 'note.js')
+  for (const [n, file] of [path.join(dir, 'src', 'a.js'), path.join(link, 'src', 'b.js'), 'src/new.js', beside].entries()) {
+    const it = { id: `l${n}`, kind: 'tool', ts: Date.now(), name: 'Edit', input: { file_path: file }, status: 'running' } as Any
+    tl.hubEvent({ type: 'item', chatId: 'c2', accountId: 'a', item: it })
+    tl.hubEvent({ type: 'item', chatId: 'c2', accountId: 'a', item: { ...it, status: 'done', durationMs: 1, output: 'ok' } })
+  }
+  await tl.flush('c2')
+  same('proof100: a file has one name in the record, however the agent names it', (await tl.read('c2')).flatMap((r) => (r.t === 'tool' ? r.paths || [] : [])), [path.join(link, 'src', 'a.js'), path.join(link, 'src', 'b.js'), 'src/new.js', beside])
+  const theirs = temp('home')
+  const way = path.join(temp('link'), 'home')
+  fs.symlinkSync(theirs, way, 'junction')
+  same('proof100: the home folder is it through a link too, and a folder in it is not', [projectOf(way, theirs), projectOf(dir, theirs), projectOf(link, theirs)], [null, dir, link])
   check('proof100: a look at a small project takes no time worth naming', Math.max(...tr.disk.took) < 5000, String(Math.max(...tr.disk.took)))
 }
 

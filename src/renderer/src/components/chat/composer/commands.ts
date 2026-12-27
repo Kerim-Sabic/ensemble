@@ -68,8 +68,10 @@ const PLAIN: Record<string, { title: string; then?: string; also?: string }> = {
   gocrazy: { title: 'Go crazy: build many versions, keep the best', then: 'what to make', also: 'compete' },
 }
 
-/** The order of the list with nothing typed: what is wanted most often first. */
 const ORDER = Object.keys(PLAIN)
+
+/** The eight that are shown with nothing typed. Every other one is found by its first letters or by what it does. */
+export const SHOWN_COMMANDS: readonly string[] = ['plan', 'goal', 'loop', 'watch', 'research', 'side', 'github', 'learn']
 
 /** A teammate's own command, by the first thing it says of itself. */
 const ownTitle = (c: Command): string => c.description?.replace(/\s+/g, ' ').trim().split(/(?<=[a-z)])\.\s/)[0].replace(/\.$/, '') || c.name.replace(/[-_:]+/g, ' ')
@@ -86,8 +88,8 @@ export function readRecentCommands(raw: string | null): string[] {
 export const addRecentCommand = (list: string[], name: string): string[] => [name, ...list.filter((x) => x !== name)].slice(0, 3)
 
 /**
- * The commands for what is typed after "/". With nothing typed: the ones used last, then the app's own in the order
- * they are wanted, then the teammate's. With letters: the best find first, a recent one winning a close call.
+ * The commands for what is typed after "/". With nothing typed: eight, the ones used last first (whichever they are).
+ * With letters: all of the app's and the teammate's own, the best find first, a recent one winning a close call.
  */
 export function commandRows(q: string, known: Command[] = [], o: { pinned?: boolean; recent?: string[]; most?: number } = {}): CommandRow[] {
   const recent = o.recent || []
@@ -104,7 +106,7 @@ export function commandRows(q: string, known: Command[] = [], o: { pinned?: bool
   const all = [...app, ...theirs]
   if (!q) {
     const first = recent.flatMap((name) => all.filter((c) => c.name === name && !c.disabled).map((c) => ({ ...c, recent: true })))
-    return [...first, ...all.filter((c) => !first.some((f) => f.name === c.name))]
+    return [...first, ...SHOWN_COMMANDS.flatMap((name) => app.filter((c) => c.name === name && !first.some((f) => f.name === name)))].slice(0, SHOWN_COMMANDS.length)
   }
   const found = all
     .map((c, i) => {

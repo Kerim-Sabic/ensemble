@@ -137,15 +137,15 @@ export class OperatorService {
 
   /** Waits for the engine to be ready (it may be starting). Rejects with plain words when it cannot be. */
   async ready(timeoutMs = 90_000): Promise<OperatorClient> {
-    if (!this.enabled) throw new OperatorApiError('not_ready', 'The Operator is turned off. Turn it on in Settings › Operator.')
+    if (!this.enabled) throw new OperatorApiError('not_ready', 'The Operator is turned off. Turn it on in Settings › Team and usage.')
     const s = this.o.engine.status()
     if (s.state === 'ready') return this.o.engine.client()
-    if (s.state === 'failed') throw new OperatorApiError('not_ready', `The Operator could not start: ${s.error || 'its engine failed'}. See Settings › Operator.`)
+    if (s.state === 'failed') throw new OperatorApiError('not_ready', `The Operator could not start: ${s.error || 'its engine failed'}. See Settings › Team and usage.`)
     if (s.state === 'stopped') void this.o.engine.start().catch(() => {})
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         off()
-        reject(new OperatorApiError('timeout', 'The Operator did not finish starting in time. See Settings › Operator.'))
+        reject(new OperatorApiError('timeout', 'The Operator did not finish starting in time. See Settings › Team and usage.'))
       }, timeoutMs)
       const off = this.o.engine.onStatus((next) => {
         if (next.state === 'ready') {
@@ -155,7 +155,7 @@ export class OperatorService {
         } else if (next.state === 'failed' || next.state === 'stopped') {
           clearTimeout(timer)
           off()
-          reject(new OperatorApiError('not_ready', next.error ? `The Operator could not start: ${next.error}. See Settings › Operator.` : 'The Operator was turned off.'))
+          reject(new OperatorApiError('not_ready', next.error ? `The Operator could not start: ${next.error}. See Settings › Team and usage.` : 'The Operator was turned off.'))
         }
       })
     })
@@ -523,7 +523,7 @@ export class OperatorService {
       if (this.active) throw new Error('The Operator is in the middle of an errand. Stop it first, then remove its computer.')
       const was = c.ready()
       await c.remove?.()
-      if (was && this.o.engine.status().state === 'ready') this.o.engine.computerFailed('The Operator’s computer is not set up. Set it up in Settings › Operator.', 'not-installed')
+      if (was && this.o.engine.status().state === 'ready') this.o.engine.computerFailed('The Operator’s computer is not set up. Set it up in Settings › Team and usage.', 'not-installed')
     } else await c.refresh?.()
     this.push()
     return this.view()
