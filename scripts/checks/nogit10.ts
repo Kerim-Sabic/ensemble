@@ -173,6 +173,11 @@ async function hands(c: Ctx): Promise<void> {
   const held = await hold(path.join(shop, 'open.txt'))
   hub.send({ chatId: chat.id, to: lead.id, text: 'Build the four parts of the shop.' })
   await c.until('four are at work together', four, 30_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([mates.map((m) => m.name), hub.tasksOf(chat.id).map((t) => [t.id, t.status, t.worktree?.path])])}`) })
+  // The copies lie in the app's own data, where an agent has no business otherwise: in its copy it works without a question.
+  const one4 = hub.tasksOf(chat.id)[0]
+  const who = { chatId: chat.id, agentId: one4.to, accountId: one4.to, name: 'Bo' }
+  const free = await Promise.race([hub['safe'].before(who, { tool: 'Bash', input: { command: 'rm -rf pages && echo x > new.txt && rm old.txt' }, cwd: one4.worktree!.path, signal: new AbortController().signal }), c.pause(5_000).then(() => 'asked')])
+  same('no git: an agent changes and deletes in its copy without a question to the person', free, null)
   // The person goes on in the same folder: a file a part changes as well, and one nobody else touches.
   put(shop, 'hours.txt', 'Monday\nTuesday\nWednesday, my own words\n')
   put(shop, 'mine.txt', 'written while they worked\n')
