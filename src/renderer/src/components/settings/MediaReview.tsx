@@ -98,7 +98,7 @@ export function OnlineMedia({ openBrowser }: { openBrowser(): void }) {
             <span className="text-xs text-ink-3">The built-in browser is off.</span>
             <Button size="sm" variant="secondary" onClick={openBrowser}>Browser settings</Button>
           </>}
-          <Button size="sm" variant="secondary" onClick={() => setModal({ kind: 'connectors' })}>Open Connectors</Button>
+          <Button size="sm" variant="secondary" onClick={() => setModal({ kind: 'connectors' })}>Open Connected apps</Button>
         </div>}
     </div>
   )

@@ -605,7 +605,7 @@ export default async function (c: Ctx): Promise<void> {
     const asks = (f: { title: string; says: string }): boolean => /\bthis folder\b/.test(f.says)
     check('first requests: the ones about this folder are for a folder with something in it, the others need nothing', FIRST.length === 3 && FIRST.every(asks) && FIRST_EMPTY.length === 3 && !FIRST_EMPTY.some(asks) && /\(empty === false \? FIRST : FIRST_EMPTY\)\.map/.test(src('home/Home.tsx')))
     same('first requests: whole sentences, short enough to be read whole on their card, without words only a programmer knows', [...FIRST, ...FIRST_EMPTY].filter((f) => !/^[A-Z].*\.$/.test(f.says) || f.says.length > 182 || /\bTODO\b|\btests?\b|\bbugs?\b|\brepo|\bcode\b|\bcommit/i.test(f.says)).map((f) => f.title), [])
-    const own = ['Sidebar.tsx', 'NowView.tsx', 'home/Home.tsx', 'watches/InboxList.tsx'].filter((f) => !/home\/needs'|'\.\/needs'/.test(src(f)) || /\buseWants\b|\.needsYou\.length|reviewsDue\(/.test(src(f)))
+    const own = ['Sidebar.tsx', 'NowView.tsx', 'home/Home.tsx', 'home/Made.tsx'].filter((f) => !/home\/needs'|'\.\/needs'/.test(src(f)) || /\buseWants\b|\.needsYou\.length|reviewsDue\(/.test(src(f)))
     same('one number: every place that says it reads it from home/needs.ts', own, [])
     same('one number: a question and an approval are called by their names, from the words the engine writes', [/'Waiting for your answer'/, /'Waiting for your OK'/].map((re) => re.test(fs.readFileSync(path.join(process.cwd(), 'src/main/session.ts'), 'utf8'))), [true, true])
     const ok = (text: string): Want => ({ kind: 'chat', chatId: 'c', why: 'ok', text })

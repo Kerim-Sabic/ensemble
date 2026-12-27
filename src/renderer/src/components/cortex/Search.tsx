@@ -123,7 +123,7 @@ export function CortexSearch() {
           onCloseAutoFocus={back}
           className="no-drag fixed top-[11vh] left-1/2 z-[60] w-[660px] max-w-[92vw] -translate-x-1/2 animate-pop overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none"
         >
-          <Dialog.Title className="sr-only">Search Cortex</Dialog.Title>
+          <Dialog.Title className="sr-only">Search the notes</Dialog.Title>
           <div className="flex h-[52px] items-center gap-3 border-b border-line px-4">
             <SearchIcon className="size-[17px] text-ink-3" />
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search notes and chats" className="selectable h-full flex-1 bg-transparent text-[15px] outline-none placeholder:text-ink-3" />

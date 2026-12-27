@@ -342,6 +342,6 @@ export default async function checks(c: Ctx): Promise<void> {
   check('words: the Full access hint is plain and true', util.includes("hint: 'Only the Operator’s payments and messages wait for you. Steps beyond your request are checked by a second model and logged.'"))
   check('words: the other levels are unchanged', util.includes("hint: 'Agents check with you before changing files or running commands.'") && util.includes("hint: 'File edits go ahead. Commands still need your OK.'") && util.includes("hint: 'Safe actions go ahead. Risky ones are checked with you.'"))
   const dialogs = fs.readFileSync(path.join(process.cwd(), 'src', 'renderer', 'src', 'components', 'Dialogs.tsx'), 'utf8')
-  check('words: Settings › Permissions says both questions are on by default', /<Section title="Permissions">[\s\S]*ask me before spending money[\s\S]*On by default[\s\S]*ask me before sending messages in my name[\s\S]*On by default/.test(dialogs))
+  check('words: Settings › Permissions says both questions are on by default', /<Section title="Permissions" quiet>[\s\S]*ask me before spending money[\s\S]*On by default[\s\S]*ask me before sending messages in my name[\s\S]*On by default/.test(dialogs))
   fs.rmSync(tmp, { recursive: true, force: true })
 }

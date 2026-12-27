@@ -4,7 +4,7 @@ import { taskEstimates, taskUsageLine, type Group } from '@shared/usage-report'
 import { useStore } from '@/store'
 import { api } from '@/lib/util'
 
-/** Use the same local ledger as Mission control. Never contact a provider to explain a number. */
+/** Use the same local ledger as What it cost. Never contact a provider to explain a number. */
 export function TaskEstimateDetails({ task }: { task: Task }) {
   const accounts = useStore(s => s.accounts)
   const [open, expand] = useState(false)

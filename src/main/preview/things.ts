@@ -103,7 +103,8 @@ export class Things {
         const what = r.command && runOf(r.command)
         const state = what && runVerdict(r.command!, r.ok, r.run?.summary || (r.tail ? runSummary(r.tail) : undefined)).state
         if (what && (state === 'passed' || state === 'failed')) checks.set(what, state === 'passed')
-      } else if (r.t === 'turn-end' && (!lead || r.agent === lead.id)) ended = { at: r.ts, status: r.status }
+      // Stopped while the lead waited for the others: its own words had ended well, the job has not.
+      } else if (r.t === 'turn-end' && (!lead || r.agent === lead.id || r.status === 'interrupted')) ended = { at: r.ts, status: r.status }
     }
     const thing = thingOf({
       chatId,

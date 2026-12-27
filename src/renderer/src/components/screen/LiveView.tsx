@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import type { Account, ScreenInput, ScreenKind, ScreenState } from '@shared/types'
 import { agentKey, isBusy, screenKey, useStore, useTeam } from '@/store'
+import { openSettingsAt } from '../settings/at'
 import { screenSteps, type ScreenItem } from '@/lib/derive'
 import { accentVars, api, cn, relative, siteOf } from '@/lib/util'
 import { Button, IconButton, Segmented, Spinner, Tip } from '../ui'
@@ -483,7 +484,7 @@ function Empty({ chatId }: { chatId: string }) {
           </Button>
         )}
         {!(browser || computer) && (
-          <Button variant="primary" onClick={() => setModal({ kind: 'settings' })}>
+          <Button variant="primary" onClick={() => openSettingsAt('Browser and computer')}>
             Open Settings
           </Button>
         )}
