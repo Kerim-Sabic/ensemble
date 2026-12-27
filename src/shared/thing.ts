@@ -158,7 +158,7 @@ export function weigh(s: Shown, f: Pick<ThingFacts, 'request' | 'said'>, wants =
 }
 
 /** Certainly broken, so the one before it is the better thing to look at. */
-const broken = (v: ShownVersion | undefined): boolean => !!v?.found?.some((x) => x.kind === 'blank' || x.kind === 'missing' || (x.kind === 'error' && !x.after))
+export const broken = (v: ShownVersion | undefined): boolean => !!v?.found?.some((x) => x.kind === 'blank' || x.kind === 'missing' || (x.kind === 'error' && !x.after))
 
 /** The newest version that opens well; the last one when none is known to. */
 export function goodVersion(s: Shown): { v: ShownVersion | undefined; older: boolean } {

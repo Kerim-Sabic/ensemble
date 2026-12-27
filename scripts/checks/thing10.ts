@@ -140,9 +140,9 @@ export default async (c: Ctx): Promise<void> => {
   const without3 = [await lookOf(pictured()), await lookOf(pictured([{ kind: 'blank' }] as ShownVersion['found']))]
   // The app was ended between a version and its picture: the picture of the version before it stands in, if that one looks like itself.
   const bare = (found2: ShownVersion['found']): Shown[] => pictured(found2).map((s) => ({ ...s, versions: s.versions!.map((v) => (v.v === 1 ? { ...v, found: [{ kind: 'missing', file: 'a.css' }] as ShownVersion['found'] } : v.v === 3 ? { v: 3, at: v.at } : v)) }))
-  same('thing10: work cut off before the picture of its last version was taken shows the one before it, too wide for a phone or not, but none without its styles and none while it only waits for its picture', [
-    await lookOf(bare([]), true), await lookOf(bare([{ kind: 'wide', over: 364 }]), true), await lookOf(bare([{ kind: 'error', text: 'x' }]), true), await lookOf(bare([])),
-  ], [['look-2.jpg'], ['look-2.jpg'], [], []])
+  same('thing10: work cut off before the picture of its last version was taken shows the one before it, too wide for a phone or with a dead button too, but none without its styles and none while it only waits for its picture', [
+    await lookOf(bare([]), true), await lookOf(bare([{ kind: 'wide', over: 364 }]), true), await lookOf(bare([{ kind: 'dead' }]), true), await lookOf(bare([{ kind: 'error', text: 'x' }]), true), await lookOf(bare([])),
+  ], [['look-2.jpg'], ['look-2.jpg'], ['look-2.jpg'], [], []])
   for (const n of [1, 2]) fs.rmSync(pic(n))
   same('thing10: a picture that was cleared away is stood in for by the last good one, and never by an empty frame', [...without3, await lookOf(pictured())], [['look-2.jpg'], ['look-1.jpg'], []])
   things.dispose()

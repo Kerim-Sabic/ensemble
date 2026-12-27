@@ -10,7 +10,7 @@ import { codeFile, runOf, runSummary, runVerdict, type TraceRecord } from '@shar
 import type { Shown } from '@shared/preview'
 import { HANDED_IN } from '@shared/button'
 import { askedOf } from '@shared/next-steps'
-import { sepOf, sheetOf, tableOf, thingOf, type Thing } from '@shared/thing'
+import { broken, sepOf, sheetOf, tableOf, thingOf, type Thing } from '@shared/thing'
 
 export interface ThingsHost {
   dataDir: string
@@ -36,19 +36,17 @@ const ROWS_MAX = 512 * 1024
 const HEAD = 12 * 1024
 const COUNT_MAX = 4 * 1024 * 1024
 const MONTH = 30 * 24 * 3600_000
-/** What a page can have wrong and still look like itself. Without its styles, empty or with a broken script it may not. */
-const SMALL = new Set(['wide', 'viewport', 'overlap'])
 
 /**
  * Its pictures that are still on this computer. When none is, the newest older one of the same thing: old pictures are cleared
- * away, and a thing should still be recognised. One without faults first, then one whose faults leave it recognisable.
+ * away, and a thing should still be recognised. One without faults first, then one that at least looks like itself.
  */
 async function onDisk(looks: string[], shown?: Shown): Promise<string[]> {
   const there = (file: string): Promise<boolean> => fs.promises.stat(file).then((s) => s.isFile(), () => false)
   const kept = await Promise.all(looks.map(there))
   const left = looks.filter((_, i) => kept[i])
   if (left.length || shown?.kind === 'picture') return left
-  const older = [...(shown?.versions || [])].reverse().filter((v) => v.look && !looks.includes(v.look) && (v.found || []).every((f) => SMALL.has(f.kind)))
+  const older = [...(shown?.versions || [])].reverse().filter((v) => v.look && !looks.includes(v.look) && !broken(v))
   for (const v of [...older.filter((v) => !v.found?.length), ...older.filter((v) => v.found?.length)]) if (await there(v.look!)) return [v.look!]
   return []
 }
