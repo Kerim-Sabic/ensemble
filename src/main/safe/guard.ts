@@ -167,7 +167,9 @@ export class SafeGuard {
 
   /** Where files come and go: the computer's folders for that, and the one the app gives this chat's agents (saver/outside.ts), where they also build things. */
   private scratch(chatId: string): string[] {
-    return [...this.temp, path.join(this.host.dataDir, 'outside', chatId)]
+    const own = path.join(this.host.dataDir, 'outside', chatId)
+    // The app made it: a link in its place is somebody's doing, and what it leads to is no scratch.
+    return samePlace(realPath(own), path.join(realPath(this.host.dataDir), 'outside', chatId)) ? [...this.temp, own] : this.temp
   }
 
   /** Files that nothing else would bring back. `full` is followed: what a link leads to is what changes. */

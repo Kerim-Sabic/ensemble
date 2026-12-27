@@ -240,6 +240,15 @@ export default async function checks(c: Ctx): Promise<void> {
     const own = await step('Bash', { command: `cd "${inShell(path.join(data, 'outside', 'shop', 'a1'))}"; rm -rf png; mkdir png` })
     const far = await step('Bash', { command: `rm -rf "${inShell(path.join(data, 'outside', 'garden'))}"` })
     same('step: an agent clears the scratch folder the app gave it without a word, and not the one of another chat', [own, !!far?.no], [null, true])
+    // Somebody put a link in its place: what is behind it is not scratch.
+    fs.mkdirSync(path.join(beside, 'papers'))
+    fs.mkdirSync(path.join(data, 'outside'), { recursive: true })
+    const link = path.join(data, 'outside', 'shop')
+    fs.symlinkSync(beside, link, 'junction')
+    const through = await step('Bash', { command: `rm -rf "${inShell(path.join(link, 'papers'))}"` })
+    try { fs.unlinkSync(link) } catch { fs.rmdirSync(link) }
+    fs.rmdirSync(path.join(beside, 'papers'))
+    same('step: a link put in place of that folder makes nothing behind it scratch', [!!through?.no, fs.existsSync(path.join(beside, 'letter.txt'))], [true, true])
     asks.length = 1
     answer = 'allow'
     const yes = await step('Bash', { command: `rm "${inShell(path.join(beside, 'letter.txt'))}"` })
