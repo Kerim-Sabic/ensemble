@@ -51,7 +51,7 @@ export interface AutoHost {
   /** Stops everything under way in a chat. */
   stop(chat: Chat): Promise<void>
   /** One answer from a model that did none of the work, asked from the chat's folder. Rejects when there is nobody to ask, or when `signal` aborts. */
-  judge(system: string, prompt: string, cwd: string, signal?: AbortSignal): Promise<string>
+  judge(system: string, prompt: string, cwd: string, signal?: AbortSignal, chat?: Chat): Promise<string>
   /** The model a loop's run goes on: the one chosen for the loop, else a mid-sized one rather than the agent's strongest. */
   loopRun(account: Account, model?: string | null): Pending['run']
   /** What goes ahead of each round of a goal that keeps a way of working (Ultra, Go crazy): '' when it keeps none. */
@@ -160,7 +160,7 @@ export class Autopilot {
   /** Goals resumed while the lead was busy: the lead is sent back to them once free. */
   private wake = new Set<string>()
   /** Why each goal in `wake` is being sent to its lead, when it is not the user's resume. */
-  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill' | 'moved' | 'start'>()
+  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill' | 'moved' | 'start' | 'room'>()
   /** A note for the lead of a chat, for the front of the goal's next message. */
   private after = new Map<string, string>()
   /** Chats in which a reply is being cut short because its message goes to another chat: that is not the person stopping the goal. */
@@ -324,7 +324,7 @@ export class Autopilot {
   }
 
   /** After a restart the job goes on, and its goal with it. `any`: the person pressed Resume, so a pause of any kind ends. */
-  goOn(chat: Chat, any: boolean): void {
+  goOn(chat: Chat, any: boolean, room = false): void {
     const goal = chat.goal
     const lead = this.host.lead(chat)
     if (!goal || !lead || goal.status !== 'paused' || !(any || goal.note === CLOSED_NOTE || goal.waiting === 'allowance')) return
@@ -332,11 +332,18 @@ export class Autopilot {
     goal.endedAt = undefined
     goal.note = undefined
     goal.waiting = null
-    this.row(chat, lead, { of: 'goal', event: 'resumed', ref: goal.id, title: 'Goal going again after the restart', round: goal.round + 1, max: goal.maxRounds })
+    this.row(chat, lead, { of: 'goal', event: 'resumed', ref: goal.id, title: room ? 'Goal going again: there is room' : 'Goal going again after the restart', round: goal.round + 1, max: goal.maxRounds })
     // Sent back only if nobody is on it once what was cut short is going again (see tick).
     this.wake.add(goal.id)
-    this.wakeWhy.set(goal.id, 'start')
+    this.wakeWhy.set(goal.id, room ? 'room' : 'start')
     this.host.changed(chat)
+  }
+
+  /** The app puts a wish aside in the middle: its goal stands still with it, and goes on with goOn(). */
+  rest(chat: Chat, why: string): void {
+    const goal = chat.goal
+    const lead = this.host.lead(chat)
+    if (goal?.status === 'active' && lead) this.pauseGoal(chat, goal, lead, why)
   }
 
   private forget(goal: Goal): void {
@@ -750,7 +757,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
       const abort = new AbortController()
       let timer: NodeJS.Timeout | undefined
       const raw = await Promise.race([
-        this.host.judge(CHECKER, prompt, chat.cwd, abort.signal),
+        this.host.judge(CHECKER, prompt, chat.cwd, abort.signal, chat),
         new Promise<string>((_, no) => (timer = setTimeout(() => (abort.abort(), no(new Error('timed out'))), this.wait(JUDGE_WAIT)))),
       ]).finally(() => clearTimeout(timer))
       return readVerdict(raw) || { ...own, fallback: true }
@@ -943,6 +950,8 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
           ? `Your last reply stopped with a problem before it finished${retry ? ` (${retry})` : ''}. Nothing is lost. The goal is not met yet.`
           : why === 'start'
             ? 'Ensemble was restarted, and the goal goes on. Look at what is already done before redoing anything. It is not met yet.'
+          : why === 'room'
+            ? 'This was put aside in the middle, because the person came back to the computer or needed the allowance, and it goes on now. Commands that ran then were ended. Look at what is already done before redoing anything. The goal is not met yet.'
           : why === 'moved'
             ? 'The message you were on has been moved to another chat, so leave that. This chat’s goal is still in play and not met yet.'
           : why === 'refill'

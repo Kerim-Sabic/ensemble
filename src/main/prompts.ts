@@ -57,6 +57,8 @@ export interface BriefingContext {
   cwd: string
   /** Coding tasks handed out in this chat get worktrees of their own (src/main/worktrees.ts): the folder is a git repository and nothing turned them off. */
   worktrees?: boolean
+  /** The folder has no git, and the app gives each coding task a copy of it all the same (engine/plain.ts). */
+  copies?: boolean
   memory: string | null
   hasTools: boolean
   /** Which hands this agent has: a browser of its own, the computer's mouse and keyboard, the person's own browser. */
@@ -745,8 +747,11 @@ The app read this as a small code change. Check it in scope: run the tests that 
 
 `
 
+/** One page that is not there yet. A change to what is there, and a site of several pages, keep the ordinary method. */
+export const oneNewPage = (p: TaskProfile): boolean => !!p.fresh && !p.several
+
 /**
- * Something new with a screen: the first whole version is what the person waits for, and it is drawn beside the chat
+ * One new page (oneNewPage): the first whole version is what the person waits for, and it is drawn beside the chat
  * while it is written (preview/draft.ts). So nothing comes before it that can come after, and the app takes the pictures.
  */
 const SCREEN_FIRST = `Think only for a moment: name the one idea, the type and the palette, and begin to write. Do not work out measures, drawings, texts or code in your head first, for you see the pictures right after and correct them then. Write the whole first version in one go, straight into its file, with \`show_result\` in the same message: no template, build script or second copy around a page that can simply be written. The person sees it grow as you write, from the top: keep the styles in the head to what every part shares and the opening screen needs, and let each later part bring its own right before it. \`show_result\` gives you the pictures (large, small, dark) and says whether it fits at 320 px, so take and measure nothing yourself. Look at them once as a stranger would, name what is weakest, put all of it right in one step (a helper script goes into the temp folder, never beside the project), show it again, and when that holds, finish with a few sentences.`
@@ -794,18 +799,18 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
   const scope = answerScope(p, hands)
   if (scope && (p.noEdit || route !== 'answer')) return { note: '<way-of-working mode="auto">\n' + scope + '\n</way-of-working>\n\n' }
   if (p.skipRun) return { note: '<way-of-working mode="auto">\n' + staticCheck(p, hands) + '\n</way-of-working>\n\n' }
-  if (ctx.craft && !ctx.split && route !== 'split' && !ctx.told?.has(`craft:${ctx.craft}`)) return { note: `<way-of-working mode="auto">\n${craftNote(ctx.craft)}${offlineLine(p)}\nWhat the person wrote comes before any of this.\n</way-of-working>\n\n`, method: `craft:${ctx.craft}` }
+  if (ctx.craft && !ctx.split && route !== 'split' && !ctx.told?.has(`craft:${ctx.craft}`)) return { note: `<way-of-working mode="auto">\n${craftNote(ctx.craft)}${ctx.craft === 'page' || ctx.craft === 'tool' ? `\n${SCREEN_FIRST}` : ''}${offlineLine(p)}\nWhat the person wrote comes before any of this.\n</way-of-working>\n\n`, method: `craft:${ctx.craft}` }
   if (route === 'answer' || route === 'attempts') return { note: '' }
   // A small change to named code: one line on proving it in scope, not the whole note.
   if (route === 'solo' && p.kind === 'build' && p.size === 'small' && p.coding && !p.visual) return { note: SMALL_CODE }
   if (route === 'solo' && p.kind === 'build' && p.size === 'small' && p.visual === 'make') {
-    if (p.several) return { note: '<way-of-working mode="auto">\nRender the result at two sizes and check the main interaction. Run the tests covering your change.\nEvidence that counts: the rendered screen and the test results. Never claim an unrun check passed.\n</way-of-working>\n\n' }
-    return { note: `<way-of-working mode="auto">\nSomething new: ${SCREEN_FIRST}\nCheck the main interaction, and run the tests covering your change where there are any.\nEvidence that counts: the pictures of it and the test results. Never claim an unrun check passed.\n</way-of-working>\n\n` }
+    if (!oneNewPage(p)) return { note: '<way-of-working mode="auto">\nRender the result at two sizes and check the main interaction. Run the tests covering your change.\nEvidence that counts: the rendered screen and the test results. Never claim an unrun check passed.\n</way-of-working>\n\n' }
+    return { note: `<way-of-working mode="auto">\nSomething new: ${SCREEN_FIRST}\nCheck the main interaction, and run the tests covering your change where there are any.\nEvidence that counts: the pictures of it${p.accept ? `, ${acceptWords(p)};` : ''} and the test results. Never claim an unrun check passed.\n</way-of-working>\n\n` }
   }
   // A small change needs no telling, and neither does ordinary work with nothing special about it. A fault
   // seen on screen, or a design to match, is not ordinary: the code alone cannot show it is right.
   const seen = p.visual === 'fault' || p.visual === 'match'
-  if (route === 'solo' && !seen && (!p.fresh || p.several) && !['bug', 'analysis', 'resume'].includes(p.kind) && (p.size === 'small' || p.kind === 'other' || p.kind === 'writing' || p.kind === 'review')) return { note: '' }
+  if (route === 'solo' && !seen && !oneNewPage(p) && !['bug', 'analysis', 'resume'].includes(p.kind) && (p.size === 'small' || p.kind === 'other' || p.kind === 'writing' || p.kind === 'review')) return { note: '' }
   const who = ctx.team && ctx.spawn ? 'a teammate or an agent you start' : ctx.team ? 'a teammate' : 'an agent you start'
   const why = p.risky ? 'costly to get wrong' : p.hard ? 'hard' : 'large'
   // Code named beside the screen is run as well as looked at.
@@ -862,12 +867,12 @@ Evidence that counts: ${evidenceFor(p, route)}.
         ? 'The request lists parts that look independent. Check that they are, settle the look they share first, and hand the independent ones out at once with full briefs. Look at strong references first. Render every part and look at it at a small and a large size, in light and dark, and judge the whole yourself.'
         : route === 'solo-review'
         ? `Look at strong references first. Where the direction matters, get two or three clearly different directions rather than variants of one, then refine the best. Render it and look at it at a small and a large size, in light and dark, and have ${who} who did not make it judge the rendered screen, once.`
-        : p.several
+        : !oneNewPage(p)
         ? p.size === 'small'
           ? 'Look at strong references first, render it, and look at it at a small and a large size, in light and dark, before calling it done.'
           : 'Look at strong references first. Where the direction matters, sketch two clearly different directions rather than variants of one, and refine the better. Render it and look at it at a small and a large size, in light and dark; then look once more as a stranger would, name the three weakest things and fix them.'
         : p.size === 'small'
-          ? `Where there is a look already, keep to it. Something new: ${SCREEN_FIRST}`
+          ? SCREEN_FIRST
           : `Think of the strongest work you know of this kind, and do not make what everybody would. ${SCREEN_FIRST}`
     if (p.also === 'tests') how += ' Run the tests that cover the code you changed as well.'
   } else if (p.kind === 'research') {
@@ -886,7 +891,7 @@ Evidence that counts: ${evidenceFor(p, route)}.
         ? `It lists parts that look independent: do the short ones yourself, hand out at once, with full briefs, those of ${PAYS} or more, and check the whole yourself.`
         : `Do it yourself and, because it is ${why}, have ${who} who did not do it check the result against what was asked.`
   }
-  if (p.kind === 'build' && p.visual === 'make' && route !== 'split' && !p.several) how += ` What has a screen and is new: ${SCREEN_FIRST}`
+  if (p.kind === 'build' && p.visual === 'make' && route !== 'split' && oneNewPage(p)) how += ` What has a screen and is new: ${SCREEN_FIRST}`
   const cut = route === 'split' && ctx.split && p.kind !== 'bug' && p.kind !== 'research' ? ctx.split : undefined
   if (cut) how = sideBySide(cut)
   // Research kept offline already says so in its own method.
@@ -1246,7 +1251,7 @@ Your account carries the lead, so spare it: when a <team-balance> note names a t
 
 ## Writing a brief
 A teammate knows only what you write to it, and a good brief saves more time than anything else here: the outcome and what it is for, with the user’s own words, exclusions and corrections; what you already know (the files and lines, what was decided, what was ruled out), so nobody looks for it twice; what it may change; the checks that cover its part, not the whole suite; what to report, and when to stop. Give researchers a question, which sources count and how recent, and ask for links and dates.${draws(ctx) ? ' Give designers the rubric, references and paths of the generated images.' : ''}
-Give each its own files or questions.${ctx.worktrees ? ' In this git repository the app gives each coding task its own worktree and branch, so tasks running at once can change the same files. The user reviews each in Ensemble and adds it to the project: say which wait, never that all is in. Do not make worktrees or merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
+Give each its own files or questions.${ctx.worktrees ? ' In this git repository the app gives each coding task its own worktree and branch, so tasks running at once can change the same files. The user reviews each in Ensemble and adds it to the project: say which wait, never that all is in. Do not make worktrees or merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ctx.copies ? ' This folder has no git. The app gives each coding task its own copy of it, so tasks running at once can change the same files, and puts what each changed into the folder by itself as soon as it fits; where it cannot make copies, they take turns by themselves. Never copy work into the folder yourself. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
     spawnSection(ctx) +
     talkSection(ctx) +
     modelSection(ctx) +

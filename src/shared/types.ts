@@ -2,6 +2,7 @@ import type { TurnUsage, UsageTotal } from './usage'
 import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { JobApi, JobEvent } from './job'
+import type { WishApi } from './wishes'
 import type { RunningApi, RunningEvent } from './running'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
@@ -372,6 +373,8 @@ export interface Chat {
   videoOffline?: boolean
   /** Set on a chat a watch started for a finding: the work in it is unattended. */
   watchId?: string
+  /** The wish from the person's list this chat works on, until they take it or throw it away (src/shared/wishes.ts). */
+  wish?: string
   titleLocked?: boolean
   cwd: string
   createdAt: number
@@ -1030,6 +1033,8 @@ export interface TaskWorktree {
   accepting?: ParallelAcceptance
   /** Rounds of "ask for changes" so far. */
   rounds?: number
+  /** A copy of a folder without git: `repo` is the app's own store for it, and the work goes into the folder by itself (src/main/engine/plain.ts). */
+  plain?: true
 }
 
 export interface WorktreeCommit {
@@ -1445,6 +1450,8 @@ export type HubEvent =
   | { type: 'watches'; watches: import('./watches').Watch[] }
   /** The kept buttons: made, pressed, at a step, done (src/shared/button.ts). */
   | { type: 'buttons'; buttons: import('./button').ButtonCard[] }
+  /** What is kept up to date: made anew, stopped, current (src/shared/stay.ts). */
+  | { type: 'stays'; stays: import('./stay').StayCard[] }
   /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
   | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
@@ -1490,6 +1497,7 @@ export type HubEvent =
   | { type: 'connectors' }
   /** What is known of old work copies changed (Settings asks again). */
   | { type: 'copies' }
+  | { type: 'wishes' }
   | { type: 'storage' }
   /** The window was brought up from the tray or the global shortcut. */
   | { type: 'summon'; fresh?: boolean }
@@ -1603,7 +1611,7 @@ export interface RemoteInfo {
 }
 
 /** The typed bridge exposed on window.ensemble. */
-export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
+export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 
@@ -1712,6 +1720,9 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   /** What the team has learned about its models, and forgetting it. */
   learning(): Promise<ModelRecord[]>
   resetLearning(): Promise<void>
+  /** What it learned of the ways of working, in plain sentences, and forgetting one of them. */
+  tuned(): Promise<{ id: string; text: string }[]>
+  forgetTuned(id: string): Promise<void>
   /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
   paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
   /** Before a big job starts: who has room, and what happens when it runs out. In one line, or null. */
@@ -1724,6 +1735,10 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   /** Sends home an agent that was started inside a chat. What it did stays readable. */
   removeAgent(chatId: string, agentId: string): Promise<void>
   searchChats(query: string): Promise<SearchHit[]>
+  /** The search for everything is about to be used: it takes in what there is now, and the window's own commands and settings. */
+  findOpen(own: import('./find').OwnDoc[], chatId?: string | null): Promise<void>
+  /** Everything that fits what was typed, best first. Null: a newer letter took its place. */
+  findAll(typed: string, chatId?: string | null): Promise<import('./find').FindAnswer | null>
   /** Every turn that reported usage in the last `days` days (at most 400), oldest first, for the usage page. */
   usageLedger(days?: number): Promise<import('./usage-report').LedgerRow[]>
   /**
@@ -1845,7 +1860,7 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   outboxSend(presses: import('./outbox').OutPress[]): Promise<{ sent: number; not: number }>
   outboxDrop(ids: string[]): Promise<void>
   outboxAllow(press: import('./outbox').OutPress): Promise<boolean>
-  outboxForbid(service: string, tool: string): Promise<void>
+  outboxForbid(service: string, tool: string, accountId?: string, what?: string): Promise<void>
   outboxClear(): Promise<void>
   /** Copies of files outside a chat's folder, newest first. */
   keptList(chatId?: string): Promise<import('./safe').KeptCopy[]>
@@ -2049,6 +2064,14 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */
   githubItem(q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }): Promise<import('./github').GhItem>
+  /** Pages and tables kept up to date. Each change also arrives as a `stays` event. */
+  stays(): Promise<import('./stay').StayCard[]>
+  /** What a finished job read and made, when it can be kept up to date. */
+  stayOffer(o: { chatId: string; turnId: string; made: string[] }): Promise<{ reads: import('./stay').StaySource[]; made: string[] } | null>
+  keepCurrent(o: { chatId: string; accountId: string; turnId: string; made: string[] }): Promise<{ ok: true; id: string } | { ok: false; why: string }>
+  checkStay(id: string): Promise<void>
+  repairStay(id: string): Promise<{ ok: true } | { ok: false; why: string }>
+  removeStay(id: string): Promise<void>
   /** Jobs kept as a button. Each change also arrives as a `buttons` event. */
   buttons(): Promise<import('./button').ButtonCard[]>
   /** Asks the agent that did a finished job for its steps. `replaces`: the button this one takes the place of. */

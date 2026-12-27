@@ -1,6 +1,7 @@
 // The way back, one job at a time: open a request (picture before), close it (picture after, what changed), show it,
 // put files back, bring them back again, and forget. Runs in its own thread (worker.ts); the checks run it in place.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { type UndoDiff, type UndoFile, type UndoPreview, type UndoRequest, type UndoResult, type UndoState } from '@shared/undo'
 import { apply, type Applied, type Journal, JOURNAL, now, type Step } from './apply'
@@ -8,6 +9,7 @@ import type { StayReason, TimeFile, TimePlan, TimeResult } from '@shared/time'
 import { lineOf, type Mark, type RawMoment, sizesOf, wayTo } from './line'
 import { changes, inFolder, type RecFile, type Work } from './record'
 import { Store, type Hook } from './store'
+import { type Ages, agesOf, surely } from '../sure-time'
 import { AFTER_BUDGET_MS, folderName, NO_ROOM, NoWayBack, type Picture, READING, take, TooSlow } from './take'
 
 /** Copies and records are thrown away after this long unused, or when they grow past this much. */
@@ -83,6 +85,10 @@ const summary = (r: Rec): Listed => ({
 })
 const lastUse = (r: Rec): number => Math.max(r.endedAt, r.touched || 0)
 const STRAYS = 'strays.json'
+/** Put-backs cut off whose folder was not there since: its drive is not connected, or it was moved. */
+const WAITING = 'waiting.json'
+/** How long each piece has surely been left alone (sure-time.ts). */
+const AGES = 'ages.json'
 /** Which moments of a chat were cleared. Apart from its records: a chat can have none left. */
 const thinName = (chatId: string): string => `thin/${safe(chatId)}.json`
 interface Thinned { at: number; why: 'room' | 'age' }
@@ -94,8 +100,16 @@ const MARK_BUDGET_MS = 2_000
 export interface Held { key: string; bytes: number; used: number; until?: number; again: 'yes' | 'no'; chatId?: string }
 const idsOfMarks = (marks?: Mark[]): string[] => (marks || []).flatMap((m) => Object.values(m.files).filter((x): x is string => !!x))
 const idsOfRec = (r: Rec): string[] => [...r.files.flatMap((f) => [f.b?.id, f.a?.id].filter((x): x is string => !!x)), ...idsOfMarks(r.marks)]
+const idsOfSteps = (list: Journal[]): string[] => list.flatMap((j) => j.steps.flatMap((x) => [x.from, x.to].filter((id): id is string => !!id)))
 const idsOfFiles = (f?: Record<string, { id: string }>): string[] => Object.values(f || {}).map((e) => e.id)
 const FULL = 'The disk is full. Nothing was changed.'
+/** The place of a drive itself, as Macs and Linux have it. */
+const MOUNT = /^\/(?:Volumes|mnt|media(?:\/[^/]+)?|run\/media\/[^/]+)\/[^/]+\/?$/
+/** What a folder that is not there lay in is there: it was deleted. Without that its drive is away, or all of it was moved. */
+const deleted = (root: string): boolean => {
+  try { return !MOUNT.test(root) && fs.statSync(path.dirname(root)).isDirectory() } catch { return false }
+}
+const awayWords = (root: string): string => `The folder ${path.basename(root) || root} is not where it was. Put it back in its place, or connect its drive, and try again.`
 const STAYS: Record<StayReason, string> = { yours: 'it holds changes the team did not make', maybe: 'it may be yours', 'not-kept': 'no copy of it was kept', cleared: 'its copy was cleared' }
 const sorted = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)))
 const isFull = (e: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((e as NodeJS.ErrnoException).code || '')
@@ -106,7 +120,10 @@ const marks = (p: Picture): Record<string, string> => ({
 
 export class Engine {
   readonly store: Store
-  private swept = 0
+  private swept = -Infinity
+  /** The clock, and the time since the computer started, which nobody can set. */
+  now = (): number => Date.now()
+  up = (): number => os.uptime() * 1000
   private busy = 0
   private resume: (() => void)[] = []
   /** The large folders being read for the first time, behind everything else. */
@@ -171,6 +188,8 @@ export class Engine {
 
   /** How the folder is after a request. One that removed the folder itself left nothing in it. */
   private async afterwards(open: Open): Promise<Picture> {
+    // With its drive or the folder above it nothing was deleted: it is away.
+    if (!fs.existsSync(open.root) && !deleted(open.root)) throw new NoWayBack('The folder was not there any more when this ended.')
     if (!fs.existsSync(open.root)) return { root: open.root, git: false, at: Date.now(), files: {}, skipped: {}, gone: [] }
     return this.picture(open.root, undefined, Object.keys(open.picture!.files), this.opts.budget ?? AFTER_BUDGET_MS)
   }
@@ -203,6 +222,7 @@ export class Engine {
     try {
       if (o.full) throw new NoWayBack(NO_ROOM)
       open.picture = await this.picture(o.root, o.at)
+      this.ours(o, open.picture)
     } catch (e) {
       if (!(e instanceof NoWayBack)) throw e
       open.why = this.warming.has(o.root) ? READING : e.message
@@ -211,6 +231,17 @@ export class Engine {
     this.store.write(openName(o.chatId), open)
     // Read once in the background, so the next request has its way back; not again after it has been read whole.
     if (warm) this.warm(o.root)
+  }
+
+  /** What the app itself brought in right before is no riddle, however short ago that was: it is as that record left it. */
+  private ours(o: Opening, picture: Picture): void {
+    const last = this.recs(o.chatId).at(-1)
+    if (!last?.task || last.root !== o.root) return
+    for (const f of last.files) {
+      const is = picture.files[f.path]
+      if (is?.unsure && f.a?.id === is.id) is.unsure = undefined
+      if (!is && !f.a) picture.gone = picture.gone.filter((g) => g !== f.path)
+    }
   }
 
   async close(c: Closing): Promise<UndoRequest[]> {
@@ -248,7 +279,7 @@ export class Engine {
     this.save(c.chatId, recs)
     this.store.hook('closed')
     this.store.write(openName(c.chatId), { ...open, closed: true })
-    if (Date.now() - this.swept > 3600e3) this.sweep()
+    if (Math.abs(this.up() - this.swept) > 3600e3) this.sweep()
     return this.list(c.chatId)
   }
 
@@ -368,6 +399,8 @@ export class Engine {
   go(chatId: string, id: string, maybe: boolean): TimeResult {
     this.finish()
     const no = (error: string, left: TimeResult['left'] = []): TimeResult => ({ ok: false, error, done: [], left })
+    const held = this.begun(chatId)
+    if (held) return no(held)
     const seen = this.look(chatId, id)
     if ('error' in seen) return no(seen.error)
     const { files, way, root } = seen
@@ -383,14 +416,14 @@ export class Engine {
       return false
     })
     if (!goes.length) return no(left.length ? 'Nothing was changed. What is different since then stays as it is.' : 'Everything is as it was then already.', left)
-    const journal: Journal = { op: Date.now().toString(36), chatId, reqId: `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, kind: 'go', to: id, was: from ?? undefined, root, since: way.since, steps: goes.map((f) => ({ path: f.path, from: f.from, to: f.to })) }
+    const journal: Journal = { op: Date.now().toString(36), chatId, reqId: `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, kind: 'go', to: id, was: from ?? undefined, root, since: way.since, ...(fs.existsSync(root) ? {} : { bare: true as const }), steps: goes.map((f) => ({ path: f.path, from: f.from, to: f.to })) }
     try { this.store.write(JOURNAL, journal, true) } catch (e) {
       if (!isFull(e)) throw e
       return no(FULL)
     }
     this.store.hook('journal')
-    const result = apply(this.store, journal)
-    try { this.settle(journal, result) } catch (e) { if (!isFull(e)) throw e }
+    const result = this.carryOut(journal)
+    if (!result) return no(awayWords(root))
     return { ok: true, done: result.done, left: [...result.left, ...left], ...(from ? { from } : {}) }
   }
 
@@ -402,8 +435,8 @@ export class Engine {
 
   /** Why nothing can be put into the chat's folder: it is not there, and it was not this request that removed it. */
   private missing(rec: Rec): string | null {
-    if (fs.existsSync(rec.root) || (rec.rootGone && fs.existsSync(path.dirname(rec.root)))) return null
-    return `The folder ${path.basename(rec.root) || rec.root} is not where it was. Put it back in its place, or connect its drive, and try again.`
+    if (fs.existsSync(rec.root) || (rec.rootGone && deleted(rec.root))) return null
+    return awayWords(rec.root)
   }
 
   preview(chatId: string, reqId: string): UndoPreview {
@@ -426,6 +459,8 @@ export class Engine {
   /** Takes back the chosen files of a request, or brings back what was taken. */
   apply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo'): UndoResult {
     this.finish()
+    const held = this.begun(chatId)
+    if (held) return { ok: false, error: held, done: [], left: [] }
     const found = this.find(chatId, reqId)
     if (!found) return { ok: false, error: 'The kept copies of this request are gone.', done: [], left: [] }
     const { rec } = found
@@ -437,7 +472,7 @@ export class Engine {
       return { path: f.path, from: from?.id ?? null, to: to?.id ?? null }
     })
     if (!steps.length) return { ok: false, error: kind === 'redo' ? 'There is nothing to bring back.' : 'No file was chosen.', done: [], left: [] }
-    const journal: Journal = { op: Date.now().toString(36), chatId, reqId, kind, root: rec.root, since: kind === 'undo' ? rec.startedAt : rec.undone!.at, steps }
+    const journal: Journal = { op: Date.now().toString(36), chatId, reqId, kind, root: rec.root, since: kind === 'undo' ? rec.startedAt : rec.undone!.at, ...(fs.existsSync(rec.root) ? {} : { bare: true as const }), steps }
     // A file under its new name is not deleted while its old one is neither chosen nor there: it would be nowhere.
     const alone: UndoResult['left'] = []
     journal.steps = steps.filter((s) => {
@@ -452,16 +487,49 @@ export class Engine {
       return { ok: false, error: FULL, done: [], left: [] }
     }
     this.store.hook('journal')
-    const result = apply(this.store, journal)
-    // What was done is done, whether or not there is room left to note it: the journal stays, and the next start notes it.
-    try { this.settle(journal, result) } catch (e) { if (!isFull(e)) throw e }
+    const result = this.carryOut(journal)
+    if (!result) return { ok: false, error: awayWords(rec.root), done: [], left: [] }
     return { ok: true, done: result.done, left: [...result.left, ...alone] }
+  }
+
+  // ───────────── a put-back whose folder is away ─────────────
+
+  private waiting(): Journal[] {
+    return this.store.read<Journal[]>(WAITING, []).filter((j) => j && typeof j.root === 'string' && Array.isArray(j.steps))
+  }
+
+  /** The folder a put-back is for is not there: files it does not find would be taken for deleted ones. */
+  private away(j: Journal): boolean {
+    try { return !fs.statSync(j.root).isDirectory() } catch { return !(j.bare && deleted(j.root)) }
+  }
+
+  /** It waits for its folder, apart from the one journal, so that other chats can go on. The copies it needs stay. */
+  private park(journal: Journal): void {
+    this.store.write(WAITING, [...this.waiting().filter((j) => j.op !== journal.op), journal], true)
+    this.store.hook('parked')
+    this.store.drop(JOURNAL)
+  }
+
+  /** Why nothing can be put back in this chat now: something begun before is not at its end. */
+  private begun(chatId: string): string | null {
+    if (this.store.read<Journal | null>(JOURNAL, null)) return FULL
+    const j = this.waiting().find((x) => x.chatId === chatId)
+    return j ? awayWords(j.root) : null
+  }
+
+  /** Does what the journal says and writes down what came of it. Null: the folder is not there, or went meanwhile, so it waits. */
+  private carryOut(journal: Journal): Applied | null {
+    const result = this.away(journal) ? null : apply(this.store, journal)
+    const there = !!result && !this.away(journal)
+    // What was done is done, whether or not there is room left to note it: the journal stays, and the next start notes it.
+    try { there ? this.settle(journal, result) : this.park(journal) } catch (e) { if (!isFull(e)) throw e }
+    return there ? result : null
   }
 
   private settle(journal: Journal, result: Applied): void {
     if (result.stray.length) this.store.write(STRAYS, [...this.store.read<string[]>(STRAYS, []), ...result.stray])
     const found = this.find(journal.chatId, journal.reqId)
-    if (journal.kind === 'go') this.wentBack(journal, result)
+    if (journal.last) { /* nobody asks for it any more */ } else if (journal.kind === 'go') this.wentBack(journal, result)
     else if (found) {
       const { recs, rec } = found
       const was = new Set(rec.undone?.paths || [])
@@ -472,9 +540,13 @@ export class Engine {
       this.save(journal.chatId, recs)
     }
     // Taken back: the request is over, and whatever comes next is measured from here.
-    this.store.drop(openName(journal.chatId))
+    if (!journal.last) this.store.drop(openName(journal.chatId))
     this.store.hook('settled')
     this.store.drop(JOURNAL)
+    const waiting = this.waiting()
+    const rest = waiting.filter((j) => j.op !== journal.op)
+    if (rest.length !== waiting.length) rest.length ? this.store.write(WAITING, rest) : this.store.drop(WAITING)
+    if (journal.last) this.sweep()
   }
 
   /** Going back is a record like a request's, from how things were to how they are now, so it can be gone back on. */
@@ -493,19 +565,25 @@ export class Engine {
     this.save(journal.chatId, recs)
   }
 
-  /** Finishes a put-back the app did not live to finish. Says which chat's, and what was done. */
-  finish(): { chatId: string; row?: string; files: string[]; back: boolean; to?: string } | null {
+  /**
+   * Finishes a put-back the app did not live to finish, and one that waited for its folder. Says which chat's, and what
+   * was done; `more`: there may be another. `all` false: only the one that was cut off, for what makes room.
+   */
+  finish(all = true): { chatId: string; row?: string; files: string[]; back: boolean; to?: string; more?: true } | null {
     const strays = this.store.read<string[]>(STRAYS, [])
     if (strays.length) {
-      const rest = strays.filter((f) => { try { fs.rmSync(f, { force: true }); return false } catch { return true } })
+      // One on a drive that is not there is still there.
+      const rest = strays.filter((f) => { try { fs.rmSync(f, { force: true }); return !fs.existsSync(path.dirname(f)) } catch { return true } })
       rest.length ? this.store.write(STRAYS, rest) : this.store.drop(STRAYS)
     }
-    const journal = this.store.read<Journal | null>(JOURNAL, null)
-    if (!journal) return null
-    const row = this.find(journal.chatId, journal.reqId)?.rec.row
-    const result = apply(this.store, journal)
-    this.settle(journal, result)
-    return result.done.length ? { chatId: journal.chatId, row, files: result.done, back: journal.kind === 'redo', ...(journal.to ? { to: journal.to } : {}) } : null
+    const cut = this.store.read<Journal | null>(JOURNAL, null)
+    for (const journal of [...(cut ? [cut] : []), ...(all ? this.waiting().filter((j) => j.op !== cut?.op) : [])]) {
+      if (journal !== cut && this.away(journal)) continue
+      const row = this.find(journal.chatId, journal.reqId)?.rec.row
+      const result = this.carryOut(journal)
+      if (result?.done.length && !journal.last) return { chatId: journal.chatId, row, files: result.done, back: journal.kind === 'redo', ...(journal.to ? { to: journal.to } : {}), ...(this.waiting().length ? { more: true as const } : {}) }
+    }
+    return null
   }
 
   diff(chatId: string, reqId: string, file: string): UndoDiff {
@@ -522,10 +600,15 @@ export class Engine {
 
   /** A deleted chat: its records go, and the folder's copies too when no other chat has any of it. */
   forget(chatId: string): void {
+    this.finish(false)
+    // One that is not at its end comes to it, now or once its folder is there: half of the folder would be of then.
+    for (const j of this.waiting().filter((x) => x.chatId === chatId && !this.away(x))) this.carryOut(j)
     const roots = new Set([...this.recs(chatId).map((r) => r.root), this.store.read<Open | null>(openName(chatId), null)?.root].filter((r): r is string => !!r))
     this.store.drop(recName(chatId))
     this.store.drop(openName(chatId))
     this.store.drop(thinName(chatId))
+    const waiting = this.waiting()
+    if (waiting.some((j) => j.chatId === chatId)) this.store.write(WAITING, waiting.map((j) => (j.chatId === chatId ? { ...j, last: true as const } : j)))
     const used = new Set<string>()
     for (const name of this.store.names('chats')) {
       if (name.endsWith('.before.json')) used.add(folderName(this.store.read<Open | null>(`chats/${name}`, null)?.root || '.'))
@@ -537,11 +620,21 @@ export class Engine {
 
   /** The person switched it off: every copy and every record goes. Says which chats had any. */
   wipe(): string[] {
-    this.finish()
+    this.finish(false)
     const chats = new Set(this.store.names('chats').filter((n) => n.endsWith('.json')).map((n) => n.replace(/(\.before)?\.json$/, '')))
     this.wiped++
     this.sweepLater = false
-    this.store.wipe()
+    // One cut off in the middle keeps what it needs to come to its end: half of a folder would be of then and half of now.
+    const cut = this.store.read<Journal | null>(JOURNAL, null)
+    const waiting = [...this.waiting(), ...(cut ? [cut] : [])]
+    if (waiting.length) {
+      const needed = new Set(idsOfSteps(waiting))
+      this.store.remove([...this.store.sizes().keys()].filter((id) => !needed.has(id)))
+      for (const sub of ['chats', 'folders', 'thin']) for (const n of this.store.names(sub)) this.store.drop(`${sub}/${n}`)
+      this.store.drop(AGES)
+      if (this.waiting().length) this.store.write(WAITING, this.waiting().map((j) => ({ ...j, last: true as const })))
+      if (cut) this.store.write(JOURNAL, { ...cut, last: true as const }, true)
+    } else this.store.wipe()
     return [...chats]
   }
 
@@ -562,6 +655,18 @@ export class Engine {
       opens: chats.filter((n) => n.endsWith('.before.json')).flatMap((name) => { const o = this.store.read<Open | null>(name, null); return o ? [{ name, o }] : [] }),
       folders: this.store.names('folders').flatMap((n) => { const c = this.store.read<{ at: number; files: Record<string, { id: string }> } | null>(`folders/${n}`, null); return c ? [{ name: `folders/${n}`, at: c.at, ids: idsOfFiles(c.files) }] : [] }),
     }
+  }
+
+  /** How long each of them has surely been left alone, by its name here. A clock that is wrong makes nothing old. */
+  private ages(): (key: string, ms: number) => boolean {
+    const { recs, opens, folders } = this.naming()
+    const all = [...recs.map(({ name, r }) => ({ key: `${name}|${r.id}`, used: lastUse(r) })), ...opens.map(({ name, o }) => ({ key: name, used: o.startedAt })), ...folders.map((f) => ({ key: f.name, used: f.at }))]
+    const is: Ages = agesOf(this.store.read<unknown>(AGES, null), all, this.now(), this.up())
+    // On a full drive it goes by what it knows: making room must not need any.
+    try { this.store.write(AGES, is) } catch (e) { if (!isFull(e)) throw e }
+    // The way back of a chat whose folder is away is needed once that is there again.
+    const waits = new Set(this.waiting().map((j) => recName(j.chatId)))
+    return (key, ms) => !waits.has(key.split('|')[0]) && surely(is.of[key] ?? {}, ms)
   }
 
   /** What is kept, piece by piece. A copy several pieces name counts for the one that would go last, so the sizes add up to what is on the disk. */
@@ -586,8 +691,8 @@ export class Engine {
   }
 
   /** Room is needed: this piece goes now. A folder somebody is at work in stays, and so does a moment used in the last days. */
-  shed(key: string, at = Date.now()): { ok: boolean; chatId?: string } {
-    this.finish()
+  shed(key: string): { ok: boolean; chatId?: string } {
+    this.finish(false)
     // A folder half read in the background has copies nothing names yet.
     if (this.warming.size || fs.existsSync(path.join(this.store.dir, JOURNAL))) return { ok: false }
     const { recs, opens, folders } = this.naming()
@@ -597,7 +702,7 @@ export class Engine {
     if (id) {
       const its = recs.filter((x) => x.name === name)
       const r = its.find((x) => x.r.id === id)?.r
-      if (!r || lastUse(r) + LEAST_MS > at) return { ok: false }
+      if (!r || !this.ages()(key, LEAST_MS)) return { ok: false }
       const all = its.map((x) => x.r)
       this.thin(name.slice('chats/'.length), all, [r], 'room')
       const rest = all.filter((x) => x !== r)
@@ -613,31 +718,31 @@ export class Engine {
       ids = [...f.ids, ...its.flatMap(({ o }) => [...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)])]
     }
     const left = this.naming()
-    const used = new Set([...left.recs.flatMap(({ r }) => idsOfRec(r)), ...left.opens.flatMap(({ o }) => [...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)]), ...left.folders.flatMap((f) => f.ids)])
+    const used = new Set([...left.recs.flatMap(({ r }) => idsOfRec(r)), ...left.opens.flatMap(({ o }) => [...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)]), ...left.folders.flatMap((f) => f.ids), ...idsOfSteps(this.waiting())])
     this.store.remove(ids.filter((x) => !used.has(x)))
     return { ok: true, chatId }
   }
 
-  sweep(at = Date.now()): void {
-    this.finish()
+  sweep(): void {
+    this.finish(false)
     // A folder half read in the background has copies nothing names yet.
     if (this.warming.size) {
       this.sweepLater = true
       return
     }
     this.sweepLater = false
-    this.swept = at
-    const old = at - KEEP_MS
+    this.swept = this.up()
+    const old = this.ages()
     const chats = new Map<string, Rec[]>()
     const opens = new Map<string, Open>()
     for (const name of this.store.names('chats')) {
       if (name.endsWith('.before.json')) {
         const open = this.store.read<Open | null>(`chats/${name}`, null)
-        if (!open || open.startedAt < old) this.store.drop(`chats/${name}`)
+        if (!open || old(`chats/${name}`, KEEP_MS)) this.store.drop(`chats/${name}`)
         else opens.set(name, open)
       } else if (name.endsWith('.json')) {
         const all = this.store.read<Rec[]>(`chats/${name}`, [])
-        const kept = all.filter((r) => lastUse(r) >= old)
+        const kept = all.filter((r) => !old(`chats/${name}|${r.id}`, KEEP_MS))
         if (kept.length !== all.length) this.thin(name, all, all.filter((r) => !kept.includes(r)), 'age')
         if (kept.length !== all.length) kept.length ? this.store.write(`chats/${name}`, kept) : this.store.drop(`chats/${name}`)
         if (kept.length) chats.set(name, kept)
@@ -648,7 +753,7 @@ export class Engine {
     const folders = new Map<string, { at: number; files: Record<string, { id: string }> }>()
     for (const name of this.store.names('folders')) {
       const cache = this.store.read<{ at: number; files: Record<string, { id: string }> } | null>(`folders/${name}`, null)
-      if (!cache || cache.at < old || !named.has(`folders/${name}`)) this.store.drop(`folders/${name}`)
+      if (!cache || old(`folders/${name}`, KEEP_MS) || !named.has(`folders/${name}`)) this.store.drop(`folders/${name}`)
       else folders.set(`folders/${name}`, cache)
     }
     // How many things name each copy, and what all of them take.
@@ -660,6 +765,7 @@ export class Engine {
     for (const recs of chats.values()) for (const r of recs) add(idsOfRec(r))
     for (const o of opens.values()) add([...idsOfFiles(o.picture?.files), ...idsOfMarks(o.marks)])
     for (const c of folders.values()) add(idsOfFiles(c.files))
+    add(idsOfSteps(this.waiting()))
     const cap = this.opts.cap ?? CAP_BYTES
     // Too much: first whole folders, the one longest unused first, with the pictures of requests that are over. They can be read again.
     for (const [name, cache] of [...folders].sort((a, b) => a[1].at - b[1].at)) {
@@ -674,9 +780,11 @@ export class Engine {
       this.store.drop(name)
       drop(idsOfFiles(cache.files))
     }
-    // Then requests, the one longest left alone first: a fresh one, or one just taken back, goes last.
+    // Then requests, the one longest left alone first. None within its days, however much it is: what was gone back from
+    // is nowhere else.
     for (const { name, r } of [...chats].flatMap(([name, recs]) => recs.map((r) => ({ name, r }))).sort((a, b) => lastUse(a.r) - lastUse(b.r))) {
       if (total <= cap) break
+      if (!old(`chats/${name}|${r.id}`, LEAST_MS)) continue
       this.thin(name, chats.get(name)!, [r], 'room')
       const rest = chats.get(name)!.filter((x) => x !== r)
       chats.set(name, rest)

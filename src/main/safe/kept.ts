@@ -3,10 +3,12 @@
 // budget (src/main/storage), and put back with one press.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { KeptCopy } from '@shared/safe'
 import type { Level } from '@shared/storage'
 import type { Keeper } from '../storage/storage'
+import { type Ages, agesOf, surely } from '../sure-time'
 import { readJson, uid, writeJson } from '../util'
 
 const DAY = 86_400_000
@@ -15,8 +17,8 @@ const SURE = 14 * DAY
 const LONG = 60 * DAY
 export const KEPT_FILE = 25 * 1024 * 1024
 /** Of one step: a command that names a folder of thousands of files is asked about, not copied. */
-const STEP_FILES = 300
-const STEP_BYTES = 60 * 1024 * 1024
+export const STEP_FILES = 300
+export const STEP_BYTES = 60 * 1024 * 1024
 
 export class KeptCopies {
   private readonly dir: string
@@ -34,6 +36,16 @@ export class KeptCopies {
     return ok
   }
   private file(id: string): string { return path.join(this.dir, `${id}.bin`) }
+
+  now = (): number => Date.now()
+  /** Milliseconds since the computer started: a clock that is wrong makes no copy old. */
+  up = (): number => os.uptime() * 1000
+  private ages(): (id: string, ms: number) => boolean {
+    const file = path.join(this.dir, 'ages.json')
+    const is: Ages = agesOf(readJson<unknown>(file, null), this.list.map((k) => ({ key: k.id, used: k.at })), this.now(), this.up())
+    if (this.list.length) writeJson(file, is)
+    return (id, ms) => surely(is.of[id] ?? {}, ms)
+  }
 
   view(chatId?: string): KeptCopy[] { return this.list.filter((k) => !chatId || k.chatId === chatId).slice(-200).reverse() }
 
@@ -121,12 +133,13 @@ export class KeptCopies {
     return {
       id: 'kept', what: 'copies of files outside a chat’s folder',
       list: async () => this.list.map((k) => ({ key: k.id, at: this.file(k.id), bytes: k.bytes, used: k.at, until: k.at + SURE, again: 'no' as const, chatId: k.chatId })),
-      drop: async (key) => this.drop(key),
+      drop: async (key) => this.ages()(key, SURE) && this.drop(key),
     }
   }
 
   /** Those past their time. */
-  tidy(now = Date.now()): void {
-    for (const k of [...this.list]) if (now - k.at > LONG) this.drop(k.id)
+  tidy(): void {
+    const old = this.ages()
+    for (const k of [...this.list]) if (old(k.id, LONG)) this.drop(k.id)
   }
 }

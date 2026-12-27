@@ -70,7 +70,7 @@ export class Undo {
 
   constructor(private host: UndoHost) {
     this.notes = this.readNotes()
-    if (fs.existsSync(path.join(this.dir, 'journal.json'))) void this.finish()
+    void this.resume()
   }
 
   private get dir(): string {
@@ -151,6 +151,11 @@ export class Undo {
     }
   }
 
+  /** A put-back that was cut off is finished first: at the start, and when its folder is there again. */
+  private resume(): Promise<void> | undefined {
+    return ['journal.json', 'waiting.json'].some((x) => fs.existsSync(path.join(this.dir, x))) ? this.finish() : undefined
+  }
+
   /** One job, after those asked before it. */
   private call<T>(op: string, ...args: unknown[]): Promise<T> {
     const run = async (): Promise<T> => {
@@ -189,7 +194,19 @@ export class Undo {
       this.tracked.set(chat.id, t)
     }
     const opening: Opening = { chatId: chat.id, reqId: t.reqId, root: chat.cwd, row: about.row, at: t.startedAt, carry: !about.fresh, full: this.host.full?.() }
-    void this.call('open', opening).catch(() => {})
+    void this.resume()
+    this.afterJoin(chat.id, () => void this.call('open', opening).catch(() => {}))
+  }
+
+  /**
+   * Work that is coming in with nobody at work has a record of its own. A request that begins in the middle of that is
+   * looked at right after it: both at once, and what came in would count as neither.
+   */
+  private joins = new Map<string, Promise<void>>()
+  private afterJoin(chatId: string, then: () => void): void {
+    const join = this.joins.get(chatId)
+    if (join) void join.then(then)
+    else then()
   }
 
   /** A turn ended. When the chat has stayed quiet for a moment, the request is closed. */
@@ -207,16 +224,16 @@ export class Undo {
     clearTimeout(t.timer)
     t.closed = true
     const closing: Closing = { chatId, ...t.gather!(t.startedAt) }
-    void this.call<UndoRequest[]>('close', closing).then((list) => this.host.changed(chatId, this.named(list)), () => {})
+    this.afterJoin(chatId, () => void this.call<UndoRequest[]>('close', closing).then((list) => this.host.changed(chatId, this.named(list)), () => {}))
   }
 
   /** Somebody finished a piece of the work under way: a moment of its own, when the files are not as at the last one. */
   mark(chatId: string, task: string): void {
     const t = this.tracked.get(chatId)
     if (!t || t.closed || !this.host.enabled()) return
-    void this.call<boolean>('mark', { chatId, reqId: t.reqId, at: Date.now(), task } satisfies Marking).then((news) => {
+    this.afterJoin(chatId, () => void this.call<boolean>('mark', { chatId, reqId: t.reqId, at: Date.now(), task } satisfies Marking).then((news) => {
       if (news) return this.list(chatId).then((list) => this.host.changed(chatId, list))
-    }).catch(() => {})
+    }).catch(() => {}))
   }
 
   /**
@@ -235,6 +252,8 @@ export class Undo {
     // The request before it is over: what it changed is written down before anything else changes.
     const t = this.tracked.get(chat.id)
     const alone = !t || t.closed
+    let over = (): void => {}
+    if (alone) this.joins.set(chat.id, new Promise<void>((done) => { over = () => { this.joins.delete(chat.id); done() } }))
     await this.call('joining', { chatId: chat.id, root: chat.cwd, at: start, task: about.task, full: this.host.full?.() } satisfies Joining).catch(() => {})
     if (alone && this.tracked.get(chat.id) === t) this.tracked.delete(chat.id)
     let came: string[] | null = null
@@ -244,6 +263,7 @@ export class Undo {
       return result
     } finally {
       const list = await this.call<Listed[]>('joined', { chatId: chat.id, ...about, files: came, start, turnIds: [] } satisfies Joined).catch(() => null)
+      over()
       if (list && came?.length) this.host.changed(chat.id, this.named(list))
     }
   }
@@ -257,6 +277,7 @@ export class Undo {
   }
 
   async line(chatId: string): Promise<Timeline> {
+    await this.resume()
     const raw = await this.call<ReturnType<Engine['line']>>('line', chatId)
     return { chatId, ...raw, moments: raw.moments.map(({ row, task, ...m }): Moment => ({ ...m, title: this.titled(chatId, { kind: m.kind, row, task }) })) }
   }
@@ -266,6 +287,12 @@ export class Undo {
   }
 
   /** What going back there would do, in full. Writes nothing. */
+  /** Whether what this task brought in since then has its moment. */
+  async noted(chatId: string, task: string, since: number): Promise<boolean> {
+    if (!fs.existsSync(this.dir)) return false
+    return (await this.call<ReturnType<Engine['line']>>('line', chatId)).moments.some((m) => m.task === task && m.at >= since)
+  }
+
   async plan(chatId: string, id: string): Promise<TimePlan> {
     const m = await this.momentOf(chatId, id)
     const p = await this.call<ReturnType<Engine['plan']>>('plan', chatId, id)
@@ -274,6 +301,7 @@ export class Undo {
 
   /** `agents`: who has taken part in the chat and must hear of it. */
   async go(chatId: string, id: string, maybe: boolean, agents: string[]): Promise<TimeResult> {
+    await this.resume()
     const open = this.tracked.get(chatId)
     if (open && !open.closed) this.close(chatId, open)
     const result = await this.call<TimeResult>('go', chatId, id, maybe)
@@ -331,6 +359,7 @@ export class Undo {
   }
 
   async preview(chatId: string, reqId: string): Promise<UndoPreview> {
+    await this.resume()
     const p = await this.call<UndoPreview>('preview', chatId, reqId)
     return p.request ? { ...p, request: this.named([p.request])[0] } : p
   }
@@ -341,6 +370,7 @@ export class Undo {
 
   /** `agents`: who has taken part in the chat and must hear of it. */
   async apply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo', agents: string[]): Promise<UndoResult> {
+    await this.resume()
     // A reply that has just ended is closed first, so what it changed keeps its own way back.
     const open = this.tracked.get(chatId)
     if (open && !open.closed) this.close(chatId, open)
@@ -359,10 +389,11 @@ export class Undo {
   }
 
   private async finish(): Promise<void> {
-    const done = await this.call<{ chatId: string; row?: string; files: string[]; back: boolean; to?: string } | null>('finish').catch(() => null)
+    const done = await this.call<{ chatId: string; row?: string; files: string[]; back: boolean; to?: string; more?: true } | null>('finish').catch(() => null)
     if (!done) return
     this.tell(done.chatId, { ...(done.to ? await this.where(done.chatId, done.to) : { row: done.row }), files: done.files, back: done.back }, null)
     this.host.changed(done.chatId, await this.list(done.chatId))
+    if (done.more) await this.finish()
   }
 
   private readNotes(): Record<string, Note[]> {

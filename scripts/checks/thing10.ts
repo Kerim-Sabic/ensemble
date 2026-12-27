@@ -111,6 +111,20 @@ export default async (c: Ctx): Promise<void> => {
   things.observe({ type: 'item', chatId: 'chat3', accountId: 'lead', item: { kind: 'turn', id: 't', ts: T, status: 'done' } as Item })
   await c.until(3000, () => heard.length > 0)
   same('thing10: the window hears of it once', heard, ['chat3'])
+  // The answer under way when a job ends still says that somebody is at work: it is not handed out as the new one.
+  {
+    let busy = true
+    let slow = 900
+    const said: string[] = []
+    const late = new Things({ dataDir: dir, emit: (ev) => { if (ev.type === 'thing') said.push(ev.thing?.state || '') }, chats: () => chats, chat: (id) => chats.find((x) => x.id === id), busy: () => busy, lead: () => ({ id: 'lead', name: 'Main' }), rows: () => undefined, writtenAt: async () => 1, made: async (id) => fresh.list(id),
+      records: async (id) => { const wait = slow; slow = 0; await new Promise((r) => setTimeout(r, wait)); return recs.get(id) || [] } })
+    const first = late.one('chat192')
+    busy = false
+    late.observe({ type: 'item', chatId: 'chat192', accountId: 'lead', item: { kind: 'turn', id: 't', ts: T, status: 'done' } as Item })
+    await c.until(3000, () => said.length > 0)
+    same('thing10: a slow answer from before the end is not the last word', [(await first)?.state, said], ['growing', ['ready']])
+    late.dispose()
+  }
   // Old pictures are cleared away to save room: the newest one still there stands in, and with none left the thing goes by its name.
   const pageId = 'chat196'
   const pic = (n: number): string => path.join(dir, `look-${n}.jpg`)

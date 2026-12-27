@@ -1,26 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import { KeptFolders } from './safe/KeptFolders'
-import { AppWindow, Files, History, Zap, ChevronLeft, ChevronRight } from 'lucide-react'
-import { Dialog } from 'radix-ui'
-import { ArrowUpFromLine, Activity, BookOpen, Clapperboard, MoonStar, Bot, Globe, ShieldCheck, SlidersHorizontal, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
-import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ShieldCheck, SlidersHorizontal, Plug, LibraryBig, Check, CircleAlert, Info, Keyboard, Pin, Users, X } from 'lucide-react'
+import type { GoalCheck, ModelRecord, PermissionLevel, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
-import { isBusy, leadOf, useStore } from '@/store'
-import { useWhile } from '@/lib/while'
-import { prettyModel, api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
-import { openAway } from './away/state'
-import { openWork } from './live/open'
-import { useStage } from './stage/state'
-import { goNeedsMe, goStep } from '@/lib/goto'
-import { stopEverything } from '@/lib/stop-all'
+import { leadOf, useStore } from '@/store'
+import { prettyModel, api, cn, PERMISSIONS, tildify } from '@/lib/util'
+import { WishSwitch } from './wishes/WishSwitch'
 import { friendlyError } from '@/lib/friendlyError'
 import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
 import { StoragePanel } from './settings/Storage'
 import { AccountsList } from './settings/Accounts'
 import { findSettings } from './settings/find'
+import { tryDemo } from './find/commands'
 import { settingOf } from './settings/list'
 import { openSetting, openSettingsAt } from './settings/at'
 import { SETTINGS_PAGES, type SettingsPage, type SettingsSpot } from './settings/pages'
@@ -30,7 +25,6 @@ import { Cost } from './usage/Cost'
 import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
 import { CLEAN_DAYS, cleanDays } from '@shared/work-copies'
 import { YourBrowserCard } from './YourBrowser'
-import { Orb } from './Orb'
 import { CortexConnectRows } from './CortexConnect'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
 import { chooseModel, VOICE_MODEL_KEY } from './chat/composer/voice'
@@ -40,33 +34,12 @@ import { OnlineMedia, SoundFiles, VideoProfiles } from './settings/MediaReview'
 import { PlacementPreview } from './settings/PlacementPreview'
 import { UpdateRowControls, useUpdateHint, useUpdateWord } from './UpdateUI'
 import { Picker } from './Accounts'
-import { seedComposer } from './chat/Composer'
-import { openSide } from './side/thread'
-import { backInTime } from './time/state'
 import { plain } from './auto/plain'
-import { UltraGlyph } from './ultra/Ultra'
 import { RemoteSection } from './remote/RemoteSection'
 import { OperatorSettings } from './operator/OperatorSettings'
 import { AboutLicences } from './operator/Licences'
 
 /** Which folder of notes the team treats as its library. */
-/** Restarts into the demo team. The restart stops whatever the team is doing, so it asks first while anyone works. */
-function tryDemo(): void {
-  const s = useStore.getState()
-  const working = Object.values(s.agents).filter((st) => isBusy(st)).length
-  if (!working) {
-    void api.switchDemo(true)
-    return
-  }
-  s.setModal({
-    kind: 'confirm',
-    title: 'Restart into the demo team?',
-    body: `${working} ${working === 1 ? 'agent is' : 'agents are'} working. Restarting stops them; you can pick the work up again when you come back.`,
-    action: 'Restart',
-    run: () => void api.switchDemo(true),
-  })
-}
-
 function VaultPicker() {
   const vault = useStore((s) => s.vault)
   const path = useStore((s) => s.settings.vaultPath)
@@ -99,7 +72,9 @@ function LearnedRow() {
   const run = useStore((s) => s.run)
   const [list, setList] = useState<ModelRecord[]>([])
   const [timed, setTimed] = useState(0)
+  const [ways, setWays] = useState<{ id: string; text: string }[]>([])
   useEffect(() => {
+    if (open) void api.tuned().then(setWays, () => undefined)
     if (open) void api.learning().then(setList, () => undefined)
     if (open) void api.paceKnown().then(setTimed, () => undefined)
   }, [open])
@@ -109,18 +84,30 @@ function LearnedRow() {
       <div className="flex items-baseline gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium">What it has learned</div>
-          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one. How long work takes is kept too, as numbers and never its words, so a new request can say how long it will take{timed ? ` (${timed} ${timed === 1 ? 'job' : 'jobs'} so far)` : ''}.</div>
+          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one. Whether several agents or a checker pay is measured in each job, kind by kind. How long work takes is kept too, as numbers and never its words, so a new request can say how long it will take{timed ? ` (${timed} ${timed === 1 ? 'job' : 'jobs'} so far)` : ''}.</div>
         </div>
-        {(rows.length > 0 || timed > 0) && (
+        {(rows.length > 0 || timed > 0 || ways.length > 0) && (
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void run(api.resetLearning()).then(() => { setList([]); setTimed(0) })}
+            onClick={() => void run(api.resetLearning()).then(() => { setList([]); setTimed(0); setWays([]) })}
           >
             Start over
           </Button>
         )}
       </div>
+      {ways.length > 0 && (
+        <ul data-tuned aria-label="How it works for you now" className="mt-2.5 divide-y divide-line rounded-[11px] px-3 shadow-[inset_0_0_0_1px_var(--line)]">
+          {ways.map((w) => (
+            <li key={w.id} className="flex items-center gap-3 py-2 text-[12.5px] leading-snug">
+              <span className="min-w-0 flex-1 text-ink-2">{w.text}</span>
+              <Button size="sm" variant="ghost" aria-label={`Forget this: ${w.text}`} onClick={() => void run(api.forgetTuned(w.id)).then(() => setWays((l) => l.filter((x) => x.id !== w.id)))}>
+                Forget this
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {rows.length ? (
         <div className="mt-2.5 divide-y divide-line rounded-[11px] px-3 shadow-[inset_0_0_0_1px_var(--line)]">
           {rows.map((r) => {
@@ -150,7 +137,7 @@ function LearnedRow() {
             )
           })}
         </div>
-      ) : (
+      ) : ways.length ? null : (
         <div className="mt-2 text-[12px] text-ink-4">Nothing yet. It fills in as the team finishes tasks.</div>
       )}
     </div>
@@ -796,6 +783,9 @@ export function SettingsDialog() {
               >
                 <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
               </SRow>
+              <SRow label="When there is room" hint="Your list of what can wait, done with allowance that would run out unused.">
+                <WishSwitch />
+              </SRow>
               <SRow
                 label="Saving allowance"
                 hint={
@@ -1053,7 +1043,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
   {
     where: 'Anywhere in Ensemble',
     keys: [
-      { keys: ['Ctrl', 'K'], what: 'Search chats, settings and commands' },
+      { keys: ['Ctrl', 'K'], what: 'Find anything: chats, things made, notes, files, settings, commands' },
       { keys: ['Ctrl', 'N'], what: 'New chat' },
       { keys: ['Alt', 'J'], what: 'Jump to what needs you' },
       { keys: ['Space'], what: 'See the thing you point at large, and back' },
@@ -1186,351 +1176,6 @@ export function ConfirmDialog() {
         </Button>
       </div>
     </Modal>
-  )
-}
-
-const itemClass =
-  'flex h-10 cursor-default items-center gap-3 rounded-[10px] px-3 text-[13.5px] text-ink outline-none data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-3'
-
-/** Ctrl+K: jump to any chat, search what was said, or run a command. */
-/**
- * How well a row matches what was typed, 0 to 1. Each word typed must start a word of the row
- * (or, from three letters, appear inside it). Chats always rank above commands, and text found
- * inside chats sits between the two.
- */
-function rank(value: string, search: string): number {
-  const q = search.trim().toLowerCase()
-  if (!q) return 1
-  const v = value.toLowerCase().replace(/\s::.*$/, '')
-  if (v.startsWith('hit ')) return 0.55
-  // Settings come found and in order (settings/find.ts): just under a command that says every word.
-  if (v.startsWith('set ')) return 0.49 - Number(v.split(' ')[1]) * 0.01
-  const words = v.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  const terms = q.split(/\s+/)
-  let total = 0
-  for (const t of terms) {
-    if (words.some((w) => w === t)) total += 1
-    else if (words.some((w) => w.startsWith(t))) total += 0.85
-    else if (t.length >= 3 && v.includes(t)) total += 0.5
-    else return 0
-  }
-  const score = total / terms.length
-  return v.startsWith('chat ') ? 0.6 + score * 0.4 : score * 0.5
-}
-
-/** The best passage from each chat, so one chat saying the same thing many times does not crowd out the rest. */
-function oneEach(hits: SearchHit[]): SearchHit[] {
-  const seen = new Set<string>()
-  return hits.filter((h) => (seen.has(h.chatId) ? false : (seen.add(h.chatId), true)))
-}
-
-export function Palette() {
-  const open = useStore((s) => s.modal?.kind === 'palette')
-  const setModal = useStore((s) => s.setModal)
-  // Closed, it follows none of what the team does.
-  const chats = useWhile(open, (s) => s.chats)
-  const accounts = useStore((s) => s.accounts)
-  const members = useWhile(open, (s) => s.members)
-  const dark = useStore((s) => s.dark)
-  const home = useStore((s) => s.env.home)
-  const openChat = useStore((s) => s.openChat)
-  const newChat = useStore((s) => s.newChat)
-  const setView = useStore((s) => s.setView)
-  const chatId = useStore((s) => s.chatId)
-  const toggleInspector = useStore((s) => s.toggleInspector)
-  const toast = useStore((s) => s.toast)
-  const run = useStore((s) => s.run)
-  const env = useStore((s) => s.env)
-  const chat = useWhile(open, (s) => s.chats.find((c) => c.id === s.chatId))
-  const worktreesOn = useStore((s) => s.settings.worktrees !== false)
-  const hasResult = useStore((s) => !!s.chatId && !!s.results[s.chatId]?.shown.length)
-  const busyHere = useWhile(open, (s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
-  const anyBusy = useWhile(open, (s) => Object.values(s.agents).some((a) => isBusy(a)))
-  const leadId = useStore((s) => leadOf(s)?.id)
-  const [query, setQuery] = useState('')
-  const [hits, setHits] = useState<SearchHit[]>([])
-  const seq = useRef(0)
-
-  useEffect(() => {
-    if (open) return
-    setQuery('')
-    setHits([])
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    document.documentElement.dataset.modal = 'true'
-    return () => {
-      delete document.documentElement.dataset.modal
-    }
-  }, [open])
-
-  useEffect(() => {
-    const q = query.trim()
-    if (q.length < 2) {
-      setHits([])
-      return
-    }
-    const n = ++seq.current
-    const t = setTimeout(() => {
-      void api.searchChats(q).then((r) => n === seq.current && setHits(r.filter((h) => h.accountId)))
-    }, 140)
-    return () => clearTimeout(t)
-  }, [query])
-
-  const go = (fn: () => void) => (): void => {
-    setModal(null)
-    fn()
-  }
-  // With nothing typed: the chats of late and eight ways on. Everything else is there as soon as its first letters are.
-  const typed = !!query.trim()
-  const settingsFound = useMemo(() => (query.trim().length > 1 ? findSettings(query).filter((x) => x.all).slice(0, 5) : []), [query])
-
-  return (
-    <Command.Dialog
-      open={open}
-      onOpenChange={(o) => !o && setModal(null)}
-      label="Search and commands"
-      filter={rank}
-      overlayClassName="fixed inset-0 z-50 animate-fade-in bg-black/22 backdrop-blur-[3px] dark:bg-black/50"
-      contentClassName="no-drag fixed top-[14vh] left-1/2 z-[60] w-[600px] max-w-[92vw] -translate-x-1/2 animate-pop overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none"
-    >
-      <Dialog.Title className="sr-only">Search and commands</Dialog.Title>
-      <Dialog.Description className="sr-only">Find a chat or a setting, or run a command</Dialog.Description>
-      <div className="flex h-[52px] items-center gap-3 border-b border-line px-4">
-        <Search className="size-[17px] text-ink-3" />
-        <Command.Input
-          value={query}
-          onValueChange={setQuery}
-          placeholder="Search chats, settings and commands"
-          className="selectable h-full flex-1 bg-transparent text-[15px] outline-none placeholder:text-ink-3"
-        />
-      </div>
-      <Command.List className="max-h-[52vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-3">
-        <Command.Empty className="px-3 py-8 text-center text-[13px] text-ink-3">Nothing matches that.</Command.Empty>
-
-        {chats.length > 0 && (
-          <Command.Group heading={typed ? 'Chats' : 'Recent chats'}>
-            {chats.slice(0, typed ? 50 : 5).map((c) => (
-              <Command.Item key={c.id} className={itemClass} value={`chat ${c.title} ${baseName(c.cwd)} ::${c.id}`} onSelect={go(() => void openChat(c.id))}>
-                <MessageSquare />
-                <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                <span className="shrink-0 text-[12px] text-ink-3">
-                  {tildify(c.cwd, home).split(/[\\/]/).slice(-1)[0]} · {relative(c.updatedAt)}
-                </span>
-              </Command.Item>
-            ))}
-          </Command.Group>
-        )}
-
-        <Command.Group heading="Go to">
-          <Command.Item className={itemClass} value="new chat" onSelect={go(() => newChat())}>
-            <SquarePen /> <span className="flex-1">New chat</span> <Hint keys={['Ctrl', 'N']} />
-          </Command.Item>
-          <Command.Item className={itemClass} value="needs me you waiting for you ok approval inbox jump next review" onSelect={go(goNeedsMe)}>
-            <ShieldQuestion /> <span className="flex-1">Jump to what needs you</span> <Hint keys={['Alt', 'J']} />
-          </Command.Item>
-          <Command.Item className={itemClass} value="what is running now at work working home mission control inbox watches autopilot overview all chats dashboard status" onSelect={go(() => setView('now'))}>
-            <Activity /> <span className="flex-1">See what is running</span> <Hint keys={['Ctrl', '0']} />
-          </Command.Item>
-          <Command.Item className={itemClass} value="what was made results library pictures images gallery finished pages documents earlier last week home" onSelect={go(() => setView('library'))}>
-            <Images /> <span className="flex-1">See what was made</span>
-          </Command.Item>
-          <Command.Item className={itemClass} value="memory remembered remember learned cortex knowledge vault notes notebook obsidian map graph review" onSelect={go(() => setView('memory'))}>
-            <BookOpen /> <span className="flex-1">Memory</span>
-          </Command.Item>
-          <Command.Item className={itemClass} value="add an account sign in new claude chatgpt gemini grok" onSelect={() => setModal({ kind: 'add-account' })}>
-            <UserPlus /> Add an account
-          </Command.Item>
-          <Command.Item className={itemClass} value="quick ask bar small window question anywhere" onSelect={go(() => void api.quickOpen())}>
-            <Zap /> <span className="flex-1">Quick ask, in a small bar</span> <Hint keys={['Alt', 'Shift', 'Space']} />
-          </Command.Item>
-          <Command.Item className={itemClass} value="settings preferences" onSelect={() => setModal({ kind: 'settings' })}>
-            <Settings2 /> <span className="flex-1">Settings</span> <Hint keys={['Ctrl', ',']} />
-          </Command.Item>
-          {typed && (
-            <>
-              {anyBusy && (
-                <Command.Item className={itemClass} value="stop everything all chats everyone cancel halt" onSelect={go(stopEverything)}>
-                  <Square /> Stop everything
-                </Command.Item>
-              )}
-              <Command.Item className={itemClass} value="change the model effort opus sonnet lead which model switch" onSelect={() => leadId && setModal({ kind: 'account', id: leadId })}>
-                <SlidersHorizontal /> Change the model
-              </Command.Item>
-              <Command.Item className={itemClass} value="next chat switch go forward" onSelect={go(() => goStep(1))}>
-                <ChevronDown /> <span className="flex-1">Next chat</span> <Hint keys={['Alt', '↓']} />
-              </Command.Item>
-              <Command.Item className={itemClass} value="previous chat switch go back" onSelect={go(() => goStep(-1))}>
-                <ChevronUp /> <span className="flex-1">Previous chat</span> <Hint keys={['Alt', '↑']} />
-              </Command.Item>
-              <Command.Item className={itemClass} value="while you were away what happened overnight finished night summary" onSelect={go(openAway)}>
-                <MoonStar /> While you were away
-              </Command.Item>
-              <Command.Item className={itemClass} value="going out tray outbox send mail post publish waiting approve" onSelect={() => setModal({ kind: 'outbox' })}>
-                <ArrowUpFromLine /> Going out
-              </Command.Item>
-              <Command.Item className={itemClass} value="connect an app connectors mcp github gitlab supabase stripe notion slack integrations services tools" onSelect={() => openSettingsAt('Connectors')}>
-                <Plug /> Connect an app
-              </Command.Item>
-              <Command.Item className={itemClass} value="set up browser plugin extension brave chrome connect pairing tabs" onSelect={() => setModal({ kind: 'browser-setup' })}>
-                <Plug /> Browser extension
-              </Command.Item>
-              <Command.Item className={itemClass} value="import claude code codex gemini grok conductor sections folders projects conversations bring in elsewhere other apps" onSelect={() => setModal({ kind: 'import' })}>
-                <FolderInput /> Go on with something from another app
-              </Command.Item>
-              <Command.Item className={itemClass} value="grok bot send work cloud routine webhook" onSelect={() => setModal({ kind: 'grok-bot' })}>
-                <Bot /> Send work to Grok Bot
-              </Command.Item>
-              <Command.Item className={itemClass} value="theme dark light appearance" onSelect={go(() => void api.updateSettings({ theme: dark ? 'light' : 'dark' }))}>
-                {dark ? <Sun /> : <Moon />} Switch to {dark ? 'light' : 'dark'} appearance
-              </Command.Item>
-              {!env.trial && (
-                <Command.Item className={itemClass} value="try the demo team scripted show someone" onSelect={go(tryDemo)}>
-                  <Users />
-                  <span className="min-w-0 flex-1">
-                    <span className="block">Try the demo team</span>
-                    <span className="block truncate text-[12px] text-ink-3">A scripted team to show someone: restarts the app; your chats stay as they are</span>
-                  </span>
-                </Command.Item>
-              )}
-              <Command.Item className={itemClass} value="keyboard shortcuts keys help" onSelect={() => setModal({ kind: 'shortcuts' })}>
-                <Keyboard /> Keyboard shortcuts
-              </Command.Item>
-            </>
-          )}
-        </Command.Group>
-
-        {settingsFound.length > 0 && (
-          <Command.Group heading="Settings">
-            {settingsFound.map(({ setting }, i) => (
-              <Command.Item key={setting.label} className={itemClass} value={`set ${i} ${setting.label}`} onSelect={() => openSetting(setting)}>
-                <Settings2 /> <span className="min-w-0 flex-1 truncate">{setting.label}</span>
-                <span className="shrink-0 text-[12px] text-ink-3">{setting.page}</span>
-              </Command.Item>
-            ))}
-          </Command.Group>
-        )}
-
-        {chatId && (
-          <Command.Group heading="This chat">
-            {busyHere && (
-              <Command.Item className={itemClass} value="stop all everyone cancel halt" onSelect={go(() => void api.stop(chatId))}>
-                <Square /> Stop everyone in this chat
-              </Command.Item>
-            )}
-            <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
-              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['Alt', 'Enter']} />
-            </Command.Item>
-            <Command.Item className={itemClass} value="go back to an earlier moment time machine history restore checkpoint changes undo versions compare replay files line of time" onSelect={go(() => void backInTime(chatId))}>
-              <History /> Go back to an earlier moment
-            </Command.Item>
-            {typed && (
-              <>
-                <Command.Item className={itemClass} value="live view watch the work code terminal timeline replay what is it doing" onSelect={go(() => openWork())}>
-                  <Radio /> <span className="flex-1">Live: watch the work</span> <Hint keys={['Ctrl', '2']} />
-                </Command.Item>
-                {hasResult && (
-                  <Command.Item className={itemClass} value="result page preview open what the team made point at change compare" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('result') })}>
-                    <AppWindow /> <span className="flex-1">Result: what the team made</span> <Hint keys={['Ctrl', '3']} />
-                  </Command.Item>
-                )}
-                <Command.Item className={itemClass} value="where the time went what came out results how long replay" onSelect={go(() => openWork({ tab: 'summary' }))}>
-                  <Timer /> <span className="flex-1">What came out, and where the time went</span>
-                </Command.Item>
-                <Command.Item className={itemClass} value="live screens browser computer watch screen sign in" onSelect={go(() => openWork({ tab: 'screens' }))}>
-                  <MousePointerClick /> <span className="flex-1">Live: the screens agents use</span>
-                </Command.Item>
-                <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs" onSelect={go(() => setView('flow'))}>
-                  <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '4']} />
-                </Command.Item>
-                <Command.Item className={itemClass} value="sources pages cited links where the answer comes from research" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('sources') })}>
-                  <Globe /> <span className="flex-1">Sources: what the answer stands on</span> <Hint keys={['Ctrl', '5']} />
-                </Command.Item>
-                <Command.Item className={itemClass} value="team view everyone side by side transcripts" onSelect={go(() => setView('team'))}>
-                  <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span>
-                </Command.Item>
-                <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
-                  <PanelRight /> <span className="flex-1">Show or hide the activity panel</span> <Hint keys={['Ctrl', 'I']} />
-                </Command.Item>
-                <Command.Item className={itemClass} value="save export chat document markdown" onSelect={go(() => void api.exportChat(chatId).then((p) => p && toast('Saved the chat as a document.')))}>
-                  <Download /> Save this chat as a document
-                </Command.Item>
-                <Command.Item className={itemClass} value="deliverables preview pages files documents" onSelect={() => setModal({ kind: 'deliverables', chatId })}>
-                  <Files /> Deliverables
-                </Command.Item>
-                <Command.Item className={itemClass} value="studio plan film video launch director storyboard movie animation" onSelect={() => setModal({ kind: 'director', chatId })}>
-                  <Clapperboard /> Studio · Plan a film
-                </Command.Item>
-                <Command.Item className={itemClass} value="studio review video clip movie film markers timing animation" onSelect={() => setModal({ kind: 'studio', chatId })}>
-                  <Clapperboard /> Studio · Review video
-                </Command.Item>
-                <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
-                  <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />
-                </Command.Item>
-                <Command.Item className={itemClass} value="loop repeat again timer schedule every start a loop" onSelect={go(() => seedComposer('/loop 15m '))}>
-                  <Repeat /> <span className="flex-1">Start a loop</span> <Hint keys={['Alt', 'L']} />
-                </Command.Item>
-                <Command.Item
-                  className={itemClass}
-                  value="max pin unpin ultra mode strongest models effort"
-                  onSelect={go(() => void run(api.setUltra(chatId, !chat?.ultra)))}
-                >
-                  <UltraGlyph size={16} /> {chat?.ultra ? 'Unpin Max for this chat' : 'Pin Max for this chat'}
-                </Command.Item>
-                {worktreesOn && (
-                  <Command.Item
-                    className={itemClass}
-                    value="worktree worktrees copy of the project branch each task own review merge git"
-                    onSelect={go(() => void run(api.setChatWorktrees(chatId, chat?.worktrees === false)))}
-                  >
-                    <GitBranch /> {chat?.worktrees === false ? 'Give coding tasks in this chat their own copy of the project' : 'Let coding tasks in this chat work in the project folder'}
-                  </Command.Item>
-                )}
-                <Command.Item className={itemClass} value="pin unpin chat top" onSelect={go(() => void run(api.updateChat(chatId, { pinned: !chat?.pinned })))}>
-                  {chat?.pinned ? <PinOff /> : <Pin />} {chat?.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
-                </Command.Item>
-              </>
-            )}
-          </Command.Group>
-        )}
-
-        {typed && accounts.length > 0 && (
-          <Command.Group heading="Team">
-            {accounts.map((a) => (
-              <Command.Item key={a.id} className={itemClass} value={`teammate ${a.name}`} onSelect={() => setModal({ kind: 'account', id: a.id })}>
-                <Orb account={a} size={16} /> {a.name}
-              </Command.Item>
-            ))}
-          </Command.Group>
-        )}
-
-        {hits.length > 0 && (
-          <Command.Group heading="Mentioned in chats" forceMount>
-            {oneEach(hits).slice(0, 10).map((h, i) => {
-              const a = h.accountId ? members[h.accountId] : undefined
-              return (
-                <Command.Item
-                  key={`${h.chatId}-${i}`}
-                  forceMount
-                  className={cn(itemClass, 'h-auto items-start py-2')}
-                  value={`hit ${i} ${h.snippet}`}
-                  onSelect={go(() => void openChat(h.chatId, h.accountId))}
-                >
-                  <Orb account={a} size={16} className="mt-0.5" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12px] text-ink-3">
-                      {h.title} · {relative(h.ts)}
-                    </span>
-                    <span className="line-clamp-2 block text-[13px] leading-snug">{plain(h.snippet)}</span>
-                  </span>
-                </Command.Item>
-              )
-            })}
-          </Command.Group>
-        )}
-      </Command.List>
-    </Command.Dialog>
   )
 }
 

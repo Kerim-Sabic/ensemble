@@ -366,11 +366,20 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const old = folder('thin', { 'a.txt': '0\n' })
       const thin = engineIn('thin')
       const ids: string[] = []
-      for (let i = 1; i <= 4; i++) ids.push(await request(thin, 't', old, { 'a.txt': `${i}\n`, [`f${i}.txt`]: `${i}\n` }))
-      const file = path.join(thin.store.dir, 'chats', 't.json')
-      const recs = JSON.parse(fs.readFileSync(file, 'utf8')) as { startedAt: number; endedAt: number }[]
-      for (const x of recs.slice(0, 2)) { x.startedAt -= KEEP_MS * 2; x.endedAt -= KEEP_MS * 2 }
-      fs.writeFileSync(file, JSON.stringify(recs))
+      const [clock, up] = [Date.now(), os.uptime() * 1000]
+      for (let i = 1; i <= 4; i++) {
+        ids.push(await request(thin, 't', old, { 'a.txt': `${i}\n`, [`f${i}.txt`]: `${i}\n` }))
+        // On a slow computer the folder is still read in the background, and a sweep waits for that.
+        await thin.warmed()
+        if (i !== 2) continue
+        // Its time begins once it was seen: the first two are older than the last two by all of it.
+        thin.sweep()
+        Object.assign(thin, { now: () => clock + 400 * 86400e3, up: () => up })
+        thin.sweep()
+        same('a clock that jumps ahead by a year clears nothing', thin.line('t').moments.length, 3)
+        thin.now = () => clock
+      }
+      Object.assign(thin, { now: () => clock + KEEP_MS + 3600e3, up: () => up + KEEP_MS + 3600e3 })
       thin.sweep()
       const line = thin.line('t')
       same('cleared: the oldest moments go first, the line begins later and says why', [line.moments.map((m) => m.kind), line.thinned?.why, line.moments.at(-1)?.id === ids[3]], [['start', 'asked', 'asked'], 'age', true])
@@ -382,6 +391,11 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const full = folder('room', { 'a.txt': '0\n' })
       const tight = engineIn('room', { cap: 1 })
       await request(tight, 'r', full, { 'a.txt': '1\n' })
+      await tight.warmed()
+      tight.sweep()
+      same('no room for it, and it stays all the same: its three days are not over', tight.line('r').moments.length, 2)
+      const base = os.uptime() * 1000
+      tight.up = () => base + 4 * 86400e3
       tight.sweep()
       same('cleared for room: said as such', [tight.line('r').moments.length, tight.line('r').thinned?.why], [0, 'room'])
 
@@ -465,20 +479,23 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       same('budget: every copy counts once, so the pieces add up to what is on the disk', [held.reduce((n, h) => n + h.bytes, 0), held.map((h) => h.again).sort()], [disk(), ['no', 'no', 'no', 'yes']])
       const now = Date.now()
       same('budget: a moment of the last three days stays, whoever asks', held.filter((h) => h.again === 'no').map((h) => [engine.shed(h.key).ok, h.until! > now + 2 * 86400e3]), [[false, true], [false, true], [false, true]])
-      const late = now + 4 * 86400e3
       const first = held.filter((h) => h.again === 'no').sort((a, b) => a.used - b.used)[0]
       const cache = held.find((h) => h.again === 'yes')!
       const whole = disk()
       same('budget: a folder at rest goes first, for it is read again', [engine.shed(cache.key).ok, whole - disk()], [true, cache.bytes])
       const was = disk()
-      same('budget: later the oldest goes, frees what it said, and the line says that it begins later', [engine.shed(first.key, late), was - disk(), engine.line('k').moments.map((m) => m.id), engine.line('k').thinned?.why], [{ ok: true, chatId: 'k' }, first.bytes, ['r2~0', 'r2', 'r3'], 'room'])
+      // Four days go by: the computer's own running time says so.
+      engine.sweep()
+      const up = os.uptime() * 1000
+      engine.up = () => up + 4 * 86400e3
+      same('budget: later the oldest goes, frees what it said, and the line says that it begins later', [engine.shed(first.key), was - disk(), engine.line('k').moments.map((m) => m.id), engine.line('k').thinned?.why], [{ ok: true, chatId: 'k' }, first.bytes, ['r2~0', 'r2', 'r3'], 'room'])
       const back = await engine.go('k', 'r2~0', false)
       same('budget: what is left still goes back whole', [back.error || back.ok, fs.readFileSync(path.join(root, 'a.txt'), 'utf8')], [true, 'a1'])
       await engine.open({ chatId: 'k', reqId: 'r4', root, row: 'r4', at: Date.now(), carry: false })
-      same('budget: the folder somebody is at work in stays', engine.shed(cache.key, late), { ok: false })
+      same('budget: the folder somebody is at work in stays', engine.shed(cache.key), { ok: false })
       await engine.close({ chatId: 'k', work: [], others: [], shared: false, turnIds: [] })
-      same('budget: a folder at rest can go, for it is read again', [engine.shed(cache.key, late).ok, engine.shed(cache.key, late).ok, engine.line('k').moments.every((m) => !m.gap)], [true, false, true])
-      same('budget: a name that is not ours takes nothing', [engine.shed('../../a.txt', late), engine.shed('chats/k.json|nobody', late), fs.existsSync(path.join(root, 'a.txt'))], [{ ok: false }, { ok: false }, true])
+      same('budget: a folder at rest can go, for it is read again', [engine.shed(cache.key).ok, engine.shed(cache.key).ok, engine.line('k').moments.every((m) => !m.gap)], [true, false, true])
+      same('budget: a name that is not ours takes nothing', [engine.shed('../../a.txt'), engine.shed('chats/k.json|nobody'), fs.existsSync(path.join(root, 'a.txt'))], [{ ok: false }, { ok: false }, true])
       await turn('r5', { 'a.txt': 'a5' }, true)
       const m = engine.line('k').moments.find((x) => x.id === 'r5')
       same('a full drive: the work goes on, no copy is made, and the moment says why', [m?.gap, fs.readFileSync(path.join(root, 'a.txt'), 'utf8')], ['The drive was full.', 'a5'])

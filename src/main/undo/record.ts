@@ -1,9 +1,12 @@
 // What one request changed: the difference between the picture before it and the one after it, and who the record
 // of the team's steps says changed each file.
+import os from 'node:os'
 import path from 'node:path'
 import type { UndoDoubt } from '@shared/undo'
+import { realPath } from '../guard'
+import { holds } from '../safe/lies'
 import { Store } from './store'
-import type { Evidence } from './steps'
+import { type Evidence, takesAway } from './steps'
 import { type Picture, SLACK_MS } from './take'
 
 /** One step of an agent that can have changed files, as the chat's own record has it. */
@@ -92,6 +95,37 @@ export interface Record_ {
   between: string[]
 }
 
+/**
+ * What the request brought in from outside the folder: a file that was taken from its place there, or copied from it
+ * before it was deleted. It may well be the person's, and taking it away here would leave it nowhere.
+ */
+function fetched(root: string, work: readonly Work[]): (key: string, ids: ReadonlySet<string>) => boolean {
+  const base = realPath(root)
+  // Where it lies counts, whatever way it was named by.
+  const lies = (p: string): string => realPath(path.resolve(root, p))
+  const out = (at: string): boolean => !holds(base, at) && !holds(at, base)
+  const tmp = realPath(os.tmpdir())
+  const temp = (at: string): boolean => holds(tmp, at) || /^(?:[a-z]:)?[\\/](?:(?:private|var)[\\/])?tmp[\\/]/i.test(at)
+  // What a program put into the temp folder, and what the team wrote itself before, is not the person's.
+  const own = new Set(work.flatMap((w) => (w.saw?.seen || []).filter((s) => s.from === null).map((s) => lies(s.path).toLowerCase())))
+  const persons = (p: string): boolean => { const at = lies(p); return out(at) && !own.has(at.toLowerCase()) && !(temp(at) && !temp(base)) }
+  const bytes = new Set<string>()
+  const taken: { name: string; moved: boolean; by: Work }[] = []
+  for (const w of work) {
+    for (const s of w.saw?.seen || []) if (s.to === null && s.from && persons(s.path)) bytes.add(s.from)
+    if (w.command) for (const t of takesAway(w.command, base)) if (persons(t.path)) taken.push({ name: path.basename(t.path).toLowerCase(), moved: t.moved, by: w })
+  }
+  if (!bytes.size && !taken.length) return () => false
+  /** The steps that name the file as something they make. */
+  const made = (key: string): Work[] => work.filter((w) => w.kind === 'command' && [...(w.saw?.seen || []).map((s) => s.path), ...(w.saw?.names || [])].some((p) => { const rel = inFolder(root, p); return rel !== null && (key === rel || key.startsWith(`${rel}/`)) }))
+  return (key, ids) => {
+    if ([...ids].some((id) => bytes.has(id))) return true
+    if (!taken.length) return false
+    // The same command moved it here; or a command that made this file names the one that was deleted then or later.
+    return made(key).some((w) => taken.some((t) => (t.moved ? t.by === w : (w.command || '').toLowerCase().split(t.name).length > (t.by === w ? 2 : 1))))
+  }
+}
+
 /** How long after a command's end a write is still dated within it. Only for saying so: it ticks nothing. */
 const AROUND_MS = 500
 
@@ -123,6 +157,7 @@ export function changes(store: Store, root: string, before: Picture, after: Pict
     if (w.saw?.names.length) named.push({ agent: w.agent, rels: w.saw.names.flatMap((p) => inFolder(root, p) ?? []) })
   }
   const under = (rel: string, top: string): boolean => !top || rel === top || rel.startsWith(`${top}/`)
+  const came = fetched(root, work)
   const others = new Set(record.others.map((p) => inFolder(root, p)).filter(Boolean))
   const between = new Set(record.between)
   const side = (e: { id: string; size: number } | undefined): Side | null => (e ? { id: e.id, size: e.size } : null)
@@ -181,6 +216,7 @@ export function changes(store: Store, root: string, before: Picture, after: Pict
     let doubt: RecFile['doubt']
     if (between.has(f.path)) { doubt = 'between'; ok = false }
     else if (others.has(key)) { doubt = 'other'; ok = false }
+    else if (ok && f.a && came(key, new Set([f.a.id, ...chain.flatMap((s) => (s.to ? [s.to] : []))]))) doubt = 'mixed'
     else if (!ok) {
       const when = f.when
       const ran = work.filter((w) => w.kind === 'command' && w.end !== Infinity && (!f.a || (when >= w.start - AROUND_MS && when <= w.end + AROUND_MS)))

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CircleHelp, Paperclip, TriangleAlert, X } from 'lucide-react'
-import { COVERED, NOT_COVERED, outLine, outName, outShown, takenBack, waitingIn, type OutItem } from '@shared/outbox'
+import { COVERED, NOT_COVERED, outLine, outName, outShown, shown, takenBack, waitingIn, type OutItem } from '@shared/outbox'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { Button, Modal } from '../ui'
@@ -16,6 +16,7 @@ function Thing({ item, live, busy, act }: { item: OutItem; live: boolean; busy: 
   const s = useMemo(() => outShown(item.payload), [item.payload])
   const chat = useStore((st) => st.chats.find((c) => c.id === item.chatId)?.title)
   const who = useStore((st) => st.members[item.agentId]?.name)
+  const of = useStore((st) => st.members[item.accountId]?.name)
   const [sure, setSure] = useState(false)
   const waits = item.state === 'waiting'
   const trouble = item.state === 'failed' || item.state === 'unsure'
@@ -38,8 +39,8 @@ function Thing({ item, live, busy, act }: { item: OutItem; live: boolean; busy: 
       ))}
       {s.more.length > 0 && <p className="mt-2 text-[12px] leading-relaxed break-words text-ink-3 select-text">{s.more.map((f) => `${f.label}: ${f.value}`).join(' · ')}</p>}
       {!!item.files?.length && (
-        <ul className="mt-2 space-y-0.5 text-[12px] text-ink-2">
-          {item.files.map((f) => <li key={f.path} className="flex items-center gap-1.5" title={f.path}><Paperclip aria-hidden className="size-3 shrink-0 text-ink-3" /><span className="truncate">{f.path.split(/[\\/]/).pop()}</span><span className="shrink-0 text-ink-3">{size(f.size)}</span></li>)}
+        <ul aria-label="Files that go along" className="mt-2 max-h-[230px] space-y-0.5 overflow-y-auto text-[12px] text-ink-2">
+          {item.files.map((f) => <li key={f.path} className="flex items-center gap-1.5" title={shown(f.path)}><Paperclip aria-hidden className="size-3 shrink-0 text-ink-3" /><span className="truncate">{shown(f.path.split(/[\\/]/).pop()!)}</span><span className="shrink-0 text-ink-3">{size(f.size)}</span></li>)}
         </ul>
       )}
       {item.piece && (
@@ -59,7 +60,7 @@ function Thing({ item, live, busy, act }: { item: OutItem; live: boolean; busy: 
             <Button size="sm" variant="primary" disabled={!live || busy} onClick={act.send} aria-label={`Send: ${outLine(item)}`}>{item.by === 'agent' ? 'Let it send this' : 'Send'}</Button>
             <Button size="sm" variant="ghost" disabled={!live || busy} onClick={act.drop} aria-label={`Do not send: ${outLine(item)}`}>Don’t send</Button>
             {item.by !== 'social' && item.by !== 'duo' && item.what !== 'money' && item.what !== 'delete' && (sure
-              ? <span className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-2">Every “{item.tool}” over {item.serviceName} then goes at once.<Button size="sm" onClick={() => { setSure(false); act.allow() }}>Allow</Button><Button size="sm" variant="ghost" onClick={() => setSure(false)}>No</Button></span>
+              ? <span className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-2">{outName(item.what)} through “{item.tool}” over {item.serviceName} then goes at once{of ? `, for ${of} only` : ''}.<Button size="sm" onClick={() => { setSure(false); act.allow() }}>Allow</Button><Button size="sm" variant="ghost" onClick={() => setSure(false)}>No</Button></span>
               : <button type="button" className="ml-auto text-[12px] text-ink-3 hover:text-ink hover:underline" onClick={() => setSure(true)}>Always let this kind go</button>)}
           </div>
         </>
@@ -86,6 +87,7 @@ export function OutTray() {
   const [live, setLive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [covers, setCovers] = useState(false)
+  const members = useStore((s) => s.members)
   const items = view?.items || NO_ITEMS
   const waiting = waitingIn(view)
   const ids = waiting.map((i) => i.id).join()
@@ -129,7 +131,7 @@ export function OutTray() {
           <section className="mt-5" aria-labelledby="out-rules">
             <h3 id="out-rules" className="text-[12px] font-medium text-ink-3">These go without waiting</h3>
             <ul className="mt-1.5 space-y-1">{view.rules.map((r) => (
-              <li key={`${r.service}:${r.tool}`} className="flex items-center gap-2 text-[13px] text-ink-2"><span className="min-w-0 flex-1 truncate">{outName(r.what)} over {r.serviceName} ({r.tool})</span><Button size="sm" variant="ghost" onClick={() => void api.outboxForbid(r.service, r.tool)}>Ask again</Button></li>
+              <li key={`${r.accountId}:${r.service}:${r.tool}:${r.what}`} className="flex items-center gap-2 text-[13px] text-ink-2"><span className="min-w-0 flex-1 truncate">{outName(r.what)} over {r.serviceName} ({r.tool}){members[r.accountId]?.name ? `, for ${members[r.accountId].name}` : ''}</span><Button size="sm" variant="ghost" onClick={() => void api.outboxForbid(r.service, r.tool, r.accountId, r.what)}>Ask again</Button></li>
             ))}</ul>
           </section>
         )}

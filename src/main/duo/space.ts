@@ -4,7 +4,7 @@
 // again: nothing depends on having heard every message in between, or on being online together.
 import fs from 'node:fs'
 import path from 'node:path'
-import { DUO_LIMITS, badPath, cleanPath, clashWords, makeDuoCode, plainRemote, remoteLabel, secretName, startsThings, type DuoClash, type DuoInfo, type DuoPart, type DuoPiece, type DuoState, type LeftOut, type PieceView } from '@shared/duo'
+import { DUO_LIMITS, badPath, cleanPath, clashWords, makeDuoCode, plainRemote, remoteLabel, secretName, startsThings, webRemote, type DuoClash, type DuoInfo, type DuoPart, type DuoPiece, type DuoState, type LeftOut, type PieceView } from '@shared/duo'
 import { cleanName, cleanText, wrapIncoming, type RoomNote } from '@shared/rooms'
 import { readJson, uid, writeJson } from '../util'
 import { Box, projectAt, remoteTrouble, type Change, type Entry } from './git'
@@ -212,7 +212,8 @@ export class Space {
   private async carrier(): Promise<{ from: string; to: string; env: Record<string, string> } | null> {
     if (this.s.own) return { from: this.s.url, to: this.s.url, env: {} }
     const p = this.box.project
-    return p?.remote ? { from: p.remote.url, to: p.remote.push, env: p.signIn } : null
+    // The project's remote may have been changed since: Git goes to nothing but an address on the network.
+    return p?.remote && webRemote(plainRemote(p.remote.url)) && webRemote(plainRemote(p.remote.push)) ? { from: p.remote.url, to: p.remote.push, env: p.signIn } : null
   }
 
   /** Everything once: hear, look at the folder, say. */
@@ -224,7 +225,7 @@ export class Space {
     this.box.project = await projectAt(s.folder)
     if (!this.box.project) return this.pause('The project folder is not where it was. Put it back, and it goes on by itself.')
     const c = await this.carrier()
-    if (!c) return this.pause('The project has no Git remote any more, and that is what carries this space.')
+    if (!c) return this.pause('The project has no Git remote on the network any more (https or SSH), and that is what carries this space.')
     // Hearing and reading the folder do not touch each other: side by side.
     const files = s.taking ? null : this.box.snapshot()
     files?.catch(() => {})
@@ -547,11 +548,17 @@ export class Space {
   }
 
   /** A piece with the earlier ones it stands on, in order, without those that are here already. */
-  private chain(id: string, seen = new Set<string>()): { piece: DuoPiece; from: string }[] {
+  private chain(id: string, seen = new Set<string>(), all = false): { piece: DuoPiece; from: string }[] {
     const x = this.find(id)
-    if (!x || seen.has(id) || (seen.size && this.s.body.took[id] === 'taken')) return []
+    const took = this.s.body.took[id]
+    // What was turned down does not come in behind another, and neither does what only that one needed.
+    if (!x || seen.has(id) || (seen.size && (took === 'taken' || (took === 'declined' && !all)))) return []
     seen.add(id)
-    return [...x.piece.after.flatMap((a) => this.chain(a, seen)), x]
+    return [...x.piece.after.flatMap((a) => this.chain(a, seen, all)), x]
+  }
+  /** The same with those that were turned down: what a warning has to look at. */
+  private under(id: string): { piece: DuoPiece; from: string }[] {
+    return this.chain(id, new Set(), true)
   }
 
   /** How the folder would be with a piece in it. Writes nothing. */
@@ -608,7 +615,7 @@ export class Space {
         views.push({ ...base, files, state: took })
         continue
       }
-      const key = `${tree}:${piece.sum}:${JSON.stringify(s.solved[piece.id] || 0)}:${this.chain(piece.id).map((x) => `${x.piece.sum}${s.body.took[x.piece.id] || ''}${JSON.stringify(s.solved[x.piece.id] || 0)}`).join()}`
+      const key = `${tree}:${piece.sum}:${JSON.stringify(s.solved[piece.id] || 0)}:${this.under(piece.id).map((x) => `${x.piece.sum}${s.body.took[x.piece.id] || ''}${JSON.stringify(s.solved[x.piece.id] || 0)}`).join()}`
       const kept = this.judged.get(piece.id)
       const was = this.pieces.find((v) => v.id === piece.id)
       if (kept === key && was && was.state !== 'needs') {
@@ -622,7 +629,14 @@ export class Space {
         const moves = f.stop ? [] : await this.box.changes(tree, f.tree)
         const hid = this.hidden(moves)
         const clashes = [...f.clashes, ...hid]
-        v = { ...base, files: seen?.files || [], state: f.stop || (hid.length ? 'clash' : moves.length ? 'fits' : 'here'), why: f.why, clashes: clashes.length ? clashes : undefined, starts: (seen?.files || []).filter((x) => x.how !== 'gone' && startsThings(x.path)).map((x) => x.path), with: f.chain.slice(0, -1).map((x) => x.piece.title) }
+        const starts = (x: { piece: DuoPiece }): string[] => (s.seen[x.piece.id]?.files || []).filter((y) => y.how !== 'gone' && startsThings(y.path)).map((y) => y.path)
+        const under = this.under(piece.id)
+        for (const x of under) await this.examine(x.piece, x.from)
+        const come = new Set(f.chain.map((x) => x.piece.id))
+        const out = under.filter((x) => !come.has(x.piece.id))
+        const coming = new Set(f.chain.flatMap(starts))
+        const stays = [...new Set(out.flatMap(starts))].filter((x) => !coming.has(x))
+        v = { ...base, files: seen?.files || [], state: f.stop || (hid.length ? 'clash' : moves.length ? 'fits' : 'here'), why: f.why, clashes: clashes.length ? clashes : undefined, starts: [...coming, ...stays], stays: stays.length ? stays : undefined, with: f.chain.slice(0, -1).map((x) => x.piece.title), without: out.length ? out.map((x) => x.piece.title) : undefined }
       } catch (e) {
         v = { ...base, files: [], state: 'refused', why: cleanName((e as Error).message, 200) }
       }
@@ -671,6 +685,7 @@ export class Space {
       this.save()
       this.cut?.('taking')
       const top = this.box.project!.top
+      if (moves.some((m) => /(^|\/)\.gitignore$/.test(m.path))) await this.box.keepRules(tree)
       const r = await this.box.checkout(tree, f.tree)
       if (r.ok) came(moves.map((m) => path.join(top, m.path)))
       this.cut?.('taken')
@@ -697,15 +712,20 @@ export class Space {
     const title = cleanName(o.title, 120)
     if (!title) return 'A piece needs a title: what is finished, in a few words.'
     if (!o.first && !(await this.standsRight())) return 'This folder is on another line of the project than when you began working together. Go back to it first.'
-    const { tree } = await this.box.snapshot()
-    const { go, left } = await this.box.allowed(await this.box.changes(s.mark, tree))
+    const { tree, left: aside } = await this.box.snapshot()
+    const { go, left: more } = await this.box.allowed(await this.box.changes(s.mark, tree))
+    const left = [...new Map([...aside, ...more].map((l) => [l.path, l])).values()]
     const want = (o.files || []).map((f) => cleanPath(f).replace(/\/+$/, '')).filter(Boolean)
     const only = o.only && new Set(o.only)
     const prefix = this.box.project!.prefix
     const wanted = (p: string): boolean => (only ? only.has(p) : !want.length || want.some((w) => [w, prefix ? `${prefix}/${w}` : w].some((v) => p === v || p.startsWith(`${v}/`))))
     const files = go.filter((c) => wanted(c.path))
     const kept = left.filter((l) => wanted(l.path) && l.why !== 'link')
-    const said = kept.length ? ` ${kept.slice(0, 5).map((l) => l.path).join(', ')} ${kept.length === 1 ? 'stays' : 'stay'} here (${kept.some((l) => l.why === 'secret') ? 'keys and passwords' : 'very large files'} never travel).` : ''
+    const stay = (why: (l: LeftOut) => boolean, words: string): string => {
+      const l = kept.filter(why)
+      return l.length ? ` ${l.slice(0, 5).map((x) => x.path).join(', ')}${l.length > 5 ? ` and ${l.length - 5} more` : ''} ${l.length === 1 ? 'stays' : 'stay'} here (${words}).` : ''
+    }
+    const said = stay((l) => l.why !== 'ignored', `${kept.some((l) => l.why === 'secret') ? 'keys and passwords' : 'very large files'} never travel`) + stay((l) => l.why === 'ignored', 'Git ignored it here; only the person can let it go along, in the shared project’s window')
     if (!files.length) return `Nothing to hand over: ${want.length || only ? 'those files are' : 'everything here is'} as the others have it.${said}`
     if (files.length > DUO_LIMITS.pieceFiles) return `That is ${files.length} files; a piece holds ${DUO_LIMITS.pieceFiles} at most. Hand over a part of them, or leave folders out of Git that are made again by a build.`
     const people = Object.entries(s.others).map(([id, x]) => ({ id, name: x.body.name }))

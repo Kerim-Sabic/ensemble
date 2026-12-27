@@ -64,6 +64,7 @@ export const SETTINGS: readonly Setting[] = [
     ['Model', 'change choose pick model models which other different opus sonnet gpt gemini grok use for the lead stronger smaller'],
     ['Choose models by allowance', 'automatic model selection picker change model quota usage rate limit tokens opus sonnet smaller lighter downgrade step down cheaper weaker running low short'],
     ['Hand over when an account runs out', 'backup takes over auto handover failover fallback switch accounts quota rate limit usage limit takeover other account continue keep going after hitting the login by itself empty'],
+    ['When there is room', 'later list wishes wish can wait overnight night idle leftover left over unused expires expire expiring runs out wasted waste use up rest before refill reset weekly while away asleep queue backlog'],
     ['Saving allowance', 'economy saver save most ensemble decides best quality cheaper cheap budget tokens usage cost mode strongest smartest model eating plan less careful top always how much is used'],
   ]),
   ...at('Team and usage', 'Operator', [
@@ -86,7 +87,7 @@ export const SETTINGS: readonly Setting[] = [
     ['Keep team talk light', 'messages chatter usage tokens cheaper questions teammate each other small model wasting asking'],
     ['Read finished reports together', 'results wait batch slow fast speed allowance for all bundle updates helpers less at once'],
     ['Save tasks in case of a crash', 'protect handoffs recovery crash retry deduplicate tasks disk failure power cut resume interrupted safely lost'],
-    ['What it has learned', 'learning models allowance rated ratings task cheaper falling short start over reset history track record which ai is good at what best model for each job performance scores'],
+    ['What it has learned', 'learning models allowance rated ratings task cheaper falling short start over reset history track record which ai is good at what best model for each job performance scores several agents or one alone checker pays tunes itself adapts to my work forget this'],
   ]),
   ...at('Team and usage', 'Limits on one task', [
     ['Task limits: Same step repeated', 'loop looping stuck circles retry retries runaway guard identical attempts repeating doing the same thing stop kill'],

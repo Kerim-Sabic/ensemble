@@ -2,7 +2,7 @@ import path from 'node:path'
 import { UNSAVED, isOver, jobView, lowerLevel, mayStart, rightsNow, type Aside, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
 import type { Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
-import type { Account, Chat, PermissionLevel, Task } from '@shared/types'
+import type { Account, Chat, PermissionLevel, Task, TaskWorktree } from '@shared/types'
 import type { RuntimeEvent, TeamTool } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import type { createWorktree } from '../worktrees'
@@ -166,14 +166,14 @@ export class Engine {
 
   /**
    * With which rights the job may do something now, or why it may not: the one question before every start, wake,
-   * takeover, retry and join.
+   * takeover, retry and join. `after`: also while it is ready to look at, for what is finished and only has to go in.
    */
-  may(jobId: string): Rights | string {
+  may(jobId: string, after = false): Rights | string {
     const job = this.on ? this.jobs.get(jobId) : null
     const chat = job && this.host.chat(job.chatId)
     if (!job || !chat) return 'There is no such job.'
     if (this.jobs.stuck(jobId)) return UNSAVED
-    if (!mayStart(job.state)) return job.why || (job.state === 'paused' ? 'This job is paused.' : 'This job is over.')
+    if (!mayStart(job.state) && !(after && job.state === 'ready')) return job.why || (job.state === 'paused' ? 'This job is paused.' : 'This job is over.')
     return rightsNow(job.rights, this.host.rights(chat))
   }
 
@@ -185,6 +185,8 @@ export class Engine {
 
   /** Whether an account may be brought into the chat's work by the app. The person can always do it themselves. */
   mayUse(chat: Chat, account: Account): boolean {
+    // A wish uses the one account that has something to lose, and nobody goes on with it when that is over.
+    if (chat.wish) return this.host.lead(chat)?.id === account.id
     const job = this.jobOf(chat.id)
     return !job || job.rights.accounts.includes(this.host.baseOf(account.id))
   }
@@ -235,6 +237,34 @@ export class Engine {
     this.all((p) => p.stopped?.(now))
   }
 
+  /** The chat's work is a wish from the person's list: worked on only while there is room (src/main/wishes). */
+  spare(chatId: string): boolean {
+    const job = this.jobFor(chatId)
+    return !!job && this.jobs.set(job.id, { spare: true }).ok
+  }
+
+  /** Puts such a job aside in the middle. False: there is none at work, or it is the person's own now. */
+  rest(chatId: string, why: string): boolean {
+    const job = this.jobOf(chatId)
+    if (!job || !this.away?.rest(job, why)) return false
+    const now = this.jobs.get(job.id)!
+    this.all((p) => p.rested?.(now))
+    return true
+  }
+
+  /** The chat's last job as it stands at this moment: an answer given a second ago is no longer waited for. */
+  standsAt(chatId: string): Job | null {
+    const job = this.jobOf(chatId)
+    if (job) this.away?.fresh(job)
+    return this.jobs.lastOf(chatId) ?? null
+  }
+
+  /** Goes on with it. */
+  async goOnAtRest(chatId: string): Promise<boolean> {
+    const job = this.jobOf(chatId)
+    return !!job && !!(await this.away?.goOnAtRest(job))
+  }
+
   async forget(chatId: string): Promise<void> {
     if (!this.on) return
     this.all((p) => p.forget?.(chatId))
@@ -264,8 +294,15 @@ export class Engine {
     if (!this.on || this.closed) return undefined
     // What the computer has room for, over all chats, with the lead itself at work.
     const cap = this.each((p) => p.agents?.(chat))
-    return this.lead?.asked(chat, text, read, cap === undefined ? room : Math.max(0, Math.min(room, cap - Math.max(1, this.host.atWork()))))
+    const shape = this.lead?.asked(chat, text, read, cap === undefined ? room : Math.max(0, Math.min(room, cap - Math.max(1, this.host.atWork()))))
+    if (shape?.kind === 'split') this.warm(chat)
+    return shape
   }
+
+  givesCopies(chat: Chat): boolean { return this.on && !this.closed && !!this.join?.gives(chat) }
+
+  /** Many hands are about to begin in this chat. */
+  warm(chat: Chat): void { if (this.on && !this.closed) this.join?.warm(chat) }
 
   /** Somebody hands work on. `started`: the helper for it is there already, so only its place in the line is asked. */
   give(chat: Chat, from: Account, work: { title: string; brief: string; to: string }, started = false): { no?: string; after?: string[] } | undefined {
@@ -287,6 +324,15 @@ export class Engine {
 
   copyFrom(chat: Chat, task: Task): Partial<Parameters<typeof createWorktree>[0]> {
     return this.each((p) => p.copyFrom?.(chat, task, this.jobs.of(chat.id))) ?? {}
+  }
+
+  mayCopy(chat: Chat, task: Task): boolean {
+    return !!this.each((p) => p.mayCopy?.(chat, task))
+  }
+
+  /** A copy of a folder without git. Words, or nothing: there is none. */
+  async ownCopy(chat: Chat, task: Task): Promise<TaskWorktree | string | undefined> {
+    return this.each((p) => p.ownCopy?.(chat, task))
   }
 
   holdMerge(task: Task): string | undefined {
@@ -374,7 +420,10 @@ export class Engine {
         return { ok: true, value: undefined }
       }),
     jobTake: (id) =>
-      this.press(id, (job) => {
+      this.press(id, async (job) => {
+        // A wish was worked on in a copy: it goes into the project the way that copy does.
+        const own = await this.host.take?.(job.chatId)
+        if (own) return own
         if (this.join && job.result) return this.join.take(job)
         // Nothing to bring in: the work was done where the person works.
         const r = this.jobs.go(job.id, 'taken', 'person')

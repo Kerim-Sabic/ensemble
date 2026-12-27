@@ -25,6 +25,7 @@
   "Model": ["change the model", "use opus instead", "pick a different ai model", "switch to sonnet", "which model is it using"],
   "Choose models by allowance": ["auto downgrade", "cheaper ai when running low", "drop to lighter model automatically", "keeps downgrading my model", "cheaper model when running low"],
   "Hand over when an account runs out": ["auto switch accounts", "keep going after hitting limit", "ask before changing to another login", "auto switch to other account", "backup account takes over"],
+  "When there is room": ["use up unused allowance", "do it overnight", "leftover usage expires", "later list", "work while i sleep"],
   "Saving allowance": ["economy mode", "stop eating my plan", "always use top quality", "use less of my plan", "always use best quality"],
   "Use the Operator": ["errand helper", "book things online for me", "turn on the web assistant", "turn on web assistant"],
   "Engine": ["restart operator", "errand agent stopped responding", "is the operator running", "operator not responding", "restart web helper"],

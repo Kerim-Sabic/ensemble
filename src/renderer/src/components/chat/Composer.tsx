@@ -39,11 +39,12 @@ import { addRecentCommand, askedFor, commandRows, readRecentCommands, RECENT_COM
 import { ERROR_FILE, ERROR_IN_FILE, pasteOffer, pasteWords, stillFits, type PasteOffer } from './composer/paste'
 import { useNames } from './composer/useNames'
 import { NudgeChip, PasteChip, PreviewChip, UndoChip } from './composer/Chips'
-import { NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
+import { LATER_PREVIEW, NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
 import { openGithub } from '../github/FromGithub'
 import { openWatchEditor, useWatches } from '../watches/state'
 import { goNeedsMe, wantInput } from '@/lib/goto'
 import { wants } from '@/lib/travel'
+import { putOff, saysLater, useCanWait } from '../wishes/state'
 import { askSide, closeSide, openSide, setSideDraft, takeIntoChat, useSide } from '../side/thread'
 import { tellText } from '@shared/side'
 import './composer/ultra'
@@ -144,6 +145,15 @@ const ENHANCE_MIN = 12
 /** What Esc is for before the work: anything open over it. */
 const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]'
 
+/** One for the message box, wherever it is shown next: going to another view and back does not make a pasted text a typed one. */
+const boxWords = new Typed()
+const seenSlots = new Set<string>()
+/** A draft from before this start may have been pasted: nobody knows any more. One short line is the person's own, as always. */
+const fromBefore = (slot: string, text: string | undefined): void => {
+  if (text && !seenSlots.has(slot)) boxWords.add(text)
+  seenSlots.add(slot)
+}
+
 export function Composer() {
   began('Composer')
   rendered('Composer')
@@ -190,7 +200,7 @@ export function Composer() {
   const chatPace = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.pace ?? null)
   const chatDecides = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.youDecide)
   /** What in the box was typed, and what came from somewhere else: only their own words can say "you decide". */
-  const typed = useRef(new Typed())
+  const typed = useRef(boxWords)
   const speeds = useSpeeds()
   const storeUltra = useStore((s) => s.setUltra)
   const settings = useStore((s) => s.settings)
@@ -207,6 +217,7 @@ export function Composer() {
   const carry = useStore((s) => s.draftCarry)
   const slot = chatId || newSlot(draftCwd, windows)
   const [text, setText] = useState(() => drafts.load(slot, chatId ? undefined : draftCwd)?.text || '')
+  useEffect(() => fromBefore(slot, drafts.get(slot)?.text), [slot])
   const [attachments, setAttachments] = useState<Attachment[]>(() => drafts.get(slot)?.attachments || [])
   const [extras, setExtras] = useState<Extras>(() => drafts.get(slot)?.extras || NO_EXTRAS)
   // Ultra belongs to the chat and stays on until turned off. Before the chat exists, the draft keeps it.
@@ -385,7 +396,9 @@ export function Composer() {
     extras.mode === 'chat' && !ultra
   const result = useRequestResult(canPickResult && target ? JSON.stringify([slot, target.id, currentModel?.value, target.effort,
     attachments, approved, heardOk, gemini.picked, hearingModel, timeline, chatOffline]) : null, text)
-  const preview = useMemo(() => previewOf(activity ? { kind: 'progress' } : command, ultra), [activity, command, ultra])
+  const canWait = useCanWait()
+  const waits = canWait && !extras.kind && !!saysLater(text)
+  const preview = useMemo(() => (waits ? LATER_PREVIEW : previewOf(activity ? { kind: 'progress' } : command, ultra)), [activity, command, ultra, waits])
   const nudge = useMemo(() => (extras.kind || extras.nudgeOff || command ? null : nudgeOf(text)), [text, extras.kind, extras.nudgeOff, command])
   // A goal is the lead's to carry: whoever is selected, it goes to them.
   const notLead = extras.kind === 'goal' && !!target && !!leadId && target.id !== leadId
@@ -669,6 +682,15 @@ export function Composer() {
     return true
   }, [chatId, attachments.length, toast, slot])
 
+  /** On the list of what can wait, instead of now. The words stay in the box when it could not be put there. */
+  const forLater = useCallback(async (words: string) => {
+    if (await putOff(words, { chatId, files: attachments.length })) {
+      setText('')
+      setUndo(null)
+      drafts.clearBox(slot)
+    }
+  }, [chatId, attachments.length, slot])
+
   const submit = useCallback(async (wait = false) => {
     // Keep a local activity check local even when the last worker finishes just before Send.
     if (activity && attachments.length) {
@@ -679,6 +701,9 @@ export function Composer() {
     if (!body && !attachments.length && !taken) return
     // "/loop 15m" and nothing more would start a loop whose whole job is "15m"; "/gocrazy" needs Max pinned.
     if (previewOf(commandOf(body), ultra)?.incomplete) return
+    // "Later: …" goes on the list of what can wait. Nothing is sent.
+    const later = canWait && !extras.kind ? saysLater(body) : null
+    if (later) return forLater(later)
     // "/github" and an address (or nothing) opens From GitHub: an issue, a pull request or a failed run to start from.
     const gh = commandOf(body)
     if (gh?.kind === 'github') {
@@ -799,7 +824,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, taken, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows, onTheSide])
+  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, taken, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows, onTheSide, forLater, canWait])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -1662,6 +1687,7 @@ export function Composer() {
             fresh={!chatId}
             readyIn={extras.readyIn}
             onReadyIn={(readyIn) => patch({ readyIn })}
+            onRoom={canWait ? { put: () => void forLater(saysLater(text) ?? text.trim()), empty: !text.trim() || !!command } : undefined}
             model={model}
           />
           </span>

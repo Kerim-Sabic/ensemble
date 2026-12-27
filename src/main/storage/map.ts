@@ -4,16 +4,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { minutesWords, winnable, type DiskView, type Piece, type Pile, type StorageLine, type Writer } from '@shared/disk-map'
-import { driveName } from '@shared/storage'
+import { keptFor, minutesWords, winnable, type DiskView, type Piece, type Pile, type StorageLine, type Writer } from '@shared/disk-map'
+import { driveName, type Promised } from '@shared/storage'
 import { sizeWords } from '@shared/work-copies'
-import { finish, network, there, warmKeys, win, within } from '../copy-base'
+import { finish, keyOf, network, there, warmKeys, win, within } from '../copy-base'
 import { readJson, writeJson } from '../util'
-import { CACHES, cacheRoot, dockerBytes, programAt, runProgram, type Cache, type RunProgram } from './caches'
+import { CACHES, cacheRoot, dockerBytes, foldersSaid, programAt, runProgram, stranger, type Cache, type RunProgram } from './caches'
 import { precious } from './guard'
 import type { FromMapWorker, MapJob } from './map-worker'
 import type { Storage } from './storage'
-import { nothingFound, walk, type Big, type Found, type Root } from './walk'
+import { fileId, nothingFound, walk, type Big, type Found, type Root } from './walk'
 import { writer } from './writers'
 
 // What fills the drives, in piles a person knows, each with what it costs to get back; and the presses that follow from
@@ -53,7 +53,8 @@ export interface MapHost {
   sizes?: { big: number; least: number }
 }
 
-interface Kept { v: 1; at: number | null; found: Found; docker: number | null; always: string[]; waiting: string[]; cleaned: Record<string, number> }
+/** `dirs`: where a program said that it keeps its things. */
+interface Kept { v: 2; dirs: Record<string, string[]>; at: number | null; found: Found; docker: number | null; always: string[]; waiting: string[]; cleaned: Record<string, number> }
 export interface Result { ok: boolean; words: string }
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
@@ -64,6 +65,17 @@ function workerFile(): string | null {
   const here = import.meta.dirname
   for (const name of here ? ['storage-worker.js', 'storage-worker.mjs'] : []) if (fs.existsSync(path.join(here, name))) return path.join(here, name)
   return null
+}
+
+/** Folders of the desk among the pieces. */
+const DESK = 'desk:'
+const realOf = (at: string): string => {
+  try {
+    const real = fs.realpathSync.native(at)
+    return network(real) ? at : real
+  } catch {
+    return at
+  }
 }
 
 /** A disk image is an installer in the folder downloads land in. Anywhere else it can hold somebody's things. */
@@ -80,6 +92,8 @@ export class DiskMap {
   private who: Writer | null = null
   private whoAt = -Infinity
   private readonly pieces = new Map<string, Big & { dir?: boolean }>()
+  /** What was shown as the same as another file, and that one: it has to be there still when the first is to go. */
+  private readonly twins = new Map<string, Big>()
   private acting: Promise<unknown> = Promise.resolve()
   private readonly env: NodeJS.ProcessEnv
   private readonly home: string
@@ -90,12 +104,15 @@ export class DiskMap {
 
   constructor(private readonly host: MapHost) {
     this.env = host.env ?? process.env
-    this.home = host.home ?? os.homedir()
+    this.home = realOf(host.home ?? os.homedir())
     if (host.demo && !host.roots) this.scripted = demoView()
     this.caches = host.caches ?? CACHES
     const raw = readJson<Partial<Kept>>(this.file, {} as Partial<Kept>)
     const words = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => this.caches.some((c) => c.id === v)) : [])
-    this.kept = { v: 1, at: Number.isFinite(raw.at) ? raw.at! : null, found: { ...nothingFound(), ...(raw.found && typeof raw.found === 'object' ? raw.found : {}) }, docker: Number.isFinite(raw.docker) ? raw.docker! : null, always: words(raw.always), waiting: words(raw.waiting), cleaned: raw.cleaned && typeof raw.cleaned === 'object' ? raw.cleaned : {} }
+    // What an older look found was found by other rules.
+    const now = raw.v === 2 && !!raw.found && typeof raw.found === 'object'
+    const dirs = raw.dirs && typeof raw.dirs === 'object' ? Object.fromEntries(Object.entries(raw.dirs).filter(([, d]) => Array.isArray(d) && d.every((x) => typeof x === 'string' && path.isAbsolute(x)))) : {}
+    this.kept = { v: 2, dirs, at: now && Number.isFinite(raw.at) ? raw.at! : null, found: { ...nothingFound(), ...(now ? raw.found : {}) }, docker: Number.isFinite(raw.docker) ? raw.docker! : null, always: words(raw.always), waiting: words(raw.waiting), cleaned: raw.cleaned && typeof raw.cleaned === 'object' ? raw.cleaned : {} }
   }
 
   private get file(): string {
@@ -118,8 +135,15 @@ export class DiskMap {
     const { home, env } = this
     const out: Root[] = [{ id: 'ours', dir: this.host.dataDir, how: 'sum' }]
     for (const a of this.host.storage.places()) out.push({ id: 'ours', dir: a, how: 'sum' })
-    for (const c of this.caches) for (const dir of cacheRoot(c, env, home)) out.push({ id: `cache:${c.id}`, dir, how: 'sum' })
+    for (const c of this.caches) for (const dir of this.kept.dirs[c.id] ?? cacheRoot(c, env, home)) out.push({ id: `cache:${c.id}`, dir, how: 'sum' })
     return out
+  }
+  /** Where they really are. Through a link or a second name of a drive one file would look like two. */
+  private async real(roots: Root[]): Promise<Root[]> {
+    return Promise.all(roots.map(async (r) => {
+      const dir = await fs.promises.realpath(r.dir).catch(() => r.dir)
+      return { ...r, dir: network(dir) ? r.dir : dir }
+    }))
   }
   /** Last: these hold the most files and tell a person the least. */
   private temps(): Root[] {
@@ -170,13 +194,15 @@ export class DiskMap {
         this.host.changed()
       }
       // Side by side: what a press can win, and the large things near the top of every drive. Neither waits for the other.
-      const quick = this.quick()
+      const quick = await this.real(this.quick())
+      const temps = await this.real(this.temps())
+      const pairs = this.kept.found.pairs
       let a = nothingFound()
       let b = nothingFound()
       const both = (): void => part({ ...b, sums: a.sums, seen: a.seen + b.seen })
       const [first, rest] = await Promise.all([
         this.walkIt({ roots: quick, skip: [] }, (f) => (a = f, both())),
-        Promise.all([this.slow(), this.onDemand()]).then(([roots, skip]) => this.walkIt({ roots, skip: [...skip, ...[...quick, ...this.temps()].map((r) => finish(path.resolve(r.dir)))] }, (f) => (b = f, both()))),
+        Promise.all([this.slow().then((x) => this.real(x)), this.onDemand()]).then(([roots, skip]) => this.walkIt({ roots, pairs, skip: [...skip, ...[...quick, ...temps].map((r) => finish(path.resolve(r.dir)))] }, (f) => (b = f, both()))),
       ])
       if (!first || !rest || this.closed) {
         this.brokeAt = performance.now()
@@ -184,10 +210,11 @@ export class DiskMap {
       }
       const most = { ...rest, sums: first.sums, seen: first.seen + rest.seen }
       this.kept.found = most
+      this.twins.clear()
       this.kept.at = this.now()
       this.save()
       this.host.changed()
-      const last = await this.walkIt({ roots: this.temps(), skip: [] }, (f) => part({ ...most, sums: { ...first.sums, ...f.sums }, seen: most.seen + f.seen }))
+      const last = await this.walkIt({ roots: temps, skip: [] }, (f) => part({ ...most, sums: { ...first.sums, ...f.sums }, seen: most.seen + f.seen }))
       if (!last || this.closed) return
       const found = { ...most, sums: { ...first.sums, ...last.sums }, seen: most.seen + last.seen }
       this.kept.found = found
@@ -209,7 +236,7 @@ export class DiskMap {
   private walkIt(job: MapJob, part: (f: Found) => void): Promise<Found | null> {
     const file = this.host.roots ? null : workerFile()
     if (!file) {
-      return walk(job.roots, { skip: new Set(job.skip), big: this.host.sizes?.big, progress: part, rest: async () => {
+      return walk(job.roots, { skip: new Set(job.skip), pairs: job.pairs, big: this.host.sizes?.big, progress: part, rest: async () => {
         await new Promise((r) => setImmediate(r))
         return !this.closed
       } })
@@ -283,7 +310,13 @@ export class DiskMap {
     const programs = new Map<string, boolean>()
     this.pieces.clear()
     const ours = f.sums.ours?.bytes ?? 0
-    if (ours > this.least) out.push({ id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: ours, cost: 'Chats, results and temporary work. What is finished with goes by itself.', pieces: [] })
+    const promised = this.promised()
+    if (ours > this.least || promised.length) {
+      out.push({
+        id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: ours, cost: `Chats, results and temporary work. What is finished with goes by itself.${promised.length ? ' What is listed here was promised some more days. You can let it go now.' : ''}`,
+        pieces: promised.slice(0, 12).map((k) => ({ id: DESK + k.id, name: k.name, bytes: k.bytes, at: k.dir, offer: true, folder: true, stays: keptFor(k.days) })), more: Math.max(0, promised.length - 12),
+      })
+    }
     for (const c of this.caches) {
       const bytes = this.bytesOf(c)
       if (bytes < this.least) continue
@@ -319,15 +352,13 @@ export class DiskMap {
     if (sum(installers) > this.least) out.push({ id: 'installers', cls: 'yours', title: count(installers.length, 'installer') + ' from earlier', bytes: sum(installers), cost: 'Programs stay when their installers go. Each can be downloaded again from its maker.', pieces: installers.slice(0, 12).map((b) => this.piece(b, true)), more: Math.max(0, installers.length - 12) })
     const big = f.big.filter((b) => this.personal(b.at) && !precious(path.basename(b.at), { size: b.bytes, blocks: 1, isFile: () => true }))
     if (big.length) {
-      const twins = new Map<string, string>()
-      const first = new Map<string, Big>()
-      for (const b of [...big].sort((x, y) => x.changed - y.changed)) {
-        const k = `${b.bytes}`
-        const w = first.get(k)
-        if (w && f.same.some((g) => g.includes(w.at) && g.includes(b.at))) twins.set(b.at, w.at)
-        else first.set(k, b)
+      const twins = new Map<string, Big>()
+      for (const g of f.same) {
+        const [first, ...rest] = big.filter((b) => g.includes(b.at)).sort((x, y) => x.changed - y.changed)
+        for (const b of rest) twins.set(b.at, first)
       }
-      out.push({ id: 'big', cls: 'yours', title: `${count(big.length, 'large file')} of yours`, bytes: sum(big), cost: `Only you know what they are worth.${twins.size ? ` ${count(twins.size, 'is', 'are')} there twice.` : ''}`, pieces: big.slice(0, 20).map((b) => this.piece(b, true, twins.has(b.at) ? { twin: twins.get(b.at) } : {})), more: Math.max(0, big.length - 20) })
+      for (const [at, other] of twins) this.twins.set(idOf(at), other)
+      out.push({ id: 'big', cls: 'yours', title: `${count(big.length, 'large file')} of yours`, bytes: sum(big), cost: `Only you know what they are worth.${twins.size ? ` ${count(twins.size, 'is', 'are')} there twice.` : ''}`, pieces: big.slice(0, 20).map((b) => this.piece(b, true, twins.has(b.at) ? { twin: twins.get(b.at)!.at } : {})), more: Math.max(0, big.length - 20) })
     }
     const claude = f.sums['claude-temp']?.bytes ?? 0
     if (claude > this.least) out.push({ id: 'claude-temp', cls: 'rest', title: 'What Claude’s commands left in the temp folder', bytes: claude, cost: 'From before Ensemble gave commands a temp folder of their own. New ones end by themselves.', pieces: [] })
@@ -379,12 +410,19 @@ export class DiskMap {
     }
   }
 
+  /** Folders whose days are not over, on the drives that are short. */
+  private promised(): (Promised & { drive: string })[] {
+    return this.host.storage.view().drives.filter((d) => d.level === 'full' || d.level === 'tight').flatMap((d) => d.kept.map((k) => ({ ...k, drive: d.name }))).filter((k) => k.bytes >= this.least)
+  }
+
   /** For the sidebar: only what is known already. */
   line(): StorageLine | null {
     if (this.scripted) return null
     const v = this.host.storage.view()
     const short = v.drives.filter((d) => d.level === 'full' || d.level === 'tight').sort((a, b) => a.free - b.free)[0]
-    return short ? { name: short.name, free: short.free, level: short.level, win: winnable({ piles: this.piles() }) } : null
+    if (!short) return null
+    const [first, ...others] = this.promised().filter((k) => k.drive === short.name)
+    return { name: short.name, free: short.free, level: short.level, win: winnable({ piles: this.piles() }), ...(first ? { kept: { name: first.name, bytes: first.bytes, days: first.days, others: others.length } } : {}) }
   }
 
   // ───────────── one press: a program's cache ─────────────
@@ -438,13 +476,46 @@ export class DiskMap {
     return { ok: true, words: 'It runs as soon as nobody works: an install that is under way needs these files.' }
   }
 
+  /** Where the program really keeps them, as it says itself, or why its command is not run there. */
+  private async placesOf(c: Cache, cwd: string): Promise<string[] | { why: string }> {
+    const name = c.command[0]
+    const no = async (dirs: string[]): Promise<{ why: string } | null> => {
+      const other = await stranger(c, dirs)
+      if (other) return { why: `Not cleaned: “${other.name}” in ${other.dir} is not ${name}’s, and ${c.command.join(' ')} could delete it. Move it somewhere else first.` }
+      const use = this.host.uses().find((u) => u.dir && dirs.some((d) => within(finish(path.resolve(u.dir)), finish(path.resolve(d))) || within(keyOf(u.dir), keyOf(d))))
+      return use ? { why: `Not cleaned: ${use.why} works in ${name}’s folder.` } : null
+    }
+    // Where it is by all that is known, before the program is even asked.
+    const known = cacheRoot(c, this.env, this.home)
+    const why = await no(known)
+    if (why || !c.ask) return why ?? known
+    const said = await this.run(c.ask, cwd, 60_000, this.quit.signal)
+    const dirs = said.ok ? foldersSaid(c, said.out) : []
+    if (!dirs.length) return { why: `Not cleaned: ${name} did not say which folder it uses.` }
+    return (await no(dirs)) ?? dirs
+  }
+  private async sumOf(dirs: readonly string[]): Promise<{ bytes: number; files: number }> {
+    const f = await this.walkIt({ roots: dirs.map((dir) => ({ id: 'x', dir, how: 'sum' as const })), skip: [] }, () => undefined)
+    return f?.sums.x ?? { bytes: 0, files: 0 }
+  }
+
   private async cleanNow(c: Cache): Promise<Result> {
     this.kept.waiting = this.kept.waiting.filter((x) => x !== c.id)
-    const before = this.bytesOf(c)
-    const places = cacheRoot(c, this.env, this.home)
     // An empty folder of the app's own: no project's settings change what the command does.
     const cwd = path.join(this.host.dataDir, 'empty')
     await fs.promises.mkdir(cwd, { recursive: true })
+    const places = await this.placesOf(c, cwd)
+    if (!Array.isArray(places)) {
+      // Allowed for good, it is tried again after its week.
+      this.kept.cleaned[c.id] = this.now()
+      this.save()
+      this.host.changed()
+      return { ok: false, words: places.why }
+    }
+    const looked = (this.kept.dirs[c.id] ?? cacheRoot(c, this.env, this.home)).map(finish)
+    // Somewhere else than where it was looked for: what is there is counted first.
+    const before = places.every((d) => looked.includes(finish(d))) ? this.bytesOf(c) : (await this.sumOf(places)).bytes
+    if (c.ask) this.kept.dirs[c.id] = places
     const at = places[0] ?? this.host.dataDir
     const was = await this.host.storage.freeAt(at)
     const r = await this.run(c.command, cwd, 10 * 60_000, this.quit.signal)
@@ -454,9 +525,8 @@ export class DiskMap {
       await this.docker()
       left = this.kept.docker ?? 0
     } else {
-      const f = await this.walkIt({ roots: places.map((dir) => ({ id: 'x', dir, how: 'sum' as const })), skip: [] }, () => undefined)
-      left = f?.sums.x?.bytes ?? 0
-      this.kept.found.sums[`cache:${c.id}`] = { bytes: left, files: f?.sums.x?.files ?? 0 }
+      this.kept.found.sums[`cache:${c.id}`] = await this.sumOf(places)
+      left = this.bytesOf(c)
     }
     this.kept.cleaned[c.id] = this.now()
     this.save()
@@ -494,7 +564,7 @@ export class DiskMap {
 
   private useOf(at: string): string | null {
     const p = finish(path.resolve(at))
-    const u = this.host.uses().find((x) => x.dir && within(finish(path.resolve(x.dir)), p))
+    const u = this.host.uses().find((x) => x.dir && (within(finish(path.resolve(x.dir)), p) || within(keyOf(x.dir), p)))
     return u ? `It is in use by ${u.why}.` : null
   }
 
@@ -521,12 +591,31 @@ export class DiskMap {
     this.host.changed()
   }
 
+  /** The other of two that were shown as the same: a file of its own, where it was and as it was. */
+  private async twinThere(b: Big, other: Big): Promise<boolean> {
+    const st = await fs.promises.lstat(other.at).catch(() => null)
+    if (!st?.isFile() || st.size !== other.size || Math.abs(st.mtimeMs - other.changed) > 1) return false
+    const [one, two] = [fileId(b.at), fileId(other.at)]
+    return one !== two && two === other.file && finish(await fs.promises.realpath(other.at).catch(() => '')) === finish(other.at)
+  }
+
   trash(id: string): Promise<Result> {
     if (this.scripted) return this.play('', id)
     return this.one(async () => {
+      if (id.startsWith(DESK) && this.host.trash) return this.host.storage.toBin(id.slice(DESK.length), this.host.trash)
       const m = await this.mine(id)
       if ('why' in m) return { ok: false, words: m.why }
       if (!this.host.trash) return { ok: false, words: 'There is no recycle bin here.' }
+      const other = this.twins.get(id)
+      if (other && !(await this.twinThere(m.b, other))) {
+        // Said once. After that it is a file like any other, and theirs to decide about.
+        this.twins.delete(id)
+        const f = this.kept.found
+        f.same = f.same.filter((g) => !g.includes(m.b.at) || !g.includes(other.at))
+        this.save()
+        this.host.changed()
+        return { ok: false, words: `It stays: ${other.at}, which was the same, is gone or has changed. So this may be the only one now. If it should go all the same, press again.` }
+      }
       try {
         await this.host.trash(m.b.at)
       } catch {
@@ -583,7 +672,7 @@ export function demoView(): DiskView {
       { id: 'packages', cls: 'yours', title: 'Installed packages of 9 projects', bytes: 14 * GB, cost: 'Can be made again with one install in each project. For 3 projects that takes about 4 minutes. 9.1 GB of it was not touched for a month.', more: 5, pieces: [p('bakery-website', 3.1, 'C:\\Projects', 64, { offer: false }), p('northwind-shop', 2.7, 'C:\\Projects', 1, { offer: false }), p('tax-calculator', 2.2, 'C:\\Projects', 91, { offer: false }), p('chess-club', 1.6, 'C:\\Projects', 40, { offer: false })] },
       { id: 'big', cls: 'yours', title: '4 large files of yours', bytes: 31 * GB, cost: 'Only you know what they are worth. 1 is there twice.', pieces: [p('wedding-raw.mov', 14.2, 'C:\\Videos', 210), p('screen-recording.mp4', 7.9, 'C:\\Videos', 33), p('trade-fair.mov', 4.6, 'C:\\Videos', 120), p('trade-fair (1).mov', 4.6, 'C:\\Downloads', 118, { twin: 'C:\\Videos\\trade-fair.mov' })] },
       { id: 'installers', cls: 'yours', title: '3 installers from earlier', bytes: 4.4 * GB, cost: 'Programs stay when their installers go. Each can be downloaded again from its maker.', pieces: [p('photo-studio-setup.exe', 2.6, 'C:\\Downloads', 150), p('printer-driver.msi', 1.1, 'C:\\Downloads', 88), p('music-player-setup.exe', 0.7, 'C:\\Downloads', 61)] },
-      { id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: 3.2 * GB, cost: 'Chats, results and temporary work. What is finished with goes by itself.', pieces: [] },
+      { id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: 3.2 * GB, cost: 'Chats, results and temporary work. What is finished with goes by itself. What is listed here was promised some more days. You can let it go now.', pieces: [p('trade-fair-render', 2.1, 'C:\\Ensemble\\temporary', 1, { changed: undefined, folder: true, stays: keptFor(2) })] },
       { id: 'programs', cls: 'rest', title: 'Programs, games and their data', bytes: 412 * GB, cost: 'Goes when you remove the program in the system’s own settings.', more: 21, pieces: [] },
       { id: 'folders', cls: 'rest', title: 'Everything else in your folders', bytes: 118 * GB, cost: 'Many smaller files.', more: 6, pieces: [] },
     ],

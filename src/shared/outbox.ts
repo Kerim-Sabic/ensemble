@@ -59,19 +59,23 @@ export interface OutItem {
   standing?: boolean
 }
 
-export interface OutRule { service: string; serviceName: string; tool: string; what: OutWhat; at: number }
+/** What goes without waiting: one kind of thing, through one tool, over one account's connection. */
+export interface OutRule { service: string; serviceName: string; accountId: string; tool: string; what: OutWhat; at: number }
 export interface OutboxView { items: OutItem[]; rules: OutRule[] }
 /** What a press names: the thing and what it was when it was shown. */
 export interface OutPress { id: string; digest: string }
 
+/** "sendmail", "postmessage", "deletepage": two words written as one. */
+const JOINED = /^(send|post|publish|delete|remove|create|update|add|reply|submit)(e?mails?|messages?|sms|tweets?|comments?|posts?|payments?|invites?|issues?|events?|pages?)$/
 const parts = (tool: string): string[] =>
   tool.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+    .flatMap((w) => JOINED.exec(w)?.slice(1) ?? [w])
 
 const READS = new Set('get list search read find fetch query describe check view show count lookup look browse inspect explain preview validate estimate verify status history whoami me retrieve summarize analyze analyse compare download export resolve suggest watch follow open'.split(' '))
 const DRAFTS = /^(?:draft|drafts)$/
 /** Where these stand in the name, something reaches other people whatever stands beside them. */
 const LEAVES: [RegExp, OutWhat][] = [
-  [/^(?:pay|payment|payout|charge|refund|transfer|purchase|buy|order|checkout|subscribe|donate|payouts)$/, 'money'],
+  [/^(?:pay|payment|payout|charge|refund|transfer|purchase|buy|order|checkout|subscribe|donate|donation|payouts|withdraw|withdrawal|money|funds)$/, 'money'],
   [/^(?:delete|remove|destroy|trash|purge|erase|wipe|drop)$/, 'delete'],
   [/^(?:tweet|retweet|publish|post|broadcast|announce|crosspost)$/, 'post'],
   [/^(?:reply|respond|comment|react)$/, 'comment'],
@@ -83,7 +87,15 @@ const LEAVES: [RegExp, OutWhat][] = [
   [/^(?:outbound|dial)$/, 'call'],
   [/^(?:submit)$/, 'thing'],
 ]
-const WRITES = new Set('create add update edit write upsert set put insert new make schedule reschedule cancel close reopen approve upload modify patch change move launch start enable pause fork request'.split(' '))
+/** Of those, the ones that are never the name of a thing: "delete_list" deletes, "message_list" is a list. */
+const FIRM = /^(?:pay|buy|subscribe|donate|withdraw|delete|remove|destroy|purge|erase|wipe|publish|announce|crosspost|retweet|respond|send|notify|unshare|deploy|submit|dial)$/
+/** After one of the others, these say that a thing is meant: "payment_methods", "order_history". */
+const ABOUT = /^(?:methods?|history|details?|info|types?|templates?|settings|tracking|policy|policies|options?)$/
+const WRITES = new Set('create add update edit write upsert set put insert new make schedule reschedule cancel close reopen approve upload modify patch change move launch start enable pause fork request activate deactivate resume boost finalize void renew upgrade downgrade'.split(' '))
+/** Writing too, where the service is one that others look at, or the thing is one they are told about. */
+const WRITES_THERE = new Set('save transition duplicate copy assign unassign convert link unlink attach restore lock unlock archive unarchive publish mark complete'.split(' '))
+/** Says nothing of what it does: { action } does. */
+const ANY = /^(?:manage|handle|use|run|call|execute|exec|do|perform|invoke)$/
 /** What others see as soon as it is made or changed. */
 const SEEN: [RegExp, OutWhat][] = [
   [/^(?:email|emails|mail|gmail)$/, 'mail'],
@@ -95,44 +107,95 @@ const SEEN: [RegExp, OutWhat][] = [
   [/^(?:deployment|deployments|domain|domains|dns|site|sites|worker|workers)$/, 'site'],
   [/^(?:release|releases|gist|gists|file|files|contents|commit|commits|pull|pr|prs|fork|repository|repo|repos|tag|branch)$/, 'code'],
   [/^(?:page|pages|wiki|issue|issues|ticket|tickets|incident|incidents)$/, 'entry'],
-  [/^(?:invoice|invoices|subscription|subscriptions|payment|payments|refund|refunds|coupon|coupons|price|prices)$/, 'money'],
+  [/^(?:invoice|invoices|subscription|subscriptions|payment|payments|refund|refunds|coupon|coupons|price|prices|dispute|disputes)$/, 'money'],
 ]
 /** Files are only seen by others where the service itself is a place others look at. */
 const CODE_HOSTS = /git|bitbucket|codeberg/i
+/** Where a team keeps its work: everything in it is seen by the others at once. */
+const SHARED_WORK = /git(?:hub|lab|ea)|linear|notion|atlassian|jira|confluence|asana|monday|clickup|trello|hubspot|intercom|zendesk|shortcut|basecamp|airtable|coda|youtrack|redmine/i
+const THERE = /^(?:projects?|initiatives?|milestones?|updates?|status|databases?|documents?|docs?|tasks?|cards?|boards?|items?|epics?|source|sources|view|views|blocks?)$/
+const VIDEO = /youtube|vimeo|tiktok|instagram|facebook|linkedin|twitch/i
+/** Pages of a browser are on this computer alone. */
+const BROWSER = /chrome|browser|playwright|puppeteer|devtools|selenium/i
 
-const fields = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
-
-/** What this step would let out, or null when nothing in its name or its words says that it leaves. */
-export function goesOut(service: string, tool: string, input?: unknown): OutWhat | null {
+/** Whether a tool of a service only looks, by its name. What is not plainly that counts as more. */
+export function onlyLooks(service: string, tool: string): boolean {
   const words = parts(tool)
-  // A service often puts its own name first: slack_send_message, buffer_create_post.
   const mine = new Set(parts(service))
   while (words.length > 1 && mine.has(words[0])) words.shift()
-  if (!words.length) return null
-  const given = fields(input)
-  // One tool for reading and writing says which in what it is given: { method: "create" }.
-  const verb = [given.method, given.action, given.operation, given.command].find((x): x is string => typeof x === 'string' && x.length < 40)
-  const sql = words.some((w) => /^(?:sql|query|migration|database|db)$/.test(w)) && [given.sql, given.query, given.statement].find((x): x is string => typeof x === 'string')
-  if (sql && /\b(?:drop\s+(?:table|schema|database|view)|truncate\b|delete\s+from)/i.test(sql)) return 'delete'
-  const all = verb ? [...parts(verb), ...words] : words
+  return READS.has(words[0]) && !words.some((w) => WRITES.has(w) || LEAVES.some(([is]) => is.test(w)))
+}
+
+const fields = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
+const HARD = (w: OutWhat | null): boolean => w === 'money' || w === 'delete'
+
+/** What words like these do. The first of them is what is done, as long as it is one. */
+function judge(all: string[], service: string, mail: boolean): OutWhat | null {
   const first = all[0]
-  if (READS.has(first) || /^(?:read|search|get|list)$/.test(all.at(-1)!)) return null
-  if (all.some((w) => DRAFTS.test(w)) && !all.includes('send') && !all.includes('publish')) return null
-  const seen = SEEN.find(([is]) => all.some((w) => is.test(w)))?.[1]
-  const writes = all.some((w) => WRITES.has(w))
+  if (!first) return null
+  const firm = FIRM.test(first)
+  if (READS.has(first)) {
+    // "fetch_and_send_report": what comes after the "and" is done as well.
+    const n = all.findIndex((w, i) => i > 0 && /^(?:and|then)$/.test(w) && (FIRM.test(all[i + 1] || '') || WRITES.has(all[i + 1])))
+    if (n > 0) return judge(all.slice(n + 1), service, mail)
+    // "open_pull_request", "resolve_comment_thread": made or changed there, not looked at.
+    if (first === 'open' && /^(?:pull|pr|issue|ticket|dispute|incident|discussion|merge)$/.test(all[1] || '')) return all[1] === 'dispute' ? 'money' : /^(?:pull|pr|merge)$/.test(all[1]) ? 'code' : 'entry'
+    if (first === 'resolve' && SHARED_WORK.test(service) && all.some((w) => /^(?:comment|comments|review|thread|issue|issues|incident|discussion)$/.test(w))) return 'comment'
+    return null
+  }
+  if (!firm && /^(?:read|search|get|list)$/.test(all.at(-1)!)) return null
+  if (all.some((w) => DRAFTS.test(w)) && !all.some((w, i) => /^(?:send|publish|schedule|submit|share|promote|merge|pull|pr|release)$/.test(w) || (w === 'post' && !i))) return null
+  const there = SHARED_WORK.test(service)
+  const at = (is: RegExp): boolean => all.some((w, i) => is.test(w) && !(i === 0 && WRITES.has(w)))
+  let seen = SEEN.find(([is]) => all.some((w) => is.test(w)))?.[1]
+  if (!seen && ((there && at(THERE)) || (VIDEO.test(service) && at(/^(?:videos?|shorts?|playlists?|thumbnails?|channel)$/)))) seen = there ? 'entry' : 'post'
+  if (seen === 'entry' && BROWSER.test(service)) seen = undefined
+  const told = there || all.some((w) => /^(?:issues?|tickets?|incidents?)$/.test(w))
+  const writes = all.some((w) => WRITES.has(w)) || (told && WRITES_THERE.has(first))
   for (const [is, what] of LEAVES) {
-    const at = all.findIndex((w) => is.test(w))
-    if (at < 0) continue
+    const n = all.findIndex((w) => is.test(w))
+    if (n < 0) continue
     // "add_reaction", "set_message_color": the noun alone, with a writing word before it, is judged below.
     if (what === 'post' && seen === 'message') return 'message'
-    if (what === 'message' && (seen === 'mail' || given.subject !== undefined || /mail/i.test(service))) return 'mail'
-    if (at > 0 && !writes && all.slice(0, at).some((w) => READS.has(w))) return null
+    if (what === 'message' && (seen === 'mail' || mail)) return 'mail'
+    if (n > 0 && !writes && all.slice(0, n).some((w) => READS.has(w))) return null
     return what
   }
+  if (/^(?:book|reserve)$/.test(first) && all.length > 1 && !all.some((w) => ABOUT.test(w))) return seen === 'invite' ? 'invite' : 'money'
   if (!writes || !seen) return null
   if (seen === 'code' && !CODE_HOSTS.test(service) && !all.some((w) => /^(?:release|pull|pr|prs|gist|fork)$/.test(w))) return null
   if (seen === 'invite' && all.includes('calendar') && all.length < 3) return null
   return seen
+}
+
+/** Whether the name itself says what is done. "manage_message" and "pull_request" do not. */
+function says(words: string[]): boolean {
+  // "send_request" and "send_query" are how some services name every call, the reading ones too.
+  if (/^(?:send|execute|run|make)$/.test(words[0]) && words.length > 1 && words.slice(1).every((w) => /^(?:api|http|https|rest|graphql|request|query|command)$/.test(w))) return false
+  if (words.some((w) => FIRM.test(w))) return true
+  if (words.length < 2 || ANY.test(words[0])) return false
+  if (words.some((w, i) => (WRITES.has(w) && (w !== 'request' || !i)) || WRITES_THERE.has(w))) return true
+  const noun = words.some((w) => ABOUT.test(w)) || (words.includes('status') && !/^(?:post|share|tweet)$/.test(words[0]))
+  return !noun && /^(?:message|post|order|comment|release|payment|refund|transfer|charge|share|sms|dm|tweet|checkout|broadcast|reply|react|invite|forward|push|merge|purchase|grant|promote|rollback|trash|drop|book|reserve|rsvp)$/.test(words[0])
+}
+
+/** What this step would let out, or null when nothing in its name or its words says that it leaves. */
+export function goesOut(service: string, tool: string, input?: unknown): OutWhat | null {
+  const words = parts(tool)
+  // A service often puts its own name first: slack_send_message, buffer_create_post. A word that does something stays.
+  const mine = new Set(parts(service))
+  while (words.length > 1 && mine.has(words[0]) && !FIRM.test(words[0]) && !WRITES.has(words[0])) words.shift()
+  if (!words.length) return null
+  const given = fields(input)
+  const sql = words.some((w) => /^(?:sql|query|migration|database|db)$/.test(w)) && [given.sql, given.query, given.statement].find((x): x is string => typeof x === 'string')
+  if (sql && /\b(?:drop\s+(?:table|schema|database|view)|truncate\b|delete\s+from)/i.test(sql)) return 'delete'
+  const mail = given.subject !== undefined || /mail/i.test(service)
+  // One tool for reading and writing says which in what it is given: { method: "create" }. Such a field can make the
+  // answer stricter. It never takes back what the name says: a service ignores a field it does not know.
+  const verbs = [given.method, given.action, given.operation, given.command, given.op, given.verb].filter((x): x is string => typeof x === 'string' && !!x.trim() && x.length < 40)
+  const said = says(words)
+  const list = [...(said || !verbs.length ? [judge(words, service, mail)] : []), ...verbs.map((v) => judge([...parts(v), ...words], service, mail))]
+  return list.find(HARD) ?? list.find((w) => w) ?? null
 }
 
 const WHAT: Record<OutWhat, string> = {
@@ -162,10 +225,14 @@ export const takenBack = (w: OutWhat): string => ({
 const TO = /^(?:to|cc|bcc|recipients?|channel|channel_?id|channel_?name|attendees|invitees|emails?|users?|user_?ids?|username|phone|to_?number|number|owner|repo|repository|project|project_?id|chat_?id|thread_?ts|issue_?number|pull_?number|page_?id|parent|audience|visibility|site|site_?id|domain|target|destination|account_?id|customer|database|amount|currency|calendar_?id|branch|base|head|team|team_?id)$/i
 const TITLE = /^(?:subject|title|name|summary|headline)$/i
 const TEXT = /^(?:body|text|content|contents|message|html|html_?body|text_?body|description|comment|markdown|caption|status|note|sql|query|post)$/i
-/** Characters that hide, turn round or join what is around them. Shown as what they are, so nothing is sent unseen. */
-const UNSEEN = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu
-export const hiddenIn = (s: string): number => (s.match(UNSEEN) || []).length
-export const shown = (s: string): string => s.replace(UNSEEN, '▯')
+/**
+ * Characters that hide, turn round or join what is around them, or that no screen draws: a word can be written in them
+ * behind a full stop. Shown as what they are, so nothing is sent unseen. What belongs to a drawn sign (a coloured heart,
+ * a family) comes first and is left alone.
+ */
+const UNSEEN = /(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?<=[0-9#*])\ufe0f(?=\u20e3)|(?<=\p{Extended_Pictographic}\ufe0f?|\p{Emoji_Modifier})\u200d(?=\p{Extended_Pictographic})|([\p{Default_Ignorable_Code_Point}\p{Co}\p{Bidi_Control}\ufff9-\ufffb\u2800\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f])/gu
+export const shown = (s: string): string => s.replace(UNSEEN, (all, bad?: string) => (bad === undefined ? all : '▯'))
+export const hiddenIn = (s: string): number => [...s.matchAll(UNSEEN)].filter((m) => m[1] !== undefined).length
 
 export interface OutField { label: string; value: string }
 export interface OutShown { to: OutField[]; title?: string; text: OutField[]; more: OutField[]; hidden: number }
@@ -202,7 +269,7 @@ export function outShown(payload: string): OutShown {
   }
   const top = fields(v)
   if (Object.keys(top).length) put(top)
-  else out.text.push({ label: 'Content', value: shown(word(v)) })
+  else { out.hidden += hiddenIn(word(v)); out.text.push({ label: 'Content', value: shown(word(v)) }) }
   return out
 }
 

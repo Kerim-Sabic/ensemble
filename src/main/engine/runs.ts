@@ -374,6 +374,11 @@ export class Runs implements RunsPart {
     for (const [id, t] of this.tasks) if (t.chatId === job.chatId) this.tasks.delete(id)
   }
 
+  /** Put aside: a command would keep the computer busy for the person who is back. Its agent hears of it when it goes on. */
+  rested(job: Job): void {
+    for (const x of this.all.values()) if (x.run.jobId === job.id) this.end(x, 'because the work was put aside')
+  }
+
   agentStopped(who: Who): void {
     for (const x of this.all.values()) {
       if (this.chatOf(x) !== who.chatId || x.run.by !== who.agentId) continue
@@ -586,7 +591,7 @@ export class Runs implements RunsPart {
         x.stopAt ??= t
         if (t - x.stopAt > this.times.stop) {
           x.stopAt = t
-          await endHard(life.pid, life.born)
+          await endHard(life.pid, life.born, dir)
         }
       }
     } finally {
@@ -652,7 +657,7 @@ export class Runs implements RunsPart {
     if (!ran || !x.t) return this.close(x)
     const dir = this.folder(x)
     // It has not come yet and now never will; or it is asked. Whether it is gone is looked at in the next rounds.
-    if (!claim(dir) && !askStop(dir) && x.run.pid && x.run.born) void endHard(x.run.pid, x.run.born)
+    if (!claim(dir) && !askStop(dir) && x.run.pid && x.run.born) void endHard(x.run.pid, x.run.born, dir)
     for (const f of [...x.waiters]) f()
     this.wind(0)
   }

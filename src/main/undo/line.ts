@@ -103,14 +103,18 @@ export function wayTo(all: LineRec[], id: string): Way | null {
   const crossed = recs.slice(n === null ? i + 1 : i)
   const files = new Map<string, Between>()
   for (const r of crossed) {
+    // Under a new name a file is as doubtful as it was: the same bytes left one name and stand under the other.
+    const odd = new Set(touched(r).filter((f) => f.b && !f.a && files.get(f.path)?.doubt).map((f) => f.b!.id))
     for (const f of touched(r)) {
       const was = files.get(f.path)
       const then = r === recs[i] && mark && f.path in mark.files ? mark.files[f.path] : f.b?.id ?? null
       const one: Between = was || { path: f.path, to: then, from: null }
       if (was && was.from !== (f.b?.id ?? null)) one.broken = true
       one.from = f.a?.id ?? null
-      if (f.notKept || f.unsure) one.notKept = true
-      if (f.doubt && !r.back) one.doubt = true
+      // A new file that is older than the request was moved in from somewhere: its bytes are kept, and it may be theirs.
+      if (f.unsure && !f.notKept && !f.b && f.a) one.doubt = true
+      else if (f.notKept || f.unsure) one.notKept = true
+      if ((f.doubt && !r.back) || (!f.b && f.a && odd.has(f.a.id))) one.doubt = true
       files.set(f.path, one)
     }
   }

@@ -9,6 +9,7 @@ import { Lead } from '../home/Lead'
 import { JobMorning } from '../job/JobMorning'
 import { useJob } from '../job/state'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
+import { WishesDone } from '../wishes/Done'
 import { Timed } from './Note'
 import { leftBy } from './words'
 import '../home/front.css'
@@ -53,6 +54,7 @@ export function Calm({ title, when, corner, thing, needs, chats, rest, onAll }: 
           </section>
         )}
       </div>
+      <WishesDone />
       {chats.map((c) => <Left key={c.id} chatId={c.id} title={c.title} />)}
       <button type="button" className="fold away-rest" data-away-all onClick={onAll} aria-expanded={false}>
         <ChevronRight aria-hidden className="fold-mark" strokeWidth={2} />
