@@ -9,11 +9,12 @@ import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import { Join } from '../../src/main/engine/join'
 import { forgetGit } from '../../src/main/engine/plain'
+import { asOne } from '../../src/main/joins'
 import { joinTexts } from '../../src/main/joins/join'
 import { joinsOf, withJoins } from '../../src/main/joins/log'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
-import { conflictsOf, createWorktree, mergeWorktree } from '../../src/main/worktrees'
+import { conflictsOf, createWorktree, mergeWorktree, met } from '../../src/main/worktrees'
 import { joinedWords } from '../../src/shared/joins'
 import type { Timeline } from '../../src/shared/time'
 import type { Account, Chat } from '../../src/shared/types'
@@ -180,7 +181,7 @@ export default async function joins10(c: Ctx, only = ''): Promise<void> {
   fs.mkdirSync(root, { recursive: true })
   const waits = Join.waitMs
   try {
-    if (!only || only === 'copies') await copies(c)
+    if (!only || only === 'copies') { await copies(c); await meanwhile(c) }
     if (!only || only === 'job') await parts(c, true)
     if (!only || only === 'plain') await parts(c, false)
     if (!only || only === 'two') await two(c)
@@ -191,6 +192,64 @@ export default async function joins10(c: Ctx, only = ''): Promise<void> {
     hubs.clear()
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }) } catch { /* the next run takes it away */ }
   }
+}
+
+/** Does something at the very moment a joined state is being written down: after it was worked out, before it is taken in. */
+async function whileJoining<T>(work: Promise<T>, does: () => void): Promise<{ r: T; hit: boolean }> {
+  const there = (): string[] => fs.readdirSync(os.tmpdir()).filter((n) => /^ensemble-join-[0-9a-f-]{36}$/.test(n))
+  const before = new Set(there())
+  let over = false
+  let hit = false
+  const end = work.finally(() => { over = true })
+  while (!over && !hit) { if (there().some((n) => !before.has(n))) { hit = true; does() } else await new Promise((r) => setImmediate(r)) }
+  return { r: await end, hit }
+}
+
+/** Somebody saves something in the branch in the middle of it, or has a merge of their own open. */
+async function meanwhile(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const both = (text: string): boolean => /milk: 1/.test(text) && /soup: 6/.test(text)
+  const begin = async (name: string): Promise<{ repo: string; wt: Awaited<ReturnType<typeof createWorktree>> }> => {
+    const repo = shop(name)
+    const wt = await createWorktree({ cwd: repo, taskId: name, title: name, root: path.join(root, 'copies-of') })
+    fs.writeFileSync(path.join(wt.path, 'prices.ts'), add('soup', 6))
+    git(wt.path, 'commit', '-qam', 'There')
+    fs.writeFileSync(path.join(repo, 'prices.ts'), add('milk', 1))
+    git(repo, 'commit', '-qam', 'Here')
+    return { repo, wt }
+  }
+  const a = await begin('meanwhile-open')
+  const one = await whileJoining(mergeWorktree(a.wt, 'Work'), () => { fs.writeFileSync(path.join(a.repo, 'notes.txt'), 'mine, and more\n'); git(a.repo, 'commit', '-qam', 'In between') })
+  same('joins: what somebody saves in the middle of it stays, on the disk and in Git, and both changes are in',
+    [one.hit, one.r.ok, read(a.repo, 'notes.txt'), git(a.repo, 'show', 'main:notes.txt'), both(read(a.repo, 'prices.ts')), git(a.repo, 'status', '--porcelain')], [true, true, 'mine, and more\n', 'mine, and more', true, ''])
+
+  const b = await begin('meanwhile-away')
+  fs.writeFileSync(path.join(b.repo, 'notes.txt'), 'mine, and more\n')
+  git(b.repo, 'commit', '-qam', 'In between')
+  const later = git(b.repo, 'rev-parse', 'HEAD')
+  git(b.repo, 'reset', '-q', '--hard', 'HEAD~1')
+  git(b.repo, 'checkout', '-qb', 'aside')
+  const two = await whileJoining(mergeWorktree(b.wt, 'Work'), () => git(b.repo, 'update-ref', 'refs/heads/main', later))
+  same('joins: the same in a branch nobody has open', [two.hit, two.r.ok, git(b.repo, 'show', 'main:notes.txt'), both(git(b.repo, 'show', 'main:prices.ts'))], [true, true, 'mine, and more', true])
+
+  const d = await begin('meanwhile-late')
+  const m = await met(d.repo, 'main', d.wt.branch)
+  fs.writeFileSync(path.join(d.wt.path, 'notes.txt'), 'the last word\n')
+  git(d.wt.path, 'commit', '-qam', 'One more there')
+  if (m?.is === 'joined') await asOne(d.repo, [], m, 'Work')
+  check('joins: a change that came too late counts as not brought in yet, and is not lost', m?.is === 'joined' && git(d.repo, 'rev-list', '--count', `main..${d.wt.branch}`) === '1' && read(d.repo, 'notes.txt') === 'mine\n')
+
+  const e = await begin('meanwhile-own')
+  git(e.repo, 'checkout', '-qb', 'aside')
+  fs.writeFileSync(path.join(e.repo, 'notes.txt'), 'one way\n')
+  git(e.repo, 'commit', '-qam', 'One way')
+  git(e.repo, 'checkout', '-q', 'main')
+  fs.writeFileSync(path.join(e.repo, 'notes.txt'), 'another way\n')
+  git(e.repo, 'commit', '-qam', 'Another way')
+  try { git(e.repo, 'merge', 'aside') } catch { /* a clash, on purpose */ }
+  fs.writeFileSync(path.join(e.repo, 'notes.txt'), 'half done by hand\n')
+  const r = await mergeWorktree(e.wt, 'Work')
+  check('joins: a merge the person has open themselves is not called off', !r.ok && /middle of a merge/.test(r.error) && read(e.repo, 'notes.txt') === 'half done by hand\n' && has(e.repo, '.git', 'MERGE_HEAD'), JSON.stringify(r))
 }
 
 /** A copy that is brought back into a branch that went on meanwhile. */

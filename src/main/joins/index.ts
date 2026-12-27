@@ -34,19 +34,23 @@ export function gitAt(cwd: string): Git {
   })
 }
 
-export type Met = { is: 'clean'; tree: string } | { is: 'joined'; tree: string; files: JoinedFile[] } | { is: 'apart'; files: string[]; why: Record<string, string> }
+/** The two commits it was worked out from. A branch may move on meanwhile: whoever writes the result down uses these and never the names again. */
+export interface Of { ours: string; theirs: string }
+export type Met = Of & ({ is: 'clean'; tree: string } | { is: 'joined'; tree: string; files: JoinedFile[] } | { is: 'apart'; files: string[]; why: Record<string, string> })
 
 const MOST = 40
 const SHOWN = 60_000
 interface Stage { mode: string; oid: string }
 
-/** What `ours` and `theirs` (two commits) make together. Null: Git could not say. */
-export async function meet(git: Git, ours: string, theirs: string, o: { not?: (file: string) => boolean } = {}): Promise<Met | null> {
+/** What `ours` and `theirs` (two commits, or branches as they are at this moment) make together. Null: Git could not say. */
+export async function meet(git: Git, mine: string, other: string, o: { not?: (file: string) => boolean } = {}): Promise<Met | null> {
+  const [ours, theirs] = await Promise.all([mine, other].map(async (x) => { const r = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${x}^{commit}`]); return r.code === 0 ? r.out.toString('utf8').trim() : '' }))
+  if (!ours || !theirs) return null
   const r = await git(['merge-tree', '--write-tree', '--no-messages', '-z', ours, theirs])
   if (r.code !== 0 && r.code !== 1) return null
   const [tree, ...rows] = r.out.toString('utf8').split('\0')
   if (!/^[0-9a-f]{40,64}$/.test(tree)) return null
-  if (r.code === 0) return { is: 'clean', tree }
+  if (r.code === 0) return { is: 'clean', tree, ours, theirs }
   const at = new Map<string, (Stage | undefined)[]>()
   for (const line of rows) {
     const m = /^(\d+) ([0-9a-f]+) ([123])\t([\s\S]+)$/.exec(line)
@@ -57,7 +61,7 @@ export async function meet(git: Git, ours: string, theirs: string, o: { not?: (f
   }
   const files = [...at.keys()]
   const why: Record<string, string> = {}
-  const apart = (): Met => ({ is: 'apart', files, why })
+  const apart = (): Met => ({ is: 'apart', files, why, ours, theirs })
   if (!files.length || files.length > MOST) return apart()
   for (const [file, s] of at) {
     if (isLock(file)) why[file] = 'a program writes this file'
@@ -118,7 +122,7 @@ export async function meet(git: Git, ours: string, theirs: string, o: { not?: (f
     if ((await git(['update-index', '-z', '--add', '--replace', '--index-info'], { env, input: `${lines.join('\0')}\0` })).code !== 0) return null
     const w = await git(['write-tree'], { env })
     const now = w.out.toString('utf8').trim()
-    return w.code === 0 && now ? { is: 'joined', tree: now, files: out } : null
+    return w.code === 0 && now ? { is: 'joined', tree: now, files: out, ours, theirs } : null
   } finally {
     await fs.promises.rm(index, { force: true }).catch(() => undefined)
     await fs.promises.rm(`${index}.lock`, { force: true }).catch(() => undefined)
@@ -127,12 +131,13 @@ export async function meet(git: Git, ours: string, theirs: string, o: { not?: (f
 
 /**
  * A state both are in, written down as a commit of the two and taken into the folder that has `ours` checked out. Files
- * of the folder that are not saved in Git and would be written over stop it, as with any merge.
+ * of the folder that are not saved in Git and would be written over stop it, as with any merge. So does a branch that
+ * has moved on since the two were put together: nothing is written then, and it has to be done once more.
  */
-export async function asOne(cwd: string, who: string[], tree: string, ours: string, theirs: string, message: string): Promise<{ ok: boolean; out: string; err: string }> {
+export async function asOne(cwd: string, who: string[], two: Of & { tree: string }, message: string): Promise<{ ok: boolean; out: string; err: string }> {
   const git = gitAt(cwd)
   const say = (r: GitSaid): { ok: boolean; out: string; err: string } => ({ ok: r.code === 0, out: r.out.toString('utf8'), err: r.err })
-  const c = say(await git([...who, 'commit-tree', tree, '-p', ours, '-p', theirs, '-m', message]))
+  const c = say(await git([...who, 'commit-tree', two.tree, '-p', two.ours, '-p', two.theirs, '-m', message]))
   return c.ok ? say(await git(['merge', '--ff-only', c.out.trim()])) : c
 }
 

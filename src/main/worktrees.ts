@@ -273,13 +273,19 @@ async function checkedOutAt(root: string, branch: string): Promise<string | null
   return null
 }
 
+const tipOf = async (repo: string, branch: string): Promise<string> => (await runGit(repo, ['rev-parse', '--verify', '--quiet', `${branch}^{commit}`])).out.trim()
+
+/** The person is in the middle of a merge of their own there. It is theirs to end: ours is not begun, and nothing is called off. */
+export const midMerge = async (at: string): Promise<boolean> => (await runGit(at, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).ok
+export const MID_MERGE = 'The project folder is in the middle of a merge of its own. Finish it or call it off there, then try again. Nothing was changed.'
+
 /**
  * Brings the task's branch back into the branch it came from. Checks for conflicts first and
  * changes nothing when there are any. Where the base branch is checked out (usually the project
  * folder) it is merged there, so that folder shows the work at once; otherwise the branch is
  * moved in git alone.
  */
-export async function mergeWorktree(wt: TaskWorktree, message: string): Promise<MergeResult> {
+export async function mergeWorktree(wt: TaskWorktree, message: string, tries = 3): Promise<MergeResult> {
   await commitLeftovers(wt, `${message} (work left uncommitted)`)
   const two = await met(wt.repo, wt.base, wt.branch)
   const conflicts = two?.is === 'apart' ? two.files : []
@@ -288,10 +294,14 @@ export async function mergeWorktree(wt: TaskWorktree, message: string): Promise<
   const who = await identity(wt.repo)
   const at = await checkedOutAt(wt.repo, wt.base)
   const joined = two.is === 'joined' ? { joined: two.files } : {}
+  // Somebody saved something in one of the two branches meanwhile: put together once more, from where they are now.
+  const again = async (): Promise<boolean> => tries > 1 && (await tipOf(wt.repo, wt.base) !== two.ours || await tipOf(wt.repo, wt.branch) !== two.theirs)
   if (at) {
-    const r = two.is === 'joined' ? await (await import('./joins')).asOne(at, who, two.tree, wt.base, wt.branch, message) : await runGit(at, [...who, 'merge', '--no-ff', '--no-verify', '-m', message, wt.branch])
+    if (await midMerge(at)) return { ok: false, error: MID_MERGE }
+    const r = two.is === 'joined' ? await (await import('./joins')).asOne(at, who, two, message) : await runGit(at, [...who, 'merge', '--no-ff', '--no-verify', '-m', message, wt.branch])
     if (!r.ok) {
       await runGit(at, ['merge', '--abort'])
+      if (two.is === 'joined' && await again()) return mergeWorktree(wt, message, tries - 1)
       const why = `${r.err}\n${r.out}`.trim().split('\n').filter(Boolean)
       return { ok: false, error: /would be overwritten|local changes/i.test(why.join(' ')) ? `The project folder has changes of its own to the same files that are not committed. Commit or put them aside first, then merge.` : `git refused the merge: ${why.pop() || 'unknown error'}` }
     }
@@ -299,12 +309,12 @@ export async function mergeWorktree(wt: TaskWorktree, message: string): Promise<
   }
   // The base branch is not checked out anywhere: write the merge commit and move the branch.
   if (two.is === 'apart') return { ok: false, error: 'git could not prepare the merge.' }
-  const before = (await runGit(wt.repo, ['rev-parse', wt.base])).out.trim()
-  const tip = (await runGit(wt.repo, ['rev-parse', wt.branch])).out.trim()
-  const commit = await runGit(wt.repo, [...who, 'commit-tree', two.tree, '-p', before, '-p', tip, '-m', message])
+  // The commits it was worked out from, not where the branches are by now.
+  const commit = await runGit(wt.repo, [...who, 'commit-tree', two.tree, '-p', two.ours, '-p', two.theirs, '-m', message])
   if (!commit.ok) return { ok: false, error: 'git could not write the merge commit.' }
   const sha = commit.out.trim()
-  const moved = await runGit(wt.repo, ['update-ref', `refs/heads/${wt.base}`, sha, before])
+  const moved = await runGit(wt.repo, ['update-ref', `refs/heads/${wt.base}`, sha, two.ours])
+  if (!moved.ok && await again()) return mergeWorktree(wt, message, tries - 1)
   if (!moved.ok) return { ok: false, error: 'The base branch moved while merging. Try again.' }
   return { ok: true, sha, how: 'ref', ...joined }
 }
