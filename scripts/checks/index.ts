@@ -3,6 +3,7 @@
 import type { Checks } from './ctx'
 import integrity from './integrity'
 import { held as buttonHeld, rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
+import { rules as stayRules, engine as stayEngine, whole as stayWhole } from './stay100'
 import details10 from './details10'
 import codexsave100 from './codexsave100'
 import known100 from './known100'
@@ -436,6 +437,9 @@ export const CHECKS: [string, Checks][] = [
   ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
   ['button100: a step reaches nothing, starts nothing and changes nothing of the project', buttonHeld],
   ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
+  ['stay100: what a page was made from, and what is unlike the last time', stayRules],
+  ['stay100: made anew when the source changes, and never a wrong page that says it is current', stayEngine],
+  ['stay100: from a finished job to a page that stays true, a source that changed, and the repair', stayWhole],
   ['points100: a larger job is held to points that are proven', points100],
   ['repair100: a failed check repairs itself and done means proven', repair100],
   ['proof100: the self-repair as real models met it and a hand-over in one line', proof100],

@@ -233,6 +233,9 @@ import { Wishes } from './wishes'
 import { wishFence, wishHost, wishTools } from './wishes/hub'
 import { Buttons } from './buttons'
 import { buttonsHost, pressByClock } from './buttons/hub'
+import type { StaySource } from '../shared/stay'
+import { Stay } from './stay'
+import { stayFrom, stayHost } from './stay/hub'
 import { noteSections, type NotesInput } from './saver/notes'
 import { askCopy, keptSince, KeepWarm, LARGE as LARGE_REST } from './saver/warm'
 import { demoSpendHistory, Spend } from './spend'
@@ -731,6 +734,8 @@ export class Hub implements SessionHost {
   readonly saver: HubSaver
   /** Finished jobs kept as a button (src/main/buttons). */
   readonly buttons: Buttons
+  /** Pages and tables that are made anew when their source changes (src/main/stay). */
+  readonly stay: Stay
   /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
@@ -1080,7 +1085,7 @@ export class Hub implements SessionHost {
       trace: (chatId, rec) => this.tracer.guard(chatId, rec as Parameters<Tracer['guard']>[1]),
     })
     this.watchGate = fallbackGate({ file: this.file('watch-caps.json'), now: () => Date.now(), accounts: () => this.watchAccounts() })
-    this.buttons = new Buttons(buttonsHost({
+    const kept = buttonsHost({
       hub: this,
       dataDir: this.dataDir,
       demo: host.demo,
@@ -1094,6 +1099,23 @@ export class Hub implements SessionHost {
       unattended: (chat) => this.guard.unattended(chat),
       items: (id) => this.sessionsOf(id).flatMap((s) => s.items),
       emit: (ev) => this.emit(ev),
+    })
+    this.buttons = new Buttons({ ...kept, other: (chatId, agentId, button, files) => this.stay.take(chatId, agentId, button, files) })
+    this.stay = new Stay(stayHost({
+      kept,
+      emit: (ev) => this.emit(ev),
+      ended: (chatId, agentId, said) => this.stay.turnEnded(chatId, agentId, said),
+      session: (chatId, agentId) => {
+        const chat = this.chats.get(chatId)
+        const a = this.accounts.get(agentId)
+        return chat && a && !a.spawned?.gone && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) ? this.session(chat, a) : undefined
+      },
+      wants: (session) => this.wants(session, 'keep_button'),
+      remade: (chatId, file) => void this.results.remade(chatId, file).then(() => this.things.again(chatId)).catch(() => undefined),
+      say: (title, body, chatId) => {
+        if (this.host.isFocused()) this.emit({ type: 'toast', level: 'info', text: `${title}. ${body}` })
+        else if (this.settings.notifications) this.host.notify(title, body, { chatId })
+      },
     }))
     this.watches = new Watches({
       dataDir: this.dataDir,
@@ -1253,6 +1275,7 @@ export class Hub implements SessionHost {
       },
       held: (chat) => this.points.open(chat.id),
       points: (chat) => this.points.next(chat),
+      rested: (chatId) => this.things.again(chatId),
       over: (session, title, body) => {
         this.clockwork.turnEnd(session, true)
         this.pace.turnEnd(session.chat, session.account.id, 'done', false)
@@ -5337,6 +5360,18 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.need(o.chatId)
     if (this.guard.unattended(chat)) return { ok: false, why: 'Nobody is watching this chat, so no button is made in it.' }
     return this.buttons.keep({ chatId: chat.id, agentId: o.accountId, turnId: o.turnId, cwd: chat.cwd, name: chat.title, replaces: o.replaces })
+  }
+
+  /** What a finished job could be kept up to date from: what it read and what it made. Null where there is nothing. */
+  stayOffer(o: { chatId: string; turnId: string; made: string[] }): { reads: StaySource[]; made: string[] } | null {
+    const chat = this.need(o.chatId)
+    return this.guard.unattended(chat) ? null : stayFrom(this.sessionsOf(chat.id).flatMap((s) => s.items), o.turnId, chat.cwd, o.made)
+  }
+
+  keepCurrent(o: { chatId: string; accountId: string; turnId: string; made: string[] }): { ok: true; id: string } | { ok: false; why: string } {
+    const from = this.stayOffer(o)
+    if (!from) return { ok: false, why: 'What it was made from is not known any more.' }
+    return this.stay.keep({ chatId: o.chatId, agentId: o.accountId, turnId: o.turnId, cwd: this.need(o.chatId).cwd, ...from })
   }
 
   /** A finding handed to the team: a new chat in Verified, with a goal kept small (3 rounds, 30 minutes). */
@@ -11369,6 +11404,7 @@ ${task.brief}`.slice(0, 3000)
     this.reviewer.dispose()
     this.watches.dispose()
     this.buttons.dispose()
+    this.stay.dispose()
     this.own.dispose()
     this.nowRunning.dispose()
     this.clockwork.dispose()

@@ -1450,6 +1450,8 @@ export type HubEvent =
   | { type: 'watches'; watches: import('./watches').Watch[] }
   /** The kept buttons: made, pressed, at a step, done (src/shared/button.ts). */
   | { type: 'buttons'; buttons: import('./button').ButtonCard[] }
+  /** What is kept up to date: made anew, stopped, current (src/shared/stay.ts). */
+  | { type: 'stays'; stays: import('./stay').StayCard[] }
   /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
   | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
@@ -2058,6 +2060,14 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */
   githubItem(q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }): Promise<import('./github').GhItem>
+  /** Pages and tables kept up to date. Each change also arrives as a `stays` event. */
+  stays(): Promise<import('./stay').StayCard[]>
+  /** What a finished job read and made, when it can be kept up to date. */
+  stayOffer(o: { chatId: string; turnId: string; made: string[] }): Promise<{ reads: import('./stay').StaySource[]; made: string[] } | null>
+  keepCurrent(o: { chatId: string; accountId: string; turnId: string; made: string[] }): Promise<{ ok: true; id: string } | { ok: false; why: string }>
+  checkStay(id: string): Promise<void>
+  repairStay(id: string): Promise<{ ok: true } | { ok: false; why: string }>
+  removeStay(id: string): Promise<void>
   /** Jobs kept as a button. Each change also arrives as a `buttons` event. */
   buttons(): Promise<import('./button').ButtonCard[]>
   /** Asks the agent that did a finished job for its steps. `replaces`: the button this one takes the place of. */
