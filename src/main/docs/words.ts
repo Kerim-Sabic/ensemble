@@ -19,7 +19,8 @@ const KIND = new Set('quickly quick fast soon long lange schnell teuer expensive
 export function stem(w: string): string {
   if (/\d/.test(w) || w.length < 4) return w
   let s = w
-  if (s.length > 7 && /^ge.+[tn]$/.test(s)) s = s.slice(2)
+  // "geprüft" is "prüfen"; a "Gericht" is no "richten".
+  if (/^ge(?!richt|wicht|dicht|sicht|rucht|biet|schaft|setz|halt)(?:.{4,}t|.{5,}n)$/.test(s)) s = s.slice(2).replace(/(?<=.{4})t$/, '')
   // "abzuschließen", "abgeschlossen": the verb is "abschließen".
   s = s.replace(/^(ab|an|auf|aus|ein|vor|zuruck)(?:zu(?=.{5,}n$)|ge(?=.{4,}[tn]$))/, '$1').replace(/ies$/, 'y').replace(/(?<=.{5})(?:ungen|ung|ments?|ings?)$/, '')
   // Until nothing more comes off, so that a word and its longer forms end up the same.
@@ -100,7 +101,7 @@ function halves(w: string, v: Vocabulary): [string, string] | null {
     const back = w.slice(i), known = (x: string): boolean => v.has(stem(x)) || same(stem(x)).length > 0
     if (!known(back)) continue
     for (const front of [w.slice(0, i), ...['s', 'n', 'es', 'en'].filter((j: string) => w.slice(0, i).endsWith(j)).map((j) => w.slice(0, i - j.length))]) {
-      if (front.length < 3 || !known(front)) continue
+      if (front.length < 3 || STOP.has(front) || !known(front)) continue
       const score = Math.min(front.length, back.length) + (v.has(stem(front)) ? 1 : 0)
       if (score > most) { most = score; best = [front, back] }
     }
