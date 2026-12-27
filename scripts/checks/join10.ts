@@ -9,6 +9,7 @@ import { Hub } from '../../src/main/hub'
 import { Engine } from '../../src/main/engine'
 import { Join, quickChecks } from '../../src/main/engine/join'
 import type { EngineHost } from '../../src/main/engine/part'
+import { engineHost } from './engine-host'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
 import { createWorktree } from '../../src/main/worktrees'
@@ -206,11 +207,11 @@ async function killed(c: Ctx): Promise<void> {
     const acc = { id: 'a', name: 'Ada', enabled: true, provider: 'claude' } as Account
     const tasks: Task[] = []
     let engine!: Engine
-    const host = new Proxy({
-      dataDir: path.join(root, `${id}-data`), demo: true, emit: () => {}, chat: () => chat, chats: () => [chat], lead: () => acc, account: () => acc, baseOf: (x: string) => x, tasks: () => tasks,
+    const host = engineHost({
+      dataDir: path.join(root, `${id}-data`), chat: () => chat, chats: () => [chat], lead: () => acc, account: () => acc, baseOf: (x: string) => x, tasks: () => tasks,
       rights: () => ({ permission: 'auto', accounts: ['a'], folder: repo }), cut: () => [], saveTask: () => true, wake: () => true, now: () => ({ repairing: false }),
       times: () => null, next: () => {}, bringIn: async (_c: unknown, _a: unknown, w: () => Promise<string[] | null>) => w(),
-    } as Partial<EngineHost>, { get: (t, k) => (k in t ? t[k as keyof typeof t] : () => undefined) }) as EngineHost
+    } as unknown as Partial<EngineHost> & Pick<EngineHost, 'dataDir'>)
     const boot = (): Join => {
       engine = new Engine(true, host)
       const join = new Join(engine, () => [], io)
