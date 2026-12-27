@@ -93,7 +93,7 @@ import { readMark, signedInAs, StartupSeen } from './startup'
 import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { KeptCopies } from './safe/kept'
-import { beforeTool, SafeGuard } from './safe/guard'
+import { afterTool, beforeTool, SafeGuard } from './safe/guard'
 import { changeFilesTool, finishEdits, type Change } from './safe/edits'
 import { editRules } from './engine/shell-rights'
 import { Outbox } from './safe/outbox'
@@ -213,7 +213,8 @@ import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
-import { coveredBy } from './code/covers'
+import { AfterStep, ORDER, stepOf, type AfterCall } from './after-step'
+import { testsPart } from './code/covers'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { costOf } from '@shared/prices'
@@ -2687,7 +2688,7 @@ export class Hub implements SessionHost {
     const textOnly = session.jsonOnly || session.briefReply
     const tools = textOnly || group ? [] : this.givenTo(session, this.everyTool(session, model || effective?.value))
     // ChatGPT's program asks here before each step; the others can ask by themselves (RuntimeHost.before).
-    const beforeUrl = account.provider === 'chatgpt' && !textOnly && !group && !this.host.demo && !this.guard.unattended(chat) ? this.toolServer.register(session.key + BEFORE, [beforeTool(host)]) : undefined
+    const beforeUrl = account.provider === 'chatgpt' && !textOnly && !group && !this.host.demo && !this.guard.unattended(chat) ? this.toolServer.register(session.key + BEFORE, [beforeTool(host), afterTool(host)]) : undefined
     const toolsUrl = !textOnly && !group && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = !textOnly && !group && (account.provider === 'claude' || !!toolsUrl)
     this.sessionTools.set(session.key, hasTools)
@@ -8938,16 +8939,14 @@ ${task.brief}`.slice(0, 3000)
     return stop.aborted ? 'This work was stopped.' : null
   }
 
-  private readonly testsTold = new WeakMap<object, Set<string>>()
-  /** The tests that cover a file an agent has just changed; once for each file in a reply. */
-  async edited(session: AgentSession, file: string, turn: object): Promise<string> {
+  /** What the app adds to the answer of an edit or a command. Each part has its own file and its place in ORDER. */
+  private readonly afterStep = new AfterStep((line) => console.error(line)).add(
+    { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
+    { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
+  )
+  after(session: AgentSession, calls: AfterCall[], turn: object, signal?: AbortSignal, team = false): Promise<string> {
     const root = this.folderOf(session)
-    const full = path.resolve(root, file)
-    const told = this.testsTold.get(turn) || new Set<string>()
-    this.testsTold.set(turn, told)
-    if (told.has(full)) return ''
-    told.add(full)
-    return coveredBy(this.map, root, [full])
+    return this.afterStep.words({ chatId: session.chat.id, agentId: session.account.id, root, turn, team, ...stepOf(calls, root) }, signal)
   }
 
   private undoQuiet(chatId: string): boolean {
@@ -9785,7 +9784,7 @@ ${task.brief}`.slice(0, 3000)
       tools.push(changeFilesTool({
         root: () => this.folderOf(session), dataDir: this.dataDir,
         may: (root, list, signal) => this.mayChange(session, root, list, signal),
-        after: async (root, files) => [this.safe.others({ chatId: chat.id, agentId: session.account.id }, files.map((f) => path.resolve(root, f))), await coveredBy(this.map, root, files)].filter(Boolean).join(' '),
+        after: (_root, files) => this.after(session, [{ tool: 'Edit', input: { changes: files.map((f) => ({ path: f })) } }], session.turnSignal, session.turnSignal, true),
       }))
     }
     const vault = this.vault?.exists ? this.vault : null
@@ -10839,6 +10838,10 @@ ${task.brief}`.slice(0, 3000)
       },
       gate: (who) => this.guard.gateFor(who.chatId, who.agentId),
       reach: (who, command, cwd) => this.reach(who.chatId, who.agentId, command, cwd),
+      after: async (who, call) => {
+        const s = this.sessions.get(`${who.chatId}:${who.agentId}`)
+        return s ? this.after(s, [{ tool: 'Bash', ...call, input: { command: call.command } }], s.turnSignal, undefined, true) : ''
+      },
       waitsFor: (who, what) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.inform({ waitsFor: what.length ? what : undefined }),
       runtime: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.program ?? null,
       begin: (chatId, taskId, note) => {

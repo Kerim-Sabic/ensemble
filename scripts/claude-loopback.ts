@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { ClaudeRuntime } from '../src/main/providers/claude'
+import type { AfterCall } from '../src/main/after-step'
 import type { RuntimeEvent, RuntimeOptions, TeamTool } from '../src/main/providers/types'
 
 const binary = process.env.ENSEMBLE_CLAUDE || path.resolve('node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe')
@@ -169,20 +170,24 @@ const parts: Record<string, () => Promise<void>> = {
   /** Every step is put to the app first, at Full access too; a no holds it, and after a change the agent hears of the tests. */
   async before() {
     const asked: string[] = []
+    const heard: AfterCall[] = []
     const agent: Agent = new Agent({ briefing: 'B', permission: 'full', host: {
       emit: (e: RuntimeEvent) => { agent.events.push(e) }, askPermission: async () => ({ decision: 'allow' }), askQuestion: async () => null,
       before: async (c: { tool: string; input: unknown }) => { asked.push(c.tool); return JSON.stringify(c.input).includes('held') ? { no: 'It waits in the tray.' } : { tell: 'Ana is at price.ts too.' } },
-      edited: async (f: string) => (/price\.ts$/.test(f) ? 'Tests that cover price.ts: price.test.ts.' : ''),
+      after: async (calls: AfterCall[]) => { heard.push(...calls); return calls.some((c) => JSON.stringify(c.input).includes('price.ts')) ? 'Tests that cover price.ts: price.test.ts.' : calls.some((c) => c.failed) ? 'It failed: known.' : '' },
     } as unknown as RuntimeOptions['host'] })
     const [good, bad] = ['price.ts', 'held.ts'].map((n) => path.join(work, n))
-    plan = [{ tool: 'Write', input: { file_path: good, content: 'one' } }, { tool: 'Write', input: { file_path: bad, content: 'two' } }, { tool: 'Bash', input: { command: 'echo held > held.ts', description: 'x' } }, {}]
+    plan = [{ tool: 'Write', input: { file_path: good, content: 'one' } }, { tool: 'Write', input: { file_path: bad, content: 'two' } }, { tool: 'Bash', input: { command: 'echo held > held.ts', description: 'x' } }, { tool: 'Bash', input: { command: 'echo out; echo wrong >&2; exit 3', description: 'x' } }, { tool: 'Read', input: { file_path: good } }, {}]
     const all = await agent.say('Write them')
     agent.runtime.dispose()
-    assert.deepEqual(asked, ['Write', 'Write', 'Bash'], 'each step is put to the app')
+    assert.deepEqual(asked, ['Write', 'Write', 'Bash', 'Bash'], 'each step is put to the app')
     assert.deepEqual([fs.readFileSync(good!, 'utf8'), fs.existsSync(bad!)], ['one', false], 'what the app holds is not done')
     assert.ok(all[1]!.text.includes('Tests that cover price.ts: price.test.ts.'), 'the agent hears which tests cover it')
     assert.ok(all[1]!.text.includes('Ana is at price.ts too.'), 'words beside a step reach it, and the step was taken')
     assert.ok(all[2]!.text.includes('It waits in the tray.'), 'and why a step was held')
+    assert.deepEqual(heard.map((c) => [c.tool, c.failed]), [['Write', false], ['Bash', true]], 'every edit and command that ran is put to it afterwards too, and nothing else')
+    assert.ok(/out[\s\S]*wrong/.test(heard.at(-1)!.output!), 'with what it said')
+    assert.ok(all[4]!.text.includes('It failed: known.'), 'words after a failed command reach it')
   },
   /** Two folders, one system prompt: a new chat elsewhere reads what the last one wrote. The folder comes with the first message. */
   async folders() {

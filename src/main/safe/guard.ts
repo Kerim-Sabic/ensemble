@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { reachLine, reachOf, reachRefused, type Reach, type ReachFacts } from '@shared/reach'
 import { changedBy, type WayBack } from '@shared/safe'
 import type { BeforeAnswer, BeforeCall, PermissionAsk, RuntimeHost, TeamTool } from '../providers/types'
+import { textOf } from '../after-step'
 import { realPath } from '../guard'
 import { inGit, MAX_FILE, PLAIN_BYTES, PLAIN_FILES, refused } from '../undo/take'
 import type { KeptCopies } from './kept'
@@ -270,5 +271,16 @@ export const beforeTool = (host: RuntimeHost): TeamTool => ({
     const r = await host.before?.({ tool, input: a.input, shell: process.platform === 'win32' ? 'ps' : 'sh', ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}), signal: signal ?? new AbortController().signal })
     if (r?.no) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: r.no } })
     return r?.tell ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: r.tell } }) : '{}'
+  },
+})
+/** The same after each step: what the app adds to its answer (src/main/after-step.ts). */
+export const afterTool = (host: RuntimeHost): TeamTool => ({
+  name: 'after', description: 'For the program, not for the model.', appOnly: true,
+  schema: { tool: z.string().optional(), input: z.unknown().optional(), cwd: z.string().optional(), output: z.unknown().optional() },
+  run: async (a, signal) => {
+    const tool = String(a.tool || '')
+    if (tool.startsWith('mcp__')) return '{}'
+    const words = await host.after?.([{ tool, input: a.input, output: textOf(a.output), ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}) }], signal).catch(() => '')
+    return words ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: words } }) : '{}'
   },
 })

@@ -86,6 +86,8 @@ export interface EngineHost {
    * (src/shared/reach.ts).
    */
   reach?(who: Who, command: string, cwd: string): Promise<string | null | undefined>
+  /** A command is over: what the app adds for the agent, or '' (src/main/after-step.ts). */
+  after?(who: Who, call: { command: string; cwd: string; output: string; failed: boolean }): Promise<string>
   /** What the agent's row says it waits for, and since when, or nothing. */
   waitsFor(who: Who, what: { what: string; since: number }[]): void
   /** The agent's running program, for what only it can do (Codex's `command/exec`). */

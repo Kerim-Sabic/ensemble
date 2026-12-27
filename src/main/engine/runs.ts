@@ -71,6 +71,8 @@ interface Live extends Saved {
   still?: { start?: Tracked | null; end?: Promise<Tracked | null> }
   /** Its last state is final and its process gone. */
   closed?: boolean
+  /** What the app adds to its result; undefined: not looked yet. */
+  words?: string
   waiters: Set<() => void>
   /** Someone in a `run` call waits for it, who gets the result there. */
   held: number
@@ -236,6 +238,7 @@ export class Runs implements RunsPart {
     await this.until(x, wait * 1000, signal, () => over(x.run) || !!x.passed)
     if (over(x.run) && !signal?.aborted) {
       this.told(x)
+      await this.addWords(x)
       return this.say(x)
     }
     return `${x.run.id}: ${this.standingOf(x)}. You are called when it ends. Do something else now, or end your reply; do not sleep or ask for it again and again.`
@@ -846,6 +849,8 @@ export class Runs implements RunsPart {
       if (this.host.busy(who)) continue
       const owed = !!taskId
       const ended = list.filter((x) => over(x.run))
+      // What the app has to add comes with the call; it is there in a moment.
+      if (this.host.after && ended.some((x) => x.words === undefined)) { void Promise.all(ended.map((x) => this.addWords(x))).then(() => this.wind()); continue }
       const text = ended.length ? calledWith(ended.map((x) => this.said(x)), owed) : stillGoing(this.said(list[0]!), owed)
       const now_ = ended.length ? ended : [list[0]!]
       // Before the call: the reply may begin within it.
@@ -874,9 +879,17 @@ export class Runs implements RunsPart {
 
   // ───────────── words ─────────────
 
+  /** What the app adds to its result, once (src/main/after-step.ts). */
+  private async addWords(x: Live): Promise<void> {
+    if (x.words !== undefined) return
+    const { command, cwd, state, code, by } = x.run
+    const words = state !== 'ended' || !this.host.after ? '' : await this.host.after(whoOf(this.chatOf(x), by), { command, cwd, output: tailOf(this.folder(x)).text, failed: code !== 0 }).catch(() => '')
+    x.words ??= words
+  }
+
   private said(x: Live, lines = TAIL_LINES): Said {
     const dir = this.folder(x)
-    return { run: x.run, tail: x.t ? lastLines(tailOf(dir).text, lines) : '', file: path.join(dir, 'out.log'), why: x.run.state === 'queued' ? x.why ?? this.why : x.why }
+    return { run: x.run, tail: x.t ? lastLines(tailOf(dir).text, lines) : '', file: path.join(dir, 'out.log'), why: x.run.state === 'queued' ? x.why ?? this.why : x.why, words: x.words }
   }
   private say(x: Live, lines?: number): string {
     return report(this.said(x, lines))

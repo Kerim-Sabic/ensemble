@@ -175,8 +175,8 @@ export interface SessionHost {
   engine?: { shell(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined }
   /** Asked before a step that could leave, reach far or not be put back (src/main/safe/guard.ts). */
   before?(session: AgentSession, call: import('./providers/types').BeforeCall): Promise<import('./providers/types').BeforeAnswer>
-  /** The tests that cover a file it has just changed; said once for each file in a reply (src/main/code/covers.ts). */
-  edited?(session: AgentSession, file: string, turn: object): Promise<string>
+  /** What the app adds to the answer of an edit or a command (src/main/after-step.ts). */
+  after?(session: AgentSession, calls: import('./after-step').AfterCall[], turn: object, signal?: AbortSignal): Promise<string>
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
   waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
@@ -1360,7 +1360,7 @@ export class AgentSession implements RuntimeHost {
       },
       shell: call => this.host.engine?.shell(this, call),
       before: call => lifetime.aborted ? Promise.resolve({ no: 'This work was stopped.' }) : this.host.before?.(this, call) ?? Promise.resolve(null),
-      edited: file => lifetime.aborted ? Promise.resolve('') : this.host.edited?.(this, file, lifetime) ?? Promise.resolve(''),
+      after: (calls, signal) => lifetime.aborted ? Promise.resolve('') : this.host.after?.(this, calls, lifetime, signal ? AbortSignal.any([signal, lifetime]) : lifetime) ?? Promise.resolve(''),
     }
   }
 
