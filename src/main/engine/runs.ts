@@ -426,8 +426,9 @@ export class Runs implements RunsPart {
 
   // ───────────── how many agents ─────────────
 
+  /** How many a chat may have. How many are at work at once is another matter: the rest wait in line (holdTask). */
   agents(): number {
-    return this.computer.agents()
+    return this.computer.live()
   }
 
   private atWork(): number {
@@ -437,12 +438,14 @@ export class Runs implements RunsPart {
 
   holdTask(task: Task, _job: Job | null, note?: string): boolean {
     const key = `${task.chatId}:${task.to}`
+    // Tasks are numbered in each chat: "t3" alone is one in every chat.
+    const mine = `${task.chatId}:${task.id}`
     if (this.atWork() < this.computer.agents()) {
-      this.tasks.delete(task.id)
+      this.tasks.delete(mine)
       this.begun.set(key, now())
       return false
     }
-    this.tasks.set(task.id, { chatId: task.chatId, taskId: task.id, note })
+    this.tasks.set(mine, { chatId: task.chatId, taskId: task.id, note })
     this.wind()
     return true
   }
@@ -776,15 +779,15 @@ export class Runs implements RunsPart {
   }
 
   private beginTasks(): void {
-    for (const [id, t] of this.tasks) {
-      const task = this.host.tasks(t.chatId).find((o) => o.id === id)
+    for (const [key, t] of this.tasks) {
+      const task = this.host.tasks(t.chatId).find((o) => o.id === t.taskId)
       if (task?.status !== 'queued') {
-        this.tasks.delete(id)
+        this.tasks.delete(key)
         continue
       }
       if (this.atWork() >= this.computer.agents()) return
-      this.tasks.delete(id)
-      this.host.begin(t.chatId, id, t.note)
+      this.tasks.delete(key)
+      this.host.begin(t.chatId, t.taskId, t.note)
     }
   }
 

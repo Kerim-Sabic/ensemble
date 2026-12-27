@@ -202,6 +202,13 @@ export const limits = (c: Ctx): Promise<void> => clean(async ({ same, check, unt
   s.begun.length = 0
   await until('one may begin', () => s.begun.length > 0)
   same('runner: and begin in their order when one is done', s.begun[0], 'x1')
+  // Tasks are numbered in each chat, so two chats have the same numbers: the one that waits here must not push out the one there.
+  s.atWork = 3
+  s.begun.length = 0
+  const there = { ...task('x2'), chatId: 'c2' }
+  s.runs.holdTask(task('x2'), null)
+  s.runs.holdTask(there, null)
+  same('runner: a task of the same number in another chat waits beside it', [s.runs.lined('c1'), s.runs.lined('c2')], [true, true])
   s.engine.dispose()
 }, c)
 

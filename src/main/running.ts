@@ -32,6 +32,8 @@ const line = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(0, 200)
 
 export class RunningNow {
   private readonly steps = new Map<string, Step>()
+  /** When each step began, for a while after it: one that is left running goes on in the list with the same clock. */
+  private readonly began = new Map<string, number>()
   private readonly timers = new Map<string, { at: number; timer: NodeJS.Timeout }>()
   /** What the window was last told, so that nothing is sent twice. */
   private readonly told = new Map<string, string>()
@@ -47,6 +49,8 @@ export class RunningNow {
         if (this.told.has(session.chat.id)) this.changed(session.chat.id)
         if (ev.parentId || !(HELPERS.has(ev.name) || (SHELL_TOOLS.has(ev.name) && ev.name !== 'BashOutput'))) return
         this.steps.set(ev.id, { id: ev.id, session, helper: HELPERS.has(ev.name), since: Date.now(), ...wordsOf(ev.input) })
+        this.began.set(ev.id, Date.now())
+        if (this.began.size > 200) this.began.delete(this.began.keys().next().value!)
         return this.changed(session.chat.id, SHOWN_AFTER_MS + 20)
       case 'tool-input': {
         const s = this.steps.get(ev.id)
@@ -88,10 +92,14 @@ export class RunningNow {
       for (const j of s.jobs) {
         const waited = this.host.own.waitsOn(s.key, j.id)
         const usual = j.by ? this.usual(s, j.by) : {}
-        out.push({ id: `own:${j.id}`, chatId, by: s.account.id, kind: j.helper ? 'helper' : 'command', what: j.what, since: j.since, ...usual, state: 'running', waited, canPass: waited, canStop: !!s.program?.endJob })
+        out.push({ id: `own:${j.id}`, chatId, by: s.account.id, kind: j.helper ? 'helper' : 'command', what: j.what, since: this.jobSince(j), ...usual, state: 'running', waited, canPass: waited, canStop: !!s.program?.endJob })
       }
     }
     return out.filter((r) => r.state === 'queued' || now - r.since >= SHOWN_AFTER_MS).sort((a, b) => a.since - b.since)
+  }
+
+  private jobSince(j: { by?: string; since: number }): number {
+    return Math.min(j.since, (j.by && this.began.get(j.by)) || j.since)
   }
 
   /** Something about a chat's list may be different, now or in `ms`. */
@@ -117,7 +125,7 @@ export class RunningNow {
       else this.told.delete(chatId)
       this.host.emit({ type: 'running', chatId, list })
     }
-    const young = [...[...this.steps.values()].filter((s) => s.session.chat.id === chatId).map((s) => this.sinceOf(s)), ...this.host.sessions(chatId).flatMap((s) => s.jobs.map((j) => j.since)), ...this.host.runs(chatId).map((r) => r.run.startedAt ?? 0)].filter((t) => now - t < SHOWN_AFTER_MS)
+    const young = [...[...this.steps.values()].filter((s) => s.session.chat.id === chatId).map((s) => this.sinceOf(s)), ...this.host.sessions(chatId).flatMap((s) => s.jobs.map((j) => this.jobSince(j))), ...this.host.runs(chatId).map((r) => r.run.startedAt ?? 0)].filter((t) => now - t < SHOWN_AFTER_MS)
     if (young.length) this.changed(chatId, Math.min(...young) + SHOWN_AFTER_MS - now + 20)
   }
 
