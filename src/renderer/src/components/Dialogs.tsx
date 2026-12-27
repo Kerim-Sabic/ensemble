@@ -13,6 +13,7 @@ import { openWork } from './live/open'
 import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
+import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
 import { STORAGE_WORDS, StoragePanel } from './settings/Storage'
 import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
@@ -663,6 +664,9 @@ export function SettingsDialog() {
           <SRow label="Notifications" keywords="notify alerts desktop ping banner tell me" hint="Tells you when work ends or needs you while you are elsewhere.">
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
           </SRow>
+          <SRow label="Notice sounds" keywords="sound audio chime mute quiet silent beep notice finished needs you" hint="A soft sound with a notice: one when work is finished, another when it needs you.">
+            <Toggle checked={settings.sounds !== false} onChange={(sounds) => { set({ sounds }); if (sounds) chime('done') }} label="Notice sounds" />
+          </SRow>
           {launch && (
             <SRow label="Sound" keywords="audio mute volume noise quiet silent sfx launch sound go crazy" hint="Plays when a Go crazy job starts and fills the screen.">
               <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Sound" />
@@ -1109,17 +1113,18 @@ export function ConfirmDialog() {
   const modal = useStore((s) => (s.modal?.kind === 'confirm' ? s.modal : null))
   const setModal = useStore((s) => s.setModal)
   return (
-    <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.title || ''} description={modal?.body} width={420}>
+    <Modal open={!!modal} onClose={() => setModal(modal?.back ?? null)} title={modal?.title || ''} description={modal?.body} width={420}>
       <div className="flex justify-end gap-2 px-6 pt-4 pb-5">
-        <Button variant="ghost" onClick={() => setModal(null)}>
+        <Button variant="ghost" onClick={() => setModal(modal?.back ?? null)}>
           Cancel
         </Button>
         <Button
           autoFocus
-          className="bg-bad text-white hover:opacity-90"
+          variant={modal?.safe ? 'primary' : undefined}
+          className={modal?.safe ? undefined : 'bg-bad text-white hover:opacity-90'}
           onClick={() => {
             modal?.run()
-            setModal(null)
+            setModal(modal?.back ?? null)
           }}
         >
           {modal?.action}

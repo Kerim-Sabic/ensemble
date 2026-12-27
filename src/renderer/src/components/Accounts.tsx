@@ -3,6 +3,7 @@ import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut
 import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider, type SetupStatus } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { leadOf, useStore } from '@/store'
+import { changeModel } from '@/lib/changeModel'
 import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, effortLabel, tildify, until } from '@/lib/util'
 import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputClass } from './ui'
 import { Orb, UsageBar } from './Orb'
@@ -735,7 +736,7 @@ export function AccountSheet() {
               <div className="divide-y divide-line rounded-[12px] px-3.5 shadow-[inset_0_0_0_1px_var(--line)]">
                 {(models.length > 1 || (status?.state === 'ready' && account.enabled)) && (
                   <Row label="Model">
-                    <Picker value={account.model || ''} options={models} width={280} onChange={(v) => void run(api.updateAccount(account.id, { model: v || null }))}
+                    <Picker value={account.model || ''} options={models} width={280} onChange={(v) => changeModel(account, { model: v || null })}
                       footer={account.enabled && status?.state === 'ready' && <ModelRefresh id={account.id} />} />
                   </Row>
                 )}

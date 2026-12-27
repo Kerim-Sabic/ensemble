@@ -288,6 +288,11 @@ export interface AgentRuntime {
   readonly steersAtStep?: boolean
   interrupt(): Promise<void>
   /**
+   * Whether the program still answers, asked without calling a model, within `ms`. Undefined when it cannot be
+   * asked just now. Runtimes with no such question leave it out; a silent one is then left alone.
+   */
+  answers?(ms: number): Promise<boolean | undefined>
+  /**
    * The person asked for offline work while this turn runs: native media (video review, sound) ends for the rest of
    * the turn at once, and nothing steered in later in the same turn can reopen it. Runtimes without native media
    * need not implement it.

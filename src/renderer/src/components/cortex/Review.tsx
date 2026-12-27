@@ -17,7 +17,7 @@ const KIND: Record<ReviewKind, { label: string; icon: typeof Flag; tone: string 
   unsourced: { label: 'Needs a source', icon: FileQuestion, tone: 'text-warn' },
   stale: { label: 'Stale', icon: Hourglass, tone: 'text-ink-2' },
   expiring: { label: 'Expiring', icon: Hourglass, tone: 'text-warn' },
-  orphans: { label: 'Orphans', icon: Unlink, tone: 'text-ink-3' },
+  orphans: { label: 'Notes without links', icon: Unlink, tone: 'text-ink-3' },
   missing: { label: 'Missing notes', icon: Unlink2, tone: 'text-ink-3' },
 }
 const age = (at: number): string => {
