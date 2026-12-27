@@ -215,7 +215,7 @@ import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
 import { AfterStep, ORDER, stepOf, type AfterCall } from './after-step'
-import { testsPart, usersIn } from './code/covers'
+import { namesPart, testsPart, usersIn } from './code/covers'
 import { Faults, FAULTS_MS } from './faults'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
@@ -8952,12 +8952,14 @@ ${task.brief}`.slice(0, 3000)
       const text = rel && this.map.usable(root) ? await this.map.find(root, '', rel).catch(() => '') : ''
       return usersIn(text).map((f) => path.join(root, f))
     },
+    names: (root, text, file) => this.map.names(root, text, file, 600),
     log: (line) => console.error(line),
   })
   /** What the app adds to the answer of an edit or a command. Each part has its own file and its place in ORDER. */
   private readonly afterStep = new AfterStep((line) => console.error(line)).add(
     { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
     { name: 'faults', order: ORDER.faults, on: 'both', ms: FAULTS_MS, say: (s) => this.faults.say(s) },
+    { name: 'names', order: ORDER.names, on: 'commands', ms: 1800, say: namesPart(() => this.map) },
     { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
   )
   after(session: AgentSession, calls: AfterCall[], turn: object, signal?: AbortSignal, team = false): Promise<string> {

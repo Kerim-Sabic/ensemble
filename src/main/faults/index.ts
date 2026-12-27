@@ -23,6 +23,8 @@ export interface FaultsOptions {
   trusted(chatId: string, root: string): boolean
   /** Files of the project that import this one, both as full paths. */
   users(root: string, file: string): Promise<string[]>
+  /** The right names for a fault that says a package does not have one (src/main/code/packages-say.ts). */
+  names?(root: string, text: string, file: string): Promise<string[]>
   log?(line: string): void
   free?(): number
   restMs?: number
@@ -30,8 +32,8 @@ export interface FaultsOptions {
 }
 
 const REST_MS = 5 * 60_000
-/** What a step waits; the part's own limit is a little more. */
-export const FAULTS_MS = 1000
+/** What a step waits at most: the judging, and a moment for the right names. */
+export const FAULTS_MS = 1600
 const ANSWER_MS = 900
 const BIG = 512 * 1024
 const MOST_USERS = 40
@@ -97,7 +99,9 @@ export class Faults {
       }))
     } finally { clearTimeout(timer) }
     if (!mine.size) this.open.delete(key)
-    return this.words(step.root, found, new Set(due.map((f) => f.file)))
+    const right = this.o.names && found.filter((f) => !/Did you mean/.test(f.text) && /exported member|does not exist (?:on|in) type/.test(f.text)).slice(0, 2)
+      .map((f) => this.o.names!(step.root, f.text, f.file).catch(() => []))
+    return [...this.words(step.root, found, new Set(due.map((f) => f.file))), ...new Set((await Promise.all(right || [])).flat())]
   }
 
   private words(root: string, found: Fault[], own: Set<string>): string[] {

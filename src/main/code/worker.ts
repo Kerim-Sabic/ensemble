@@ -5,6 +5,7 @@ import type { ProjectMapState } from '../../shared/code-map'
 import { folderFor, withoutFolder } from './folder'
 import { projectSignals } from '../project-signals'
 import { stopGit } from './disk'
+import { aboutPackage, namesFor, packagesIn } from './packages-say'
 import type { Pack } from './pack'
 import { Project, prune } from './project'
 
@@ -12,6 +13,7 @@ export type ToMap =
   | { id: number; op: 'warm'; root: string; text?: string }
   | { id: number; op: 'pack'; root: string; text: string; budget?: number; checks?: boolean; coding?: boolean }
   | { id: number; op: 'find'; root: string; question: string; about: string; budget: number }
+  | { id: number; op: 'names'; root: string; text: string; file?: string }
   | { id: number; op: 'settled'; root: string }
   | { op: 'ping' }
   | { op: 'close' }
@@ -77,6 +79,8 @@ port.on('message', (m: ToMap) => {
     if (!at) return send({ id: m.id, pack: null })
     if (left.has(at.root)) return send({ id: m.id, pack: null, text: '' })
     busyWith(at.root)
+    // An error of a package: the project itself need not be known for that.
+    if (m.op === 'names') return send({ id: m.id, text: (await namesFor(at.root, m.text, m.file)).join('\n') })
     const p = of(at.root)
     if (m.op === 'warm') { await p.look(); return send({ id: m.id, state: p.now() }) }
     if (m.op === 'settled') { await p.settled(); return send({ id: m.id, state: p.now() }) }
@@ -89,7 +93,10 @@ port.on('message', (m: ToMap) => {
     // A tool can wait: for the first look too, so its answer is about the files as they are.
     await within(p.look(), 20_000)
     busyWith(at.root)
-    send({ id: m.id, text: p.find(m.question, m.about, m.budget), ms: performance.now() - start })
+    const own = p.find(m.question, m.about, m.budget)
+    // The packages it is built on, as they are installed here.
+    const lib = await within((m.about ? aboutPackage(at.root, m.about) : packagesIn(at.root, m.question)).catch(() => ''), 13_000)
+    send({ id: m.id, text: !lib ? own : /^Nothing in this folder is called/.test(own) ? lib : `${own}\n\n${lib}`, ms: performance.now() - start })
   })().catch(() => send({ id: m.id, pack: null, text: '' }))
 })
 
