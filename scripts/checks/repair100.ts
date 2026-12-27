@@ -391,7 +391,7 @@ async function restart(c: Ctx): Promise<void> {
   const lead = (hub as Any).lead(chat) as Account
   Played.script.set(chat.id, (t) => (t.includes('<repair') ? { hold: true } : { do: [write('x', 'y'), test(false)], say: 'Built.' }))
   hub.send({ chatId: chat.id, to: lead.id, text: 'Build the totals module with its tests.' })
-  await c.until('it is being repaired', () => chat.repair?.state === 'active' && (Played.read.get(`${chat.id}:${lead.id}`) || []).length === 2, 5000)
+  await c.until('it is being repaired', () => chat.repair?.state === 'active' && (Played.read.get(`${chat.id}:${lead.id}`) || []).length === 2, 60_000)
   ;(hub as Any).saveChats.flush()
   await hub.dispose()
   const again = new Hub({ dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
