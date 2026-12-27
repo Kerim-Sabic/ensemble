@@ -38,7 +38,8 @@ export default function checks(c: Ctx): void {
   const f = (more: Partial<StageFacts> = {}): StageFacts => ({ view: 'chat', both: true, held: null, working: false, worth: false, opened: false, result: undefined, seen: 0, sourced: false, touching: false, looking: false, ...more })
   const work = (more: Partial<StageFacts> = {}): StageFacts => f({ working: true, worth: true, ...more })
   c.same('stage: a quick answer leaves the chat alone', [nextStage(f()), nextStage(f({ working: true }))], [null, null])
-  c.same('stage: work of some size opens Live beside the chat, once', [nextStage(work()), nextStage(work({ view: 'sources' })), nextStage(work({ opened: true })), nextStage(work({ view: 'live', opened: true }))], ['live', 'live', null, null])
+  c.same('stage: work of some size opens the bench beside the chat, once', [nextStage(work()), nextStage(work({ view: 'sources' })), nextStage(work({ opened: true })), nextStage(work({ view: 'live', opened: true }))], ['result', 'result', null, null])
+  c.same('stage: an agent that uses a screen is watched in Live', nextStage(work({ screen: true })), 'live')
   const views = ['chat', 'live', 'team', 'flow', 'result', 'sources', 'memory', 'now'] as const
   c.same('stage: while the work goes on the view never changes, whatever arrives', views.map((view) => nextStage(work({ view, opened: true, result: thing('a'), sourced: true }))), views.map(() => null))
   c.same('stage: once it has ended, what was made takes the place of the chat or of Live', [nextStage(f({ result: thing('a') })), nextStage(f({ view: 'live', result: thing('a') })), nextStage(f({ view: 'sources', result: thing('a') }))], ['result', 'result', 'result'])
@@ -48,6 +49,8 @@ export default function checks(c: Ctx): void {
   c.same('stage: whoever is looking at one agent, one moment or one page of Live stays there when the work ends', [nextStage(f({ view: 'live', result: thing('a'), looking: true })), nextStage(f({ view: 'live', sourced: true, looking: true }))], [null, null])
   c.same('stage: nothing moves under a mouse or a caret, or where there is no room', [nextStage(work({ touching: true })), nextStage(work({ both: false })), nextStage(f({ touching: true, result: thing('a') })), nextStage(f({ both: false, result: thing('a') }))], [null, null, null, null])
   c.same('stage: research ends on the pages its answer stands on, unless something was made or the person chose', [nextStage(f({ view: 'live', sourced: true })), nextStage(f({ view: 'live', sourced: true, result: thing('a') })), nextStage(f({ sourced: true })), nextStage(f({ view: 'live', sourced: true, held: 'picked' }))], ['sources', 'result', null, null])
+
+  c.same('stage: the bench with nothing on it gives its room back to an answer, or to the pages it stands on; a thing on it stays', [nextStage(f({ view: 'result', opened: true, answered: true })), nextStage(f({ view: 'result', opened: true, sourced: true })), nextStage(f({ view: 'result', answered: true })), nextStage(f({ view: 'result', opened: true, answered: true, held: 'picked' })), nextStage(f({ view: 'result', opened: true, result: thing('a') }))], ['chat', 'sources', null, null, null])
 
   // ---- saying that something is ready ----
   c.same('stage: a result not yet seen is offered in a line only where no chat is on screen, whose card would show it', [offersResult('live', thing('a'), 0, false), offersResult('live', thing('a'), 0, true), offersResult('result', thing('a'), 0, false), offersResult('live', thing('a'), at, false), offersResult('live', undefined, 0, false)], [true, false, false, false, false])

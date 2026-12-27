@@ -16,7 +16,8 @@ import { firstBytes, serveSite, type Site, SITE_SCHEME, siteFolder, siteParts, s
 export interface Look { jpg: Buffer | null; found?: Finding[]; used?: string[] }
 
 const { desktop: DESK, phone: PHONE } = LOOK_SIZES
-const WIDE = 640
+/** Sharp where it stands large: on the start page it is about this wide. */
+const WIDE = 960
 /** A page that still loads after this long is drawn as far as it got. */
 const LOADED = 5_000
 /** Fonts, pictures and an opening movement get this long to come to rest. */
@@ -445,7 +446,7 @@ async function picture(file: string): Promise<Look | null> {
 }
 
 /**
- * A JPEG 640 wide (none when there is nothing to see) and what is certainly wrong. Throws when it was not ready in time.
+ * A JPEG 960 wide (none when there is nothing to see) and what is certainly wrong. Throws when it was not ready in time.
  * `target` is a file, or the address of a running program. One at a time: whoever calls this waits for the one before.
  */
 export const drawLook = (kind: 'page' | 'app' | 'picture', target: string, bound: string): Promise<Look | null> =>

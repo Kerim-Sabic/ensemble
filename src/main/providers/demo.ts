@@ -347,10 +347,10 @@ export class DemoRuntime implements AgentRuntime {
     await this.think('One page, from what was said. Gaps where a fact is missing.', 500)
     const made = writeFirst(this.o.cwd, ask)
     if (!made) return this.said('This is the demo, and it has nothing prepared for that sentence. With your own account, your team would start on it now.')
-    this.firstTitle = made.example.title
+    this.firstTitle = made.example.name
     await this.tool('Write', { file_path: made.file, content: made.html }, 'File created', 900)
-    await this.call('show_result', { title: made.example.title, path: made.file, note: 'A first version' })
-    return this.said(`“${made.example.title}” is ready beside this chat. It is an example that was written beforehand.\n\n${made.example.check} Say what should be different, or click it in the page.`)
+    await this.call('show_result', { title: made.example.name, path: made.file, note: 'A first version' })
+    return this.said(`It is ready beside this chat. This is an example that was written beforehand.\n\n${made.example.check} Say what should be different, or click it in the page.`)
   }
 
   /** Spots the person pointed at in the page on show: the page is really changed. Null when the message has none. */

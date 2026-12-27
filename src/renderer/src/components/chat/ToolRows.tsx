@@ -186,7 +186,7 @@ export const ThinkingRow = memo(function ThinkingRow({ item }: { item: ThinkingI
   const has = !!text.trim()
   const label = item.streaming ? 'Thinking' : item.durationMs && item.durationMs >= 1000 ? `Thought for ${duration(item.durationMs)}` : 'Thought'
   return (
-    <div>
+    <div data-on-bench={item.streaming || open ? undefined : ''}>
       <button
         onClick={() => has && setOpen((o) => !o)}
         className={cn('group/row -mx-1.5 flex h-7 w-[calc(100%+12px)] items-center gap-2 rounded-[7px] px-1.5 text-left text-[13px]', has && 'hover:bg-hover')}

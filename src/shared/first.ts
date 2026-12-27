@@ -11,6 +11,8 @@ export interface FirstExample {
   /** What the person would type. */
   ask: string
   title: string
+  /** What it is, as it is spoken of: "Your letter to the landlord is ready". */
+  name: string
   lede: string
   parts: { head?: string; lines: string[] }[]
   /** What stays for the person to do. */
@@ -23,6 +25,7 @@ export const FIRST_EXAMPLES: FirstExample[] = [
     key: 'letter',
     ask: 'Write a letter to my landlord. The heating has been broken for two weeks.',
     title: 'The heating does not work',
+    name: 'Letter to the landlord',
     lede: 'From [your name], [your address], on [date]',
     parts: [{
       lines: [
@@ -40,6 +43,7 @@ export const FIRST_EXAMPLES: FirstExample[] = [
     key: 'dinners',
     ask: 'Plan seven dinners for two people, with a shopping list.',
     title: 'Seven dinners for two',
+    name: 'Dinner plan',
     lede: 'Quick on weekdays, more time at the weekend',
     parts: [
       {
@@ -70,6 +74,7 @@ export const FIRST_EXAMPLES: FirstExample[] = [
     key: 'invitation',
     ask: 'Make an invitation to my birthday that I can print.',
     title: 'You are invited',
+    name: 'Birthday invitation',
     lede: 'To a birthday, with cake and good company',
     parts: [{
       lines: [
@@ -139,7 +144,7 @@ export function usedUp(u: AccountUsage | undefined, now: number, clock: (ms: num
 export const FIRST_NOTE = `<first-request>
 This is the first thing this person ever asks here. They may never have worked with an AI. What follows is their own sentence.
 - Have a first version on show within about three minutes. Do it yourself: start nobody else, and ask nothing first unless nothing at all can be made without the answer.
-- Whatever can be read or looked at (a letter, a plan, a list, an invitation, a comparison, a small tool) becomes one web page in a new file with a name of its own in this folder: it works offline, prints well, reads well on a phone, and its text can be selected. Put it on show with show_result. A question gets its answer in the chat instead. Work on their own files or code is done the usual way.
+- Whatever can be read or looked at (a letter, a plan, a list, an invitation, a comparison, a small tool) becomes one web page in a new file with a name of its own in this folder: it works offline, prints well, reads well on a phone, and its text can be selected. Put it on show with show_result, under a title that says what it is, such as "Letter to the landlord". A question gets its answer in the chat instead. Work on their own files or code is done the usual way.
 - Write in the language of their sentence. Use only what they told you. Where a fact is missing leave a clear gap such as [your name]. Make up no names, dates, prices, addresses or sources, and look up what has to be true.
 - Finish with two or three short sentences: what it is, what they should check or fill in, and that they can say what should be different. No file names, no commands, no words from programming.
 </first-request>

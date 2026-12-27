@@ -857,6 +857,7 @@ function registerIpc(): void {
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
     homeFacts: (cwd: string, recent?: string[]) => hub.next.home(String(cwd || ''), Array.isArray(recent) ? recent.map(String).slice(0, 12) : []),
+    things: (ids?: string[]) => hub.things.of(Array.isArray(ids) ? ids.map(String) : undefined),
     dismissNextStep: (id: string) => hub.next.dismiss(String(id || '')),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
     olderClips: async (chatId: string, noticeId: string) => hub.olderClips(String(chatId), String(noticeId)),

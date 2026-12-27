@@ -81,7 +81,7 @@ const checks: Checks = async (c) => {
       await c.until('the first turn begins', () => !quiet())
       await c.until('and is over', quiet, 30_000)
       const { shown: all } = await hub.results.state(chat.id)
-      same('one page is on show, by its own name', all.map((s) => s.title), [FIRST_EXAMPLES[0].title])
+      same('one page is on show, by its own name', all.map((s) => s.title), [FIRST_EXAMPLES[0].name])
       const shown = all[0]
       const file = shown.full!
       check('the page is there, marked as an example, with its own look', fs.readFileSync(file, 'utf8').includes('Example. Written beforehand') && fs.existsSync(path.join(path.dirname(file), 'first.css')))
