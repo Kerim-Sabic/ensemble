@@ -2,7 +2,7 @@
 // one menu with words. It is the same row at every width; what gives way first is the dim text, never a control.
 import type { ReactNode } from 'react'
 import { DropdownMenu } from 'radix-ui'
-import { Check, ChevronDown, Copy, ExternalLink, FolderOpen, Globe, GlobeLock, MessageSquarePlus, Monitor, MoreHorizontal, MousePointer2, MoveHorizontal, RotateCw, Smartphone, Square, Tablet, TriangleAlert } from 'lucide-react'
+import { Check, ChevronDown, Copy, ExternalLink, FolderOpen, Globe, GlobeLock, MessageSquarePlus, Monitor, MoreHorizontal, MousePointer2, MoveHorizontal, QrCode, RotateCw, Smartphone, Square, Tablet, TriangleAlert } from 'lucide-react'
 import { quoted, type OpenPreview, type ResultState, type Shown, type ShownVersion } from '@shared/preview'
 import { lookLine } from '@shared/look'
 import { api, cn } from '@/lib/util'
@@ -10,6 +10,7 @@ import { intoMessage } from '../chat/into'
 import { Menu, MenuItem, MenuSeparator, Tip } from '../ui'
 import { AsOf } from '../stay/AsOf'
 import { startStays, stayOf, useStays } from '../stay/state'
+import { askPhone, usePhone } from '../phone/state'
 import { LookChip } from './LookChip'
 import { ago, versionLine, versionsOf, whoWhen, type SizeKey } from './logic'
 import { KIND_ICON } from './Views'
@@ -60,6 +61,7 @@ export function Bar({
   const site: boolean = pageish(current)
   startStays()
   const stay = useStays((s) => stayOf(s.stays, current.full))
+  const onPhone = usePhone((s) => s.phone?.shownId === current.id)
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-1.5" data-rv-bar>
       <Title result={result} current={current} old={old} tiny={tiny} onPick={onPick} />
@@ -67,6 +69,13 @@ export function Bar({
       <span className="min-w-0 flex-1" />
       {site && !old && <LookChip key={current.id} chatId={current.chatId} shown={current} short={narrow} onPhone={() => onSize('phone')} />}
       {site && <Size size={size} scale={scale} narrow={narrow} onSize={onSize} />}
+      {!old && !tiny && !current.url && (
+        <Tip label={onPhone ? 'It is open for your phone' : 'On my phone'}>
+          <button data-rv-phone data-steps-back={onPhone ? undefined : ''} aria-label="On my phone" onClick={() => askPhone({ chatId: current.chatId, shownId: current.id, title: current.title })} className={cn(QUIET, 'w-7 justify-center px-0', onPhone && 'text-ink')}>
+            <QrCode className="size-[17px]" strokeWidth={onPhone ? 2.3 : 1.9} />
+          </button>
+        </Tip>
+      )}
       {!old && (
         site ? (
           <Tip label={pointing ? 'Stop pointing' : 'Point at what should change'} kbd="P">
@@ -194,6 +203,7 @@ function More({ result, current, page, onReload, onOnline, onStop }: {
     <Menu align="end" width={250} trigger={<button data-steps-back aria-label="More" data-rv-more className="rv-focus no-drag grid size-7 shrink-0 place-items-center rounded-[8px] text-ink-2 hover:bg-hover hover:text-ink data-[state=open]:bg-hover"><MoreHorizontal className="size-4" /></button>}>
       {pageish(current) && <MenuItem icon={<RotateCw className="size-4" />} disabled={!page} onSelect={onReload}>Load again</MenuItem>}
       {out && <MenuItem icon={<ExternalLink className="size-4" />} onSelect={() => void (current.url ? api.openExternal(current.url) : api.openPath(current.full!))}>{pageish(current) ? 'Open in the browser' : 'Open'}</MenuItem>}
+      <MenuItem icon={<QrCode className="size-4" />} onSelect={() => askPhone({ chatId: current.chatId, shownId: current.id, title: current.title })}>On my phone</MenuItem>
       {current.full && <MenuItem icon={<FolderOpen className="size-4" />} onSelect={() => void api.showInFolder(current.full!)}>Show in folder</MenuItem>}
       {(current.url || current.path || current.full) && <MenuItem icon={<Copy className="size-4" />} onSelect={() => void navigator.clipboard.writeText(current.url || current.path || current.full || '')}>{current.url ? 'Copy the address' : 'Copy the path'}</MenuItem>}
       {page?.kind === 'page' && (

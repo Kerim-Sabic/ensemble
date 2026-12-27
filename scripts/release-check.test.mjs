@@ -252,6 +252,13 @@ test('a release runs the same mandatory checks as a branch, on its own commit, w
   const required = ci.split('\n  windows:\n')[1]?.split('\n  macos:\n')[0]
   assert.ok(required)
   assert.doesNotMatch(required, /continue-on-error|\bif:|ENSEMBLE_ONLY/)
+  // The list is shared out over several computers: every part of it has one, and one that fails stops no other.
+  for (const [name, job] of [['windows', required], ['macos', ci.split('\n  macos:\n')[1]]]) {
+    const parts = job.match(/^        part: \[([\d, ]+)\]$/m)?.[1].split(',').map(Number)
+    const of = Number(job.match(/^          ENSEMBLE_PART: \$\{\{ matrix\.part \}\}\/(\d+)$/m)?.[1])
+    assert.deepEqual(parts, Array.from({ length: of }, (_, i) => i + 1), `${name}: every part of the checks has a computer`)
+    assert.match(job, /^      fail-fast: false$/m)
+  }
   for (const cmd of [
     'pnpm typecheck', 'node --test scripts/release-check.test.mjs', 'node --test scripts/packaging-deps.test.mjs',
     'pnpm update:loopback', 'pnpm av:loopback', 'pnpm av:loopback --labelled',

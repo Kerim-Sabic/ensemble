@@ -31,6 +31,10 @@ export interface Site {
   then?: Map<string, () => Buffer | null>
   /** The page is still being written: what is there of it, through `start`, and then the rest as it comes. */
   draft?: (start: (html: string) => string) => ReadableStream<Uint8Array>
+  /** Only these of its files, by their place in the folder as it was asked for and as it truly is. Absent: all a page may read. */
+  may?: (asked: string, real: string) => boolean
+  /** Goes into every page after our own first script. */
+  more?: () => string
 }
 
 /** What a page is made of. Anything else in the folder is not the page's business. */
@@ -45,6 +49,8 @@ const TYPES: Record<string, string> = {
   mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/mp4', ogv: 'video/ogg',
   wasm: 'application/wasm', pdf: 'application/pdf', glb: 'model/gltf-binary', gltf: 'model/gltf+json', bin: 'application/octet-stream', glsl: 'text/plain; charset=utf-8', frag: 'text/plain; charset=utf-8', vert: 'text/plain; charset=utf-8',
 }
+/** The kind of a file a page may be made of, as a browser wants to hear it. */
+export const typeOf = (file: string): string | undefined => TYPES[extOf(file)]
 const extOf = (p: string): string => path.extname(p).slice(1).toLowerCase()
 
 const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)(\.|$)/i
@@ -211,7 +217,13 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
     }
     const copy = site.kept?.get(at.join('/').toLowerCase())
     const st = copy && (await fs.promises.stat(copy).catch(() => null))
-    return st ? { file: copy, dir: false, size: st.size, mtime: st.mtimeMs } : locate(site.root, at)
+    if (st) return { file: copy, dir: false, size: st.size, mtime: st.mtimeMs }
+    const hit = await locate(site.root, at)
+    if (!hit || !site.may) return hit
+    // A folder is there only when its own page may be read: what else there is stays unsaid.
+    const own = hit.dir ? ['index.html'] : []
+    if (hit.dir && !(await locate(site.root, [...at, ...own]))) return null
+    return site.may([...at, ...own].join('/'), [...(inside(site.root, hit.file) || '').split(path.sep).filter(Boolean), ...own].join('/')) ? hit : null
   }
   let hit = await find(parts)
   const last = parts[parts.length - 1] || ''
@@ -232,9 +244,10 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
   const ext = extOf(hit.file)
   const headers: Record<string, string> = { ...HEADERS, 'Content-Type': TYPES[ext], 'Content-Security-Policy': siteCsp(site.online), 'Connection-Allowlist': site.online ? REACH_ONLINE : REACH }
   if (/^x?html?$/.test(ext) && hit.size <= SITE_LIMITS.page) {
+    const more = site.more?.()
     const text = past ? (past as Buffer).toString('utf8') : await fs.promises.readFile(hit.file, 'utf8').catch(() => null)
     if (text === null) return words(404, 'This page could not be read')
-    return new Response(req.method === 'HEAD' ? null : ext === 'xhtml' ? text : withPrelude(text), { status: 200, headers })
+    return new Response(req.method === 'HEAD' ? null : ext === 'xhtml' ? text : withPrelude(text, more), { status: 200, headers })
   }
   headers['Accept-Ranges'] = 'bytes'
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.range || '')
