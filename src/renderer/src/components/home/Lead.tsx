@@ -45,7 +45,7 @@ export function Also({ things, unread }: { things: Thing[]; unread: ReadonlySet<
   )
 }
 
-/** Beside a question: the thing it is about. Words where there is none yet, so nobody says yes to something unseen without knowing it. */
+/** Beside what is asked: the thing it is about. Words where an OK is asked and there is none yet, so nobody says yes to something unseen without knowing it. */
 export function About({ thing, onOpen }: { thing: Thing | null | undefined; onOpen(): void }) {
   if (thing === undefined) return <div className="front-about" aria-hidden />
   if (!thing) return <p className="front-about-none">There is nothing to look at from this job yet.</p>

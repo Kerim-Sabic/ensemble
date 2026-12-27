@@ -75,6 +75,8 @@ export interface EngineHost {
    * stays open meanwhile. False: it is not to be woken (stopped, gone, or the job may not go on).
    */
   wake(who: Who, text: string, more?: { taskId?: string; cause?: string[] }): boolean
+  /** The shape that proved better for this person's work of its kind (src/main/tuner.ts), or the same. */
+  tuned?(chat: Chat, text: string, shape: import('@shared/shape').Shape): import('@shared/shape').Shape
   /** One quiet line in the agent's transcript. */
   notice(who: Who, text: string, level?: 'info' | 'warn'): void
   /** Asks the person exactly as the agent's own shell would, Full access and its second model included. */
@@ -86,6 +88,9 @@ export interface EngineHost {
    * (src/shared/reach.ts).
    */
   reach?(who: Who, command: string, cwd: string): Promise<string | null | undefined>
+  /** Tries out in a copy which change broke this check, and when the chat's record last saw it pass (src/main/culprit). */
+  hunt?(who: Who, what: { command: string; cwd: string }, signal?: AbortSignal): Promise<import('@shared/culprit').Culprit | { no: string }>
+  passedBefore?(who: Who, command: string): Promise<number | undefined>
   /** What the agent's row says it waits for, and since when, or nothing. */
   waitsFor(who: Who, what: { what: string; since: number }[]): void
   /** The agent's running program, for what only it can do (Codex's `command/exec`). */

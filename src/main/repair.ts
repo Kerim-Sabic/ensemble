@@ -7,8 +7,9 @@
 import type { Account, Chat, Item, Repair, Settings, Task } from '@shared/types'
 import type { Finding } from '@shared/look'
 import { FILE_TOOLS, commandOf, mayChange, type Evidence, type TraceRecord } from '@shared/trace'
-import { backNote, endWords, freshBrief, LEAVE_IT, lookOver, Progress, repairAnswer, troubleWords, withoutAnswer, workingLine, type Ending, type Look, type Trouble } from '@shared/repair'
+import { backNote, endWords, freshBrief, huntingLine, LEAVE_IT, lookOver, Progress, repairAnswer, troubleWords, withoutAnswer, workingLine, type Ending, type Look, type Trouble } from '@shared/repair'
 import { saidIn } from '@shared/own-words'
+import { culpritNote, type Culprit } from '@shared/culprit'
 import type { AgentSession, Pending, TurnEnd } from './session'
 import { demoTime, truncate, uid } from './util'
 
@@ -36,10 +37,14 @@ export interface RepairHost {
   fresh(chat: Chat, lead: Account, brief: string): string | null
   /** The next stronger model the lead's account has and the person allows. */
   stronger(chat: Chat, lead: Account): { run: Pending['run']; label: string } | null
+  /** Tries out in a copy which change broke this check (src/main/culprit). Null: nothing sure was found. */
+  culprit?(chat: Chat, lead: Account, command: string, signal: AbortSignal): Promise<Culprit | null>
   /** The work is held to points that are not settled yet (src/main/engine/points.ts). */
   held?(chat: Chat): boolean
   /** Nothing fails. What the lead goes back with for its points, 'wait' while somebody checks them, null when all is settled. */
   points?(chat: Chat): Promise<{ send: string } | 'wait' | null>
+  /** The app has looked over what was made, and nothing more is under way. */
+  rested?(chatId: string): void
   /** The request is over: what follows from that, and the word to the person. */
   over(session: AgentSession, title: string, body: string): void
 }
@@ -49,10 +54,14 @@ const MAX_ROUNDS = 8
 const BEFORE_MS = 3 * 86_400_000
 const RETRY_MS = 60_000
 const ADRIFT_MS = 30_000
+/** The lead waits this long for the change that broke it. What is found later is handed to them at work. */
+const HUNT_MS = 2 * 60_000
 
 type RepairRow = Extract<Item, { kind: 'auto' }>
 /** What is known of a repair while it runs. The chat keeps only what the window and a restart need. */
-interface Live { began: number; progress: Progress; first: Trouble[]; own: Trouble[]; told: Set<string>; adrift: number; errors: number; retryAt: number; spoke?: boolean; ev?: TurnEnd }
+interface Live { began: number; progress: Progress; first: Trouble[]; own: Trouble[]; told: Set<string>; adrift: number; errors: number; retryAt: number; spoke?: boolean; ev?: TurnEnd; hunt?: Hunt }
+/** The search for the change that broke a check, once for each repair. `waiting`: the next round begins when it is over. */
+interface Hunt { key: string; stop: AbortController; waiting: boolean; found?: Culprit }
 
 export class Repairs {
   private live = new Map<string, Live>()
@@ -89,15 +98,23 @@ export class Repairs {
   dispose(): void {
     this.closed = true
     this.rest()
+    for (const l of this.live.values()) l.hunt?.stop.abort()
   }
 
   drop(chatId: string): void {
+    this.live.get(chatId)?.hunt?.stop.abort()
     for (const m of [this.live, this.due, this.seq, this.handing]) m.delete(chatId)
     this.looking.delete(chatId)
   }
 
   private wait(ms: number): number {
     return demoTime(ms, this.host.demo)
+  }
+
+  /** The look is over. Where nothing was wrong no word of the chat follows, and what is said of it still has to change. */
+  private looked(chatId: string): void {
+    this.looking.delete(chatId)
+    setImmediate(() => { if (!this.busy(chatId)) this.host.rested?.(chatId) })
   }
 
   /** The chat is not finished though nobody may be at work this instant. */
@@ -200,7 +217,7 @@ export class Repairs {
     void this.see(chat, due.from).then(
       (look) => {
         if (!still()) return
-        this.looking.delete(chatId)
+        this.looked(chatId)
         // Something new came in while the app was looking: it goes first, and the end of it is looked at instead.
         const now = this.host.lead(chat)
         if (!now || !this.host.quiet(chat, now)) {
@@ -212,7 +229,7 @@ export class Repairs {
       (e) => {
         console.error('[repair]', (e as Error).message)
         if (!still()) return
-        this.looking.delete(chatId)
+        this.looked(chatId)
         if (chat.repair?.state === 'active') this.forget(chat)
         this.over(chat, lead, due.ev)
       },
@@ -245,7 +262,7 @@ export class Repairs {
       }
       return 'Nothing the app has seen fails now.'
     } finally {
-      if (this.seq.get(chatId) === n) this.looking.delete(chatId)
+      if (this.seq.get(chatId) === n) this.looked(chatId)
     }
   }
 
@@ -290,11 +307,12 @@ export class Repairs {
     }
     live.own = look.own
     r.keys = look.own.map((t) => t.key)
+    const answer = repairAnswer(due.ev.resultText)
+    if (answer?.how === 'blocked') return this.end(chat, 'blocked', true, answer.note)
+    if (this.hunts(chat, r, lead, live, due)) return
     // What the person wrote in between went first: that reply was no try at the repair.
     const better = live.progress.take(look.own) || !!live.spoke
     live.spoke = false
-    const answer = repairAnswer(due.ev.resultText)
-    if (answer?.how === 'blocked') return this.end(chat, 'blocked', true, answer.note)
     // "It failed before" is taken only where the record has not seen it pass.
     if (answer?.how === 'before' && look.own.every((t) => t.kind === 'failed' && !t.passed)) return this.end(chat, 'before', true, answer.note)
     if (this.late(chat)) return this.end(chat, 'time')
@@ -303,6 +321,45 @@ export class Repairs {
     if (r.anew) return this.end(chat, 'stuck')
     r.anew = true
     this.another(chat, r, lead)
+  }
+
+  /**
+   * It passed once, and the first repair did not help: before the lead tries again the app looks for the change that broke
+   * it. True: the next round waits for that, but not for long.
+   */
+  private hunts(chat: Chat, r: Repair, lead: Account, live: Live, due: { from: number; cause: string[]; ev: TurnEnd }): boolean {
+    if (live.hunt) {
+      live.hunt.waiting = false
+      return false
+    }
+    const t = live.own.find((x) => x.kind === 'failed' && x.passed && x.command)
+    if (!t || !this.host.culprit || this.late(chat)) return false
+    const hunt: Hunt = (live.hunt = { key: t.key, stop: new AbortController(), waiting: true })
+    const goOn = (): void => {
+      clearTimeout(timer)
+      if (!hunt.waiting || this.closed || this.live.get(chat.id) !== live) return
+      hunt.waiting = false
+      if (!this.due.has(chat.id)) this.due.set(chat.id, due)
+      this.wake()
+      this.go(chat.id)
+    }
+    const timer = setTimeout(goOn, this.wait(HUNT_MS))
+    this.say(chat, r, huntingLine(live.own))
+    this.host.changed(chat)
+    void this.host.culprit(chat, lead, t.command!, hunt.stop.signal).catch((e: Error) => { console.error('[culprit]', e.message); return null }).then((found) => {
+      if (this.live.get(chat.id) !== live) return
+      if (found) hunt.found = found
+      const waited = hunt.waiting
+      goOn()
+      // The lead is at it already: it reads it between two steps, and again in the next round.
+      const now = this.host.lead(chat)
+      if (found && !waited && now && live.own.some((x) => x.key === hunt.key)) this.host.session(chat, now).nudge(culpritNote(found))
+    })
+    return true
+  }
+
+  private broke(live: Live): Culprit | undefined {
+    return live.hunt?.found && live.own.some((t) => t.key === live.hunt!.key) ? live.hunt.found : undefined
   }
 
   /** The first round. */
@@ -335,7 +392,7 @@ export class Repairs {
     const live = this.live.get(chat.id)!
     const asked = this.host.sessions(chat).flatMap((s) => s.items.filter((i) => i.kind === 'user' && i.ts >= r.from && !i.withdrawn)).map((i) => (i as Extract<Item, { kind: 'user' }>).text)
     // A part, a page or a stale check needs no other head: the lead starts over from the facts.
-    const name = live.own.some((t) => t.kind === 'failed') ? this.host.fresh(chat, lead, freshBrief(live.own, asked[0] || '', chat.cwd)) : null
+    const name = live.own.some((t) => t.kind === 'failed') ? this.host.fresh(chat, lead, freshBrief(live.own, asked[0] || '', chat.cwd, this.broke(live))) : null
     if (name) {
       r.round++
       r.fresh = name
@@ -368,11 +425,11 @@ export class Repairs {
       return
     }
     r.round++
-    this.say(chat, r, workingLine(live.own, r.round > 1))
+    this.say(chat, r, workingLine(live.own, r.round > 1, this.broke(live)))
     for (const t of live.own) if (t.kind === 'part') live.told.add(t.key)
     this.host.changed(chat)
     const pre = this.host.preface(chat, lead)
-    this.host.session(chat, lead).enqueue({ kind: 'auto', auto: { of: 'repair', ref: r.id }, cause: r.cause.length ? r.cause : undefined, text: pre.text + backNote(live.own, r.round, way), origin: { kind: 'human' }, itemIds: pre.itemIds, run })
+    this.host.session(chat, lead).enqueue({ kind: 'auto', auto: { of: 'repair', ref: r.id }, cause: r.cause.length ? r.cause : undefined, text: pre.text + backNote(live.own, r.round, way, this.broke(live)), origin: { kind: 'human' }, itemIds: pre.itemIds, run })
   }
 
   /** A reply of the repair ended with an error. */
@@ -406,6 +463,7 @@ export class Repairs {
     const live = this.live.get(chat.id)
     this.void(chat.id)
     this.due.delete(chat.id)
+    live?.hunt?.stop.abort()
     this.live.delete(chat.id)
     const e: Ending = endWords({ how, was: live?.first || [], own: named || live?.own || [], rounds: r.round, fresh: r.fresh, note })
     r.state = e.event
@@ -430,7 +488,7 @@ export class Repairs {
     this.looking.add(chat.id)
     void this.host.points(chat).then((next) => {
       if (this.seq.get(chat.id) !== n || !this.host.chat(chat.id)) return
-      this.looking.delete(chat.id)
+      this.looked(chat.id)
       const now = this.host.lead(chat)
       if (next === 'wait' || !now) return
       if (!next) return this.done(chat, now, ev)
@@ -440,7 +498,7 @@ export class Repairs {
     }, (e) => {
       console.error('[points]', (e as Error).message)
       if (this.seq.get(chat.id) !== n) return
-      this.looking.delete(chat.id)
+      this.looked(chat.id)
       this.done(chat, lead, ev)
     })
   }
@@ -450,6 +508,7 @@ export class Repairs {
   }
 
   private forget(chat: Chat): void {
+    this.live.get(chat.id)?.hunt?.stop.abort()
     this.live.delete(chat.id)
     if (!chat.repair) return
     if (chat.repair.state === 'active') return this.end(chat, 'stopped')
@@ -515,6 +574,8 @@ export class Repairs {
         continue
       }
       if (this.late(chat)) this.end(chat, 'time')
+      // The app itself is at it.
+      else if (live.hunt?.waiting) live.adrift = 0
       else if (r.wait === 'retry') {
         if (now >= live.retryAt) this.back(chat, r, lead, 'on')
       } else if (r.wait) {

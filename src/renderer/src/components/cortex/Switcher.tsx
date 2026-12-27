@@ -309,7 +309,7 @@ export function Switcher() {
                             <span className="block truncate text-[13.5px] text-ink-2">{r.kind === 'note' ? <Marked text={r.title} hits={r.hits} /> : r.title}</span>
                             {r.kind === 'inside' && r.snippet && <span className="block truncate text-[11.5px] text-ink-3">{r.snippet}</span>}
                           </span>
-                          <span className="max-w-[40%] shrink-0 truncate text-[11.5px] text-ink-3">{r.folder.replace(/\//g, ' › ') || 'Library'}</span>
+                          <span className="max-w-[40%] shrink-0 truncate text-[11.5px] text-ink-3">{r.folder.replace(/\//g, ' › ') || 'Top folder'}</span>
                         </>
                       )}
                     </button>

@@ -7,6 +7,8 @@ import type { TaskProfile } from '@shared/taskfit'
 export interface LeadStartHost {
   settings(): Settings
   chats(): Iterable<Chat>
+  /** Chats from before this were forgotten by the person's wish. */
+  since(): number
   /** In a chat nobody watches, in Ultra or with a goal nothing is held back. */
   held(chat: Chat): boolean
   /** The strong model's name for this account, when the mid-sized one is a step below it; null when there is nothing to choose. */
@@ -29,7 +31,7 @@ export class LeadStarts {
   /** The first message of a chat, or its draft while it is typed. `plain`: nothing but words, in Auto. */
   first(chat: Chat, a: Account, text: string, plain: boolean, fit?: TaskProfile): void {
     const why = plain && this.open(chat, a) && this.host.strong(a) ? easyStart(text, fit) : null
-    if (why && startsPay(this.host.chats())) chat.leadOn = { on: 'mid', why }
+    if (why && startsPay(this.host.chats(), this.host.since())) chat.leadOn = { on: 'mid', why }
     else delete chat.leadOn
   }
 

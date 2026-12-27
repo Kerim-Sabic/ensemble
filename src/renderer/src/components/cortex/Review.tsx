@@ -109,7 +109,7 @@ export function Review() {
       {cur && 'likelihood' in cur ? <div className="mx-auto h-full max-w-[720px] overflow-y-auto px-9 py-7"><p className="text-[12px] text-bad">Tumor · {cur.confidence} · {cur.kind}</p>
         <h2 className="mt-2 text-[22px] font-semibold">{cur.title}</h2><p className="mt-3 text-[14px] leading-relaxed">{cur.why}</p>
         {cur.evidence.map((e,i) => <div className="mt-4 border-l-2 border-line pl-3 text-[13px]" key={i}><p>{e.text}</p>{e.quote && <blockquote className="mt-1 text-ink-2">{e.quote}</blockquote>}{e.path && <button className="mt-1 text-link" onClick={() => open(e.path!)}>{e.path}</button>}{e.chatId && <button className="mt-1 text-link" onClick={() => { useStore.getState().setView('chat'); void useStore.getState().openChat(e.chatId!) }}>{e.chatTitle || 'Open chat'}</button>}</div>)}
-        <div className="mt-6 flex flex-wrap gap-2"><Button variant="primary" onClick={() => open(cur.path)}>Open note</Button><Button onClick={() => open(cur.path, { edit: true })}>Rewrite <Kbd>E</Kbd></Button><Button onClick={() => showInGraph(cur.path)}>Show in graph</Button><Button disabled={busy} onClick={() => void dismiss(cur)}>Dismiss <Kbd>D</Kbd></Button></div>
+        <div className="mt-6 flex flex-wrap gap-2"><Button variant="primary" onClick={() => open(cur.path)}>Open note</Button><Button onClick={() => open(cur.path, { edit: true })}>Rewrite <Kbd>E</Kbd></Button><Button onClick={() => showInGraph(cur.path)}>Show on the map</Button><Button disabled={busy} onClick={() => void dismiss(cur)}>Dismiss <Kbd>D</Kbd></Button></div>
       </div> : cur ? <Detail key={cur.id} item={cur} index={shown.indexOf(cur) + 1} total={shown.length} onDecide={(i,s) => void decideMany([i],s)} onGraph={() => setTab('graph')} /> : <Empty />}
     </main>
   </div>
@@ -151,7 +151,7 @@ function Detail({ item, index, total, onDecide, onGraph }: { item: ReviewItem; i
         <span className="text-ink-4">·</span>
         <span className="min-w-0 truncate">{item.path ? item.path.replace(/\.md$/, '').replace(/\//g, ' › ') : 'The whole library'}</span>
         <span className="text-ink-4">·</span>
-        <span className="shrink-0 whitespace-nowrap">found by {item.by}, {age(item.at)}</span>
+        <span className="shrink-0 whitespace-nowrap">found by {item.by === 'Cortex' ? 'Ensemble' : item.by}, {age(item.at)}</span>
       </div>
       <h2 className="selectable mt-2 text-[20px] leading-snug font-semibold tracking-[-0.02em]">{item.title}</h2>
       <p className="mt-2 max-w-[60ch] text-[13px] leading-relaxed text-ink-2">{item.why}</p>
@@ -194,7 +194,7 @@ function Detail({ item, index, total, onDecide, onGraph }: { item: ReviewItem; i
         {item.path ? (
           <Button variant="primary" onClick={() => open(item.path!, { line: item.line })}>Open note</Button>
         ) : (
-          <Button variant="primary" onClick={onGraph}>Show in the graph</Button>
+          <Button variant="primary" onClick={onGraph}>Show on the map</Button>
         )}
         {item.path && (
           <Button onClick={() => open(item.path!, { edit: true, line: item.line })}>

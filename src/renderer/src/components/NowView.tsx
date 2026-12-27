@@ -29,6 +29,7 @@ import { useNeeds, useReady } from './home/needs'
 import { needCount, wantDetail, type Want } from '@/lib/travel'
 import { stopEverything } from '@/lib/stop-all'
 import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
+import './home/front.css'
 
 // Running (10.0), a page of Home: every chat at work, what goes on by itself (goals, loops, watches), and what went quiet
 // a moment ago. It was Mission control in 9.0, with an Inbox and Watches beside it: the addresses 'now' and 'inbox' both
@@ -120,7 +121,7 @@ function ChatCard({ chat, accounts, leadId, want, only }: { chat: Chat; accounts
   }
 
   return (
-    <section data-chat-card={chat.id} className="flex min-w-0 flex-col rounded-[16px] bg-surface px-3.5 pt-3 pb-2.5 shadow-card">
+    <section data-chat-card={chat.id} className="flex min-w-0 flex-col rounded-[14px] bg-surface px-3.5 pt-3 pb-2.5 shadow-card">
       <header className="flex items-start gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
@@ -212,7 +213,7 @@ function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: nu
       type="button"
       data-found-row={chat.id}
       onClick={() => (want ? goWant(want) : void openChat(chat.id).then(() => useStore.getState().setView('chat')))}
-      className="group/row grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[10px] px-3 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]"
+      className="group/row grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[10px] px-2 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]"
     >
       <span className="min-w-0">
         <span className="flex min-w-0 items-baseline gap-2">
@@ -222,8 +223,8 @@ function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: nu
         <span className={cn('block truncate text-[12px]', d?.tone === 'warn' ? 'text-warn' : d?.tone === 'bad' ? 'text-bad' : working ? 'text-ink-2' : 'text-ink-3')}>{state || 'No messages yet'}</span>
       </span>
       <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-4">
-        <span className="tabular">{relative(chat.updatedAt)}</span>
         <ArrowUpRight aria-hidden className="size-3.5 opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100" />
+        <span className="tabular">{relative(chat.updatedAt)}</span>
       </span>
     </button>
   )
@@ -482,14 +483,14 @@ export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
     : needs ? 'The team waits for you.' : 'Nothing needs you either.'
 
   return (
-    <div ref={page} className="page-ground h-full overflow-y-auto bg-surface-2">
-      <div className="mx-auto w-full max-w-[1080px] px-4 pt-6 pb-10 sm:px-6" data-mission={at}>
+    <div ref={page} className="page-ground home-frame h-full bg-surface-2">
+      <div className="home-col pt-6 pb-10" data-mission={at}>
         <header className="flex min-h-[50px] items-start gap-4">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[22px] leading-tight font-semibold tracking-[-0.025em]">{title}</h1>
             <p className="mt-1 truncate text-[13px] text-ink-2">{says}</p>
           </div>
-          <Button variant="ghost" onClick={openAway} data-open-away>
+          <Button variant="ghost" className="-mr-3" onClick={openAway} data-open-away>
             <History className="size-3.5" /> While you were away
           </Button>
         </header>
@@ -513,7 +514,7 @@ export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
             <div className="mb-2 flex h-7 items-center">
               <h2 id="now-live" className="flex-1 text-[12px] font-medium text-ink-3">At work</h2>
               {liveIds.size > 1 && (
-                <Button size="sm" variant="ghost" onClick={stopEverything} data-stop-everything>
+                <Button size="sm" variant="ghost" className="-mr-2.5" onClick={stopEverything} data-stop-everything>
                   <Square className="size-2.5 fill-current" strokeWidth={0} /> Stop everything
                 </Button>
               )}
@@ -553,9 +554,9 @@ export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
                     ))}
                   </ul>
                 ) : (
-                  <p className="px-3 py-3 text-[12.5px] text-ink-3">No chat matches “{query.trim()}”.</p>
+                  <p className="px-2 py-3 text-[12.5px] text-ink-3">No chat matches “{query.trim()}”.</p>
                 )}
-                {hits.length > FOUND_MAX && <p className="px-3 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
+                {hits.length > FOUND_MAX && <p className="px-2 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
               </div>
             ) : quiet.length > 0 ? (
               <ul className="rounded-[14px] bg-surface p-1.5 shadow-card">
@@ -566,7 +567,7 @@ export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
                 ))}
               </ul>
             ) : (
-              <p className="px-1 text-[12.5px] text-ink-3">Nothing else was worked on in the last 45 minutes.</p>
+              <p className="text-[12.5px] text-ink-3">Nothing else was worked on in the last 45 minutes.</p>
             )}
           </section>
         )}

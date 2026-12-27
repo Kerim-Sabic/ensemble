@@ -200,7 +200,7 @@ export default async function calm10(c: Ctx): Promise<void> {
     behindWords(['1 file changed'], { rest: '', code: false }),
     behindWords(['3 commands ran'], { rest: '', code: false }),
     behindWords([], { rest: 'x', code: false }),
-  ], ['8 files, tests passed, reviewed by Ada, the code', '8 files, checks passed', '1 file', '3 commands ran', 'How it was done'])
+  ], ['8 files, the code, tests passed, reviewed by Ada', '8 files, checks passed', '1 file', '3 commands ran', 'How it was done'])
 
   // ───────────── "Safe to leave: nothing needs you" ─────────────
   const fine: LeaveFacts = { working: true, elapsed: 5 * 60_000, asks: false, needs: false, stuck: false, level: 'auto', told: true }

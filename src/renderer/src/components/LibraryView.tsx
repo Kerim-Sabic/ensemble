@@ -82,8 +82,8 @@ export function LibraryView() {
   }
 
   return (
-    <div className="page-ground h-full overflow-y-auto bg-surface-2">
-      <div className="mx-auto max-w-[1100px] px-7 py-6">
+    <div className="page-ground home-frame h-full bg-surface-2">
+      <div className="home-col py-6">
         <div className="mb-4 flex items-baseline gap-2">
           <h2 className="text-[15px] font-semibold">Pictures the team made</h2>
           <span className="tabular text-[12px] text-ink-3">{images.length}</span>

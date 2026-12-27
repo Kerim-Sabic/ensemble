@@ -132,6 +132,7 @@ import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
+import { Tuner, demoTuned } from './tuner'
 import { Standings } from './standing'
 import { roomLine } from '@shared/standing'
 import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
@@ -195,6 +196,7 @@ import { Engine } from './engine'
 import type { AskNow, ChatNow, EngineHost } from './engine/part'
 import { leaveCheck } from './engine/leave-check'
 import { clock as jobClock, pace } from './engine/resume'
+import { hunt, knownOf } from './culprit/hunt'
 import { Repairs } from './repair'
 import { Points } from './engine/points'
 import { Runs } from './engine/runs'
@@ -218,6 +220,8 @@ import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { PACK_WAIT_MS, ProjectMap } from './code/map'
 import { carry } from './code/carry'
 import { FolderDocs } from './docs/folder'
+import { FindDesk } from './find'
+import { fileNames } from './box-files'
 import { CommandTimes, DemoTimes } from './command-times'
 import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
@@ -232,6 +236,9 @@ import { Wishes } from './wishes'
 import { wishFence, wishHost, wishTools } from './wishes/hub'
 import { Buttons } from './buttons'
 import { buttonsHost, pressByClock } from './buttons/hub'
+import type { StaySource } from '../shared/stay'
+import { Stay } from './stay'
+import { stayFrom, stayHost } from './stay/hub'
 import { noteSections, type NotesInput } from './saver/notes'
 import { askCopy, keptSince, KeepWarm, LARGE as LARGE_REST } from './saver/warm'
 import { demoSpendHistory, Spend } from './spend'
@@ -515,6 +522,9 @@ export function boundedReport(text: string, limit: number): string {
 
 export { incompleteReport, saysDone }
 
+/** The tools an agent changes files with. */
+const EDITS = /^(?:Edit|Write|MultiEdit|NotebookEdit|FileChange|mcp__team__change_files)$/
+
 /** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
 const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
 
@@ -727,6 +737,8 @@ export class Hub implements SessionHost {
   readonly saver: HubSaver
   /** Finished jobs kept as a button (src/main/buttons). */
   readonly buttons: Buttons
+  /** Pages and tables that are made anew when their source changes (src/main/stay). */
+  readonly stay: Stay
   /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
@@ -886,6 +898,18 @@ export class Hub implements SessionHost {
       },
     })
     this.learning = new Learning(this.dataDir, Date.now, host.engine ? PROVEN_POLICY : undefined)
+    this.tuner = new Tuner(this.dataDir, {
+      chats: () => this.chats.values(),
+      tasks: (id) => this.tasksOf(id),
+      model: (chat) => {
+        const a = this.lead(chat)
+        return (a && (this.sessions.get(`${chat.id}:${a.id}`)?.state.model || (chat.leadOn?.on !== 'mid' && this.pace.modelOf.get(a.id)))) || ''
+      },
+      lead: (chat) => this.lead(chat)?.id,
+      unattended: (chat) => this.guard.unattended(chat),
+      edited: (id, since) => this.sessionsOf(id).some((s) => s.items.some((i) => i.kind === 'tool' && i.ts >= since && i.status !== 'error' && EDITS.test(i.name))),
+      evidence: (id, from) => this.evidence(id, { kind: 'since', from }),
+    }, undefined, host.demo ? demoTuned() : undefined)
     this.standings = new Standings({
       chat: (id) => this.chats.get(id),
       agents: (id) => this.sessionsOf(id).map((s) => ({ id: s.account.id, name: s.account.name, state: s.state, items: s.items })),
@@ -916,6 +940,7 @@ export class Hub implements SessionHost {
         const row = this.sessions.get(`${chat.id}:${id}`)?.items.findLast((i) => i.id === item)
         return row?.kind === 'user' && !!row.queued
       },
+      over: (chat, ms, waited, more, cut) => this.tuner.end(chat, ms, waited, more, cut),
       changed: (chat) => {
         if (!this.chats.has(chat.id)) return
         this.saveChats()
@@ -1063,7 +1088,7 @@ export class Hub implements SessionHost {
       trace: (chatId, rec) => this.tracer.guard(chatId, rec as Parameters<Tracer['guard']>[1]),
     })
     this.watchGate = fallbackGate({ file: this.file('watch-caps.json'), now: () => Date.now(), accounts: () => this.watchAccounts() })
-    this.buttons = new Buttons(buttonsHost({
+    const kept = buttonsHost({
       hub: this,
       dataDir: this.dataDir,
       demo: host.demo,
@@ -1077,6 +1102,23 @@ export class Hub implements SessionHost {
       unattended: (chat) => this.guard.unattended(chat),
       items: (id) => this.sessionsOf(id).flatMap((s) => s.items),
       emit: (ev) => this.emit(ev),
+    })
+    this.buttons = new Buttons({ ...kept, other: (chatId, agentId, button, files) => this.stay.take(chatId, agentId, button, files) })
+    this.stay = new Stay(stayHost({
+      kept,
+      emit: (ev) => this.emit(ev),
+      ended: (chatId, agentId, said) => this.stay.turnEnded(chatId, agentId, said),
+      session: (chatId, agentId) => {
+        const chat = this.chats.get(chatId)
+        const a = this.accounts.get(agentId)
+        return chat && a && !a.spawned?.gone && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) ? this.session(chat, a) : undefined
+      },
+      wants: (session) => this.wants(session, 'keep_button'),
+      remade: (chatId, file) => void this.results.remade(chatId, file).then(() => this.things.again(chatId)).catch(() => undefined),
+      say: (title, body, chatId) => {
+        if (this.host.isFocused()) this.emit({ type: 'toast', level: 'info', text: `${title}. ${body}` })
+        else if (this.settings.notifications) this.host.notify(title, body, { chatId })
+      },
     }))
     this.watches = new Watches({
       dataDir: this.dataDir,
@@ -1234,8 +1276,13 @@ export class Hub implements SessionHost {
         const up = lead.model ? undefined : this.stronger(lead, this.sessions.get(`${chat.id}:${lead.id}`)?.state.model)
         return up ? { label: up.label, run: { model: up.value, why: `${up.label}, a step up: the last repairs did not help` } } : null
       },
+      culprit: async (chat, lead, command, signal) => {
+        const r = await this.hunt(chat, lead, { command }, signal)
+        return 'no' in r ? null : r
+      },
       held: (chat) => this.points.open(chat.id),
       points: (chat) => this.points.next(chat),
+      rested: (chatId) => this.things.again(chatId),
       over: (session, title, body) => {
         this.clockwork.turnEnd(session, true)
         this.pace.turnEnd(session.chat, session.account.id, 'done', false)
@@ -2803,7 +2850,10 @@ export class Hub implements SessionHost {
   }
 
   /** The lead's model where it was left to the app. */
+  /** Whether several hands and a checker pay for this person's work, by kind (src/main/tuner.ts). */
+  readonly tuner: Tuner
   readonly leadStarts = new LeadStarts({
+    since: () => this.tuner.leadSince,
     settings: () => this.settings,
     chats: () => this.chats.values(),
     held: (chat) => !!this.ultraOf(chat) || !!chat.watchId || chat.goal?.status === 'active' || this.guard.unattended(chat),
@@ -5029,6 +5079,7 @@ ${task.brief}`.slice(0, 3000)
     }
     if (!control) this.studies.movedOn(chat.id)
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
+    if (!words && CORRECTION.test(text)) this.tuner.corrected(chat.id)
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
     // app's record of that job (src/shared/work.ts): this chat's only, read now, never sent by itself.
@@ -5071,6 +5122,7 @@ ${task.brief}`.slice(0, 3000)
       // The person was told the same as they wrote: what matters most comes first.
       if (guess && toLead && isTight(guess, req.readyIn)) body = body.replace('\n</time-limit>', () => ` ${tightLead(guess)}\n</time-limit>`)
     }
+    if (toLead) this.tuner.begin(chat.id)
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
@@ -5315,6 +5367,18 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.need(o.chatId)
     if (this.guard.unattended(chat)) return { ok: false, why: 'Nobody is watching this chat, so no button is made in it.' }
     return this.buttons.keep({ chatId: chat.id, agentId: o.accountId, turnId: o.turnId, cwd: chat.cwd, name: chat.title, replaces: o.replaces })
+  }
+
+  /** What a finished job could be kept up to date from: what it read and what it made. Null where there is nothing. */
+  stayOffer(o: { chatId: string; turnId: string; made: string[] }): { reads: StaySource[]; made: string[] } | null {
+    const chat = this.need(o.chatId)
+    return this.guard.unattended(chat) ? null : stayFrom(this.sessionsOf(chat.id).flatMap((s) => s.items), o.turnId, chat.cwd, o.made)
+  }
+
+  keepCurrent(o: { chatId: string; accountId: string; turnId: string; made: string[] }): { ok: true; id: string } | { ok: false; why: string } {
+    const from = this.stayOffer(o)
+    if (!from) return { ok: false, why: 'What it was made from is not known any more.' }
+    return this.stay.keep({ chatId: o.chatId, agentId: o.accountId, turnId: o.turnId, cwd: this.need(o.chatId).cwd, ...from })
   }
 
   /** A finding handed to the team: a new chat in Verified, with a goal kept small (3 rounds, 30 minutes). */
@@ -6811,6 +6875,7 @@ ${task.brief}`.slice(0, 3000)
   /** "Start over" in Settings: what it learned of models, and of how long work takes. */
   async resetLearning(): Promise<void> {
     this.learning.reset()
+    this.tuner.reset()
     await this.pace.log.reset()
   }
 
@@ -7027,6 +7092,7 @@ ${task.brief}`.slice(0, 3000)
     set?.delete(session.account.id)
     if (set && !set.size) this.running.delete(chat.id)
     this.saveRunning()
+    this.tuner.turn(chat.id, session.account.id, session.state.model, ev.durationMs, ev.usage)
     // What the turn used, added to its chat and its task (src/shared/usage.ts).
     if (ev.usage) {
       chat.usage = addUsage(chat.usage, ev.usage)
@@ -8061,6 +8127,16 @@ ${task.brief}`.slice(0, 3000)
     return `${started} ${handed}`
   }
 
+  /** Which change broke a check, tried out in a copy (src/main/culprit). */
+  private hunt(chat: Chat, who: Account, what: { command: string; cwd?: string }, signal?: AbortSignal): ReturnType<typeof hunt> {
+    return hunt({
+      data: this.dataDir, engine: this.engine, storage: () => this.storage, undo: () => this.undo,
+      records: async (id, from) => (await this.tracer.recent(id, from)).recs,
+      asked: (c) => this.sessionsOf(c.id).flatMap((s) => s.items.filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent && !i.copyOf)).sort((a, b) => a.ts - b.ts),
+      title: (id, row) => this.undoTitle(id, row),
+    }, chat, who, what, signal)
+  }
+
   /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
   private freshHead(chat: Chat, lead: Account, brief: string, role = 'repairs what still fails, with a fresh eye', title = FRESH_TITLE): string | null {
     if (this.spawnRoom(chat, lead) <= 0) return null
@@ -8980,6 +9056,9 @@ ${task.brief}`.slice(0, 3000)
     const r = await this.safe.before({ chatId, agentId, accountId: this.accounts.baseId(a.id), name: a.name }, { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: this.sessions.get(`${chatId}:${agentId}`)?.turnSignal ?? new AbortController().signal })
     return r?.no ?? null
   }
+
+  /** No step of this agent is under way: what it wrote itself is as it left it (src/main/safe/ownfiles.ts). */
+  stepsEnded(session: AgentSession): void { this.safe.ended(session.chat.id, session.account.id) }
 
   /** Before a step of an agent's own program (RuntimeHost.before). */
   before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
@@ -10739,6 +10818,7 @@ ${task.brief}`.slice(0, 3000)
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.
     this.history.reset()
+    this.finds.forget()
     this.vault?.purge()
   }
 
@@ -10789,6 +10869,23 @@ ${task.brief}`.slice(0, 3000)
       .slice(0, 40)
       .map(({ score: _score, ...h }) => h)
   }
+
+  /** The search for everything on Ctrl+K (src/main/find). It is made with the first look. */
+  get finds(): FindDesk {
+    const map = (): boolean => !!this.host.projectMap && this.settings.projectMap !== false
+    return (this.everything ??= new FindDesk({
+      dataDir: this.dataDir,
+      worker: true,
+      chats: () => [...this.chats.values()].map((c) => ({ id: c.id, title: c.title, cwd: c.cwd || '', at: c.updatedAt, begun: c.createdAt, snippet: c.snippet })),
+      names: fileNames,
+      fresh: () => this.history.fresh(),
+      notes: () => this.vaultEngine()?.indexDir ?? null,
+      papers: () => (map() ? this.docs.dir : null),
+      read: (root) => void this.docs.ask(root, 'documents').catch(() => null),
+      log: (line) => console.error(line),
+    }))
+  }
+  private everything?: FindDesk
 
   /** Old work copies: what is there, the clean-up and what can come back (src/main/copies.ts). */
   get copies(): WorkCopies {
@@ -10986,6 +11083,11 @@ ${task.brief}`.slice(0, 3000)
       },
       gate: (who) => this.guard.gateFor(who.chatId, who.agentId),
       reach: (who, command, cwd) => this.reach(who.chatId, who.agentId, command, cwd),
+      hunt: (who, what, signal) => {
+        const w = at(who)
+        return w ? this.hunt(w.chat, w.a, what, signal) : Promise.resolve({ no: 'This agent is not in the chat any more.' })
+      },
+      passedBefore: async (who, command) => knownOf(await this.tracer.recent(who.chatId, Date.now() - 86_400_000).then((r) => r.recs), command).passedAt,
       waitsFor: (who, what) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.inform({ waitsFor: what.length ? what : undefined }),
       runtime: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.program ?? null,
       begin: (chatId, taskId, note) => {
@@ -11001,6 +11103,7 @@ ${task.brief}`.slice(0, 3000)
         if (task) this.stepUp(task)
         return this.worktreeChanges(chatId, taskId, what, true)
       },
+      tuned: (chat, text, shape) => this.tuner.shape(chat, text, shape),
       proven: (task, ok) => { if (task.ranOn) this.learning.proven(task.ranOn, task, ok) },
       free: (chat, task) => this.freeFor(chat, task)?.id,
       moveTo: (task, agentId) => {
@@ -11345,6 +11448,7 @@ ${task.brief}`.slice(0, 3000)
     this.reviewer.dispose()
     this.watches.dispose()
     this.buttons.dispose()
+    this.stay.dispose()
     this.own.dispose()
     this.nowRunning.dispose()
     this.clockwork.dispose()
@@ -11352,6 +11456,7 @@ ${task.brief}`.slice(0, 3000)
     this.failover.dispose()
     this.map.close()
     this.docs.close()
+    this.everything?.close()
     this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()
