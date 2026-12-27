@@ -515,7 +515,8 @@ export async function laterApp(c: Ctx): Promise<void> {
     await until('the talk began', () => !!programs.get(`${talk.id}:${one.id}`)?.heard.length)
     programs.get(`${talk.id}:${one.id}`)!.finish('The menu has four entries now. <away>Next I could test it on a phone.')
     await until('the talk ended', () => !hub['session'](talk, one).busy)
-    // An ordinary chat of theirs says that it is done, as ever.
+    // An ordinary chat of theirs says that it is done, as ever, a moment later.
+    await until('they are told of the talk', () => told.length > 0)
     told.length = 0
     fs.writeFileSync(path.join(shop, 'web', 'menu.html'), 'not saved in Git yet\n')
     const put = await hub.wishes.addWish({ text: 'Test it on a phone.', cwd: shop, chatId: talk.id })
