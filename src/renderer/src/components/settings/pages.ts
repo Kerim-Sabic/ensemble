@@ -23,7 +23,7 @@ export const SETTINGS_PAGES: readonly { id: SettingsPage; lede: string }[] = [
 /** The parts of each page, in the order they stand. */
 export const PARTS: Record<SettingsPage, { part: string; more?: boolean }[]> = {
   General: [{ part: 'Look and chats' }, { part: 'Notices and voice' }, { part: 'On this computer' }, { part: 'Extras', more: true }, { part: 'About', more: true }],
-  'Team and usage': [{ part: 'Accounts' }, { part: 'What it cost' }, { part: 'Team' }, { part: 'Models and allowance' }, { part: 'Operator' }, { part: 'Goals', more: true }, { part: 'How the team works', more: true }, { part: 'Limits on one task', more: true }],
+  'Team and usage': [{ part: 'Accounts' }, { part: 'What it cost' }, { part: 'Team', more: true }, { part: 'Models and allowance', more: true }, { part: 'Operator', more: true }, { part: 'Goals', more: true }, { part: 'How the team works', more: true }, { part: 'Limits on one task', more: true }],
   Permissions: [{ part: 'Permissions' }, { part: 'Browser and computer' }],
   'Connected apps': [{ part: 'Connectors' }, { part: 'Phone and remote' }, { part: 'Video review', more: true }],
   'Memory and storage': [{ part: 'Knowledge' }, { part: 'Storage' }, { part: 'A way back' }, { part: 'Work copies', more: true }, { part: 'Other apps', more: true }],

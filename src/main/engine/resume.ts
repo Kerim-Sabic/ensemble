@@ -42,6 +42,8 @@ const REFUSED = /usage polic|content (?:policy|filter)|violat|safety (?:system|f
 const SET_ASIDE = 'Nobody is here to decide this, and it is not something to decide for them. Leave it exactly as it is, go on with everything else, and say at the end what waits for their answer.'
 
 export const clock = (at: number): string => new Date(at).toLocaleString([], Math.abs(at - Date.now()) > 20 * 3600e3 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
+/** After this long nobody expects cut-off work to go on by itself: whoever opens the app then came to look something up. */
+const LONG_AGO = 24 * 3600_000
 const oneLine = (s: string, max = 160): string => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t }
 
 /** How the app ended last time. */
@@ -101,7 +103,8 @@ export class Away implements AwayPart {
     } catch {
       /* it only decides which words are used */
     }
-    this.ended = this.host.updating() ? 'updated' : closed ? 'closed' : this.host.bootedAfter(this.lastSign()) ? 'computer' : 'crashed'
+    this.ended = this.host.updating() ? 'updated' : closed ? 'closed' : this.host.bootedAfter(this.jobs.lastSign) ? 'computer' : 'crashed'
+    const old = this.jobs.lastSign > 0 && Date.now() - this.jobs.lastSign > LONG_AGO
     for (const job of this.jobs.list()) {
       if (!mayStart(job.state)) continue
       const chat = this.host.chat(job.chatId)
@@ -113,24 +116,15 @@ export class Away implements AwayPart {
       }
       // Nobody was in the middle of anything, only a command ran: there is nothing to go on with that they could stop.
       const only = job.state === 'waiting' && job.waiting?.on === 'command' && !chat.recovery && chat.goal?.status !== 'active'
+      if (old && !job.away && !only) {
+        this.jobs.go(job.id, 'paused', 'engine', { why: `${ENDED[this.ended]} while this was being worked on. That was more than a day ago, so it waits for you.` })
+        continue
+      }
       const at = Date.now() + (job.away || only || this.ended === 'updated' ? 0 : pace.wait(COUNTDOWN))
       this.jobs.go(job.id, 'waiting', 'engine', { waiting: { on: 'start', what: `${ENDED[this.ended]} while this was being worked on.`, until: at } })
     }
     this.timer = setInterval(() => this.tick(), Math.max(5, pace.wait(LOOK)))
     this.timer.unref?.()
-  }
-
-  /** When the app was last seen alive, from its newest record. */
-  private lastSign(): number {
-    let at = 0
-    for (const job of this.jobs.list()) {
-      try {
-        at = Math.max(at, fs.statSync(path.join(this.jobs.dir, job.id, 'steps.log')).mtimeMs)
-      } catch {
-        /* another one says it */
-      }
-    }
-    return at
   }
 
   signedIn(): void {

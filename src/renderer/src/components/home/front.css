@@ -18,6 +18,14 @@
 @container front (min-width: 860px) {
   .front-in[data-two] { grid-template-columns: minmax(0, 1.72fr) minmax(290px, 1fr); gap: 40px; }
 }
+/* Something waits, and what was made last is a few words: then what waits has the room, and they stand beside it. */
+@container front (min-width: 860px) {
+  .front-in[data-two][data-first] { grid-template-columns: minmax(0, 1.72fr) minmax(290px, 1fr); }
+  .front-in[data-first] .front-aside { order: -1; }
+  .front-in[data-first] .front-words h2 { font-size: 20px; line-height: 1.22; letter-spacing: -0.02em; }
+  .front-in[data-first] .front-words p { font-size: 13.5px; }
+  .front-in[data-first] .front-words .front-of { font-size: 12.5px; }
+}
 /* Alone it has its words beside it, also on a small window: then what was made before is in sight without scrolling. */
 @container front (min-width: 660px) { .front-in:not([data-two]) .front-lead { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr); gap: 32px; align-items: end; } }
 @container front (min-width: 860px) { .front-in:not([data-two]) .front-lead { grid-template-columns: minmax(0, 1.72fr) minmax(290px, 1fr); gap: 40px; } }

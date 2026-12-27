@@ -671,6 +671,7 @@ export function AccountSheet() {
                     />
                   ))}
                   <AccountResets account={account} usage={usage} />
+                  <button type="button" onClick={() => openSettingsAt('What it cost')} className="-mx-1.5 rounded-[7px] px-1.5 py-0.5 text-[12px] font-medium text-link hover:bg-hover">What it cost</button>
                   {advice && (
                     <div className="flex items-start gap-2 rounded-[9px] bg-surface-2 px-2.5 py-2 text-[12px] leading-snug text-ink-2">
                       <Sparkles className="mt-px size-3.5 shrink-0 text-ink-3" strokeWidth={1.9} />
