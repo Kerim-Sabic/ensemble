@@ -6,7 +6,7 @@ import { agentKey, focusOf, isBusy, useStore } from '@/store'
 import { cn, duration } from '@/lib/util'
 import { columnsFor, interestOf, pickStage, sceneOf } from '@/lib/scene'
 import { teamBeats } from '@/lib/teamflow'
-import { replyRows, askWords, ENDINGS, offersResult, readyWords, replyOf, worthShowing } from '@/lib/stage'
+import { replyRows, askWords, endedWords, offersResult, readyWords, replyOf, stillOpen, worthShowing } from '@/lib/stage'
 import { useLazyStore } from '@/lib/lazy'
 import { clockOf } from '@/lib/timescale'
 import { Button, IconButton } from '../ui'
@@ -120,7 +120,9 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   }, [ui.run, ui.tab, runId, live, set])
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
+  const thing = useStore((s) => s.things[chatId])
   const reply = useMemo(() => (run && !run.live ? replyOf(replyRows(rows, leadId, run.from, run.to), work.tasks, run.from, run.to) : null), [run, rows, leadId, work.tasks])
+  const open = useStore((s) => (run && !run.live ? stillOpen(s.chats.find((c) => c.id === chatId)?.repair, run) : undefined))
   const { far, wait } = useStanding(chatId) || {}
   const result = useStore((s) => worthShowing(s.results[chatId], run ? run.from - 2000 : 0))
   const seenResult = useStage((s) => s.seen[chatId] || 0)
@@ -205,9 +207,9 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
             // With the chat beside it, the card under the answer says how it ended.
             !over && !beside && reply && (
               <>
-                <span className="lv-ended" data-ending={reply.ending}>
-                  {reply.ending === 'done' ? <Check aria-hidden className="size-3.5" strokeWidth={2.8} /> : <Square aria-hidden className="size-2.5 fill-current" strokeWidth={0} />}
-                  {ENDINGS[reply.ending]} <span className="tabular">{duration(reply.took)}</span>
+                <span className="lv-ended" data-ending={open ? 'failed' : reply.ending}>
+                  {reply.ending === 'done' && !open ? <Check aria-hidden className="size-3.5" strokeWidth={2.8} /> : <Square aria-hidden className="size-2.5 fill-current" strokeWidth={0} />}
+                  <span title={`It took ${duration(reply.took)}`}>{endedWords(reply.ending, run, thing, open)}</span>
                 </span>
                 <Button size="sm" onClick={() => set({ tab: 'summary' })}>What came out</Button>
               </>
@@ -303,7 +305,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
       <TimeLine chatId={chatId} wide={wide} onWide={setUnfolded} onPick={things ? () => pick('result') : undefined}>
         <Ribbon rests={gaps} lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
       </TimeLine>
-      <span className="sr-only" aria-live="polite">{ask ? askWords(ask.name, ask.item.kind) : live ? `${n} at work` : over && ended && reply ? `${ENDINGS[reply.ending]} ${duration(reply.took)}` : ''}</span>
+      <span className="sr-only" aria-live="polite">{ask ? askWords(ask.name, ask.item.kind) : live ? `${n} at work` : over && ended && reply ? endedWords(reply.ending, run, thing, open) : ''}</span>
     </div>
   )
 }

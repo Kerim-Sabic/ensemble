@@ -13,6 +13,7 @@ import { Button, IconButton, Tip } from '../ui'
 import { LoopEditor } from '../auto/LoopEditor'
 import { MetMark, RoundMeter, goalDoneLine, useNow } from '../auto/shared'
 import { began, Done, rendered } from '@/lib/perf'
+import { MOVE } from '@/lib/motion'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 
@@ -25,7 +26,7 @@ function Fold({ open, children }: { open: boolean; children: ReactNode }) {
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
-          transition={{ duration: 0.22, ease: EASE }}
+          transition={{ duration: MOVE, ease: EASE }}
           className="overflow-hidden"
         >
           {children}
@@ -320,7 +321,7 @@ export function AutoBar({ chatId, hideGoal }: { chatId: string; hideGoal?: boole
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.24, ease: EASE }}
+            transition={{ duration: MOVE, ease: EASE }}
             // A little room on every side, so the clip does not cut the card's edge and shadow.
             className="-mx-1.5 -mt-1.5 overflow-hidden px-1.5 pt-1.5"
           >

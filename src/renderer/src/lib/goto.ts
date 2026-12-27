@@ -4,6 +4,7 @@ import { agentKey, chatShown, isGlobalView, leadOf, useStore, type State } from 
 import { revealItem } from '@/components/chat/Transcript'
 import { startWatches, useWatches } from '@/components/watches/state'
 import { awaitsReview } from '@shared/work-copies'
+import { outLine, waitingIn } from '@shared/outbox'
 import { chatOrder, nextWant, stepChat, wantSignature, wantWords, wants, type Want, type WantInput } from './travel'
 
 /** The next (1) or previous (-1) chat, in the order the sidebar shows them. */
@@ -26,7 +27,7 @@ export function leadsOf(s: Pick<State, 'accounts' | 'settings' | 'chats' | 'chat
 
 // Several places say what needs the person. They ask for the same state one after the other, so it is worked out once
 // for all of them, and not at all while only words stream in.
-const PARTS = ['agents', 'chats', 'unread', 'accounts', 'settings', 'chatId', 'draftLead'] as const
+const PARTS = ['agents', 'chats', 'unread', 'accounts', 'settings', 'chatId', 'draftLead', 'outbox'] as const
 let read: { of: unknown[]; sig: string } | undefined
 
 /** What the attention list depends on (travel.ts wantSignature), read from the window's state. */
@@ -78,7 +79,8 @@ export function wantInput(s: State, inbox: WantInput['inbox']): WantInput {
     leads[c.id] = lead
     if (lead && (s.unread[agentKey(c.id, lead)] || 0) > 0) unread.add(c.id)
   }
-  return { order: chatOrder(s.chats, s.folders), agents: s.agents, inbox, unread, chats: s.chats, leads }
+  const out = waitingIn(s.outbox)
+  return { order: chatOrder(s.chats, s.folders), agents: s.agents, inbox, unread, chats: s.chats, leads, ...(out.length ? { out: { n: out.length, text: outLine(out[0]) } } : {}) }
 }
 
 /**
@@ -97,7 +99,7 @@ export function useWants(): Want[] {
 /** Opens where the user is wanted: the chat, on the teammate concerned, with the exact row in view when it is known. Never answers anything. */
 export function goWant(w: Want): void {
   const s = useStore.getState()
-  if (w.kind === 'inbox') return openInbox()
+  if (w.kind === 'inbox') return w.of ? s.setModal({ kind: 'outbox' }) : openNeeds()
   // On to the next place: a review left open belongs to the one before.
   if (s.modal?.kind === 'review') s.setModal(null)
   void s.openChat(w.chatId, w.accountId).then(() => {
@@ -117,6 +119,20 @@ export function goWant(w: Want): void {
       if (w.why === 'failed' && it.level === 'error') return revealItem(w.chatId, who, it.id)
     }
   })
+}
+
+/** The one list of what needs the person: on the start page, in view and with the keyboard in it. Everywhere else says its number and leads here. */
+export function openNeeds(): void {
+  useStore.getState().newChat()
+  const look = (tries: number): void => {
+    const part = document.querySelector<HTMLElement>('[data-part="needs"]')
+    if (part) {
+      part.scrollIntoView({ block: 'nearest' })
+      return part.focus({ preventScroll: true })
+    }
+    if (tries) requestAnimationFrame(() => look(tries - 1))
+  }
+  look(30)
 }
 
 /** The changes of a chat that wait for the person, the first of them; the window leads on to the others. */

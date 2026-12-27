@@ -12,13 +12,21 @@
   text-align: left;
   font-size: 13px;
   color: var(--ink-3);
-  transition: color 0.15s, background 0.15s;
+  transition: color var(--quick), background var(--quick);
 }
 .fold:hover { background: var(--hover); color: var(--ink); }
-.fold-mark { width: 14px; height: 14px; flex: none; color: var(--ink-3); transition: rotate 0.2s, transform 0.2s; }
+.fold-mark { width: 14px; height: 14px; flex: none; color: var(--ink-3); transition: rotate var(--move), transform var(--move); }
+.fold-said { display: flex; flex-wrap: wrap; min-width: 0; height: 20px; overflow: hidden; line-height: 20px; }
+.fold-said > span { white-space: pre; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .fold-line { flex: 1; min-width: 16px; height: 1px; background: var(--line); }
 .fold-count { flex: none; font-size: 11.5px; color: var(--ink-4); }
 .fold:hover .fold-count { color: var(--ink-3); }
+
+/* The lead's waiting, one line that rewrites itself. It says names, so it goes on in a second line rather than losing one. */
+.story { padding-top: 5px; padding-bottom: 5px; line-height: 19px; }
+.story-words { text-wrap: pretty; animation: story-in var(--move) ease both; }
+@keyframes story-in { from { opacity: 0.2; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .story-words { animation: none; } }
 
 .end { container-type: inline-size; margin: 6px 0 14px; font-size: 12px; color: var(--ink-3); }
 .end-line { display: flex; align-items: center; gap: 2px; min-height: 26px; min-width: 0; }
@@ -33,7 +41,7 @@
   padding: 0 6px;
   border-radius: 7px;
   white-space: nowrap;
-  transition: color 0.15s, background 0.15s, opacity 0.15s;
+  transition: color var(--quick), background var(--quick), opacity var(--quick);
 }
 .end-time { flex: none; font-weight: 500; color: var(--ink-2); }
 .end-sum { min-width: 0; text-align: left; }
@@ -43,7 +51,7 @@
 .end-act:disabled { opacity: 0.6; }
 .end-review { margin: 0 4px 0 2px; font-weight: 500; color: var(--warn-ink); background: var(--warn-soft); }
 .end-review:hover:enabled { color: var(--warn-ink); background: color-mix(in oklab, var(--warn) 18%, var(--warn-soft)); }
-.end-more { width: 13px; height: 13px; flex: none; color: var(--ink-4); transition: transform 0.2s, rotate 0.2s; }
+.end-more { width: 13px; height: 13px; flex: none; color: var(--ink-4); transition: transform var(--move), rotate var(--move); }
 /* The record is being read: the end comes in once, in one piece. */
 .end-wait { height: 32px; margin: 6px 0 14px; }
 .end-card { margin: 4px 0 2px; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
@@ -60,7 +68,7 @@
 
 /* The work went on after this one: nothing to see unless it is looked for. */
 .end-quiet { margin: 0 0 6px; }
-.end-quiet .end-line { min-height: 20px; opacity: 0; transition: opacity 0.15s; }
+.end-quiet .end-line { min-height: 20px; opacity: 0; transition: opacity var(--quick); }
 .end-quiet .end-time, .end-quiet .end-act, .end-quiet .end-sum { min-height: 20px; font-size: 11.5px; font-weight: 400; color: var(--ink-3); }
 .end-quiet:hover .end-line, .end-quiet:focus-within .end-line { opacity: 1; }
 .end-quiet .end-line > :first-child { margin-left: -6px; }
@@ -76,13 +84,13 @@
 /* What teammates bring back, one line each: who, what, and that it is in. */
 .report { font-size: 13px; }
 .report-line { display: flex; align-items: center; gap: 2px; min-height: 30px; margin: 0 -6px; }
-.report-who, .report-what { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; padding: 0 6px; border-radius: 8px; text-align: left; transition: background 0.15s; }
+.report-who, .report-what { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; padding: 0 6px; border-radius: 8px; text-align: left; transition: background var(--quick); }
 .report-who { flex: none; width: 124px; font-weight: 500; color: var(--ink); }
 .report-what { flex: 1; color: var(--ink-2); }
 .report-who:enabled:hover, .report-what:hover, .report-joined:enabled:hover { background: var(--hover); color: var(--ink); }
-.report-more { width: 14px; height: 14px; flex: none; color: var(--ink-4); transition: rotate 0.2s, transform 0.2s; }
+.report-more { width: 14px; height: 14px; flex: none; color: var(--ink-4); transition: rotate var(--move), transform var(--move); }
 .report-what:hover .report-more { color: var(--ink-2); }
 .report-new { width: 7px; height: 7px; margin: 0 3px; flex: none; border-radius: 50%; background: var(--a2); }
-.report-joined { gap: 6px; width: calc(100% + 12px); padding: 0 6px; border-radius: 8px; text-align: left; transition: background 0.15s; }
+.report-joined { gap: 6px; width: calc(100% + 12px); padding: 0 6px; border-radius: 8px; text-align: left; transition: background var(--quick); }
 .report button:focus-visible { outline: 2px solid color-mix(in oklab, var(--link) 70%, transparent); outline-offset: -1px; }
 @container (max-width: 520px) { .report-who { width: 92px; } }

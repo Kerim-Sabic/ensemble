@@ -72,6 +72,7 @@ import made90 from './made90'
 import scene90 from './scene90'
 import outcome90 from './outcome90'
 import settle90 from './settle90'
+import calm10 from './calm10'
 import box90 from './box90'
 import calmbox90 from './calmbox90'
 import review90 from './review90'
@@ -320,6 +321,7 @@ export const CHECKS: [string, Checks][] = [
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
   ['watch it work: finished work folds, and where it ended (settle90)', settle90],
+  ['calm10: waiting and technical detail fold and what a person has to read never does', calm10],
   ['watch it work: the message box, the time you give, and an agent that waits (box90)', box90],
   ['a quiet message box: its lists, what was pasted, and files by name (calmbox90)', calmbox90],
   ['watch it work: finished changes that wait for a review (review90)', review90],

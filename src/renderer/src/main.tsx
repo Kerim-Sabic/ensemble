@@ -2,6 +2,7 @@
 import './lib/perf'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MotionGlobalConfig } from 'motion/react'
 import './styles/index.css'
 import { App } from './App'
 import { keepBeat } from './lib/beat'
@@ -13,6 +14,12 @@ import { useStore } from './store'
 
 keepBeat()
 coloursFrom(() => import('./lib/highlight-late'))
+
+// Less motion, asked for on this computer: the styles hold still by themselves (index.css), and so does what components move.
+const less = window.matchMedia('(prefers-reduced-motion: reduce)')
+const hold = (): void => { MotionGlobalConfig.skipAnimations = less.matches }
+hold()
+less.addEventListener('change', hold)
 
 // React unmounts the entire tree on an uncaught render error. The opening
 // screen lives outside that tree and must remain usable after first paint.

@@ -14,12 +14,13 @@ import { farShort } from '@shared/standing'
 import type { Account, AgentState, Bootstrap, Chat, ChatSnapshot, HubEvent, Item, PermissionDecision, RemoteDevice, RemoteInfo, SendRequest } from '@shared/types'
 import type { Thing } from '@shared/thing'
 import { goalLine } from '@shared/auto'
-import { purposeOf, toolLine } from '@shared/tools'
+import { isHandsTool, purposeOf, toolLine } from '@shared/tools'
 import { readJson, uid, writeJson } from './util'
 import { RelayLink, type TunnelHost } from './relay'
 import { Pusher, validSubscription, type PushKind, type PushSubscription } from './push'
 import { Tailscale } from './tailscale'
-import { callOf, type InboxItem } from '@shared/watches'
+import { OPERATOR_TOOL } from '@shared/operator-ui'
+import { callOf, type ApprovalCall, type InboxItem } from '@shared/watches'
 import type { RemoteReach, RemoteReachPatch } from '@shared/types'
 import type { Sealer } from './connectors'
 import { stillAnswer } from '@shared/iui-still'
@@ -169,8 +170,10 @@ export interface RemoteRow {
   /** An approval asked by the guard in a run nobody is watching: when it lapses, and why it asks (a line each). */
   exp?: number
   risk?: string[]
-  /** The command or the file, exactly. `cut`: how much of it did not fit, and then it is answered at the computer. */
-  call?: { text: string; cut?: number }
+  /** The command or the file, exactly. `cut`: how much of it did not fit, and then it is answered at the computer. `says`: what it does, when the app is sure. */
+  call?: ApprovalCall
+  /** What another tool would be sent (a service, a page), so that nobody says yes to a name alone. */
+  sends?: string
   questions?: { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[]
 }
 
@@ -1102,7 +1105,7 @@ export class RemoteServer {
           k: 'approval',
           text: clip(it.title, 300),
           detail: clip(it.detail || purposeOf(it.input), 600) || undefined,
-          ...(it.status === 'pending' ? { call: callOf(it) } : {}),
+          ...(it.status === 'pending' ? this.asked(chatId, it) : {}),
           requestId: it.requestId,
           st: it.status === 'always' ? 'allowed' : it.status,
           ...(it.unattended && typeof it.expiresAt === 'number' ? { exp: it.expiresAt } : {}),
@@ -1117,6 +1120,15 @@ export class RemoteServer {
       default:
         return null
     }
+  }
+
+  /** What a request would do, for the phone: its command or file, or else everything the tool would be sent. */
+  private asked(chatId: string, it: Extract<Item, { kind: 'permission' }>): Pick<RemoteRow, 'call' | 'sends'> {
+    const cwd = this.hub.chats.get(chatId)?.cwd
+    const call = callOf(it, cwd ? [cwd] : [])
+    if (call || isHandsTool(it.toolName) || it.toolName === OPERATOR_TOOL) return { call }
+    const all = callOf({ ...it, unattended: true })
+    return all ? { sends: `${clip(all.text, 1_500)}${all.cut || all.text.length > 1_500 ? '\nThe rest is at the computer.' : ''}` } : {}
   }
 
   private names: { at: number; map: Map<string, string> } | null = null

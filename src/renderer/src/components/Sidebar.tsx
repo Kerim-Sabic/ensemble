@@ -15,6 +15,7 @@ import { resetsTip } from './Resets'
 import { UltraGlyph } from './ultra/Ultra'
 import { needWords, wantChip, wantSentence } from '@/lib/travel'
 import { useAtWork, useNeedCount, useNeeds, useReady } from './home/needs'
+import { openNeeds } from '@/lib/goto'
 import { rendered } from '@/lib/perf'
 import { isOperator } from '@shared/operator-ui'
 import { operatorLine } from './operator/OperatorParts'
@@ -23,7 +24,6 @@ import { useOperatorView } from './operator/state'
 import mark from '../ensemble.svg'
 import { openReleases, useUpdate } from './updateControls'
 import { BrowserInvite } from './BrowserSetup'
-import { OutNotice } from './safe/OutTray'
 import { CopiesNotice } from './settings/CopiesNotice'
 import { StorageNotice } from './settings/StorageNotice'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
@@ -633,23 +633,28 @@ function NowButton() {
   const elsewhere = !open || at.some((id) => id !== open)
   const on = view === 'now' || view === 'inbox' || view === 'away'
   const says = needs ? needWords(needs) : !working ? 'All quiet' : elsewhere ? `${working} working` : ''
+  const busy = working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : ''
   return (
-    <button
-      onClick={() => setView(on ? 'chat' : 'now')}
-      data-mission-row
-      data-needs={needs}
-      aria-label={says ? `Mission control. ${says}` : 'Mission control'}
-      className={cn('no-drag mt-1.5 flex h-8 w-full items-center gap-2.5 rounded-[10px] px-3 text-[12.5px] transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}
-    >
-      <Activity className={cn('size-[15px] shrink-0', working > 0 && 'text-ok')} strokeWidth={1.9} />
-      <span className="min-w-0 flex-1 truncate text-left font-medium whitespace-nowrap">Mission control</span>
-      <span
-        title={[needs ? needWords(needs) : '', working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : ''].filter(Boolean).join(' · ') || 'Nobody is working and nothing waits for you'}
-        className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', needs ? 'font-medium text-warn' : working ? 'text-ink-2' : 'text-ink-3')}
+    <div className="relative mt-1.5">
+      <button
+        onClick={() => setView(on ? 'chat' : 'now')}
+        data-mission-row
+        data-needs={needs}
+        title={busy || (needs ? undefined : 'Nobody is working and nothing waits for you')}
+        aria-label={says ? `Mission control. ${says}` : 'Mission control'}
+        className={cn('no-drag flex h-8 w-full items-center gap-2.5 rounded-[10px] px-3 text-[12.5px] transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}
       >
-        {says}
-      </span>
-    </button>
+        <Activity className={cn('size-[15px] shrink-0', working > 0 && 'text-ok')} strokeWidth={1.9} />
+        <span className="min-w-0 flex-1 truncate text-left font-medium whitespace-nowrap">Mission control</span>
+        {!needs && <span className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', working ? 'text-ink-2' : 'text-ink-3')}>{says}</span>}
+      </button>
+      {/* The number is a way of its own: to the one list, on the start page. */}
+      {needs > 0 && (
+        <button type="button" data-needs-open onClick={openNeeds} title="Show the list" className="no-drag tabular absolute top-1 right-1.5 flex h-6 items-center rounded-[7px] px-1.5 text-[11px] font-medium whitespace-nowrap text-warn hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--link)]">
+          {says}
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -883,7 +888,6 @@ export function Sidebar() {
           <NowButton />
           <UpdateCard />
           <UpdatedNotice />
-          <OutNotice />
           <StorageNotice />
           <CopiesNotice />
           <BrowserInvite />
