@@ -5,6 +5,7 @@ import integrity from './integrity'
 import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
 import details10 from './details10'
 import codexsave100 from './codexsave100'
+import known100 from './known100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -359,6 +360,7 @@ export const CHECKS: [string, Checks][] = [
   ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
   ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
   ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
+  ['known100: Claude Code’s own notes in the team’s memory, and what is known about a project', known100],
   ['codexsave100: ChatGPT’s own program summarises earlier, and is handed back what matters (the real program, a scripted model)', codexsave100],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],

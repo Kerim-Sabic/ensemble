@@ -2350,7 +2350,7 @@ export class Hub implements SessionHost {
       cwd: chat.cwd,
       worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && this.inRepo(chat.cwd),
       // Private notes are not loaded into a shared project: it has a memory of its own.
-      memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }) : null,
+      memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? [this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }), this.claudeNotes(chat) ? this.saver.ownNotesLine(this.memory, chat.cwd) : ''].filter(Boolean).join('\n') : null,
       hasTools,
       hands: hasTools ? this.hands.abilities() : { browser: false, computer: false },
       findCode: hasTools && !!this.host.projectMap && this.settings.projectMap !== false,
@@ -2472,6 +2472,7 @@ export class Hub implements SessionHost {
     if (!session.startsAhead && !passing) this.briefed(session)
     // Long output in short form (Claude) and what matters handed back after a summary (both): an agent at real work.
     const saver = (account.provider === 'claude' || account.provider === 'chatgpt') && !this.host.demo && !group && !textOnly && !process.env.ENSEMBLE_NO_SAVER && !this.guard.unattended(chat) ? this.saver.hostFor(chat.id, account.id, () => this.recordOf(session)) : undefined
+    if (saver && account.provider === 'claude') saver.ownNotes = this.claudeNotes(chat)
     const options = {
       account,
       configDir: account.configDir,
@@ -2701,6 +2702,18 @@ export class Hub implements SessionHost {
     this.methodsTold.delete(session)
     this.saveChats()
     return this.handover(session.chat, session.account, next.taskId, moved ? 'on another model' : 'because the earlier one was about something else', kept)
+  }
+
+  /** Whether Claude Code's own notes for a chat's folder are all in the team's memory (src/main/saver/claude-notes.ts). */
+  private claudeNotes(chat: Chat): boolean {
+    if (this.host.demo || !this.settings.memoryEnabled || this.rooms?.shared(chat.id) || process.env.ENSEMBLE_NO_SAVER) return false
+    return this.saver.hasOwnNotes(chat.cwd, [...new Set(this.accounts.accounts.filter((a) => a.provider === 'claude').map((a) => a.configDir || path.join(os.homedir(), '.claude')))], this.memory)
+  }
+
+  /** What the team already learned about a chat's project and bears on a piece of work, held against the files as they are now. For briefs; '' where nothing is known. */
+  knownFor(chat: Chat, text: string): string {
+    if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return ''
+    return this.saver.known.forWork(chat.cwd, text, this.memory.live())
   }
 
   /** What the app knows of an agent's work in a chat, for the notes that outlast its conversation (src/main/saver/notes.ts). */
@@ -6696,6 +6709,7 @@ ${task.brief}`.slice(0, 3000)
     else this.touch(chat)
 
     const lead = this.lead(chat)
+    if (ev.status === 'done' && ev.steps && !this.rooms?.shared(chat.id)) this.saver.known.learn(chat.cwd, this.saver.checksOf(session.items))
     if (ev.status === 'done' && session.account.id === lead?.id) this.noteSoon(chat)
     // A lead close to the end of its window hands over at the end of a reply, while work goes on.
     if (ev.status === 'done' && session.account.id === lead?.id) this.failover.considerLead(chat)

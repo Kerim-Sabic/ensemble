@@ -10,6 +10,8 @@ export interface SaverHost {
   keep: KeepText
   /** What must not be lost, word for word, for right after a summary. '' for nothing. */
   handBack(): string
+  /** Claude Code's own notes for this folder are in the team's memory (claude-notes.ts): it need not carry them too. */
+  ownNotes?: boolean
 }
 
 /**
@@ -47,6 +49,7 @@ export function saverHooks(options: Options, saver: SaverHost, meter: StepMeter)
       return {}
     }
   }, 'compact')
+  if (saver.ownNotes && options.env && options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY === undefined) options.env = { ...options.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
   // The person's own choice in Claude Code stands.
   if (options.env && !options.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW) options.env = { ...options.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(WINDOW) }
 }
