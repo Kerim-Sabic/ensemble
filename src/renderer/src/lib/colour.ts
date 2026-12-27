@@ -1,7 +1,7 @@
 // Code in colours, one line at a time. For windows that show a file while it is being written: each line is
 // complete in itself, so only the lines that changed are drawn again. The colours are the ones answers use (.hljs-*).
 
-import hljs from 'highlight.js/lib/common'
+import { coloured } from './highlight'
 
 const LANGS: Record<string, string> = {
   ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
@@ -43,7 +43,7 @@ export function colourLines(text: string, lang?: string): string[] {
   try {
     const page = lang === 'typescript' || lang === 'javascript'
     const ends = page && text.length <= MOST && text.includes('<') ? unclosed(text) : []
-    html = lang && text.length <= MOST ? hljs.highlight(ends.length ? `${text}\n${ends.map((t) => `</${t}>`).join('\n')}` : text, { language: lang, ignoreIllegals: true }).value : escape(text)
+    html = (lang && text.length <= MOST && coloured(ends.length ? `${text}\n${ends.map((t) => `</${t}>`).join('\n')}` : text, lang)) || escape(text)
   } catch {
     html = escape(text)
   }

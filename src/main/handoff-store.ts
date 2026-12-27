@@ -3,7 +3,7 @@
 // of operations to execute. Only a successful full snapshot can retire the record.
 import fs from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { readJson } from './util'
+import { neverSaved, readJson } from './util'
 import { TaskLog } from './task-log'
 import type { Task } from '../shared/types'
 
@@ -82,6 +82,11 @@ export class HandoffStore {
   /** On a damaged or unreadable committed record, keep the evidence intact and prohibit replay. */
   read(file: string, chat: string): Task[] {
     if (this.refused.has(file)) return []
+    // Most chats never handed anything out.
+    if (neverSaved(file)) {
+      this.active.delete(file)
+      return []
+    }
     if (this.disk.broken(file)) {
       this.refused.add(file)
       return []

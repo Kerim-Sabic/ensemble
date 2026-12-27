@@ -125,6 +125,7 @@ import watches from './watches'
 import guard from './guard'
 import fullaccess from './fullaccess'
 import safe10 from './safe10'
+import swift100 from './swift100'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import noted100 from './noted100'
@@ -461,5 +462,6 @@ export const CHECKS: [string, Checks][] = [
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
+  ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
 ]

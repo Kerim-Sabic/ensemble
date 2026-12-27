@@ -52,6 +52,8 @@ export interface LookIn {
 const HEAD = 64 * 1024
 const MOST = 300
 const LOOKED = 2500
+/** The same for one folder's page: the ones begun last. */
+const LOOKED_NEAR = 600
 /** Looking ends after this long, with what it has: the newest come first. */
 const LOOK_MS = 8000
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
@@ -184,24 +186,53 @@ async function sift(all: Candidate[], o: LookIn, read: (c: Candidate) => Promise
 const seen = new Map<string, { at: number; talk: Talk | null }>()
 
 const stat = async (file: string): Promise<number> => (await fs.promises.stat(file).catch(() => null))?.mtimeMs || 0
+/** Each file with the moment it was last written, a few at a time. */
+async function dated(all: Omit<Candidate, 'at'>[]): Promise<Candidate[]> {
+  const out: Candidate[] = []
+  for (let i = 0; i < all.length; i += 40) out.push(...await Promise.all(all.slice(i, i + 40).map(async (c) => ({ ...c, at: await stat(c.file) }))))
+  return out
+}
+
+/**
+ * Where the files lie, for the page of one folder: it is shown again and again, and going through some thousand files
+ * each time held the app up for a third of a second. Looked up anew once a minute; which of them Ensemble knows, and
+ * what is in the ones that changed, is still asked every time.
+ */
+const LISTED_MS = 60_000
+const listed = new Map<string, { at: number; found: Promise<unknown> }>()
+function listedOnce<T>(app: string, o: LookIn, look: () => Promise<T>): Promise<T> {
+  if (!o.cwd) return look()
+  const at = `${app} ${o.home} ${key(o.cwd)}`
+  const had = listed.get(at)
+  if (had && performance.now() - had.at < LISTED_MS) return had.found as Promise<T>
+  const found = look()
+  listed.delete(at)
+  listed.set(at, { at: performance.now(), found })
+  found.catch(() => listed.delete(at))
+  if (listed.size > 24) listed.delete(listed.keys().next().value!)
+  return found
+}
+
 const homesOf = async (home: string, name: string): Promise<string[]> =>
   (await dirs(home)).filter((d) => d.isDirectory() && new RegExp(`^\\.${name}(-[\\w.-]+)?$`).test(d.name)).map((d) => path.join(home, d.name)).sort((a, b) => a.length - b.length)
 
 async function claudeCode(o: LookIn): Promise<Talk[]> {
   const desk = desktopNames(o.home).catch(() => new Map<string, never>())
-  const all: Candidate[] = []
-  for (const home of await homesOf(o.home, 'claude')) {
-    const root = path.join(home, 'projects')
-    for (const d of await dirs(root)) {
-      if (!d.isDirectory() || (o.cwd && !d.name.toLowerCase().startsWith(slug(path.resolve(o.cwd))))) continue
-      for (const f of await dirs(path.join(root, d.name))) {
-        const id = f.name.slice(0, -6)
-        if (!f.isFile() || !f.name.endsWith('.jsonl') || !UUID.test(id) || o.known.has(id)) continue
-        const file = path.join(root, d.name, f.name)
-        all.push({ file, home, id, at: await stat(file) })
+  const all = await listedOnce('claude', o, async () => {
+    const files: Omit<Candidate, 'at'>[] = []
+    for (const home of await homesOf(o.home, 'claude')) {
+      const root = path.join(home, 'projects')
+      for (const d of await dirs(root)) {
+        if (!d.isDirectory() || (o.cwd && !d.name.toLowerCase().startsWith(slug(path.resolve(o.cwd))))) continue
+        for (const f of await dirs(path.join(root, d.name))) {
+          const id = f.name.slice(0, -6)
+          // One list serves a folder's page for a while, and what is known changes meanwhile: `sift` leaves that out.
+          if (f.isFile() && f.name.endsWith('.jsonl') && UUID.test(id) && (o.cwd || !o.known.has(id))) files.push({ file: path.join(root, d.name, f.name), home, id })
+        }
       }
     }
-  }
+    return dated(files)
+  })
   const got = await sift(all, o, async (c) => {
     const head = await piece(c.file, HEAD)
     const tail = await piece(c.file, HEAD, true)
@@ -227,23 +258,31 @@ async function claudeCode(o: LookIn): Promise<Talk[]> {
 }
 
 async function codex(o: LookIn): Promise<Talk[]> {
-  const all: Candidate[] = []
-  const names = new Map<string, string>()
-  for (const home of await homesOf(o.home, 'codex')) {
-    for (const r of lines(await piece(path.join(home, 'session_index.jsonl'), 4 * 1024 * 1024, true).catch(() => ''))) if (r.id) names.set(String(r.id), str(r.thread_name))
-    const down = async (dir: string, depth: number): Promise<void> => {
-      for (const d of (await dirs(dir)).sort((a, b) => b.name.localeCompare(a.name))) {
-        if (all.length >= LOOKED) return
-        const full = path.join(dir, d.name)
-        if (depth < 3) { if (d.isDirectory() && /^\d+$/.test(d.name)) await down(full, depth + 1) }
-        else if (d.isFile() && /^rollout-.*\.jsonl(\.zst)?$/.test(d.name)) {
-          const id = UUID.exec(d.name.slice(-46))?.[0]
-          if (id && !all.some((x) => x.id === id && x.home === home && !x.file.endsWith('.zst'))) all.push({ file: full, home, id, at: await stat(full) })
+  const { all, names } = await listedOnce('codex', o, async () => {
+    const files: Omit<Candidate, 'at'>[] = []
+    const names = new Map<string, string>()
+    /** Unpacked ones by home and id: the packed copy of the same conversation says nothing new. */
+    const plain = new Set<string>()
+    const most = o.cwd ? LOOKED_NEAR : LOOKED
+    for (const home of await homesOf(o.home, 'codex')) {
+      for (const r of lines(await piece(path.join(home, 'session_index.jsonl'), 4 * 1024 * 1024, true).catch(() => ''))) if (r.id) names.set(String(r.id), str(r.thread_name))
+      const down = async (dir: string, depth: number): Promise<void> => {
+        for (const d of (await dirs(dir)).sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0))) {
+          if (files.length >= most) return
+          const full = path.join(dir, d.name)
+          if (depth < 3) { if (d.isDirectory() && /^\d+$/.test(d.name)) await down(full, depth + 1) }
+          else if (d.isFile() && /^rollout-.*\.jsonl(\.zst)?$/.test(d.name)) {
+            const id = UUID.exec(d.name.slice(-46))?.[0]
+            if (!id || plain.has(`${home} ${id}`)) continue
+            if (!d.name.endsWith('.zst')) plain.add(`${home} ${id}`)
+            files.push({ file: full, home, id })
+          }
         }
       }
+      await down(path.join(home, 'sessions'), 0)
     }
-    await down(path.join(home, 'sessions'), 0)
-  }
+    return { all: await dated(files), names }
+  })
   return sift(all, o, async (c) => {
     let head = await piece(c.file, HEAD)
     // The first line carries the program's own instructions and can be long.

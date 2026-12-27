@@ -530,7 +530,7 @@ export class ConnectorStore {
   }
 
   /** The connectors one account's agents get, by slug, in the shape Claude Code takes. `skip` are names the account already has. */
-  forClaude(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
+  forClaude(account: Account, skip: ReadonlySet<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
       if (teamServed(c.catalogId) || socialService(c.spec)) continue // Social credentials stay in Ensemble and never reach a model CLI.
@@ -960,20 +960,30 @@ export function nativeSocial(account: Pick<Account, 'provider' | 'configDir'>, c
   return [...names]
 }
 
-/** The connector names an account already has in its own Claude Code settings, so they are not given twice. */
-export function ownConnectors(account: Account): Set<string> {
-  if (account.provider !== 'claude') return new Set()
-  const file = account.configDir ? path.join(account.configDir, '.claude.json') : path.join(os.homedir(), '.claude.json')
-  // Asked for at every start of every agent, and this file can be megabytes: read again only when it is a different one.
-  let stamp = ''
+const lastRead = new Map<string, { at: string; value: unknown }>()
+/**
+ * What something says about a program's own settings file, worked out again only when the file has changed: it can hold
+ * megabytes, and every reply asks about it several times. The value is shared, so it is never changed by who asked.
+ */
+export function ofSettings<T>(file: string, what: string, work: () => T): T {
+  let at: string
   try {
-    const st = fs.statSync(file)
-    stamp = `${st.mtimeMs} ${st.size} ${st.ino}`
-  } catch { /* No file: nothing of its own. */ }
-  const held = ownNames.get(file)
-  if (stamp && held?.stamp === stamp) return new Set(held.names)
-  const names = Object.keys(readJson<{ mcpServers?: Record<string, unknown> }>(file, {}).mcpServers || {}).map(toSlug)
-  if (stamp) ownNames.set(file, { stamp, names })
-  return new Set(names)
+    const s = fs.statSync(file)
+    at = `${s.mtimeMs} ${s.size} ${s.ino}`
+  } catch {
+    return work()
+  }
+  const key = `${what} ${file}`
+  const was = lastRead.get(key)
+  if (was?.at === at) return was.value as T
+  const value = work()
+  lastRead.set(key, { at, value })
+  return value
 }
-const ownNames = new Map<string, { stamp: string; names: string[] }>()
+
+/** The connector names an account already has in its own Claude Code settings, so they are not given twice. */
+export function ownConnectors(account: Account): ReadonlySet<string> {
+  if (account.provider !== 'claude') return new Set()
+  const file = path.join(account.configDir || os.homedir(), '.claude.json')
+  return ofSettings(file, 'connectors', () => new Set(Object.keys(readJson<{ mcpServers?: Record<string, unknown> }>(file, {}).mcpServers || {}).map(toSlug)))
+}
