@@ -169,6 +169,7 @@ import engine10 from './engine10'
 import night10 from './night10'
 import decide10 from './decide10'
 import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import away10 from './away10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -365,13 +366,14 @@ export const CHECKS: [string, Checks][] = [
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
-  ['night10: a job of six hours through everything that can end it', night10],
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],
   ['runner10 limits: heavy commands and agents wait for room', runnerLimits],
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
+  ['away10: a job handed over and taken back in the morning', away10],
+  ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as Section[]),
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],

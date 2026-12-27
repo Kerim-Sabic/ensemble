@@ -388,6 +388,8 @@ export interface Chat {
   leadId?: string | null
   /** Set when the lead changed mid-chat. The new lead is caught up with its next message. */
   handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[] } | null
+  /** The same, from when the new lead was told until its first reply is done: told again if the app ends in between (10.0). */
+  leadIn?: Chat['handoff']
   /** Set when a teammate took over as lead by itself because the lead ran out of usage. */
   cover?: Cover | null
   /**
@@ -915,6 +917,8 @@ export interface Task {
   waitingFor?: string
   /** `after` in plain words for the window, the same way. */
   afterFor?: string
+  /** Its end is on disk and its report not yet in the conversation of whoever gave it: told again after a crash (10.0). */
+  unsaid?: true
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean
   /** The user chose Leave it. Later update restarts must not offer this work again. */

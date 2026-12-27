@@ -964,6 +964,7 @@ export class Hub implements SessionHost {
       },
       started: (chat) => this.engine.goal(chat),
       left: (chat, why, ref) => void (chat.youDecide && this.engine.aside(chat.id, { at: Date.now(), question: truncate(why.replace(/\s+/g, ' '), 200), how: 'set-aside', itemId: ref, kind: 'fork' })),
+      handedOver: (chat) => !!this.engine.jobOf(chat.id)?.away,
       sweep: (chat) => this.sweepStale(chat),
       changed: (chat, checkpoint) => {
         // A goal that kept Go crazy going and is now over takes it with it.
@@ -5823,6 +5824,7 @@ ${task.brief}`.slice(0, 3000)
     }
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
     else if (status === 'done') this.undoKept?.mark(task.chatId, task.id)
+    if (this.engine.on && !task.handoff && (status === 'done' || status === 'failed') && task.from !== task.to) task.unsaid = true
     // Its end is on disk before anyone hears of it: a crash right after must not take back what was said.
     if (!this.commitTask(task, status === 'done' || status === 'failed')) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
@@ -6634,6 +6636,15 @@ ${task.brief}`.slice(0, 3000)
       )
       return
     }
+    // The new lead has read what it was told when it took over, and what was passed on to it.
+    if (chat.leadIn && ev.status === 'done' && this.lead(chat)?.id === session.account.id) {
+      delete chat.leadIn
+      this.saveChats()
+      for (const t of this.tasksOf(chat.id)) if (t.unsaid && t.from === session.account.id && !session.items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id)) {
+        delete t.unsaid
+        this.commitTask(t)
+      }
+    }
     // The connection or the provider failed, not the work: with a job, what it was given is kept and tried again.
     const again = ev.status === 'error' && mayRetry && !assignment?.handoff && pending.kind !== 'ask' && this.chats.has(chat.id) && !this.quiet.has(chat.id) ? this.engine.failed(session, pending, ev) : undefined
     if (again?.why === 'outage' && !pending.taskId) {
@@ -6804,6 +6815,13 @@ ${task.brief}`.slice(0, 3000)
     const recordReport = () => {
       s.add(item)
       if (task.handoff?.pendingReport === item.id) s.afterSaved(item.id, () => this.delivered(task, item.id))
+      if (task.unsaid) s.afterSaved(item.id, () => {
+        if (!this.tasks.get(task.chatId)?.includes(task)) return
+        delete task.unsaid
+        const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
+        this.handoffStore.ordinaryEdit(file)
+        this.taskWrites.put(file, () => this.tasksOf(task.chatId))
+      })
     }
     const open = this.tasksOf(chat.id).filter((t) => t.from === from.id && (t.status === 'running' || t.status === 'queued'))
     const used = usedLine(task.usage)
@@ -8208,6 +8226,7 @@ ${task.brief}`.slice(0, 3000)
     const h = chat.handoff
     if (!h || this.lead(chat)?.id !== account.id) return ''
     chat.handoff = null
+    if (this.engine.on) chat.leadIn = h
     this.saveChats()
     const from = this.accounts.get(h.from)
     if (!from || from.id === account.id) return ''
@@ -8269,6 +8288,16 @@ ${task.brief}`.slice(0, 3000)
       this.own.forget(`${id}:${prev.id}`)
       moved = this.takeEntries(chat, prev)
       for (const w of moved) for (const itemId of w.itemIds) old?.patch(itemId, { queued: false })
+      delete chat.leadIn
+      // Until the new lead has read them, the reports passed on are ones nobody was told of.
+      if (this.engine.on) for (const w of moved) for (const itemId of w.itemIds) {
+        const row = old?.items.find((i) => i.id === itemId)
+        const t = row?.kind === 'peer' && row.tag === 'result' ? this.findTask(id, row.taskId || '') : undefined
+        if (!t || t.handoff || t.to === next.id) continue
+        t.unsaid = true
+        t.from = next.id
+        this.commitTask(t)
+      }
       // Offers to switch that were on screen have been taken.
       for (const it of old?.items || []) {
         if (it.kind === 'notice' && it.action && !it.action.done) old?.patch(it.id, { action: { ...it.action, done: true } })
@@ -10152,10 +10181,15 @@ ${task.brief}`.slice(0, 3000)
         const chat = this.chats.get(chatId)
         if (!chat) return ''
         let said = ''
+        // A lead that had just taken over, and had not ended its first reply, is told again what happened before it.
+        const newLead = !!chat.leadIn && !chat.handoff
+        if (newLead) chat.handoff = chat.leadIn
         // A task can be on disk as finished a moment before its report is: what nobody was told is told now.
         for (const t of this.tasksOf(chatId)) {
-          if (!tasks.includes(t.id) || t.handoff || (t.status !== 'done' && t.status !== 'failed')) continue
-          if (!this.sessionsOf(chatId).some((x) => x.items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id))) this.reportBack(t)
+          if (!t.unsaid || !tasks.includes(t.id) || t.handoff || (t.status !== 'done' && t.status !== 'failed')) continue
+          // Only the newest part of a long conversation is at hand here, and a report that is on its way is in it.
+          const reader = this.accounts.get(t.from)
+          if (reader && !this.session(chat, reader).items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id)) this.reportBack(t)
         }
         if (chat.recovery) {
           const mine = chat.recovery.tasks.filter((t) => tasks.includes(t))
@@ -10167,7 +10201,7 @@ ${task.brief}`.slice(0, 3000)
         if (!said) this.auto.goOn(chat, pressed)
         // Nothing was cut in the middle, but it was not over either: the lead takes it up again.
         const now = this.chatNow(chat)
-        if (!said && !now.busy && !now.open && !now.held && chat.goal?.status !== 'active' && (now.unread || (now.last && now.last !== 'done'))) this.takeUp(chat)
+        if (!said && !now.busy && !now.open && !now.held && (now.unread || (newLead && !!chat.handoff) || (chat.goal?.status !== 'active' && now.last && now.last !== 'done'))) this.takeUp(chat)
         return said
       },
       takeUp: (chat) => this.takeUp(chat),
@@ -10256,7 +10290,7 @@ ${task.brief}`.slice(0, 3000)
     const lead = this.lead(chat)
     if (!lead) return
     const left = this.takeWaiting(chat, lead)
-    this.session(chat, lead).enqueue({ kind: 'team', text: `<recovery>\nEnsemble was closed before this work was finished, and is open again. Look at what is already done before redoing anything, then carry on from where it stopped.${left.text ? ' What follows reached you before that, and you had not read it.' : ''}\n</recovery>\n\n${left.text}`.trimEnd(), origin: { kind: 'peer', name: 'Ensemble' }, itemIds: left.itemIds })
+    this.session(chat, lead).enqueue({ kind: 'team', text: `${this.catchUp(chat, lead)}<recovery>\nEnsemble was closed before this work was finished, and is open again. Look at what is already done before redoing anything, then carry on from where it stopped.${left.text ? ' What follows reached you before that, and you had not read it.' : ''}\n</recovery>\n\n${left.text}`.trimEnd(), origin: { kind: 'peer', name: 'Ensemble' }, itemIds: left.itemIds })
   }
 
   /** What is going on in a chat at this moment (engine/part.ts), read from what is there. */
