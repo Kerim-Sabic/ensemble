@@ -63,17 +63,31 @@ export class Repairs {
   /** The lead is being changed: whose reply is cut short for it. */
   private handing = new Map<string, { to: string; at: number }>()
   private timer: NodeJS.Timeout | null = null
+  private closed = false
 
   constructor(private host: RepairHost) {}
 
   start(): void {
     for (const chat of this.host.chats()) if (chat.repair?.state === 'active') this.end(chat, 'closed', false)
-    this.timer = setInterval(() => this.tick(), this.host.demo ? Math.max(50, Math.min(1000, this.wait(1000))) : 5000)
+  }
+
+  /** The clock runs only while something is owed or under repair. */
+  private wake(): void {
+    if (this.closed) return
+    this.timer ??= setInterval(() => {
+      this.tick()
+      if (!this.due.size && !this.live.size) this.rest()
+    }, this.host.demo ? Math.max(50, Math.min(1000, this.wait(1000))) : 5000)
+  }
+
+  private rest(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
   }
 
   dispose(): void {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
+    this.closed = true
+    this.rest()
   }
 
   drop(chatId: string): void {
@@ -137,6 +151,7 @@ export class Repairs {
     const from = r?.from ?? this.due.get(chat.id)?.from ?? this.began(chat, session, pending)
     if (!from || !(r || this.worked(chat, from) || this.host.held?.(chat))) return false
     this.due.set(chat.id, { from, cause: r?.cause || pending.cause || [], ev })
+    this.wake()
     if (goesOn || !this.host.quiet(chat, lead)) return !!r
     this.go(chat.id)
     return true
@@ -187,7 +202,10 @@ export class Repairs {
         this.looking.delete(chatId)
         // Something new came in while the app was looking: it goes first, and the end of it is looked at instead.
         const now = this.host.lead(chat)
-        if (!now || !this.host.quiet(chat, now)) return void this.due.set(chatId, due)
+        if (!now || !this.host.quiet(chat, now)) {
+          this.due.set(chatId, due)
+          return this.wake()
+        }
         this.decide(chat, now, due, look)
       },
       (e) => {
@@ -228,6 +246,7 @@ export class Repairs {
       const live: Live = { progress: new Progress(), first: look.own, own: look.own, told: new Set(), adrift: 0, errors: 0, retryAt: 0, ev: due.ev }
       live.progress.take(look.own)
       this.live.set(chat.id, live)
+      this.wake()
       const repair: Repair = { id: uid('R'), state: 'active', from: due.from, cause: due.cause, by: lead.id, row: uid('o'), round: 0, keys: look.own.map((t) => t.key) }
       chat.repair = repair
       this.host.session(chat, lead).add({ id: repair.row, kind: 'auto', ts: Date.now(), of: 'repair', event: 'check', ref: repair.id, title: workingLine(look.own, false) })

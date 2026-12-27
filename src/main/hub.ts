@@ -6585,7 +6585,8 @@ ${task.brief}`.slice(0, 3000)
    * It is closed as not finished and reported, so the assigner can decide what to do.
    */
   private sweepStale(chat: Chat): number {
-    if (this.quiet.has(chat.id)) return 0
+    // A task runs only in a chat whose tasks were read since the app started: reading them for all the others too, one after the other, held the app up a few seconds after every start.
+    if (this.quiet.has(chat.id) || !this.tasks.has(chat.id)) return 0
     const now = Date.now()
     let closed = 0
     for (const t of this.tasksOf(chat.id)) {

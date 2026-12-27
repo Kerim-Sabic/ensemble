@@ -185,6 +185,19 @@ export function sweepTemps(dir: string, again = false): void {
 }
 
 /**
+ * Nothing was ever saved under this name: no file, no copy, no log of it. One look at the folder answers what asking for
+ * each of them by name takes a dozen failed reads to find out, and at a start that is asked for every chat there is.
+ */
+export function neverSaved(file: string): boolean {
+  try {
+    const base = path.basename(file).toLowerCase()
+    return !fs.readdirSync(path.dirname(file)).some((f) => f.toLowerCase().startsWith(base))
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
+/**
  * Reads a state file, and only ever gives back a whole state. The main file is taken when its
  * checksum is the committed one. Otherwise the newest whole copy wins: a pending or temp copy
  * that carries the committed checksum (a save that was written but not swapped in), then the
@@ -193,6 +206,7 @@ export function sweepTemps(dir: string, again = false): void {
  */
 export function readJson<T>(file: string, fallback: T): T {
   const live = load(file)
+  if (!live && neverSaved(file)) return fallback
   const sum = readSum(file)
   if (live && sum && live.hash === sum.cur) {
     const rows = withLog(file, live.hash, live.value)

@@ -116,6 +116,7 @@ import watches from './watches'
 import guard from './guard'
 import fullaccess from './fullaccess'
 import safe10 from './safe10'
+import swift100 from './swift100'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import recall from './recall'
@@ -395,4 +396,5 @@ export const CHECKS: [string, Checks][] = [
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
+  ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
 ]

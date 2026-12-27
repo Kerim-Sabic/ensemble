@@ -24,7 +24,7 @@ import { openReleases, useUpdate } from './updateControls'
 import { BrowserInvite } from './BrowserSetup'
 import { OutNotice } from './safe/OutTray'
 import { CopiesNotice } from './settings/CopiesNotice'
-import { StorageNotice } from './settings/Storage'
+import { StorageNotice } from './settings/StorageNotice'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
 import { UpdatedNotice } from './WhatsNew'
 

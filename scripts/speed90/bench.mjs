@@ -16,6 +16,8 @@ const ONLY = opt('only', 'start,switch,type,send,idle,memory').split(',')
 const PROFILE = opt('profile', '')
 const OUT = path.resolve(opt('out', '.shots/speed/results'))
 fs.mkdirSync(OUT, { recursive: true })
+/** The job engine is part of the app since 10.0; in demo mode it has to be asked for. */
+const ENGINE = { ENSEMBLE_ENGINE: '1' }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const want = (p) => ONLY.includes(p)
 const median = (l) => { const s = l.filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b); return s.length ? +(s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2).toFixed(2) : undefined }
@@ -27,7 +29,7 @@ const busy = (a) => { const b = load(); const u = b[0] - a[0]; return Math.round
 function folder(big) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-speed90-'))
   if (big) {
-    makeFixture(data, { rows: 3000, agents: 5, output: 0.22, others: 298 })
+    makeFixture(data, { rows: Number(opt('rows', 3000)), agents: 5, output: 0.22, others: 298 })
     // Five chats a day, going back two months.
     const list = path.join(data, 'chats.json'), chats = JSON.parse(fs.readFileSync(list, 'utf8'))
     fs.writeFileSync(list, JSON.stringify(chats.map((c, i) => ({ ...c, updatedAt: c.updatedAt - Math.floor(i / 5) * 864e5 }))))
@@ -58,7 +60,7 @@ async function start(b, big, r) {
   try {
     // The first start makes its folders. The ones after it are what a person has every day.
     for (const which of ['first', 'again', 'again']) {
-      const o = await open(b.dir, data)
+      const o = await open(b.dir, data, { env: ENGINE })
       let t = null
       for (let i = 0; i < 400 && !t; i++) { t = await o.door('begin').catch(() => null); if (!t) await wait(50) }
       await wait(700)
@@ -82,6 +84,14 @@ async function over(o, secs) {
   for (const k of ['window', 'main', 'gpu', 'other']) out[k] = +(100 * ((z.cpu[k]?.cpu || 0) - (a.cpu[k]?.cpu || 0)) / s).toFixed(2)
   out.tasks = +(100 * (mz.TaskDuration - ma.TaskDuration) / s).toFixed(2)
   out.layouts = Math.round((mz.RecalcStyleCount - ma.RecalcStyleCount) / s)
+  // Of the main process: its main thread in per cent of a core, kB written, writes, messages to the window, and stretches of over 50 ms of work in one piece.
+  out.thread = +(100 * (z.thread - a.thread) / (z.at - a.at)).toFixed(2)
+  out.kBps = +((z.io.bytes - a.io.bytes) / 1000 / s).toFixed(1)
+  out.writes = +((z.io.writes - a.io.writes) / s).toFixed(2)
+  out.messages = +((z.did.messages - a.did.messages) / s).toFixed(2)
+  const held = z.blocks.slice(a.blocks.length)
+  out.blocks = held.length
+  out.blockMax = Math.max(0, ...held.map((x) => x.cpu))
   return out
 }
 const memory = async (o) => { const s = await o.door('stats'); return Object.fromEntries(Object.entries(s.cpu).map(([k, v]) => [k, Math.round(v.mb)])) }
@@ -91,7 +101,7 @@ const HARD = { ada: 'work', helper0: 'step', helper1: 'code', helper2: 'talk' }
 /** Everything that needs a window that stays open. */
 async function work(b, r) {
   const data = folder(true)
-  const o = await launch(b.dir, data, { minutes: 6 })
+  const o = await launch(b.dir, data, { minutes: 6, env: ENGINE })
   const { js, door, cdp } = o
   try {
     for (let i = 0; i < 60 && !(await js('return !!window.__ensemble').catch(() => false)); i++) await wait(150)
@@ -186,7 +196,7 @@ async function work(b, r) {
 /** The demo team's own long job, so that pages, results and helper processes are part of it. */
 async function memoryRun(b, r) {
   const data = folder(true)
-  const o = await launch(b.dir, data, { env: { ENSEMBLE_DEMO_SPEED: '4' }, minutes: 6 })
+  const o = await launch(b.dir, data, { env: { ENSEMBLE_DEMO_SPEED: '4', ...ENGINE }, minutes: 6 })
   const { js } = o
   const m = (r.memory = {})
   try {
