@@ -22,7 +22,7 @@ fs.copyFileSync(path.join(root, 'scripts', 'fast83-measure.ts'), path.join(befor
 
 const external = ['electron', '@huggingface/transformers', '@anthropic-ai/claude-agent-sdk', '@openai/codex-sdk', 'zod',
   ...['server/mcp.js', 'server/streamableHttp.js', 'client/index.js', 'client/stdio.js', 'client/streamableHttp.js', 'client/sse.js'].map((p) => `@modelcontextprotocol/sdk/${p}`)]
-const bundle = (entry, out) => execFileSync(process.execPath, [path.join(root, 'node_modules', 'rolldown', 'bin', 'cli.mjs'), entry, '--platform', 'node', '--format', 'esm', '--file', out, ...external.flatMap((e) => ['--external', e])], { stdio: 'pipe' })
+const bundle = (entry, out) => execFileSync(process.execPath, [path.join(root, 'node_modules', 'rolldown', 'bin', 'cli.mjs'), entry, '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--file', out, ...external.flatMap((e) => ['--external', e])], { stdio: 'pipe' })
 bundle('./.shots/fast83/base/scripts/fast83-measure.ts', '.shots/fast83/out/before.mjs')
 bundle('./scripts/fast83-measure.ts', '.shots/fast83/out/after.mjs')
 

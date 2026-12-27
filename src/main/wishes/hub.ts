@@ -154,11 +154,18 @@ export function wishHost(n: Needs): WishHost {
         return save() ? null : 'The list could not be saved. Is the drive full?'
       }
       if (!fs.existsSync(w.cwd)) return 'Its folder is not there right now.'
+      // Nobody worked in it yet. In a folder without Git it is made from what is there now, not from what was there then.
+      if (w.copy?.plain) delete w.copy
       if (!w.copy) {
-        const plan = await planCopy(w.cwd, w.id, wishTitle(w.text), hub.settings.worktreeRoot)
+        const { join } = hub.engine
+        const plan = await planCopy(w.cwd, w.id, wishTitle(w.text), hub.settings.worktreeRoot, join && ((folder, about) => join.sideCopy(folder, about)))
         if (typeof plan === 'string') return plan
         w.copy = plan
         if (!save()) return 'The list could not be saved. Is the drive full?'
+      }
+      if (w.copy.plain) {
+        linkMods(w.copy, w.cwd)
+        return null
       }
       const room = await hub.storage.room({ at: path.dirname(w.copy.path), bytes: await copyNeeds(w.cwd), what: `the copy for “${wishTitle(w.text)}”` })
       if (!room.ok) return room.why
@@ -192,7 +199,7 @@ export function wishHost(n: Needs): WishHost {
         if (!hub.engine.spare(chat.id)) return false
         // Cut off between the two: the job was put aside before its first word was said.
         if (hub.engine.jobOf(chat.id)?.state === 'paused' && !(await hub.engine.goOnAtRest(chat.id))) return false
-        const loose = w.copy ? await looseIn(w.copy.repo) : []
+        const loose = w.copy && !w.copy.plain ? await looseIn(w.copy.repo) : []
         if (loose.length) n.session(chat, lead).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `This copy holds what was saved in Git. What you had changed since in ${loose.length === 1 ? 'one file' : `${loose.length} files`} is not in it.` })
         const at = w.from && n.chats.get(w.from.chatId)
         const said = at && w.from?.item ? replies(at).find((i) => i.id === w.from!.item) : undefined
@@ -232,15 +239,21 @@ export function wishHost(n: Needs): WishHost {
       if (wt && w.cwd && wt.state === 'active') {
         if (!fs.existsSync(wt.path)) return 'Its copy is not there any more.'
         const words = wishTitle(w.text)
-        const r = await hub.undo.join({ id: chat?.id || w.id, cwd: w.cwd }, { task: w.id, agent: 'Ensemble' }, async () => {
-          unlinkMods(wt)
-          return mergeWorktree(wt, words)
-        }, async (m) => (m.ok ? broughtIn(w.cwd!, m.sha) : null))
-        if (!r.ok) {
-          linkMods(wt)
-          return r.error
+        if (wt.plain) {
+          const r = await hub.engine.join?.bringCopy(wt, { id: chat?.id || w.id, cwd: w.cwd }, { task: w.id, agent: 'Ensemble', title: words })
+          if (!r?.ok) return !r ? 'This is not ready yet.' : r.conflicts ? `${r.error} Nothing was put in. Open its chat and ask for the two to be put together: its copy holds both.` : r.error
+          Object.assign(wt, { state: 'merged', closedAt: Date.now(), ...(r.sha ? { mergeSha: r.sha } : {}) })
+        } else {
+          const r = await hub.undo.join({ id: chat?.id || w.id, cwd: w.cwd }, { task: w.id, agent: 'Ensemble' }, async () => {
+            unlinkMods(wt)
+            return mergeWorktree(wt, words)
+          }, async (m) => (m.ok ? broughtIn(w.cwd!, m.sha) : null))
+          if (!r.ok) {
+            linkMods(wt)
+            return r.error
+          }
+          Object.assign(wt, { state: 'merged', closedAt: Date.now(), mergeSha: r.sha })
         }
-        Object.assign(wt, { state: 'merged', closedAt: Date.now(), mergeSha: r.sha })
       }
       home(w, chat)
       const job = chat && hub.engine.jobs.lastOf(chat.id)
@@ -249,7 +262,10 @@ export function wishHost(n: Needs): WishHost {
         hub.engine.jobs.note(job.id, 'You took it.')
       }
       // All of it is in. The copy goes when nothing in it is unsaved, and what Git does not have is kept for 30 days.
-      if (wt) {
+      if (wt?.plain) {
+        // One that is still held open goes with what the app keeps of the folder (Join.sweep).
+        if (await hub.engine.join?.dropCopy(wt)) wt.cleanedAt = Date.now()
+      } else if (wt) {
         const gone = await hub.copies.settle(wt)
         if (!gone.ok) console.error('[wishes] the copy stays:', gone.why)
         if (gone.ok || !fs.existsSync(wt.path)) await dropMerged(wt)
@@ -268,6 +284,15 @@ export function wishHost(n: Needs): WishHost {
       if (wt?.state === 'active' && fs.existsSync(wt.path)) {
         // Nobody works in it any more, or it would not be let go.
         home(w, chat)
+        if (wt.plain) {
+          if (!(await hub.engine.join?.dropCopy(wt, n.trash))) {
+            if (chat) { chat.wish = w.id; hub.updateChat(chat.id, { cwd: folderOf(w)! }) }
+            linkMods(wt, w.cwd!)
+            return 'Its copy could not be put away. Is a file of it open?'
+          }
+          Object.assign(wt, { state: 'discarded', closedAt: Date.now(), cleanedAt: Date.now() })
+          return null
+        }
         unlinkMods(wt)
         const loss = await hub.copies.loss(wt)
         const r = await hub.copies.discard(wt, loss.stamp, { chatId: chat?.id, title: wishTitle(w.text) })
@@ -296,7 +321,7 @@ export function wishHost(n: Needs): WishHost {
 export function wishFence(w: Wish | undefined, call: BeforeCall): string | null {
   const folder = w && (w.copy?.path ?? w.folder)
   if (!w || !folder) return fenceWords('work outside a copy of its own')
-  return fenced(call, { copy: folder, ...(w.copy ? { project: w.copy.repo } : {}) })
+  return fenced(call, { copy: folder, ...(w.copy ? { project: w.copy.plain ? w.cwd! : w.copy.repo } : {}) })
 }
 
 /** The team's tools in a wish's chat: the same names and words as everywhere, and asked at each use whether a wish may. */

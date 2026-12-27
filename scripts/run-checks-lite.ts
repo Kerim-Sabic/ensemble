@@ -1,5 +1,5 @@
 // Dev-only: runs checks files that need only c.check / c.same, without the hub or the demo team (seconds, not minutes).
-//   pnpm exec rolldown scripts/run-checks-lite.ts --platform node --format esm --file out/test/lite.mjs --external electron && node out/test/lite.mjs
+//   pnpm exec rolldown scripts/run-checks-lite.ts --platform node --format esm --no-codeSplitting --file out/test/lite.mjs --external electron && node out/test/lite.mjs
 import cortexui from './checks/cortexui'
 import cortexflow from './checks/cortexflow'
 import cortexeditor from './checks/cortexeditor'

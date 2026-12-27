@@ -39,6 +39,8 @@ export interface ChatNow {
   cut: boolean
   /** The lead has something it was left and has not read, and nothing brings it to them by itself. */
   unread: boolean
+  /** Finished parts of the job whose report nobody has read yet in a reply that ended well. */
+  owed: number
   /** How the lead's last reply ended. */
   last?: 'done' | 'interrupted' | 'error'
   error?: string
@@ -114,13 +116,15 @@ export interface EngineHost {
    * Brings files into the chat's folder by the app's own hand: a moment of the line of time, with a way back. `work`
    * answers with the files it brought, as full paths, or null.
    */
-  bringIn(chat: Chat, about: { task: string; agent: string }, work: () => Promise<string[] | null>): Promise<string[] | null>
+  bringIn(chat: Pick<Chat, 'id' | 'cwd'>, about: { task: string; agent: string }, work: () => Promise<string[] | null>): Promise<string[] | null>
   /** Alone in the project a folder belongs to (src/main/folder-line.ts). */
   alone<T>(dir: string, who: string, work: () => Promise<T>): Promise<T>
   /** Whether what this task brought in since then is a moment in the line of time. */
   noted(chatId: string, task: string, since: number): Promise<boolean>
   /** Tasks of this chat may work in copies: not switched off, and somebody watches. */
   copies(chat: Chat): boolean
+  /** Copies of such folders that are no task's: they count as used too. */
+  besides?(): TaskWorktree[]
   /** Writes a changed task down (its work copy, for example). */
   saveTask(task: Task): boolean
 
@@ -149,6 +153,8 @@ export interface EngineHost {
   resume(chatId: string, tasks: string[], pressed: boolean, room?: boolean): Promise<string>
   /** The lead goes on, with what it had not read yet. */
   takeUp(chat: Chat): void
+  /** Finished parts nobody has read about, and nothing on its way to change that: their readers are told now. */
+  tellOwed(chat: Chat): void
   /** "Take it" for work that is not joined here: a wish from the person's list, in a copy of its own (src/main/wishes). */
   take?(chatId: string): Promise<JobReply | undefined>
   /** Timers that fell due while the computer slept. */
@@ -273,6 +279,10 @@ export interface JoinPart extends EnginePart {
   /** One copy of a folder without git, by the person's own press: into the folder, or away. */
   bringOne(task: Task): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
   dropOne(task: Task): Promise<{ ok: boolean; error?: string }>
+  /** The same for work that is no task's (a wish): a copy of what the folder holds now, into the folder, or away. */
+  sideCopy(folder: string, about: { id: string; title: string }): Promise<TaskWorktree | string>
+  bringCopy(wt: TaskWorktree, into: { id: string; cwd: string }, about: { task: string; agent: string; title: string }): Promise<{ ok: true; sha?: string } | { ok: false; error: string; conflicts?: string[] }>
+  dropCopy(wt: TaskWorktree, bin?: (at: string) => Promise<void>): Promise<boolean>
 }
 
 /** Who does what (lead.ts). */

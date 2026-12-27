@@ -49,6 +49,8 @@ export interface PermissionAsk {
   signal: AbortSignal
   /** Only the person can answer this one: Full access does not decide it either. */
   personOnly?: boolean
+  /** What it would do, tried on a copy: one sentence, a moment after the question, or nothing (src/main/safe/rehearse). */
+  would?: Promise<string | undefined>
 }
 
 /** Provider-neutral events. Both runtimes speak only this to the rest of the app. */
