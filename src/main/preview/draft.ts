@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { showsAlready, type PageText } from '@shared/page-writing'
+import { isStyle, showsAlready, type PageText } from '@shared/page-writing'
 import type { DraftPage } from '@shared/preview'
 import { siteParts, siteUrl, type Site } from './site'
 
@@ -24,6 +24,8 @@ const bytes = (s: string): Uint8Array => new TextEncoder().encode(s)
 
 export class Drafts {
   private now = new Map<string, Draft>()
+  /** Style files written in this reply, by chat and place, while they may not be on the disk yet. */
+  private styles = new Map<string, Map<string, string>>()
   constructor(private host: DraftHost) {}
 
   /** The page of a chat that is being written and can be looked at. */
@@ -33,6 +35,14 @@ export class Drafts {
   }
 
   hear(chatId: string, by: string, step: string, cwd: string, piece: PageText): void {
+    if (isStyle(piece.path)) {
+      const full = path.resolve(cwd, piece.path)
+      let of = this.styles.get(chatId)
+      if (!of) this.styles.set(chatId, (of = new Map()))
+      const text = (piece.first ? '' : of.get(full) || '') + piece.text
+      if (text.length < MOST && (of.has(full) || of.size < 12)) of.set(full, text)
+      return
+    }
     let d = this.now.get(chatId)
     if (piece.first) {
       const site = this.place(chatId, path.resolve(cwd, piece.path))
@@ -41,6 +51,12 @@ export class Drafts {
       this.drop(chatId)
       d = { chatId, by, step, full: path.resolve(cwd, piece.path), text: '', over: false, told: false, site, readers: new Set() }
       site.draft = (start) => this.stream(d!, start)
+      const styles = new Map<string, () => Buffer | null>()
+      for (const full of this.styles.get(chatId)?.keys() || []) {
+        const rel = path.relative(site.root, fs.existsSync(path.dirname(full)) ? path.join(fs.realpathSync(path.dirname(full)), path.basename(full)) : full).split(path.sep).join('/')
+        if (siteParts(rel.split('/').map(encodeURIComponent).join('/'))?.length) styles.set(rel.toLowerCase(), () => Buffer.from(this.styles.get(chatId)?.get(full) || ''))
+      }
+      if (styles.size) site.then = styles
       this.now.set(chatId, d)
     }
     if (!d || d.step !== step || d.over || path.resolve(cwd, piece.path) !== d.full) return
@@ -60,7 +76,13 @@ export class Drafts {
     }
   }
 
-  /** The page itself is there, or the reply is over. */
+  /** The reply is over. */
+  over(chatId: string): void {
+    this.styles.delete(chatId)
+    this.drop(chatId)
+  }
+
+  /** The page itself is there. */
   drop(chatId: string): void {
     const d = this.now.get(chatId)
     if (!d) return

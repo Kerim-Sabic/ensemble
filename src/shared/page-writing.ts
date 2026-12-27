@@ -3,7 +3,9 @@
 // browser draws a page that comes over a slow line. This finds the page in the input: the content of a file, or what a
 // command puts into one ("cat > index.html <<'E'").
 
-const PAGE = /\.x?html?$/i
+/** Its styles too: they are often written in the same step, and on the disk only when that has run. */
+const PAGE = /\.(?:x?html?|css)$/i
+export const isStyle = (file: string): boolean => /\.css$/i.test(file)
 const PATHS = new Set(['file_path', 'path', 'filePath'])
 const CONTENTS = new Set(['content', 'contents', 'file_text'])
 /** `cat > "a.html" <<'E'` and `cat <<'E' > a.html`. */

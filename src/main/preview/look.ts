@@ -366,13 +366,16 @@ async function tallOf(wc: WebContents): Promise<Buffer | null> {
 const EYE_TALL = { desk: 2_880, phone: 3_000 }
 const DARK = `(()=>{const t=/prefers-color-scheme|light-dark\\(/;if(t.test(document.documentElement.outerHTML))return true;for(const s of document.styleSheets)try{for(const r of s.cssRules)if(t.test(r.cssText))return true}catch{}return false})()`
 /** Once down the page and back: what comes in when it is reached is there. */
-const WALK = `(async()=>{const s=document.scrollingElement||document.documentElement,p=ms=>new Promise(r=>setTimeout(r,ms));document.documentElement.style.scrollBehavior='auto';for(let y=0,n=0;y<s.scrollHeight&&n<8;y+=innerHeight*.9,n++){scrollTo(0,y);await p(50)}scrollTo(0,0);await p(350);return Math.ceil(s.scrollHeight)})()`
+const WALK = `(async()=>{const s=document.scrollingElement||document.documentElement,p=ms=>new Promise(r=>setTimeout(r,ms));document.documentElement.style.scrollBehavior='auto';for(let y=0,n=0;y<s.scrollHeight&&n<8;y+=innerHeight*.9,n++){scrollTo(0,y);await p(40)}scrollTo(0,0);await p(260);return Math.ceil(s.scrollHeight)})()`
 
-async function eye(w: BrowserWindow, name: string, width: number, most: number, scale: number): Promise<Eye[]> {
-  const long = Number(await run<number>(w.webContents, WALK, 2_000)) || 0
-  if (!long) return []
+/** `walked`: how long the page is, when it was gone down at this width a moment ago. */
+async function eye(w: BrowserWindow, name: string, width: number, most: number, scale: number, walked = 0): Promise<{ eye: Eye[]; long: number }> {
+  const long = walked || Number(await run<number>(w.webContents, WALK, 2_000)) || 0
+  if (walked) await pause(150)
+  if (!long) return { eye: [], long }
   const r = await within(w.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 72, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(most, long), scale } }) as Promise<{ data: string }>, 2_500)
-  return r?.data ? [{ name: long > most ? `${name}, the top ${Math.round((most / long) * 100)} %` : name, jpg: Buffer.from(r.data, 'base64') }] : []
+  const eye = r?.data ? [{ name: long > most ? `${name}, the top ${Math.round((most / long) * 100)} %` : name, jpg: Buffer.from(r.data, 'base64') }] : []
+  return { eye, long }
 }
 
 const shade = (wc: WebContents, value: '' | 'light' | 'dark'): Promise<unknown> => within(wc.debugger.sendCommand('Emulation.setEmulatedMedia', { features: value ? [{ name: 'prefers-color-scheme', value }] : [] }), 500)
@@ -450,10 +453,11 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
     const dark = !!eyes && !!jpg && !!(await run<boolean>(wc, DARK, 800))
     if (eyes && jpg) {
       await shade(wc, 'light')
-      views.push(...(await eye(w, 'desktop', DESK.width, EYE_TALL.desk, 0.6)))
+      const desk = await eye(w, 'desktop', DESK.width, EYE_TALL.desk, 0.6)
+      views.push(...desk.eye)
       if (dark) {
         await shade(wc, 'dark')
-        views.push(...(await eye(w, 'desktop, dark', DESK.width, EYE_TALL.desk, 0.45)))
+        views.push(...(await eye(w, 'desktop, dark', DESK.width, EYE_TALL.desk, 0.45, desk.long)).eye)
         await shade(wc, 'light')
       }
     }
@@ -463,8 +467,7 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
     const at = still && load.state === 'loaded' ? await phone(w, seen) : { found: [], sure: false }
     if (version && at.sure) more.push(...(await overlaps(wc, 'phone')).filter((f) => !more.some((m) => m.text === f.text && m.on === f.on)))
     if (eyes && jpg && at.sure) {
-      const p = await eye(w, 'phone', PHONE.width, EYE_TALL.phone, 0.9)
-      views.splice(1, 0, ...p)
+      views.splice(1, 0, ...(await eye(w, 'phone', PHONE.width, EYE_TALL.phone, 0.9)).eye)
       await shade(wc, '')
     }
     const found = await seen.found(there)

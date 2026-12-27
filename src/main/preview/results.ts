@@ -449,7 +449,8 @@ export class Results {
       if (it.kind === 'image') return this.queue(ev.chatId, [it.path], ev.accountId, it.ts, true)
       if (it.kind === 'screen' && it.status === 'done' && it.surface === 'browser' && it.action === 'open' && it.url) return void this.opened(ev.chatId, it.url, ev.accountId)
       if (it.kind === 'turn') {
-        if (this.drafts.of(ev.chatId)?.by === ev.accountId) this.drafts.drop(ev.chatId)
+        const draft = this.drafts.of(ev.chatId)
+        if (!draft || draft.by === ev.accountId) this.drafts.over(ev.chatId)
         for (const [key, step] of this.begun) if (key.startsWith(`${ev.chatId}|`) && (step as { status?: string }).status !== 'running') this.begun.delete(key)
         const made = this.madeByCommands(ev.chatId, ev.accountId).catch(() => undefined)
         this.ending.set(ev.chatId, made)
