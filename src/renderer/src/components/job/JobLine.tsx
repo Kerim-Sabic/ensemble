@@ -67,8 +67,9 @@ export function JobLine({ chatId }: { chatId: string }) {
   const list = job && !job.away && job.asides.length > 0 && job.state !== 'taken' && job.state !== 'stopped' ? job : null
   const chosen = !!list
   const news = list?.state === 'ready' && seen.get(list.id) !== list.asides.length
-  useEffect(() => { if (news) setOpen(true) }, [news])
+  // In this order: work that is over when it first comes on screen opens its list too.
   useEffect(() => setOpen(false), [job?.id])
+  useEffect(() => { if (news) setOpen(true) }, [news, job?.id])
   const flip = (): void => {
     if (open && job) seen.set(job.id, job.asides.length)
     setOpen((o) => !o)
