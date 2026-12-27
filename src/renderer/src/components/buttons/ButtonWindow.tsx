@@ -128,11 +128,22 @@ function Inside({ b }: { b: ButtonCard }) {
       toast(errorText(e), 'error')
     }
   }
-  const hand = async (): Promise<void> => {
-    const id = run && (await api.handButton(b.id, run.id))
+  const hand = async (r = run): Promise<void> => {
+    const id = r && (await api.handButton(b.id, r.id))
     if (!id) return toast('The team cannot take it right now.', 'warn')
     openButton(null)
     void useStore.getState().openChat(id)
+  }
+  /** It is seen beforehand that this will not fit: the run only writes that down, and the team starts from it. */
+  const team = async (): Promise<void> => {
+    try {
+      const r = await api.runButton(b.id, inputs)
+      if (!r.ok) toast(r.why, 'warn')
+      else if (r.run.state === 'handed') await hand(r.run)
+      else setRun(r.run)
+    } catch (e) {
+      toast(errorText(e), 'error')
+    }
   }
   const set = (id: string, v: string): void => {
     setInputs((x) => ({ ...x, [id]: v }))
@@ -143,7 +154,7 @@ function Inside({ b }: { b: ButtonCard }) {
   return (
     <div className="kept-in">
       {b.asks.map((a) => <Field key={a.id} ask={a} value={inputs[a.id] || ''} onChange={(v) => set(a.id, v)} />)}
-      {odd && !run && !busy && <p className="kept-warn" role="alert">{odd}</p>}
+      {odd && !run && !busy && <p className="kept-warn" role="alert">{odd} The saved steps would not fit it.</p>}
       {busy || look ? (
         <div className="kept-plan">
           <div className="kept-head">{busy ? 'At work' : 'What it does'}</div>
@@ -158,6 +169,7 @@ function Inside({ b }: { b: ButtonCard }) {
         {b.known && !busy && <ByItself b={b} />}
         <span className="flex-1" />
         {busy ? <Button variant="ghost" onClick={() => void api.stopButton(b.id)}>Stop</Button>
+          : odd && !run && b.asks.every((a) => inputs[a.id]) ? <Button variant="primary" onClick={() => void team()}><Users className="size-3.5" /> Let the team do it</Button>
           : <Button variant="primary" disabled={!!odd} onClick={() => { setLook(false); void go() }}>{run?.state === 'done' ? <><RotateCw className="size-3.5" /> Run again</> : 'Run'}</Button>}
       </div>
       {!busy && !run && same && b.runs.length > 0 && <p className="kept-said">This is what it had last time. Choose what is new.</p>}

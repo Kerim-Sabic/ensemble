@@ -50,3 +50,5 @@
 .kept-when { flex: none; min-width: 74px; text-align: right; color: var(--ink-4); }
 .kept-in button:focus-visible, .kept:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .kept, .kept:active { transition: none; transform: none; } }
+/* On the start page that shows what was made: under it, a line of its own. */
+.front-main .home-part[data-part='buttons'] { margin-top: 26px; }

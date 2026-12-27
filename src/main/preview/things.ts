@@ -8,6 +8,7 @@ import path from 'node:path'
 import type { Chat, HubEvent, Item } from '@shared/types'
 import { codeFile, runOf, runSummary, runVerdict, type TraceRecord } from '@shared/trace'
 import type { Shown } from '@shared/preview'
+import { HANDED_IN } from '@shared/button'
 import { askedOf } from '@shared/next-steps'
 import { sepOf, sheetOf, tableOf, thingOf, type Thing } from '@shared/thing'
 
@@ -190,7 +191,7 @@ function lastWords(rows: Item[], recs: TraceRecord[], leadId?: string): { since:
     let at = 0
     for (let i = rows.length - 1; i > from; i--) {
       const it = rows[i]
-      if (it.kind !== 'assistant' || !it.text?.trim()) continue
+      if (it.kind !== 'assistant' || !it.text?.trim() || HANDED_IN.test(it.text)) continue
       said = it.text
       at = it.ts
       break
@@ -205,7 +206,7 @@ function lastWords(rows: Item[], recs: TraceRecord[], leadId?: string): { since:
     if (r.t === 'turn-start' && r.kind === 'user' && (!leadId || r.agent === leadId)) {
       since = r.ts
       said = ''
-    } else if (r.t === 'turn-end' && r.said && (!leadId || r.agent === leadId)) {
+    } else if (r.t === 'turn-end' && r.said && !HANDED_IN.test(r.said) && (!leadId || r.agent === leadId)) {
       said = r.said
       at = r.ts
     }

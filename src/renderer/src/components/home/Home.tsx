@@ -578,6 +578,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
                 <ArrowUpRight size={14} />
               </button>
             ))}</div>}
+            <HomeButtons cwd={cwd} />
           </div>
         )}
         {aside && (
@@ -585,6 +586,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
             {beside.length > 0 && <NeedsPart wants={beside} show={3} front />}
             {working.length > 0 && <WorkPart chats={working} live={live} show={2} />}
             {settled && nexts.length > 0 && <NextPart steps={nexts} show={beside.length || working.length ? 1 : 2} where="" onDismiss={dismiss} />}
+            {!top.lead && !elsewhere.length && <HomeButtons cwd={cwd} />}
           </div>
         )}
       </div>

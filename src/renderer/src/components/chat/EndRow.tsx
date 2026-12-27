@@ -22,6 +22,7 @@ import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, rev
 import { WorkMoves } from './WorkBar'
 import { GoBackUnder } from '../time/GoBackUnder'
 import { KeepAsButton } from '../buttons/KeepAsButton'
+import { LONG_JOB, SavedOnJob } from '../usage/Saved'
 import './rows.css'
 
 // The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
@@ -261,6 +262,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
         ) : undefined}
         extra={now ? undefined : request ? <span className="fin-extra"><GoBackUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
       >
+        {now && isLead && took >= LONG_JOB && asked && <SavedOnJob chatId={chatId} since={asked.ts} until={item.ts} />}
         {detail}
       </FinishCard>
     )
