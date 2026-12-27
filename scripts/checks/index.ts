@@ -123,6 +123,7 @@ import effortui57 from './effortui57'
 import watches from './watches'
 import guard from './guard'
 import fullaccess from './fullaccess'
+import { attackButton, attackCommands, attackDuo, attackDuoIgnored, attackRights, attackTray } from './attack10-out'
 import safe10 from './safe10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
@@ -307,6 +308,12 @@ export const CHECKS: [string, Checks][] = [
   ['safe10: nothing leaves and nothing is lost without the person knowing', safe10],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
+  ['attack10 the tray', attackTray],
+  ['attack10 rights and own words', attackRights],
+  ['attack10 commands', attackCommands],
+  ['attack10 a saved button', attackButton],
+  ['attack10 two people', attackDuo],
+  ['attack10 what is ignored here', attackDuoIgnored],
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
