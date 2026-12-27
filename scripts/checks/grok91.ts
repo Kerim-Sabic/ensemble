@@ -91,7 +91,8 @@ const checkGrok: Checks = async (c) => {
   check('A download that does not match its checksum leaves nothing behind', /checksum/.test(wrong) && !fs.readdirSync(grokDir(other)).length, wrong)
   check('When x.ai does not answer, its public store is asked', !!await downloadGrok(path.join(root, 'data-3'), AbortSignal.timeout(5000), () => {}, win, server(good, true)) && asked.at(-1)!.startsWith('https://storage.googleapis.com/grok-build-public-artifacts/'))
   same('Only computers xAI builds for are offered the download', [canDownloadGrok({ platform: 'win32', arch: 'x64' }), canDownloadGrok({ platform: 'darwin', arch: 'arm64' }), canDownloadGrok({ platform: 'win32', arch: 'ia32' })], [true, true, false])
-  same('The app’s own copy is found first', findGrok(data, { ...win, home: root, env: { PATH: '' } }), got)
+  // A Windows computer's folders begin with a drive, which this one has only on Windows.
+  if (process.platform === 'win32') same('The app’s own copy is found first', findGrok(data, { ...win, home: root, env: { PATH: '' } }), got)
 
   // ───────────── who is signed in ─────────────
   const probe = (dir: string) => probeGrok('stand-in', dir, work, AbortSignal.timeout(15000), connect(dir))
