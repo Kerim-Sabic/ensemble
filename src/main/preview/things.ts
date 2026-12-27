@@ -36,14 +36,20 @@ const ROWS_MAX = 512 * 1024
 const HEAD = 12 * 1024
 const COUNT_MAX = 4 * 1024 * 1024
 const MONTH = 30 * 24 * 3600_000
+/** What a page can have wrong and still look like itself. Without its styles, empty or with a broken script it may not. */
+const SMALL = new Set(['wide', 'viewport', 'overlap'])
 
-/** Its pictures that are still on this computer. When none is, the newest older one of the same thing: old pictures are cleared away, and a thing should still be recognised. */
+/**
+ * Its pictures that are still on this computer. When none is, the newest older one of the same thing: old pictures are cleared
+ * away, and a thing should still be recognised. One without faults first, then one whose faults leave it recognisable.
+ */
 async function onDisk(looks: string[], shown?: Shown): Promise<string[]> {
   const there = (file: string): Promise<boolean> => fs.promises.stat(file).then((s) => s.isFile(), () => false)
   const kept = await Promise.all(looks.map(there))
   const left = looks.filter((_, i) => kept[i])
   if (left.length || shown?.kind === 'picture') return left
-  for (const v of [...(shown?.versions || [])].reverse()) if (v.look && !looks.includes(v.look) && !v.found?.length && (await there(v.look))) return [v.look]
+  const older = [...(shown?.versions || [])].reverse().filter((v) => v.look && !looks.includes(v.look) && (v.found || []).every((f) => SMALL.has(f.kind)))
+  for (const v of [...older.filter((v) => !v.found?.length), ...older.filter((v) => v.found?.length)]) if (await there(v.look!)) return [v.look!]
   return []
 }
 
@@ -126,7 +132,8 @@ export class Things {
       review: chat.toReview?.n || 0,
       ...(chat.repair && chat.repair.state !== 'active' && (chat.repair.at || 0) >= last.since ? { repair: chat.repair.how } : {}),
     })
-    if (thing?.looks.length) thing.looks = await onDisk(thing.looks, shown.find((s) => s.id === thing.shownId))
+    // Work that was cut off may have ended before the picture of its last version was taken: then the one before it is shown.
+    if (thing?.looks.length || (thing?.state === 'stopped' && thing.shownId)) thing.looks = await onDisk(thing.looks, shown.find((s) => s.id === thing.shownId))
     if (thing?.full && thing.kind === 'document') Object.assign(thing, await sheetFrom(thing.full))
     if (thing?.full && thing.kind === 'table') Object.assign(thing, await tableFrom(thing.full))
     this.kept.set(chatId, { key, thing })

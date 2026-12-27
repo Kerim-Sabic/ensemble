@@ -631,7 +631,7 @@ export function ConnectorsPanel() {
           <button onClick={back} className="-ml-1 flex h-7 w-fit items-center gap-1 rounded-[8px] px-1 text-[12.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
             <ArrowLeft className="size-3.5" /> All connected apps
           </button>
-          <h4 className="mt-1 px-1 text-[15px] font-semibold tracking-[-0.01em]">{title}</h4>
+          <h4 className="mt-1 text-[15px] font-semibold tracking-[-0.01em]">{title}</h4>
         </div>
       )}
       <div className={step.kind === 'list' ? undefined : '-mx-6'} key={step.kind}>
