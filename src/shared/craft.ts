@@ -52,7 +52,7 @@ const TEXT: Record<CraftKind, string> = {
 - Look at every slide as a picture at the size of a thumbnail: can the claim still be read? A slide has one size and one theme: nothing to check for phones or dark mode.`,
   paper: `- It goes out in the person's name, so it looks like a house with taste made it: one typeface in few sizes, one colour, a letterhead worth keeping, wide margins, figures lined up, the amount or the date that matters largest. It fits the page asked for with air left, and nothing sits alone at the bottom.
 - Written for the one who gets it: they see at once what they get, what it costs or means, when, and what to do to say yes. Each item in words a layman understands, with what is included.
-- What such a paper needs by custom or law in that country is in it (number, date, validity, tax, terms, a line to sign). Where you had to choose, take the usual, keep it out of the way, and name it in your message so it can be changed; never a gap or a bracket in the paper itself.
+- It binds the person, so it says only what they said: no term, date until which it holds, way of paying, number or promise that they did not give, not even the usual one. What such a paper mostly has and theirs lacks goes into your message, as a line or two ready to paste in. Never a gap or a bracket in the paper itself.
 - In the language the reader speaks; when that is not sure, the language of the request, and the other one beside it.
 - Bring what is needed to send it: two or three sentences to go with it, ready to paste.
 - Print it to PDF, look at the page as a picture, and read every figure once more against the request.`,
