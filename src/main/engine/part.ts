@@ -39,6 +39,8 @@ export interface ChatNow {
   cut: boolean
   /** The lead has something it was left and has not read, and nothing brings it to them by itself. */
   unread: boolean
+  /** Finished parts of the job whose report nobody has read yet in a reply that ended well. */
+  owed: number
   /** How the lead's last reply ended. */
   last?: 'done' | 'interrupted' | 'error'
   error?: string
@@ -149,6 +151,8 @@ export interface EngineHost {
   resume(chatId: string, tasks: string[], pressed: boolean, room?: boolean): Promise<string>
   /** The lead goes on, with what it had not read yet. */
   takeUp(chat: Chat): void
+  /** Finished parts nobody has read about, and nothing on its way to change that: their readers are told now. */
+  tellOwed(chat: Chat): void
   /** "Take it" for work that is not joined here: a wish from the person's list, in a copy of its own (src/main/wishes). */
   take?(chatId: string): Promise<JobReply | undefined>
   /** Timers that fell due while the computer slept. */
