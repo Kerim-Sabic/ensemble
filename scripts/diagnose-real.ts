@@ -1,7 +1,7 @@
 // Runs Cortex Diagnose end to end with a real model, the way the app does it (cortexDiagnose → ctx.ask →
 // askClaudeOnce on the everyday model), on a COPY of a library and of the app's chat data. Not shipped.
 //
-//   rolldown scripts/diagnose-real.ts --platform node --format esm --file out/test/diagnose-real.mjs --external electron
+//   rolldown scripts/diagnose-real.ts --platform node --format esm --no-codeSplitting --file out/test/diagnose-real.mjs --external electron
 //     --external @anthropic-ai/claude-agent-sdk --external @huggingface/transformers
 //   node out/test/diagnose-real.mjs --library <copy of a library> --data <copy of a data folder> --config <Claude account folder>
 //     [--out <folder for the raw answers>] [--max-calls 6] "symptom one" "symptom two" ...

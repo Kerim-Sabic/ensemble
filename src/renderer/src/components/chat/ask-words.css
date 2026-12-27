@@ -4,6 +4,8 @@
 .ask-words { min-width: 0; flex: 1; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
 .ask-who { color: var(--ink-2); }
 .ask-says { font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: -0.005em; color: var(--ink); overflow-wrap: anywhere; }
+.ask-would { margin-top: 5px; font-size: 13.5px; line-height: 1.45; font-weight: 550; color: var(--ink); overflow-wrap: anywhere; }
+.ask-would span { font-weight: 450; color: var(--ink-2); }
 .ask-note, .ask-why { margin-top: 4px; overflow-wrap: anywhere; }
 .ask-open { display: inline-flex; align-items: center; gap: 4px; margin-top: 9px; font-size: 12px; font-weight: 550; color: var(--ink-2); }
 .ask-open:hover { color: var(--ink); }

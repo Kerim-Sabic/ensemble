@@ -129,6 +129,8 @@ import guard from './guard'
 import fullaccess from './fullaccess'
 import { attackButton, attackCommands, attackDuo, attackDuoIgnored, attackRights, attackTray } from './attack10-out'
 import safe10 from './safe10'
+import { rehearseTwenty } from './rehearse10'
+import { rehearseChat, rehearseMore } from './rehearse10-more'
 import swift100 from './swift100'
 import ownfile10 from './ownfile10'
 import { culprit10asked, culprit10reading, culprit10real } from './culprit10'
@@ -205,6 +207,7 @@ import { folderFinds, folderHostile, folderThread, folderTool } from './folderas
 import lead10 from './lead10'
 import copies10 from './copies10'
 import night10 from './night10'
+import owed10 from './owed10'
 import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
@@ -328,6 +331,9 @@ export const CHECKS: [string, Checks][] = [
   ['watches and the inbox', watches],
   ['safe unattended runs', guard],
   ['safe10: nothing leaves and nothing is lost without the person knowing', safe10],
+  ['rehearse10: twenty risky commands, what was said and what then happened', rehearseTwenty],
+  ['rehearse10 more: other commands and silence and projects that want something started', rehearseMore],
+  ['rehearse10 in a chat: the question at once and the sentence after it', rehearseChat],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
   ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
@@ -483,6 +489,7 @@ export const CHECKS: [string, Checks][] = [
   ['later10 fence: what an agent on a wish may do', laterFence],
   ['later10 nights: a made-up clock and the app ends at every step', laterNights],
   ['later10 app: a wish from the list to Take it', laterApp],
+  ['owed10: a part of a job counts as done when its report was read', owed10],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 sweeps: what a killed keeper left is found and nothing else', runnerSweeps],

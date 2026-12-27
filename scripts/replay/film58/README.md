@@ -4,7 +4,7 @@ A fair, blind way to compare **finished cuts** made by different tools from the 
 judged by people who do not know which tool made which clip. It reads and writes files only: no model is called, nothing
 is spent, and **it produces no results by itself**. Every number in a report comes from review forms that people filled in.
 
-    npx rolldown scripts/replay/film58/cli.ts --external electron --platform node --format esm --file out/film58.mjs
+    npx rolldown scripts/replay/film58/cli.ts --external electron --platform node --format esm --no-codeSplitting --file out/film58.mjs
 
 ## Try it first, with placeholders
 

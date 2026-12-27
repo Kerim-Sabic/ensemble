@@ -366,7 +366,8 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const old = folder('thin', { 'a.txt': '0\n' })
       const thin = engineIn('thin')
       const ids: string[] = []
-      const [clock, up] = [Date.now(), os.uptime() * 1000]
+      const clock = Date.now()
+      let up = 0
       for (let i = 1; i <= 4; i++) {
         ids.push(await request(thin, 't', old, { 'a.txt': `${i}\n`, [`f${i}.txt`]: `${i}\n` }))
         // On a slow computer the folder is still read in the background, and a sweep waits for that.
@@ -374,6 +375,8 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
         if (i !== 2) continue
         // Its time begins once it was seen: the first two are older than the last two by all of it.
         thin.sweep()
+        // Not earlier than that look at it: a running time that is less than before means the computer was started again.
+        up = os.uptime() * 1000
         Object.assign(thin, { now: () => clock + 400 * 86400e3, up: () => up })
         thin.sweep()
         same('a clock that jumps ahead by a year clears nothing', thin.line('t').moments.length, 3)

@@ -734,12 +734,26 @@ export class Join implements JoinPart {
     const wt = task.worktree
     const chat = this.host.chat(task.chatId)
     if (!wt?.plain || !chat) return { ok: false, error: 'There is no copy to bring in.' }
+    const r = await this.bringCopy(wt, chat, { task: task.id, agent: this.host.account(task.to)?.name || '', title: task.title })
+    if (r.ok) this.inFolder(task, r.sha)
+    return r.ok ? { ok: true } : { ok: false, error: r.conflicts ? `${r.error} Send it back and ask for the two to be put together.` : r.error, ...(r.conflicts ? { conflicts: r.conflicts } : {}) }
+  }
+
+  /** A copy for work that is no task's: a wish (src/main/wishes). Made from what the folder holds now. */
+  async sideCopy(folder: string, about: { id: string; title: string }): Promise<TaskWorktree | string> {
+    if (this.closed) return 'Ensemble is closing'
+    await this.right
+    return this.plain.copy(folder, { ...about, job: 'wish', anew: true }).catch((e: unknown) => (e as Error).message.replace(/\.$/, ''))
+  }
+
+  /** Puts one copy into the folder it was made from, as one moment that can be taken back. All of it, or nothing. */
+  async bringCopy(wt: TaskWorktree, into: { id: string; cwd: string }, about: { task: string; agent: string; title: string }): Promise<{ ok: true; sha?: string } | { ok: false; error: string; conflicts?: string[] }> {
     try {
       await this.right
-      await this.plain.save(wt, `${task.title} (${task.id})`)
+      await this.plain.save(wt, `${about.title} (${about.task})`)
       let r: Put | undefined
-      await this.host.bringIn(chat, { task: task.id, agent: this.host.account(task.to)?.name || '' }, async () => {
-        r = await this.plain.put(wt, `${task.chatId} ${task.id}`)
+      await this.host.bringIn(into, { task: about.task, agent: about.agent }, async () => {
+        r = await this.plain.put(wt, `${into.id} ${about.task}`)
         return r.ok ? r.files : null
       })
       if (r?.ok) await this.plain.over(wt)
@@ -747,10 +761,9 @@ export class Join implements JoinPart {
       else if (r && 'readonly' in r) return { ok: false, error: `${r.readonly} is read-only, so nothing was changed.` }
       else if (r && r.look.is === 'clash') {
         await this.plain.meet(wt).catch(() => [])
-        return { ok: false, conflicts: r.look.files, error: `${names(r.look.files)} changed in your folder meanwhile. Send it back and ask for the two to be put together.` }
+        return { ok: false, conflicts: r.look.files, error: `${names(r.look.files)} changed in your folder meanwhile.` }
       }
-      this.inFolder(task, r?.ok ? r.sha : undefined)
-      return { ok: true }
+      return { ok: true, ...(r?.ok ? { sha: r.sha } : {}) }
     } catch (e) {
       return { ok: false, error: `It could not be put into your folder: ${(e as Error).message}` }
     }
@@ -760,6 +773,16 @@ export class Join implements JoinPart {
     Object.assign(task.worktree, { state: 'discarded', closedAt: Date.now(), cleanedAt: Date.now() })
     this.host.saveTask(task)
     return { ok: true }
+  }
+  /** `bin`: what was made goes where the person can get it back from, without the app's own notes in it. */
+  async dropCopy(wt: TaskWorktree, bin?: (at: string) => Promise<void>): Promise<boolean> {
+    try {
+      if (bin && fs.existsSync(wt.path) && !(await this.plain.binned(wt, bin))) return false
+      return await this.plain.remove(wt)
+    } catch (e) {
+      console.error('[join]', (e as Error).message)
+      return false
+    }
   }
   private inFolder(task: Task, sha?: string): void {
     Object.assign(task.worktree!, { state: 'merged', closedAt: Date.now(), ...(sha ? { mergeSha: sha } : {}) })
@@ -775,7 +798,7 @@ export class Join implements JoinPart {
   private sweeping?: ReturnType<typeof setInterval>
   private soonSweep?: ReturnType<typeof setTimeout>
   private copies(): Task[] { return [...this.host.chats()].flatMap((c) => this.host.tasks(c.id)).filter((t) => t.worktree?.plain && !t.worktree.cleanedAt) }
-  private used = (dir: string): boolean => this.copies().some((t) => path.dirname(t.worktree!.repo) === dir)
+  private used = (dir: string): boolean => [...this.copies().map((t) => t.worktree!), ...(this.host.besides?.() || [])].some((wt) => path.dirname(wt.repo) === dir)
 
   /** A copy whose work is in goes, unless something was changed in it since. */
   private async tidyOne(t: Task): Promise<boolean> {

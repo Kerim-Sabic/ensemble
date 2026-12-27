@@ -67,7 +67,7 @@ fs.mkdirSync(outDir, { recursive: true })
 const entry = path.join(outDir, 'entry.ts')
 fs.writeFileSync(entry, `export { createBraveBridge } from '../../../src/main/hands/brave/bridge'\nexport { PORTS } from '../../../src/main/hands/brave/protocol'\nexport { Hands } from '../../../src/main/hands/hands'\n`)
 const bundle = path.join(outDir, 'bundle.mjs')
-execFileSync(path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'rolldown.cmd' : 'rolldown'), [entry, '--platform', 'node', '--format', 'esm', '--file', bundle, '--external', 'zod'], { cwd: root, stdio: 'pipe', shell: process.platform === 'win32' })
+execFileSync(path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'rolldown.cmd' : 'rolldown'), [entry, '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--file', bundle, '--external', 'zod'], { cwd: root, stdio: 'pipe', shell: process.platform === 'win32' })
 const { createBraveBridge, Hands, PORTS } = await import(pathToFileURL(bundle).href)
 
 // ───────────── a page to work on ─────────────
