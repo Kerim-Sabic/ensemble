@@ -13,7 +13,8 @@
 import path from 'node:path'
 import type { Account, Chat, Item, MemoryNote } from '@shared/types'
 import type { UnattendedGate } from '@shared/watches'
-import { faithfulTo, neverKeep, quoteIn, rankNotes, readProposals, scopeKey, wordCount, type NoteTrust, type Proposal } from '@shared/memory'
+import { faithfulTo, neverKeep, quoteIn, rankNotes, readProposals, scopeKey, wordCount, words, type NoteTrust, type Proposal } from '@shared/memory'
+import { labelOf, takeAtWord, type TypedRow } from '@shared/own-words'
 import type { MemoryStore } from './memory'
 import { readJson, writeJson } from './util'
 
@@ -48,8 +49,8 @@ export interface ReviewHost {
   account(id: string): Account | undefined
   wait(ms: number): number
   memory: MemoryStore
-  /** Tells the window, quietly, what a look found. */
-  told(chat: Chat, line: string): void
+  /** One row of an earlier chat, read from its file: for notes from before their words were enough. */
+  row?(chatId: string, accountId: string | undefined, itemId: string): Promise<Item | null>
 }
 
 interface ReviewState {
@@ -57,6 +58,8 @@ interface ReviewState {
   chats: Record<string, { item: string; ts: number }>
   day: string
   count: number
+  /** The notes that were waiting before 10.0 have been gone through once. */
+  earlier?: true
   /** What each look did, without its words (forgetting must not leave them here). */
   log: { ts: number; chatId: string; kept: number; dropped: number; ms: number; account?: string; why?: string }[]
 }
@@ -114,6 +117,19 @@ export function demoProposals(rows: ShownRow[]): string {
     }
   }
   return JSON.stringify({ proposals: proposals.slice(0, 6) })
+}
+
+/**
+ * A look back that puts an older note and a new wish together ("tabs, and single quotes") means both to hold. In the
+ * person's own words the new one says only its half, so it goes beside the older note instead of over it.
+ */
+export function addsTo(old: string, merged: string, own: string): boolean {
+  const had = [...new Set(words(old))]
+  const kept = (text: string): number => {
+    const there = new Set(words(text))
+    return had.filter((w) => there.has(w)).length / Math.max(1, had.length)
+  }
+  return !/\b(?:no longer|not|instead|rather than|never)\b/i.test(merged.replace(old, '')) && kept(merged) >= 0.8 && kept(own) < 0.8
 }
 
 export class MemoryReview {
@@ -251,7 +267,6 @@ export class MemoryReview {
       const line = result.kept
         ? `Learned ${result.kept} ${result.kept === 1 ? 'thing' : 'things'} from this chat${result.waiting ? `, ${result.waiting} waiting for your yes` : ''}.`
         : 'Looked back at this chat: nothing worth keeping.'
-      if (result.kept) this.host.told(chat, line)
       return line + (result.dropped ? ` ${result.dropped} proposal${result.dropped === 1 ? ' was' : 's were'} dropped (${[...new Set(result.reasons)].join('; ')}).` : '')
     } catch (e) {
       this.state.log.push({ ts: started, chatId, kept: 0, dropped: 0, ms: Date.now() - started, account: account?.id, why: (e as Error).message.slice(0, 160) })
@@ -301,8 +316,28 @@ export class MemoryReview {
           proof = shown
         }
       }
-      // The user's own words confirm a note only when the note says just what they said, with no standing order of its own.
-      const confirmed = (trust === 'user' && faithfulTo(p.body, p.quote)) || trust === 'proven'
+      // What the person typed themselves is kept in their own sentence and used at once (src/shared/own-words.ts). A
+      // rewording confirms itself only when it says just what they said. Everything else waits for their yes.
+      const at = trust === 'user' ? takeAtWord(row.item as TypedRow, p.quote, p) : null
+      if (at?.said && this.host.memory.tookAway(row.item.id, at.said)) {
+        reasons.push('the person took it away')
+        continue
+      }
+      // Taking another note out of use still needs a note that says just what they said: that one is not shown to them.
+      const confirmed = trust === 'proven' || (p.action === 'retire' ? at?.confirmed && faithfulTo(p.body, p.quote) : !!at?.confirmed)
+      let title = p.title
+      let body = p.body
+      if (at?.own && p.action !== 'retire') {
+        ;({ title, body } = at)
+        if (p.action === 'add' && this.host.memory.says(body, scope)) {
+          reasons.push('it is known already')
+          continue
+        }
+        // The same short name for another wish must not put the earlier one out of use.
+        const other = p.action === 'add' && this.host.memory.live().find((n) => n.status === 'active' && (!n.scope || n.scope === scope) && n.title.toLowerCase() === title.toLowerCase())
+        if (other) title = labelOf(body)
+      }
+      const untold = confirmed ? ('new' as const) : undefined
       const source = { by: 'review', chatId: chat.id, chatTitle: chat.title, itemId: row.item.id, accountId: row.accountId, quote: p.quote, proof, at: Date.now() }
       const noteScope = p.scope === 'everywhere' && p.kind === 'preference' && trust === 'user' && confirmed ? null : scope
       const target = p.id ? this.host.memory.get(p.id) : undefined
@@ -319,8 +354,8 @@ export class MemoryReview {
         kept++
         continue
       }
-      if (p.action === 'update') {
-        if (confirmed) this.host.memory.save({ id: target!.id, title: p.title, body: p.body, kind: p.kind, scope: target!.scope ?? noteScope, trust, source }, 'review')
+      if (p.action === 'update' && !(at?.own && addsTo(target!.body, p.body, body))) {
+        if (confirmed) this.host.memory.save({ id: target!.id, title, body, kind: p.kind, scope: target!.scope ?? noteScope, trust, source, untold }, 'review')
         else {
           this.host.memory.save({ title: p.title, body: p.body, kind: p.kind, scope: target!.scope ?? noteScope, trust, source, waiting: true, replaces: target!.id }, 'review')
           waiting++
@@ -328,11 +363,48 @@ export class MemoryReview {
         kept++
         continue
       }
-      const n: MemoryNote = this.host.memory.save({ title: p.title, body: p.body, kind: p.kind, scope: noteScope, trust, source, waiting: !confirmed }, 'review')
+      const n: MemoryNote = this.host.memory.save({ title, body, kind: p.kind, scope: noteScope, trust, source, waiting: !confirmed, untold }, 'review')
       if (n.status === 'waiting') waiting++
       kept++
     }
     return { kept, waiting, dropped: proposals.length - kept, reasons }
+  }
+
+  /**
+   * The person is on their way to new work: chats that only wait to be quiet are looked back on now, so what was
+   * corrected a minute ago is known in the next chat too.
+   */
+  hurry(): void {
+    for (const [chatId, t] of [...this.timers]) {
+      clearTimeout(t)
+      this.timers.delete(chatId)
+      void this.run(chatId).catch((e) => console.error('[memory review]', (e as Error).message))
+    }
+  }
+
+  /**
+   * Notes that have waited since before 10.0: the same rule is applied to them, once, to the row they rest on. One whose
+   * row is gone, or that the rule would not let through today, goes on waiting. Returns how many are used from now on.
+   */
+  async earlier(): Promise<number> {
+    if (this.state.earlier || !this.host.row || !this.host.settings().memoryEnabled) return 0
+    const memory = this.host.memory
+    let n = 0
+    for (const note of memory.live().filter((x) => x.status === 'waiting' && x.trust === 'user' && !x.retires)) {
+      const s = note.source
+      if (!s?.quote || !s.chatId || !s.itemId) continue
+      const chat = this.host.chat(s.chatId)
+      if (!chat || this.host.shared(chat)) continue
+      const row = await this.host.row(s.chatId, s.accountId, s.itemId)
+      if (row?.kind !== 'user') continue
+      const at = takeAtWord(row, s.quote, note)
+      if (!at.own || memory.get(note.id)?.status !== 'waiting' || (at.said && memory.tookAway(s.itemId, at.said))) continue
+      if (memory.says(at.body, note.scope || null)) memory.retire(note.id, 'known already')
+      else if (memory.adopt(note.id, at)) n++
+    }
+    this.state.earlier = true
+    this.save()
+    return n
   }
 
   dispose(): void {

@@ -42,6 +42,7 @@ import { AskThing, AskWords } from './AskWords'
 import { CutAskList } from './CutAsk'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
 import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
+import { NotedLine } from '../memory/NotedLine'
 import './rows.css'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
@@ -1159,6 +1160,7 @@ function ReuseClips({ item, chatId, accountId }: { item: Of<'user'>; chatId: str
 
 export const NoticeRow = memo(function NoticeRow({ item, chatId, accountId }: { item: Of<'notice'>; chatId: string; accountId?: string }) {
   if (item.handover) return <HandoverRow item={item} chatId={chatId} />
+  if (item.noted) return <NotedLine ids={item.noted.ids} earlier={item.noted.earlier} />
   // A native review's checkpoint, when its typed numbers read correctly; otherwise the notice as text, as before.
   if (item.review && reviewProgress(item.review)) return <ReviewCheckpoint item={item} chatId={chatId} accountId={accountId} />
   const older = item.review ? undefined : olderReceipt(item.text)
