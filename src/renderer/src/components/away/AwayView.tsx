@@ -559,7 +559,6 @@ function Story({ story, names, lead }: { story: AwayStory; names: Names; lead: b
         </p>
       )}
       <Body story={story} names={names} lead={lead} />
-      <JobMorning chatId={story.chatId} />
     </article>
   )
 }
@@ -586,6 +585,7 @@ function Body({ story, names, lead, before }: { story: AwayStory; names: Names; 
         </div>
       )}
       <Made story={story} lead={lead} />
+      <JobMorning chatId={story.chatId} />
       <Evidence story={story} />
       <Parts story={story} names={names} />
     </>

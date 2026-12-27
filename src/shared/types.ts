@@ -391,7 +391,7 @@ export interface Chat {
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
   /** Set when the lead changed mid-chat. The new lead is caught up with its next message. */
-  handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[] } | null
+  handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[]; /** Leads before that one whose successor never got to answer, oldest first. */ also?: string[]; /** Nothing of it reached the new lead yet, so theirs is told too. */ again?: true } | null
   /** The same, from when the new lead was told until its first reply is done: told again if the app ends in between (10.0). */
   leadIn?: Chat['handoff']
   /** Set when a teammate took over as lead by itself because the lead ran out of usage. */

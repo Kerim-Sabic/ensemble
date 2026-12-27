@@ -267,6 +267,16 @@ async function back(c: Ctx, hub: Hub, dir: string): Promise<void> {
   await c.until('resumed', () => more(no).length > 0)
   await wait(200)
   same('away: Resume, and it goes on once', [resumed.ok, more(no).length], [true, 1])
+  // A repair that was under way when the app closed.
+  const fixed = hub2.chats.get(kept.chat.id)!
+  fixed.goal = null
+  kept.program(kept.lead).finish('That is how far it is.')
+  await wait(100)
+  const seen = kept.program(kept.lead).heard.length
+  fixed.repair = { id: 'x1', state: 'paused', how: 'closed', from: 0, cause: [], by: kept.lead.id, row: 'none', round: 1 } as never
+  await hub2.engine.host.resume(fixed.id, [], false)
+  await c.until('the repair is taken up', () => kept.program(kept.lead).heard.length > seen)
+  check('away: a repair cut short by the close is looked at first, once', /does not hold, and it was being repaired/.test(kept.program(kept.lead).heard.at(-1)!) && !fixed.repair?.how)
   for (const r of [given, kept, no]) hub2.stop(r.chat.id)
   void hub2.dispose().catch(() => undefined)
 }

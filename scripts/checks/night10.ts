@@ -55,6 +55,8 @@ class Night {
   /** Programs at a task right now. */
   on = new Map<string, Set<Script>>()
   given = new Map<string, number>()
+  /** What each lead's own conversation holds, which outlives the app. */
+  heard = new Map<string, Set<string>>()
   /** Replies of a lead that ended well, by the report they had been given. */
   read = new Map<string, number>()
   asked = 0
@@ -208,6 +210,7 @@ class Script implements AgentRuntime {
     if (n.offline > Date.now()) this.fail('fetch failed: getaddrinfo ENOTFOUND api.example.com')
     else if ((n.down.get(this.s.account.provider) || 0) > Date.now()) this.fail('API Error: 529 overloaded_error')
     else if (until > Date.now()) {
+      if (n.loud) n.tell(`   ${this.s.account.name} is out of allowance`)
       this.emit({ type: 'usage', usage: { session: { utilization: 1, resetsAt: until, status: 'rejected' } } } as never)
       this.end()
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 1, reason: 'limit', error: 'Usage limit reached.' })
@@ -268,18 +271,26 @@ class Script implements AgentRuntime {
     // Who takes over, or begins again with a new conversation, is told what was said before, and that holds reports
     // somebody has read already. Only one that is handed over as a report of its own is work.
     const own = text.replace(/<(handoff|recovery|earlier)\b[\s\S]*?<\/\1>/g, '')
+    const base = hub.accounts.baseId(s.account.id)
+    const mine = n.heard.get(base) || new Set<string>()
+    n.heard.set(base, mine)
+    for (const r of reports) mine.add(r)
     const again = new Set([...own.matchAll(/<task-result [^>]*>[^<]*?REPORT-(\w+) is in/g)].map((m) => m[1]))
     const done = (words: string): void => {
-      for (const r of reports) if (!n.read.get(r) || again.has(r)) n.read.set(r, (n.read.get(r) || 0) + 1)
+      for (const r of again) n.read.set(r, (n.read.get(r) || 0) + 1)
       this.emit({ type: 'turn-end', status: 'done', resultText: words, durationMs: 1 })
     }
-    const known = (t: string): boolean => (n.read.get(t) || 0) > 0 || reports.includes(t)
+    const known = (t: string): boolean => (n.read.get(t) || 0) > 0 || mine.has(t)
     const tasks = hub.tasksOf(n.chat.id)
     for (const [title, after] of PLAN) {
       const open = tasks.some((t) => t.title === title && (t.status === 'running' || t.status === 'queued' || t.status === 'interrupted'))
       if (known(title) || open || !after.every(known) || (tasks.some((t) => t.title === title && t.status === 'done'))) continue
       const to = hub.accounts.accounts.filter((a) => a.enabled && a.id !== s.account.id && n.allowed.has(a.id))
-      hub['assign'](n.chat, s.account, { to: to[Math.floor(n.rand() * to.length)].name, title, brief: `${title} for the shop.`, worktree: false })
+      const first = Math.floor(n.rand() * to.length)
+      const has = (): boolean => hub.tasksOf(n.chat.id).some((t) => t.title === title && t.status !== 'cancelled' && t.status !== 'failed')
+      // Refused for one that is out: the next is asked, and with nobody left the lead does it, as the app tells it to.
+      for (let k = 0; k < to.length && !has(); k++) hub['assign'](n.chat, s.account, { to: to[(first + k) % to.length].name, title, brief: `${title} for the shop.`, worktree: false })
+      if (!has()) { n.steps.set(title, STEPS); n.read.set(title, 1); n.tell(`   ${s.account.name} does “${title}” itself`) }
     }
     if (!PLAN.every(([t]) => known(t))) return done('The team is on it.')
     if (n.asked && n.asked !== -1) n.asked = -1
@@ -311,8 +322,8 @@ async function night(seed: number, loud: boolean): Promise<Night> {
     return true
   })()
   const job = (): ReturnType<Hub['engine']['jobOf']> => n.hub.engine.jobs.lastOf(n.chat.id)
-  await until(() => !!job(), 5 * HOUR)
-  if (n.handed && job()) await n.hub.engine.api.jobHandOver(job()!.id)
+  await until(() => !!job(), 60 * HOUR)
+  n.handed = n.handed && !!job() && (await n.hub.engine.api.jobHandOver(job()!.id)).ok
   const stopAt = rand() < 0.1 ? 2 + Math.floor(rand() * 5) : -1
   /** It was finished already when Stop was pressed: then there is nothing to stop. */
   let over = false
@@ -335,7 +346,11 @@ async function night(seed: number, loud: boolean): Promise<Night> {
     }
   }
   // Nothing more happens to it: it ends, or says what it waits for.
-  await until(() => n.stopped || job()?.state === 'ready' || job()?.state === 'paused' || job()?.waiting?.on === 'person', 30 * HOUR)
+  // As long as something is done it is not stuck, only slow: many of these run beside each other.
+  for (let did = -1; did !== n.total();) {
+    did = n.total()
+    if (await until(() => n.stopped || job()?.state === 'ready' || job()?.state === 'paused' || job()?.waiting?.on === 'person', 30 * HOUR)) break
+  }
   if (n.stopped) await sleep(3 * HOUR)
   // Who left is given two minutes to answer after all; then the default is taken and the work goes on.
   if (n.handed) await until(() => job()?.waiting?.on !== 'person', HOUR)

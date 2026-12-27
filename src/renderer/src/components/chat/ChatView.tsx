@@ -189,13 +189,14 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   const setFocus = useStore((s) => s.setFocus)
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
-  const front = useFront()
-  const calm = useStage((s) => s.calm)
   // Handed over, one line says how it goes; the goal behind it says it a second time only when it stands still.
   const handed = useStore((s) => {
     const job = chatId ? s.jobs[chatId] : null
-    return !!job?.away && (job.state === 'working' || job.state === 'waiting') && s.chats.find((c) => c.id === chatId)?.goal?.status === 'active'
+    const goal = s.chats.find((c) => c.id === chatId)?.goal?.status
+    return !!job?.away && (job.state === 'ready' ? goal === 'met' : job.state !== 'paused' && goal === 'active')
   })
+  const front = useFront()
+  const calm = useStage((s) => s.calm)
   const inspector = useStore((s) => s.settings.inspector)
   const wide = useWide(1180)
   // Beside the stage there is no room for a third column, and what the panel says is on the stage.

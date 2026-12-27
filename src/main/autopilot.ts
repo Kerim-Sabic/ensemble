@@ -449,6 +449,8 @@ Carry on from where things stand: do the work, check it, and end with what is no
       this.due.delete(goal.id)
       return false
     }
+    // Something was under way just now: an idle moment seen before it is not the same one.
+    this.adrift.delete(goal.id)
     // The lead is being changed, and this is the old lead's reply being cut short for it: that is
     // not the user stopping the goal, and not a round of work.
     const handing = this.handing.get(chat.id)
