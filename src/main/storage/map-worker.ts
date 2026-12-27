@@ -4,20 +4,21 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { nodeLister, windowsLister } from './lister'
 import { nothingFound, walk, type Found, type Root } from './walk'
 
-export interface MapJob { roots: Root[]; skip: string[] }
+export interface MapJob { roots: Root[]; skip: string[]; pairs?: Record<string, boolean> }
 export type FromMapWorker = { ev: 'part'; found: Found } | { ev: 'end'; found: Found }
 
 const port = parentPort!
-const { roots, skip } = workerData as MapJob
+const { roots, skip, pairs } = workerData as MapJob
 let worked = performance.now()
 let told = 0
 
-const slim = (f: Found): Found => ({ ...nothingFound(), sums: f.sums, seen: f.seen, online: f.online, made: [...f.made].sort((a, b) => b.bytes - a.bytes).slice(0, 400), big: [...f.big].sort((a, b) => b.bytes - a.bytes).slice(0, 200), same: f.same, installers: [...f.installers].sort((a, b) => b.bytes - a.bytes).slice(0, 200), areas: f.areas.filter((a) => a.bytes > 50 * 1024 ** 2).sort((a, b) => b.bytes - a.bytes).slice(0, 200) })
+const slim = (f: Found): Found => ({ ...nothingFound(), sums: f.sums, seen: f.seen, online: f.online, made: [...f.made].sort((a, b) => b.bytes - a.bytes).slice(0, 400), big: [...f.big].sort((a, b) => b.bytes - a.bytes).slice(0, 200), same: f.same, pairs: f.pairs, installers: [...f.installers].sort((a, b) => b.bytes - a.bytes).slice(0, 200), areas: f.areas.filter((a) => a.bytes > 50 * 1024 ** 2).sort((a, b) => b.bytes - a.bytes).slice(0, 200) })
 
 const lister = (await windowsLister()) ?? nodeLister
 void walk(roots, {
   lister,
   skip: new Set(skip),
+  pairs,
   rest: async () => {
     if (performance.now() - worked > 40) {
       await new Promise((r) => setTimeout(r, 25))

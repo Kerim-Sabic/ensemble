@@ -70,7 +70,7 @@ export class Undo {
 
   constructor(private host: UndoHost) {
     this.notes = this.readNotes()
-    if (fs.existsSync(path.join(this.dir, 'journal.json'))) void this.finish()
+    void this.resume()
   }
 
   private get dir(): string {
@@ -151,6 +151,11 @@ export class Undo {
     }
   }
 
+  /** A put-back that was cut off is finished first: at the start, and when its folder is there again. */
+  private resume(): Promise<void> | undefined {
+    return ['journal.json', 'waiting.json'].some((x) => fs.existsSync(path.join(this.dir, x))) ? this.finish() : undefined
+  }
+
   /** One job, after those asked before it. */
   private call<T>(op: string, ...args: unknown[]): Promise<T> {
     const run = async (): Promise<T> => {
@@ -189,6 +194,7 @@ export class Undo {
       this.tracked.set(chat.id, t)
     }
     const opening: Opening = { chatId: chat.id, reqId: t.reqId, root: chat.cwd, row: about.row, at: t.startedAt, carry: !about.fresh, full: this.host.full?.() }
+    void this.resume()
     void this.call('open', opening).catch(() => {})
   }
 
@@ -257,6 +263,7 @@ export class Undo {
   }
 
   async line(chatId: string): Promise<Timeline> {
+    await this.resume()
     const raw = await this.call<ReturnType<Engine['line']>>('line', chatId)
     return { chatId, ...raw, moments: raw.moments.map(({ row, task, ...m }): Moment => ({ ...m, title: this.titled(chatId, { kind: m.kind, row, task }) })) }
   }
@@ -274,6 +281,7 @@ export class Undo {
 
   /** `agents`: who has taken part in the chat and must hear of it. */
   async go(chatId: string, id: string, maybe: boolean, agents: string[]): Promise<TimeResult> {
+    await this.resume()
     const open = this.tracked.get(chatId)
     if (open && !open.closed) this.close(chatId, open)
     const result = await this.call<TimeResult>('go', chatId, id, maybe)
@@ -331,6 +339,7 @@ export class Undo {
   }
 
   async preview(chatId: string, reqId: string): Promise<UndoPreview> {
+    await this.resume()
     const p = await this.call<UndoPreview>('preview', chatId, reqId)
     return p.request ? { ...p, request: this.named([p.request])[0] } : p
   }
@@ -341,6 +350,7 @@ export class Undo {
 
   /** `agents`: who has taken part in the chat and must hear of it. */
   async apply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo', agents: string[]): Promise<UndoResult> {
+    await this.resume()
     // A reply that has just ended is closed first, so what it changed keeps its own way back.
     const open = this.tracked.get(chatId)
     if (open && !open.closed) this.close(chatId, open)
@@ -359,10 +369,11 @@ export class Undo {
   }
 
   private async finish(): Promise<void> {
-    const done = await this.call<{ chatId: string; row?: string; files: string[]; back: boolean; to?: string } | null>('finish').catch(() => null)
+    const done = await this.call<{ chatId: string; row?: string; files: string[]; back: boolean; to?: string; more?: true } | null>('finish').catch(() => null)
     if (!done) return
     this.tell(done.chatId, { ...(done.to ? await this.where(done.chatId, done.to) : { row: done.row }), files: done.files, back: done.back }, null)
     this.host.changed(done.chatId, await this.list(done.chatId))
+    if (done.more) await this.finish()
   }
 
   private readNotes(): Record<string, Note[]> {

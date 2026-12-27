@@ -122,8 +122,18 @@ function copiesTo(rest: string[]): string | undefined {
   return to || (plain.length > 1 ? plain[plain.length - 1] : undefined)
 }
 
+const REMOVES = /^(rm|rmdir|del|erase|rd|unlink|remove-item|ri)$/
+const MOVES = /^(mv|move|move-item|mi)$/
+
+/** What a command takes from where it was: `rm a`, and the first of `mv a b`. `moved`: it has a new place. */
+export const takesAway = (command: string, cwd: string): { path: string; moved: boolean }[] => {
+  const out: { path: string; moved: boolean }[] = []
+  writesTo(command, cwd, (path, moved) => void out.push({ path, moved }))
+  return out
+}
+
 /** The paths a command writes to and says so: `rm a`, `mv a b`, `sed -i … a`, `… > a`. */
-export function writesTo(command: string, cwd: string): string[] {
+export function writesTo(command: string, cwd: string, takes?: (path: string, moved: boolean) => void): string[] {
   const out = new Set<string>()
   let dir = cwd
   for (const part of command.slice(0, 20_000).split(/&&|\|\||[;|\n]/)) {
@@ -148,6 +158,14 @@ export function writesTo(command: string, cwd: string): string[] {
       continue
     }
     // A copy only reads what it copies: the person may be saving that very file meanwhile.
+    if (takes && (REMOVES.test(program) || MOVES.test(program))) {
+      const moved = MOVES.test(program)
+      const to = moved ? copiesTo(rest) : undefined
+      const had = out.size
+      rest.filter((r) => r !== to).forEach(add)
+      for (const full of [...out].slice(had)) takes(full, moved)
+      continue
+    }
     if (COPIES.test(program)) add(copiesTo(rest))
     else if (WRITES.test(program) || WRITES_IF.some(([p, flag]) => p.test(program) && rest.some((r) => flag.test(r)))) rest.forEach(add)
   }

@@ -23,6 +23,10 @@ export interface Journal {
   /** Folders made since then may be removed when they are left empty. */
   since: number
   steps: Step[]
+  /** The folder itself was not there when this began: it may be made. Any other time a folder that is not there is away. */
+  bare?: true
+  /** Its chat was deleted meanwhile, or this was switched off: it comes to its end, and then nothing of it is kept. */
+  last?: true
 }
 
 export const JOURNAL = 'journal.json'
@@ -160,7 +164,7 @@ export function apply(store: Store, journal: Journal): Applied {
   }
 
   // A request can have removed the chat's folder itself.
-  if (puts.length) try { fs.mkdirSync(root, { recursive: true }) } catch { /* each step says so */ }
+  if (puts.length && journal.bare) try { fs.mkdirSync(root, { recursive: true }) } catch { /* each step says so */ }
 
   // What an earlier try left. A file set aside goes back to its place unless what it made room for is there.
   for (const x of puts) unlink(temp(root, op, x.i))
