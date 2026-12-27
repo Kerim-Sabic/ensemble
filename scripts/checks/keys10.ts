@@ -231,12 +231,13 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   put(project, { 'mine.env': `NORTH_API_KEY=${api}\nCOLOR=blue\n`, 'a.txt': 'one\n' })
   const beside = (f: string): string => path.join(path.dirname(project), f)
   fs.writeFileSync(beside('my passwords.txt'), `the shop: ${api}\n`)
+  await wait(2200)
   const ask = async (): Promise<{ decision: string }> => ({ decision: 'allow' })
-  const run = async (command: string, names: string[], over?: (dir: string) => void): Promise<{ out: string; code?: number; how?: string; dir: string }> => {
+  const run = async (command: string, names: string[], over?: (dir: string) => void, where = project): Promise<{ out: string; code?: number; how?: string; dir: string }> => {
     const dir = path.join(fresh('run'), 't1')
     const may = await keys.allow({ chatId: 'a', agent: 'Nora', command, names, what: '', signal: new AbortController().signal, ask })
     if (!may || 'no' in may) throw new Error(may?.no ?? 'no key')
-    await new Promise<void>((done, no) => { keys.start({ chatId: 'a', names: may.names, dir, command, cwd: project, root: project, shell, over: done }).then(() => over?.(dir), no) })
+    await new Promise<void>((done, no) => { keys.start({ chatId: 'a', names: may.names, dir, command, cwd: where, root: where, shell, over: done }).then(() => over?.(dir), no) })
     const life = keys.runs.life(dir)
     return { out: tailOf(dir).text, dir, ...(life.is === 'ended' ? { code: life.code, how: life.how } : {}) }
   }
@@ -256,6 +257,14 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   const git = (...x: string[]): string => execFileSync('git', x, { cwd: project, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
   same('keys: a commit, a tag and a stash with a key in them are written anew without it, and Git finds everything in order', [g.code, leaks(project), /missing|broken|error/.test(git('fsck', '--full', '--strict')), git('log', '--format=%s').trim().split('\n').map((s) => s.slice(0, 15)), git('status', '--short').trim(), git('stash', 'list').trim().length > 0], [0, [], false, ['Settings, token', 'Start'], '', true])
   check('keys: the new number of the commit is told', /had gone into Git/.test(g.out) && /is [0-9a-f]{7} now|have other numbers now/.test(g.out), g.out)
+
+  // Two years ago the person put a key into a commit. That is theirs, also when Git packs everything anew in the middle of it.
+  const old = put(fresh('older'), { 'config.js': `const key = '${api}'\n`, 'b.txt': 'b\n' })
+  const then = (...x: string[]): string => execFileSync('git', ['-c', 'user.name=Nora', '-c', 'user.email=nora@example.invalid', '-c', 'init.defaultBranch=main', '-c', 'core.autocrlf=false', ...x], { cwd: old, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_COMMITTER_DATE: '2024-03-01T10:00:00Z', GIT_AUTHOR_DATE: '2024-03-01T10:00:00Z' } }).trim()
+  then('init', '-q', '.'); then('add', '-A'); then('commit', '-qm', 'First')
+  const first_ = then('rev-parse', 'HEAD')
+  const o = await run(`echo "// two" >> config.js && echo "K=$NORTH_API_KEY" > .env && ${G} add -A && ${G} commit -qm "Second" && git gc -q --prune=now && echo packed`, ['NORTH_API_KEY'], undefined, old)
+  same('keys: older commits keep their numbers and the key they had, a file that had it keeps it, and only what is new goes', [o.code, then('rev-parse', 'HEAD~1') === first_, then('show', 'HEAD~1:config.js').includes(api), then('show', 'HEAD:config.js') === `const key = '${api}'\n// two`, /^K=x+_x+_x+$/.test(then('show', 'HEAD:.env')), fs.readFileSync(path.join(old, 'config.js'), 'utf8').includes(api), then('status', '--short'), /missing|broken|error/.test(then('fsck', '--full', '--strict'))], [0, true, true, true, true, true, '', false])
 
   const t = Date.now()
   const s = await run('echo "up $NORTH_API_KEY"; sleep 120', ['NORTH_API_KEY'], (dir) => void until('it says so', () => tailOf(dir).text.includes('up ['), 60_000).then(() => fs.writeFileSync(path.join(dir, 'stop'), '')))

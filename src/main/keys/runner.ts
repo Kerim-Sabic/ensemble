@@ -53,13 +53,23 @@ interface One {
  * The shell reads what to run from its environment: a command line is short on Windows. What it left running ends with it:
  * told more than once, since a program that is just starting does not hear it the first time.
  */
-const START = `c=$ENSEMBLE_RUN_COMMAND; unset ENSEMBLE_RUN_COMMAND; trap 'r=$?; trap "" TERM; g=; read g 2>/dev/null </proc/$$/pgid; g=\${g:-$$}; for n in 1 2 3 4 5 6; do kill -TERM -- -$g 2>/dev/null; more=; for p in /proc/[0-9]*/pgid; do x=; read x 2>/dev/null <$p; [ "$x" = "$g" ] && [ "$p" != "/proc/$$/pgid" ] && more=1; done; [ -n "$more" ] || break; [ $n = 5 ] && kill -KILL $(jobs -p) 2>/dev/null; sleep 0.1; done; exit $r' EXIT; exec 2>&1 </dev/null; eval "$c"`
+const START = `c=$ENSEMBLE_RUN_COMMAND; read g 2>/dev/null </proc/$$/pgid && echo $g >"$ENSEMBLE_RUN_GROUP"; unset ENSEMBLE_RUN_COMMAND ENSEMBLE_RUN_GROUP; trap 'r=$?; trap "" TERM; g=; read g 2>/dev/null </proc/$$/pgid; g=\${g:-$$}; for n in 1 2 3 4 5 6; do kill -TERM -- -$g 2>/dev/null; more=; for p in /proc/[0-9]*/pgid; do x=; read x 2>/dev/null <$p; [ "$x" = "$g" ] && [ "$p" != "/proc/$$/pgid" ] && more=1; done; [ -n "$more" ] || break; [ $n = 5 ] && kill -KILL $(jobs -p) 2>/dev/null; sleep 0.1; done; exit $r' EXIT; exec 2>&1 </dev/null; eval "$c"`
 
 let shellTemp: Promise<string> | null = null
 /** Where /tmp is for this shell. Git's own shell on Windows has it where Windows says, whatever its environment says. */
 function tempOf(shell: Shell): Promise<string> {
   if (!WIN) return Promise.resolve('/tmp')
   return (shellTemp ??= new Promise((resolve) => { execFile(path.join(path.dirname(shell.perl), 'cygpath.exe'), ['-w', '/tmp'], { windowsHide: true, timeout: 10_000 }, (e, out) => resolve(e ? '' : out.trim())) }))
+}
+
+/** One that was only just starting when the command ended is not seen by the shell. So the app tells the whole group once more, a little later. */
+function endRest(dir: string, bash: string): () => void {
+  if (!WIN) return () => undefined
+  const timers = [500, 3000].map((ms) => setTimeout(() => {
+    const group = (() => { try { return Number(fs.readFileSync(path.join(dir, 'group'), 'utf8')) } catch { return 0 } })()
+    if (group > 1) execFile(bash, ['-c', `kill -TERM -- -${group} && /usr/bin/sleep 0.3 && kill -KILL -- -${group}`], { windowsHide: true, timeout: 10_000 }, () => undefined)
+  }, ms).unref())
+  return () => timers.forEach(clearTimeout)
 }
 
 /** Its output, in the files a keeper would write: the beginning, and of the rest the last. */
@@ -110,7 +120,7 @@ export class KeyedRuns {
     const blank = new Blank(o.secrets)
     const traces = new Traces({ blank, root: o.root, home: o.home ?? os.homedir(), temp, skip: o.skip, cwd: o.cwd, shared: tempOf(o.shell) })
     await traces.begin()
-    const own = { ...Object.fromEntries(o.secrets.map((s) => [s.name, s.value])), TEMP: temp, TMP: temp, TMPDIR: temp, ENSEMBLE_RUN_COMMAND: o.command.replace(/\r\n/g, '\n') }
+    const own = { ...Object.fromEntries(o.secrets.map((s) => [s.name, s.value])), TEMP: temp, TMP: temp, TMPDIR: temp, ENSEMBLE_RUN_COMMAND: o.command.replace(/\r\n/g, '\n'), ENSEMBLE_RUN_GROUP: path.join(o.dir, 'group') }
     const env = cleanEnv({ ...o.shell.env, ...o.env })
     // On Windows Path and PATH are one name: another that was there already would win.
     const named = new Set(Object.keys(own).map((k) => (WIN ? k.toLowerCase() : k)))
@@ -159,7 +169,8 @@ export class KeyedRuns {
           const left = await traces.end().catch((e: Error): Trace[] => { console.error('[keys]', e.message); return [] })
           const words = traceWords(left)
           if (words) out.put(`\n${words}\n`)
-          one.rest = traces.later()
+          const [looks, rest] = [traces.later(), endRest(o.dir, shell)]
+          one.rest = () => { looks(); rest() }
         }).catch((e: Error) => console.error('[keys]', e.message)).finally(() => {
           clearInterval(beat)
           one.child = undefined
