@@ -6,7 +6,6 @@ import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { Button, Spinner, Toggle } from '../ui'
 
-export const STORAGE_WORDS = 'storage disk space free space full drive hard disk ssd room clean up cleanup cache caches npm docker downloads large files temporary installers recycle bin move what fills'
 
 const MONTH = 30 * 86_400_000
 const when = (t: number): string => relative(t).replace(/^now$/, 'just now').replace(/^(\d+[mhd])$/, '$1 ago').replace(/^(?!just now$|\d+[mhd] ago$)/, 'on ')

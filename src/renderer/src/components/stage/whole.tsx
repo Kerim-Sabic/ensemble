@@ -14,7 +14,7 @@ export function loadViews(): Promise<void> {
   }))
 }
 
-const OF: Partial<Record<View, keyof Views>> = { memory: 'CortexView', library: 'LibraryView', now: 'NowView', inbox: 'InboxView', away: 'AwayView' }
+const OF: Partial<Record<View, keyof Views>> = { memory: 'CortexView', library: 'Made', now: 'NowView', inbox: 'NowView', away: 'AwayView' }
 
 /** One of them. Nothing stands there for the moment it is still being read. */
 export function WholeView({ view }: { view: View }): ReactElement | null {
@@ -26,6 +26,7 @@ export function WholeView({ view }: { view: View }): ReactElement | null {
     return () => { on = false }
   }, [])
   const name = OF[view]
-  const One = views && name ? (views[name] as ComponentType) : null
-  return One && <One />
+  const One = views && name ? (views[name] as ComponentType<{ at: View }>) : null
+  // The page Running has two addresses, and starts further down for the one that means what the watches found.
+  return One && <One at={view} />
 }

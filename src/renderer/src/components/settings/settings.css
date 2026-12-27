@@ -17,16 +17,20 @@
 .st-pane { scrollbar-gutter: stable; }
 .st-pane > * { max-width: 640px; }
 .st-pane { --st-measure: 640px; }
+.st-pane[data-wide] > * { max-width: none; }
 
 /* The phone-and-remote block draws its own small heading; the page already has one while nothing is searched. */
 .st-pane:not([data-searching]) .st-remote > div:first-child:not([class*='divide']) { display: none; }
 .st-pane:not([data-searching]) .st-remote > div:nth-child(2) { margin-top: 0; }
 
+/* While one app is being connected, its form has the page to itself. */
+.st-pane:not([data-searching]) section:has([data-connectors]:not([data-connectors='list'])) ~ * { display: none; }
+
 /* While a search is showing, a group is drawn only when a row of it is really there, under its section's name,
    and every group keeps its distance from the one before it (each page starts its own). */
+.st-pane[data-searching] [data-settings-page] { display: flex; flex-direction: column; }
 .st-pane[data-searching] section { display: none; margin-top: 22px; }
 .st-pane[data-searching] section:has(.srow:not([hidden]), .found:not([hidden]):not(:empty)) { display: block; }
-.st-pane[data-searching] [data-page] > .found { margin-top: 22px; }
 /* Inside a group, what is not a matching row steps aside with its row: a note under it, an empty wrapper. */
 .st-pane[data-searching] section > div > :not(.srow, .found):not(:has(.srow:not([hidden]), .found:not([hidden]))) { display: none; }
 /* A block that has nothing to show yet takes no room. */
@@ -35,3 +39,7 @@
 /* Nothing in a page may push the window sideways: long words and paths wrap. */
 .st-pane { overflow-wrap: anywhere; }
 .st-pane input, .st-pane select, .st-pane button { overflow-wrap: normal; }
+
+/* The row somebody was led to: marked for a moment. */
+.st-pane .srow, .st-pane .found { transition: background-color var(--move); }
+.st-pane [data-asked] { border-radius: 10px; background: var(--hover); box-shadow: 0 0 0 8px var(--hover); }

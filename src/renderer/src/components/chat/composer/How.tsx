@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Ellipsis, ListChecks, ListTodo, Pin, Timer, X } from 'lucide-react'
-import type { Pace, WorkMode } from '@shared/types'
+import type { Account, Pace, WorkMode } from '@shared/types'
 import { selectedModel } from '@shared/astra'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
@@ -8,6 +8,7 @@ import { Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, MenuStrip } from '../../
 import { nameList } from '../../team/model'
 import { MODE_ICON, Pill, SubMenu } from './bits'
 import { READY_IN, readyLabel } from './extras'
+import { ModelPill } from './ModelPill'
 import { PRIMARY_MODES, SPECIALIST_MODES, activeMode, modeHint, modeLabel, pickMode, pillLabel, type ModeChoice, type ModeState } from './modes'
 
 const icon = (m: WorkMode) => {
@@ -58,7 +59,7 @@ function StripRow({ label, says, ...strip }: { label: string; says?: string; val
  * ways" the particular ones, with what belongs to the whole chat (Max pinned, which is its Ultra switch, Alt+U; its
  * speed). The way and the time go back to usual once the message is sent; speed and pin stay.
  */
-export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, pace, onPace, decides, onDecides, fresh, readyIn, onReadyIn }: {
+export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, pace, onPace, decides, onDecides, fresh, readyIn, onReadyIn, model }: {
   mode: WorkMode
   onChange(m: WorkMode): void
   ultra: boolean
@@ -74,6 +75,8 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
   fresh: boolean
   readyIn: number | null
   onReadyIn(minutes: number | null): void
+  /** Whose model it is, where it can be chosen for this message. */
+  model?: { account: Account; strongest: boolean }
 }) {
   const state: ModeState = { mode, pinned: ultra }
   const active = activeMode(state)
@@ -143,6 +146,8 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
           />
         )}
       </SubMenu>
+      {/* People look here first for the model. It stands under + too, where it was. */}
+      {model && <ModelPill row account={model.account} strongest={model.strongest} />}
       <MenuSeparator />
       <MenuItem icon={<ListChecks className="size-[15px]" strokeWidth={1.75} />} checked={decides} hint="No questions in this chat. The team chooses, and lists what it chose" onSelect={() => onDecides(!decides)}>
         You decide

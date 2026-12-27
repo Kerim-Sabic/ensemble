@@ -3655,7 +3655,7 @@ export class Hub implements SessionHost {
       return { refused: 'No Gemini review. Use a new online message on the account you approved.' }
     }
     const access = this.connectors.mediaReviewAccess(approval.connectorId, base)
-    if (!access) return { refused: 'Gemini media review is unavailable. Check the connection and account access in Connectors.' }
+    if (!access) return { refused: 'Gemini media review is unavailable. Check the connection and account access in Settings › Connected apps.' }
     const controller = this.reviewAccess.get(chat) || new AbortController()
     this.reviewAccess.set(chat, controller)
     try {
@@ -4796,7 +4796,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // The same for "/watch": a watch is made on the make-a-watch screen, never by passing the line to an agent.
     if (/^\/watch(\s|$)/i.test(text) && !attachments.length) {
-      this.emit({ type: 'toast', level: 'info', text: 'A watch is made on the computer: type /watch in the message box, or open Inbox, Watches.' })
+      this.emit({ type: 'toast', level: 'info', text: 'A watch is made on the computer: type /watch in the message box, or open Home, Running.' })
       return
     }
     // "/side" that came some other way than through the window's own box (a phone, a schedule): asked beside the work, never in it.
@@ -6611,7 +6611,7 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
-  /** How much finished work in this chat waits for the person, kept on the chat: the sidebar and Mission control say it without its tasks. */
+  /** How much finished work in this chat waits for the person, kept on the chat: the sidebar and Running say it without its tasks. */
   private countReviews(chatId: string): void {
     const chat = this.chats.get(chatId)
     const list = this.tasks.get(chatId)
@@ -8350,7 +8350,7 @@ ${task.brief}`.slice(0, 3000)
         const list = this.services(account)
         const s = asked(String(args.name || ''), list, claude)
         const names = list.map((x) => x.name).join(', ') || 'none'
-        if (!s) return { text: `No connected service is called that. Connected: ${names}. The user adds one in Connectors${claude ? ', or on claude.ai' : ''}.`, isError: true }
+        if (!s) return { text: `No connected service is called that. Connected: ${names}. The user adds one in Settings › Connected apps${claude ? ', or on claude.ai' : ''}.`, isError: true }
         const open = this.openIn(chat, account, true)
         const find = claude ? `Find them with ToolSearch, for example "${s.name}".` : ''
         if (!open || open.has(s.id)) return `${s.name} is open: its tools are named ${toolPrefix(s)}<tool>. ${find}`.trim()
@@ -8358,7 +8358,7 @@ ${task.brief}`.slice(0, 3000)
         if (live) {
           const base = this.accounts.get(this.accounts.baseId(account.id)) || account
           const wrong = this.host.demo ? null : await live(this.connectorsFor(base, new Set([s.id])))
-          if (wrong) return { text: `${s.name} did not connect (${wrong}). Go on without it, or tell the user to check it in Connectors.`, isError: true }
+          if (wrong) return { text: `${s.name} did not connect (${wrong}). Go on without it, or tell the user to check it in Settings › Connected apps.`, isError: true }
           this.openMore(session, [s.id])
           return `${s.name} is open: its tools are named ${toolPrefix(s)}<tool>. ${find}`.trim()
         }
@@ -8394,7 +8394,7 @@ ${task.brief}`.slice(0, 3000)
    * whoever is let in can read and change all of it. A yes to that is for that notebook and never opens another.
    */
   private async allowColab(session: AgentSession, signal?: AbortSignal): Promise<Leave> {
-    if (!this.connectors.colabFor(this.accounts.baseId(session.account.id))) return 'Google Colab is no longer connected for this account. The user can check it in Connectors.'
+    if (!this.connectors.colabFor(this.accounts.baseId(session.account.id))) return 'Google Colab is no longer connected for this account. The user can check it in Settings › Connected apps.'
     const chat = session.chat.id
     const { colab } = this.connectors
     const at = await colab.at(chat)

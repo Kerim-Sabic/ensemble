@@ -1,18 +1,20 @@
 import { useMeasured } from './ultra/fit'
 import { useState, type ReactNode } from 'react'
 import { Clapperboard, Files, History } from 'lucide-react'
-import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, Maximize2, Minimize2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
-import { agentKey, leadOf, useStore, useTeam, workingIn, type View } from '@/store'
-import { onStage, STAGE_TABS, tabOf } from '@/lib/stage'
+import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, Maximize2, Minimize2, PanelLeft, PanelRightOpen, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2, X } from 'lucide-react'
+import { agentKey, leadOf, useStore, workingIn } from '@/store'
 import { useDoc } from './docs/state'
+import { onStage } from '@/lib/stage'
+import { HOME_PAGES, homePage, MEMORY_PAGES, memoryPage, PLACES, placeOf, WORK_PAGES, workPage, workStep, type HomePage, type MemoryPage, type WorkPage } from '@/lib/places'
 import { useStage } from './stage/state'
 import { useStagePick } from './stage/pick'
-import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
+import { api, cn, folderLabel, permissionHint, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
 import { backInTime } from './time/state'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { webCount } from './sources/cites'
 import { useAsk } from './live/asks'
 import { useBoxStops } from './chat/composer/stop'
+import { useCortex } from './cortex/cortexStore'
 import { DemoBar } from './DemoBar'
 import { RoomsDialogs, SharedBadge, openShare } from './rooms/Rooms'
 
@@ -20,7 +22,6 @@ export function TitleBar() {
   const collapsed = useStore((s) => s.settings.sidebarCollapsed)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
   const view = useStore((s) => s.view)
-  const pick = useStagePick()
   const room = useStage((s) => s.room)
   const full = useStage((s) => s.full)
   const setStage = useStage((s) => s.set)
@@ -43,18 +44,14 @@ export function TitleBar() {
   const boxStops = useBoxStops()
   const handedOut = useStore((s) => !!s.chatId && !!s.tasks[s.chatId]?.some((t) => t.status === 'running' || t.status === 'queued'))
   const several = working > 1 || handedOut
-  // The same count as the strip, the network and the Inspector: everyone in the chat who has not been sent home.
-  const teamSize = useTeam().length
-  // Which tabs have something to show, as one string: a tab keeps its place and is only dimmed while it has nothing.
+  // Which pages of the work have something to show, as one string.
   const has = useStore((s) => {
     const c = s.chatId ? s.chats.find((x) => x.id === s.chatId) : undefined
     if (!c) return ''
     const lead = leadOf(s, c.id)
     const worked = !!(lead && s.items[agentKey(c.id, lead.id)]?.length) || !!s.tasks[c.id]?.length
-    const team = !!c.agents?.some((a) => !a.spawned?.gone) || !!s.tasks[c.id]?.length
-    return [worked && 'live', !!s.results[c.id]?.shown.length && 'result', team && 'flow', !!s.loaded[c.id] && webCount(s, c.id) > 0 && 'sources'].filter(Boolean).join(' ')
+    return [worked && 'live', !!s.results[c.id]?.shown.length && 'result', !!s.loaded[c.id] && webCount(s, c.id) > 0 && 'sources'].filter(Boolean).join(' ')
   })
-  const paper = useDoc((s) => !!s.open[chat?.id || ''])
   const [renaming, setRenaming] = useState(false)
 
   // Base the layout on the space left after the sidebar and window controls.
@@ -64,23 +61,12 @@ export function TitleBar() {
   const narrow = space < 820
   // Which view is open, and stopping, stay in sight for as long as there is any room for them.
   const tiny = space < 640
-  const shownView: View = tabOf(view)
-  const views = STAGE_TABS.map((t) => ({
-    ...t,
-    dim: t.value !== 'chat' && !(paper && t.value === 'result') && !has.split(' ').includes(t.value) && shownView !== t.value,
-    tip: { label: t.value === 'flow' && teamSize > 1 ? `${t.what} · ${teamSize} in this chat` : t.what, kbd: `Ctrl ${t.key}` },
-  }))
-  const currentView = views.find((v) => v.value === shownView)?.label
-  // Dots lie over the corner of their tab: coming and going, they move nothing.
-  const newDot = shown > seen && view !== 'result' && <span className="absolute top-[3px] right-[3px] size-1.5 rounded-full bg-link" aria-label="New" />
-  // The one dot on the window that beats. Busy is never red; amber when someone waits for the person.
-  const liveDot = working > 0 && <span className={cn('absolute top-[3px] right-[3px] size-1.5 animate-pulse-soft rounded-full', needs ? 'bg-warn' : 'bg-link')} aria-label={needs ? 'Needs you' : 'At work'} />
-  const mark = (v: { value: View; label: string }): ReactNode => (v.value === 'live' ? <>Live{liveDot}</> : v.value === 'result' ? <>Result{newDot}</> : v.label)
-  const go = (v: View): void => {
-    if (chat) pick(v)
-  }
-
+  const place = placeOf(view, chat?.id || null)
+  // A document opened from an answer stands where the result does (docs/state.ts).
+  const paper = useDoc((s) => !!s.open[chat?.id || ''])
+  const have = paper ? [...has.split(' '), 'result'] : has.split(' ')
   const permission = chat?.permission || defaultPermission
+  const operator = useStore((s) => s.accounts.some((a) => a.provider === 'operator'))
   const setPermission = (p: typeof permission): void => {
     if (chat) void run(api.updateChat(chat.id, { permission: p }))
     else void run(api.updateSettings({ defaultPermission: p }))
@@ -103,8 +89,8 @@ export function TitleBar() {
       )}
 
       <div data-top-names={collapsed ? undefined : ''} className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5">
-        {view === 'memory' || view === 'library' || view === 'now' || view === 'inbox' || view === 'away' ? (
-          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : view === 'away' ? 'While you were away' : 'Mission control'}</span>
+        {place !== 'work' ? (
+          <span className="pl-1.5 text-[13px] font-semibold">{PLACES[place]}</span>
         ) : chat ? (
           <>
             {renaming ? (
@@ -206,9 +192,7 @@ export function TitleBar() {
               </MenuItem>
             </Menu>
           </>
-        ) : (
-          <span className="pl-1.5 text-[13px] font-semibold">New chat</span>
-        )}
+        ) : null}
       </div>
 
       {chat && inChat && working >= 1 && !(boxStops && boxHere) && (
@@ -246,45 +230,108 @@ export function TitleBar() {
             </button>
           }
         >
-          <MenuLabel>How much the team can do on its own</MenuLabel>
+          <MenuLabel>How much the team can do on its own in this chat</MenuLabel>
           {PERMISSIONS.map((p) => (
-            <MenuItem key={p.value} checked={p.value === permission} hint={p.hint} onSelect={() => setPermission(p.value)}>
+            <MenuItem key={p.value} checked={p.value === permission} hint={permissionHint(p, operator)} onSelect={() => setPermission(p.value)}>
               {p.label}
             </MenuItem>
           ))}
         </Menu>
       )}
 
-      {/* Left of the tabs, so that it can come and go without moving them. */}
+      {/* Left of the pages, so that it can come and go without moving them. */}
       {chat && onStage(view) && room && !tiny && (
         <IconButton label={full ? 'Back beside the chat' : 'Give it the whole window'} kbd={view === 'result' ? 'Space' : undefined} data-give-window onClick={() => setStage({ full: !full })}>
           {full ? <Minimize2 className="size-[14px]" /> : <Maximize2 className="size-[14px]" />}
         </IconButton>
       )}
 
-      {inChat && (tiny ? (
-        <Menu align="end" trigger={
-          <button data-view-menu aria-label={`Switch view, ${currentView}`}
-            className="no-drag relative flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-hover px-2.5 text-[12.5px] font-medium hover:bg-active">
-            {currentView}{liveDot}<ChevronDown className="size-3 text-ink-3" />
-          </button>
-        }>
-          <MenuLabel>Conversation views</MenuLabel>
-          {views.map(v => (
-            <MenuItem key={v.value} checked={v.value === shownView} onSelect={() => go(v.value)}>
-              <span className={v.dim ? 'text-ink-3' : undefined}>{v.label}</span>
-            </MenuItem>
-          ))}
-        </Menu>
-      ) : (
-        <Segmented<View>
-          value={shownView}
-          onChange={go}
-          options={views.map(v => ({ value: v.value, label: mark(v), dim: v.dim, tip: v.tip }))}
-        />
-      ))}
+      {place === 'home' ? <HomePages tiny={tiny} /> : place === 'memory' ? <MemoryPages tiny={tiny} /> : chat && (
+        <WorkPages tiny={tiny} beside={both || full} have={have} working={working > 0} needs={needs} fresh={shown > seen && view !== 'result'} />
+      )}
 
     </header>
+    </>
+  )
+}
+
+/** The pages of a place, at the top right: the same spot in all of them. On a very narrow window they fold into a menu. */
+function Pages<T extends string>({ value, onPick, options, tiny, mark, name }: { value: T; onPick(v: T): void; options: { value: T; label: ReactNode; name?: string; dim?: boolean; tip?: { label: ReactNode; kbd?: string } }[]; tiny: boolean; mark?: ReactNode; name: string }) {
+  if (!tiny) return <Segmented<T> value={value} onChange={onPick} options={options} />
+  const words = (o: (typeof options)[number]): ReactNode => o.name || o.label
+  const now = options.find((o) => o.value === value)
+  return (
+    <Menu align="end" trigger={
+      <button data-view-menu aria-label={`${name}, ${now ? (now.name || (typeof now.label === 'string' ? now.label : '')) : ''}`}
+        className="no-drag relative flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-hover px-2.5 text-[12.5px] font-medium hover:bg-active">
+        {now ? words(now) : name}{mark}<ChevronDown className="size-3 text-ink-3" />
+      </button>
+    }>
+      <MenuLabel>{name}</MenuLabel>
+      {options.map((o) => (
+        <MenuItem key={o.value} checked={o.value === value} onSelect={() => onPick(o.value)}>
+          <span className={o.dim ? 'text-ink-3' : undefined}>{words(o)}</span>
+        </MenuItem>
+      ))}
+    </Menu>
+  )
+}
+
+/** Home: what needs you and was made last, what is running, and everything that was made. Before the first chat there is only one page. */
+function HomePages({ tiny }: { tiny: boolean }) {
+  const view = useStore((s) => s.view)
+  const any = useStore((s) => s.chats.length > 0)
+  const setView = useStore((s) => s.setView)
+  const newChat = useStore((s) => s.newChat)
+  const at = homePage(view, null)
+  if (!at || (!any && at === 'today' && view === 'chat')) return null
+  return <Pages<HomePage> name={PLACES.home} tiny={tiny} value={at} options={HOME_PAGES.map((p) => ({ value: p.value, label: p.label, tip: { label: p.what, kbd: p.key && `Ctrl ${p.key}` } }))} onPick={(v) => (v === 'today' ? newChat() : setView(HOME_PAGES.find((p) => p.value === v)!.view))} />
+}
+
+function MemoryPages({ tiny }: { tiny: boolean }) {
+  const tab = useCortex((s) => s.tab)
+  const setTab = useCortex((s) => s.setTab)
+  return <Pages<MemoryPage> name={PLACES.memory} tiny={tiny} value={memoryPage(tab)} options={MEMORY_PAGES.map((p) => ({ value: p.value, label: p.label, tip: { label: p.what } }))} onPick={(v) => setTab(MEMORY_PAGES.find((p) => p.value === v)!.tab)} />
+}
+
+/**
+ * What stands beside a chat. While the chat is alone, one button says what there is to see and opens it; nothing stands
+ * here while there is nothing. Beside it: Result, Live and, where there are any, Sources, and the way back.
+ */
+function WorkPages({ tiny, beside, have, working, needs, fresh }: { tiny: boolean; beside: boolean; have: string[]; working: boolean; needs: boolean; /** A result nobody has seen yet. */ fresh: boolean }) {
+  const view = useStore((s) => s.view)
+  const pick = useStagePick()
+  const page = workPage(view)
+  // Dots lie over the corner: coming and going, they move nothing. The one that beats is the work; amber when someone waits for the person.
+  const live = working && <span className={cn('absolute top-[3px] right-[3px] size-1.5 animate-pulse-soft rounded-full', needs ? 'bg-warn' : 'bg-link')} aria-label={needs ? 'Needs you' : 'At work'} />
+  const news = fresh && <span className="absolute top-[3px] right-[3px] size-1.5 rounded-full bg-link" aria-label="New" />
+  if (!page) {
+    const step = workStep({ working, result: have.includes('result'), sources: have.includes('sources'), worked: have.includes('live') })
+    if (!step) return null
+    return (
+      <Tip label={WORK_PAGES.find((p) => p.value === step.view)!.what} kbd={`Ctrl ${WORK_PAGES.find((p) => p.value === step.view)!.key}`}>
+        <button data-work-step={step.view} onClick={() => pick(step.view)} className="no-drag relative flex h-7 shrink-0 items-center gap-1.5 rounded-[9px] bg-hover px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-active">
+          {step.label}
+          <PanelRightOpen aria-hidden className="size-[14px] text-ink-3" />
+          {step.view === 'live' ? live : step.view === 'result' ? news : null}
+        </button>
+      </Tip>
+    )
+  }
+  const shown = WORK_PAGES.filter((p) => p.value !== 'sources' || page === 'sources' || have.includes('sources'))
+  const options = [
+    // Where there is no room for both, the chat is one of the pages.
+    ...(beside ? [] : [{ value: 'chat' as const, label: 'Chat', name: 'Chat', tip: { label: 'What you and the team said', kbd: 'Ctrl 1' } }]),
+    ...shown.map((p) => ({ value: p.value, name: p.label, label: <>{p.label}{p.value === 'live' ? live : p.value === 'result' ? news : null}</>, dim: !have.includes(p.value) && page !== p.value, tip: { label: p.what, kbd: `Ctrl ${p.key}` } })),
+  ]
+  return (
+    <>
+      <Pages<WorkPage | 'chat'> name="Beside the chat" tiny={tiny} mark={live} value={page} options={options} onPick={pick} />
+      {beside && (
+        <IconButton label="Only the chat" kbd="Ctrl 1" data-close-work onClick={() => pick('chat')}>
+          <X className="size-[15px]" />
+        </IconButton>
+      )}
     </>
   )
 }

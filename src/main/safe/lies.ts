@@ -19,11 +19,12 @@ export const holds = (dir: string, p: string): boolean => { const d = flat(dir);
 /** Where a path lies below a folder, with forward slashes, whichever of its names either was given by; null when it does not. */
 export function below(dir: string, p: string): string | null {
   const full = path.resolve(dir, p)
-  for (const [d, x] of [[path.resolve(dir), full], [realPath(dir), realPath(full)]]) {
+  const from = (d: string, x: string): string | null => {
     const rel = path.relative(d, x)
-    if (rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) return rel.replace(/\\/g, '/')
+    return rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : null
   }
-  return null
+  // The disk is only asked when the names alone do not say it.
+  return from(path.resolve(dir), full) ?? from(realPath(dir), realPath(full))
 }
 
 /**

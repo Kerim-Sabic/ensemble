@@ -55,7 +55,7 @@ const hold = (chatId: string): void => {
 export async function go(act: Act): Promise<void> {
   const s = useStore.getState()
   if (act.kind === 'out') return s.setModal({ kind: 'outbox' })
-  if (act.kind === 'room') return openSettingsAt('On this computer')
+  if (act.kind === 'room') return openSettingsAt('Storage')
   s.setModal(null)
   const chatId = act.kind === 'reveal' ? act.at.chatId : act.chatId
   await s.openChat(chatId, act.kind === 'reveal' ? act.at.accountId : undefined)

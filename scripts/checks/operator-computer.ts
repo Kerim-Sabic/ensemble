@@ -774,7 +774,7 @@ export default async function operatorComputer(c: Ctx): Promise<void> {
     same('with the Operator on it stays up, and the view says ready', [service.view().computer.ready, service.view().computer.status?.phase], [true, 'ready'])
     const removed = await handlers.operatorComputer('remove')
     same('Remove: gone, and the running engine is told its computer is not there', [removed.computer.status?.phase, removed.computer.ready, engine.failed.length], ['not-installed', false, 1])
-    check('…in words that say where to set it up', /Settings › Operator/.test(engine.failed[0] || ''))
+    check('…in words that say where to set it up', /Settings › Team and usage/.test(engine.failed[0] || ''))
 
     void handlers.operatorComputer('setup')
     await until('a second setup is under way', () => computer.status().phase === 'installing', 10_000)
