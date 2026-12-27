@@ -1,5 +1,5 @@
 // Two changes inside one line (or one stretch that was wrapped anew): put together word by word where they do not meet.
-import { match, type Kind, type Word } from './rows'
+import { match, ordered, shape, type Kind, type Word } from './rows'
 
 interface Edit { i: number; j: number; words: Word[]; list: boolean }
 
@@ -132,6 +132,15 @@ const slip = (b: Word[], e: Edit): boolean => e.words.length === e.j - e.i && e.
 const marks = (b: Word[], e: Edit): boolean => [...e.words, ...b.slice(e.i, e.j)].every((w) => /^(\*\*?|__?|`)$/.test(w.s))
 const sentence = (words: Word[]): boolean => /^[.!?]$/.test(words[words.length - 1]?.s || '')
 
+/** `tea, cake and milk` is a list in running text, a half sentence behind a comma is not. */
+function counts(b: Word[], e: Edit, p: Parts, kind: Kind): boolean {
+  const g = Math.min(e.i, b.length - 1)
+  if (!p.prose[g] && !p.prose[e.i - 1]) return true
+  const of = p.of[p.prose[e.i - 1] ? e.i - 1 : g]
+  let run = 0
+  for (const w of e.words) { run = isSep(w.s, kind) ? 0 : run + 1; if (run > 2) return false }
+  return b.some((w, i) => p.of[i] === of && isSep(w.s, kind))
+}
 /** Entries that go to one place: mine, then theirs without what mine has as well. Null: they are no entries. */
 function listed(b: Word[], m: Edit, t: Edit, kind: Kind, p: Parts): Word[] | null {
   const g = m.i
@@ -147,7 +156,8 @@ function listed(b: Word[], m: Edit, t: Edit, kind: Kind, p: Parts): Word[] | nul
     if (names(x).some((a) => names(y).includes(a)) || !names(x).length || !names(y).length) return null
     return [...x, ...y]
   }
-  if ((kind === 'md' || p.prose[g - 1]) && sentence(x) && sentence(y) && (g === 0 || /^[.!?]$/.test(b[g - 1].s))) return [...x, ...y]
+  if ((kind === 'md' || p.prose[g - 1]) && sentence(x) && sentence(y) && (g === 0 || /^[.!?]$/.test(b[g - 1].s))) return shape(x.map((w) => w.s)) === shape(y.map((w) => w.s)) ? null : [...x, ...y]
+  if (!counts(b, m, p, kind) || !counts(b, t, p, kind)) return null
   const one = (e: Word[]): boolean => e.length === 1 && isSep(e[0].s, kind)
   if (one(x) && isSep(y[0].s, kind)) return isSep(y[y.length - 1].s, kind) ? y : [...y, ...x]
   if (one(y) && isSep(x[0].s, kind)) return isSep(x[x.length - 1].s, kind) ? x : [...x, ...y]
@@ -172,6 +182,12 @@ function listed(b: Word[], m: Edit, t: Edit, kind: Kind, p: Parts): Word[] | nul
   const xs = split(x), had = new Set(xs.map(say)), called = new Set(xs.map(name).filter(Boolean))
   const rest = split(y).filter((e) => !had.has(say(e)))
   if (rest.some((e) => called.has(name(e)))) return null
+  const said = (e: Word[]): string | null => shape(e.filter((w) => !isSep(w.s, kind)).map((w) => w.s))
+  const shapes = new Set(xs.map(said))
+  if (rest.some((e) => said(e) !== null && shapes.has(said(e)))) return null
+  // What a call or a function takes has its order: two more of them would be the second and the third.
+  const open = g ? (/^[([{]$/.test(b[g - 1].s) ? g - 1 : groups(b)[g - 1]) : -1
+  if ((kind === 'code' || kind === 'py') && rest.length && open > 0 && b[open].s === '(' && ordered(b[open - 1].s) && !(kind === 'py' && [...xs, ...rest].every((e) => e.filter((w) => !isSep(w.s, kind))[1]?.s === '='))) return null
   return [...x, ...rest.flat()]
 }
 
@@ -190,7 +206,7 @@ export function joinWords(base: Word[], mine: Word[], theirs: Word[], kind: Kind
   }
   for (const e of [...m.list, ...t.list]) {
     const g = e.i
-    e.list = e.i === e.j && (isSep(e.words[0].s, kind) || isSep(e.words[e.words.length - 1].s, kind) || (kind === 'html' && p.tag[g] === true && !/^</.test(base[g]?.s || '') && !p.quoted[g] && !p.quoted[g - 1]))
+    e.list = e.i === e.j && (((isSep(e.words[0].s, kind) || isSep(e.words[e.words.length - 1].s, kind)) && counts(base, e, p, kind)) || (kind === 'html' && p.tag[g] === true && !/^</.test(base[g]?.s || '') && !p.quoted[g] && !p.quoted[g - 1]))
   }
   const same = (x: Edit, y: Edit): boolean => x.i === y.i && x.j === y.j && x.words.length === y.words.length && x.words.every((w, i) => w.s === y.words[i].s)
   const put = new Map<Edit, Word[]>()

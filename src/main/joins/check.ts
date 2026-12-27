@@ -73,7 +73,7 @@ const NAMES: Partial<Record<Kind, (s: string) => string[]>> = {
     ...one(/^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|interface|type|enum|const|let|var|namespace)\s+([\w$]+)/, s),
     ...one(/^(?:(?:public|private|protected|static|readonly|async|override)\s+)*([\w$]+|["'][^"']*["'])\??\s*:(?!:)/, s).map((k) => k.replace(/^["']|["']$/g, '')),
     ...one(/^(?!(?:if|for|while|switch|catch|function|return)\b)(?:(?:public|private|protected|static|async|override)\s+)*([\w$]+)\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*(?::[^{]+)?\{/, s),
-    ...one(/^(?:(?:public|private|protected|static|readonly)\s+)+([\w$]+)\s*[=;]/, s), ...one(/^([\w$]+(?:\.[\w$]+)+)\s*=(?![=>])/, s), ...one(/^(case\s.*?):/, s), ...one(/^((?:it|test|describe)\(["'`].*?["'`])/, s), ...imported(s, false),
+    ...one(/^(?:(?:public|private|protected|static|readonly)\s+)+([\w$]+)\s*[=;]/, s), ...one(/^([\w$]+(?:\.[\w$]+)+)\s*=(?![=>])/, s), ...one(/^(case\s.*?):/, s), ...one(/^((?:[\w$]+\.)*set[A-Z][\w$]*\((?:[^,()]*,)?)/, s), ...one(/^((?:it|test|describe)\(["'`].*?["'`])/, s), ...imported(s, false),
   ],
 }
 const one = (re: RegExp, s: string): string[] => { const m = re.exec(s); return m ? [m[1]] : [] }
@@ -86,6 +86,8 @@ function imported(s: string, py: boolean): string[] {
   return m ? m[1].replace(/[{}]/g, ',').split(',').map((x) => x.trim().replace(/^type\s+/, '').split(/\s+as\s+/).pop()!).filter((x) => x && x !== '*') : []
 }
 const namesIn = (r: Row, kind: Kind): string[] => NAMES[kind]?.(kind === 'yaml' ? r.body.replace(/^(?:- +)+/, '') : kind === 'css' ? r.body + r.sep : r.body) || []
+const over = (a: string, b: string): boolean => (b.startsWith(`${a}-`) && WHOLE.test(a)) || (a.startsWith(`${b}-`) && WHOLE.test(b))
+const WHOLE = /^(margin|padding|border|border-(top|right|bottom|left|radius)|background|font|flex|grid|overflow|transition|animation|inset|outline|list-style|text-decoration|gap)$/
 /** Names that stand twice under one roof. */
 function doubles(text: string, kind: Kind): Set<string> {
   const out = new Set<string>()
@@ -104,6 +106,8 @@ function doubles(text: string, kind: Kind): Set<string> {
     if (closes(r) && kind !== 'html') { while (roof.length > 1 && roof[roof.length - 1].at > deep) roof.pop() }
     const top = roof[roof.length - 1]
     for (const k of namesIn(r, kind)) {
+      // `margin` and `margin-top` in one rule: which of them counts depends on which comes last.
+      if (kind === 'css' && !r.sep.includes('{')) for (const h of top.has) if (over(h, k)) out.add(`${h}+${k}`)
       if (top.has.has(k)) out.add(k)
       top.has.add(k)
     }
@@ -125,10 +129,16 @@ function ids(text: string, kind: Kind): Map<string, number> {
 }
 function twice(o: Look): string | null {
   const said = 'both added something under one name'
+  // One row twice in a line, as none of the three had it.
+  const pairs = (text: string): Set<string> => { const out = new Set<string>(); let last: Row | undefined; for (const r of rowsOf(text, o.kind)) { if (last && r.key === last.key && says(r)) out.add(r.key); if (r.key) last = r } return out }
+  const now = pairs(o.out)
+  if (now.size) { const had = new Set([o.base, o.mine, o.theirs].flatMap((s) => [...pairs(s)])); for (const k of now) if (!had.has(k)) return 'both added the same row' }
   // Only what both of them put in can be there twice now.
   const [x, y] = [o.mine, o.theirs].map((s) => apart(o.base, s, o.kind).more)
   const names = (rows: Row[]): Set<string> => new Set(rows.flatMap((r) => namesIn(r, o.kind)))
-  const both = [...names(x)].filter((k) => names(y).has(k))
+  const [xs, ys] = [names(x), names(y)]
+  const both = [...xs].filter((k) => ys.has(k))
+  if (o.kind === 'css') for (const h of xs) for (const k of ys) if (over(h, k)) both.push(`${h}+${k}`, `${k}+${h}`)
   if (both.length) {
     const [m, t, out] = [o.mine, o.theirs, o.out].map((s) => doubles(s, o.kind))
     for (const k of both) if (out.has(k) && !m.has(k) && !t.has(k)) return said

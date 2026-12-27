@@ -310,4 +310,12 @@ export function wordsOf(text: string, kind: Kind): Word[] {
   if (kind === 'code') return classes(cut(text, CODE))
   return cut(text, kind === 'py' ? PY : kind === 'css' ? CSS : kind === 'json' ? JSONS : PROSE)
 }
+/** What is said when the numbers are left out: `wait(10)` and `wait(20)` are one thing with two values. Null: only numbers and signs. */
+export function shape(words: string[]): string | null {
+  if (!words.some((w) => /\p{L}/u.test(w) && !VALUE.test(w))) return null
+  return words.map((w) => (VALUE.test(w) ? '#' : w)).join(' ')
+}
+const VALUE = /^-?\d[\d.,]*[a-zA-Z%]{0,4}$|^(true|false|True|False|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$/
+/** Before a bracket: `pay(` takes its values in an order, `import (` and `in (` do not. */
+export const ordered = (before: string): boolean => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(before) && !/^(import|from|in|of|return|and|or|not|if|for|while|yield|await|typeof|print|class)$/.test(before)
 export const textOf = (words: Word[]): string => words.map((w) => w.ws + w.s).join('')

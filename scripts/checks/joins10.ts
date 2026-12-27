@@ -42,6 +42,12 @@ export async function joinsTexts(c: Ctx): Promise<void> {
   check(`joins: at least 64 of the 80 without a contradiction come out exactly as expected (${right.length})`, right.length >= 64, `${left.join(', ')} | ${other.join(', ')}`)
   same('joins: not one of the 40 contradictions is joined, and none of the others comes out differently', [wrong, other], [[], []])
 
+  // What a second look found: two wordings of one sentence, two values for one thing, what has its order. [file, base, mine, theirs, joins]
+  const more = JSON.parse(fs.readFileSync(path.resolve('scripts/checks/joins10-more.json'), 'utf8')) as [string, string, string, string, boolean][]
+  const not: string[] = []
+  for (const [file, base, mine, theirs, joins] of more) if ((await joinTexts({ file, base, mine, theirs })).ok !== joins) not.push(`${file} ${JSON.stringify(mine)} ${JSON.stringify(theirs)}`)
+  same(`joins: ${more.length} close calls, ${more.filter((x) => !x[4]).length} of them contradictions, each as it has to be`, not, [])
+
   const list = 'import a from "a"\nimport b from "b"\n\nexport const prices = {\n  tea: 2,\n  cake: 4,\n}\n'
   const one = (file: string, base: string, mine: string, theirs: string): ReturnType<typeof joinTexts> => joinTexts({ file, base, mine, theirs })
   same('joins: an entry each in one list, in the order they came', await one('prices.ts', list, list.replace('  cake: 4,\n', '  cake: 4,\n  milk: 1,\n'), list.replace('  cake: 4,\n', '  cake: 4,\n  soup: 6,\n')), { ok: true, text: list.replace('  cake: 4,\n', '  cake: 4,\n  milk: 1,\n  soup: 6,\n') })

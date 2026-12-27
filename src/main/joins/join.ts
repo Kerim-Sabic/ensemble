@@ -3,7 +3,7 @@
 // something to the same thing it is left alone. What comes out is checked by a second pair of eyes (check.ts), which
 // knows nothing of how it was made.
 import { checkJoin } from './check'
-import { closes, isLock, kindOf, match, matchRows, letGo, row, rowsOf, says, textOf, wide, wordsOf, type Kind, type Row } from './rows'
+import { closes, isLock, kindOf, match, matchRows, letGo, ordered, row, rowsOf, says, shape, textOf, wide, wordsOf, type Kind, type Row } from './rows'
 import { joinCells, joinWords } from './words'
 
 export interface JoinIn { base: string; mine: string; theirs: string; file: string }
@@ -100,7 +100,9 @@ function alike(a: Row, b: Row, kind: Kind): number {
   const size = (w: string): number => (/[\p{L}\p{N}]/u.test(w) ? 3 : 1)
   for (const w of x) all += size(w)
   for (const w of y) { all += size(w); const n = left.get(w) || 0; if (n) { both += 2 * size(w); left.set(w, n - 1) } }
-  const same = both / all
+  // A row that only got more is still that row, also beside a new one that looks much like it did before.
+  const grew = x.length > 4 && y.length > x.length && [...left.values()].every((n) => n === 0)
+  const same = Math.max(both / all, grew ? 0.95 : 0)
   const [p, q] = [called(a, kind), called(b, kind)]
   if (p && p === q) return 0.7 + same * 0.3
   if (p && q && (kind === 'csv' || same < 0.6)) return kind === 'csv' && same >= 0.6 ? same : 0
@@ -232,6 +234,11 @@ function rowsJoined(b: Row[], m: Row[], t: Row[], kind: Kind): string[] {
       if ((!level(M) || !level(T)) && !(level(T) && g && m[x.to[g - 1]]?.net !== b[g - 1].net)) apart('the two overlap')
       const had = new Set(things(M, kind).map(sayAll))
       const rest = things(T, kind).filter((e) => !(had.has(sayAll(e)) && full(e).length && (says(full(e)[0]) || full(e).length > 1)))
+      // One thing with two values, as long as the file has no such rows already: then it is a list of them.
+      const said = (e: Row[]): string | null => (kind === 'csv' || full(e)[0]?.body.startsWith('|') ? null : shape(full(e).flatMap((r) => wordsIn(r, kind))))
+      const mineSay = new Set(things(M, kind).map(said))
+      for (const e of rest) { const s = said(e); if (s !== null && mineSay.has(s) && !b.some((r) => said([r]) === s)) apart('both added the same thing with another value') }
+      if (rest.some((e) => full(e).length) && inCall(b, g, kind) && !(kind === 'py' && full([...M, ...T]).every((r) => !r.body || /^\w+\s*=(?!=)|^[)\]}]/.test(r.body)))) apart('both added something that has its order')
       T = rest.flat()
       M = [...M]
       if (full(T).length) {
@@ -259,6 +266,19 @@ function rowsJoined(b: Row[], m: Row[], t: Row[], kind: Kind): string[] {
   return tidy(out, [b, m, t], kind)
 }
 
+/** Whether a place lies between the brackets of a call or of what a function takes, one below the other. */
+function inCall(b: Row[], g: number, kind: Kind): boolean {
+  if (kind !== 'code' && kind !== 'py') return false
+  let at = 0
+  for (let i = g - 1; i >= 0 && i > g - 400; i--) {
+    if (at + b[i].net <= 0) { at += b[i].net; continue }
+    const open: number[] = [], w = wordsIn(b[i], kind)
+    w.forEach((s, k) => { if (/^[([{]$/.test(s)) open.push(k); else if (/^[)\]}]$/.test(s)) open.pop() })
+    const k = open[open.length - 1]
+    return k > 0 && w[k] === '(' && ordered(w[k - 1])
+  }
+  return false
+}
 /** The next number in a list both added to. */
 function numbered(M: Row[], T: Row[], kind: Kind, after: Row | undefined): Row[] {
   if (kind !== 'md' || (after && /^\d+[.)]\s/.test(after.body))) return T
