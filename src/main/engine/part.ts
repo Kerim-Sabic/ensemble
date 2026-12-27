@@ -90,8 +90,6 @@ export interface EngineHost {
   sendBack(chatId: string, taskId: string, what: string, up?: boolean): Promise<{ ok: boolean; error?: string }>
   /** The checks the app ran itself on a finished task's work say it holds, or that it does not. */
   proven(task: Task, ok: boolean): void
-  /** The agent is in the middle of a reply, or has one lined up. */
-  busy(who: Who): boolean
   /** Somebody as good as the task's owner with nothing to do. */
   free(chat: Chat, task: Task): string | undefined
   /** Gives a task that has not begun to somebody else, and says so. */

@@ -10204,7 +10204,6 @@ ${task.brief}`.slice(0, 3000)
         return this.worktreeChanges(chatId, taskId, what, true)
       },
       proven: (task, ok) => { if (task.ranOn) this.learning.proven(task.ranOn, task, ok) },
-      busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
       free: (chat, task) => this.freeFor(chat, task)?.id,
       moveTo: (task, agentId) => {
         const chat = this.chats.get(task.chatId)
