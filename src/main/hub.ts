@@ -7015,6 +7015,8 @@ ${task.brief}`.slice(0, 3000)
       agents++
       if (s.state.phase === 'waiting') asks++
     }
+    // Between two rounds of a repair nobody is at work for a moment. One that waits for allowance may wait for hours: that holds nothing up.
+    if (!agents) for (const c of this.chats.values()) if (this.repairs.busy(c.id) && c.repair?.wait !== 'allowance') agents++
     const { errand, queue } = this.operator.view()
     return { agents, asks, errand: queue.length > 0 || (!!errand && !['done', 'failed', 'stopped'].includes(errand.status)) }
   }
