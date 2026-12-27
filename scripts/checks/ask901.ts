@@ -220,6 +220,17 @@ export default async function ask901(c: Ctx): Promise<void> {
     await can('Read', { file_path: '~/.ssh/id' }), await can('Grep', { pattern: 'x', path: '~' }), await can('Glob', { pattern: '*', path: '~/x' }), await can('Read', { file_path: 'link/key.txt' }), await can('Grep', { pattern: 'x', path: 'link' }), await can('Read', { file_path: '~notes.md'.slice(1) }),
   ], ['deny', 'deny', 'deny', 'deny', 'deny', 'allow'])
 
+  // The project itself reached through a link, as every temp folder on a Mac is: a file that is not there yet is still in it.
+  const door = path.join(dataDir, 'door')
+  fs.symlinkSync(path.join(place, 'in'), door, 'junction')
+  fs.writeFileSync(path.join(place, 'in', 'here.ts'), 'x')
+  options.cwd = door
+  sideOnly(options, { tools: new Set(), web: false, within: [door] } as never)
+  same('ask901: a project opened through a link: its files, also one that is not there; behind a link in it nothing, there or not', [
+    await can('Read', { file_path: 'here.ts' }), await can('Read', { file_path: 'new/one.ts' }), await can('Read', { file_path: path.join(place, 'in', 'new.ts') }),
+    await can('Read', { file_path: 'link/key.txt' }), await can('Read', { file_path: 'link/none.txt' }), await can('Glob', { pattern: path.join(door, 'link', 'none') + '/*' }), await can('Read', { file_path: path.join(place, 'none.txt') }),
+  ], ['allow', 'allow', 'allow', 'deny', 'deny', 'deny', 'deny'])
+
   // ───── a restart in the middle ─────
   b = await bench()
   a = b.ask('Shall I wait for you?')

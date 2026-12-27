@@ -191,6 +191,18 @@
           # 0x12345678, a space, a relative path, then CRLF.
           StrCpy $2 $1 10
           StrCpy $1 $1 -2 11
+          # Setup's own instructions first: ten times as quick as a call to Windows through the plug-in, of which 30,000 files
+          # need two each. They can only say that a file is right. Whatever they do not say that of is looked at below.
+          ClearErrors
+          FileOpen $7 "$INSTDIR\$1" r
+          ${ifNot} ${Errors}
+            FileSeek $7 0 END $8
+            FileClose $7
+            IntOp $8 $8 ^ $2
+            ${if} $8 == 0
+              ${Continue}
+            ${endIf}
+          ${endIf}
           System::Call 'kernel32::GetFileAttributesExW(w "$INSTDIR\$1", i 0, p r3)i.r4'
           ${if} $4 == 0
             StrCpy $ensMissing "Setup could not find or read $1"
