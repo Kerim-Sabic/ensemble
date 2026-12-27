@@ -81,6 +81,10 @@ const HIDDEN = /\b(?:race(?: conditions?)?|deadlock|concurren\w+|at the same (?:
 /** Text to be read, not a change to something that works. */
 const PROSE = /\b(?:letter|e-?mail|article|blog|post|stor(?:y|ies)|essay|poem|speech|summar\w*|translat\w*|proofread|reword|announcement|pismo|brief)\b/i
 
+/** How several are to work is no fault that hides: "let the two work on it at the same time as you". */
+const HOW = /\b(?:work\w*|go|build|write|do (?:it|them|this)|run)\b[^.\n]{0,40}\bat the same (?:moment|time) as (?:you|each other)\b/gi
+export const ANSWER = 'One at work: this only needs an answer.'
+
 const COUNT = ['No one', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
 const own = (t: string): string => t.replace(/```[\s\S]*?```/g, ' ').replace(/^(?:\s{4,}|\t).*$/gm, ' ')
 
@@ -149,7 +153,7 @@ export function shapeOf(text: string, facts: ShapeFacts = { room: 6 }, read?: Ta
   const all = partsIn(said)
   // "Do these two: 1. a page 2. a script" names things to make without a verb the reading knows.
   const makes = all.length > 1 && !/\?\s*$/.test(said) && all.filter((t) => MAKES.test(t)).length > 1
-  if (p.kind === 'talk' || p.kind === 'resume' || p.noEdit || ((p.kind === 'question' || p.advice) && !makes)) return alone('One at work: this only needs an answer.')
+  if (p.kind === 'talk' || p.kind === 'resume' || p.noEdit || ((p.kind === 'question' || p.advice) && !makes)) return alone(ANSWER)
 
   const listed = all.slice(0, all.length - requirements(all))
   const parts: ShapePart[] = listed.length > 1
@@ -179,7 +183,7 @@ export function shapeOf(text: string, facts: ShapeFacts = { room: 6 }, read?: Ta
   const small = p.size === 'small' && TINY.test(said)
   const prose = p.kind === 'writing' && PROSE.test(said)
   if (costly && !small && !prose) return { kind: 'checked', atOnce: 1, parts: [], why: `One at work, and one who checks it afterwards: ${costly.plain}.` }
-  if (HIDDEN.test(said) && !small && !prose) return { kind: 'checked', atOnce: 1, parts: [], why: 'One at work, and one who checks it afterwards: a fault like this hides well.' }
+  if (HIDDEN.test(said.replace(HOW, ' ')) && !small && !prose) return { kind: 'checked', atOnce: 1, parts: [], why: 'One at work, and one who checks it afterwards: a fault like this hides well.' }
   return alone(`One at work: ${kept || 'this is one piece of work'}.`)
 }
 

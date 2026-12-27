@@ -1,5 +1,5 @@
 import type { Job } from '@shared/job'
-import { filesIn, shapeOf, shared, type Shape } from '@shared/shape'
+import { ANSWER, filesIn, shapeOf, shared, type Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
 import type { Account, Chat, Task } from '@shared/types'
 import { kindOf, wordsOf } from '../learning'
@@ -13,6 +13,8 @@ import type { LeadPart } from './part'
 
 /** The person says themselves that more than one is to work on it. */
 const HANDS = /\b(?:agents|sub-?agents|helpers|team ?mates?|the (?:whole )?team|everyone|everybody|all of you|in parallel|side by side|split (?:it|this|the work)|delegate|hand (?:it|this|parts?) (?:out|over|to)|tim(?:u|om)?|agente|agenata|das team|parallel)\b/i
+/** Not only allowed, but asked for: several at once. Read together with the names of the team. */
+const AT_ONCE = /\b(?:split (?:it|this|the work|them)(?: up)?|in parallel|side by side|at the same time as (?:you|each other)|(?:several|two|three|four|all) (?:of you |agents |of them )?(?:at once|at the same time)|parallel|gleichzeitig|istovremeno)\b/i
 /** A sentence that only points at a file, or rules it out. */
 const ONLY_LOOK = /\b(?:do(?:n['’]?t| not)|never|without|leave|see|read|look(?:ing)? (?:at|in)|like (?:in|the)|as in|from|uses|calls|imports|reference|example|pattern|belongs? to|owned by|is (?:for|with)|others?)\b|(?:^|[,;:-]\s*)(?:use|call|import)\b/i
 
@@ -68,9 +70,11 @@ export class Lead implements LeadPart {
     const last = this.now.get(chat.id)
     const words = text.trim().split(/\s+/)
     if (last && words.length <= 10 && GO_ON.test(text) && text.replace(GO_ON, '').trim().split(/\s+/).length <= 5) return last.shape
-    const shape = shapeOf(text, { room }, read)
+    let shape = shapeOf(text, { room }, read)
     const mates = [...new Set(this.engine.jobOf(chat.id)?.rights.accounts || [])].map((id) => this.engine.host.account(id)?.name).filter((n): n is string => !!n && n.length > 2)
     const hands = HANDS.test(text) || mates.some((n) => new RegExp(`(?:^|\\W)@?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\W|$)`, 'i').test(text))
+    // The person decides: what the app would have done stays unsaid.
+    if (hands && shape.kind !== 'split' && room > 0 && AT_ONCE.test(text) && shape.why !== ANSWER) shape = { kind: 'split', atOnce: Math.min(room, Math.max(1, mates.length - 1)) + 1, parts: [], why: 'Several at work, because you ask for it.' }
     this.now.set(chat.id, { shape, text, hands, turned: false })
     const lead = this.engine.host.lead(chat)
     // Said only where it is more than the usual one.

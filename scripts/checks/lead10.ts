@@ -126,6 +126,11 @@ async function through(c: Ctx): Promise<void> {
   cap = 10
   same(`lead: thirty requests through the app, the lead handing out every time: ${helpers} helpers begin where ${without} were asked for, each where it pays`, wrong, [])
 
+  // The person asks for several at once, though the parts build on each other: they decide, and no line says "One at work".
+  const asks = await open('Please split it up: let the others work on it at the same time as you. 1. Vouchers for the basket. 2. Shipping, and nothing once the goods are 50 euros after the voucher. 3. The orders page shows both.')
+  same('lead: asked for several at once, it says so, and hands go out at the first try', [asks.lines.filter((l) => /at work/.test(l)), /^Task t1 is with/.test(asks.give({ title: 'Orders page', brief: 'Build the orders page in public/orders.html.' }))], [['Several at work, because you ask for it.'], true])
+  same('shape: "at the same time as you" is no fault that hides, "at the same second" is', [shapeOf('Work on it at the same time as you like, build a page about our cats.').kind, shapeOf('Orders are sometimes wrong when two people buy at the same second, find it and fix it.').kind], ['alone', 'checked'])
+
   // Turned away once, never twice: the lead has seen the work, the app only the words.
   const one = await open(REQUESTS[2].text)
   const first = one.give({ title: 'The switch', brief: 'Build the switch.' })
