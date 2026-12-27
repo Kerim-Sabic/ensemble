@@ -187,6 +187,7 @@ import join10 from './join10'
 import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
+import decide10hands from './decide10-hands'
 import away10 from './away10'
 import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
@@ -426,6 +427,7 @@ export const CHECKS: [string, Checks][] = [
   ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
   ['lead10: the right number of hands for a request', lead10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
+  ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
   ['away10: a job handed over and taken back in the morning', away10],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],

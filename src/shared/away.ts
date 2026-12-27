@@ -2,6 +2,7 @@
 // Pure: no clock, disk or window of its own, so every rule here can be checked. Everything told comes from
 // stored events (the trace, the tasks, the chat's own state). Nothing is summed up by a model.
 import type { Account, Chat, Task } from './types'
+import { awaitsReview } from './work-copies'
 import { incompleteReport, reportWords } from './outcome'
 import { evidenceOf, type CheckRun, type TraceRecord } from './trace'
 
@@ -538,7 +539,7 @@ export function storyOf(i: AwayInput): AwayStory | null {
         ...(p.by ? { by: p.by } : {}),
         ...(p.result ? { words: p.result.slice(0, 600) } : {}),
         // What waits for a review now: once looked at, it is gone from here too.
-        ...(p.t.status === 'done' && p.t.worktree?.state === 'active' ? { review: true } : {}),
+        ...(awaitsReview(p.t) ? { review: true } : {}),
       })),
     made: made.slice(0, MAX_MADE),
     madeCount: made.length,
