@@ -54,6 +54,27 @@ const read = (f: string): string | null => {
 const inside = (root: string, f: string): boolean => { const r = path.relative(root, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r) }
 const made = (f: string): boolean => /(?:^|[\\/])(?:node_modules|dist|build|out|coverage|\.next|\.git|\.venv|venv|__pycache__|vendor)[\\/]|\.min\.(?:js|css)$/i.test(f)
 
+/** A command that may write a file: agents change code with sed, a script or a here-document as often as with their edit tool. */
+const WRITES = /(?:^|[\s;&|(])(?:sed\s+(?:-\S+\s+)*-[a-zA-Z]*i|perl\s+-\S*i|python3?|node|ruby|tee|mv|cp|rm|patch|prettier|eslint|biome|git\s+(?:checkout|restore|apply|mv|rm|revert)|set-content|add-content|out-file|move-item|copy-item|remove-item)(?=\s|$)|[^-=0-9&>]>{1,2}\s*[^&\s>]/im
+
+/** The files a command names, as far as its words say it. */
+export function filesNamed(command: string, cwd: string): string[] {
+  if (!WRITES.test(command) || command.length > 200_000) return []
+  const out = new Set<string>()
+  for (const m of command.matchAll(/(?<![\w./\\:-])((?:[A-Za-z]:)?[\w./\\@+*-]+\.(?:[cm]?[jt]sx?|py|json|ya?ml|s?css|less|html?))(?![\w-])/g)) {
+    // Git Bash writes C:\ as /c/.
+    const named = process.platform === 'win32' ? m[1]!.replace(/^\/([a-z])\//i, '$1:/') : m[1]!
+    const at = path.resolve(cwd, named)
+    if (!named.includes('*')) out.add(at)
+    else if (!path.dirname(named).includes('*')) {
+      const [a, b] = path.basename(at).split('*') as [string, string]
+      try { for (const f of fs.readdirSync(path.dirname(at))) if (f.startsWith(a) && f.endsWith(b) && out.size < 40) out.add(path.join(path.dirname(at), f)) } catch { /* no such folder */ }
+    }
+    if (out.size >= 40) break
+  }
+  return [...out]
+}
+
 export class Faults {
   /** By chat and agent: files changed and not judged yet, as they were before. */
   private readonly open = new Map<string, Map<string, Held>>()
@@ -74,6 +95,11 @@ export class Faults {
       // It starts while the edit is being made.
       if (TS.test(f) || JS.test(f)) this.serverFor(chatId, root, f)
     }
+  }
+
+  /** Before a command: the files it names and may write. */
+  command(chatId: string, agentId: string, root: string, command: string, cwd = root): void {
+    this.before(chatId, agentId, root, filesNamed(command, cwd))
   }
 
   /** For src/main/after-step.ts. */
@@ -101,7 +127,10 @@ export class Faults {
     if (!mine.size) this.open.delete(key)
     const right = this.o.names && found.filter((f) => !/Did you mean/.test(f.text) && /exported member|does not exist (?:on|in) type/.test(f.text)).slice(0, 2)
       .map((f) => this.o.names!(step.root, f.text, f.file).catch(() => []))
-    return [...this.words(step.root, found, new Set(due.map((f) => f.file))), ...new Set((await Promise.all(right || [])).flat())]
+    // What the command itself has just printed is known.
+    const printed = step.commands.map((c) => c.output).join('\n')
+    const told = (f: Fault): boolean => !!printed && printed.includes(path.basename(f.file)) && (printed.includes(f.text.replace(/^Not valid [\w ]+: /, '').replace(/\.$/, '').slice(0, 50)) || new RegExp(`${path.basename(f.file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?(?:[(:]|, line )${f.line}\\b`).test(printed))
+    return [...this.words(step.root, found.filter((f) => !told(f)), new Set(due.map((f) => f.file))), ...new Set((await Promise.all(right || [])).flat())]
   }
 
   private words(root: string, found: Fault[], own: Set<string>): string[] {

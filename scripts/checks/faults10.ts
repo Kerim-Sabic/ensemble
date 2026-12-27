@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { Faults, type FaultsOptions } from '../../src/main/faults'
+import { Faults, filesNamed, type FaultsOptions } from '../../src/main/faults'
 import { cssFaults, htmlFaults, jsonFaults, yamlFaults } from '../../src/main/faults/forms'
 import { AfterStep, ORDER } from '../../src/main/after-step'
 import { program } from '../../src/main/buttons/programs'
@@ -43,7 +43,13 @@ export default async function checks(c: Ctx): Promise<void> {
     const next = (): Promise<string> => list.words({ chatId: 'c', agentId: 'a', root, turn, team: false, edits: [], commands: [{ command: 'x', cwd: root, output: '' }] })
     /** The first answer may be the cold start's: then it comes with the next step. */
     const said = async (first: string): Promise<string> => { for (let i = 0; i < 20 && !first; i++) { await new Promise((r) => setTimeout(r, 100)); first = await next() } return first }
-    return { faults, edit, next, said }
+    /** Changed by a command instead: what it names is looked at. */
+    const shell = async (command: string, changes: Record<string, string>, output = ''): Promise<string> => {
+      faults.command('c', 'a', root, command)
+      for (const [f, t] of Object.entries(changes)) fs.writeFileSync(path.join(root, f), t)
+      return list.words({ chatId: 'c', agentId: 'a', root, turn, team: false, edits: [], commands: [{ command, cwd: root, output }] })
+    }
+    return { faults, edit, next, said, shell }
   }
 
   // Plain scripts and data: no program of the project, so no trust is needed.
@@ -54,6 +60,15 @@ export default async function checks(c: Ctx): Promise<void> {
   for (let i = 0; i < 20 && !(/a\.js/.test(one) && /index/.test(one)); i++) one += `\n${await w.next()}`
   check('faults: a script and a page with a broken script are named with the edit itself', /a\.js:\d+ Not valid JavaScript/.test(one) && /index\.html:5 Not valid JavaScript/.test(one), one)
   same('faults: said once, and nothing about what is right or was wrong before', [await w.next(), await w.edit({ 'a.js': 'module.exports = 2\n', 'b.js': 'import x from "./a.js"\nexport const b = await x\n', 'old.json': '{"a": 2,}' }), await w.edit({ 'notes.md': '{', 'node_modules/x/a.json': '{' })], ['', '', ''])
+
+  const at = (f: string): string => path.join(web, f)
+  same('faults: the files a command may write', [filesNamed("sed -i 's/a/b/' a.js src/x.ts && npm test", web), filesNamed('cat a.js b.js', web), filesNamed('sed -n 1,5p a.js 2>/dev/null', web), filesNamed("cat > new.json <<'EOF'\n{}\nEOF", web), filesNamed("perl -pi -e 's/a/b/' *.js", web).sort(), filesNamed('grep x a.js | wc -l', web)], [[at('a.js'), at('src/x.ts')], [], [], [at('new.json')], [at('a.js'), at('b.js')], []])
+  const sh = agent(make('sh', { 'package.json': '{"type":"module"}', 'b.js': 'export const b = 1\n' }))
+  const bySed = await sh.said(await sh.shell("sed -i 's/1/(1/' b.js", { 'b.js': 'export const b = (1\n' }))
+  await sh.shell("sed -i 's/(1/1/' b.js", { 'b.js': 'export const b = 1\n' })
+  await sh.next()
+  const known = await sh.shell("sed -i 's/1/(1/' b.js && node b.js", { 'b.js': 'export const b = (1\n' }, 'file:///x/b.js:1\nexport const b = (1\n\nSyntaxError: Unexpected end of input\n')
+  check('faults: an edit by a command is judged too, and what the command printed itself is not said again', /b\.js:\d Not valid JavaScript/.test(bySed) && known === '', [bySed, known])
 
   // ───────────── Python ─────────────
   if (program('python')) {
