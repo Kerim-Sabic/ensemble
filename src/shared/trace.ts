@@ -916,7 +916,15 @@ function aroundCheck(command: string): { ahead: string; behind: string } | null 
   return last ? { ahead: command.slice(0, last.start), behind: next ? command.slice(last.end + next.index) : '' } : null
 }
 /** Whether files were written behind the check in the same command, so that the check has not seen them. */
-export const writesAfterCheck = (command: string): boolean => WRITER.test(aroundCheck(command)?.behind || '')
+export const writesAfterCheck = (command: string): boolean => WRITER.test(inProject(aroundCheck(command)?.behind || '', command))
+/** Whether anything ahead of the check may have changed files. */
+export const changesBeforeCheck = (command: string): boolean => mayChange(aroundCheck(command)?.ahead || '')
+/** The same words without files that are only copied into, or taken away from, a temporary folder. */
+function inProject(text: string, whole: string): string {
+  const own = [...whole.matchAll(/(?:^|[;&|(\s])(\w+)="?\$\(mktemp/g)].map((m) => m[1])
+  const temp = `["']?(?:/tmp/|\\$\\{?(?:${['TMPDIR', 'TMP', 'TEMP', ...own].join('|')})\\b)[^\\s;&|]*`
+  return text.replace(new RegExp(`(^|[;&|(]\\s*)(?:(?:cp|mv)\\s[^;&|\\n]*\\s${temp}|rm(?:\\s+-\\S+)*(?:\\s+${temp})+)\\s*(?=$|[;&|\\n)])`, 'g'), '$1')
+}
 /** A program of the project behind the check: what it does to files, its words do not say. */
 const SCRIPT = /[;&|(\n]\s*(?:\w+=\S*\s+)*(?:(?:npm|pnpm|yarn|bun)\s+(?:run|exec|version)\s|(?:node|tsx|python[\d.]*|py|ruby|php|bash|sh)\s+(?!-)[\w./~"'-]|make\b)/i
 /** Whether one runs there, and whether anything ahead of the check may have changed files as well. */

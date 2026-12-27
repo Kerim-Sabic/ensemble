@@ -379,6 +379,8 @@ export interface Chat {
   /** When the person last wrote in it: its place in the list. What agents do meanwhile moves nothing. */
   askedAt?: number
   permission: PermissionLevel
+  /** Where the lead started when its model was left to the app, and whether it stepped up since (src/shared/lead-model.ts). */
+  leadOn?: import('./lead-model').LeadStart
   /** Why nothing in its folder can be put back as a whole, once the person has been told (src/main/safe). */
   noWayBack?: string
   pinned?: boolean

@@ -93,10 +93,13 @@ export function differs(was: Print | null, now: Print, since: number): string[] 
 /** A check takes longer than this; what was written in one go lies closer together. */
 const PAUSE = 250
 /** Files written ahead of a check and behind it, told apart by the pause it made. Null where there was none. */
-export function parted(files: string[], at: (file: string) => number): { ahead: string[]; behind: string[] } | null {
+export function parted(files: string[], at: (file: string) => number, end = 0): { ahead: string[]; behind: string[] } | null {
   const line = [...files].sort((a, b) => at(a) - at(b))
   let k = 0
   for (let i = 1; i < line.length; i++) if (at(line[i]) - at(line[i - 1]) >= PAUSE && (!k || at(line[i]) - at(line[i - 1]) >= at(line[k]) - at(line[k - 1]))) k = i
+  // The longest stillness of all came after the last file: the check ran then, and nothing was written behind it.
+  const last = line.length ? at(line[line.length - 1]) : 0
+  if (end && last && end - last >= PAUSE && (!k || end - last > at(line[k]) - at(line[k - 1]))) return { ahead: line, behind: [] }
   return k ? { ahead: line.slice(0, k), behind: line.slice(k) } : null
 }
 
@@ -110,10 +113,12 @@ export class Disk {
 
   /** `found` is told what is new since the look before. `opening`: only how things stand, nothing is told. */
   look(chatId: string, dir: string, o: { since: number; opening?: boolean; /** Files written during a check that itself writes none are the check's own. */ notFrom?: number; found?(root: string, files: string[], at: (file: string) => number): void }): Promise<void> {
-    const root = projectOf(dir)
-    if (!root) return Promise.resolve()
+    const at = projectOf(dir)
+    if (!at) return Promise.resolve()
     let of = this.roots.get(chatId)
     if (!of) this.roots.set(chatId, (of = new Map()))
+    // "cd /d/app" makes d:\\app of D:\\app: one folder, and one record of it, or all of it looks changed in the other.
+    const root = process.platform === 'win32' ? [...of.keys()].find((k) => k.toLowerCase() === at.toLowerCase()) ?? at : at
     let w = of.get(root)
     if (!w) of.set(root, (w = { base: '', last: null, line: Promise.resolve() }))
     const watch = w
