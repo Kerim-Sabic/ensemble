@@ -2,6 +2,7 @@ import type { TurnUsage, UsageTotal } from './usage'
 import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { JobApi, JobEvent } from './job'
+import type { WishApi } from './wishes'
 import type { RunningApi, RunningEvent } from './running'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
@@ -372,6 +373,8 @@ export interface Chat {
   videoOffline?: boolean
   /** Set on a chat a watch started for a finding: the work in it is unattended. */
   watchId?: string
+  /** The wish from the person's list this chat works on, until they take it or throw it away (src/shared/wishes.ts). */
+  wish?: string
   titleLocked?: boolean
   cwd: string
   createdAt: number
@@ -1490,6 +1493,7 @@ export type HubEvent =
   | { type: 'connectors' }
   /** What is known of old work copies changed (Settings asks again). */
   | { type: 'copies' }
+  | { type: 'wishes' }
   | { type: 'storage' }
   /** The window was brought up from the tray or the global shortcut. */
   | { type: 'summon'; fresh?: boolean }
@@ -1603,7 +1607,7 @@ export interface RemoteInfo {
 }
 
 /** The typed bridge exposed on window.ensemble. */
-export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
+export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 

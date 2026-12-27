@@ -25,6 +25,7 @@ export const COMMAND_WORDS: readonly CommandWords[] = [
   { id: 'next', label: 'Next chat', words: 'switch go forward', keys: ['Alt', '↓'] },
   { id: 'previous', label: 'Previous chat', words: 'switch go back', keys: ['Alt', '↑'] },
   { id: 'away', label: 'While you were away', words: 'what happened overnight finished night summary' },
+  { id: 'wishes', label: 'When there is room', words: 'later list wishes can wait unused allowance expires runs out overnight' },
   { id: 'outbox', label: 'Going out', words: 'tray outbox send mail post publish waiting approve' },
   { id: 'connect', label: 'Connect an app', words: 'connectors mcp github gitlab supabase stripe notion slack integrations services tools' },
   { id: 'extension', label: 'Browser extension', words: 'set up browser plugin brave chrome connect pairing tabs' },

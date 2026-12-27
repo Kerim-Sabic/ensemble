@@ -58,6 +58,7 @@ export function commandsNow(): ShownCommand[] {
     next: { icon: <ChevronDown />, run: () => goStep(1) },
     previous: { icon: <ChevronUp />, run: () => goStep(-1) },
     away: { icon: <MoonStar />, run: openAway },
+    wishes: { icon: <Moon />, run: () => setModal({ kind: 'wishes' }) },
     outbox: { icon: <ArrowUpFromLine />, run: () => setModal({ kind: 'outbox' }) },
     connect: { icon: <Plug />, run: () => openSettingsAt('Connectors') },
     extension: { icon: <Plug />, run: () => setModal({ kind: 'browser-setup' }) },

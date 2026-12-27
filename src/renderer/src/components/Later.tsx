@@ -20,6 +20,7 @@ import { ImportDialog } from './ImportDialog'
 import { DiffDialog, TaskDialog } from './Inspector'
 import { ReviewDialog } from './ReviewDialog'
 import { OutTray } from './safe/OutTray'
+import { WishList } from './wishes/WishList'
 import { FilmPlanner } from './studio/FilmPlanner'
 import { StudioDialog } from './studio/StudioDialog'
 import { WatchEditor } from './watches/WatchEditor'
@@ -36,6 +37,7 @@ export default function Later(): ReactElement | null {
       <WhatsNewDialog />
       <ImportDialog />
       <OutTray />
+      <WishList />
       <CortexSearch />
       <CortexImportPage />
       <WatchEditor />

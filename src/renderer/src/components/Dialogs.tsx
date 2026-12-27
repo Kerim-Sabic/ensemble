@@ -8,6 +8,7 @@ import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
 import { leadOf, useStore } from '@/store'
 import { prettyModel, api, cn, PERMISSIONS, tildify } from '@/lib/util'
+import { WishSwitch } from './wishes/WishSwitch'
 import { friendlyError } from '@/lib/friendlyError'
 import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
@@ -767,6 +768,9 @@ export function SettingsDialog() {
                 hint="The work moves to another account by itself. Off, you are asked."
               >
                 <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
+              </SRow>
+              <SRow label="When there is room" hint="Your list of what can wait, done with allowance that would run out unused.">
+                <WishSwitch />
               </SRow>
               <SRow
                 label="Saving allowance"

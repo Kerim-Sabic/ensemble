@@ -98,7 +98,7 @@ export const gocrazyAllowed = (ultra: boolean | undefined): boolean => !!ultra
 // ───────────── reading what was typed ─────────────
 
 export type Preview = {
-  tone: 'goal' | 'loop' | 'mode' | 'stop'
+  tone: 'goal' | 'loop' | 'mode' | 'stop' | 'later'
   label: string
   hint: string
   mode?: WorkMode
@@ -116,6 +116,9 @@ const GOAL_ACTION: Record<string, { label: string; hint: string }> = {
   clear: { label: 'Clears the goal', hint: 'Takes the goal off this chat' },
   more: { label: 'More rounds for the goal', hint: 'Another batch of rounds, and it carries on' },
 }
+
+/** "Later: …": it goes on the list of what can wait. */
+export const LATER_PREVIEW: Preview = { tone: 'later', label: 'When there is room', hint: 'Goes on your list. Nothing is sent now' }
 
 /** What a typed command will do, in a few words, before it is sent. `ultra`: Max is pinned for the chat. */
 export function previewOf(cmd: AppCommand | null, ultra = false): Preview | null {
