@@ -1240,7 +1240,6 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       if ('text' in ev.patch) r.text = ev.patch.text
       if ('st' in ev.patch) r.st = ev.patch.st || undefined
       if (ev.patch.gone) r.gone = true
-      if (ev.patch.und) r.und = ev.patch.und
       drawSoon()
     } else if (ev.t === 'delta') {
       const r = rows.find((x) => x.id === ev.id)
