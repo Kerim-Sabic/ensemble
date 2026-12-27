@@ -5,6 +5,7 @@ import { sizeWords } from '@shared/work-copies'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { Button, Spinner, Toggle } from '../ui'
+import { RecordsPart } from './Records'
 
 
 const MONTH = 30 * 86_400_000
@@ -90,6 +91,7 @@ function CacheRow({ p }: { p: Pile }) {
 
 function PieceRow({ x, others }: { x: Piece; others: DiskView['others'] }) {
   const toast = useStore((s) => s.toast)
+  const bin = useStore((s) => (s.env.platform === 'darwin' ? 'Trash' : 'recycle bin'))
   const [busy, setBusy] = useState<string | null>(null)
   const act = async (what: string, f: () => Promise<{ ok: boolean; words: string }>): Promise<void> => {
     setBusy(what)
@@ -122,8 +124,8 @@ function PieceRow({ x, others }: { x: Piece; others: DiskView['others'] }) {
           </Button>
         )}
         {x.offer && (
-          <Button size="sm" variant="ghost" disabled={!!busy} aria-label={`Put ${x.name} into the recycle bin`} onClick={() => void act('trash', () => api.storageTrash(x.id))}>
-            {busy === 'trash' ? <Spinner className="size-3" /> : <Trash2 aria-hidden className="size-3.5" />} Recycle bin
+          <Button size="sm" variant="ghost" disabled={!!busy} aria-label={`Put ${x.name} into the ${bin}`} onClick={() => void act('trash', () => api.storageTrash(x.id))}>
+            {busy === 'trash' ? <Spinner className="size-3" /> : <Trash2 aria-hidden className="size-3.5" />} {bin === 'Trash' ? bin : 'Recycle bin'}
           </Button>
         )}
       </div>
@@ -201,6 +203,7 @@ export function StoragePanel() {
         {!v.looking && <Button size="sm" variant="ghost" onClick={() => void api.storageView(true)}><RefreshCw aria-hidden className="size-3.5" /> Look again</Button>}
       </div>
 
+      <RecordsPart />
       {again.length > 0 && <Group title="Comes back by itself" note="Other programs keep these to be faster. Each is cleaned with the program’s own command. “Always” does it by itself once a week, when nobody works.">{again.map((p) => <CacheRow key={p.id} p={p} />)}</Group>}
       {yours.length > 0 && <Group title="Yours to decide" note="Ensemble never touches these by itself, whatever access it has.">{yours.map((p) => <PileRow key={p.id} p={p} others={v.others} />)}</Group>}
       {rest.length > 0 && <Group title="The rest">{rest.map((p) => <PileRow key={p.id} p={p} others={v.others} />)}</Group>}

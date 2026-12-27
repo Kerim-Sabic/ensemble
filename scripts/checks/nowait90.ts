@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { HandoffStore } from '../../src/main/handoff-store'
 import { Hub } from '../../src/main/hub'
 import type { AgentSession, RunSpec } from '../../src/main/session'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
@@ -173,7 +174,12 @@ async function savedFirst(c: Ctx): Promise<void> {
   const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: (ev) => {
     if (ev.type !== 'task' || (ev.task.status !== 'done' && ev.task.status !== 'failed')) return
     let kept: Task | undefined
-    try { kept = (JSON.parse(fs.readFileSync(path.join(dir, 'chats', ev.task.chatId, 'tasks.json'), 'utf8')) as Task[]).find((t) => t.id === ev.task.id) } catch { /* not there */ }
+    // Read as an app started after a crash would: the whole file and the rows saved since, from a copy, so nothing here writes to them.
+    const copy = path.join(dir, `crash${heard.length}`)
+    try {
+      fs.cpSync(path.join(dir, 'chats', ev.task.chatId), copy, { recursive: true })
+      kept = new HandoffStore().read(path.join(copy, 'tasks.json'), ev.task.chatId).find((t) => t.id === ev.task.id)
+    } catch { /* not there */ }
     heard.push([ev.task.status, kept?.status || 'nothing', kept?.result])
   } })
   try {

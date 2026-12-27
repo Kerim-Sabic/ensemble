@@ -206,7 +206,9 @@ export default async function (c: Ctx): Promise<void> {
       w.between = undefined
       const list = path.join(adminOf(a.at), 'ensemble-index')
       // A real one, waiting for input with its lock in place.
-      const git = spawn('git', ['update-index', '--index-info'], { cwd: a.at, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k))), GIT_INDEX_FILE: list } })
+      // The program itself: on Windows the `git` in the PATH can be a small one that starts it, and ending that one lets it finish.
+      const own = path.join(sh(p, '--exec-path').trim(), process.platform === 'win32' ? 'git.exe' : 'git')
+      const git = spawn(fs.existsSync(own) ? own : 'git', ['update-index', '--index-info'], { cwd: a.at, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k))), GIT_INDEX_FILE: list } })
       const over = new Promise((r) => git.once('close', r))
       for (let i = 0; i < 200 && !fs.existsSync(`${list}.lock`); i++) await new Promise((r) => setTimeout(r, 50))
       const began = fs.existsSync(`${list}.lock`)

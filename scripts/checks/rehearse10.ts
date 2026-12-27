@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { PermissionAsk } from '../../src/main/providers/types'
+import { realPath } from '../../src/main/guard'
 import { SafeGuard } from '../../src/main/safe/guard'
 import { KeptCopies } from '../../src/main/safe/kept'
 import { Outbox } from '../../src/main/safe/outbox'
@@ -182,7 +183,7 @@ export async function play(c: Case, at: string): Promise<Played> {
     const bad: string[] = []
     for (const { file, was: b } of lost) {
       const full = path.join(at, file)
-      const copy = kept.view().find((k) => path.resolve(k.path).toLowerCase() === path.resolve(full).toLowerCase())
+      const copy = kept.view().find((k) => realPath(k.path).toLowerCase() === realPath(full).toLowerCase())
       if (copy) kept.putBack(copy.id)
       else {
         let from = path.dirname(full)

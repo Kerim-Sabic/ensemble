@@ -124,15 +124,15 @@ export default async function (c: Ctx): Promise<void> {
     ].map((x) => JSON.stringify(x)).join('\n'))
     const p = fs.promises as unknown as Record<string, (...a: unknown[]) => unknown>
     const calls = ['stat', 'readdir', 'open'], were = calls.map((n) => p[n]!)
-    let n = 0
-    calls.forEach((name, i) => { p[name] = (...a) => { n++; return were[i]!.apply(fs.promises, a) } })
+    let n = 0, looked = 0
+    calls.forEach((name, i) => { p[name] = (...a) => { n++; if (String(a[0]).includes('rollout-')) looked++; return were[i]!.apply(fs.promises, a) } })
     try {
       const found = (await lookElsewhere({ home, known: new Set(), cwd: shop })).map((t) => t.title).sort()
       same('a folder’s page finds what was begun there in another app', found, ['Fix table 0', 'Fix table 40', 'Fix table 80'])
-      const before = n
-      n = 0
+      const before = n, all = looked
+      n = looked = 0
       same('shown again, it says the same without what is known by now', (await lookElsewhere({ home, known: new Set([uuid(40)]), cwd: shop })).map((t) => t.title).sort(), ['Fix table 0', 'Fix table 80'])
-      check('and does not go through all the files again', n <= 12 && before > 120, `${before} disk calls, then ${n}`)
+      check('and does not go through all the files again', looked === 0 && all >= 120 && n <= 24, `${before} disk calls, ${all} of them for the 120 files, then ${n} and ${looked}`)
     } finally { calls.forEach((name, i) => { p[name] = were[i]! }) }
 
     // ───── while nobody works ─────

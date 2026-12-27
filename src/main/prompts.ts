@@ -4,6 +4,7 @@ import { duoBriefing } from '@shared/duo'
 import { sharedBriefing } from '@shared/rooms'
 import { CODEX_WAITS } from '@shared/own-work'
 import { SMALL_TALK, taskRoute, taskWords, type TaskProfile, type TaskRoute } from '@shared/taskfit'
+import { craftNote, type CraftKind } from '@shared/craft'
 import type { AcceptStep, Surface } from '@shared/outcome-fit'
 
 // The briefings each agent starts with. They follow what Anthropic and OpenAI
@@ -694,7 +695,9 @@ export interface FitContext {
   /** The vault's way of taking notes, when there is a vault. */
   vault?: 'ask' | 'auto' | null
   browser?: boolean
-  /** The methods this conversation was already given in full ('build', 'research'): each is given once. */
+  /** The kind of thing asked for (shared/craft.ts), when it is not work on code: its guide stands in for the software method. */
+  craft?: CraftKind
+  /** The methods this conversation was already given in full ('build', 'research', 'craft:page'): each is given once. */
   told?: ReadonlySet<string>
   /** How it is to be gone about, when that is settled already (shared/shape.ts). */
   route?: TaskRoute
@@ -790,12 +793,13 @@ function evidenceFor(p: TaskProfile, route: TaskRoute): string {
  * user's message is rewritten: the note goes ahead of their words. `method` names the fuller method
  * the note carried, so the caller gives it once per conversation.
  */
-export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; method?: 'build' | 'research' } {
+export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; method?: 'build' | 'research' | `craft:${CraftKind}` } {
   const hands = ctx.team || ctx.spawn
   const route = ctx.route ?? taskRoute(p, { hands })
   const scope = answerScope(p, hands)
   if (scope && (p.noEdit || route !== 'answer')) return { note: '<way-of-working mode="auto">\n' + scope + '\n</way-of-working>\n\n' }
   if (p.skipRun) return { note: '<way-of-working mode="auto">\n' + staticCheck(p, hands) + '\n</way-of-working>\n\n' }
+  if (ctx.craft && !ctx.split && route !== 'split' && !ctx.told?.has(`craft:${ctx.craft}`)) return { note: `<way-of-working mode="auto">\n${craftNote(ctx.craft)}${ctx.craft === 'page' || ctx.craft === 'tool' ? `\n${SCREEN_FIRST}` : ''}${offlineLine(p)}\nWhat the person wrote comes before any of this.\n</way-of-working>\n\n`, method: `craft:${ctx.craft}` }
   if (route === 'answer' || route === 'attempts') return { note: '' }
   // A small change to named code: one line on proving it in scope, not the whole note.
   if (route === 'solo' && p.kind === 'build' && p.size === 'small' && p.coding && !p.visual) return { note: SMALL_CODE }

@@ -34,7 +34,7 @@ const options = (args: string[], known: RegExp, more: (o: string) => void): stri
 }
 
 /** Where a word of the command leads. */
-export function placed(p: Pick<Play, 'at' | 'shell'>, word: string): string {
+export function placed(p: Pick<Play, 'at' | 'shell' | 'tree'>, word: string): string {
   const s = word.replace(/\\/g, win ? '/' : '\\')
   if (!s || /[\0-\x1f]/.test(s)) throw new Unsure('an empty name')
   if (win) {
@@ -44,7 +44,9 @@ export function placed(p: Pick<Play, 'at' | 'shell'>, word: string): string {
   if (p.shell !== 'sh' && /^~/.test(s)) throw new Unsure('the home folder, by its sign')
   // Up again from a folder: with a link on the way that is somewhere else than it looks.
   if (/(?:^|\/)(?!\.{1,2}\/)[^/]+\/\.\.(?:\/|$)/.test(s)) throw new Unsure('a way that goes back on itself')
-  return path.resolve(p.at, win ? s.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : s)
+  const full = path.resolve(p.at, win ? s.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : s)
+  if (/^\.\.(?:\/|$)/.test(s.replace(/^(?:\.\/)+/, '')) && p.tree.above(full)) throw new Unsure('a way up through a link')
+  return full
 }
 
 const matcher = (pattern: string, folds: boolean): RegExp => new RegExp(`^${[...pattern].map((c) => (c === STAR ? '.*' : c === ONE ? '.' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`, folds ? 'iu' : 'u')

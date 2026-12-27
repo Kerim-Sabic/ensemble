@@ -14,12 +14,18 @@ import { precious } from './guard'
 import type { FromMapWorker, MapJob } from './map-worker'
 import type { Storage } from './storage'
 import { fileId, nothingFound, walk, type Big, type Found, type Root } from './walk'
-import { writer } from './writers'
 
 // What fills the drives, in piles a person knows, each with what it costs to get back; and the presses that follow from
 // it. Three rules: a program's cache goes by that program's own command; a file of the person's goes only when they said
 // so for this one, to the recycle bin or to another drive; and nothing is called freed that the drive does not show.
 
+/** What this system calls it. */
+const BIN = process.platform === 'darwin' ? 'Trash' : 'recycle bin'
+/**
+ * Deleted, and the drive does not show it. A Mac takes a Time Machine snapshot every hour and keeps it for a day
+ * (support.apple.com/en-us/102154): what was deleted can still be in one, so nothing else has to be filling the drive.
+ */
+export const unseenWords = (bytes: number, mac = process.platform === 'darwin'): string => `${sizeWords(bytes)} is gone, but the drive does not show more room${mac ? ' yet: a Time Machine snapshot can hold it for up to a day, or something else is filling it.' : ': something else is filling it.'}`
 const MB = 1024 ** 2
 const GB = 1024 ** 3
 const DAY = 86_400_000
@@ -279,7 +285,7 @@ export class DiskMap {
   private async asking(): Promise<void> {
     if (performance.now() - this.whoAt < 60_000 || (this.host.demo && !this.host.writer)) return
     this.whoAt = performance.now()
-    this.who = await (this.host.writer ?? writer)().catch(() => null)
+    this.who = await (this.host.writer ?? (() => import('./writers').then((w) => w.writer())))().catch(() => null)
     this.host.changed()
   }
 
@@ -466,7 +472,7 @@ export class DiskMap {
     if (!x) v.did.unshift({ at: Date.now(), bytes, words: `${p.title}: cleaned with its own command` })
     this.host.changed()
     if (!x) return { ok: true, words: `Freed ${sizeWords(bytes)}.` }
-    return { ok: true, words: to ? `“${x.name}” is now on ${driveName(to)}. C: has ${sizeWords(bytes)} more room.` : `“${x.name}” is in the recycle bin. The ${sizeWords(bytes)} are free once you empty it.` }
+    return { ok: true, words: to ? `“${x.name}” is now on ${driveName(to)}. C: has ${sizeWords(bytes)} more room.` : `“${x.name}” is in the ${BIN}. The ${sizeWords(bytes)} are free once you empty it.` }
   }
 
   private later(id: string): Result {
@@ -536,7 +542,7 @@ export class DiskMap {
     this.host.changed()
     if (!r.ok) return { ok: false, words: `${c.command[0]} could not finish: ${r.why}${shown > MB ? ` ${sizeWords(shown)} was freed.` : ''}` }
     if (gone > MB && shown < gone / 2 && c.inside) return { ok: true, words: `Docker gave up ${sizeWords(gone)}. It keeps that room for itself inside its own file, so the drive shows ${shown > MB ? `only ${sizeWords(shown)} more` : 'no more'} for now.` }
-    return { ok: true, words: shown > MB ? `Freed ${sizeWords(shown)}.` : gone > MB ? `${sizeWords(gone)} is gone, but the drive does not show more room: something else is filling it.` : 'There was nothing it could let go.' }
+    return { ok: true, words: shown > MB ? `Freed ${sizeWords(shown)}.` : gone > MB ? unseenWords(gone) : 'There was nothing it could let go.' }
   }
 
   /** What the person allowed for good, and what waited for a quiet moment. */
@@ -605,7 +611,7 @@ export class DiskMap {
       if (id.startsWith(DESK) && this.host.trash) return this.host.storage.toBin(id.slice(DESK.length), this.host.trash)
       const m = await this.mine(id)
       if ('why' in m) return { ok: false, words: m.why }
-      if (!this.host.trash) return { ok: false, words: 'There is no recycle bin here.' }
+      if (!this.host.trash) return { ok: false, words: `There is no ${BIN} here.` }
       const other = this.twins.get(id)
       if (other && !(await this.twinThere(m.b, other))) {
         // Said once. After that it is a file like any other, and theirs to decide about.
@@ -619,11 +625,11 @@ export class DiskMap {
       try {
         await this.host.trash(m.b.at)
       } catch {
-        return { ok: false, words: `It was left where it is: ${win ? 'Windows' : 'the system'} could not put it into the recycle bin. A program may have it open, or it is too large for the bin.` }
+        return { ok: false, words: `It was left where it is: ${win ? 'Windows' : 'the system'} could not put it into the ${BIN}. A program may have it open, or it is too large for it.` }
       }
-      if (await there(m.b.at)) return { ok: false, words: 'It is still there: the recycle bin did not take it.' }
+      if (await there(m.b.at)) return { ok: false, words: `It is still there: the ${BIN} did not take it.` }
       this.dropped(m.b.at)
-      return { ok: true, words: `“${path.basename(m.b.at)}” is in the recycle bin. The ${sizeWords(m.b.bytes)} are free once you empty it.` }
+      return { ok: true, words: `“${path.basename(m.b.at)}” is in the ${BIN}. The ${sizeWords(m.b.bytes)} are free once you empty it.` }
     })
   }
 

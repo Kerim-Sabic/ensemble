@@ -1,7 +1,7 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
 import { Bookmark, ChevronDown } from 'lucide-react'
 import type { MemoryNote } from '@shared/types'
-import { notedLine } from '@shared/own-words'
+import { fromHand, notedLine } from '@shared/own-words'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import './noted.css'
@@ -33,7 +33,7 @@ export const NotedLine = memo(function NotedLine({ ids, earlier = false, live = 
   if (!notes.length) return null
   const one = notes.length === 1 && !earlier ? notes[0] : null
   const left = notes.filter((n) => n.status === 'active')
-  const words = one ? (left.length ? notedLine([one.title]) : `Removed: ${one.title}`) : left.length ? notedLine(left.map((n) => n.title), earlier) : 'Removed. None of them is used.'
+  const words = one ? (left.length ? notedLine([one.title], false, fromHand([one])) : `Removed: ${one.title}`) : left.length ? notedLine(left.map((n) => n.title), earlier, fromHand(left)) : 'Removed. None of them is used.'
   return (
     <div className="noted" data-noted={notes.length} role={live ? 'status' : undefined}>
       <div className="noted-line">
