@@ -349,7 +349,7 @@ export function GraphTab() {
       {!data && <div className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-ink-3"><Spinner /> Laying out the graph…</div>}
       {data && (data.totals.missing > 0 || data.totals.orphans > 0) && (
         <div className={cn('pointer-events-none absolute left-3 text-[11.5px] text-ink-3', t.shown && t.time !== null ? 'bottom-[88px]' : 'bottom-3', t.index !== null && 'hidden')}>
-          <span className="tabular">{data.totals.missing.toLocaleString()}</span> missing {data.totals.missing === 1 ? 'note' : 'notes'} · <span className="tabular">{data.totals.orphans.toLocaleString()}</span> {data.totals.orphans === 1 ? 'orphan' : 'orphans'} in the library
+          <span className="tabular">{data.totals.missing.toLocaleString()}</span> missing {data.totals.missing === 1 ? 'note' : 'notes'} · <span className="tabular">{data.totals.orphans.toLocaleString()}</span> {data.totals.orphans === 1 ? 'note' : 'notes'} without links
         </div>
       )}
       {sorter.error && (

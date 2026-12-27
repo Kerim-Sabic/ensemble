@@ -980,6 +980,19 @@ export class ClaudeRuntime implements AgentRuntime {
     this.start()
   }
 
+  /** A question the program answers itself, between or during steps. One that says no is still an answer. */
+  async answers(ms: number): Promise<boolean | undefined> {
+    const q = this.q
+    if (!q) return undefined
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms) })
+    try {
+      return await Promise.race([q.getContextUsage({ detail: 'summary' }).then(() => true, () => true), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async interrupt(): Promise<void> {
     if (!this.q || !this.inTurn) return
     this.interrupted = true

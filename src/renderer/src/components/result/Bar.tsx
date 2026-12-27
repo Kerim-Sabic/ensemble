@@ -56,7 +56,7 @@ export function Bar({
   const site: boolean = pageish(current)
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-1.5" data-rv-bar>
-      <Title result={result} current={current} tiny={tiny} onPick={onPick} />
+      <Title result={result} current={current} old={old} tiny={tiny} onPick={onPick} />
       {!narrow && !old && <span className="min-w-0 shrink-[4] truncate px-1 text-[12.5px] text-ink-3" title={current.note}>{whoWhen(current, Date.now())}</span>}
       <span className="min-w-0 flex-1" />
       {site && !old && <LookChip key={current.id} chatId={current.chatId} shown={current} short={narrow} onPhone={() => onSize('phone')} />}
@@ -124,18 +124,24 @@ function List({ trigger, children }: { trigger: ReactNode; children: ReactNode }
 }
 
 /** What is on show: its name, and a menu of everything else when there is more. */
-function Title({ result, current, tiny, onPick }: { result: ResultState; current: Shown; tiny: boolean; onPick(id: string): void }) {
+function Title({ result, current, old, tiny, onPick }: { result: ResultState; current: Shown; old: boolean; tiny: boolean; onPick(id: string): void }) {
   const { shown, kept } = result
   const Icon = KIND_ICON[current.kind]
   const now = Date.now()
-  const inner = (
-    <>
-      {!tiny && <Icon className="size-4 shrink-0 text-ink-3" strokeWidth={1.75} />}
-      <span className="min-w-0 truncate text-[13px] font-semibold text-ink">{current.title}</span>
-    </>
+  // The file's own mark is also its handle: dragging it takes a copy out, to the desktop or into a mail. Not while
+  // an earlier moment is on show: the file on the disk is the newest one, not the one that is seen.
+  const mark = tiny ? null : current.full && !old ? (
+    <span draggable data-drag-path={current.full} title="Drag to take a copy" className="no-drag -mr-1 ml-1 grid size-6 shrink-0 cursor-grab place-items-center rounded-[6px] hover:bg-hover">
+      <Icon className="size-4 text-ink-3" strokeWidth={1.75} />
+    </span>
+  ) : (
+    <Icon className="ml-2 size-4 shrink-0 text-ink-3" strokeWidth={1.75} />
   )
-  if (shown.length < 2) return <div className="flex h-7 min-w-0 items-center gap-2 px-2" data-rv-title title={current.title}>{inner}</div>
+  const inner = <span className="min-w-0 truncate text-[13px] font-semibold text-ink">{current.title}</span>
+  if (shown.length < 2) return <>{mark}<div className="flex h-7 min-w-0 items-center gap-2 px-2" data-rv-title title={current.title}>{inner}</div></>
   return (
+    <>
+    {mark}
     <List trigger={
       <button className="rv-focus no-drag flex h-7 min-w-0 items-center gap-2 rounded-[8px] pr-1.5 pl-2 hover:bg-hover data-[state=open]:bg-hover" data-rv-title title={current.title} aria-label={`${current.title}. ${shown.length} things on show`}>
         {inner}
@@ -147,6 +153,7 @@ function Title({ result, current, tiny, onPick }: { result: ResultState; current
         return <Row key={s.id} picture={versionPicture(s, v, kept)} icon={KIND_ICON[s.kind]} title={s.title} line="" note={versionLine(s, now)} on={s.id === current.id} onSelect={() => onPick(s.id)} />
       })}
     </List>
+    </>
   )
 }
 

@@ -346,7 +346,7 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
       {/* what it is, and what can be done with it: in the window's own title bar */}
       <div className="drag absolute inset-x-0 top-0 grid h-[44px] grid-cols-[minmax(146px,1fr)_auto_minmax(146px,1fr)] items-center gap-3 bg-gradient-to-b from-black/45 to-transparent">
         <div className="flex min-w-0 items-baseline gap-2 pl-4">
-          <span className="min-w-0 truncate text-[13px] font-medium" title={path}>{baseName(path)}</span>
+          <span draggable data-drag-path={path} className="no-drag min-w-0 cursor-grab truncate text-[13px] font-medium" title={`${path}\nDrag to take a copy`}>{baseName(path)}</span>
           <span className="tabular shrink-0 text-[12px] text-white/55">
             {many ? `${index + 1} of ${paths.length}` : ''}
             {nat.w ? `${many ? ' · ' : ''}${nat.w} × ${nat.h}` : ''}

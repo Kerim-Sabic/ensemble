@@ -56,7 +56,7 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ── the preview and the result
   c.same('cortex flow: preview tiles say one or many', [F.previewTiles(preview({ notes: 1, links: 1, attachments: 1 })).map((t) => t.label), F.previewTiles(preview()).map((t) => t.label)], [['note', 'picture or file', 'in total', 'link between notes'], ['notes', 'pictures and files', 'in total', 'links between notes']])
-  c.same('cortex flow: count grammar for singular and plural review lines', [F.plural(1, 'link'), F.plural(2, 'link'), F.reviewLine(1), F.reviewLine(2)], ['1 link', '2 links', '1 thing is worth a look: conflicting facts, missing sources, orphans.', '2 things are worth a look: conflicting facts, missing sources, orphans.'])
+  c.same('cortex flow: count grammar for singular and plural review lines', [F.plural(1, 'link'), F.plural(2, 'link'), F.reviewLine(1), F.reviewLine(2)], ['1 link', '2 links', '1 thing is worth a look: conflicting facts, missing sources, notes without links.', '2 things are worth a look: conflicting facts, missing sources, notes without links.'])
   c.same('cortex flow: the pills on a vault card', F.previewPills(preview()).map((p) => `${p.k} ${p.v}`), ['Notes ' + (1492).toLocaleString(), 'Attachments 117', 'Size 214 MB', 'Links ' + (19446).toLocaleString()])
   c.check('cortex flow: an empty folder is recognised, and one with only pictures is not', F.isEmptyVault(preview({ notes: 0, attachments: 0 })) && !F.isEmptyVault(preview({ notes: 0, attachments: 3 })))
   const rows = F.doneRows(result(), 'C:\\Notes\\Vault')
@@ -66,7 +66,7 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('cortex flow: a folder path is shown with one kind of slash', [F.shownPath('C:/Users/ana/Cortex\\Notes'), F.shownPath('/home/ana/Cortex/Notes')], ['C:\\Users\\ana\\Cortex\\Notes', '/home/ana/Cortex/Notes'])
   c.check('cortex flow: a transfer that was stopped and carried on is all good when every file checks out', (() => { const r = F.doneRows(result({ notes: { copied: 993, checked: 998, total: 998 } }), 'x'); return r[0].ok && F.allVerified(r) && /998 of 998 notes/.test(r[0].title) })())
   c.check('cortex flow: files that were not checked are counted, not hidden', (() => { const r = F.doneRows(result({ notes: { copied: 1492, checked: 1490, total: 1492 } }), 'x'); return !r[0].ok && /2 could not be checked/.test(r[0].detail) && r[1].ok })())
-  c.same('cortex flow: the review line', [F.reviewLine(0), F.reviewLine(1), F.reviewLine(7)], ['', '1 thing is worth a look: conflicting facts, missing sources, orphans.', '7 things are worth a look: conflicting facts, missing sources, orphans.'])
+  c.same('cortex flow: the review line', [F.reviewLine(0), F.reviewLine(1), F.reviewLine(7)], ['', '1 thing is worth a look: conflicting facts, missing sources, notes without links.', '7 things are worth a look: conflicting facts, missing sources, notes without links.'])
 
   // ── the screens, step by step
   c.same('cortex flow: the first screen is the scan', F.initialFlow.step, 'scan')
