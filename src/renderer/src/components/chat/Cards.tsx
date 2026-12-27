@@ -1231,6 +1231,9 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
   const [busy, setBusy] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
   const said = friendlyError(item.level === 'error' ? item.text : undefined)
+  // It goes on by itself in a moment, and the line over the message box says so with the same choice.
+  const goesOn = useStore((s) => item.action?.kind === 'resume' && s.jobs[chatId]?.waiting?.on === 'start')
+  if (goesOn && item.action?.kind === 'resume' && !item.action.done && !item.action.asks) return null
   if (item.action?.kind === 'resume') {
     // The app closed in the middle of work. One click puts everyone back on what they were doing.
     const open = !item.action.done
