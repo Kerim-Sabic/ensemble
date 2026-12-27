@@ -7,7 +7,7 @@ import path from 'node:path'
 import { mayStart, type Job, type JobCall, type JobReply, type Point } from '@shared/job'
 import { addPoints, checkerBrief, isOpen, LARGER, pointLines, pointsNote, readChecker, TRIES } from '@shared/points'
 import { checkKey, checkId } from '@shared/check-id'
-import type { Evidence } from '@shared/trace'
+import { codeFile, type Evidence } from '@shared/trace'
 import type { Chat, Task } from '@shared/types'
 import type { AgentSession } from '../session'
 import type { Engine } from './index'
@@ -162,6 +162,16 @@ export class Points implements ProofPart {
   private async look(chat: Chat, job: Job, prove: NonNullable<JobCall['prove']>): Promise<Seen> {
     const ref = String(prove.ref || '').trim()
     if (!ref) return { ok: false, why: 'say which one it is' }
+    if (prove.kind === 'run') {
+      // A command of the app is as old as its own end, also when its result was handed out again later (`reused`).
+      const own = this.engine.runs?.get(ref)
+      if (own?.state === 'ended' && own.code === 0) {
+        const ended = own.endedAt || 0
+        if (ended < job.createdAt) return { ok: false, why: 'it ran before this work began: run it again' }
+        const since = await this.engine.host.evidence(job.chatId, { kind: 'since', from: ended + 1 })
+        if (since.changed.some((c) => codeFile(c.path))) return { ok: false, why: 'files changed after it: run it again' }
+      }
+    }
     if (prove.kind === 'run') return this.run(ref, await this.engine.host.evidence(job.chatId, { kind: 'since', from: job.createdAt }))
     if (prove.kind === 'page') return this.page(job.chatId, ref)
     if (prove.kind === 'file') return this.file(chat.cwd, ref)

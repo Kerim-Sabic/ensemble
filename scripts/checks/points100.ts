@@ -146,6 +146,26 @@ export default async function points100(c: Ctx): Promise<void> {
     ended('r2', 0)
     same('points100: a command the app runs counts when it ends, and a check of its own before a join does not', [none, red, (await seen()).map((x) => x.split(' ')[2])], [[], ['npm test failed'], ['passed']])
 
+    // A run is as old as its own end, also when its result is handed out again.
+    const old = hub.createChat({ cwd: work, title: 'Old runs' }) as Chat
+    const os = h.session(old, h.lead(old)) as AgentSession
+    await h.engine.proof.job(os, { do: 'points', points: [{ text: 'It is built' }] })
+    const made = hub.engine.jobs.lastOf(old.id)!.createdAt
+    const real = hub.engine.runs
+    const by = async (endedAt: number): Promise<string> => {
+      hub.engine.use({ runs: { get: () => ({ id: 'rx', state: 'ended', code: 0, command: 'node make.mjs', endedAt }) } as Any })
+      return String(await h.engine.proof.job(os, { do: 'prove', prove: { point: 'p1', kind: 'run', ref: 'rx' } }))
+    }
+    const before = await by(made - 1000)
+    const fine = await by(Date.now())
+    const then = Date.now()
+    await c.pause(20)
+    os.add({ id: 'w1', kind: 'tool', ts: Date.now(), name: 'Edit', input: { file_path: 'src/a.ts' }, status: 'done' } as Any)
+    await h.tracer.flush(old.id)
+    const stale = await by(then)
+    hub.engine.use({ runs: real })
+    same('points100: a run from before the job or before the last change proves nothing', [before, fine, stale], ['p1 is not proven: it ran before this work began: run it again', 'p1 is proven.', 'p1 is not proven: files changed after it: run it again'])
+
     // The person's own points.
     const j = job()
     same('points100: the person adds, changes, says yes and takes away', [
