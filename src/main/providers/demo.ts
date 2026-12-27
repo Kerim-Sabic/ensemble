@@ -335,7 +335,7 @@ export class DemoRuntime implements AgentRuntime {
         }
         await this.think(`A new message from you while I was working: "${said.slice(0, 120)}". Changing course.`, 500)
         const just = /just say\s+["“]?([^"”\n]+?)["”]?\s*$/i.exec(said)?.[1]
-        const reply = just ? just.trim() : `Got your message while I was working, so I changed course: ${said}`
+        const reply = just ? just.trim() : `Got your message while I was working, so I changed course: ${said.replace(/<away>[\s\S]*?<\/away>\s*/g, '').trim() || 'I finish this without you.'}`
         await this.say(reply)
         if (!this.steerIn.length) return reply
       } catch (e) {

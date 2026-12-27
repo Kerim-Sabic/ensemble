@@ -693,6 +693,8 @@ export interface FitContext {
   browser?: boolean
   /** The methods this conversation was already given in full ('build', 'research'): each is given once. */
   told?: ReadonlySet<string>
+  /** How it is to be gone about, when that is settled already (shared/shape.ts). */
+  route?: TaskRoute
 }
 
 /**
@@ -758,7 +760,7 @@ function evidenceFor(p: TaskProfile, route: TaskRoute): string {
  */
 export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; method?: 'build' | 'research' } {
   const hands = ctx.team || ctx.spawn
-  const route = taskRoute(p, { hands })
+  const route = ctx.route ?? taskRoute(p, { hands })
   const scope = answerScope(p, hands)
   if (scope && (p.noEdit || route !== 'answer')) return { note: '<way-of-working mode="auto">\n' + scope + '\n</way-of-working>\n\n' }
   if (p.skipRun) return { note: '<way-of-working mode="auto">\n' + staticCheck(p, hands) + '\n</way-of-working>\n\n' }
@@ -824,7 +826,9 @@ Evidence that counts: ${evidenceFor(p, route)}.
             : 'One head is enough: trace the path it touches, make the change, then run it and the tests that could break. Hand off only if a clearly separate part turns up.'
   } else if (p.kind === 'design') {
     how =
-      route === 'solo-review'
+      route === 'split'
+        ? 'The request lists parts that look independent. Check that they are, settle the look they share first, and hand the independent ones out at once with full briefs. Look at strong references first. Render every part and look at it at a small and a large size, in light and dark, and judge the whole yourself.'
+        : route === 'solo-review'
         ? `Look at strong references first. Where the direction matters, get two or three clearly different directions rather than variants of one, then refine the best. Render it and look at it at a small and a large size, in light and dark, and have ${who} who did not make it judge the rendered screen, once.`
         : p.size === 'small'
           ? 'Look at strong references first, render it, and look at it at a small and a large size, in light and dark, before calling it done.'

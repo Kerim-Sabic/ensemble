@@ -135,6 +135,8 @@ export interface State {
   trail: Record<string, Step[]>
   items: Record<string, Item[]>
   tasks: Record<string, Task[]>
+  /** The job of each chat that was looked at (src/main/engine). null: it has none. */
+  jobs: Record<string, import('@shared/job').JobView | null>
   /** What is different on disk in each chat's folder. */
   changes: Record<string, FolderChanges>
   /** Browsers agents have open, and the computer's screen while one controls it. Keyed by screenKey. */
@@ -383,6 +385,8 @@ export const useStore = create<State>((set, get) => {
         return { capacity: ev.capacity }
       case 'brave':
         return { brave: ev.status }
+      case 'job':
+        return { jobs: { ...s.jobs, [ev.chatId]: ev.job } }
       case 'login':
         return { logins: { ...s.logins, [ev.progress.accountId]: ev.progress } }
       case 'chat': {
@@ -665,6 +669,7 @@ export const useStore = create<State>((set, get) => {
     trail: {},
     items: {},
     tasks: {},
+    jobs: {},
     changes: {},
     undos: {},
     outbox: null,

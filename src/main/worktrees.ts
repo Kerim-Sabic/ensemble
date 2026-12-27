@@ -104,19 +104,27 @@ async function branchExists(root: string, name: string): Promise<boolean> {
  * Makes the worktree and branch for a task. Throws with a plain reason when it cannot (not a
  * repository, no branch to come back to, the drive is full, git refused).
  */
-export async function createWorktree(input: { cwd: string; taskId: string; title: string; root?: string | null }): Promise<TaskWorktree> {
+export async function createWorktree(input: {
+  cwd: string
+  taskId: string
+  title: string
+  root?: string | null
+  /** Another branch to start from and go back into than the one the project is on (the job's own, engine/join.ts). */
+  from?: (repo: RepoInfo, root?: string | null) => Promise<{ branch: string; sha: string } | null>
+}): Promise<TaskWorktree> {
   const repo = await repoOf(input.cwd)
   if (!repo) throw new Error('The folder is not a git repository with a commit in it.')
   if (!repo.branch) throw new Error('The project folder is on no branch (a detached HEAD), so there is no branch to bring the work back into.')
   const at = placeFor(repo.root, input.taskId, input.root)
   const free = freeGb(path.dirname(at))
   if (free !== null && free < MIN_FREE_GB) throw new Error(`Only ${free} GB is free on the drive, so the task works in the project folder instead of a worktree of its own.`)
+  const start = (await input.from?.(repo, input.root)) ?? { branch: repo.branch, sha: repo.head }
   let branch = `task/${input.taskId}-${slug(input.title)}`
   for (let n = 2; await branchExists(repo.root, branch); n++) branch = `task/${input.taskId}-${slug(input.title)}-${n}`
   fs.mkdirSync(path.dirname(at), { recursive: true })
-  const made = await runGit(repo.root, ['worktree', 'add', '-b', branch, at, repo.head])
+  const made = await runGit(repo.root, ['worktree', 'add', '-b', branch, at, start.sha])
   if (!made.ok) throw new Error(`git could not make the worktree: ${made.err.trim().split('\n').pop() || 'unknown error'}`)
-  return { path: at, branch, base: repo.branch, baseSha: repo.head, repo: repo.root, state: 'active', createdAt: Date.now() }
+  return { path: at, branch, base: start.branch, baseSha: start.sha, repo: repo.root, state: 'active', createdAt: Date.now() }
 }
 
 const STATUS: Record<string, ChangedFile['status']> = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'added', T: 'modified', U: 'modified' }
