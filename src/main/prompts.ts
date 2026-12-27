@@ -836,7 +836,7 @@ Evidence that counts: ${evidenceFor(p, route)}.
   } else if (p.kind === 'build') {
     how =
       route === 'split'
-        ? `The request lists parts that look independent. Check that. Short ones are done sooner by you; where one is ${PAYS} or more, settle what they share on the board and hand the independent parts out at once with full briefs that keep the user's own words. Keep the integration yourself and run the whole and its tests at the end. Parts that turn out coupled stay in one head.`
+        ? `The request lists parts that look independent. Check that they are. Do short ones yourself; where one is ${PAYS} or more, settle what they share on the board and hand the independent parts out at once with full briefs that keep the user's own words. Keep the integration yourself and run the whole and its tests at the end. Parts that turn out coupled stay in one head.`
         : p.coupled
           ? `The parts it lists depend on each other, so keep them in one head: get one path working through all of them first, then fill in the rest.${route === 'solo-review' ? ` Because it is ${why}, have ${who} who did not build it review the finished whole, once, told which failures matter.` : ' Hand off only a part that is clearly separate.'}`
         : route === 'solo-review'
