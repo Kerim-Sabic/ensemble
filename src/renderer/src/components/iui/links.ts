@@ -66,7 +66,10 @@ export function links(edges: readonly { from: string; to: string; label?: string
     if (x.text) {
       const outs = all.filter((l) => !l.back && l.e.from === x.e.from).length
       const ins = all.filter((l) => !l.back && l.e.to === x.e.to).length
-      const first = across ? 0.5 : outs > 1 && outs >= ins ? 0.62 : ins > 1 ? 0.38 : 0.5
+      // Several between the same two boxes share the line: in their order along it.
+      const same = all.filter((l) => !l.back && l.text && l.e.from === x.e.from && l.e.to === x.e.to)
+      const nth = same.indexOf(x) - (same.length - 1) / 2
+      const first = same.length > 1 ? Math.max(0.15, Math.min(0.85, 0.5 + nth * Math.min(0.35, 0.7 / (same.length - 1)))) : across ? 0.5 : outs > 1 && outs >= ins ? 0.62 : ins > 1 ? 0.38 : 0.5
       const tries = [first, ...Array.from({ length: 15 }, (_, i) => 0.15 + i * 0.05).sort((m, n) => Math.abs(m - first) - Math.abs(n - first))]
       let best = Infinity
       for (const t of tries) {

@@ -6,7 +6,7 @@ import { calcAlong, calcText } from '@shared/iui-live'
 import { formatValue, runCalc, whyNoAnswer, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
-import { ChartPlot, cropped, useWidth } from './Chart'
+import { ChartPlot, cropped, textWidth, useWidth } from './Chart'
 import { Do, Foot, Notes, offer, Sheet, useGoesAlong, useKeepKey, useKept } from './kit'
 
 const SWEEP = 40
@@ -51,6 +51,8 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
   }
   const lo = inp.min ?? 0
   const hi = inp.max ?? 100
+  // A unit in words ("% of the price") gets its room, and the number stays clear of it.
+  const room = inp.unit ? Math.max(36, Math.min(104, Math.ceil(textWidth(inp.unit, 11.5)) + 18)) : 36
   return (
     <div>
       <label htmlFor={id} className="mb-1 flex items-baseline gap-2 text-[12.5px] font-medium text-ink-2">
@@ -70,7 +72,7 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
             style={{ ['--fill' as string]: `${Math.max(0, Math.min(1, ((Number.isFinite(n) ? n : lo) - lo) / (hi - lo || 1))) * 100}%` }}
           />
         )}
-        <div className={cn('relative', inp.type === 'range' ? 'w-[96px] shrink-0' : 'w-full')}>
+        <div className={cn('relative', inp.type === 'range' ? 'shrink-0' : 'w-full')} style={inp.type === 'range' ? { width: 60 + room } : undefined}>
           <input
             id={id}
             type="number"
@@ -81,9 +83,10 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
             step={inp.step ?? 'any'}
             onChange={(e) => onChange(e.target.value)}
             aria-invalid={!Number.isFinite(n) || raw.trim() === ''}
-            className={cn(inputClass, 'tabular h-8 text-right', inp.unit && 'pr-9', (!Number.isFinite(n) || raw.trim() === '') && 'shadow-[inset_0_0_0_1px_var(--bad)]')}
+            className={cn(inputClass, 'tabular h-8 text-right', (!Number.isFinite(n) || raw.trim() === '') && 'shadow-[inset_0_0_0_1px_var(--bad)]')}
+            style={inp.unit ? { paddingRight: room } : undefined}
           />
-          {inp.unit && <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[11.5px] text-ink-3">{inp.unit}</span>}
+          {inp.unit && <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 truncate text-[11.5px] text-ink-3" style={{ maxWidth: room - 14 }} title={inp.unit}>{inp.unit}</span>}
         </div>
       </div>
     </div>
@@ -105,7 +108,7 @@ export function Calc({ block, source, notes }: { block: CalcBlock; source: strin
   }
   const [ref, width] = useWidth<HTMLDivElement>()
   // Many fields under each other push the answer's reason off the screen: then the answer comes first, the fields two or three beside each other below it.
-  const many = width >= 460 && block.inputs.length > 4
+  const many = block.inputs.length > 4
   const side = width >= 620 && !many
   const values = useMemo(() => numbers(block, raw), [block, raw])
   const results = useMemo(() => runCalc(block, values), [block, values])
@@ -158,7 +161,7 @@ export function Calc({ block, source, notes }: { block: CalcBlock; source: strin
       }
     >
       <div ref={ref} className={cn('gap-5', side ? 'grid grid-cols-[minmax(220px,0.9fr)_minmax(0,1.1fr)]' : many ? 'flex flex-col-reverse' : 'flex flex-col')}>
-        <div className={many ? 'grid items-end gap-x-5 gap-y-3' : 'space-y-3'} style={many ? { gridTemplateColumns: `repeat(${width >= 600 ? 3 : 2}, minmax(0, 1fr))` } : undefined} role="group" aria-label="Inputs">
+        <div className={many ? 'grid items-end gap-x-5 gap-y-3' : 'space-y-3'} style={many ? { gridTemplateColumns: `repeat(${width >= 600 ? 3 : width >= 420 ? 2 : 1}, minmax(0, 1fr))` } : undefined} role="group" aria-label="Inputs">
           {block.inputs.map((inp) => (
             <InputRow key={inp.name} id={`${id}-${inp.name}`} inp={inp} raw={raw[inp.name] ?? ''} onChange={(v) => setRaw({ ...raw, [inp.name]: v })} />
           ))}

@@ -9,11 +9,11 @@ import { LABEL_H, links, NODE_H } from './links'
 
 const PAD_X = 14
 const MIN_W = 72
-const MAX_W = 190
+const MAX_W = 240
 const GAP_LAYER = 64
 const GAP_NODE = 16
 /** Longer words on a link are cut short; the whole is in its title. */
-const MAX_LABEL = 150
+const MAX_LABEL = 190
 
 type Placed = { id: string; label: string; text: string; group?: string; x: number; y: number; w: number; layer: number }
 
@@ -98,7 +98,11 @@ export function layout(b: DiagramBlock, direction: 'right' | 'down' = b.directio
   const gaps = layers.map((_, i) => {
     const words = b.edges.filter((e) => e.label && at0.get(e.from) === i && at0.get(e.to) === i + 1).map((e) => e.label!)
     if (!words.length) return across ? GAP_LAYER : GAP_LAYER - 18
-    return across ? Math.max(GAP_LAYER, Math.min(MAX_LABEL, Math.max(...words.map((w) => textWidth(w, 10.5)))) + 34) : GAP_LAYER + 4
+    // Two links the same way between the same two boxes share a line, their words one under the other.
+    const same = new Map<string, number>()
+    for (const e of b.edges) if (e.label && at0.get(e.from) === i && at0.get(e.to) === i + 1) same.set(`${e.from}>${e.to}`, (same.get(`${e.from}>${e.to}`) || 0) + 1)
+    const most = Math.min(4, Math.max(...same.values()))
+    return across ? Math.max(GAP_LAYER, Math.min(MAX_LABEL, Math.max(...words.map((w) => textWidth(w, 10.5)))) + 34) : GAP_LAYER + 4 + (most - 1) * (LABEL_H + 3)
   })
   const nodes: Placed[] = []
   let at = 0

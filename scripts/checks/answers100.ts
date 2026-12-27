@@ -5,7 +5,7 @@ import path from 'node:path'
 import { alongNote, ALONG_MAX, ALONG_ONE, readAlong } from '../../src/shared/along'
 import { cleanAnswer } from '../../src/shared/details'
 import { forkNews, FORK_LIMITS, readFork } from '../../src/shared/fork'
-import { BLOCK_TYPES, parseBlock, runCalc, type Block, type CalcBlock, type ChartBlock, type ChecklistBlock, type CompareBlock, type StatsBlock, type TableBlock } from '../../src/shared/iui'
+import { BLOCK_TYPES, formatValue, parseBlock, runCalc, type Block, type CalcBlock, type ChartBlock, type ChecklistBlock, type CompareBlock, type StatsBlock, type TableBlock } from '../../src/shared/iui'
 import { fenceBlock } from '../../src/shared/iui-fit'
 import { ago, changedWords, fill, readFrom, readRows } from '../../src/shared/iui-from'
 import { calcAlong, nextOf, nextOnly, readCut, severalBlocks, ticksAlong, weightsAlong } from '../../src/shared/iui-live'
@@ -75,6 +75,7 @@ const checks: Checks = async (c) => {
     const bare = parseBlock(src)
     c.check('a block that names its file needs no figures of its own', !bare.ok && bare.from?.file === 'sales.csv')
     c.check('asked before it was read, the phone waits and the file is read', figures.have('chat', src) === null)
+    c.check('it waits a moment for them, and only when there is something to wait for', (await figures.settled()) && figures.have('chat', src) !== null && !(await figures.settled()))
     const first = await figures.read('chat', src)
     const one = first.ok ? (read(first.source) as ChartBlock) : null
     c.same('the figures are added up from the file', [one?.x, one?.series[0].data], [['Jan', 'Feb', 'Mar'], [1500, 900, 1500]])
@@ -140,6 +141,8 @@ const checks: Checks = async (c) => {
   // ── figures as people read them ──
   const euro = read({ type: 'calc', inputs: [{ name: 'a', label: 'Loan', default: 1000 }], outputs: [{ label: 'Monthly (€)', formula: 'a/3', format: 'number' }] }) as CalcBlock
   c.same('a currency named in a label belongs to the figure', [euro.outputs[0].label, euro.outputs[0].unit, euro.outputs[0].format], ['Monthly', '€', 'money'])
+  c.same('a sign named in the label of a figure stands with the figure', (read({ type: 'stats', items: [{ label: 'Share of the South (%)', value: 33 }, { label: 'Units', value: 5 }] }) as StatsBlock).items.map((i) => [i.label, i.value]), [['Share of the South', '33%'], ['Units', '5']])
+  c.same('small money is not rounded away', [0.095, 0.1, 0.32, 0.05, 95, 0].map((v) => formatValue(v, 'money', '$')), ['$0.095', '$0.10', '$0.32', '$0.05', '$95.00', '$0.00'])
   const asked = { type: 'chart', kind: 'line', unit: 'ms', from: { file: 'l.csv', x: 'day', y: ['p95_ms'] } }
   const days = read(fill(asked, 'chart', readFrom(asked.from)!, readRows('day,p95_ms\n2026-12-13,5\n2026-12-12,4\n2026-12-14,6\n', 'l.csv'))) as ChartBlock
   c.same('days from a file are in order and read as days, names do not repeat the unit', [days.x, days.series[0].name, days.series[0].data], [['12 Dec', '13 Dec', '14 Dec'], 'p95', [4, 5, 6]])

@@ -21,6 +21,7 @@ function Look({ item, chatId, at }: { item: ForkItem; chatId: string; at: number
   const [box, width] = useWidth<HTMLDivElement>()
   const [ref, near] = useNear<HTMLDivElement>(300)
   const [html, setHtml] = useState<string | null | undefined>(undefined)
+  const [gone, setGone] = useState(false)
   useEffect(() => {
     if (!near || isPicture(look)) return
     let live = true
@@ -30,14 +31,14 @@ function Look({ item, chatId, at }: { item: ForkItem; chatId: string; at: number
   return (
     <div ref={ref} className="overflow-hidden rounded-[8px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]" style={{ aspectRatio: `${PAGE.w} / ${PAGE.h}` }} aria-hidden>
       <div ref={box} className="pointer-events-none relative size-full overflow-hidden">
-        {!near ? null : isPicture(look) ? (
-          <img src={api.fileUrl(look)} alt="" className="size-full object-cover" />
+        {!near ? null : isPicture(look) && !gone ? (
+          <img src={api.fileUrl(look)} alt="" onError={() => setGone(true)} className="size-full object-cover" />
         ) : html ? (
           <div style={{ width: PAGE.w, height: PAGE.h, transform: `scale(${width / PAGE.w})`, transformOrigin: '0 0' }} inert>
             <PagePreview html={html} onNote={() => undefined} />
           </div>
         ) : (
-          <div className="flex size-full items-center justify-center text-[12px] text-ink-3">{html === undefined ? <Spinner /> : 'No preview'}</div>
+          <div className="flex size-full items-center justify-center text-[12px] text-ink-3">{html === undefined && !gone ? <Spinner /> : 'No preview'}</div>
         )}
       </div>
     </div>
@@ -68,7 +69,7 @@ export const ForkCard = memo(function ForkCard({ item, chatId, accountId }: { it
       <div className="my-2 flex min-h-8 items-center gap-2 text-[13px] text-ink-3" data-fork="closed">
         <Check className="size-3.5 shrink-0" strokeWidth={2.6} aria-hidden />
         <span className="min-w-0 [overflow-wrap:anywhere]">
-          {item.question}: <span className="font-medium text-ink">{forkNow(item as ForkData).label}</span>
+          {item.question.replace(/[\s:]+$/, '')}{/[?!.]$/.test(item.question.trim()) ? ' ' : ': '}<span className="font-medium text-ink">{forkNow(item as ForkData).label}</span>
           {item.own ? ', chosen for you' : item.picked != null && item.picked !== item.favourite ? `. ${name} changes what rests on it` : ''}
         </span>
         <span className="shrink-0"><Do onClick={() => setOpen(true)}>Change</Do></span>
@@ -77,13 +78,12 @@ export const ForkCard = memo(function ForkCard({ item, chatId, accountId }: { it
   return (
     <div className="my-3" data-fork="open">
       <Sheet title={item.question} label="A choice while the work goes on">
-        <div role="radiogroup" aria-label={item.question} className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${looks ? 168 : 200}px), 1fr))` }}>
+        <div role="group" aria-label={item.question} className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${looks ? 168 : 200}px), 1fr))` }}>
           {item.options.map((o, i) => (
             <button
               key={o.label}
               type="button"
-              role="radio"
-              aria-checked={i === now}
+              aria-pressed={i === now}
               disabled={busy != null}
               onClick={() => (i === now && item.picked != null ? setOpen(false) : void pick(i))}
               className={cn('flex min-w-0 flex-col gap-2 rounded-[11px] p-2 text-left transition-shadow enabled:hover:bg-hover', i === now ? 'shadow-[inset_0_0_0_1.5px_var(--ink)]' : 'shadow-[inset_0_0_0_1px_var(--line-2)]')}

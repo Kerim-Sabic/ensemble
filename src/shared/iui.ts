@@ -631,7 +631,9 @@ export function formatValue(n: number | null | undefined, fmt: Format = 'number'
     return `${nf({ maximumFractionDigits: d, minimumFractionDigits: even ? d : 0 }).format(n)}%`
   }
   if (fmt === 'money') {
-    const d = digits ?? (Math.abs(n) >= 1000 ? 0 : 2)
+    // 9.5 cents is $0.095, not $0.10: below ten cents the figure keeps what it says.
+    const a = Math.abs(n)
+    const d = digits ?? (a >= 1000 ? 0 : a >= 0.1 || a < 0.0001 || Math.abs(a * 100 - Math.round(a * 100)) < 1e-9 ? 2 : Math.min(6, 1 - Math.floor(Math.log10(a))))
     const body = nf({ maximumFractionDigits: d, minimumFractionDigits: d }).format(Math.abs(n))
     const sign = n < 0 ? '-' : ''
     if (!u || CURRENCY_SIGN.test(u)) return `${sign}${u || '$'}${body}`
@@ -1274,9 +1276,13 @@ function readStats(o: Obj): StatsBlock {
   const items: StatItem[] = []
   for (const it of list(o.items ?? o.stats).slice(0, 12)) {
     if (!isObj(it)) continue
-    const label = text(it.label ?? it.name ?? it.title, 80)
+    let label = text(it.label ?? it.name ?? it.title, 80)
     const raw = it.value
-    const value = typeof raw === 'number' ? formatValue(raw, format(it.format) || 'number', opt(it.unit, 12)) : text(raw, 40)
+    // "Share (%)" beside a bare 33: the sign belongs with the figure.
+    const sign = typeof raw === 'number' && !opt(it.unit, 12) ? /^(.*\S)\s*\(([^()]{1,4})\)$/.exec(label) : null
+    const own = sign && (sign[2] === '%' || isCurrency(sign[2])) ? sign[2] : undefined
+    if (own) label = sign![1]
+    const value = typeof raw === 'number' ? formatValue(raw, format(it.format) || 'number', opt(it.unit, 12) ?? own) : text(raw, 40)
     if (!label && !value) continue
     let delta: string | undefined
     let dir = 0

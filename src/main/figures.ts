@@ -16,13 +16,27 @@ export class FigureReader {
   /** The blocks read last, with their figures, for where nothing can wait for a file: the phone and a saved chat. */
   private last = new Map<string, string>()
 
+  private reading = new Set<Promise<unknown>>()
+
   constructor(private readonly folders: (chatId: string) => string[] | null) {}
 
   /** The block with the figures of its file as they were last read; null when it was not read yet, which it then is. */
   have(chatId: string, source: string): string | null {
     const hit = this.last.get(`${chatId}/${source}`)
-    if (!hit) void this.read(chatId, source)
+    if (!hit) {
+      const p = this.read(chatId, source).finally(() => this.reading.delete(p))
+      this.reading.add(p)
+    }
     return hit ?? null
+  }
+
+  /** Waits for files being read, but not for long. False when there was nothing to wait for. */
+  async settled(ms = 700): Promise<boolean> {
+    if (!this.reading.size) return false
+    let t: NodeJS.Timeout | undefined
+    await Promise.race([Promise.allSettled(this.reading), new Promise((r) => (t = setTimeout(r, ms)))])
+    clearTimeout(t)
+    return true
   }
 
   private async find(chatId: string, file: string): Promise<{ full: string; at: number; bytes: number } | string> {

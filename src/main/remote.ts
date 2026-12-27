@@ -55,7 +55,7 @@ export interface RemoteHub {
   resumeChat(chatId: string): Promise<string>
   createChat(input: { cwd?: string | null; folderId?: string | null }): Chat
   /** Figures live answers name a file for, as last read (src/main/figures.ts). */
-  figures?: { have(chatId: string, source: string): string | null }
+  figures?: { have(chatId: string, source: string): string | null; settled?(): Promise<boolean> }
   /** Choices while the work goes on (src/main/forks.ts). */
   forks?: { pick(chatId: string, itemId: string, option: number): 'same' | 'told' | 'gone' }
   /** What a chat's job made (src/main/preview/things.ts), the one thing to put in front of the person. */
@@ -912,7 +912,11 @@ export class RemoteServer {
     const chat = this.hub.chats.get(m[1])
     if (!chat) throw new Refused(404, 'That chat no longer exists.')
     const action = m[2]
-    if (get && !action) return ok(this.detail(chat))
+    if (get && !action) {
+      const first = this.detail(chat)
+      // Figures from a file that was not read yet: they are there a moment later.
+      return ok((await this.hub.figures?.settled?.()) ? this.detail(chat) : first)
+    }
     if (get && action === 'thing') return ok({ thing: await this.thing(chat.id) })
     if (action === 'thing') throw new Refused(405, 'Not supported.')
     if (get || !action) throw new Refused(405, 'Not supported.')
