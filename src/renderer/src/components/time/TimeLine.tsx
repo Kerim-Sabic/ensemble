@@ -5,6 +5,7 @@ import { useStore, workingIn } from '@/store'
 import { cn } from '@/lib/util'
 import { Tip } from '../ui'
 import { GoBack } from './GoBack'
+import { holdAgainst, stepAgainst, useAgainst } from '../differ/state'
 import { goTo, showMoment, useLine, useTime, useTimeUi, whenWords } from './state'
 import './time.css'
 
@@ -63,6 +64,7 @@ function Track({ chatId, line, at, onPick }: { chatId: string; line: Timeline; a
   const [width, setWidth] = useState(0)
   const [over, setOver] = useState<number | null>(null)
   const working = useStore((s) => workingIn(s, chatId) > 0)
+  const against = useAgainst(chatId)
   const { moments, here } = line
   const cells = moments.length + (working ? 1 : 0)
   const cell = Math.max(LEAST, width / cells)
@@ -95,7 +97,8 @@ function Track({ chatId, line, at, onPick }: { chatId: string; line: Timeline; a
     return Math.floor((e.clientX - r.left + e.currentTarget.scrollLeft) / cell)
   }
   const keys = (e: KeyboardEvent): void => {
-    if (e.key === 'ArrowLeft') pick(on - 1)
+    if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) stepAgainst(chatId, e.key === 'ArrowLeft' ? -1 : 1)
+    else if (e.key === 'ArrowLeft') pick(on - 1)
     else if (e.key === 'ArrowRight') pick(on + 1)
     else if (e.key === 'Home') pick(0)
     else if (e.key === 'End') showMoment(chatId, null)
@@ -123,13 +126,14 @@ function Track({ chatId, line, at, onPick }: { chatId: string; line: Timeline; a
           if (e.button) return
           try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* a pointer that is already gone */ }
           const i = under(e)
+          if (e.shiftKey && moments[i]) return holdAgainst(chatId, moments[i].id)
           if (i >= moments.length) showMoment(chatId, null)
           else pick(i)
         }}
         onPointerMove={(e) => {
           const i = under(e)
           setOver(i)
-          if (e.buttons & 1) pick(i)
+          if (e.buttons & 1 && !e.shiftKey) pick(i)
         }}
         onPointerLeave={() => setOver(null)}
       >
@@ -137,7 +141,7 @@ function Track({ chatId, line, at, onPick }: { chatId: string; line: Timeline; a
           {moments.map((m, i) => (
             <span
               key={m.id} className="tm-cell" style={{ width: cell }} data-moment={m.id} data-kind={m.kind}
-              data-aside={m.aside || undefined} data-gap={m.gap ? '' : undefined} data-here={i === now || undefined} data-on={i === on || undefined} data-over={i === over || undefined}
+              data-aside={m.aside || undefined} data-gap={m.gap ? '' : undefined} data-here={i === now || undefined} data-on={i === on || undefined} data-over={i === over || undefined} data-against={m.id === against || undefined}
               title={named ? said(m, line) : undefined}
             >
               <i className="tm-notch" />
@@ -185,7 +189,7 @@ function Acts({ chatId, line, moment, beside, note }: { chatId: string; line: Ti
   useEffect(() => {
     const down = (e: globalThis.KeyboardEvent): void => {
       const t = e.target as HTMLElement | null
-      if (e.key !== 'Escape' || e.defaultPrevented || useStore.getState().modal || t?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('[data-radix-popper-content-wrapper]')) return
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[data-differ-marks], [data-differ-view]') || useStore.getState().modal || t?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('[data-radix-popper-content-wrapper]')) return
       e.preventDefault()
       showMoment(chatId, null)
     }

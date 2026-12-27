@@ -1,11 +1,12 @@
 // The agents' own conversation records (10.0): counted by chat, packed only when their chat is over and the person says
 // so, back by themselves byte for byte. Forty made-up records of every kind, and an end of the app at every step.
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import type { AgentRuntime, RuntimeHost } from '../../src/main/providers/types'
+import type { Item } from '@shared/types'
 import type { AgentSession } from '../../src/main/session'
 import { packFile, unpackFile } from '../../src/main/storage/records-pack'
 import { Records, type RecordChat } from '../../src/main/storage/records'
@@ -35,7 +36,7 @@ const sum = (at: string): string => createHash('sha256').update(fs.readFileSync(
 /** Every file below, by what is in it. */
 const all = (dir: string): Record<string, string> => Object.fromEntries((fs.existsSync(dir) ? (fs.readdirSync(dir, { recursive: true }) as string[]) : []).filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort().map((f) => [f.replaceAll('\\', '/'), sum(path.join(dir, f))]))
 
-interface World { dir: string; home: string; data: string; chats: RecordChat[]; free: number; now: number; make(): Records }
+interface World { dir: string; home: string; data: string; chats: RecordChat[]; free: number; now: number; busy?: boolean; make(): Records }
 const claude = (w: World, n: number): string => path.join(w.home, '.claude-one', 'projects', 'D--made-up', `${idOf(n)}.jsonl`)
 function put(at: string, text: string, daysAgo: number, now: number): void {
   fs.mkdirSync(path.dirname(at), { recursive: true })
@@ -50,7 +51,7 @@ function world(name: string): World {
   const w: World = {
     dir, home: path.join(dir, 'home'), data: path.join(dir, 'data'), chats: [], free: 1e12, now: Date.now(),
     make: () => {
-      const r = new Records({ dataDir: w.data, homes: async () => ['.claude-one', '.claude-two', '.codex'].map((h) => ({ dir: path.join(w.home, h), kind: h === '.codex' ? 'codex' as const : 'claude' as const })), chats: () => w.chats, free: async () => w.free, changed: () => undefined })
+      const r = new Records({ dataDir: w.data, homes: async () => ['.claude-one', '.claude-two', '.codex'].map((h) => ({ dir: path.join(w.home, h), kind: h === '.codex' ? 'codex' as const : 'claude' as const })), chats: () => w.chats, free: async () => w.free, changed: () => undefined, busy: () => !!w.busy })
       r.now = () => w.now
       return r
     },
@@ -202,6 +203,144 @@ async function ends(c: Ctx): Promise<void> {
   same('records: every step was one it ended at', [...seen].sort(), ['all back', 'back', 'counts', 'done', 'index gone', 'packed', 'packing', 'taken', 'unpacked'])
 }
 
+/** Claude Code deletes what rests for 30 days. What a chat of today would go on with is copied before, by itself. */
+async function month(c: Ctx): Promise<void> {
+  const { same, check } = c
+  const w = world('month')
+  const ago = (d: number): number => w.now - d * DAY
+  const dir = path.join(w.data, 'records', 'month')
+  const copies = (): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => Number(f.slice(0, 8))).sort((a, b) => a - b) : [])
+  const at = (n: number, home: string): string => path.join(w.home, home, 'projects', 'D--made-up', `${idOf(n)}.jsonl`)
+  const beside = (n: number): string => path.join(w.home, '.claude-one/projects/D--made-up', idOf(n))
+  const undo = path.join(w.home, '.claude-one/file-history', idOf(1), 'a1b2@v1')
+  // 1: with a helper, a long result and an undo file. 2: tiny, and its chat is pinned. 3: a young one. 4: of a deleted chat.
+  // 5: the person's own. 6: ours, carried on in a terminal. 7: one a chat goes on from in a copy. 8: Codex's, which it keeps.
+  // 9, 10: where the person set 7 and 3650 days.
+  for (const n of [1, 4, 5, 7]) put(claude(w, n), lines(n), 21, w.now)
+  put(path.join(beside(1), 'subagents', 'agent-a1.jsonl'), lines(101), 25, w.now)
+  put(path.join(beside(1), 'tool-results', 'x.txt'), 'long '.repeat(900), 25, w.now)
+  put(undo, 'as it was', 25, w.now)
+  put(claude(w, 2), '{"type":"user"}\n', 21, w.now)
+  put(claude(w, 3), lines(3), 19, w.now)
+  put(claude(w, 6), lines(6) + lines(6, 'cli'), 21, w.now)
+  put(path.join(w.home, '.codex/sessions/2026/11/02', `rollout-2026-11-02T10-00-00-${idOf(8)}.jsonl`), lines(8), 200, w.now)
+  put(at(9, '.claude-two'), lines(9), 5, w.now)
+  fs.writeFileSync(path.join(w.home, '.claude-two', 'settings.json'), '{"cleanupPeriodDays":7}')
+  w.chats.push(chat('rests', ago(21), [1, 3, 6, 8, 9], { borrowed: [idOf(7)] }), chat('pinned', ago(21), [2], { busy: true }))
+  const before = all(w.home)
+  let r = w.make()
+  r.gone('gone', [idOf(4)], ago(21))
+  w.busy = true
+  same('records: while somebody works nothing is copied', [await r.keep(), copies()], [0, []])
+  w.busy = false
+  same('records: with a drive short of room neither', [await r.keep(true), copies()], [0, []])
+  r = w.make()
+  await r.keep()
+  same('records: a copy gets what a chat of today would lose, and nothing else', copies(), [1, 2, 9])
+  same('records: and nothing of the program’s own changed', all(w.home), before)
+  const v = await r.view(true)
+  check('records: the copies are counted', v.month.n === 3 && v.month.bytes > 0 && v.month.out === 0 && v.packed.n === 0, JSON.stringify(v.month))
+
+  // Its program deleted it: everything comes back. It is still there: the copy goes and the file stays as it is.
+  const clean = (n: number): void => {
+    fs.rmSync(claude(w, n))
+    fs.rmSync(beside(n), { recursive: true, force: true })
+    fs.rmSync(path.join(w.home, '.claude-one/file-history', idOf(n)), { recursive: true, force: true })
+  }
+  clean(1)
+  same('records: still there for the chat', [await r.keep(), copies()], [0, [1, 2, 9]])
+  same('records: a chat goes on after a month', await r.back(idOf(1)), undefined)
+  same('records: byte for byte, its helpers and its undo files too', all(w.home), before)
+  check('records: with 30 days before it again', Date.now() - fs.statSync(claude(w, 1)).mtimeMs < DAY)
+  await r.back(idOf(2))
+  same('records: with its own record there the copy just goes', [copies(), all(w.home), fs.statSync(claude(w, 2)).mtimeMs], [[9], before, new Date(ago(21)).getTime()])
+  fs.appendFileSync(at(9, '.claude-two'), 'it went on\n')
+  await r.back(idOf(9))
+  check('records: one that went on by itself is not touched', fs.readFileSync(at(9, '.claude-two'), 'utf8').endsWith('it went on\n') && !copies().length)
+
+  // Copied anew, since it still rests. Then: no room, a damaged copy, a deleted chat, another conversation in its place.
+  put(claude(w, 1), lines(1), 21, w.now)
+  fs.rmSync(beside(1), { recursive: true }) // back with today’s date, so it would not rest yet
+  put(at(9, '.claude-two'), lines(9), 5, w.now)
+  r = w.make()
+  await r.keep()
+  same('records: copied anew', copies(), [1, 2, 9])
+  clean(1)
+  w.free = 1000
+  check('records: without room it is said, and the copy stays', /Make room/.test((await r.back(idOf(1))) || '') && copies().includes(1))
+  w.free = 1e12
+  fs.writeFileSync(path.join(dir, idOf(1), '0.zst'), 'damaged')
+  same('records: a damaged copy does not stop the chat', [await r.back(idOf(1)), copies()], [undefined, [2, 9]])
+  r.gone('pinned', [idOf(2)], ago(21))
+  await r.idle()
+  same('records: a copy goes with its chat', copies(), [9])
+  w.chats.pop()
+  w.chats[0].ids = [idOf(1)]
+  r = w.make()
+  await r.keep()
+  same('records: and with its conversation', [copies(), kept(w)], [[], ['month']])
+
+  // Little room: the oldest and largest go without, and it is said. One that is the only copy left makes way last.
+  const b = world('bound')
+  const inB = (): number[] => (fs.readdirSync(path.join(b.data, 'records', 'month')).filter((f) => f.endsWith('.json')).map((f) => Number(f.slice(0, 8))).sort((x, y) => x - y))
+  for (const [n, times, days] of [[1, 1, 21], [2, 1, 22], [3, 6, 21], [4, 6, 28]]) put(claude(b, n), randomBytes(60_000 * times).toString('base64').replace(/(.{4000})/g, '$1\n'), days, b.now)
+  b.chats.push(chat('all', b.now - 21 * DAY, [1, 2, 3, 4]))
+  b.free = 5_000_000 // a tenth: 500 kB. Each of 80 or 480 kB
+  let q = b.make()
+  same('records: a drive with little room gets no copies', [await q.keep(), inB()], [0, []])
+  b.free = 1e12
+  q = b.make()
+  await q.keep()
+  same('records: with room all four', inB(), [1, 2, 3, 4])
+  fs.rmSync(claude(b, 4))
+  b.free = 2_500_000
+  q = b.make()
+  await q.keep()
+  const vb = await q.view(true)
+  same('records: when room gets short the largest go, the only copy of a conversation does not', [inB(), vb.month.n, vb.month.out], [[1, 2, 4], 3, 1])
+  await Promise.all([r.close(), q.close()])
+}
+
+/** The app ends at every step of copying and of putting back. */
+async function monthEnds(c: Ctx): Promise<void> {
+  const { same } = c
+  const w = world('month-ends')
+  const seen = new Set<string>()
+  const fill = (): void => {
+    fs.rmSync(w.dir, { recursive: true, force: true })
+    fs.mkdirSync(w.data, { recursive: true })
+    for (const n of [1, 2]) put(claude(w, n), lines(3), 21, w.now)
+    put(path.join(w.home, '.claude-one/projects/D--made-up', idOf(1), 'subagents', 'agent-a1.jsonl'), lines(5), 21, w.now)
+    w.chats = [chat('one', w.now - 21 * DAY, [1, 2])]
+  }
+  for (const way of ['making', 'putting back'] as const) for (let stop = 0; stop < 40; stop++) {
+    const s0 = seed
+    fill()
+    const before = all(w.home)
+    let r = w.make()
+    if (way === 'putting back') {
+      await r.keep()
+      fs.rmSync(path.join(w.home, '.claude-one', 'projects'), { recursive: true })
+    }
+    let n = 0, at = ''
+    r.between = (step) => {
+      if (n++ === stop) at = step
+      if (at) throw new Error('the app ended')
+    }
+    if (way === 'making') await r.keep().catch(() => undefined)
+    else for (const id of [1, 2]) if (!at) await r.back(idOf(id))
+    seed = s0
+    if (!at) break
+    seen.add(at)
+    r = w.make()
+    await r.idle()
+    if (way === 'making') same(`records: the app ends copying at “${at}” (${stop + 1}): the program’s own are as they were`, all(w.home), before)
+    for (const id of [1, 2]) same(`records: ends ${way} at “${at}” (${stop + 1}), the chat goes on`, await r.back(idOf(id)), undefined)
+    same(`records: ends ${way} at “${at}” (${stop + 1}): whole, and nothing left over`, [all(w.home), fs.readdirSync(path.join(w.data, 'records', 'month'))], [before, []])
+  }
+  same('records: every step of the copies was one it ended at', [...seen].sort(), ['copied', 'copy back', 'copy counts', 'copy done', 'copy off', 'copy unpacked', 'copying'])
+}
+
 class Fake implements AgentRuntime {
   readonly host: RuntimeHost
   constructor(readonly s: AgentSession, private heard: (text: string) => void) { this.host = s.runtimeHost() }
@@ -239,7 +378,7 @@ async function inApp(c: Ctx): Promise<void> {
     await r.pack()
     same('records: both are packed', fs.existsSync(claude(w, 1)) || fs.existsSync(claude(w, 2)), false)
     let there: string | null = null
-    const H = hub as unknown as { buildRuntime(s: AgentSession): AgentRuntime }
+    const H = hub as unknown as { buildRuntime(s: AgentSession): AgentRuntime; session(c: typeof one, a: typeof lead): AgentSession }
     H.buildRuntime = (s) => {
       there = fs.existsSync(claude(w, 1)) ? sum(claude(w, 1)) : 'nothing'
       return new Fake(s, () => undefined)
@@ -248,6 +387,27 @@ async function inApp(c: Ctx): Promise<void> {
     await until('the agent starts', () => there !== null, 15_000)
     same('records: the conversation is back before its agent starts', there, before[`.claude-one/projects/D--made-up/${idOf(1)}.jsonl`])
     check('records: the deleted chat’s stays packed', !fs.existsSync(claude(w, 2)))
+
+    // Neither the program nor the app has it: the agent starts anew with what the app wrote down, and goes on so.
+    const three = hub.createChat({ cwd: w.dir })
+    three.leadId = lead.id
+    const heard: string[] = []
+    H.buildRuntime = (s) => {
+      const known = !s.chat.sessions[lead.id] || s.chat.sessions[lead.id].providerSessionId === idOf(8)
+      const f = new Fake(s, (text) => heard.push(text))
+      if (!known) f.send = () => f.host.emit({ type: 'turn-end', status: 'error', reason: 'other', error: `No conversation found with session ID: ${idOf(7)}`, resultText: '', durationMs: 1 })
+      return f
+    }
+    const items = (): Item[] => H.session(three, lead).items
+    hub.send({ chatId: three.id, to: lead.id, text: 'The word is heron.' })
+    await until('the first answer', () => heard.length === 1 && !H.session(three, lead).busy, 15_000)
+    three.sessions[lead.id] = { providerSessionId: idOf(7) }
+    H.session(three, lead).recycle()
+    hub.send({ chatId: three.id, to: lead.id, text: 'Which word was it?' })
+    await until('it goes on in a new one', () => heard.length === 2 && !H.session(three, lead).busy, 15_000)
+    check('records: a lost conversation goes on with the app’s own record', /The word is heron/.test(heard[1]) && heard[1].endsWith('Which word was it?') && !three.sessions[lead.id], heard[1])
+    const told = items().filter((i) => i.kind === 'notice')
+    check('records: and it is said once, not as a failure', told.length === 1 && told[0].kind === 'notice' && told[0].level === 'info' && /no longer has this conversation/.test(told[0].text), JSON.stringify(told))
   } finally {
     await hub.dispose()
   }
@@ -286,6 +446,8 @@ export default async function records10(c: Ctx): Promise<void> {
     await oneFile(c)
     await forty(c)
     await ends(c)
+    await month(c)
+    await monthEnds(c)
     await counted(c)
     await inApp(c)
   } finally {

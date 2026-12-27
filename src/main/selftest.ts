@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { app } from 'electron'
+import { builtBeside, THREADS } from './beside'
 import { Vault, workerFile } from './vault'
 import { operatorEngine } from './operator/runtime'
 
@@ -64,6 +65,10 @@ export async function packagedSelfTest(o: { out: string; dataDir: string; log: (
     fs.writeFileSync(o.out, JSON.stringify(report, null, 2))
   }
   let ok = true
+  // Without its thread a part works on, only it holds up the window: nobody would notice but by its slowness.
+  const threads = Object.fromEntries(THREADS.map((t) => [t, builtBeside(t)]))
+  report.threads = threads
+  ok &&= Object.values(threads).every(Boolean)
 
   // ───── Cortex ─────
   const cortex: Record<string, unknown> = { worker: workerFile() }

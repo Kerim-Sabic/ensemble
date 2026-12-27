@@ -1901,6 +1901,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   timeThing(chatId: string, moment: string, shownId: string): Promise<import('./time').TimeThing>
   /** One file then and now, for those who want to read it. */
   timeText(chatId: string, moment: string, file: string): Promise<import('./undo').UndoDiff>
+  /** What is different to be seen in a thing between now (or the moment `now`) and the first of `then` at which it was another. */
+  timeDiffer(chatId: string, then: string[], now: string, shownId: string, size: { w: number; h: number }): Promise<import('./differ/shown').Differs | null>
 
   /** Ask for (or stop asking for) pictures of a screen while it is on show. `full` is every frame; otherwise an occasional one. */
   screenWatch(key: string, on: boolean, full?: boolean): Promise<void>

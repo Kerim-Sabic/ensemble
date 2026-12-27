@@ -1,0 +1,75 @@
+/* What changed, marked on the thing. The marks sit on the page's colours, not on ours: a coloured ring between a light
+   and a dark one is seen on any ground, and the word on it says what it is without the colour. */
+.df-line[aria-pressed='true'] { background: var(--hover); color: var(--ink); font-weight: 550; }
+.df-since { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.df-none { flex: none; padding: 0 8px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+@container (max-width: 560px) { .df-since { display: none; } }
+
+.df-marks { --df: #2b63f0; position: absolute; z-index: 20; overflow: hidden; pointer-events: none; animation: df-in var(--quick) var(--ease-out) both; }
+@keyframes df-in { from { opacity: 0; } }
+.df-old { position: absolute; inset: 0; visibility: hidden; }
+.df-old-on { visibility: visible; }
+.df-ring { position: absolute; border-radius: 5px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.95), 0 0 0 3px var(--df), 0 0 0 4px rgba(255, 255, 255, 0.95), 0 0 0 5px rgba(12, 16, 28, 0.45); }
+.df-ring[data-then] { box-shadow: none; outline: 2px dashed var(--df); outline-offset: 1px; filter: drop-shadow(0 0 0.5px #fff) drop-shadow(0 0 1px #fff); }
+.df-line-gone { position: absolute; }
+.df-line-gone::before { content: ''; position: absolute; border-radius: 2px; background: repeating-linear-gradient(90deg, var(--df) 0 8px, #fff 8px 12px); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.95), 0 0 0 2px rgba(12, 16, 28, 0.45); inset: -1.5px 0 auto; height: 3px; }
+.df-line-gone[data-way='down']::before { inset: 0 auto 0 -1.5px; width: 3px; height: auto; background: repeating-linear-gradient(180deg, var(--df) 0 8px, #fff 8px 12px); }
+
+.df-chip { --df: #2b63f0; display: inline-flex; flex: none; align-items: center; gap: 4px; height: 22px; padding: 0 8px 0 6px; border-radius: 6px; background: var(--df); color: #fff; font: 600 11.5px/22px var(--font-sans, inherit); letter-spacing: 0; text-align: left; white-space: nowrap; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95), 0 0 0 2.5px rgba(12, 16, 28, 0.4); cursor: default; user-select: none; touch-action: none; pointer-events: auto; }
+.df-chip[title] { cursor: pointer; }
+.df-chip svg { width: 12px; height: 12px; stroke-width: 2.5; }
+.df-chip:focus-visible { outline: 2px solid var(--df); outline-offset: 4px; }
+.df-marks .df-chip { position: absolute; }
+.df-chip[data-away] { visibility: hidden; }
+.df-chip[data-small]:not(:hover, :focus-visible) { width: 22px; padding: 0; justify-content: center; }
+.df-chip[data-small]:not(:hover, :focus-visible) span { display: none; }
+.df-chip[data-small]:is(:hover, :focus-visible) { z-index: 1; }
+.df-more { position: absolute; right: 24px; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px 0 9px; border-radius: 13px; background: #16181d; color: #fff; font-size: 12px; font-weight: 550; white-space: nowrap; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 4px 14px rgba(0, 0, 0, 0.3); pointer-events: auto; }
+.df-more:hover { background: #2a2d35; }
+.df-more svg { width: 13px; height: 13px; }
+.df-more[data-way='up'] { top: 10px; }
+.df-more[data-way='down'] { bottom: 10px; }
+/* An earlier moment is on show: what can be done with it floats there. */
+[data-df-low] .df-more[data-way='down'] { bottom: 62px; }
+
+/* A document or a table, drawn with the marks in it. */
+.df-doc { position: absolute; inset: 0; z-index: 20; background: var(--surface); --df-ground: color-mix(in oklab, #2b63f0 9%, var(--surface)); --df-edge: color-mix(in oklab, #2b63f0 72%, var(--ink)); }
+.df-words { max-width: 760px; margin: 0 auto; padding: 30px 32px 72px; font-size: 14px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
+.df-block { position: relative; margin: 0 -12px 8px; padding: 1px 12px; border-radius: 6px; }
+.df-block p { white-space: pre-line; }
+.df-block[data-k='head'] { margin-top: 18px; font-size: 16px; font-weight: 600; }
+.df-block[data-k='head'][data-level='0'], .df-block[data-k='head'][data-level='1'] { font-size: 19px; }
+.df-block[data-k='point'] { padding-left: 30px; margin-bottom: 3px; }
+.df-block[data-how] { background: var(--df-ground); box-shadow: inset 3px 0 0 var(--df-edge); padding-top: 6px; padding-bottom: 6px; }
+.df-block .df-chip { margin: 0 0 4px; }
+.df-block[data-how='gone'] p, .df-doc tr[data-how='gone'] td, .df-sheet td[data-col='gone'] { color: var(--ink-3); text-decoration: line-through; }
+.df-block[data-then] p, .df-doc td[data-then] { color: var(--ink-2); font-style: italic; }
+.df-word { border-radius: 3px; background: color-mix(in oklab, #2b63f0 26%, var(--surface)); color: inherit; box-shadow: 0 0 0 1px color-mix(in oklab, #2b63f0 26%, var(--surface)); }
+.df-table { width: 100%; margin: 6px 0 16px; border-collapse: collapse; font-size: 13px; }
+.df-table td { padding: 6px 10px; border: 1px solid var(--line); vertical-align: top; }
+.df-table td .df-chip, .df-sheet td .df-chip { margin-right: 8px; vertical-align: middle; }
+.df-doc tr[data-how] > * { background: var(--df-ground); }
+.df-doc td[data-how] { background: var(--df-ground); box-shadow: inset 0 0 0 2px var(--df-edge); }
+.df-sheet { width: max-content; min-width: 100%; border-spacing: 0; border-collapse: separate; text-align: left; font-size: 12.5px; }
+.df-sheet td, .df-sheet th { max-width: 340px; overflow: hidden; padding: 6px 12px; border-bottom: 1px solid var(--line); text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.df-sheet th { width: 1px; font-weight: 400; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.df-sheet th .df-chip { margin: 0; }
+/* The number of the row, and what is said about it, stay in place when the table goes sideways. */
+.df-sheet tr > th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.df-sheet thead tr > th:first-child { background: var(--surface-2); }
+.df-sheet tr[data-how] > th:first-child { background: var(--df-ground); }
+.df-sheet thead td { font-weight: 600; color: var(--ink); }
+.df-sheet thead tr > * { background: var(--surface-2); }
+.df-sheet thead { position: sticky; top: 0; z-index: 1; }
+.df-sheet .df-over th { padding: 6px 12px 2px; border-bottom: 0; overflow: visible; }
+.df-sheet .df-over .df-chip { margin: 0; }
+.df-sheet tr[data-how='gone'] th { text-decoration: none; }
+.df-sheet td[data-col] { background: var(--df-ground); }
+.df-sheet td[data-col][data-how] { box-shadow: none; }
+.df-skip td { padding: 5px 12px; text-align: center; font-size: 11.5px; color: var(--ink-3) !important; background: var(--surface-2); }
+.df-tabs { display: flex; flex: none; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.df-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.df-tabs button:hover { background: var(--hover); color: var(--ink); }
+.df-tabs button[aria-selected='true'] { background: var(--hover); color: var(--ink); font-weight: 550; }
+.df-n { min-width: 17px; padding: 0 5px; border-radius: 9px; background: #2b63f0; color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { .df-marks { animation: none; } }

@@ -5,7 +5,7 @@ import type { Records } from './records'
 const GB = 1024 ** 3
 const DAY = 86_400_000
 
-export type RecordsLike = Pick<Records, 'view' | 'pack' | 'unpackAll' | 'setDays' | 'note' | 'gone' | 'back' | 'close'>
+export type RecordsLike = Pick<Records, 'view' | 'pack' | 'unpackAll' | 'setDays' | 'note' | 'gone' | 'back' | 'keep' | 'close'>
 
 export function demoRecords(changed: () => void): RecordsLike {
   const now = Date.now()
@@ -17,7 +17,7 @@ export function demoRecords(changed: () => void): RecordsLike {
       { title: 'Deleted chats', bytes: 1.3 * GB, n: 14, state: 'gone', used: now - 19 * DAY },
       { title: 'Wedding film', bytes: 0.8 * GB, n: 4, state: 'open', used: now - 6 * DAY },
     ],
-    open: { bytes: 3.6 * GB, n: 31 }, ready: { bytes: 3.7 * GB, n: 23 }, packed: { bytes: 0, n: 0, was: 0 }, other: { bytes: 1.1 * GB, n: 17 },
+    open: { bytes: 3.6 * GB, n: 31 }, ready: { bytes: 3.7 * GB, n: 23 }, packed: { bytes: 0, n: 0, was: 0 }, other: { bytes: 1.1 * GB, n: 17 }, month: { bytes: 0.21 * GB, n: 6, out: 0 },
   }
   const over = v.chats.filter((c) => c.state !== 'open')
   const done = (words: string): RecordsDid => {
@@ -43,6 +43,7 @@ export function demoRecords(changed: () => void): RecordsLike {
     note: () => undefined,
     gone: () => undefined,
     back: async () => undefined,
+    keep: async () => 0,
     close: async () => undefined,
   }
 }

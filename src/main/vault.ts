@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { VaultHit, VaultInfo, VaultNote } from '@shared/types'
+import { builtBeside } from './beside'
 import { CortexService, type IndexState, type SearchResult } from '../cortex/service'
 import { ConflictError, type Embedder } from '../cortex/types'
 import { formatContext } from '../cortex/context'
@@ -67,15 +68,7 @@ export interface VaultOptions {
 }
 
 /** The built worker (out/main/cortex-worker.js), when this program was built with one. */
-export function workerFile(): string | null {
-  const here = import.meta.dirname
-  if (!here) return null
-  for (const name of ['cortex-worker.js', 'cortex-worker.mjs']) {
-    const p = path.join(here, name)
-    if (fs.existsSync(p)) return p
-  }
-  return null
-}
+export const workerFile = (): string | null => builtBeside('cortex-worker')
 
 /** Where a vault's index is kept: under the app's data, one folder per vault. Nothing is written into the vault for it. */
 export function indexDirFor(dataDir: string, root: string): string {

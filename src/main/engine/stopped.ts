@@ -22,7 +22,10 @@ export class Stopped implements EnginePart {
   }
 
   start(): void {
-    this.timer = setInterval(() => this.look(), pause.look)
+    this.timer = setInterval(() => {
+      // It looks at everything that goes on. Whatever is wrong there must not end the app.
+      try { this.look() } catch (e) { console.error('[stopped]', (e as Error).message) }
+    }, pause.look)
     this.timer.unref?.()
   }
 

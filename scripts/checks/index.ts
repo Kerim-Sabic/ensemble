@@ -197,6 +197,7 @@ import tour90 from './tour90'
 import undo90 from './undo90'
 import proof100 from './proof100'
 import soon100 from './soon100'
+import differ10 from './differ10'
 import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
@@ -207,6 +208,8 @@ import running10 from './running10'
 import join10 from './join10'
 import joins10, { joinsTexts } from './joins10'
 import folder10 from './folder10'
+import presses10 from './presses10'
+import { papersRead, papersTold } from './papers10'
 import nogit10 from './nogit10'
 import { findFinds, findOpens, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
@@ -537,6 +540,9 @@ export const CHECKS: [string, Checks][] = [
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
   ['better100: a guide for the kind of thing that is asked for', better100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
+  ['presses10: every button is pressed before the person sees the page: words and waiting and what goes to the repair', presses10],
+  ['papers10 read: what is wrong with a document is read from its file', papersRead],
+  ['papers10 told: the agent hears it and what is left goes to the repair', papersTold],
   ['find10 reads: days and kinds and small words, and the order of the list', findReads],
   ['find10 finds: everything in one list, nothing that is gone, and away again', findFinds],
   ['find10 opens: words made of words, and Enter at the right place', findOpens],
@@ -550,4 +556,5 @@ export const CHECKS: [string, Checks][] = [
   ['joins10 places: the parts of a job', (c) => joins10(c, 'job')],
   ['joins10 places: the parts of a job in a folder without Git', (c) => joins10(c, 'plain')],
   ['joins10 places: two people on one project', (c) => joins10(c, 'two')],
+  ['differ10: what is different between two moments, as it is seen and nothing else', differ10],
 ]
