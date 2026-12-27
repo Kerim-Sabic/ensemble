@@ -7,8 +7,9 @@ import { api } from '@/lib/util'
 /** How long the place it goes to may take to be there. */
 const SOON = 900
 const box = (r: DOMRect): Record<string, string> => ({ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` })
+const stage = (): HTMLElement | null => document.querySelector<HTMLElement>('.ws-stage [data-rv-stage]')
 const place = (): DOMRect | undefined => {
-  const r = document.querySelector('.ws-stage [data-rv-stage]')?.getBoundingClientRect()
+  const r = stage()?.getBoundingClientRect()
   return r && r.width >= 200 ? r : undefined
 }
 
@@ -32,6 +33,8 @@ export function growOut(path: string | undefined): void {
     document.body.append(img)
     // Read once, so that it sets out from the card.
     img.getBoundingClientRect()
+    // The thing itself comes when the picture has landed. Both animations end by themselves: nothing can stay hidden.
+    const hidden = stage()?.animate([{ opacity: 0 }, { opacity: 0 }], ARRIVE * 1000 + 80)
     // The head over the stage may still be finding its height: the picture goes to where the place is, not where it was.
     let at = ''
     const end = performance.now() + ARRIVE * 1000 + 40
@@ -46,7 +49,11 @@ export function growOut(path: string | undefined): void {
         }
       }
       if (to && performance.now() < end) requestAnimationFrame(follow)
-      else img.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOVE * 1000, fill: 'forwards' }).finished.catch(() => undefined).finally(() => img.remove())
+      else {
+        hidden?.cancel()
+        stage()?.animate([{ opacity: 0 }, { opacity: 1 }], MOVE * 1000)
+        img.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOVE * 1000, fill: 'forwards' }).finished.catch(() => undefined).finally(() => img.remove())
+      }
     }
     follow()
   }

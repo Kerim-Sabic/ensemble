@@ -150,6 +150,14 @@ export default async function calm10(c: Ctx): Promise<void> {
   same('chat: with nothing handed out there is nothing to wait for, and nothing changes', kinds(show(plain).blocks), 'user label activity assistant turn')
   const last = [...begun, ...quiet, report('t2'), report('t3'), say('Still waiting for the others.'), turn()]
   check('chat: the last words of finished work stay, whatever they say', texts(show(last, { busy: false, fresh: false }).blocks).includes('Still waiting for the others.'))
+  // "Noted: prices with VAT" is written under the person's words and can be taken back there, during the work and after it.
+  const noted = row({ kind: 'notice', level: 'info', text: 'Noted: prices with VAT', noted: ['n1'] })
+  const has = (v: Settled, it: Item): boolean => v.blocks.some((b) => b.type === 'item' && b.item.id === it.id)
+  const [first, ...later] = begun
+  const steps = Array.from({ length: 6 }, () => tool('Bash', { input: { command: 'npm test' } }))
+  check('chat: what was noted from the person\'s words stays in view, during the work', has(show([first, noted, ...later, ...quiet, ...more], { going }), noted) && has(show([...begun, ...quiet, noted, ...more], { going }), noted))
+  const over = [first, noted, ...steps, say('It is built.'), turn(), user('And the footer'), ...steps, say('Done.'), turn()]
+  same('chat: and when the work is over and folded', [has(show(over, { busy: false }), noted), show(over, { busy: false }).blocks.some((b) => b.type === 'fold')], [true, true])
   const writes = show([...begun, ...quiet, report('t2'), say('Got it. Sti', { streaming: true })], { going })
   same('chat: a reply being written is held back, and so is the name over it', [writes.hold.size > 0, [...writes.hold.values()].every((id) => writes.blocks.some((b) => b.type === 'item' && b.item.id === id))], [true, true])
 
