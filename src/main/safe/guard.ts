@@ -212,7 +212,7 @@ export class SafeGuard {
     }
     const far = (file: string): boolean => silent.includes(path.parse(path.resolve(file)).root.toLowerCase()) || this.elsewhere(p, file)
     return {
-      ...here(), real: (file) => (this.elsewhere(p, file) ? path.resolve(file) : realPath(file)), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.temp, lies: this.lies,
+      ...here(), real: (file) => (this.elsewhere(p, file) ? path.resolve(file) : realPath(file)), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.scratch(chatId), lies: this.lies,
       asked: this.host.asked(chatId), back, keep: this.host.keep(),
       // There since this chat began, and named by a step of it: the job made it.
       made: (full) => {
@@ -241,12 +241,19 @@ export class SafeGuard {
     }
   }
 
+  /** Where files come and go: the computer's folders for that, and the one the app gives this chat's agents (saver/outside.ts), where they also build things. */
+  private scratch(chatId: string): string[] {
+    const own = path.join(this.host.dataDir, 'outside', chatId)
+    // The app made it: a link in its place is somebody's doing, and what it leads to is no scratch.
+    return samePlace(realPath(own), path.join(realPath(this.host.dataDir), 'outside', chatId)) ? [...this.temp, own] : this.temp
+  }
+
   /** Files that nothing else would bring back. `full` is followed: what a link leads to is what changes. */
   private bare(chatId: string, full: string, back: boolean): boolean {
     if (this.holder(this.host.keep(), full)) return true
     let st: fs.Stats
     try { st = fs.lstatSync(full) } catch { return false }
-    if (this.holder(this.temp, full)) return false
+    if (this.holder(this.scratch(chatId), full)) return false
     const in_ = this.holder(this.own(chatId)?.own || [], full)
     const mine = in_ && !samePlace(in_, full) ? in_ : undefined
     // Made again by itself: judged by where it lies in the project, not by what the folders above are called.
