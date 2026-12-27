@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
-import { claim, findShell, launch, lifeOf, prepare } from '../../src/main/engine/keeper'
+import { claim, findShell, launch, lifeOf, prepare, startedBy } from '../../src/main/engine/keeper'
 import { KEEPER } from '../../src/main/engine/keeper-script'
 import { limitsFor, Room } from '../../src/main/engine/room'
 import type { Runs } from '../../src/main/engine/runs'
@@ -100,6 +100,15 @@ export async function sweeps(c: Ctx): Promise<void> {
   same('runner: after a killed keeper its command is found with all it started, and nothing else is touched', sweep('500\n', '05:00'), [500, 501, 502])
   same('runner: without the number of its group nothing at all is ended', [sweep(null, '05:00'), sweep('', '05:00'), sweep('0\n', '05:00'), sweep('1\n', '05:00')], [[], [], [], []])
   same('runner: a number that belongs to somebody else since then is left alone', sweep('500\n', '00:20'), [])
+  // A Mac: one that made a group of its own and whose parent has ended is known by what was noted, unless its number is somebody else's now.
+  const at = (n: number): string => `Sun Dec 27 03:10:0${n} 2026`
+  fs.writeFileSync(path.join(dir, 'tree'), `0 0 0 ${at(0)}\n1 0 1 ${at(0)}\n2 1 0 ${at(0)}\n300 2 300 ${at(1)}\n301 300 301 ${at(1)}\n500 1 500 ${at(2)}\n501 500 500 ${at(2)}\n502 1 502 ${at(3)}\n503 502 502 ${at(3)}\n504 1 504 ${at(9)}\n`)
+  const near = `501 ${at(2)}\n502 ${at(3)}\n504 ${at(4)}\n`
+  fs.writeFileSync(path.join(run, 'near'), near)
+  same('runner: on a Mac a program whose parent has ended is found by what was noted', [sweep('500\n', '05:00'), sweep(null, '05:00')], [[500, 501, 502, 503], [501, 502, 503]])
+  const list = `${fs.readFileSync(path.join(dir, 'tree'), 'utf8').replace('500 1 500', '500 499 500')}499 1 499 ${at(2)}\n498 1 499 ${at(2)}\n505 501 500 ${at(4)}\n506 505 506 ${at(4)}\n507 1 506 ${at(4)}\n`
+  const sorted = (pid: number, notes = ''): number[] => startedBy(list, pid, notes).sort((a, b) => a - b)
+  same('runner: a hard stop without the keeper: all of its command and its groups, and nothing else', [sorted(499), sorted(499, near), sorted(777), sorted(301)], [[500, 501, 505, 506, 507], [500, 501, 502, 503, 505, 506, 507], [], []])
 }
 
 export async function rules(c: Ctx): Promise<void> {
