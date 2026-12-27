@@ -40,7 +40,7 @@ const before = fingerprint(src)
 const t0 = Date.now()
 const preview = await api.cortexImportPreview(src)
 console.log('preview', JSON.stringify({ notes: preview.notes, attachments: preview.attachments, links: preview.links, unresolvedLinks: preview.unresolvedLinks, orphans: preview.orphans, tags: preview.tags, bases: preview.bases, canvases: preview.canvases, scannedMs: preview.scannedMs, attention: preview.attention.map((a) => a.title) }))
-const { id } = api.cortexImportStart(src, dest)
+const { id } = await api.cortexImportStart(src, dest)
 while (!api.cortexImportResult(id)) {
   if (events.some((e) => e.id === id && (e.phase === 'error' || e.phase === 'cancelled'))) throw new Error('stopped: ' + JSON.stringify(events.at(-1)))
   await new Promise((r) => setTimeout(r, 50))

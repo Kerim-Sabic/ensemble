@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { FindAnswer, OwnDoc } from '@shared/find'
-import { Finder, type FindChat, type FindWorld } from './engine'
+import type { Finder, FindChat, FindWorld } from './engine'
 import type { FromFind, ToFind } from './worker'
 
 const clock = (): number => performance.timeOrigin + performance.now()
@@ -95,12 +95,12 @@ export class Find {
     w.postMessage({ op: 'close' } satisfies ToFind)
   }
 
-  private send(m: WithoutId<ToFind>): Promise<FromFind | null> {
+  private async send(m: WithoutId<ToFind>): Promise<FromFind | null> {
     clearTimeout(this.rest)
     this.rest = setTimeout(() => this.close(), this.opts.restMs ?? REST_MS)
     this.rest.unref()
     if (!this.file) {
-      const f = (this.near ??= new Finder(this.opts.dataDir))
+      const f = (this.near ??= new (await import('./engine')).Finder(this.opts.dataDir))
       return (m.op === 'know' ? f.know(m.world).then(() => ({ id: 0 })) : f.find(m.typed, m.now).then((answer) => ({ id: 0, answer }))).catch((e: Error) => ({ id: 0, error: e.message }))
     }
     return new Promise((resolve) => {

@@ -432,7 +432,7 @@ export async function laterApp(c: Ctx): Promise<void> {
     await until('it began', () => !!w.chatId && !!prog(w)?.heard.length)
     const chat = chatOf(w)
     const inside = path.join(w.copy!.path, 'web')
-    same('later: with nobody here it begins: in a copy of its own on a branch of its own, on the account with something to lose', [w.state, w.account, path.resolve(chat.cwd) === path.resolve(inside), git(inside, 'branch', '--show-current') === w.copy!.branch, git(shop, 'branch', '--show-current')], ['working', one.id, true, true, 'main'])
+    same('later: with nobody here it begins: in a copy of its own on a branch of its own, on the account with something to lose', [w.state, w.account, fs.realpathSync(chat.cwd) === fs.realpathSync(inside), git(inside, 'branch', '--show-current') === w.copy!.branch, git(shop, 'branch', '--show-current')], ['working', one.id, true, true, 'main'])
     same('later: alone, with “You decide” and never more than “Auto”', [hub.teamOf(chat).map((a) => a.id), chat.youDecide, chat.permission === 'auto' || chat.permission === 'edits'], [[one.id], true, true])
     check('later: the agent hears whose wish it is, that nobody is here, and the words themselves', /<wish>/.test(prog(w).heard[0]) && /<away>/.test(prog(w).heard[0]) && prog(w).heard[0].includes('Add a page with the opening hours.'))
     await until('it is handed over', () => !!hub.engine.jobOf(chat.id)?.away)

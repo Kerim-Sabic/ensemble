@@ -26,7 +26,6 @@ export interface HuntHost {
 /** As far back as a pass is looked for. */
 const BACK_MS = 7 * 86_400_000
 /** What the agent types in `run` to have it looked for. */
-export const FIND = /^\s*find-change\s+(\S[\s\S]*)$/
 
 const mid = (l: number[]): number | undefined => (l.length ? l.sort((a, b) => a - b)[l.length >> 1] : undefined)
 

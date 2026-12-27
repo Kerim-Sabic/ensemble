@@ -6,6 +6,8 @@ import { redact } from './trace'
 
 /** At most this often is the check run, and for this long. */
 export const MOST_RUNS = 8
+/** What an agent writes to have it looked for. */
+export const FIND = /^\s*find-change\s+(\S[\s\S]*)$/
 export const MOST_MS = 10 * 60_000
 
 // ───────────── is it the same failure ─────────────

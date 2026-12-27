@@ -55,6 +55,7 @@ import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, r
 import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
+import type { Culprit } from '@shared/culprit'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { taskProfile, taskRoute, type TaskProfile } from '@shared/taskfit'
@@ -129,7 +130,6 @@ import { Side, SIDE_NO, SIDE_TOOLS } from './side'
 import { asideMessage, lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
 import { Asides } from './aside'
 import { planFrom } from '@shared/plan'
-import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
 import { Tuner, demoTuned } from './tuner'
@@ -150,7 +150,6 @@ import { previewFile } from './deliverable-preview'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
 import { askCodexOnce } from './providers/codex'
 import { CodexLiveRuntime } from './providers/codex-live'
-import { DemoRuntime, demoChanges, demoDiff, demoWatchAnswer, demoWatchPage, demoWorktreeWork } from './providers/demo'
 import { OperatorRuntime } from './providers/operator'
 import { OperatorService } from './operator/service'
 import { createDemoOperatorEngine } from './operator/demo'
@@ -196,7 +195,6 @@ import { Engine } from './engine'
 import type { AskNow, ChatNow, EngineHost } from './engine/part'
 import { leaveCheck } from './engine/leave-check'
 import { clock as jobClock, pace } from './engine/resume'
-import { hunt, knownOf } from './culprit/hunt'
 import { Repairs } from './repair'
 import { Points } from './engine/points'
 import { Runs } from './engine/runs'
@@ -1138,7 +1136,7 @@ export class Hub implements SessionHost {
       cwdOf: (id) => this.chats.get(id)?.cwd,
       button: (id, signal) => pressByClock(this.buttons, id, signal),
       github: new Github(host.demo),
-      ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
+      ...(host.demo ? { fetchText: async (url: string) => this.played.demoWatchPage(url) } : {}),
     })
     this.connectors = new ConnectorStore(this.dataDir, host.sealer, !!host.demo)
     this.grokBot = new GrokBot(path.join(this.dataDir, 'grok-bot.json'), host.sealer, !!host.demo)
@@ -1344,7 +1342,11 @@ export class Hub implements SessionHost {
     this.emit({ type: 'chat', chat })
   }
 
+  /** The scripted team of the demo, which nobody else has to read (200 kB of our own code). There once the hub has started. */
+  private played!: typeof import('./providers/demo') & typeof import('./providers/demo-side')
+
   async start(): Promise<void> {
+    if (this.host.demo) this.played = { ...await import('./providers/demo'), ...await import('./providers/demo-side') }
     try {
       await this.toolServer.start()
     } catch {
@@ -2842,7 +2844,7 @@ export class Hub implements SessionHost {
     // The model this conversation runs on, so a later task on another model can start fresh instead (freshStart).
     this.convModel.set(session.key, options.model || 'default')
     this.convChosen.set(session.key, account.model || '')
-    if (this.host.demo) return new DemoRuntime(options, isLead)
+    if (this.host.demo) return new this.played.DemoRuntime(options, isLead)
     if (account.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
     if (account.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir), accountDirs: this.accounts.accounts.flatMap((a) => (a.configDir ? [a.configDir] : [])) })
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
@@ -2984,7 +2986,7 @@ export class Hub implements SessionHost {
       side: { tools: SIDE_TOOLS, web: !gated && (!key || trusted), ...(key && !trusted ? { within: [chat.cwd, ...this.worktreeDirs(chat, lead)] } : {}) },
       host,
     }
-    if (this.host.demo) return new DemoSide(options)
+    if (this.host.demo) return new this.played.DemoSide(options)
     if (lead.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
     if (lead.provider === 'grok') return new GrokRuntime({ ...options, executable: findGrok(this.dataDir), accountDirs: this.accounts.accounts.flatMap((a) => (a.configDir ? [a.configDir] : [])) })
     if (lead.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
@@ -5352,7 +5354,7 @@ ${task.brief}`.slice(0, 3000)
     if (this.host.demo) {
       await new Promise((r) => setTimeout(r, demoTime(400, true)))
       if (signal.aborted) throw new Error('Cancelled.')
-      return { text: demoWatchAnswer(prompt), model: 'demo light model' }
+      return { text: this.played.demoWatchAnswer(prompt), model: 'demo light model' }
     }
     const a = this.accounts.get(accountId)
     if (!a) throw new Error('That account is not there any more.')
@@ -8128,13 +8130,13 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Which change broke a check, tried out in a copy (src/main/culprit). */
-  private hunt(chat: Chat, who: Account, what: { command: string; cwd?: string }, signal?: AbortSignal): ReturnType<typeof hunt> {
-    return hunt({
+  private hunt(chat: Chat, who: Account, what: { command: string; cwd?: string }, signal?: AbortSignal): Promise<Culprit | { no: string }> {
+    return import('./culprit/hunt').then(({ hunt }) => hunt({
       data: this.dataDir, engine: this.engine, storage: () => this.storage, undo: () => this.undo,
       records: async (id, from) => (await this.tracer.recent(id, from)).recs,
       asked: (c) => this.sessionsOf(c.id).flatMap((s) => s.items.filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent && !i.copyOf)).sort((a, b) => a.ts - b.ts),
       title: (id, row) => this.undoTitle(id, row),
-    }, chat, who, what, signal)
+    }, chat, who, what, signal))
   }
 
   /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
@@ -10148,7 +10150,7 @@ ${task.brief}`.slice(0, 3000)
 
   async folderChanges(chatId: string): Promise<FolderChanges> {
     const chat = this.need(chatId)
-    if (this.host.demo) return demoChanges(this.tasksOf(chatId).filter((t) => t.status === 'done').length)
+    if (this.host.demo) return this.played.demoChanges(this.tasksOf(chatId).filter((t) => t.status === 'done').length)
     const root = (await git(chat.cwd, ['rev-parse', '--show-toplevel']))?.trim()
     if (!root) return { repo: false, files: [] }
     const [branch, status, tracked] = await Promise.all([
@@ -10315,7 +10317,7 @@ ${task.brief}`.slice(0, 3000)
     if (this.engine.holdMerge(task)) task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` and goes into the joined result by itself once its checks pass. Do not merge it.`
     else task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
     // The scripted team edits nothing: in the demo, its work is written into the worktree here, so the review has something real to show.
-    if (this.host.demo && !task.parallel && !this.engine.holdMerge(task)) void demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
+    if (this.host.demo && !task.parallel && !this.engine.holdMerge(task)) void this.played.demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
   }
 
   /** The team's speed in this chat. An agent in the middle of a reply changes with its next one. */
@@ -10613,7 +10615,7 @@ ${task.brief}`.slice(0, 3000)
 
   async fileDiff(chatId: string, rel: string): Promise<string> {
     const chat = this.need(chatId)
-    if (this.host.demo) return demoDiff(rel)
+    if (this.host.demo) return this.played.demoDiff(rel)
     const root = (await git(chat.cwd, ['rev-parse', '--show-toplevel']))?.trim()
     if (!root) return ''
     const full = path.resolve(root, rel)
@@ -11087,7 +11089,7 @@ ${task.brief}`.slice(0, 3000)
         const w = at(who)
         return w ? this.hunt(w.chat, w.a, what, signal) : Promise.resolve({ no: 'This agent is not in the chat any more.' })
       },
-      passedBefore: async (who, command) => knownOf(await this.tracer.recent(who.chatId, Date.now() - 86_400_000).then((r) => r.recs), command).passedAt,
+      passedBefore: async (who, command) => (await import('./culprit/hunt')).knownOf(await this.tracer.recent(who.chatId, Date.now() - 86_400_000).then((r) => r.recs), command).passedAt,
       waitsFor: (who, what) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.inform({ waitsFor: what.length ? what : undefined }),
       runtime: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.program ?? null,
       begin: (chatId, taskId, note) => {

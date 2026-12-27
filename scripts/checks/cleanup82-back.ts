@@ -243,7 +243,7 @@ export default async function (c: Ctx): Promise<void> {
       sh(p, 'add', '-A')
       sh(p, 'commit', '-q', '-m', 'many')
       const bundle = path.join(root, 'child.mjs')
-      execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/cleanup81-child.ts'), '--platform', 'node', '--format', 'esm', '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+      execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/cleanup81-child.ts'), '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
       let real = 0
       for (const [i, after] of [20, 60, 120, 200, 320, 500].entries()) {
         const bare = i % 2 === 1
