@@ -15,7 +15,9 @@ import { createWorktree } from '../../src/main/worktrees'
 import type { Account, Chat, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
-const root = path.join(os.tmpdir(), `ensemble-auto-join10-${process.pid}`)
+let root = ''
+/** Every app begun here ends here, also when a check stops early: an open file would hold the folder. */
+const hubs = new Set<Hub>()
 const git = (cwd: string, ...a: string[]): string => execFileSync('git', ['-c', 'user.name=Demo', '-c', 'user.email=demo@localhost', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const read = (...p: string[]): string => fs.readFileSync(path.join(...p), 'utf8').replace(/\r/g, '')
 const has = (...p: string[]): boolean => fs.existsSync(path.join(...p))
@@ -66,6 +68,7 @@ class Fake implements AgentRuntime {
 
 async function start(name: string, does: (s: AgentSession, text: string) => string | null): Promise<Hub> {
   const hub = new Hub({ dataDir: path.join(root, `${name}-data`), version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {}, engine: true })
+  hubs.add(hub)
   hub.buildRuntime = (s: AgentSession) => new Fake(s, does)
   await hub.start()
   for (const a of await hub.accounts.discover()) if (a.signedIn) hub.accounts.add({ name: a.suggestedName, provider: a.provider, configDir: a.configDir })
@@ -76,6 +79,7 @@ async function start(name: string, does: (s: AgentSession, text: string) => stri
 const matesOf = (hub: Hub, chat: Chat): Account[] => hub.accounts.accounts.filter((a) => a.enabled && a.id !== hub['lead'](chat)!.id && a.provider !== 'gemini' && a.provider !== 'operator' && a.provider !== 'grok')
 
 export default async function join10(c: Ctx, only = ''): Promise<void> {
+  root = path.join(os.tmpdir(), `ensemble-auto-join10-${process.pid}-${only || 'all'}`)
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   fs.mkdirSync(root, { recursive: true })
   const was = console.error
@@ -89,6 +93,8 @@ export default async function join10(c: Ctx, only = ''): Promise<void> {
     if (!only || only === 'twice') await twice(c)
   } finally {
     console.error = was
+    for (const h of hubs) await h.dispose().catch(() => undefined)
+    hubs.clear()
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }) } catch { /* the next run takes it away */ }
   }
 }
@@ -182,6 +188,7 @@ async function twelve(c: Ctx): Promise<void> {
   same('join: "Take it" brings all of it onto the person’s branch, and leaves their own changes alone', [yes.ok, job().state, has(repo, 'part12.txt'), read(repo, 'sign.txt'), read(repo, 'menu.txt').split('\n')[1], git(repo, 'status', '--porcelain')], [true, 'taken', true, 'open\n', 'middle, 1, 3, 6, 9', before[1]])
   check('join: the joined copy is gone, and each task says that it is in', !has(j.result!.copy) && hub.tasksOf(chat.id).every((t) => t.worktree?.state === 'merged'))
   await hub.dispose()
+  hubs.delete(hub)
 }
 
 /** The app ends between any two steps of a join. */
@@ -300,6 +307,7 @@ async function twice(c: Ctx): Promise<void> {
   const row = hub['learning']['data'].recent.find((r: { key: string }) => r.key.endsWith(task().id)) as { attempts: Record<string, { run?: string }> } | undefined
   c.check('join: checks that fail twice on the same part take it one model up, and the work counts against the model below, not for the one above', runs.length === 3 && runs[1] === runs[0] && runs[2] !== runs[1] && task().escalated === true && row?.attempts.Sonnet?.run === 'fail' && row?.attempts.Opus?.run !== 'pass', JSON.stringify([runs, task().modelWhy, row?.attempts]))
   await hub.dispose()
+  hubs.delete(hub)
 }
 
 async function stopAndTurns(c: Ctx): Promise<void> {
@@ -327,7 +335,7 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   const mates = matesOf(hub, chat)
   hub['assign'](chat, lead, { to: mates[0].name, title: 'Build the page', brief: 'Build the page code.', worktree: true })
   const job = (): NonNullable<ReturnType<typeof hub.engine.jobOf>> => hub.engine.jobs.lastOf(chat.id)!
-  await c.until('the check runs', () => !!job()?.result && has(job().result!.copy, 'running.txt'), 60_000)
+  await c.until('the check runs', () => !!job()?.result && has(job().result!.copy, 'running.txt'), 60_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([hub.tasksOf(chat.id).map((t) => [t.status, t.worktree?.path, t.result]), job()?.state, job()?.parts, job()?.log, hub.engine.runs?.room()])}`) })
   const tip = git(repo, 'rev-parse', job().result!.branch)
   const t0 = Date.now()
   await hub.stop(chat.id)
@@ -342,4 +350,5 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   await c.until('all are done', () => hub.tasksOf(other.id).length === 5 && hub.tasksOf(other.id).every((t) => t.status === 'done'), 30_000)
   check('join: without git the ones that write take turns, and one that only reads does not wait for them', most <= 2, `${most} at once`)
   await hub.dispose()
+  hubs.delete(hub)
 }
