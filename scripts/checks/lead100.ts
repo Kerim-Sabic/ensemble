@@ -36,14 +36,15 @@ export default async function lead100(c: Ctx): Promise<void> {
   // ───────────── what starts lower ─────────────
   for (const t of [
     'npm test is red since yesterday, can you find out why and fix it?', 'Fix the failing test in cart.test.ts', 'Write an email to my team about the offsite',
-    'Please write a letter to my landlord. The heating has been broken since 3 December.', 'I need the revenue per month and branch as a table in summary.csv, from orders.csv. Can you?',
-    "Some customers get the same reminder mail twice. Why does that happen? Please don't change anything yet.", 'Please add tags to the notes, in the api and on the command line. The tests should stay green, add some for it.',
-    'What is the difference between let and const?', 'Calculate the average of the numbers in data.csv',
+    'Please write a letter to my landlord. The heating has been broken since 3 December.', 'Please add tags to the notes, in the api and on the command line. The tests should stay green, add some for it.',
   ]) check(`lead100: starts on the mid-sized model: ${t.slice(0, 44)}`, !!easyStart(t), easyStart(t))
   for (const t of [
     'Why does the app crash when I open settings?', 'Some customers get the same reminder mail twice. Why does that happen?', 'Can you make me a website, one page, for my bicycle workshop?',
     'Which database should we use for chat history?', 'Delete all old backups', 'Write me a contract with my landlord', 'Refactor the whole session handling', 'The login button does nothing',
     'Write a function that parses dates', 'Research the best laptops for students', 'It is slow sometimes, fix the failing test', 'Hello',
+    // Compared, and the strong model's answer was liked better; or never compared.
+    'I need the revenue per month and branch as a table in summary.csv, from orders.csv. Can you?', 'Calculate the average of the numbers in data.csv', 'What is the difference between let and const?',
+    "Some customers get the same reminder mail twice. Why does that happen? Please don't change anything yet.", "npm test is red, why? Don't change anything yet.",
   ]) same(`lead100: starts on the usual one: ${t.slice(0, 44)}`, easyStart(t), null)
   for (const t of ['Thanks! And what were our three best products in November?', 'Good, but shorter please, and leave out the baby.', 'now make it bold', 'ok', 'Write a reply to that e-mail too'])
     same(`lead100: stays where it is: ${t.slice(0, 40)}`, outgrown(t), null)
@@ -52,7 +53,7 @@ export default async function lead100(c: Ctx): Promise<void> {
   const past = (n: number, fell: number): Any[] => Array.from({ length: n }, (_, i) => ({ createdAt: i, leadOn: { on: i < fell ? 'up' : 'mid', why: 'x', ...(i < fell ? { fell: true } : {}) } }))
   same('lead100: where such chats keep falling short, none starts lower any more', [startsPay([]), startsPay(past(20, 4)), startsPay(past(20, 6)), startsPay(past(20, 7)), startsPay(past(5, 5))], [true, true, true, false, false])
 
-  same('lead100: only a chat that starts lower is told what to look at once more, and a plain question is not', [undefined, { on: 'up', why: 'x' }, { on: 'mid', why: 'a plain question' }, { on: 'mid', why: 'a fault a test shows' }].map((x) => !!careNote(x as Any)), [false, false, false, true])
+  same('lead100: only a chat that starts lower is told what to look at once more', [undefined, { on: 'up', why: 'x' }, { on: 'mid', why: 'a fault a test shows' }].map((x) => !!careNote(x as Any)), [false, false, true])
 
   // ───────────── in the hub ─────────────
   const { hub } = await c.freshHub('lead100')

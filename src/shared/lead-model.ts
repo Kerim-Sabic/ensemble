@@ -1,7 +1,8 @@
-// Which model the lead starts a chat on when the person left that to the app (10.0). A plain request, one the
-// mid-sized model did as well as the strong one for a blind judge, starts there: a letter, figures from a table, a
-// failing test, a change its tests show, a question. Looks, whole things to be made, a cause to be found and repaired
-// without a test, and anything costly start on the strong one.
+// Which model the lead starts a chat on when the person left that to the app (10.0). Only what the mid-sized model did
+// as well as the strong one for a blind judge starts there: a text to write, a fault a test shows, a change its tests
+// show. Figures from a table (the judge liked the strong model's better in 6 of 8 comparisons, never the other's) and
+// causes to be found (6 of 12, once the other's) start on the strong one, and so do looks, whole things to be made,
+// anything costly, and whatever was not compared.
 // The other way there is only up: at the first sign that it is more than that, the chat goes on with the strong
 // model and stays there, because every change of model writes the whole conversation anew.
 import type { Chat } from './types'
@@ -20,8 +21,6 @@ export interface LeadStart {
 /** A letter about a broken heating is a letter, whatever its words sound like. */
 const PROSE = /^(?:(?:please|hi|hey|hello|can you|could you|would you|help me|i need you to|i(?:'d| would) like you to|molim te|bitte)[,!]?\s+)*(?:write|draft|reword|rephrase|shorten|proofread|translate|summari[sz]e|napi[sš]i|prevedi|sa[zž]mi|schreib\w*|übersetz\w*)\b[^.\n]{0,60}\b(?:letter|e-?mail|message|reply|answer|note|text|paragraph|invitation|speech|toast|summary|post|caption|pismo|mail|poruk\w+|odgovor|brief|nachricht)\b/i
 const CODE = /```|\b(?:function|class|component|endpoint|api|script|module|repo(?:sitory)?|commit|pull request|readme|changelog|documentation)\b/i
-/** The cause is not known yet: finding it is the hard part, unless a test says when it is found. */
-const CAUSE = /\b(?:why|how come|cause|reason|za[sš]to|warum|weshalb)\b/i
 /** A mistake here costs a right or somebody's health. */
 const GRAVE = /\b(?:contracts?|legal(?:ly)?|lawsuit|court|medical|medicines?|dosage|diagnosis|ugovor\w*|tu[zž]b\w*|lijek\w*|vertr[aä]g\w*|klage)\b/i
 /** "That's wrong" in German, beside what CORRECTION knows. */
@@ -36,13 +35,7 @@ export function easyStart(text: string, p: TaskProfile = taskProfile(text)): str
   if (more(text, p)) return null
   if (PROSE.test(text) && !CODE.test(text)) return 'a text to write'
   if (p.kind === 'writing') return CODE.test(text) ? null : 'a text to write'
-  if (p.kind === 'analysis') return 'figures to work out'
-  if (p.kind === 'bug' || p.kind === 'question') {
-    if (p.objective) return p.size === 'small' ? 'a fault a test shows' : null
-    // Nothing is to be changed yet: what it finds is read by the person first.
-    if (p.kind === 'question' && p.noEdit) return 'a question, with nothing to be changed'
-    return p.kind === 'question' && p.about !== 'bug' && !CAUSE.test(text) ? 'a plain question' : null
-  }
+  if (p.kind === 'bug' || p.kind === 'question') return p.objective && !p.noEdit && p.size === 'small' ? 'a fault a test shows' : null
   if (p.kind === 'build' && p.coding && p.objective) return 'a change its tests show'
   return null
 }
@@ -52,7 +45,7 @@ export function outgrown(text: string, p: TaskProfile = taskProfile(text)): stri
   if (CORRECTION.test(text) || WRONG.test(text)) return 'the last answer was not right'
   if (p.kind === 'talk' || p.kind === 'resume') return null
   if (PROSE.test(text) && !CODE.test(text) && !p.risky && !GRAVE.test(text)) return null
-  if (more(text, p) || ['design', 'research', 'technical', 'review'].includes(p.kind)) return 'this asks for more than the chat began with'
+  if (more(text, p) || ['design', 'research', 'technical', 'review', 'analysis'].includes(p.kind)) return 'this asks for more than the chat began with'
   if (p.kind === 'build' && p.size !== 'small' && !(p.coding && p.objective)) return 'this asks for more than the chat began with'
   if ((p.kind === 'bug' || p.about === 'bug') && !p.objective && !p.noEdit) return 'a cause has to be found'
   return null
@@ -72,7 +65,7 @@ If something is theirs to decide, end with it.
 </way-of-working>
 
 `
-export const careNote = (on: LeadStart | undefined): string => (on?.on === 'mid' && on.why !== 'a plain question' ? CARE : '')
+export const careNote = (on: LeadStart | undefined): string => (on?.on === 'mid' ? CARE : '')
 
 /** How many of the latest chats that started lower are looked at, and how many may have fallen short. */
 const LAST = 20, ENOUGH = 5, SHARE = 0.3
