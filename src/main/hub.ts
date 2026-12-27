@@ -58,6 +58,7 @@ import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { taskProfile, taskRoute, type TaskProfile } from '@shared/taskfit'
+import { LeadStarts } from './lead-start'
 import { requestScope, scopeFilm, scopeNote } from '@shared/request-scope'
 import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
@@ -1176,6 +1177,7 @@ export class Hub implements SessionHost {
       },
       unattended: (chat) => this.guard.unattended(chat),
       changed: (chat) => {
+        if (chat.repair?.state === 'active') this.leadStarts.up(chat, 'a check did not pass', true)
         this.saveChats()
         this.emit({ type: 'chat', chat })
       },
@@ -2753,6 +2755,26 @@ export class Hub implements SessionHost {
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
 
+  /** The lead's model where it was left to the app. */
+  readonly leadStarts = new LeadStarts({
+    settings: () => this.settings,
+    chats: () => this.chats.values(),
+    held: (chat) => !!this.ultraOf(chat) || !!chat.watchId || chat.goal?.status === 'active' || this.guard.unattended(chat),
+    strong: (a) => {
+      const usual = this.choices(a).find((m) => m.isDefault) || this.modelAt(a, 'strong')
+      const mid = this.modelAt(a, 'mid')
+      return usual && mid && tierOfModel(mid.value) === 'mid' && TIER_ORDER.indexOf(tierOfModel(usual.value) || 'light') < TIER_ORDER.indexOf('mid') ? usual.label : null
+    },
+    lead: (chat) => this.lead(chat),
+    renew: (chat, a, line) => {
+      const s = this.sessions.get(`${chat.id}:${a.id}`)
+      if (!s) return
+      s.recycle()
+      s.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: line })
+    },
+    save: () => this.saveChats(),
+  })
+
   // ----- a question on the side (src/main/side.ts) -----
 
   readonly side = new Side({
@@ -3106,6 +3128,7 @@ export class Hub implements SessionHost {
     // The words of a second look (circleWords) promise nothing.
     w.watch.marked(c, !c.still || !!from)
     w.told++
+    if (this.lead(session.chat)?.id === session.account.id) this.leadStarts.up(session.chat, 'it was going in circles', true)
     session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: circleLine(c, session.account.name, { asker: from?.asker.name, other: other?.name }) })
     if (!from) return
     const asker = this.session(session.chat, from.asker)
@@ -3276,6 +3299,12 @@ export class Hub implements SessionHost {
     let tier = advice?.tier
     let why = advice?.why
     let effort = advice?.effort
+    // A chat that began with something plain (src/main/lead-start.ts). An account short of allowance may be lower still.
+    if (depth === 0 && chat.leadOn?.on === 'mid' && a.provider === 'claude' && !this.ultraOf(chat) && this.settings.economy !== 'quality' && (!tier || TIER_ORDER.indexOf(tier) < TIER_ORDER.indexOf('mid'))) {
+      tier = 'mid'
+      effort = undefined
+      why = `Enough for this: ${chat.leadOn.why}. The chat goes on with the stronger model as soon as it is not`
+    }
     // In Ultra nobody is stepped down to save allowance: an agent whose model was not named runs the best its account can afford.
     const usualCap = this.ultraOf(chat) ? null : this.capFor(depth)
     // Depth alone is insufficient evidence for a lightweight model on a
@@ -4644,7 +4673,7 @@ ${task.brief}`.slice(0, 3000)
     // The same path can hold another version after an update.
     const exe = real ? findClaude(this.settings.claudePath) : null
     try { if (exe) program = `${exe}:${fs.statSync(exe).mtimeMs}` } catch { /* gone: Send says what is wrong */ }
-    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program])
+    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program, chat.leadOn?.on])
   }
 
   private spareStamp(session: AgentSession): string {
@@ -4713,6 +4742,7 @@ ${task.brief}`.slice(0, 3000)
     const first = !chat.sessions[account.id]?.providerSessionId && !session.items.length
     const coding = light === 'follow' ? session.hasCodingRuntime
       : !run && plain && !!text && ((first && !!taskProfile(text).coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
+    if (first) this.leadStarts.first(chat, account, text, !run && plain && !!text)
     return session.prepare({ run, coding })
   }
 
@@ -4982,6 +5012,8 @@ ${task.brief}`.slice(0, 3000)
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
+    if (toLead && first) this.leadStarts.first(chat, account, text, plainAuto && !jsonOnly, fit)
+    else if (toLead && !control) this.leadStarts.next(chat, text, !!goalIn || (!!mode && !['quick', 'direct', 'plan'].includes(mode)))
     // Start small and stay there across adjacent coding turns. Once the full
     // instructions are in history, switching back only invalidates the cache.
     const coding = plainAuto && ((first && !!fit.coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
