@@ -638,8 +638,9 @@ export class Hub implements SessionHost {
 
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
-    this.engine = new Engine(!!host.engine, this.engineHost())
-    if (host.engine) this.engine.use({ runs: new Runs(this.engine) })
+    // ENSEMBLE_ENGINE=all: the older checks with the engine on, to see that it stays out of their way.
+    this.engine = new Engine(!!host.engine || (!!host.demo && process.env.ENSEMBLE_ENGINE === 'all'), this.engineHost())
+    if (this.engine.on) this.engine.use({ runs: new Runs(this.engine) })
     this.ledger = new UsageLedger(this.dataDir)
     this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
@@ -5698,7 +5699,7 @@ ${task.brief}`.slice(0, 3000)
       const pre = { text: left.map((w) => w.text + '\n\n').join(''), itemIds: left.flatMap((w) => w.itemIds) }
       x.enqueue({
         kind: said ? 'user' : 'team',
-        text: `${this.recoveryNote(chat, true, extra)}\n\n${pre.text}${parts.join('\n\n')}`.trimEnd() + tail,
+        text: `${this.catchUp(chat, x.account)}${this.recoveryNote(chat, true, extra)}\n\n${pre.text}${parts.join('\n\n')}`.trimEnd() + tail,
         images: [...images, ...(said?.images || [])],
         origin: said ? { kind: 'human' } : { kind: 'peer', name: 'Ensemble' },
         itemIds: [...pre.itemIds, ...inputIds, ...(said ? [said.item.id] : [])],
@@ -6613,7 +6614,7 @@ ${task.brief}`.slice(0, 3000)
       return
     }
     // The new lead has read what it was told when it took over, and what was passed on to it.
-    if (chat.leadIn && ev.status === 'done' && this.lead(chat)?.id === session.account.id) {
+    if (chat.leadIn && !chat.handoff && ev.status === 'done' && this.lead(chat)?.id === session.account.id) {
       delete chat.leadIn
       this.saveChats()
       for (const t of this.tasksOf(chat.id)) if (t.unsaid && t.from === session.account.id && !session.items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id)) {
