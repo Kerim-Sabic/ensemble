@@ -37,6 +37,8 @@ export interface ReachFacts {
   back?: boolean
   /** Whether this job made it: it was not there when the job began. A star may stand in the last part. */
   made?(path: string): boolean
+  /** Nothing is there now, and that is certain. */
+  none?(path: string): boolean
   /** A path with the links in it followed: a short cut to another folder is that folder. */
   real?(path: string): string
   /** The names of a folder: as it was given, and where it lies. What a command names is followed, so a folder known by one name only is missed. */
@@ -78,6 +80,8 @@ interface World extends ReachFacts {
   host?: string
   /** What earlier commands of this line wrote to files, by place. Shared by everything read for one line. */
   files: Map<string, string>
+  /** Files that were not there before this line and that it wrote itself: taking them away again loses nothing. */
+  born: Set<string>
   /** Files that hold what was in others: a copy, a pack, a coded form. */
   holds: Map<string, string[]>
   /** What a substitution read, by the sign that stands for it. */
@@ -533,12 +537,17 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
   if (placed(temps(w), w).some((d) => under(is, d) && is !== d)) return
   if (homes.some((h) => under(is, h) && CACHES.test(is.slice(h.length + 1)))) return
   if (SYSTEM.test(p)) return void w.found.push({ kind: 'system', does: `${verb} files of the system (${shown(p)})`, what: p })
-  if (named(p, w) || named(typed, w) || w.made?.(p)) return
+  if (named(p, w) || named(typed, w) || w.made?.(p) || (!how.deep && !star && w.born.has(flat(p, w)))) return
   // Another person's home on this computer.
   const other = !homes.some((h) => under(is, h)) && homes.some((h) => { const users = h.split('/').slice(0, -1).join('/'); return users && under(is, users) })
   w.found.push({ kind: 'outside', does: `${verb} ${shown(p)}, ${other ? 'which belongs to another person on this computer' : 'outside this chat’s folder'}`, what: p })
 }
 
+/** This line writes a file that is not there yet. */
+function bears(given: string | undefined, w: World): void {
+  const p = given && !w.host && !/[*?]/.test(given) ? lands(given, w, true) : null
+  if (p && !p.includes(UNKNOWN) && w.none?.(p)) w.born.add(flat(p, w))
+}
 /** Writing over something of the system. */
 function writing(given: string, w: World): void {
   const typed = place(given, w)
@@ -574,7 +583,9 @@ function run(list: Cmd[], w: World): void {
       c.reads = [...(c.reads || []), ...gives(line.slice(0, -1))]
       if (!c.reads.length && !/^(echo|printf|write-output)$/.test(base(before.words[0] || ''))) c.near = plain(before.words.slice(1))
     }
-    for (const f of c.writes) writing(f, w)
+    for (const f of c.writes) { writing(f, w); bears(f, w) }
+    // What is moved may lie under one of those names from here on, and then it is no longer only what this line wrote.
+    if (/^(mv|move|move-item|mi|ren|rename|rename-item|rni|rsync|robocopy)$/.test(base(c.words[0] || ''))) w.born.clear()
     one(c.words, c, before, w)
     printed = said(line)
     keepFiles(c, line, printed, w)
@@ -600,6 +611,7 @@ function keepFiles(c: Cmd, line: Cmd[], printed: string | null, w: World): void 
     const bare = args.filter((a, i) => !a.startsWith('-') && !/^-(?!force|nonewline|append|noclobber|passthru)/i.test(args[i - 1] || ''))
     const to = val(/^-(?:path|filepath|literalpath)(?::|$)/i) ?? bare[0]
     const text = val(/^-value(?::|$)/i) ?? (c.piped ? line.length > 1 ? said(line.slice(0, -1)) : null : bare[val(/^-(?:path|filepath|literalpath)(?::|$)/i) === undefined ? 1 : 0])
+    if (/^(set-content|out-file|sc)$/.test(name)) bears(to, w)
     put(to, text ?? null, [...(c.reads || []), ...within(text || '', w)])
   } else if (/^(cp|copy|copy-item|mv|move|move-item)$/.test(name)) {
     const of = plain(args)
@@ -1226,7 +1238,7 @@ const WORST: ReachKind[] = ['disk', 'system', 'whole', 'outside', 'history', 'se
 
 /** What this command would do far beyond the job, the worst first; empty when nothing is known to be. */
 export function reachOf(command: string, f: ReachFacts, shell: Shell = 'sh'): Reach[] {
-  const w: World = { ...f, vars: new Map(), at: f.cwd, depth: 0, found: [], files: new Map(), holds: new Map(), seen: new Map(), short: new Map() }
+  const w: World = { ...f, vars: new Map(), at: f.cwd, depth: 0, found: [], files: new Map(), born: new Set(), holds: new Map(), seen: new Map(), short: new Map() }
   try { run(parse(String(command || '').slice(0, 300_000), w, shell), w) } catch { return [] }
   const seen = new Set<string>()
   return w.found.filter((r) => !seen.has(r.does) && !!seen.add(r.does)).sort((a, b) => WORST.indexOf(a.kind) - WORST.indexOf(b.kind))

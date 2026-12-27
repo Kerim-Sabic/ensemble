@@ -166,6 +166,11 @@ export class SafeGuard {
       if (name.length < 3 || !said(name)) return false
       try { return fs.lstatSync(full).birthtimeMs >= p.since } catch { return false }
     }
+    // Another computer is not even looked at: that alone would show it who is signed in here.
+    const far = (file: string): boolean => {
+      const root = path.parse(path.resolve(file)).root.toLowerCase()
+      return silent.includes(root) || (/^[\\/]{2}/.test(root) && root !== path.parse(path.resolve(p.cwd)).root.toLowerCase())
+    }
     return {
       ...here(), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.temp, lies: this.lies,
       asked: this.host.asked(chatId), back, keep: this.host.keep(),
@@ -178,11 +183,12 @@ export class SafeGuard {
           return hit.length > 0 && hit.length < 500 && hit.every((n) => born(path.join(path.dirname(full), n)))
         } catch { return false }
       },
+      none: (file) => {
+        if (far(file)) return false
+        try { fs.lstatSync(file); return false } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
+      },
       read: (file) => {
-        const root = path.parse(path.resolve(file)).root.toLowerCase()
-        if (silent.includes(root)) return null
-        // Another computer is not even looked at: that alone would show it who is signed in here.
-        if (/^[\\/]{2}/.test(root) && root !== path.parse(path.resolve(p.cwd)).root.toLowerCase()) return null
+        if (far(file)) return null
         try {
           const s = fs.statSync(file)
           return s.isFile() && s.size < 256 * 1024 ? fs.readFileSync(file, 'utf8') : null
