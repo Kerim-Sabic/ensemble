@@ -375,7 +375,9 @@ export function planMarks(cwd: string, text: string, page = { file: demoSitePage
     if (want.to) {
       const old = [m.from, m.words].filter((s): s is string => !!s).map(escape).find((s) => html.includes(`>${s}<`) || html.includes(s))
       if (old) {
-        const row = html.split('\n').find((l) => l.includes(`>${old}<`)) || html.split('\n').find((l) => l.includes(old))!
+        // What is seen: the same words in the page's title are the tab's.
+        const rows = html.split('\n').filter((l) => !l.startsWith('<title>'))
+        const row = rows.find((l) => l.includes(`>${old}<`)) || rows.find((l) => l.includes(old)) || ''
         const next = row.replace(old, () => escape(want.to!))
         html = html.replace(row, () => next)
         reworded.set(path.dirname(file), [...(reworded.get(path.dirname(file)) || []), [`>${old}<`, `>${escape(want.to)}<`]])

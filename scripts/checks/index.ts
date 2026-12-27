@@ -20,6 +20,7 @@ import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
 import modes from './modes'
+import first100 from './first100'
 import github from './github'
 import goals from './goals'
 import speed from './speed'
@@ -347,4 +348,5 @@ export const CHECKS: [string, Checks][] = [
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
+  ['first100: the first start asks one thing and ends with something real', first100],
 ]

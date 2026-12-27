@@ -85,9 +85,9 @@ export const FIRST_EXAMPLES: FirstExample[] = [
 ]
 
 const KIND: [FirstExample['key'], RegExp][] = [
-  ['invitation', /\binvit|\bbirthday|\bparty\b/i],
-  ['dinners', /\bdinners?\b|\bmeals?\b|\brecipes?\b|\bcook|\bshopping list|\bgroceries\b/i],
-  ['letter', /\bletters?\b|\blandlord\b|\bcomplain/i],
+  ['invitation', /\binvit/i],
+  ['dinners', /\bdinners\b|\bmeal plan|\bmeals\b/i],
+  ['letter', /\blandlord\b|\bheating\b/i],
 ]
 
 /** The prepared example a sentence is about. Null when none is: nobody is shown one thing as if it were the other. */

@@ -1,5 +1,5 @@
 // Signing one account in from the first-start screen: through its own program, in one press.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Account, AccountCandidate, Provider, SetupStatus } from '@shared/types'
 import { makerName } from '@shared/first'
 import { useStore } from '@/store'
@@ -18,6 +18,12 @@ export function useConnect(status: SetupStatus | null, onStatus: (s: SetupStatus
   const [busy, setBusy] = useState<Provider | null>(null)
   const [account, setAccount] = useState<string | null>(null)
   const [problem, setProblem] = useState('')
+  /** Added here for this sign-in. When it comes to nothing, it does not stay on the team as somebody who cannot work. */
+  const [added, setAdded] = useState<string | null>(null)
+
+  // Gone back while a program was still being fetched: no sign-in page opens any more.
+  const here = useRef(true)
+  useEffect(() => { here.current = true; return () => { here.current = false } }, [])
 
   const connect = async (provider: Provider): Promise<void> => {
     setProblem('')
@@ -28,6 +34,7 @@ export function useConnect(status: SetupStatus | null, onStatus: (s: SetupStatus
         const ok = await api.installClaude().catch(() => false)
         onStatus(await api.setupStatus().catch(() => status))
         if (!ok) return setProblem('Claude’s program could not be downloaded. Check the internet connection, then try again.')
+        if (!here.current) return
       }
       const s = useStore.getState()
       const mine = s.accounts.filter((a) => a.provider === provider)
@@ -37,6 +44,7 @@ export function useConnect(status: SetupStatus | null, onStatus: (s: SetupStatus
       if (!a) {
         const usual = !mine.some((x) => x.configDir === null) && !found?.some((c) => c.provider === provider && c.configDir === null && c.signedIn)
         a = await run(api.addAccount(usual || provider === 'gemini' ? { name, provider, configDir: null } : { name: `${name} ${mine.length + 2}`, provider, create: true }))
+        if (a) setAdded(a.id)
       }
       if (!a) return setProblem(`${name} could not be prepared for signing in. Try again in a moment.`)
       setAccount(a.id)
@@ -45,5 +53,11 @@ export function useConnect(status: SetupStatus | null, onStatus: (s: SetupStatus
       setBusy(null)
     }
   }
-  return { connect, busy, account, problem, leave: () => setAccount(null) }
+  const leave = (): void => {
+    setAccount(null)
+    setAdded(null)
+    if (added && useStore.getState().statuses[added]?.state !== 'ready') void run(api.removeAccount(added))
+    else if (account) void run(api.cancelLogin(account))
+  }
+  return { connect, busy, account, problem, leave }
 }

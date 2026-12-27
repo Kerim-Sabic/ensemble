@@ -63,7 +63,7 @@ export function SignIn({ ask, note, status, onStatus, found, onReady, onBack, on
         </div>
       )}
       {account && login ? (
-        <div className="onb-card mt-5 overflow-hidden">
+        <div className="first-card mt-5 overflow-hidden">
           {login.state === 'success' ? (
             <div role="status" className="flex items-center justify-center gap-2.5 px-6 py-10 text-[14px]"><Spinner /> Signed in. Starting…</div>
           ) : (
@@ -79,14 +79,14 @@ export function SignIn({ ask, note, status, onStatus, found, onReady, onBack, on
           )}
         </div>
       ) : (
-        <ul className="onb-card mt-5 list-none">
+        <ul className="first-card mt-5 list-none">
           {ROWS.map(({ p, accent, needs, size }) => {
             const way = wayOf(p, status)
             const name = makerName(p)
             const loading = busy === p && setup && setup.stage !== 'done' && setup.stage !== 'failed'
             return (
               <li key={p} className="first-row">
-                <button className="onb-task disabled:opacity-60" disabled={!!busy || status === null || found === null} onClick={() => (way === 'unsupported' ? setManual(p) : void connect(p))}>
+                <button className="first-task disabled:opacity-60" disabled={!!busy || status === null || found === null} onClick={() => (way === 'unsupported' ? setManual(p) : void connect(p))}>
                   <Orb account={{ accent }} size={28} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[14.5px] font-semibold tracking-[-0.01em]">{`Sign in with ${name}`}</span>
@@ -94,7 +94,7 @@ export function SignIn({ ask, note, status, onStatus, found, onReady, onBack, on
                       {loading ? (setup.stage === 'download' ? `Downloading its program: ${setup.pct || 0}%` : 'Setting up its program…') : `${needs}${way === 'download' && size ? ` Downloads its program first, ${size}.` : ''}`}
                     </span>
                   </span>
-                  {busy === p ? <Spinner /> : <ArrowRight aria-hidden className="onb-go size-4 shrink-0" />}
+                  {busy === p ? <Spinner /> : <ArrowRight aria-hidden className="first-go size-4 shrink-0" />}
                 </button>
                 {manual === p && way === 'unsupported' && <div className="px-4 pb-4"><Manual checking={checking} onRecheck={recheck} /></div>}
               </li>
@@ -103,8 +103,8 @@ export function SignIn({ ask, note, status, onStatus, found, onReady, onBack, on
         </ul>
       )}
       <div className={cn('mt-6 flex flex-wrap items-center justify-between gap-2')}>
-        <Button variant="ghost" onClick={onBack}><ArrowLeft className="size-4" /> Back to my sentence</Button>
-        <Button variant="ghost" onClick={onExample}>I have none of these. Show me an example</Button>
+        <Button variant="ghost" onClick={() => { leave(); onBack() }}><ArrowLeft className="size-4" /> Back to my sentence</Button>
+        <Button variant="ghost" onClick={() => { leave(); onExample() }}>I have none of these. Show me an example</Button>
       </div>
     </div>
   )

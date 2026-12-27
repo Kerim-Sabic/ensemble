@@ -13,7 +13,6 @@ import { withDemoSetup } from '../Accounts'
 import { Example } from './Example'
 import { SignIn } from './SignIn'
 import { markFirst } from './turn'
-import '../onboarding.css'
 import './first.css'
 
 type Stage = 'ask' | 'signin' | 'example'
@@ -76,7 +75,7 @@ export function First() {
     if (!text) return box.current?.focus()
     setProblem(null)
     setNote('')
-    if (!demo && !navigator.onLine) return setProblem({ text: 'This computer is not connected to the internet. Your sentence is kept. Connect, then press Make it again.', example: true })
+    if (demo ? (window as unknown as { __offline?: boolean }).__offline : !navigator.onLine) return setProblem({ text: 'This computer is not connected to the internet. Your sentence is kept. Connect, then press Make it again.', example: true })
     let id = accountId || onTeam?.id
     if (!id && !candidate) {
       if (unable) setNote(unable)
@@ -179,7 +178,7 @@ export function First() {
                   <div className="first-go">
                     <span className="first-quiet min-w-0 truncate" title={chosen || place || undefined}>
                       {chosen ? `Saved in ${tildify(chosen, home)}` : 'Saved in Documents, in a folder named Ensemble'}{' '}
-                      <button type="button" className="onb-link" disabled={!!busy} onClick={() => void pickFolder()}>Change</button>
+                      <button type="button" className="first-link" disabled={!!busy} onClick={() => void pickFolder()}>Change</button>
                     </span>
                     <Button type="submit" variant="primary" size="lg" disabled={!!busy || !ask.trim()} className="min-w-[116px]">
                       {busy ? <Spinner className="text-inverse" /> : null}{busy ? 'Starting' : 'Make it'} {!busy && <ArrowRight className="size-4" />}
@@ -189,8 +188,8 @@ export function First() {
                 <div className="first-who" role="status">
                   {busy ? <p>{busy}</p> : looking ? <p>Looking whether you are signed in to an AI on this computer…</p> : who ? (
                     <p>
-                      <strong>{who.name} does it.</strong> You are already signed in here. {who.sentence}{' '}
-                      {others.length > 1 && <button type="button" className="onb-link" aria-expanded={choosing} onClick={() => setChoosing((v) => !v)}>Use another account</button>}
+                      <strong>{who.name} does it.</strong> You are already signed in on this computer. {who.sentence}{' '}
+                      {others.length > 1 && <button type="button" className="first-link" aria-expanded={choosing} onClick={() => setChoosing((v) => !v)}>Use another account</button>}
                     </p>
                   ) : <p>{unable || 'It takes one account you may already have: Claude, ChatGPT, Gemini or Grok. You sign in after you press Make it.'}</p>}
                 </div>
@@ -203,7 +202,7 @@ export function First() {
                         <span className="font-medium text-ink">{o.name}</span> <span className="truncate text-ink-3">{o.about}</span>
                       </label>
                     ))}
-                    <button type="button" className="onb-link" onClick={() => (ask.trim() ? setStage('signin') : box.current?.focus())}>Sign in with another one</button>
+                    <button type="button" className="first-link" onClick={() => (ask.trim() ? setStage('signin') : box.current?.focus())}>Sign in with another one</button>
                   </fieldset>
                 )}
                 {problem && (
@@ -227,8 +226,8 @@ export function First() {
               </aside>
             </div>
             <footer className="first-foot">
-              {!looking && !who && <button type="button" className="onb-link" onClick={() => setStage('example')}>See an example without an account</button>}
-              {!looking && !!who && <button type="button" className="onb-link" disabled={!!busy} onClick={() => void skip()}>Start with an empty chat</button>}
+              {!looking && !who && <button type="button" className="first-link" onClick={() => setStage('example')}>See an example without an account</button>}
+              {!looking && !!who && <button type="button" className="first-link" disabled={!!busy} onClick={() => void skip()}>Start with an empty chat</button>}
             </footer>
           </>
         )}
