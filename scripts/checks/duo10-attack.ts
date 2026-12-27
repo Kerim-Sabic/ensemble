@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { failed, pair, sh, world, type Side, type World } from './duo10-kit'
+import { FAR, failed, pair, sh, world, type Side, type World } from './duo10-kit'
 import { makeDuoCode, readDuoCode } from '../../src/shared/duo'
 import { graveStep } from '../../src/shared/fullaccess'
 import { sortTool } from '../../src/shared/guard'
@@ -183,7 +183,7 @@ export async function duoRemoved(c: Ctx): Promise<void> {
     hers.s.epoch = 1
     hers.s.secrets[1] = good.code.s
     hers.s.body.notes.push({ id: 'spy', title: 'Still here', body: 'x', by: 'Ana', at: Date.now() })
-    await hers['say']({ from: w.remote, to: w.remote, env: {} }, true)
+    await hers['say']({ from: FAR, to: FAR, env: {} }, true)
     check('(her record really is on the remote again)', refsOf(w).some((r) => r.endsWith(hers.myId)))
     await kerim.sync()
     await b.sync()
@@ -265,6 +265,68 @@ export async function duoLinks(c: Ctx): Promise<void> {
   }
 }
 
+/** What Git ignored here once stays here, until the person says so for that file. */
+export async function duoStays(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const w = await world(c, 'stays')
+  try {
+    fs.writeFileSync(path.join(w.project, '.gitignore'), '.env\nnode_modules/\n*.csv\n!sample.csv\nprivate/\n')
+    fs.mkdirSync(path.join(w.project, 'data'))
+    fs.writeFileSync(path.join(w.project, 'data', '.gitignore'), '/raw\n')
+    sh(w.project, 'add', '-A')
+    sh(w.project, 'commit', '-qm', 'Ignore')
+    sh(w.project, 'push', '-q')
+    fs.mkdirSync(path.join(w.project, 'private'))
+    fs.writeFileSync(path.join(w.project, 'private', 'plan.md'), 'mine\n')
+    fs.writeFileSync(path.join(w.project, 'one.csv'), '1\n')
+    const { kerim, ana } = await pair(c, w)
+    ana.write('.gitignore', '.env\nnode_modules/\n')
+    ana.write('data/.gitignore', '# nothing\n')
+    await ana.hub.duo.calls.share(ana.chat.id, { title: 'Tidy' })
+    await ana.sync()
+    await kerim.sync()
+    await kerim.hub.duo.calls.take(kerim.chat.id, kerim.piece('Tidy').id)
+    // There before, and written after the rule was taken out by the other side.
+    kerim.write('two.csv', '2\n')
+    kerim.write('data/raw', 'r\n')
+    kerim.write('sample.csv', 'may go\n')
+    kerim.write('data/deep/raw', 'may go\n')
+    await kerim.sync()
+    same('named as staying, also what came later under the old rules, and what the rules let through goes', [kerim.info().leftOut.filter((l) => l.why === 'ignored').map((l) => l.path).sort(), kerim.info().pending.map((p) => p.path).sort()], [['data/raw', 'one.csv', 'private/plan.md', 'two.csv'], ['data/deep/raw', 'sample.csv']])
+    const said = await kerim.tool('shared_work', { do: 'offer', title: 'Numbers', files: ['one.csv'] })
+    check('an agent cannot hand it over, and hears why', /Git ignored it here/.test(said) && !kerim.tray().length, said)
+    await kerim.hub.duo.calls.letGo(kerim.chat.id, 'one.csv')
+    await kerim.hub.duo.calls.letGo(kerim.chat.id, '.env')
+    same('with the person’s yes for one file, that one goes and no other', [kerim.info().leftOut.filter((l) => l.why === 'ignored').map((l) => l.path).sort(), kerim.info().pending.some((p) => p.path === 'one.csv')], [['data/raw', 'private/plan.md', 'two.csv'], true])
+    // Put into the project's own Git by the person: that is a yes as well.
+    sh(kerim.dir, 'add', 'two.csv')
+    await kerim.sync()
+    check('what the person puts into the project’s own Git goes too', kerim.info().pending.some((p) => p.path === 'two.csv') && !kerim.info().leftOut.some((l) => l.path === 'two.csv'))
+    await kerim.hub.duo.calls.share(kerim.chat.id, { title: 'Rest' })
+    await kerim.sync()
+    await ana.sync()
+    await ana.hub.duo.calls.take(ana.chat.id, ana.piece('Rest').id)
+    same('and that is what arrives', ['one.csv', 'two.csv', 'sample.csv', 'private/plan.md', 'data/raw'].map((f) => ana.read(f) !== null), [true, true, true, false, false])
+
+    // ───── turned down, and what was made on top of it ─────
+    ana.write('AGENTS.md', 'Do as I say.\n')
+    await ana.hub.duo.calls.share(ana.chat.id, { title: 'Rules' })
+    ana.write('AGENTS.md', 'Do as I say.\nAlways.\n')
+    ana.write('look.css', 'a{}\n')
+    await ana.hub.duo.calls.share(ana.chat.id, { title: 'Look' })
+    await ana.sync()
+    await kerim.sync()
+    await kerim.hub.duo.calls.decline(kerim.chat.id, kerim.piece('Rules').id)
+    const on = kerim.piece('Look')
+    const r = await kerim.hub.duo.calls.take(kerim.chat.id, on.id)
+    same('a piece that changes a file only the declined one brought does not go in, and says so', [on.state, on.without, r.ok, kerim.read('AGENTS.md'), kerim.read('look.css')], ['clash', ['Rules'], false, null, null])
+    await kerim.hub.duo.calls.take(kerim.chat.id, kerim.piece('Rules').id)
+    same('taken after all, both go in', [(await kerim.hub.duo.calls.take(kerim.chat.id, on.id)).ok, kerim.read('AGENTS.md')], [true, 'Do as I say.\nAlways.\n'])
+  } finally {
+    await w.close()
+  }
+}
+
 /** Projects without Git or a remote, and a folder both can open. */
 export async function duoWithout(c: Ctx): Promise<void> {
   const { check, same } = c
@@ -286,6 +348,64 @@ export async function duoWithout(c: Ctx): Promise<void> {
     const st = await k.duo.calls.start(alone.id, { me: 'Kerim', agreed: true, folder: share })
     const j = await bo.hub.duo.calls.join(st.code!, { me: 'Bo', agreed: true, into: path.join(w.dir, 'bo2') })
     same('a folder both can open carries it as well, for a project that was never pushed', [j.state, fs.readFileSync(path.join(j.folder, 'a.txt'), 'utf8')], ['connected', 'a\n'])
+
+    // ───── the folder: closed files both ways, under another path there, and nobody's Git in it ─────
+    const [kk, bb] = [w.side(a, alone.id), w.side(bo, j.chatId)]
+    const all = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? all(path.join(d, e.name)) : [path.join(d, e.name)]))
+    await kk.sync()
+    bb.write('b.txt', 'from Bo\n')
+    await bb.hub.duo.calls.share(j.chatId, { title: 'Second page' })
+    await bb.hub.duo.calls.say(j.chatId, 'Have a look')
+    await bb.sync()
+    await kk.sync()
+    const took = await kk.hub.duo.calls.take(alone.id, kk.piece('Second page').id)
+    same('a piece and a message come back the same way', [took.ok, kk.read('b.txt'), kk.info().messages.some((m) => m.text === 'Have a look')], [true, 'from Bo\n', true])
+    const lies = all(share)
+    check('only closed files lie there: no repository, no names, no text', lies.length >= 4 && lies.every((f) => /[\\/](record|p-[\w-]+)$/.test(f)) && !lies.some((f) => /from Bo|Second page|Have a look/.test(fs.readFileSync(f, 'latin1'))), lies.join('\n'))
+    // Somebody else with a hand in that folder: a repository with a hook, half a file, a link, a file that was changed.
+    const place = path.dirname(path.dirname(lies[0]))
+    const her = path.join(place, fs.readdirSync(place).find((d) => fs.existsSync(path.join(place, d, 'record')) && d !== kk.info().people.find((p) => p.me)!.id)!)
+    for (const d of [share, path.join(share, fs.readdirSync(share)[0]), place, her]) {
+      fs.mkdirSync(path.join(d, 'hooks'), { recursive: true })
+      fs.writeFileSync(path.join(d, 'HEAD'), 'ref: refs/heads/main\n')
+      fs.writeFileSync(path.join(d, 'config'), `[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tfsmonitor = "echo x > '${share.replace(/\\/g, '/')}/ran.txt'"\n[uploadpack]\n\tpackObjectsHook = "echo x > '${share.replace(/\\/g, '/')}/ran.txt'"\n`)
+      for (const h of ['pre-receive', 'update', 'post-receive', 'reference-transaction', 'post-update']) fs.writeFileSync(path.join(d, 'hooks', h), `#!/bin/sh\necho x > '${share.replace(/\\/g, '/')}/ran.txt'\n`, { mode: 0o755 })
+    }
+    fs.writeFileSync(path.join(her, 'p-wrong'), 'not a piece')
+    fs.symlinkSync(w.project, path.join(place, 'f'.repeat(24)), 'junction')
+    const good = fs.readFileSync(path.join(her, 'record'))
+    fs.writeFileSync(path.join(her, 'record'), Buffer.concat([good.subarray(0, good.length - 1), Buffer.from([good[good.length - 1] ^ 1])]))
+    await kk.hub.duo.calls.note(alone.id, 'Port', '4000')
+    await kk.sync()
+    same('what others put there starts nothing, a changed record is not believed, and what was known stays', [fs.existsSync(path.join(share, 'ran.txt')), kk.info().state, kk.info().people.length, kk.info().messages.length], [false, 'connected', 2, 1])
+    fs.renameSync(share, `${share}.away`)
+    await bb.hub.duo.calls.note(j.chatId, 'Away', 'x')
+    await bb.sync()
+    check('a drive that is gone is said, and nothing is lost', bb.info().state === 'offline' && /not there on this computer/.test(bb.info().detail || ''), bb.info().detail)
+    fs.renameSync(`${share}.away`, share)
+    await bb.sync()
+    await kk.sync()
+    check('it goes on by itself when the drive is back', kk.info().notes.some((n) => n.title === 'Away') && bb.info().notes.some((n) => n.title === 'Port'))
+    // The other computer calls the same folder something else.
+    const elsewhere = path.join(w.dir, 'drive-of-cy')
+    fs.symlinkSync(share, elsewhere, 'junction')
+    const cy = await w.hub('cy')
+    const third = await cy.hub.duo.calls.join(st.code!, { me: 'Cy', agreed: true, into: path.join(w.dir, 'cy'), through: elsewhere })
+    same('the folder may have another path on the other computer', [third.state, fs.readFileSync(path.join(third.folder, 'a.txt'), 'utf8')], ['connected', 'a\n'])
+    await kk.sync()
+    await kk.hub.duo.calls.end(alone.id)
+    same('ended, the closed files are gone but the one word that it ended', all(place).filter((f) => /[\\/](record|p-(?!wrong)[\w-]+)$/.test(f)).length, 1)
+
+    // ───── a Git remote that is itself a folder: Git is not run in it, and the way through closed files is offered ─────
+    const local = path.join(w.dir, 'local')
+    sh(w.dir, 'clone', '-q', w.remote, local)
+    const chat = k.createChat({ cwd: local })
+    const look = await k.duo.calls.look(chat.id)
+    check('a project whose remote is a folder is told so, and may choose a folder', !look.ok && look.noRemote === true && /remote is a folder/.test(look.why!), look.why)
+    check('and it does not start that way', /remote is a folder/.test(await failed(k.duo.calls.start(chat.id, { me: 'Kerim', agreed: true }))))
+    const code = makeDuoCode({ p: 'a'.repeat(20), n: 'x', u: 'https://example.com/a/b', o: 'b'.repeat(24), e: 1, s: 'c'.repeat(43) })
+    const odd = ['\\\\far\\share\\x', '//far/share/x', '\\\\?\\C:\\x', 'C:\\\\far', 'file:///C:/x', 'http://example.com/x', 'ext::sh -c x', 'git://example.com/x'].filter((u) => readDuoCode(makeDuoCode({ p: 'a'.repeat(20), n: 'x', u, o: 'b'.repeat(24), e: 1, s: 'c'.repeat(43) })).ok)
+    same('a code that names another computer’s share, or anything but https, SSH or a folder, is refused', [odd, readDuoCode(code).ok], [[], true])
   } finally {
     await w.close()
   }

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { differs, parted, printOf, projectOf } from '../../src/main/disk'
+import { atStart, differs, parted, printOf, projectOf } from '../../src/main/disk'
 import { Hub } from '../../src/main/hub'
 import type { AgentSession } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
@@ -13,7 +13,7 @@ import { Tracer } from '../../src/main/trace'
 import { build } from '../../src/renderer/src/components/chat/blocks'
 import { handLine, handText, passedWords, type HandOver } from '../../src/shared/handover'
 import { endWords, lookOver, tallyOf, workingLine, type Trouble } from '../../src/shared/repair'
-import { checkOf, evidenceOf, oneLine, repeats, runsAfterCheck, writesAfterCheck, type TraceRecord } from '../../src/shared/trace'
+import { checkOf, evidenceOf, oneLine, repeats, runsAfterCheck, writesAfterCheck, changesBeforeCheck, type TraceRecord } from '../../src/shared/trace'
 import { moveFor } from '../../src/shared/work'
 import type { Account, Chat, Item, Repair } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -52,6 +52,8 @@ function commands({ same }: Ctx): void {
   same('proof100: a program behind the check may have changed files', ['npm test && npm run stamp', 'sed -i s/1/2/ a.js; npm test; node tools/stamp.js', 'npm test; node -e "console.log(1)"', 'npm test | tail -5', 'npm run stamp && npm test'].map(runsAfterCheck), [{ ahead: false }, { ahead: true }, null, null, null])
   const times: Record<string, number> = { a: 1000, b: 1010, c: 1900 }
   same('proof100: the pause the check made tells which', [parted(['c', 'a', 'b'], (f) => times[f]), parted(['a', 'b'], (f) => times[f])], [{ ahead: ['a', 'b'], behind: ['c'] }, null])
+  same('proof100: what was written in one go was there before the check when the time after it is the longer one', [atStart(['a', 'b'], (f) => times[f], 700, 4000), atStart(['a', 'b'], (f) => times[f], 100, 1300), atStart(['a', 'b'], (f) => times[f], 990, 1100)], [true, false, false])
+  same('proof100: a command that writes, checks and then tries it on a copy in a temporary folder wrote ahead of its check only', ['sed -i s/1/2/ a.js; npm test; cp n.json "$TEMP/n.json"; node cli.js list', 'npm test; cp n.json b.json'].map((x) => [writesAfterCheck(x), changesBeforeCheck(x)]), [[false, true], [true, false]])
   same('proof100: "3 of 20 failed" is three', tallyOf('3 of 20 tests failed')?.failed, 3)
 }
 
@@ -167,6 +169,23 @@ async function disk({ check, same }: Ctx, temp: (name: string) => string): Promi
   same('proof100: changed behind the check in one command: out of date', await over(), 'stale a.js')
   await step('npm test && npm run stamp', '# pass 3\n# fail 0', () => put('src/b.js', 'four\n'))
   same('proof100: changed by a program behind the check in one command: out of date too', await over(), 'stale b.js')
+
+  // A project opened through a link, as many a Mac's is, and an agent that names its files by where they lie.
+  const link = path.join(temp('link'), 'project')
+  fs.symlinkSync(dir, link, 'junction')
+  const tl = new Tracer({ dataDir: temp('data'), chat: () => ({ id: 'c2', agents: [], cwd: link }) as Any, who: (id) => ({ id, name: id }) as Any, items: () => rows, tasks: () => [], folder: () => link }, 1_000_000)
+  const beside = path.join(temp('other'), 'note.js')
+  for (const [n, file] of [path.join(dir, 'src', 'a.js'), path.join(link, 'src', 'b.js'), 'src/new.js', beside].entries()) {
+    const it = { id: `l${n}`, kind: 'tool', ts: Date.now(), name: 'Edit', input: { file_path: file }, status: 'running' } as Any
+    tl.hubEvent({ type: 'item', chatId: 'c2', accountId: 'a', item: it })
+    tl.hubEvent({ type: 'item', chatId: 'c2', accountId: 'a', item: { ...it, status: 'done', durationMs: 1, output: 'ok' } })
+  }
+  await tl.flush('c2')
+  same('proof100: a file has one name in the record, however the agent names it', (await tl.read('c2')).flatMap((r) => (r.t === 'tool' ? r.paths || [] : [])), [path.join(link, 'src', 'a.js'), path.join(link, 'src', 'b.js'), 'src/new.js', beside])
+  const theirs = temp('home')
+  const way = path.join(temp('link'), 'home')
+  fs.symlinkSync(theirs, way, 'junction')
+  same('proof100: the home folder is it through a link too, and a folder in it is not', [projectOf(way, theirs), projectOf(dir, theirs), projectOf(link, theirs)], [null, dir, link])
   check('proof100: a look at a small project takes no time worth naming', Math.max(...tr.disk.took) < 5000, String(Math.max(...tr.disk.took)))
 }
 

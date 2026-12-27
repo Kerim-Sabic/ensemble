@@ -1,7 +1,7 @@
 // The watches: each row answers at a glance what it watches, when it looks next, what the last
 // look found, and what it cost today. A row opens to its recent history.
 import { memo, useState } from 'react'
-import { ChevronRight, CirclePause, CirclePlay, Eye, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronRight, CirclePause, CirclePlay, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { UnattendedCaps, Watch, WatchOutcome } from '@shared/watches'
 import { DEFAULT_CAPS } from '@shared/watches'
 import { useStore } from '@/store'
@@ -123,18 +123,11 @@ function Limits() {
     </label>
   )
   return (
-    <div className="mb-5 rounded-[12px] bg-surface-2 px-4 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="text-[12.5px] font-medium text-ink">Daily limits</div>
-          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">{capsLine(caps)}.</div>
-        </div>
+    <div className="mt-2 px-4" data-watch-limits>
+      <div className="flex min-h-7 items-center gap-3 text-[12px] leading-snug text-ink-3">
         {/* The engine's own count when it gives one; otherwise the looks that needed a model, from the watches' runs. */}
-        <div className="shrink-0 text-right">
-          <div className="tabular text-[13px] font-semibold text-ink">
-            {used} <span className="font-normal text-ink-3">of {caps.runsPerDay}</span>
-          </div>
-          <div className="text-[11px] text-ink-4">looks used today</div>
+        <div className="min-w-0 flex-1">
+          <span className="text-ink-2">Daily limits:</span> {capsLine(caps)}. <span className="tabular whitespace-nowrap">{used} of {caps.runsPerDay} looks used today.</span>
         </div>
         {!edit && (
           <Button size="sm" variant="ghost" onClick={() => setEdit(caps)}>
@@ -143,7 +136,7 @@ function Limits() {
         )}
       </div>
       {edit && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-3">
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-3">
           {num('runsPerDay', 'Looks a day', 1000)}
           {num('runsPerAccount', 'Per account', 1000)}
           {num('keepFree', 'Keep free %', 90)}
@@ -175,7 +168,6 @@ export function WatchList({ now, repo, cwd }: { now: number; repo?: string | nul
   const sorted = [...watches].sort((a, b) => (a.status === b.status ? (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity) : a.status === 'active' ? -1 : 1))
   return (
     <div>
-      <Limits />
       {sorted.length ? (
         <ul className="divide-y divide-line overflow-hidden rounded-[12px] bg-surface shadow-card">
           {sorted.map((w) => (
@@ -183,29 +175,24 @@ export function WatchList({ now, repo, cwd }: { now: number; repo?: string | nul
           ))}
         </ul>
       ) : (
-        <div className="mx-auto mt-10 max-w-[460px] text-center">
-          <span className="mx-auto mb-4 flex size-11 items-center justify-center rounded-[14px] bg-surface-2 text-ink-3 shadow-card">
-            <Eye className="size-5" strokeWidth={1.7} />
-          </span>
-          <div className="text-[15px] font-semibold text-ink">No watches yet</div>
-          <p className="m-0 mt-1.5 text-[13px] leading-relaxed text-ink-2">
-            A watch looks at something by itself, on a schedule or when it changes, and stays silent until it finds something worth telling you.
+        <div className="rounded-[14px] bg-surface px-4 py-3.5 shadow-card" data-no-watches>
+          <p className="m-0 text-[13px] leading-relaxed text-ink-2">
+            Nothing is being watched. A watch looks at something by itself, and stays silent until it finds something worth telling you.
             {!available && ' This build does not run watches yet.'}
           </p>
-          <div className="mt-5 grid gap-2 text-left">
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <Button size="sm" variant="secondary" onClick={() => openWatchEditor()}>
+              <Plus className="size-3.5" /> New watch
+            </Button>
             {readyMade({ repo, cwd }).map((r) => (
-              <button key={r.name} onClick={() => openWatchEditor(undefined, r)} className="flex items-center gap-3 rounded-[12px] bg-surface px-3.5 py-2.5 text-left shadow-card transition-colors hover:bg-surface-2">
-                <Eye className="size-4 shrink-0 text-ink-3" strokeWidth={1.8} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-ink">{r.name}</span>
-                  <span className="block truncate text-[12px] text-ink-3">{r.why}</span>
-                </span>
-                <ChevronRight className="size-4 shrink-0 text-ink-4" />
-              </button>
+              <Button key={r.name} size="sm" variant="ghost" title={r.why} onClick={() => openWatchEditor(undefined, r)}>
+                {r.name}
+              </Button>
             ))}
           </div>
         </div>
       )}
+      <Limits />
     </div>
   )
 }

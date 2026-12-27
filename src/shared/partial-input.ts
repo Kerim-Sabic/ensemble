@@ -54,7 +54,8 @@ export class PartialInput {
   private change: { old: Grow; next: Grow } | null = null
   private before = { old: 0, next: 0 }
 
-  constructor(private name: string) {}
+  /** `hear`: the input's own texts as they come, piece by piece, by their name. */
+  constructor(private name: string, private hear?: (key: string, text: string) => void) {}
 
   push(chunk: string): void {
     for (let i = 0; i < chunk.length; ) {
@@ -124,7 +125,10 @@ export class PartialInput {
 
   private put(s: string): void {
     if (this.inText === 'key') this.key += s
-    else this.sink?.add(s)
+    else {
+      this.sink?.add(s)
+      if (this.hear && this.stack.length === 1 && !this.stack[0].list) this.hear(this.stack[0].key, s)
+    }
   }
 
   private close(): void {

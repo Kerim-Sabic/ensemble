@@ -9,9 +9,10 @@ import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
 import type { RunView } from '@shared/job'
 import { heldStep } from '@shared/command-times'
-import { Disk, parted } from './disk'
+import { Disk, atStart, parted } from './disk'
+import { below, holds } from './safe/lies'
 import { goesTo } from '@shared/check-id'
-import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, runsAfterCheck, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, changesBeforeCheck, runsAfterCheck, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -475,9 +476,16 @@ export class Tracer {
   }
   private libraries = new Map<string, string>()
 
+  /** A file has one name in the record: below the chat's folder as it was opened, also when the agent names it by where it lies. */
+  private named(chatId: string, agent: string, p: string): string {
+    const dir = path.isAbsolute(p) ? this.host.folder?.(chatId, agent) : null
+    const rel = dir && !holds(dir, p) ? below(dir, p) : null
+    return rel ? path.join(dir!, rel) : p
+  }
+
   private tool(chatId: string, agent: string, id: string, name: string, input: unknown, ok: boolean, ms: number | undefined, output: string | undefined, ts: number, wrote?: number): void {
     const command = commandOf(name, input)
-    const paths = pathsOf(name, input)
+    const paths = pathsOf(name, input).map((p) => this.named(chatId, agent, p))
     const what = command ? runOf(command) : null
     const rec: Extract<TraceRecord, { t: 'tool' }> = { t: 'tool', ts: ts + (ms || 0), agent, id, name, input: inputLine(name, input), ok, ms: ran(ms, wrote) }
     if (wrote && wrote >= 1000) rec.wrote = wrote
@@ -501,7 +509,7 @@ export class Tracer {
     if (url) rec.url = url
     if (!ok && output) rec.tail = clip(redact(output.slice(-600)).replace(/\s+/g, ' ').trim(), 400)
     this.write(chatId, rec)
-    if (command) this.ranIn(chatId, agent, id, command, String((input as { command?: unknown }).command), ts, rec.ts, !!rec.run)
+    if (command) this.ranIn(chatId, agent, id, command, String((input as { command?: unknown }).command), ts, rec.ts, !!rec.run, rec.ts - (rec.ms || 0))
   }
 
   // ----- what commands did to the files (disk.ts) -----
@@ -521,20 +529,22 @@ export class Tracer {
   }
 
   /** A command is over. After a check the files are looked at: that is what it has seen. `raw` as it was given: a folder's name may look like a secret. */
-  private ranIn(chatId: string, agent: string, step: string, command: string, raw: string, from: number, ts: number, check: boolean): void {
+  private ranIn(chatId: string, agent: string, step: string, command: string, raw: string, from: number, ts: number, check: boolean, began: number): void {
     const at = this.shell(chatId, agent)
     if (!at) return
     const to = goesTo(raw.slice(0, 4000), process.platform === 'win32')
     if (to && !/[~$%]/.test(to) && fs.existsSync(path.resolve(at.dir, to))) at.dir = path.resolve(at.dir, to)
     if (!check) return
     const after = writesAfterCheck(command)
-    const script = after ? null : runsAfterCheck(command)
+    const script = after ? { ahead: changesBeforeCheck(command) } : runsAfterCheck(command)
     void this.disk.look(chatId, at.dir, {
       since: at.since,
       // What a check that writes nothing by its own words left behind (a report, a bundle) is its own.
       notFrom: script || mayWrite(command) ? undefined : from,
       found: (root, files, time) => {
-        const two = script?.ahead ? parted(files, time) : null
+        // A pause parts what was written ahead of the check from what came behind it. The stillness after the last file counts
+        // only when the files came at the beginning: a check that ran before them would have taken its time first.
+        const two = script?.ahead ? parted(files, time, atStart(files, time, began, ts) ? ts : 0) : null
         const behind = two ? two.behind : after || (script && !script.ahead) ? files : []
         const ahead = files.filter((f) => !behind.includes(f))
         if (ahead.length) this.files(chatId, agent, root, ahead, ts, { step, before: true })

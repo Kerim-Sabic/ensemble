@@ -3,7 +3,7 @@ import { ChevronDown, FolderOpen, FolderSymlink, GitBranch, MessageCircleQuestio
 import type { PermissionLevel } from '@shared/types'
 import { openTurn } from '@shared/side'
 import { useStore } from '@/store'
-import { api, cn, folderLabel, PERMISSIONS, tildify } from '@/lib/util'
+import { api, cn, folderLabel, permissionHint, PERMISSIONS, tildify } from '@/lib/util'
 import { FolderPicker } from '../../home/FolderPicker'
 import { Menu, MenuItem, MenuLabel } from '../../ui'
 import { loadSide, openSide, useSide } from '../../side/thread'
@@ -16,6 +16,7 @@ function Permission() {
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
   const usual = useStore((s) => s.settings.defaultPermission)
   const run = useStore((s) => s.run)
+  const operator = useStore((s) => s.accounts.some((a) => a.provider === 'operator'))
   const now = chat?.permission || usual
   const set = (p: PermissionLevel): void => void (chat ? run(api.updateChat(chat.id, { permission: p })) : run(api.updateSettings({ defaultPermission: p })))
   return (
@@ -29,9 +30,9 @@ function Permission() {
         </button>
       }
     >
-      <MenuLabel>How much the team can do on its own</MenuLabel>
+      <MenuLabel>{chat ? 'How much the team can do on its own in this chat' : 'How much the team can do on its own, in every new chat'}</MenuLabel>
       {PERMISSIONS.map((p) => (
-        <MenuItem key={p.value} checked={p.value === now} hint={p.hint} onSelect={() => set(p.value)}>
+        <MenuItem key={p.value} checked={p.value === now} hint={permissionHint(p, operator)} onSelect={() => set(p.value)}>
           {p.label}
         </MenuItem>
       ))}

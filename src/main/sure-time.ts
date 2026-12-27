@@ -56,3 +56,22 @@ export function believe(was: Believed | undefined, wall: number, up: number): Be
   const now = was.now + sure + off
   return { wall, up, now: wall < now || steady >= DAY ? wall : now, steady }
 }
+
+/** How long each of many things has surely been left alone, by its name. `used`: its last use, as it is dated. */
+export interface Ages { clock?: Counted; of: Record<string, Aging & { used: number }> }
+
+/**
+ * Counts on for the things there are. One that is new, or was used since, starts at nothing, whatever its date says:
+ * its date is only what the clock said then.
+ */
+export function agesOf(was: unknown, things: Iterable<{ key: string; used: number }>, wall: number, up: number): Ages {
+  const raw = (was && typeof was === 'object' ? was : {}) as Partial<Ages>
+  const had = new Map(Object.entries(raw.of && typeof raw.of === 'object' ? raw.of : {}).filter(([, a]) => a && Number.isFinite(a.used)))
+  const clock = countTime(isCounted(raw.clock) ? raw.clock : undefined, wall, up, [...had.values()])
+  const of: Ages['of'] = {}
+  for (const { key, used } of things) {
+    const a = had.get(key)
+    of[key] = a && a.used === used ? a : { used, aged: 0 }
+  }
+  return { clock, of }
+}

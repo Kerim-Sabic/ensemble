@@ -28,7 +28,11 @@ put(his, 'src/pricing.js', Array.from({ length: 24 }, (_, i) => `export const ro
 put(his, '.gitignore', '.env\nnode_modules/\n')
 git(his, 'add', '-A')
 git(his, 'commit', '-qm', 'Begin')
-git(his, 'remote', 'add', 'origin', remote)
+// Git goes to the network only, so the made-up repository answers as if over SSH.
+const far = path.join(dir, 'far.sh').replace(/\\/g, '/')
+fs.writeFileSync(far, `#!/bin/sh\nshift\ncd "${dir.replace(/\\/g, '/')}" || exit 1\ncase "$1" in git-upload-pack*|git-receive-pack*) eval "git \${1#git-}" ;; *) exit 1 ;; esac\n`, { mode: 0o755 })
+Object.assign(process.env, { GIT_SSH_COMMAND: `sh "${far}"`, GIT_SSH_VARIANT: 'simple' })
+git(his, 'remote', 'add', 'origin', 'shop@far.example:website.git')
 git(his, 'push', '-q', '-u', 'origin', 'main')
 put(his, 'src/header.js', 'export const header = "Kerim, not pushed"\n')
 put(his, '.env', 'API_KEY=his-own\n')

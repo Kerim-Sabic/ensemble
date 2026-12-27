@@ -1,7 +1,7 @@
 // What the window knows about sources. The list is worked out from the rows already in memory, once an answer
 // has ended, and again only when another web step has finished: never while words are arriving.
 import { useEffect, useMemo } from 'react'
-import { address, checkRequest, cited, collect, isWebStep, type AgentRows, type ChatSources, type Cited } from '@shared/sources'
+import { checkRequest, cited, cites as mayCite, collect, isWebStep, refOf, type AgentRows, type ChatSources, type Cited } from '@shared/sources'
 import type { Account, Item } from '@shared/types'
 import { intoMessage } from '@/components/chat/into'
 import { useStage } from '@/components/stage/state'
@@ -91,11 +91,11 @@ export function citesOf(chatId: string, msg: string, text: string): Cites | null
   return { chatId, msg, list, byLink, name: nameIn(chatId), unnamed: index.unnamed.size > 0 }
 }
 
-export const linked = (cites: Cites | null, href: string): Numbered | undefined => (cites ? cites.byLink.get(address(href)?.key || '') : undefined)
+export const linked = (cites: Cites | null, href: string): Numbered | undefined => (cites ? cites.byLink.get(refOf(href)?.key || '') : undefined)
 
 /** The sources of one answer, or nothing: not while it is written, and not before the whole team's rows are here. */
 export function useCites(msg: string, text: string, on: boolean): Cites | null {
-  const has = on && text.includes('http')
+  const has = on && mayCite(text)
   const chatId = useStore((s) => (has ? s.chatId : null))
   const loaded = useStore((s) => !!chatId && !!s.loaded[chatId])
   const version = useStore((s) => (chatId && loaded ? webCount(s, chatId) : 0))

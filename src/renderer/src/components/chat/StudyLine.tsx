@@ -66,7 +66,7 @@ export const StudyLine = memo(function StudyLine({ chatId }: { chatId: string })
           title={study.offer === 'library' ? 'Makes a folder of plain notes in your Documents. The team keeps notes there from then on.' : undefined}>
           {study.offer === 'library' ? 'Make a library and save' : 'Save as a note'}
         </button>}
-        <button type="button" className="learning-line-act is-link" data-study-watch onClick={watch}>{live ? 'Watch in Cortex' : 'See in Cortex'}<ArrowUpRight size={13} /></button>
+        <button type="button" className="learning-line-act is-link" data-study-watch onClick={watch}>{live ? 'Watch in Memory' : 'See in Memory'}<ArrowUpRight size={13} /></button>
         {!live && <button type="button" className="learning-line-hide" aria-label="Hide" onClick={dismiss}><X size={13} /></button>}
       </div>
     </div>

@@ -1,4 +1,4 @@
-// Mission control's sums, without React, so scripts/checks/continuity.ts can hold them: which chats are on the
+// The sums of Running, without React, so scripts/checks/continuity.ts can hold them: which chats are on the
 // board (at work now, or quiet for less than a while), and what a search finds across all of them.
 import type { Chat, Folder } from '@shared/types'
 

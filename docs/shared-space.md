@@ -31,13 +31,14 @@ How `src/main/duo` works, what it relies on, and why. The checks are in `scripts
 ## What cannot happen from the other side
 - Their words are shown as another person's words. They start no command, change no setting, give no right.
 - Paths out of the project, into `.git`, links, names Windows cannot hold, folders that are links to somewhere else, and files named like keys are refused on arrival, even from a changed app. Git hooks never run in what Ensemble does.
-- A piece with files that can start something later (`package.json`, `.vscode`, `CLAUDE.md`, scripts) says so before it is taken.
-- What Git ignores, `.env`, keys by name or by content, files over 20 MB, links and what is behind linked folders stay here, and the screen names them.
+- A piece with files that can start something later (`package.json`, `.vscode`, `CLAUDE.md`, scripts) says so before it is taken, and looks at the earlier pieces that come with it too. A piece that was turned down never comes in behind another.
+- Git goes to https and SSH addresses only; its other transports are switched off. No Git program runs in a folder others can write to, because a hook or a setting there would start on this computer.
+- What Git ignores, or ignored here at any time since sharing began (whatever `.gitignore` says later, until the person lets that one file go), `.env`, keys by name or by content, files over 20 MB, links and what is behind linked folders stay here, and the screen names them.
 
 ## Choices
 1. The project's Git remote, not a direct connection, is the main way: it also works when one computer is off. The direct line of 9.0 stays for notes and messages over one network.
 2. Whoever is in needs their own access to the repository. Ensemble never hands on a sign-in.
-3. No remote: one sentence, and the offer of a folder both can open (a network drive, a synced folder), or the direct line.
+3. No remote, or a remote that is itself a folder: one sentence, and the offer of a folder both can open (a network drive, a synced folder), or the direct line. In the folder lie closed files only (`<name>.ensemble/<space>/<person>/record` and `p-<piece>`), read as bytes into our own box (`folder.ts`); the project comes as a finished piece. It may have another path on the other computer. An address like `\\server\share` is refused, chosen or in a code: opening it alone tells that computer who is signed in here.
 4. Only a person gives and takes a piece. What an agent hands over waits in the tray "Going out" with its files and every change; Send gives exactly what was shown, and when a file or the people changed since, nothing leaves and the new state is shown. "Hand over" pressed by the person goes at once. Messages, notes and the list of work go at once. One piece or one join at a time writes into a project folder; the next one waits. Agents may put their part on the list, write, and propose a version for a clash. When an agent edits a file the other person is at, it is told so with the answer of that edit, as information (Claude and ChatGPT agents).
 5. The project as it stands is taken without asking only in the folder that was just made for it.
 6. Up to 7 people, although it is made for two.

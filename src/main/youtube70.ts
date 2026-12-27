@@ -72,7 +72,7 @@ export class YoutubeError extends Error {
   }
 }
 
-const NO_ACCESS = 'This YouTube connection has no API key and no Google sign-in. Add one in Settings › Connectors.'
+const NO_ACCESS = 'This YouTube connection has no API key and no Google sign-in. Add one in Settings › Connected apps.'
 const NEEDS_OWNER =
   'Your own channel ("mine") needs the Google sign-in; this connection has only a public API key. Name the channel instead: an @handle, a channel ID (UC…) or a channel link.'
 
@@ -102,7 +102,7 @@ function credential(values: Record<string, string>, name: string): string | unde
   if (raw === undefined || raw === null) return undefined
   const v = String(raw).trim()
   if (!v) return undefined
-  if (!CREDENTIAL.test(v)) throw new YoutubeError(`The saved ${name === 'YOUTUBE_API_KEY' ? 'YouTube API key' : 'Google sign-in'} is not in a usable form. Connect YouTube again in Settings › Connectors.`)
+  if (!CREDENTIAL.test(v)) throw new YoutubeError(`The saved ${name === 'YOUTUBE_API_KEY' ? 'YouTube API key' : 'Google sign-in'} is not in a usable form. Connect YouTube again in Settings › Connected apps.`)
   return v
 }
 
@@ -174,12 +174,12 @@ function failure(status: number, body: unknown, secrets: string[]): YoutubeError
     text = 'The YouTube API quota for this key or sign-in is used up for today. It resets at midnight Pacific time.'
   else if (has('rateLimitExceeded', 'userRateLimitExceeded', 'RATE_LIMIT_EXCEEDED')) text = 'YouTube is limiting requests right now. Try again in a minute.'
   else if (has('keyInvalid', 'keyExpired', 'API_KEY_INVALID', 'API_KEY_EXPIRED') || (status === 400 && /api key/i.test(said)))
-    text = 'The YouTube API key was not accepted (wrong, expired or deleted). Check it in Settings › Connectors.'
+    text = 'The YouTube API key was not accepted (wrong, expired or deleted). Check it in Settings › Connected apps.'
   else if (has('accessNotConfigured', 'SERVICE_DISABLED'))
     text = 'The YouTube Data API v3 is not turned on for this key’s Google Cloud project. Turn it on in the Google Cloud console.'
   else if (has('ipRefererBlocked', 'API_KEY_SERVICE_BLOCKED', 'API_KEY_HTTP_REFERRER_BLOCKED', 'API_KEY_IP_ADDRESS_BLOCKED', 'API_KEY_ANDROID_APP_BLOCKED', 'API_KEY_IOS_APP_BLOCKED'))
     text = 'The YouTube API key is restricted in a way that blocks this app. Allow the YouTube Data API v3 for it, without referrer or app limits.'
-  else if (status === 401) text = 'The Google sign-in for YouTube is no longer valid. Sign in again in Settings › Connectors.'
+  else if (status === 401) text = 'The Google sign-in for YouTube is no longer valid. Sign in again in Settings › Connected apps.'
   else if (has('insufficientPermissions', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'))
     text = 'The Google sign-in does not include permission to read YouTube. Sign in again and allow YouTube access.'
   else if (has('channelNotFound')) text = 'YouTube found no such channel.'

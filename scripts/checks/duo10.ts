@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Ctx } from './ctx'
 import { Hub } from '../../src/main/hub'
-import { KEY, failed, pair, quick, sh, world, type Side } from './duo10-kit'
+import { FAR, KEY, failed, pair, quick, sh, world, type Side } from './duo10-kit'
 import { badPath, clashWords, makeDuoCode, readDuoCode, remoteLabel, safeRemote, secretName, secretText } from '../../src/shared/duo'
 
 /** Point 1: one press, one code, and the project is there as it stands, without its keys. */
@@ -53,7 +53,7 @@ export async function duoTogether(c: Ctx): Promise<void> {
     check('joining asks for the same yes', /Say yes first/.test(asked))
     same('the project is there as it stands with Kerim, pushed or not', [ana.dir, ana.read('README.md'), ana.read('src/new.js'), ana.read('notes.txt'), ana.read('src/app.js')?.length], [path.join(w.dir, 'ana', 'Site'), '# Site\nchanged, not committed\n', 'committed, not pushed\n', 'untracked\n', kerim.read('src/app.js')!.length])
     same('without the keys', [ana.read('.env'), ana.read('prod.env'), ana.read('src/config.js')], [null, null, null])
-    check('it is an ordinary checkout of the same remote, with a chat of its own', sh(ana.dir, 'remote', 'get-url', 'origin') === w.remote && ana.chat.title === 'Site' && ana.chat.shared?.role === 'member' && ana.said(/You are in "Site" with Kerim/))
+    check('it is an ordinary checkout of the same remote, with a chat of its own', sh(ana.dir, 'remote', 'get-url', 'origin') === FAR && ana.chat.title === 'Site' && ana.chat.shared?.role === 'member' && ana.said(/You are in "Site" with Kerim/))
     check('nothing was started by joining: no agent has anything to do', ana.heard.length === 0 && !bBox.hub.tasksOf(ana.chat.id).length)
     await kerim.sync()
     await ana.sync()

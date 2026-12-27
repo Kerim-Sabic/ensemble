@@ -35,7 +35,7 @@ export interface OperatorRuntimeOptions {
 
 /** Words the teammate says when it cannot think yet. */
 export const NO_MODEL_WORDS =
-  'I can’t start this errand yet: no model is connected for me to think with. Connect one in Settings › Operator (an API key, or a ChatGPT sign-in), then hand it to me again.'
+  'I can’t start this errand yet: no model is connected for me to think with. Connect one in Settings › Team and usage (an API key, or a ChatGPT sign-in), then hand it to me again.'
 export const UNATTENDED_WORDS = 'I don’t work on runs nobody is watching: every errand of mine needs a person who can say yes or no to what I do. Hand it to me from a chat.'
 
 interface Decision {
@@ -431,7 +431,7 @@ export class OperatorRuntime implements AgentRuntime {
         service.update(active)
       } catch (e) {
         if (e instanceof OperatorApiError && e.code === 'not_ready') {
-          const words = 'The Operator stopped while it was working. Turn it on again in Settings › Operator.'
+          const words = 'The Operator stopped while it was working. Turn it on again in Settings › Team and usage.'
           say(words)
           return end('error', words, words)
         }

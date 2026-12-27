@@ -144,6 +144,15 @@ const ENHANCE_MIN = 12
 /** What Esc is for before the work: anything open over it. */
 const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]'
 
+/** One for the message box, wherever it is shown next: going to another view and back does not make a pasted text a typed one. */
+const boxWords = new Typed()
+const seenSlots = new Set<string>()
+/** A draft from before this start may have been pasted: nobody knows any more. One short line is the person's own, as always. */
+const fromBefore = (slot: string, text: string | undefined): void => {
+  if (text && !seenSlots.has(slot)) boxWords.add(text)
+  seenSlots.add(slot)
+}
+
 export function Composer() {
   began('Composer')
   rendered('Composer')
@@ -190,7 +199,7 @@ export function Composer() {
   const chatPace = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.pace ?? null)
   const chatDecides = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.youDecide)
   /** What in the box was typed, and what came from somewhere else: only their own words can say "you decide". */
-  const typed = useRef(new Typed())
+  const typed = useRef(boxWords)
   const speeds = useSpeeds()
   const storeUltra = useStore((s) => s.setUltra)
   const settings = useStore((s) => s.settings)
@@ -207,6 +216,7 @@ export function Composer() {
   const carry = useStore((s) => s.draftCarry)
   const slot = chatId || newSlot(draftCwd, windows)
   const [text, setText] = useState(() => drafts.load(slot, chatId ? undefined : draftCwd)?.text || '')
+  useEffect(() => fromBefore(slot, drafts.get(slot)?.text), [slot])
   const [attachments, setAttachments] = useState<Attachment[]>(() => drafts.get(slot)?.attachments || [])
   const [extras, setExtras] = useState<Extras>(() => drafts.get(slot)?.extras || NO_EXTRAS)
   // Ultra belongs to the chat and stays on until turned off. Before the chat exists, the draft keeps it.
@@ -783,7 +793,7 @@ export function Composer() {
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
       const home = moves?.[0].cwd ?? draftCwd
       const target = failedTarget(sentFrom, created, { chats: useStore.getState().chats.map((c) => c.id), slot: newSlot(home, windows) })
-      // Navigation to Mission control unmounts this composer. Its last slot still has a name,
+      // Going to another place unmounts this composer. Its last slot still has a name,
       // but updating local React state there would lose the message.
       const showing = ref.current ? slotRef.current : null
       const box = showing ? drafts.get(showing) : undefined
@@ -1123,7 +1133,7 @@ export function Composer() {
       ? `${target.name} was sent home and takes no more messages`
       : signedOut
         ? target.provider === 'operator'
-          ? 'The Operator is off. Turn it on in Settings › Operator.'
+          ? 'The Operator is off. Turn it on in Settings › Team and usage.'
           : `${target.name} is signed out`
         : extras.kind === 'goal'
           ? 'Describe what done looks like. The team keeps going until it is.'
@@ -1191,9 +1201,11 @@ export function Composer() {
     />
   ) : null
 
-  // The model has a place of its own only where one model is the choice; everywhere else it is in the + menu.
+  // The model has a place of its own only where one model is the choice; everywhere else it is in the menus.
   const ownModel = !!target && !signedOut && extras.mode === 'direct'
   const strongest = (highEffort || (ultra && extras.mode === 'direct')) && !!target && target.id === leadId
+  /** Whose model can be chosen in the menus for this message: Direct has a button of its own for it. */
+  const model = target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined
   const crazy = !kind && !command && extras.mode === 'gocrazy' && gocrazyAllowed(ultra)
   // Approved clips that cannot join the reply under way wait for it, and the button says so rather than "Steer".
   // Gemini review never joins the reply under way: it waits for a new turn, like a review on another model.
@@ -1280,7 +1292,7 @@ export function Composer() {
             <span className="cu-spin" />
           </span>
         )}
-        {popup && !sideOpen && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} who={target?.name} box={card} />}
+        {popup && !sideOpen && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} box={card} />}
         <AnimatePresence initial={false}>
           {extras.kind && (
             <motion.div
@@ -1617,7 +1629,7 @@ export function Composer() {
               focusEnd()
             }}
             people={{ team, focusId, leadId, statuses, onPick: setFocus, fresh: !chatId, to: target?.name }}
-            model={target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined}
+            model={model}
           />
 
           {/* Only when it is not the usual lead: that is who a message goes to unless you say otherwise. */}
@@ -1660,6 +1672,7 @@ export function Composer() {
             fresh={!chatId}
             readyIn={extras.readyIn}
             onReadyIn={(readyIn) => patch({ readyIn })}
+            model={model}
           />
           </span>
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}

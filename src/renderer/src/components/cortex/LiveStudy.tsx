@@ -254,7 +254,7 @@ function Outcome({ study }: { study: LiveStudy }) {
       {study.why && <p>{study.why}</p>}
       <p>{check.said}</p>
       <p className="text-ink-3">{check.by} · read the method, not the pages.</p>
-      {note && <p className="live-note-line"><FileText size={14} /><span className="min-w-0 [overflow-wrap:anywhere]">Saved in Cortex as <strong>{note.path.replace(/\.md$/i, '')}</strong></span></p>}
+      {note && <p className="live-note-line"><FileText size={14} /><span className="min-w-0 [overflow-wrap:anywhere]">Saved in Memory as <strong>{note.path.replace(/\.md$/i, '')}</strong></span></p>}
       {!note && study.offer === 'library' && <p>There is no library yet. Ensemble can make one, a folder of plain notes in your Documents, and the team keeps notes there from then on.</p>}
       {!note && study.offer === 'save' && study.events.some((e) => e.kind === 'unsaved') && <p>{[...study.events].reverse().find((e) => e.kind === 'unsaved')?.text}</p>}
       {issue && <p role="alert" className="text-bad">{issue}</p>}

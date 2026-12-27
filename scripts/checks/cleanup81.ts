@@ -10,6 +10,7 @@ import { recoverStep } from '../../src/main/set-aside'
 import { bringBack as putBack, decide, deleteTree, inspect, look, parseList, removeCopy, repositories, type Facts, type Journal, type Known, type RemoveHooks, type TaskNote } from '../../src/main/worktree-clean'
 import { copyName, heldWords, cleanDays, lossWords, sizeWords, type RemovedCopy } from '../../src/shared/work-copies'
 import type { TaskWorktree } from '../../src/shared/types'
+import { findSettings } from '../../src/renderer/src/components/settings/find'
 import type { Ctx } from './ctx'
 import { install } from './cleanup81-loss'
 
@@ -444,8 +445,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         same('a copy is called by its task', [{ title: 'Gift cards', branch: 'task/t1-x', path: 'C:\\a\\shop-wt-t1' }, { branch: 'task/t12-blog-index', path: '/a/shop-wt-t12' }, { branch: 'redesign', path: 'C:\\a\\shop-new' }].map(copyName), ['Gift cards', 'Blog index', 'shop-new'])
         same('sizes', [0, 5, 3 * 1024 ** 2, 1.5 * 1024 ** 3, 14 * 1024 ** 3].map(sizeWords), ['0 MB', 'under 1 MB', '3 MB', '1.5 GB', '14 GB'])
         const settings = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/Dialogs.tsx'), 'utf8')
-        const words = /const COPIES_WORDS = '([^']+)'/.exec(settings)?.[1] || ''
-        same('Settings finds it by the words people use', ['disk space', 'worktree', 'clean up', 'free space', 'storage'].filter((x) => !words.includes(x)), [])
+        same('Settings finds it by the words people use', ['worktree', 'clean up old copies', 'tidy finished work copies'].filter((x) => !findSettings(x).slice(0, 3).some((f) => /[Ww]ork copies|own copy/.test(f.setting.label))), [])
         const notice = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/settings/CopiesNotice.tsx'), 'utf8')
         check('and it says what happens to the rest, there and in the notice', [settings, notice].every((x) => /Work saved in your project stays there\. Everything else in (?:the|a) copy is kept for 30 days, then deleted\./.test(x)))
       }

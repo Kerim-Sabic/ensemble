@@ -131,7 +131,7 @@ export function GeminiReviewRow({ g, allowed, offline, busy, who }: { g: GeminiR
   if (offline) return configured ? frame('Gemini review is off. No new media will be sent for review.') : null
   if (!configured) return allowed && usable.length > 0 ? frame(
     <>Get timestamped notes on {what} with the Gemini API. Charges may apply.</>, setup('Set up Gemini media review')) : null
-  if (!connector) return frame(<>Gemini media review isn’t ready for {who}. Check it in Connectors.</>, setup('Open Connectors'))
+  if (!connector) return frame(<>Gemini media review isn’t ready for {who}. Check it in Settings › Connected apps.</>, setup('Open Connected apps'))
   if (!allowed) return frame('Gemini review needs a single chat message on an available account.')
 
   const list = n > 1 && (

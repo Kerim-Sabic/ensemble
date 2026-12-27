@@ -72,6 +72,7 @@ export class SafeGuard {
   private readonly ways = new Map<string, { at: number; way: Promise<WayBack> }>()
   private readonly copies = new Map<string, { at: number; list: string[] }>()
   /** What the person said no to a moment ago: asked again by the agent, the answer is still no. */
+  private readonly roots = new Map<string, { at: number; there: boolean }>()
   private readonly refusals = new Map<string, number>()
   private readonly told = new Map<string, number>()
   private readonly temp: string[]
@@ -133,7 +134,30 @@ export class SafeGuard {
     return { ...p, own: [...p.own, ...list] }
   }
 
-  private facts(chatId: string, cwd: string, back: boolean, touched: string[]): ReachFacts {
+  /**
+   * Drives a command names that do not answer at once. Looking for a file on one would hold up the whole app for
+   * seconds, so nothing is looked for there: what lies on them counts as not known.
+   */
+  private async silent(command: string): Promise<string[]> {
+    if (process.platform !== 'win32') return []
+    const roots = new Set<string>()
+    for (const m of command.matchAll(/(?<!\w)([a-z]):(?=[\\/])|(?<![\w.:/\\])\/([a-z])(?=\/)/gi)) roots.add(`${m[1] || m[2]}:\\`.toLowerCase())
+    const system = path.parse(os.homedir()).root.toLowerCase()
+    const out = await Promise.all([...roots].filter((r) => r !== system).slice(0, 12).map(async (root) => {
+      const had = this.roots.get(root)
+      if (had && Date.now() - had.at < 60_000) return had.there ? '' : root
+      let timer: NodeJS.Timeout | undefined
+      const there = await Promise.race([
+        fs.promises.stat(root).then(() => true, () => false),
+        new Promise<boolean>((done) => { timer = setTimeout(done, 1500, false) }),
+      ]).finally(() => clearTimeout(timer))
+      this.roots.set(root, { at: Date.now(), there })
+      return there ? '' : root
+    }))
+    return out.filter(Boolean)
+  }
+
+  private facts(chatId: string, cwd: string, back: boolean, touched: string[], silent: string[] = []): ReachFacts {
     const p = this.own(chatId)!
     let steps: string[] | undefined
     const said = (name: string): boolean => (steps ??= this.host.steps(chatId)).some((s) => s.includes(name))
@@ -141,6 +165,11 @@ export class SafeGuard {
       const name = path.basename(full).toLowerCase()
       if (name.length < 3 || !said(name)) return false
       try { return fs.lstatSync(full).birthtimeMs >= p.since } catch { return false }
+    }
+    // Another computer is not even looked at: that alone would show it who is signed in here.
+    const far = (file: string): boolean => {
+      const root = path.parse(path.resolve(file)).root.toLowerCase()
+      return silent.includes(root) || (/^[\\/]{2}/.test(root) && root !== path.parse(path.resolve(p.cwd)).root.toLowerCase())
     }
     return {
       ...here(), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.temp, lies: this.lies,
@@ -154,7 +183,12 @@ export class SafeGuard {
           return hit.length > 0 && hit.length < 500 && hit.every((n) => born(path.join(path.dirname(full), n)))
         } catch { return false }
       },
+      none: (file) => {
+        if (far(file)) return false
+        try { fs.lstatSync(file); return false } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
+      },
       read: (file) => {
+        if (far(file)) return null
         try {
           const s = fs.statSync(file)
           return s.isFile() && s.size < 256 * 1024 ? fs.readFileSync(file, 'utf8') : null
@@ -222,7 +256,7 @@ export class SafeGuard {
     const cwd = path.resolve(place.cwd, call.cwd || '.')
     const { back } = await this.wayBack(place.cwd)
     const touched: string[] = edits.map((f) => realPath(path.resolve(cwd, f)))
-    const facts = this.facts(who.chatId, cwd, back, touched)
+    const facts = this.facts(who.chatId, cwd, back, touched, command ? await this.silent(command) : [])
     const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
     let asked: true | undefined
     if (list.length) {
