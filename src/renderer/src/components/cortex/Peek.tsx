@@ -74,7 +74,7 @@ export function PeekCard() {
       ) : (
         <>
           <div className="truncate text-[13px] font-semibold">{niceTitle(note.title)}</div>
-          <div className="truncate text-[11px] text-ink-3">{note.folder.replace(/\//g, ' › ') || 'Library'}</div>
+          <div className="truncate text-[11px] text-ink-3">{note.folder.replace(/\//g, ' › ') || 'Top folder'}</div>
           {text && <p className="mt-1.5 line-clamp-4 text-[12px] leading-snug text-ink-2">{text}</p>}
           <div className="mt-2 flex items-center gap-1.5 text-[11.5px] text-ink-3">
             <span className="tabular">{note.links.length} {note.links.length === 1 ? 'link' : 'links'}</span>

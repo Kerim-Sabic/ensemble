@@ -215,9 +215,9 @@ export function lapseLine(expiresAt: number | undefined, now = Date.now()): stri
   return `Lapses ${days === 0 ? '' : days === 1 ? 'tomorrow ' : `${DAY_SHORT[at.getDay()]} `}at ${clock(at)}`
 }
 
-/** "At most 60 looks a day, 30 per account; no looks on an account with less than 30% left". */
+/** "Up to 60 looks a day, 30 with one account, and none with an account that has less than 30% left". */
 export function capsLine(c: UnattendedCaps): string {
-  return `At most ${c.runsPerDay} looks a day, ${c.runsPerAccount} per account; no looks on an account with less than ${c.keepFree}% left`
+  return `Up to ${c.runsPerDay} looks a day, ${c.runsPerAccount} with one account, and none with an account that has less than ${c.keepFree}% left`
 }
 
 // ───────────── making a watch ─────────────

@@ -285,7 +285,7 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
                   {report.orphans.slice(0, moreOrphans ? 40 : ROWS_SHOWN).map((o) => {
                     const best = o.best[0]
                     return (
-                      <button key={o.path} className="cp-row" onClick={() => onShow(o.path)} title="Show this note in the graph">
+                      <button key={o.path} className="cp-row" onClick={() => onShow(o.path)} title="Show this note on the map">
                         <span className="cp-main">
                           <b>{nameOf(o.path)}</b>
                           <small>{best ? `Best link: ${nameOf(best.source === o.path ? best.target : best.source)} (${percent(best.score)})` : 'No close note found'}</small>

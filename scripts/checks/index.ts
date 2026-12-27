@@ -131,6 +131,7 @@ import { attackButton, attackCommands, attackDuo, attackDuoIgnored, attackRights
 import safe10 from './safe10'
 import swift100 from './swift100'
 import ownfile10 from './ownfile10'
+import { culprit10asked, culprit10reading, culprit10real } from './culprit10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import four10 from './four10'
@@ -329,6 +330,9 @@ export const CHECKS: [string, Checks][] = [
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
   ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
+  ['culprit10: reads the changes and finds one among many in few runs', culprit10reading],
+  ['culprit10 for real: made-up projects with one planted fault, and when it keeps quiet', culprit10real],
+  ['culprit10 asked for: by a repair that did not help, and by an agent', culprit10asked],
   ['attack10 the tray', attackTray],
   ['attack10 rights and own words', attackRights],
   ['attack10 commands', attackCommands],

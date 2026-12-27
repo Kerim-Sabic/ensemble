@@ -63,8 +63,8 @@ export default async function (c: Ctx): Promise<void> {
       t += 60_000
     }
     c.same(`and it stays within ${CORE_RANGE[0]} to ${CORE_RANGE[1]} of a core`, idle.estimate().core, CORE_RANGE[0])
-    c.check('the line the user sees, measured', /^This computer can carry about 14 more agents now \(about 560 MB and \d+% of a core each, measured\)\.$/.test(capacityLine(14, { ...r.estimate(), core: 0.05, coreMeasured: true })), capacityLine(14, r.estimate()))
-    c.check('and before there are measurements', capacityLine(1, new Resources({ file: path.join(tmp, 'f.json') }).estimate()) === 'This computer can carry about 1 more agent now (about 400 MB each, estimated until there are measurements).')
+    c.check('the line the user sees, measured', /^This computer has room for about 14 more agents now, at about 560 MB and \d+% of a core each\.$/.test(capacityLine(14, { ...r.estimate(), core: 0.05, coreMeasured: true })), capacityLine(14, r.estimate()))
+    c.check('and before there are measurements', capacityLine(1, new Resources({ file: path.join(tmp, 'f.json') }).estimate()) === 'This computer has room for about 1 more agent now, at about 400 MB each (a first guess).')
   }
 
   // ── the cap follows what was measured, and survives a restart ──
@@ -93,7 +93,7 @@ export default async function (c: Ctx): Promise<void> {
     c.same('six agents live in another chat leave this one 18 of the 24', hub.machineCap(chat), 18)
     other.agents = []
     const cap = hub.capacity()
-    c.check('the capacity the window gets: the number and the plain line', cap.more >= 0 && /^This computer can carry about \d+ more agents? now \(about 600 MB/.test(cap.text) && hub.bootstrap().capacity?.text === cap.text, cap.text)
+    c.check('the capacity the window gets: the number and the plain line', cap.more >= 0 && /^This computer has room for about \d+ more agents? now, at about 600 MB/.test(cap.text) && hub.bootstrap().capacity?.text === cap.text, cap.text)
     const roster = hub['rosterText'](chat, hub.accounts.get(c.leadId)!) as string
     c.check('the lead is told the cap and why, in plain words', /Going crazy, the limit is what this computer can carry right now: about 600 MB per agent \(measured\)/.test(roster) && /only together with a task that can start now/.test(roster), (/You can start[^\n]*/.exec(roster) || [''])[0])
     hub.resources.flush()

@@ -4,9 +4,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { changed, shapeOf, type Shape } from '../buttons/world'
+import { daysOf, turned, type Days } from './days'
 import { readXlsx } from './xlsx'
 
-export interface Column { name: string; /** The share of each kind of cell. */ kinds: Record<string, number>; blank: number; /** The middle size of its numbers. */ mid: number; /** Its numbers added up, as they are written there. */ sum: number; /** The values, when it is a column of words. */ words?: string[] }
+export interface Column { name: string; /** The share of each kind of cell. */ kinds: Record<string, number>; blank: number; /** The middle size of its numbers. */ mid: number; /** Its numbers added up, as they are written there. */ sum: number; /** The values, when it is a column of words. */ words?: string[]; /** The days, when they are written so that day and month could change places. */ days?: Days }
 export interface Grid { name: string; rows: number; cols: Column[]; /** The lines that do not have as many cells as the head. */ ragged: number }
 export interface Look { shape: Shape; grids: Grid[]; files?: number; /** Of a text: its lines, and the share of them with a number. */ lines?: number; numbered?: number }
 
@@ -62,7 +63,8 @@ export function kindOf(v: unknown): string {
   if (!s || /^(?:null|n\/?a|-|–)$/i.test(s)) return 'blank'
   if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:.*)?$/.test(s)) return 'date 2026-12-31'
   if (/^\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2})?$/.test(s)) return 'date 31.12.2026'
-  if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(s)) return 'date 12/31/2026'
+  if (/^\d{1,2}\/\d{1,2}\/\d{2,4}(?:,? \d{1,2}:\d.*)?$/.test(s)) return 'date 12/31/2026'
+  if (/^\d{1,2}-\d{1,2}-\d{4}(?:,? \d{1,2}:\d.*)?$/.test(s)) return 'date 12-31-2026'
   const n = s.replace(/^(?:[-+−]\s?)?(?:[$€£]|EUR|USD|CHF|KM)\s?|\s?(?:[$€£%]|EUR|USD|CHF|KM)$/g, '').replace(/^[-+−]\s?/, '')
   if (/^\d+$/.test(n)) return 'whole'
   if (/^\d+\.\d+$/.test(n) || /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(n)) return '1,234.50'
@@ -114,7 +116,8 @@ function gridOf(name: string, head: string[], rows: unknown[][], ragged = 0): Gr
       if (x) sizes[some++] = Math.abs(x)
     }
     const words = (kinds.words || 0) > n * 0.8 && seen.size <= WORDS ? [...seen] : undefined
-    return { name: h, kinds: Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x / Math.max(1, n)])), blank: blank / Math.max(1, rows.length), mid: sizes.subarray(0, some).sort()[Math.floor(some / 2)] || 0, sum, ...(words ? { words } : {}) }
+    const days = kinds['date 12/31/2026'] || kinds['date 12-31-2026'] ? daysOf(rows.map((r) => String(r[c] ?? '').trim())) : undefined
+    return { name: h, kinds: Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x / Math.max(1, n)])), blank: blank / Math.max(1, rows.length), mid: sizes.subarray(0, some).sort()[Math.floor(some / 2)] || 0, sum, ...(words ? { words } : {}), ...(days ? { days } : {}) }
   })
   return { name, rows: rows.length, cols, ragged }
 }
@@ -189,7 +192,8 @@ export function carry(proven: Look | undefined, is: Look): Look {
   const folder = is.shape.kind === 'folder'
   const grids = is.grids.flatMap((g) => {
     const like = proven.grids.find((x) => x.name === g.name) || (folder ? proven.grids.at(-1) : proven.grids.length === 1 && is.grids.length === 1 ? proven.grids[0] : undefined)
-    return like ? [{ ...g, cols: g.cols.filter((c) => like.cols.some((x) => x.name === c.name)) }] : folder ? [g] : []
+    // Which way round the days are written was seen once and stays known, also in a month that does not show it.
+    return like ? [{ ...g, cols: g.cols.flatMap((c) => { const o = like.cols.find((x) => x.name === c.name); return !o ? [] : c.days && !c.days.order && o.days?.order ? [{ ...c, days: { ...c.days, order: o.days.order } }] : [c] }) }] : folder ? [g] : []
   })
   return { ...is, grids, shape: { ...is.shape, names: is.shape.names.filter((n) => proven.shape.names.includes(n)) } }
 }
@@ -218,6 +222,8 @@ function oddGrid(name: string, was: Grid, is: Grid): string | null {
     const n = is.cols.find((x) => x.name === c.name)!
     const [had, has] = [c.kinds, n.kinds].map((k) => Object.keys(k))
     if (had.length && !has.length) return `“${c.name}” in ${name} is empty now.`
+    const swap = c.days && n.days && turned(c.days, n.days)
+    if (swap) return `Day and month seem to have changed places under “${c.name}” in ${name}, as in ${swap}.`
     const small = 1 / Math.max(1, is.rows)
     // A cell left out where every row had one.
     if (c.blank === 0 && n.blank > 0 && was.rows > 2) return `${Math.max(1, Math.round(n.blank / small))} ${Math.round(n.blank / small) > 1 ? 'rows have' : 'row has'} nothing under “${c.name}” in ${name}.`

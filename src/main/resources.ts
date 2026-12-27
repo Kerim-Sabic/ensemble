@@ -338,5 +338,5 @@ export class Resources {
 /** The plain line the user sees: how many more agents this computer can carry now, and what each costs. */
 export function capacityLine(more: number, e: Estimate): string {
   const each = `about ${e.mb} MB${e.coreMeasured ? ` and ${Math.max(1, Math.round(e.core * 100))}% of a core` : ''} each`
-  return `This computer can carry about ${more} more ${more === 1 ? 'agent' : 'agents'} now (${each}, ${e.measured ? 'measured' : 'estimated until there are measurements'}).`
+  return `This computer has room for about ${more} more ${more === 1 ? 'agent' : 'agents'} now, at ${each}${e.measured ? '' : ' (a first guess)'}.`
 }

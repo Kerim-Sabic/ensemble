@@ -138,7 +138,7 @@ export default async function checks(c: Ctx): Promise<void> {
     check('ask: a run nobody watched says what it asks, and then why', guarded.indexOf('Run git push') > 0 && guarded.indexOf('Run git push') < guarded.indexOf('It asks because'))
   }
 
-  same('the daily limits in a sentence', capsLine(DEFAULT_CAPS), 'At most 60 looks a day, 30 per account; no looks on an account with less than 30% left')
+  same('the daily limits in a sentence', capsLine(DEFAULT_CAPS), 'Up to 60 looks a day, 30 with one account, and none with an account that has less than 30% left')
 
   // Making a watch: what is still missing, in plain words; and a round trip of "When?".
   same('what is missing before a watch can be saved', [

@@ -535,6 +535,9 @@ export function runOf(command: string): string | null {
   return runPart(command)?.what || null
 }
 
+/** The check alone, out of a line that does more: "cd app && npm test 2>&1 | tail -5" is "npm test 2>&1". */
+export const checkText = (command: string): string | null => runPart(command)?.text.trim() || null
+
 /** How many lines at the end of a run's output are read for its result line. */
 const TAIL_LINES = 40
 
