@@ -11,7 +11,7 @@ import { changedBy, type WayBack } from '@shared/safe'
 import type { BeforeAnswer, BeforeCall, PermissionAsk, RuntimeHost, TeamTool } from '../providers/types'
 import { realPath, shareOf } from '../guard'
 import { inGit, MAX_FILE, PLAIN_BYTES, PLAIN_FILES, refused } from '../undo/take'
-import type { KeptCopies } from './kept'
+import { KEPT_FILE, type KeptCopies, STEP_BYTES, STEP_FILES } from './kept'
 import { here, holds, lies, samePlace, tempFolders } from './lies'
 import type { Outbox } from './outbox'
 import { OwnFiles } from './ownfiles'
@@ -68,6 +68,37 @@ export function copiesOf(folder: string): string[] {
   }
   return []
 }
+
+/** The plain files behind these paths, a star in the last part worked out. What is too much to keep a copy of is left out as a whole. */
+function behind(paths: string[]): string[] {
+  const out: string[] = []
+  let bytes = 0
+  for (const p of paths) {
+    const todo = [p]
+    if (/[*?]/.test(path.basename(p))) {
+      todo.pop()
+      const is = named(path.basename(p))
+      try { todo.push(...fs.readdirSync(path.dirname(p)).filter((n) => is.test(n.toLowerCase())).map((n) => path.join(path.dirname(p), n))) } catch { /* gone */ }
+    }
+    const files: string[] = []
+    let size = 0
+    let looked = 0
+    while (todo.length && size <= STEP_BYTES && ++looked <= 2 * STEP_FILES) {
+      const at = todo.pop()!
+      try {
+        const s = fs.lstatSync(at)
+        if (s.isDirectory()) { if (!/^(?:node_modules|\.git)$/i.test(path.basename(at))) todo.push(...fs.readdirSync(at).map((n) => path.join(at, n))) }
+        else if (s.isFile()) { files.push(at); size += s.size > KEPT_FILE ? Infinity : s.size }
+      } catch { /* gone */ }
+    }
+    if (todo.length || size + bytes > STEP_BYTES || files.length + out.length > STEP_FILES) continue
+    out.push(...files)
+    bytes += size
+  }
+  return out
+}
+/** What a star or a question mark in a name stands for. */
+const named = (name: string): RegExp => new RegExp(`^${name.toLowerCase().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
 
 export class SafeGuard {
   private readonly ways = new Map<string, { at: number; way: Promise<WayBack> }>()
@@ -186,7 +217,7 @@ export class SafeGuard {
       // There since this chat began, and named by a step of it: the job made it.
       made: (full) => {
         if (!/[*?]/.test(path.basename(full))) return born(full)
-        const is = new RegExp(`^${path.basename(full).toLowerCase().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+        const is = named(path.basename(full))
         try {
           const hit = fs.readdirSync(path.dirname(full)).filter((n) => is.test(n.toLowerCase()))
           return hit.length > 0 && hit.length < 500 && hit.every((n) => born(path.join(path.dirname(full), n)))
@@ -270,7 +301,7 @@ export class SafeGuard {
     const cwd = path.resolve(place.cwd, call.cwd || '.')
     const { back } = await this.wayBack(place.cwd)
     const touched: string[] = edits.map((f) => path.resolve(cwd, f)).map((f) => (this.elsewhere(place, f) ? f : realPath(f)))
-    const born: string[] = touched.filter((f) => edits.length && !this.elsewhere(place, f))
+    const born: string[] = edits.length ? touched.filter((f) => !this.elsewhere(place, f)) : []
     const facts = this.facts(who, cwd, back, touched, born, command ? await this.silent(command) : [])
     const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
     let asked: true | undefined
@@ -298,7 +329,11 @@ export class SafeGuard {
       if (r.decision === 'deny') return { no: `Not done. ${unsaid[0]} is on another computer${r.left ? `. ${r.note || ''}`.trimEnd() : `, and the person did not want it written there${r.note ? `. They said: ${r.note}` : ''}.`} Work in this chat’s folder, or say in your report what should go there.` }
       asked = true
     }
-    const { left } = this.host.kept.take(who.chatId, touched.filter((f) => !f.includes('\u0001') && !(command && facts.made!(f)) && this.bare(who.chatId, f, back)))
+    const real = [...new Set(touched)].filter((f) => !f.includes('\u0001') && !(command && facts.mine!(f)))
+    const jobs = new Set(command ? real.filter((f) => facts.made!(f)) : [])
+    // What the job made goes without a question. Somebody may have written in it since, so a copy is kept where one can be.
+    if (jobs.size) this.host.kept.take(who.chatId, behind([...jobs]).filter((f) => !facts.mine!(f) && this.bare(who.chatId, f, back)))
+    const { left } = this.host.kept.take(who.chatId, real.filter((f) => !jobs.has(f) && this.bare(who.chatId, f, back)))
     if (left.length && !asked) {
       const r = await this.host.ask(who, {
         toolName: call.tool, title: `${who.name} wants to change ${left.length === 1 ? left[0] : `${left.length} files or folders, such as ${left[0]}`}, and no copy of ${left.length === 1 ? 'it' : 'them'} could be kept first`,

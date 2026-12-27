@@ -24,11 +24,12 @@ export default async function ownfile10(c: Ctx): Promise<void> {
   const at = (n: string): string => path.join(out, n)
   const put = (n: string, text = 'print(1)'): void => fs.writeFileSync(at(n), text)
   let keep: string[] = []
+  let steps: string[] = []
   const kept = new KeptCopies(path.join(tmp, 'data'))
   // The record of the chat names nothing: that is what it looks like after a long command.
   const guard = new SafeGuard({
     dataDir: path.join(tmp, 'data'), home, outbox: null as never, kept, place: () => ({ cwd: shop, own: [shop], since: Date.now() - 60_000 }),
-    asked: () => 'Build the four pages', steps: () => [], keep: () => keep, undoOn: () => true, temp: [], ask: async () => ({ decision: 'deny' }),
+    asked: () => 'Build the four pages', steps: () => steps, keep: () => keep, undoOn: () => true, temp: [], ask: async () => ({ decision: 'deny' }),
   })
   /** What the app does with a step; `does` is what the step then does, and its end is told as a session tells it. */
   const step = async (command: string, does?: () => void, agentId = 'a1', shell: 'sh' | 'ps' = 'sh', tool = 'Bash', input: unknown = { command }): Promise<string> => {
@@ -53,7 +54,7 @@ export default async function ownfile10(c: Ctx): Promise<void> {
   const first = await maker('build_tmp.py')
   const copies = kept.view().length
   const last = await step(`sed -i 's/1/2/' ../build_tmp.py\n${LONG}PYTHONUTF8=1 python ../build_tmp.py && rm ../build_tmp.py\npython - <<'E'\nprint(2)\nE`, () => fs.rmSync(at('build_tmp.py')))
-  same('ownfile10: made by one long step, changed and taken away by a later one: no question, and a copy is kept all the same', [first, last, kept.view().length - copies], ['goes', 'goes', 1])
+  same('ownfile10: made by one long step, changed and taken away by a later one: no question, and no copy of what is still its own', [first, last, kept.view().length - copies], ['goes', 'goes', 0])
   await maker('two.py')
   const changed = await step('sed -i "s/1/2/" ../two.py', () => put('two.py', 'print(2)'))
   same('ownfile10: its own changes in between do not count against it, nor does -rf for one file', [changed, await step('rm -rf ../two.py', () => fs.rmSync(at('two.py')))], ['goes', 'goes'])
@@ -119,6 +120,37 @@ export default async function ownfile10(c: Ctx): Promise<void> {
   const half = await guard.before({ chatId: 'c', agentId: 'a1', accountId: 'acc', name: 'Lead' }, { tool: 'Bash', input: { command: 'rm ../slow.txt' }, shell: 'sh', signal: new AbortController().signal })
   await step(`${LONG}cat > ../large.bin < a.bin`, () => fs.writeFileSync(at('large.bin'), Buffer.alloc(2 * 1024 * 1024)))
   same('ownfile10: a folder the person always wants kept, a file still being written, and one too large to compare ask', [always, !!half?.no, await step('rm ../large.bin')], ['asks', true, 'asks'])
+
+  // ───────────── made by the job, but not known to be still its own ─────────────
+  // The older rule: there since the chat began, and named by an earlier step. No question, but nothing is gone either.
+  const copied = async (command: string): Promise<string> => {
+    const had = new Set(kept.view().map((k) => k.id))
+    const said = await step(command)
+    return [said, ...kept.view().filter((k) => !had.has(k.id)).map((k) => path.relative(out, k.path).replace(/\\/g, '/').toLowerCase()).sort()].join(' ')
+  }
+  steps = ['{"command":"python make.py ../sheet.csv ../old_*.txt old_a.txt old_b.txt ../pack ../huge ../film.mov"}']
+  put('sheet.csv', 'a line by the person')
+  put('old_a.txt', 'a')
+  put('old_b.txt', 'b')
+  fs.mkdirSync(path.join(at('pack'), 'deep'), { recursive: true })
+  put('pack/one.txt', '1')
+  put('pack/deep/two.txt', '2')
+  fs.symlinkSync(docs, path.join(at('pack'), 'way'), 'junction')
+  fs.mkdirSync(at('huge'))
+  for (let i = 0; i < 320; i++) put(`huge/${i}.txt`, String(i))
+  fs.closeSync(fs.openSync(at('film.mov'), 'w'))
+  fs.truncateSync(at('film.mov'), 30 * 1024 * 1024)
+  same('ownfile10: a file, a star or a folder the job made goes without a question, and a copy of each file is kept first, never through a link',
+    [await copied('rm ../sheet.csv'), await copied('rm ../old_*.txt'), await copied('rm -rf ../pack')], ['goes sheet.csv', 'goes old_a.txt old_b.txt', 'goes pack/deep/two.txt pack/one.txt'])
+  same('ownfile10: where no copy can be kept, too many files or too large, it goes as before', [await copied('rm -rf ../huge'), await copied('rm ../film.mov'), await copied('rm -rf ../huge ../film.mov ../sheet.csv')], ['goes', 'goes', 'goes'])
+  steps = ['{"command":"python make.py ../both.csv"}']
+  await maker('both.csv')
+  const still = await copied('rm ../both.csv')
+  put('both.csv', 'and a word by the person')
+  same('ownfile10: no copy while it is to the byte what the agent left, and one once somebody else wrote in it', [still, await copied('rm ../both.csv ')], ['goes', 'goes both.csv'])
+  const row = kept.view().find((k) => k.path.toLowerCase().endsWith('both.csv'))!
+  fs.rmSync(at('both.csv'))
+  same('ownfile10: and that copy puts their words back', [kept.putBack(row.id).ok, fs.readFileSync(at('both.csv'), 'utf8')], [true, 'and a word by the person'])
   fs.rmSync(tmp, { recursive: true, force: true })
 
   await inChat(c)
