@@ -586,7 +586,7 @@ export class Runs implements RunsPart {
         x.stopAt ??= t
         if (t - x.stopAt > this.times.stop) {
           x.stopAt = t
-          await endHard(life.pid, life.born)
+          await endHard(life.pid, life.born, dir)
         }
       }
     } finally {
@@ -652,7 +652,7 @@ export class Runs implements RunsPart {
     if (!ran || !x.t) return this.close(x)
     const dir = this.folder(x)
     // It has not come yet and now never will; or it is asked. Whether it is gone is looked at in the next rounds.
-    if (!claim(dir) && !askStop(dir) && x.run.pid && x.run.born) void endHard(x.run.pid, x.run.born)
+    if (!claim(dir) && !askStop(dir) && x.run.pid && x.run.born) void endHard(x.run.pid, x.run.born, dir)
     for (const f of [...x.waiters]) f()
     this.wind(0)
   }
