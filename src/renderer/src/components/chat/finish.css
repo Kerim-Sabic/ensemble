@@ -53,6 +53,8 @@
 .fin-act-first:hover:enabled { background: var(--ink); opacity: 0.88; }
 .fin-act-quiet { padding: 0 8px; color: var(--ink-2); background: transparent; box-shadow: none; }
 .fin-note { padding: 0 4px; font-size: 12px; color: var(--ink-3); }
+/* What a long job saved: said once, never in the way. */
+.fin-saved { margin: 0; padding: 0 14px 11px; font-size: 12px; line-height: 17px; color: var(--ink-3); }
 /* Said before the list: which of the files an undo reaches. */
 .fin-where { padding: 10px 16px 0; line-height: 18px; color: var(--ink-2); }
 .fin-more-acts { display: flex; padding: 2px 12px 12px; }

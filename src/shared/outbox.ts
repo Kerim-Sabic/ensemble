@@ -217,4 +217,5 @@ export const NOT_COVERED = [
   'A service’s tool whose name does not say that it sends. It runs under the chat’s access level, as before.',
   'What an agent sends from a page in a browser, on your screen, or with a program it wrote. Commands that clearly publish, send or reach far beyond the job ask first, but no program can read every command.',
   'Apps that belong to a ChatGPT, Gemini or Grok account itself, where that program does not tell Ensemble before it uses them.',
+  'What the team gives the people you share a project with: messages, shared notes and finished pieces. That goes to them without a press, in chats you share.',
 ]
