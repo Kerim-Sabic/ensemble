@@ -2,6 +2,7 @@
 // waits for the person is answered. Pure, so scripts/checks/stage90.ts can hold every rule.
 
 import type { ResultState, Shown } from '@shared/preview'
+import type { Thing } from '@shared/thing'
 import type { Item, Task } from '@shared/types'
 import { stoppedAfter } from '../../../shared/work'
 import { begins } from '../components/chat/settle'
@@ -118,7 +119,12 @@ export const offersResult = (view: View, result: Shown | undefined, seen: number
 
 /** Work that was stopped is never called done. */
 export type Ending = 'done' | 'stopped' | 'failed'
-export const ENDINGS: Record<Ending, string> = { done: 'Done in', stopped: 'Stopped after', failed: 'Ended after' }
+/** How it ended, in words that stand on their own. How long it took is no headline: it is said beside it, or in a tooltip. */
+export const ENDINGS: Record<Ending, string> = { done: 'Done', stopped: 'Stopped before it was finished', failed: 'Ended with an error' }
+
+/** The headline of work that has ended: the thing it made where there is one ("Your pricing page is ready"), else how it ended. */
+export const endedWords = (ending: Ending, run: { from: number; to: number }, thing?: Pick<Thing, 'headline' | 'at' | 'state' | 'kind'> | null): string =>
+  ending !== 'failed' && thing && thing.state !== 'growing' && thing.kind !== 'answer' && thing.at >= run.from && thing.at <= run.to + 5000 ? thing.headline : ENDINGS[ending]
 
 /**
  * How the lead's last reply in the work between `from` and `to` ended, and what it took. Counted as the card under that

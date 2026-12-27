@@ -11,7 +11,7 @@ import { usePins } from '../result/engine'
 import { ResultView } from '../result/ResultView'
 import { takeStep } from '../thing/act'
 import { Sheet } from '../thing/ThingPicture'
-import { Crew, Start, useRequest } from './Growing'
+import { Crew, SafeToLeave, Start, useRequest, useSince } from './Growing'
 import { useWorking } from './opens'
 import { useStage } from './state'
 import '../thing/thing.css'
@@ -20,6 +20,7 @@ import '../thing/thing.css'
 const JUST = 6_000
 
 function Head({ thing, working }: { thing: Thing; working: boolean }) {
+  const since = useSince(thing.chatId)
   const [fresh] = useState(() => Date.now() - thing.at < JUST)
   // The last good one is only spoken of while it is the one on show.
   const then = !!useTime(thing.chatId).at
@@ -48,7 +49,7 @@ function Head({ thing, working }: { thing: Thing; working: boolean }) {
     return (
       <header className="wb-head" data-wb-head="grows">
         <div className="wb-words">
-          <h2 title={thing.headline} role="status">{thing.headline}</h2>
+          <div className="wb-top"><h2 title={thing.headline} role="status">{thing.headline}</h2><SafeToLeave chatId={thing.chatId} since={since} /></div>
           <Crew chatId={thing.chatId} />
         </div>
       </header>

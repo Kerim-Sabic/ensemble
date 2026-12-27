@@ -109,6 +109,17 @@
 .wb[data-step='grows'] :is([data-rv-point], [data-rv-ask], [data-rv-size], button[data-rv-title]) { display: none !important; }
 .wb[data-step='grows'] .wb-words { margin-right: 36px !important; }
 
+/* A promise, so it is quiet, and there only while it holds. */
+.wb-top { display: flex; align-items: baseline; gap: 4px 16px; min-width: 0; }
+.wb-top h2 { flex: 0 1 auto; min-width: 0; }
+.wb-safe { flex: none; font-size: 13px; color: var(--ink-3); animation: wb-safe 0.4s ease both; }
+.wb-top .wb-safe { margin-left: auto; }
+.wb-leave { margin-top: 10px; font-size: 13px; color: var(--ink-3); }
+.wb-leave:empty { display: none; }
+@keyframes wb-safe { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .wb-safe { animation: none; } }
+@container panel (max-width: 560px) { .wb-top { flex-wrap: wrap; } .wb-top .wb-safe { margin-left: 0; } }
+
 /* Before there is anything to see: what will stand here, and who has begun on it. */
 .wb-start { height: 100%; overflow-y: auto; }
 .wb-start > div { width: min(100%, 560px); margin: 0 auto; padding: clamp(28px, 13vh, 130px) 32px 40px; }

@@ -1,11 +1,15 @@
 // While the work goes on (10.0): before there is anything to see, who does which part, in a few words; from the first
 // version on, the thing itself, with one line over it that says who is at work on what. Everything else is in Live.
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Check } from 'lucide-react'
 import { beingMade, type Thing } from '@shared/thing'
-import type { Account, Task } from '@shared/types'
+import { supplyNow } from '@shared/failover'
+import { baseOf, type Account, type Task } from '@shared/types'
 import { agentKey, isBusy, leadOf, useStore, useTeam } from '@/store'
 import { useLazyStore } from '@/lib/lazy'
+import { safeToLeave } from '@/lib/leave'
+import { usePaceLeft } from '@/lib/pace'
+import { useNeeds } from '../home/needs'
 import { Orb } from '../Orb'
 import { ThingPicture } from '../thing/ThingPicture'
 import { openThing } from '../thing/act'
@@ -45,6 +49,45 @@ function useParts(chatId: string): { parts: Part[]; since: number } {
   }, [tasks, since, team, facts, leadId, leadBusy])
   return { parts, since }
 }
+
+/** Said only while every fact speaks for it (lib/leave.ts). Long work is what one leaves for. */
+function useSafe(chatId: string, since: number): boolean {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 5000)
+    return () => clearInterval(t)
+  }, [])
+  const left = usePaceLeft(chatId)?.ms
+  const needs = useNeeds().some((w) => w.kind === 'chat' && w.chatId === chatId)
+  const level = useStore((s) => s.chats.find((c) => c.id === chatId)?.permission || 'ask')
+  const told = useStore((s) => s.settings.notifications)
+  // As one string, so that nothing is drawn again while words stream in.
+  const facts = useStore((s) => {
+    let working = false
+    let asks = false
+    let stuck = false
+    for (const st of Object.values(s.agents)) {
+      if (st.chatId !== chatId || st.phase === 'idle') continue
+      if (st.phase === 'waiting') asks = true
+      else if (st.phase !== 'error') working = true
+      if (st.phase === 'error') stuck = true
+      const a = s.members[st.accountId]
+      const base = a && baseOf(a)
+      if (base && (s.statuses[base]?.state === 'signed-out' || supplyNow(s.usage[base]).state === 'out')) stuck = true
+    }
+    return `${working ? 1 : 0}${asks ? 1 : 0}${stuck ? 1 : 0}`
+  })
+  return safeToLeave({ working: facts[0] === '1', asks: facts[1] === '1', stuck: facts[2] === '1', elapsed: since ? now - since : 0, left, needs, level, told })
+}
+
+export function SafeToLeave({ chatId, since }: { chatId: string; since: number }) {
+  const safe = useSafe(chatId, since)
+  const told = useStore((s) => s.settings.notifications)
+  return safe ? <span className="wb-safe" data-safe-to-leave title={told ? 'It goes on without you. You are told when it is done, and when something needs you.' : 'It goes on without you.'}>Safe to leave: nothing needs you</span> : null
+}
+
+/** When the present request began. */
+export const useSince = (chatId: string): number => useStore((s) => { const lead = leadOf(s, chatId); return lead ? requestStart(s.items[agentKey(chatId, lead.id)]) || 0 : 0 })
 
 /** Over a thing that grows: who works on which part, and about how long it still takes. */
 export function Crew({ chatId }: { chatId: string }) {
@@ -97,6 +140,7 @@ export function Start({ chatId, request, part }: { chatId: string; request: stri
           </button>
         )}
         <p className="wb-foot"><button type="button" className="th-quiet" onClick={() => setView('live')}>Watch the work</button><OneTime chatId={chatId} since={since} /></p>
+        <p className="wb-leave"><SafeToLeave chatId={chatId} since={since} /></p>
       </div>
     </div>
   )

@@ -15,6 +15,8 @@ export interface PaceLeft {
   tip: string
   /** It has outlived everything known, and no number is given. */
   long: boolean
+  /** About how long that is, in milliseconds. Absent when no number is given. */
+  ms?: number
 }
 
 const EVERY = 5000
@@ -85,7 +87,7 @@ export function paceLeft(chatId: string): PaceLeft | null {
   if (at.notch >= 0) keep({ chat: chatId, item: e.itemId, from: e.from, total: Math.max(0, now - e.from - e.waited) + NOTCH_MS(at.notch) })
   const text = leftWords(at)
   // The same object for the same words: whoever shows it is not drawn again.
-  const left = was && was.left.text === text ? was.left : { text, tip: leftTip(e.guess, at), long: at.notch < 0 }
+  const left = was && was.left.text === text ? was.left : { text, tip: leftTip(e.guess, at), long: at.notch < 0, ...(at.notch >= 0 ? { ms: NOTCH_MS(at.notch) } : {}) }
   shown.set(chatId, { e, at, left })
   return left
 }

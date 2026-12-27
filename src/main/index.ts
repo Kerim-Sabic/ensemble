@@ -20,6 +20,7 @@ import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from '
 import { drawLook } from './preview/look'
 import { draggable } from './drag-out'
 import { chimeFor, taskbarProgress } from '@shared/details'
+import { toastXml } from '@shared/notice'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -1195,19 +1196,39 @@ function startUpdates(): void {
   setTimeout(() => { if (!quitting) beginUpdates?.() }, 1500)
 }
 
-function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {
+/** The top of a picture, in the shape Windows gives to the picture of a notice, as a file of its own. '' where that cannot be made. */
+function noticePicture(look: string): string {
+  try {
+    const whole = nativeImage.createFromPath(look)
+    if (whole.isEmpty()) return ''
+    const { width, height } = whole.getSize()
+    const tall = Math.min(height, Math.round(width * (180 / 364)))
+    const file = path.join(app.getPath('temp'), `ensemble-notice-${process.pid}.png`)
+    fs.writeFileSync(file, whole.crop({ x: 0, y: 0, width, height: tall }).resize({ width: Math.min(width, 728), quality: 'good' }).toPNG())
+    return pathToFileURL(file).href
+  } catch {
+    return ''
+  }
+}
+
+function notify(title: string, body: string, target: { chatId: string; accountId?: string }, more: { look?: string; done?: boolean } = {}): void {
   if (quick.told(target.chatId)) return
   if (!Notification.isSupported() || HIDDEN) return
   // Our own soft sound, played by the window, in place of the system's; with sounds off the notice is silent.
   const soft = !!win && !win.isDestroyed()
-  const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false })
-  if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', chimeFor(title))
-  n.on('click', () => {
-    if (!win) return
-    reveal()
-    send({ type: 'focus-chat', chatId: target.chatId, accountId: target.accountId })
-  })
-  n.show()
+  if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', more.done ? 'done' : chimeFor(title))
+  const show = (picture: string): void => {
+    const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false, ...(picture ? { toastXml: toastXml({ title, body }, picture, soft || hub.settings.sounds === false) } : {}) })
+    n.on('click', () => {
+      if (!win) return
+      reveal()
+      send({ type: 'focus-chat', chatId: target.chatId, accountId: target.accountId })
+    })
+    // Windows would not draw it with the picture: then the words alone, never no notice at all.
+    if (picture) n.on('failed', () => show(''))
+    n.show()
+  }
+  show(process.platform === 'win32' && more.look ? noticePicture(more.look) : '')
   if (win && !win.isFocused()) win.flashFrame(true)
 }
 
