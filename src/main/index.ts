@@ -1329,7 +1329,7 @@ function noticePicture(look: string): string {
     const tall = Math.min(height, Math.round(width * (180 / 364)))
     const file = path.join(app.getPath('temp'), `ensemble-notice-${process.pid}.png`)
     fs.writeFileSync(file, whole.crop({ x: 0, y: 0, width, height: tall }).resize({ width: Math.min(width, 728), quality: 'good' }).toPNG())
-    return pathToFileURL(file).href
+    return file
   } catch {
     return ''
   }
@@ -1342,17 +1342,17 @@ function notify(title: string, body: string, target: { chatId: string; accountId
   const soft = !!win && !win.isDestroyed()
   if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', more.done ? 'done' : chimeFor(title))
   const show = (picture: string): void => {
-    const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false, ...(picture ? { toastXml: toastXml({ title, body }, picture, soft || hub.settings.sounds === false) } : {}) })
+    const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false, ...(!picture ? {} : process.platform === 'darwin' ? { icon: picture } : { toastXml: toastXml({ title, body }, pathToFileURL(picture).href, soft || hub.settings.sounds === false) }) })
     n.on('click', () => {
       if (!win) return
       reveal()
       send({ type: 'focus-chat', chatId: target.chatId, accountId: target.accountId })
     })
-    // Windows would not draw it with the picture: then the words alone, never no notice at all.
+    // The system would not draw it with the picture: then the words alone, never no notice at all.
     if (picture) n.on('failed', () => show(''))
     n.show()
   }
-  show(process.platform === 'win32' && more.look ? noticePicture(more.look) : '')
+  show(process.platform !== 'linux' && more.look ? noticePicture(more.look) : '')
   if (win && !win.isFocused()) win.flashFrame(true)
 }
 

@@ -327,14 +327,14 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 
   /** What each program calls the app's hook, and its fingerprint of it: asked once, on a conversation that is never written down. */
-  private static readonly trusts = new Map<string, { key: string; hash: string }>()
-  private async gateTrust(wire: CodexWire): Promise<{ key: string; hash: string }> {
+  private static readonly trusts = new Map<string, { key: string; hash: string }[]>()
+  private async gateTrust(wire: CodexWire): Promise<{ key: string; hash: string }[]> {
     const known = CodexLiveRuntime.trusts.get(this.o.executable!)
     if (known) return known
     const { thread } = await wire.call<{ thread: { id: string } }>('thread/start', { cwd: this.o.cwd, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true, config: { hooks: codexHooks() } }, CodexLiveRuntime.openMs)
-    const mine = (await this.hooks(wire, thread.id)).find((h) => h.source === 'sessionFlags' && h.handlerType === 'mcpTool' && h.server === GATE)
-    if (!mine?.key || !mine.currentHash) throw new Error('The ChatGPT program does not take the question the app asks before each step.')
-    const trust = { key: mine.key, hash: mine.currentHash }
+    const mine = (await this.hooks(wire, thread.id)).filter((h) => h.source === 'sessionFlags' && h.handlerType === 'mcpTool' && h.server === GATE)
+    if (!mine.some((h) => h.key && h.currentHash && isBefore(h))) throw new Error('The ChatGPT program does not take the question the app asks before each step.')
+    const trust = mine.flatMap((h) => (h.key && h.currentHash ? [{ key: h.key, hash: h.currentHash }] : []))
     CodexLiveRuntime.trusts.set(this.o.executable!, trust)
     return trust
   }
@@ -344,7 +344,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
   /** Looked at, not assumed: a hook the program does not trust is passed over without a word. */
   private async gated(wire: CodexWire, threadId: string): Promise<boolean> {
-    return (await this.hooks(wire, threadId)).some((h) => h.source === 'sessionFlags' && h.server === GATE && h.enabled && h.trustStatus === 'trusted')
+    return (await this.hooks(wire, threadId)).some((h) => h.source === 'sessionFlags' && h.server === GATE && isBefore(h) && h.enabled && h.trustStatus === 'trusted')
   }
 
   /** Another program may have held this conversation a moment ago; only one can at a time, so it gets a little while to leave. */
@@ -1049,7 +1049,8 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 }
 
-interface Hook { key: string; source: string; handlerType: string; server?: string; enabled?: boolean; currentHash?: string; trustStatus?: string }
+const isBefore = (h: Hook): boolean => /^pre_?tool_?use$/i.test(h.eventName || '')
+interface Hook { key: string; eventName?: string; source: string; handlerType: string; server?: string; enabled?: boolean; currentHash?: string; trustStatus?: string }
 interface OwnConfig { mcp_servers?: Record<string, unknown> | null; model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[]; exclude_tmpdir_env_var?: boolean; exclude_slash_tmp?: boolean } | null }
 
 const less = (a: TokenCount, b: TokenCount): TokenCount =>

@@ -166,12 +166,12 @@ export function changeFilesTool(o: { root(): string; dataDir: string; may(root: 
       // First whether it fits at all: nobody is asked about a change that cannot be made.
       const fits = changeFiles(root, o.dataDir, list, { dry: true })
       if (!fits.ok) return no(fits.error)
-      const words = await o.may(root, list, signal)
-      if (words) return no(words)
+      const not = await o.may(root, list, signal)
+      if (not) return no(not)
       const r = changeFiles(root, o.dataDir, list)
       if (!r.ok) return no(r.error)
-      const tests = await o.after(root, r.files).catch(() => '')
-      return `Changed ${r.files.length === 1 ? r.files[0] : `${r.files.length} files`}.${tests ? ` ${tests}` : ''}\n\n${r.diff}`
+      const words = await o.after(root, r.files).catch(() => '')
+      return `Changed ${r.files.length === 1 ? r.files[0] : `${r.files.length} files`}.${words ? `\n${words}` : ''}\n\n${r.diff}`
     },
   }
 }

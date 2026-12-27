@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { cleanEnv, exists } from '../util'
 import { gently, isHeld } from './held'
-import { KEEPER } from './keeper-script'
 
 // Starting a command that outlives the app, and finding out what became of it. What the files mean: keeper-script.ts.
 //
@@ -57,6 +56,7 @@ export async function prepare(dir: string, o: { command: string; cwd: string; al
 
 /** Starts the keeper of a prepared folder. `jobs`: where its script lies. Rejects when not even that could be started. */
 export async function launch(dir: string, jobs: string, shell: Shell, sweep = false): Promise<void> {
+  const { KEEPER } = await import('./keeper-script')
   let name = `keeper-${createHash('sha256').update(KEEPER).digest('hex').slice(0, 8)}.pl`
   let script = path.join(jobs, name)
   if (!exists(script)) {
@@ -136,30 +136,36 @@ export async function lifeOf(dir: string): Promise<Life> {
   return (await exitOf(dir)) ?? { is: 'gone', at: beat }
 }
 
-/** When a process began, asked of the system, or null. Slow on Windows: only for one that has not moved for long. */
-export function bornAt(pid: number): Promise<number | null> {
+/**
+ * When a process began, asked of the system. Null: nobody of this person's has that number. Undefined: no answer, which
+ * says nothing. Slow on Windows: only for one that has not moved for long. Asked of the process itself there, not of the
+ * system's list (Win32_Process), which takes seconds where thousands of programs run.
+ */
+export function bornAt(pid: number): Promise<number | null | undefined> {
   return new Promise((resolve) => {
     const done = (e: Error | null, out: string): void => {
-      const n = e ? NaN : WIN ? Number(out.trim()) : Date.parse(out.trim())
-      resolve(Number.isFinite(n) && n > 0 ? n : null)
+      const said = out.trim()
+      const n = WIN ? Number(said) : Date.parse(said)
+      if (said && Number.isFinite(n) && n > 0) return resolve(n)
+      resolve(said === 'none' || (!WIN && !said && (e as { code?: unknown } | null)?.code === 1) ? null : undefined)
     }
-    if (WIN) execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() }`], { windowsHide: true, timeout: 20_000 }, done)
+    if (WIN) execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; $t = if ($p) { $p.StartTime }; if ($t) { ([DateTimeOffset]$t).ToUnixTimeMilliseconds() } else { 'none' }`], { windowsHide: true, timeout: 20_000 }, done)
     else execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { timeout: 10_000, env: { ...process.env, LC_ALL: 'C' } }, done)
   })
 }
 
-/** Whether the process with this number is the keeper, and not a later one that got its number. */
-export async function isOurs(pid: number, born: number): Promise<boolean> {
+/** Whether the process with this number is the keeper, and not a later one that got its number. Undefined: no answer. */
+export async function isOurs(pid: number, born: number): Promise<boolean | undefined> {
   const at = await bornAt(pid)
   // The keeper notes its time after it began, so whoever began later is somebody else.
-  return at !== null && at <= born + 1500
+  return at === undefined ? undefined : at !== null && at <= born + 1500
 }
 
 /** Whether what a killed keeper left running has been ended (launch with `sweep`). */
 export const swept = (dir: string): boolean => exists(path.join(dir, 'swept'))
-/** Whether somebody is still at that: on a computer where programs hang it can take long. */
-export const sweeping = (dir: string, within: number): boolean => {
-  try { return Date.now() - fs.statSync(path.join(dir, 'sweeping')).mtimeMs < within } catch { return false }
+/** Whether somebody is still at that: on a computer where programs hang it can take long. Undefined: nobody has come yet. */
+export const sweeping = (dir: string, within: number): boolean | undefined => {
+  try { return Date.now() - fs.statSync(path.join(dir, 'sweeping')).mtimeMs < within } catch { return undefined }
 }
 
 /** Asks the keeper to end it with everything it started. False: that could not even be written. */

@@ -134,6 +134,8 @@ import safe10 from './safe10'
 import { rehearseTwenty } from './rehearse10'
 import { rehearseChat, rehearseMore } from './rehearse10-more'
 import swift100 from './swift100'
+import after10 from './after10'
+import tests10 from './tests10'
 import ownfile10 from './ownfile10'
 import { culprit10asked, culprit10reading, culprit10real } from './culprit10'
 import safe10tools, { safe10chat } from './safe10-tools'
@@ -216,7 +218,7 @@ import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
 import { laterApp, laterFence, laterNights, laterRules } from './later10'
-import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, sweeps as runnerSweeps } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, slow as runnerSlow, sweeps as runnerSweeps } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -341,6 +343,8 @@ export const CHECKS: [string, Checks][] = [
   ['rehearse10 in a chat: the question at once and the sentence after it', rehearseChat],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
+  ['after10: one list of what is added to the answer of an edit or a command', after10],
+  ['tests10: the tests of a change run beside the work', tests10],
   ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
   ['culprit10: reads the changes and finds one among many in few runs', culprit10reading],
   ['culprit10 for real: made-up projects with one planted fault, and when it keeps quiet', culprit10real],
@@ -508,6 +512,7 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
   ['runner10 edges: a lost parent and hours alone and sleepers', runnerEdges],
+  ['runner10 slow: a full computer and what a command left behind', runnerSlow],
   ['running10: everything that runs in one list and it says that it stopped', running10],
   ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],

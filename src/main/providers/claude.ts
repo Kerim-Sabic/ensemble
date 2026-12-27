@@ -16,6 +16,7 @@ import { PageWriting } from '@shared/page-writing'
 import { holdBack } from '../storage/hold'
 import { withTemp } from '../storage/temp'
 import { CommandOutput, tempRoots } from './claude-output'
+import { textOf } from '../tool-text'
 import { restOwnNotes, saverHooks } from '../saver/claude-hooks'
 import { StepMeter } from '../saver/meter'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
@@ -272,27 +273,42 @@ export function askFirst(options: Options, before: NonNullable<RuntimeHost['befo
   }
 }
 
-/** After a change it is told which tests cover the file. Words beside the answer; the answer itself stays as it is. */
-export function tellTests(options: Options, edited: NonNullable<RuntimeHost['edited']>): void {
+/**
+ * After its steps it hears what the app knows about them (src/main/after-step.ts): once for all steps it took at the
+ * same time, so a file changed three times in one go is looked at after the third. The answers stay as they are.
+ */
+export function tellAfter(options: Options, after: NonNullable<RuntimeHost['after']>, cwd: string): void {
+  // One that was turned away before it ran is in neither, and nothing happened.
+  const ran = new Map<string, boolean>()
   options.hooks = {
     ...options.hooks,
     PostToolUse: [
       ...(options.hooks?.PostToolUse || []),
+      { matcher: OWN_STEPS, timeout: 5, hooks: [async (input) => { if (input.hook_event_name === 'PostToolUse') ran.set(input.tool_use_id, false); return {} }] },
+    ],
+    PostToolUseFailure: [
+      ...(options.hooks?.PostToolUseFailure || []),
+      { matcher: OWN_STEPS, timeout: 5, hooks: [async (input) => { if (input.hook_event_name === 'PostToolUseFailure') ran.set(input.tool_use_id, true); return {} }] },
+    ],
+    PostToolBatch: [
+      ...(options.hooks?.PostToolBatch || []),
       {
-        matcher: 'Edit|MultiEdit|Write',
         timeout: 5,
         hooks: [
-          async (input) => {
-            if (input.hook_event_name !== 'PostToolUse') return {}
-            const file = (input.tool_input as { file_path?: unknown } | null)?.file_path
-            const words = typeof file === 'string' ? await edited(file).catch(() => '') : ''
-            return words ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: words } } : {}
+          async (input, _id, { signal }) => {
+            if (input.hook_event_name !== 'PostToolBatch') return {}
+            const calls = input.tool_calls.filter((c) => ran.has(c.tool_use_id))
+              .map((c) => ({ tool: c.tool_name, input: c.tool_input, output: textOf(c.tool_response), failed: ran.get(c.tool_use_id), cwd: input.cwd || cwd }))
+            ran.clear()
+            const words = calls.length ? await after(calls, signal).catch(() => '') : ''
+            return words ? { hookSpecificOutput: { hookEventName: 'PostToolBatch', additionalContext: words } } : {}
           },
         ],
       },
     ],
   }
 }
+const OWN_STEPS = 'Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit'
 
 /** What a question on the side may use of the program's own tools. */
 const SIDE_READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch'])
@@ -511,7 +527,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.before) askFirst(options, o.host.before, o.cwd)
-    if (!o.guard && !o.side && !o.jsonOnly && o.host.edited) tellTests(options, o.host.edited)
+    if (!o.guard && !o.side && !o.jsonOnly && o.host.after) tellAfter(options, o.host.after, o.cwd)
     if (!o.side && !o.jsonOnly && o.host.untilRoom) holdBack(options, o.host.untilRoom)
     if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
     if (o.ownNotes) restOwnNotes(options)

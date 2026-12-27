@@ -8,13 +8,15 @@
 //             app touches while it is open, and how much output is kept at the start and the end
 //   command   what to run, as the agent wrote it
 //   pid       made by whoever comes first. Made by the keeper: "1 <pid> <started, ms>", touched every two seconds while
-//             it lives. Made by the app: "0", and the command never starts. So a start that was cut short is certain.
+//             it lives, also while it ends what it started: that can take long, and it is let finish. Made by the app:
+//             "0", and the command never starts. So a start that was cut short is certain.
 //   out.log   what it said. Past the first part: out.1, out.2 …, of which the last are kept and added at the end
 //   stop      the app wants it ended, with everything it started
 //   group     written by the command's side before it begins, except on Windows: the number of the group all of it is in
 //   near      on a Mac only: what the command started, by number and beginning, as long as it could be followed
 //   sweeping  another keeper clears up after one that was killed: touched as long as it is at it
-//   swept     it is done with that
+//   seen      on Windows only: the programs the command's shell started, by number, with when they came and went
+//   swept     it is done with that, and certain that nothing is left. Without it the app sends another
 //   exit      written last, by a rename: "<code> <ended, ms> <ended|stopped|left>"
 export const KEEPER = String.raw`use strict; use warnings; use POSIX qw(:sys_wait_h setsid); use Fcntl; use Time::HiRes qw(time);
 my $dir = $ENV{ENSEMBLE_RUN_DIR} or exit 2; delete $ENV{ENSEMBLE_RUN_DIR};
@@ -26,7 +28,12 @@ sub ms { int(time() * 1000) }
 my ($mark, $child) = ('', 0);
 # When the command's keeper began, and what each program answered when it was asked for the mark.
 my ($since, $found, $sweep, %said, %mute) = (0, 0, 0);
-sub at_it { if ($sweep && open(my $h, '>', "$dir/sweeping")) { close $h } }
+sub at_it { if (!$sweep) { utime undef, undef, "$dir/pid" } elsif (open(my $h, '>', "$dir/sweeping")) { close $h } }
+# A program of the system's that is asked for something. It is waited for with signs of life, but not for ever.
+sub done_with {
+  my ($kid) = @_; my $t = time();
+  while (waitpid($kid, WNOHANG) == 0) { at_it(); kill 'KILL', $kid if time() - $t > 40; select undef, undef, undef, 0.1 }
+}
 # A program that hangs, whoever's it is, answers only after seconds. So only what began after the command is asked, and
 # each once.
 sub marked {
@@ -101,13 +108,29 @@ sub note_far {
   for my $w (keys %seen) { next if $now{$w} || $seen{$w}[1]; $seen{$w}[1] = ms(); $new = 1 }
   if ($new && open(my $h, '>', "$dir/seen")) { print $h "$_ $seen{$_}[0] $seen{$_}[1]\n" for keys %seen; close $h }
 }
+# The system's own list: every program with who started it and when. It takes seconds where thousands of programs run, and
+# may never come where the service behind it is broken. Only a list with the one who asks in it is whole.
+sub listed {
+  my ($p) = @_; my $me = slurp("/proc/$$/winpid") // ''; chomp $me;
+  for (1 .. 3) {
+    my $kid = open(my $h, '-|', ($ENV{SYSTEMROOT} || 'C:/Windows') . '/System32/WindowsPowerShell/v1.0/powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+      q{Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }}) or next;
+    my ($text, $t) = ('', time());
+    while (1) {
+      at_it(); my $in = ''; vec($in, fileno($h), 1) = 1;
+      if (select($in, undef, undef, 1)) { last unless sysread $h, $text, 65536, length $text }
+      elsif (time() - $t > 40) { kill 'KILL', $kid; last }
+    }
+    close $h; %$p = ();
+    for (split /\n/, $text) { my ($id, $of, $at) = split ' '; $p->{$id} = [$of, $at] if defined $at && $at =~ /^\d+/ }
+    return 1 if $p->{$me};
+  }
+  return 0;
+}
+# True: nothing of the command is left that could be known.
 sub end_orphans {
-  if (!%seen) { for (split /\n/, slurp("$dir/seen") // '') { my ($w, $a, $b) = split ' '; $seen{$w} = [$a, $b] if $b || $a } }
-  return unless $win && %seen;
-  my $root = $ENV{SYSTEMROOT} || 'C:/Windows'; local $ENV{MSYS2_ARG_CONV_EXCL} = '*';
-  open(my $h, '-|', "$root/System32/WindowsPowerShell/v1.0/powershell.exe", '-NoProfile', '-NonInteractive', '-Command',
-    q{Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }}) or return;
-  my %p; while (<$h>) { my ($id, $of, $at) = split ' '; $p{$id} = [$of, $at] if defined $at } close $h;
+  return 1 unless $win && %seen;
+  my %p; listed(\%p) or return 0;
   my @ours;
   for my $id (keys %p) {
     my ($of, $at) = @{$p{$id}}; my $s = $seen{$of} or next;
@@ -115,10 +138,15 @@ sub end_orphans {
     next if $p{$of} && $p{$of}[1] <= $at;
     push @ours, $id if $at >= $s->[0] - 2500 && $at <= ($s->[1] || ms()) + 1000;
   }
-  return unless @ours;
-  my $kid = fork(); defined $kid or return;
-  if (!$kid) { open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null'); exec { "$root/System32/taskkill.exe" } 'taskkill', '/T', '/F', map { ('/PID', $_) } @ours or POSIX::_exit(1) }
-  waitpid $kid, 0;
+  # With all they started, out of the same list: who began before its parent is somebody else's, who had that number.
+  my (%kids, %in); push @{$kids{$p{$_}[0]}}, $_ for keys %p; $in{$_} = 1 for @ours;
+  for (my $i = 0; $i < @ours; $i++) { my $o = $ours[$i]; push @ours, grep { $p{$_}[1] >= $p{$o}[1] && !$in{$_}++ } @{$kids{$o} || []} }
+  while (my @some = splice @ours, 0, 100) {
+    my $kid = fork(); defined $kid or return 0;
+    if (!$kid) { $ENV{MSYS2_ARG_CONV_EXCL} = '*'; open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null'); my $k = ($ENV{SYSTEMROOT} || 'C:/Windows') . '/System32/taskkill.exe'; exec { $k } $k, '/F', map { ('/PID', $_) } @some or POSIX::_exit(1) }
+    done_with($kid);
+  }
+  return 1;
 }
 sub end_all { note_far(); end_near(); end_orphans() }
 sub end_near {
@@ -136,7 +164,7 @@ sub end_near {
       }
     }
     kill 'KILL', @p if @p;
-    waitpid $kid, 0 if $kid;
+    done_with($kid) if $kid;
     select undef, undef, undef, 0.1;
     # What has ended stays in the list until it is asked after.
     1 while waitpid(-1, WNOHANG) > 0;
@@ -149,7 +177,9 @@ sub end_near {
 if (delete $ENV{ENSEMBLE_RUN_SWEEP}) {
   # A clock may have been set a little meanwhile.
   $sweep = 1; $since = int($1 / 1000) - 10 if (slurp("$dir/pid") || '') =~ /^1 \d+ (\d+)/;
-  $child = group_left() unless $win; end_all(); open(my $h, '>', "$dir/swept"); exit 0;
+  # Read before anything else: the folder may go with its chat while this one is still at it.
+  for (split /\n/, slurp("$dir/seen") // '') { my ($w, $a, $b) = split ' '; $seen{$w} = [$a, $b] if $a }
+  $child = group_left() unless $win; if (end_all()) { open(my $h, '>', "$dir/swept") } exit 0;
 }
 my $me = $win ? slurp("/proc/$$/winpid") : $$; chomp $me;
 sysopen(my $claim, "$dir/pid", O_CREAT | O_EXCL | O_WRONLY) or exit 3;

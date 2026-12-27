@@ -94,12 +94,14 @@ const GATE_SEC = 6 * 3600
 /**
  * Codex runs commands, edits and connectors without asking the app. This makes it ask before each: a hook of its own,
  * for this conversation only, that calls the app's local address. When the app does not answer, the step is not taken.
- * `trust` is the program's own fingerprint of exactly this hook; hooks from anywhere else stay as untrusted as they were.
+ * After each step the app may add a few words to its answer (src/main/after-step.ts); there a missing answer changes nothing.
+ * `trust` is the program's own fingerprint of exactly these hooks; hooks from anywhere else stay as untrusted as they were.
  */
-export function codexHooks(trust?: { key: string; hash: string }): Record<string, unknown> {
+export function codexHooks(trust?: { key: string; hash: string }[]): Record<string, unknown> {
   return {
     PreToolUse: [{ hooks: [{ type: 'mcp_tool', server: GATE, tool: 'before', input: { tool: '${tool_name}', input: '${tool_input}', cwd: '${cwd}' }, timeout: GATE_SEC, onFailure: 'block' }] }],
-    ...(trust ? { state: { [trust.key]: { trusted_hash: trust.hash } } } : {}),
+    PostToolUse: [{ hooks: [{ type: 'mcp_tool', server: GATE, tool: 'after', input: { tool: '${tool_name}', input: '${tool_input}', cwd: '${cwd}', output: '${tool_response}' }, timeout: 5, onFailure: 'continue' }] }],
+    ...(trust ? { state: Object.fromEntries(trust.map((t) => [t.key, { trusted_hash: t.hash }])) } : {}),
   }
 }
 

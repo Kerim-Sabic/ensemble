@@ -37,6 +37,8 @@ export interface RepairHost {
   fresh(chat: Chat, lead: Account, brief: string): string | null
   /** The next stronger model the lead's account has and the person allows. */
   stronger(chat: Chat, lead: Account): { run: Pending['run']; label: string } | null
+  /** What this command found was only now and then: it failed among others and passed alone on the same files (src/main/tests). */
+  luck?(chat: Chat, command: string): Promise<boolean>
   /** Tries out in a copy which change broke this check (src/main/culprit). Null: nothing sure was found. */
   culprit?(chat: Chat, lead: Account, command: string, signal: AbortSignal): Promise<Culprit | null>
   /** The work is held to points that are not settled yet (src/main/engine/points.ts). */
@@ -271,6 +273,10 @@ export class Repairs {
     const words = steps.flatMap((i) => (i.kind === 'user' && !i.withdrawn && !i.unsent && !i.queued ? [saidIn(i)] : []))
     const [recs, ev, pages] = await Promise.all([this.host.records(chat.id, from - BEFORE_MS), this.host.evidence(chat.id, from), this.host.pages(chat.id, from)])
     const look = lookOver({ recs, from, to: Date.now(), words, runs: ev.runs || [], changed: ev.changed.length > 0, tasks: this.host.tasks(chat), pages, steps, told: this.live.get(chat.id)?.told, pressed })
+    if (this.host.luck && !pressed && look.own.length) {
+      const luck = await Promise.all(look.own.map((t) => ((t.kind === 'failed' || t.kind === 'busy') && t.command ? this.host.luck!(chat, t.command).catch(() => false) : false)))
+      look.own = look.own.filter((_, i) => !luck[i])
+    }
     // What a repair could not do, or was stopped at, is still this work's own when the person writes on.
     const open = new Set(chat.repair && chat.repair.state !== 'active' && !chat.repair.left ? chat.repair.keys : [])
     if (open.size && look.hands === 'free') {
