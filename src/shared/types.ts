@@ -426,6 +426,8 @@ export interface Chat {
   pace?: Pace
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
+  /** What the app sent the lead back for by itself, and how that stands (src/main/repair.ts). */
+  repair?: Repair
   /** The request under way: since when, and how long ones like it usually take when enough is known (src/shared/pace.ts). Set by the app; gone when it ends. */
   expect?: import('./pace').Expect
   /** Finished work that waits for the person's review in copies of its own: how many, and when the last of it finished. Set by the app. */
@@ -455,6 +457,34 @@ export interface TimeBox {
   endedAt?: number
   /** The lead is not set going by the end of the time: it was once already ('told'), or the person stopped it and has not spoken since. */
   hush?: 'told' | 'stopped'
+}
+
+/** The app sends the lead back when a request left something failed behind, before it is called done. */
+export interface Repair {
+  id: string
+  /** 'active' while it is at it. 'met': repaired. 'stopped': it ended with something open. 'paused': the person stopped it, or the app closed. */
+  state: 'active' | 'met' | 'stopped' | 'paused'
+  /** When the request began, and the messages it is there for. */
+  from: number
+  cause: string[]
+  /** Whose transcript its row is in, and which row. */
+  by: string
+  row: string
+  round: number
+  /** What is still open, by key. */
+  keys?: string[]
+  /** What it waits for. */
+  wait?: 'allowance' | 'retry' | 'lead'
+  /** The way was changed once, and whom or what that brought in. */
+  anew?: boolean
+  fresh?: string
+  /** When and how it ended, and the words of its row. */
+  at?: number
+  how?: 'repaired' | 'alone' | 'checked' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
+  title?: string
+  text?: string
+  /** The person let it be. */
+  left?: boolean
 }
 
 // ───────────── goals, loops and ways of working ─────────────
@@ -806,7 +836,7 @@ export type Item =
        * back, ran it again, ended it. Shown as a slim card in the transcript.
        */
       kind: 'auto'
-      of: 'goal' | 'loop'
+      of: 'goal' | 'loop' | 'repair'
       event: 'set' | 'check' | 'met' | 'blocked' | 'paused' | 'resumed' | 'stopped' | 'run' | 'done'
       /** The goal's or the loop's id. */
       ref: string

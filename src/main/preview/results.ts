@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { lookAnswer } from '@shared/look'
+import { lookAnswer, type Finding } from '@shared/look'
 import { untagged } from '@shared/tags'
 import { pointedWords, type BackResult, type OpenPreview, type ResultState, type Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
@@ -73,6 +73,11 @@ export class Results {
   private secret = randomBytes(16).toString('hex')
   private closing = new Map<string, NodeJS.Timeout>()
   private queued = new Map<string, Map<string, Made>>()
+  /** What is on its way to the list: from a run that just ended, and from files just written. */
+  private ending = new Map<string, Promise<unknown>>()
+  private taking = new Map<string, Promise<unknown>>()
+  /** Steps under way, by chat and row. */
+  private begun = new Map<string, Item>()
   private timers = new Map<string, NodeJS.Timeout>()
   private telling = new Map<string, NodeJS.Timeout>()
   private asking = new Map<string, number>()
@@ -272,6 +277,26 @@ export class Results {
     return this.store.drawn(chatId, s.id, s.version, file, begun, seen?.found, kept || undefined) && !!(file || seen?.found || kept)
   }
 
+  /** What is wrong with the pages that were made or changed since then, once each has been opened. Used before work is called done (src/main/repair.ts). */
+  async broken(chatId: string, since: number): Promise<{ id: string; title: string; found: Finding[] }[]> {
+    if (!this.draw) return []
+    await this.upToDate(chatId)
+    const pages = (): Shown[] => order(this.store.list(chatId)).filter((s) => s.kind === 'page' && !s.away && (s.versions?.at(-1)?.at ?? 0) >= since).slice(0, 4)
+    for (const s of pages()) if (!s.versions?.at(-1)?.looked) await this.lookNow(chatId, s)
+    return pages().map((s) => ({ id: s.id, title: s.title, found: s.versions?.at(-1)?.found || [] }))
+  }
+
+  /** What was written a moment ago is on the list now, and not only when the next look at it is due. */
+  async upToDate(chatId: string): Promise<void> {
+    await this.ending.get(chatId)
+    const t = this.timers.get(chatId)
+    if (t) {
+      clearTimeout(t)
+      this.takeNow(chatId)
+    }
+    await this.taking.get(chatId)
+  }
+
   /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
   private async lookNow(chatId: string, s: Shown): Promise<string> {
     if (!this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
@@ -367,13 +392,31 @@ export class Results {
   /** Every event of the hub passes here: a look at its kind, and nothing more unless a step ended or a command printed an address. */
   observe(ev: HubEvent): void {
     if (this.over) return
+    // A step is told of when it begins, and its end comes as a change to the same row.
+    if (ev.type === 'item-patch') {
+      const key = `${ev.chatId}|${ev.id}`
+      const it = this.begun.get(key)
+      if (!it || !('status' in ev.patch) || ev.patch.status === 'running') return
+      this.begun.delete(key)
+      if (ev.patch.status === 'done') this.observe({ type: 'item', chatId: ev.chatId, accountId: ev.accountId, item: { ...it, ...ev.patch } as Item })
+      return
+    }
     if (ev.type === 'item') {
       const it = ev.item
+      if ((it.kind === 'tool' || it.kind === 'screen') && it.status === 'running') this.begun.set(`${ev.chatId}|${it.id}`, it)
       // What the person says, and the end of a run, close the versions under way: the next change starts a new one.
       if (it.kind === 'user' && !it.queued) return this.store.settle(ev.chatId)
       if (it.kind === 'image') return this.queue(ev.chatId, [it.path], ev.accountId, it.ts, true)
       if (it.kind === 'screen' && it.status === 'done' && it.surface === 'browser' && it.action === 'open' && it.url) return void this.opened(ev.chatId, it.url, ev.accountId)
-      if (it.kind === 'turn') return void this.madeByCommands(ev.chatId, ev.accountId).then(() => this.ended(ev.chatId, ev.accountId))
+      if (it.kind === 'turn') {
+        for (const [key, step] of this.begun) if (key.startsWith(`${ev.chatId}|`) && (step as { status?: string }).status !== 'running') this.begun.delete(key)
+        const made = this.madeByCommands(ev.chatId, ev.accountId).catch(() => undefined)
+        this.ending.set(ev.chatId, made)
+        return void made.then(() => {
+          if (this.ending.get(ev.chatId) === made) this.ending.delete(ev.chatId)
+          this.ended(ev.chatId, ev.accountId)
+        })
+      }
       if (it.kind !== 'tool') return
       if (COMMAND.test(it.name) && !this.ran.has(ev.chatId)) this.ran.set(ev.chatId, it.ts)
       if (COMMAND.test(it.name) && !this.before.has(ev.chatId)) this.before.set(ev.chatId, listening())
@@ -500,12 +543,19 @@ export class Results {
     const by = this.host.name(accountId)
     for (const f of files) q.set(f, { by, at, row })
     if (this.timers.has(chatId)) return
-    this.timers.set(chatId, setTimeout(() => {
-      this.timers.delete(chatId)
-      const files = this.queued.get(chatId)
-      this.queued.delete(chatId)
-      if (files && !this.over) void this.fill(chatId).then(() => this.take(chatId, files)).then((news) => { if (news) this.tell(chatId) })
-    }, 250))
+    this.timers.set(chatId, setTimeout(() => this.takeNow(chatId), 250))
+  }
+
+  private takeNow(chatId: string): void {
+    this.timers.delete(chatId)
+    const files = this.queued.get(chatId)
+    this.queued.delete(chatId)
+    if (!files || this.over) return
+    const before = this.taking.get(chatId)
+    const taken = this.fill(chatId).then(() => this.take(chatId, files)).then((news) => { if (news) this.tell(chatId) }).catch((e) => console.error('[results]', (e as Error).message))
+    const all = before ? Promise.all([before, taken]) : taken
+    this.taking.set(chatId, all)
+    void all.then(() => { if (this.taking.get(chatId) === all) this.taking.delete(chatId) })
   }
 
   /** The files agents wrote: the ones worth looking at go on the list. True when that changed anything. */
@@ -760,6 +810,7 @@ export class Results {
     for (const k of this.up) if (k.startsWith(`${chatId}|`)) this.up.delete(k)
     for (const o of [...this.open.values()]) if (o.chatId === chatId) this.end(o.id)
     this.store.forget(chatId)
+    for (const key of [...this.begun.keys()]) if (key.startsWith(`${chatId}|`)) this.begun.delete(key)
     await this.dev.stop(chatId, true)
   }
 

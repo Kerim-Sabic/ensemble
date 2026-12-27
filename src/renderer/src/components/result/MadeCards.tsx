@@ -29,7 +29,9 @@ function Look({ m }: { m: MadeThing }) {
 }
 
 /** What the app found when it opened this version itself. Quiet when all is well. */
-function Checked({ m, going, onFix }: { m: MadeThing; going: boolean; onFix(): void }) {
+function Checked({ chatId, m, going, onFix }: { chatId: string; m: MadeThing; going: boolean; onFix(): void }) {
+  // The app is having it repaired by itself.
+  const mending = useStore((s) => s.chats.find((c) => c.id === chatId)?.repair?.state === 'active')
   const found = lookOf(m)
   if (!found) return null
   const line = lookLine(found)
@@ -38,12 +40,12 @@ function Checked({ m, going, onFix }: { m: MadeThing; going: boolean; onFix(): v
     <span className="made-check made-bad" data-made-look={found.length}>
       <TriangleAlert aria-hidden strokeWidth={2} />
       <span>{line}</span>
-      {!going && <button type="button" className="made-fix" onClick={onFix} title="Puts a request in your message. You send it.">Fix it</button>}
+      {!going && !mending && <button type="button" className="made-fix" onClick={onFix} title="Puts a request in your message. You send it.">Fix it</button>}
     </span>
   )
 }
 
-function Card({ m, one, going, onOpen, onFix }: { m: MadeThing; one: boolean; going: boolean; onOpen(): void; onFix(): void }) {
+function Card({ chatId, m, one, going, onOpen, onFix }: { chatId: string; m: MadeThing; one: boolean; going: boolean; onOpen(): void; onFix(): void }) {
   return (
     <div className={cn('made-card', one && 'made-one')}>
       <button type="button" className="made-open" onClick={onOpen} data-made={m.shown.kind} aria-label={`Open ${m.shown.title}`} title={m.newest ? 'Open it beside the chat' : `Version ${m.shown.version} is the newest, and opens beside the chat`} />
@@ -52,7 +54,7 @@ function Card({ m, one, going, onOpen, onFix }: { m: MadeThing; one: boolean; go
         <span className="made-title">{m.shown.title}</span>
         {one && m.at.note && <span className="made-note">{m.at.note}</span>}
         <span className="made-line">{madeLine(m)}</span>
-        <Checked m={m} going={going} onFix={onFix} />
+        <Checked chatId={chatId} m={m} going={going} onFix={onFix} />
       </span>
       <PanelRight aria-hidden className="made-go" strokeWidth={1.8} />
     </div>
@@ -76,7 +78,7 @@ export function MadeList({ chatId, things, within, going }: { chatId: string; th
   const more = things.length - cards.length
   return (
     <div className={cn('made', within && 'made-within')} data-n={cards.length} data-made-row data-on-bench={going || undefined}>
-      {cards.map((m) => <Card key={m.shown.id} m={m} one={cards.length === 1} going={!!going} onOpen={() => open(m)} onFix={() => void askToFix(chatId, m.shown)} />)}
+      {cards.map((m) => <Card key={m.shown.id} chatId={chatId} m={m} one={cards.length === 1} going={!!going} onOpen={() => open(m)} onFix={() => void askToFix(chatId, m.shown)} />)}
       {more > 0 && <button type="button" className="made-more" onClick={() => pick('result')}>and {more} more</button>}
     </div>
   )

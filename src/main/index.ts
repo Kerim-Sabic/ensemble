@@ -186,7 +186,7 @@ const quick: QuickBar = new QuickBar({
     const chat = hub.chats.get(id)
     const lead = chat && hub.lead(chat)
     // Between two steps nobody is at work for a moment: a piece handed out, a message that waits, a goal being checked.
-    return !!chat && (chat.goal?.status === 'active' || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
+    return !!chat && (chat.goal?.status === 'active' || hub.repairs.busy(id) || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
   },
   ended: async (id) => {
     const lead = hub.lead(hub.chats.get(id))

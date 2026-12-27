@@ -166,6 +166,8 @@ import disk901 from './disk901'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import repair100 from './repair100'
+import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
 import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
@@ -358,6 +360,8 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['points100: a larger job is held to points that are proven', points100],
+  ['repair100: a failed check repairs itself and done means proven', repair100],
   ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],

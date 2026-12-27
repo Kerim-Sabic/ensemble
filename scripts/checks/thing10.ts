@@ -37,6 +37,7 @@ export default async (c: Ctx): Promise<void> => {
 
   // ----- honest -----
   same('thing10: a failing check is said, and the next step is to have it fixed', say({ said: 'Moved the date code.', files: ['a.ts'], checks: [{ what: 'Tests', passed: false }] }), 'change|Moved the date code|The tests fail. 1 file changed.|Have it fixed')
+  same('thing10: what the app could not repair is not offered to be fixed once more', (['stuck', 'blocked', 'before'] as const).map((repair) => thingOf(facts({ said: 'Moved the date code.', files: ['a.ts'], checks: [{ what: 'Tests', passed: false }], repair }))!.step.label), ['Say what is right', 'Change something', 'Repair it too'])
   const v = (n: number, more: Partial<ShownVersion>): ShownVersion => ({ v: n, at: T + n, look: `look-${n}.jpg`, looked: T + n, found: [], ...more })
   const broke = { ...page, version: 3, versions: [v(1, {}), v(2, {}), v(3, { found: bad('blank') })] }
   same('thing10: a page that broke is shown as it last stood well', [goodVersion(broke).v?.v, thingOf(facts({ shown: [broke] }))!.older, thingOf(facts({ shown: [broke] }))!.looks, thingOf(facts({ shown: [broke] }))!.step.do], [2, true, ['look-2.jpg'], 'write'])

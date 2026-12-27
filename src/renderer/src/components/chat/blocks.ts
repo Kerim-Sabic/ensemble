@@ -19,8 +19,8 @@ export type Block =
   | { type: 'item'; key: string; item: Item }
 
 
-/** A goal check, a loop run, a goal set or resumed: the app speaking for you, so the next reply answers it. */
-export const autoTurn = (it: Item): boolean => it.kind === 'auto' && (it.event === 'check' || it.event === 'run' || it.event === 'set' || it.event === 'resumed')
+/** Not the repair of something that failed: that is the same work, going on. A goal check, a loop run, a goal set or resumed: the app speaking for you, so the next reply answers it. */
+export const autoTurn = (it: Item): boolean => it.kind === 'auto' && it.of !== 'repair' && (it.event === 'check' || it.event === 'run' || it.event === 'set' || it.event === 'resumed')
 
 export function build(items: Item[]): { blocks: Block[]; children: Map<string, number> } {
   const blocks: Block[] = []

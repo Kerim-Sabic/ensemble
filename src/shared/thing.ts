@@ -11,6 +11,8 @@ import { lookLine } from './look'
 import { opening } from './away'
 import { incompleteReport } from './outcome'
 import type { Shown, ShownKind, ShownVersion } from './preview'
+import { repairMove } from './repair'
+import type { Repair } from './types'
 
 export type ThingKind = ShownKind | 'change' | 'answer'
 
@@ -91,6 +93,8 @@ export interface ThingFacts {
   checks: { what: string; passed: boolean }[]
   /** Changes that wait for a look. */
   review: number
+  /** The app had it repaired by itself, and this is how that ended (src/main/repair.ts): what it offers then is not the same again. */
+  repair?: Repair['how']
 }
 
 // ───────────── which one ─────────────
@@ -345,6 +349,12 @@ const wrongLine = (found: Finding[]): string => {
   return `Something is not right yet: ${lookLine(found).replace(/^./, (c) => c.toLowerCase())}.`
 }
 
+/** The next step after the app tried a repair of its own: what is left for the person, or no more than any other work. */
+const repaired = (how: Repair['how']): ThingStep => {
+  const move = repairMove(how)
+  return move ? { do: 'write', label: move.label, text: move.prompt } : { do: 'change', label: 'Change something' }
+}
+
 /** The one thing a chat has to show for its last request. Null only while work goes on and there is nothing yet, or where nothing was ever done. */
 export function thingOf(f: ThingFacts): Thing | null {
   const wants = wantedKinds(f.request)
@@ -412,7 +422,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       ...(pick.full && (pick.kind === 'video' || pick.kind === 'audio' || pick.kind === 'document' || pick.kind === 'table') ? { full: pick.full } : {}),
       ...(wrong ? { wrong } : {}),
       more: Math.max(0, (earlier ? f.shown : fresh).length - group.length),
-      step: step(wrong && !f.busy ? { do: 'write', label: 'Have it fixed', text: `${older || now!.found!.some((x) => x.kind !== 'wide' && x.kind !== 'viewport') ? `“${name}” does not open well` : `“${name}” does not fit a phone`}: ${lookLine(now!.found!).replace(/^./, (c) => c.toLowerCase())}. Please fix it.` } : { do: 'change', label: 'Change something' }),
+      step: step(wrong && !f.busy && f.repair ? repaired(f.repair) : wrong && !f.busy ? { do: 'write', label: 'Have it fixed', text: `${older || now!.found!.some((x) => x.kind !== 'wide' && x.kind !== 'viewport') ? `“${name}” does not open well` : `“${name}” does not fit a phone`}: ${lookLine(now!.found!).replace(/^./, (c) => c.toLowerCase())}. Please fix it.` } : { do: 'change', label: 'Change something' }),
     }
   }
   if (f.busy) return null
@@ -436,7 +446,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       ...(f.said ? { sheet: sheetOf(f.said) } : {}),
       ...(bad ? { wrong: true } : {}),
       more: 0,
-      step: step(bad ? { do: 'write', label: 'Have it fixed', text: `${checked}. Please fix that.` } : { do: 'change', label: 'Change something' }),
+      step: step(bad && f.repair ? repaired(f.repair) : bad ? { do: 'write', label: 'Have it fixed', text: `${checked}. Please fix that.` } : { do: 'change', label: 'Change something' }),
     }
   }
   if (!f.said.trim()) return null
