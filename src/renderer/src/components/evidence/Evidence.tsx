@@ -5,6 +5,7 @@ import type { Item } from '@shared/types'
 import { evidenceShown, factsOf, type Evidence, type EvidenceRef, type Fact, type ReplyEnd, type RunState } from '@shared/trace'
 import { useStore } from '@/store'
 import { api, cn, duration } from '@/lib/util'
+import { MOVE } from '@/lib/motion'
 
 // Evidence: what changed, what ran, what passed and what is still uncertain, drawn from the
 // record of what the team actually did. One quiet line under a result; it opens in place.
@@ -234,7 +235,7 @@ export const EvidenceBlock = memo(function EvidenceBlock({ chatId, evidenceRef, 
       </button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
             <EvidenceDetail chatId={chatId} ev={ev} />
           </motion.div>
         )}

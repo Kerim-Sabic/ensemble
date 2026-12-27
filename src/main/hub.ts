@@ -47,6 +47,8 @@ import {
   type VaultNote,
   type WorktreeReview, type ResumedClips, type MovedMessage, attendedOnly, baseOf } from '@shared/types'
 import { incompleteReport, saysDone } from '@shared/outcome'
+import { endNotice } from '@shared/notice'
+import type { Thing } from '@shared/thing'
 import { goneOf, movedNote, moveScope, onlyFor, plainFiles, rootOf, stopsAny, type MoveScope } from '@shared/move'
 import { Moves, type MoveEntry } from './moves'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
@@ -253,7 +255,8 @@ export interface HubHost {
   trial?: boolean
   mica: boolean
   emit(ev: HubEvent): void
-  notify(title: string, body: string, target: { chatId: string; accountId?: string }): void
+  /** `more.look`: a still picture to show with it. `more.done`: it is good news, and sounds like it. */
+  notify(title: string, body: string, target: { chatId: string; accountId?: string }, more?: { look?: string; done?: boolean }): void
   isFocused(): boolean
   /** Puts a file into the recycle bin; rejects when it cannot. Absent in terminal tests. */
   trash?(at: string): Promise<void>
@@ -1047,6 +1050,7 @@ export class Hub implements SessionHost {
       busy: () => [...this.sessions.values()].some((x) => x.busy && !x.chat.watchId),
       handTo: (w, title, body, accountId) => this.watchHand(w, title, body, accountId),
       teamBusy: () => this.watchTeamBusy(),
+      cwdOf: (id) => this.chats.get(id)?.cwd,
       button: (id, signal) => pressByClock(this.buttons, id, signal),
       github: new Github(host.demo),
       ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
@@ -7087,13 +7091,20 @@ ${task.brief}`.slice(0, 3000)
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && !mending && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn || (mending && ev.status === 'done'))
     const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
-    if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
-      this.host.notify(
-        ev.status === 'done' ? `${session.account.name} finished` : `${session.account.name} stopped with a problem`,
-        truncate((ev.resultText || ev.error || chat.title).replace(/\s+/g, ' '), 160),
-        { chatId: chat.id, accountId: session.account.id },
-      )
+    if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) this.sayEnded(session, ev)
+  }
+
+  /** A notice that work has ended says what came of it, with its picture (shared/notice.ts): looked up a moment later, once the record of the reply is written. */
+  private sayEnded(session: AgentSession, ev: TurnEnd): void {
+    const { chat, account } = session
+    const since = Date.now() - Math.max(0, ev.durationMs || 0) - 5_000
+    const say = (thing: Thing | null): void => {
+      if (this.host.isFocused() || !this.chats.has(chat.id)) return
+      const n = endNotice({ who: account.name, ok: ev.status === 'done', text: ev.resultText || ev.error || '', chat: chat.title, since, thing })
+      this.host.notify(n.title, n.body, { chatId: chat.id, accountId: account.id }, { look: n.look, done: ev.status === 'done' })
     }
+    if (ev.status !== 'done' || this.lead(chat)?.id !== account.id) return say(null)
+    setTimeout(() => void this.things.one(chat.id).then(say, () => say(null)), 700)
   }
 
   /** Hands a finished task's report to whoever assigned it, waking them if idle. */

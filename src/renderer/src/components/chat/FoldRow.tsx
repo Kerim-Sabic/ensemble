@@ -20,7 +20,8 @@ export const FoldRow = memo(function FoldRow({ b, chatId, onToggle }: { b: FoldB
   return (
     <button type="button" className="fold" data-fold aria-expanded={b.open} title={b.open ? 'Fold it again' : 'Show everything that was done'} onClick={() => onToggle(b.key, !b.open)}>
       <ChevronRight aria-hidden className={cn('fold-mark', b.open && 'rotate-90')} strokeWidth={2} />
-      <span className="min-w-0 truncate">{done.title || 'What was said along the way'}</span>
+      {/* Where there is less room it says less, whole: what does not fit is left out rather than cut in the middle of a name. */}
+      <span className="fold-said">{(done.title || 'What was said along the way').split(/, (?=\p{Ll})/u).map((t, i) => <span key={t}>{i ? `, ${t}` : t}</span>)}</span>
       {done.failed > 0 && <span className="tabular shrink-0 text-bad">{done.failed} failed</span>}
       <span aria-hidden className="fold-line" />
       {done.steps > 0 && <span className="fold-count tabular">{done.steps === 1 ? '1 step' : `${done.steps} steps`}</span>}

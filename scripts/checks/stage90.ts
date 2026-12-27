@@ -1,7 +1,7 @@
 // The room beside the chat (9.0): how it is shared, the tabs and their keys, what opens there by itself and when the
 // person is left alone, how finished work is named, and where the buttons for an agent that waits are.
 import {
-  alone, askPlace, askWords, chatWidth, ENDINGS, GAP, nextStage, offersResult, onStage, plainPaths, readyWords, replyOf, replyRows, ROOM_FOR_BOTH,
+  alone, askPlace, askWords, chatWidth, endedWords, ENDINGS, GAP, nextStage, offersResult, onStage, plainPaths, readyWords, replyOf, replyRows, ROOM_FOR_BOTH,
   showsWork, STAGE_TABS, tabForKey, tabOf, worthShowing, type StageFacts,
 } from '../../src/renderer/src/lib/stage'
 import type { ResultState, Shown } from '../../src/shared/preview'
@@ -77,7 +77,11 @@ export default function checks(c: Ctx): void {
   const team = { a: [asked(at - 9000), turn('done', at - 8000)], b: [asked(at), turn('interrupted', at + 4000)] }
   c.same('ending: written to someone else than the lead, it is that one’s reply that counts, also when it was stopped', replyOf(replyRows(team, 'a', at, at + 4000), [], at, at + 4000), { ending: 'stopped', took: 4000 })
   c.same('ending: with the lead in it, the lead’s', replyRows({ ...team, a: [asked(at + 100)] }, 'a', at, at + 4000).length, 1)
-  c.same('ending: the words', [ENDINGS.done, ENDINGS.stopped, ENDINGS.failed], ['Done in', 'Stopped after', 'Ended after'])
+  // Since 10.0 a headline is about the work, never about the seconds: they are said beside it.
+  c.same('ending: the words', [ENDINGS.done, ENDINGS.stopped, ENDINGS.failed], ['Done', 'Stopped before it was finished', 'Ended with an error'])
+  const ran = { from: 1000, to: 9000 }
+  const page = { headline: 'Your pricing page is ready', at: 9000, state: 'ready' as const, kind: 'page' as const }
+  c.same('ending: the headline is the thing, where this work made one and it did not fail', [endedWords('done', ran, page), endedWords('stopped', ran, { ...page, headline: 'Your pricing page, as far as it got', state: 'stopped' }), endedWords('failed', ran, page), endedWords('done', ran, { ...page, at: 90_000 }), endedWords('done', ran, { ...page, state: 'growing' }), endedWords('done', ran, null)], ['Your pricing page is ready', 'Your pricing page, as far as it got', 'Ended with an error', 'Done', 'Done', 'Done'])
 
   // ---- no disk paths in words ----
   const cwd = 'C:\\work\\shop'

@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop } from 'lucide-react'
 import type { Doubt, Fact } from '@shared/trace'
-import { FRESH_TITLE } from '@shared/repair'
 import { cn } from '@/lib/util'
 import { FACT_TONE } from '../evidence/Evidence'
 import type { MadeThing } from '../result/cards'
+import { besideRepair, type Mended } from './finish'
 import { MadeList } from '../result/MadeCards'
 import './finish.css'
 import './repair.css'
@@ -19,15 +19,49 @@ const DOUBTS = 2
 /** How a doubt is introduced. What failed, and a step that went wrong, need no introduction. */
 const LABEL: Partial<Record<Doubt['kind'], string>> = { unfinished: 'Not finished', gap: 'Not verified', goal: 'Not there yet', said: 'Not verified', untested: 'Not verified' }
 /** Facts the doubts say in words. */
-const IN_WORDS = / not (?:verified|finished|run again after changes)$| failed$|^not tested$/
+export const IN_WORDS = / not (?:verified|finished|run again after changes)$| failed$|^not tested$/
 
 /** The fact that says how many files changed: pressed, it shows which. */
 const FILES = /^\d+ files? changed$/
 
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
-/** Nothing is unfinished but the fresh look at what the repair says itself. */
-const onlyFresh = (text: string): boolean => text.startsWith(`“${FRESH_TITLE}”`) && !/ and |”, “/.test(text)
+/** What a repair could not do, in full, and what the person can do about it. */
+export function StillOpen({ repair }: { repair?: Mended }) {
+  if (!repair || repair.met) return null
+  return (
+    <div className="fin-open">
+      <b>{repair.title}.</b>
+      {repair.text}
+      {repair.move && <div><button type="button" className="fin-ask" title="Puts the request into the message box, for you to read and send" onClick={repair.move.run}>{repair.move.label}</button></div>}
+    </div>
+  )
+}
+
+/** What nobody has shown to be right, each in words, with what can be asked for about it. */
+export function Doubts({ doubts, move, open, onOpen }: { doubts: Doubt[]; /** What can be asked for about a doubt, in a word or two. */ move?(d: Doubt): { label: string; run(): void } | null; open: boolean; onOpen?(): void }) {
+  const told = doubts.slice(0, DOUBTS)
+  const rest = doubts.length - told.length
+  return (
+    <>
+      {told.map((d) => {
+        const failed = d.kind === 'failed'
+        const next = move?.(d)
+        return (
+          <div key={d.text} className="fin-doubt" data-bad={failed || undefined}>
+            {failed ? <CircleAlert aria-hidden strokeWidth={2} /> : <CircleHelp aria-hidden strokeWidth={2} />}
+            <span className="fin-words" title={d.text}>
+              {LABEL[d.kind] ? <><b>{LABEL[d.kind]}: </b>{d.text}</> : upper(d.text)}
+              {d.by && <span className="text-ink-3"> · found by {d.by}</span>}
+            </span>
+            {next && <button type="button" className="fin-ask" title="Puts the request into the message box, for you to read and send" onClick={next.run}>{next.label}</button>}
+          </div>
+        )
+      })}
+      {rest > 0 && <button type="button" className="fin-rest" onClick={onOpen} aria-expanded={open}>and {rest} more</button>}
+    </>
+  )
+}
 
 export function FinishCard({ chatId, things, status, time, facts, repair, files, apart, doubts, move, open, onOpen, actions, extra, fresh, old, children }: {
   chatId: string
@@ -57,10 +91,7 @@ export function FinishCard({ chatId, things, status, time, facts, repair, files,
 }) {
   const bad = status === 'done' && (facts.some((f) => f.tone === 'bad') || (!!repair && !repair.met))
   const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
-  // What failed is said by the repair, in full: not a second time as a doubt.
-  const open_ = repair && !repair.met ? doubts.filter((d) => d.kind !== 'failed' && d.kind !== 'untested' && !(d.kind === 'unfinished' && onlyFresh(d.text))) : doubts
-  const told = open_.slice(0, DOUBTS)
-  const rest = open_.length - told.length
+  const told = besideRepair(doubts, repair)
   // Said in words right below, so not as a number too.
   const line = (told.length || (repair && !repair.met) ? facts.filter((f) => !IN_WORDS.test(f.text)) : facts).concat(repair?.met ? [{ text: repair.title, tone: 'ok' }] : [])
   return (
@@ -87,28 +118,8 @@ export function FinishCard({ chatId, things, status, time, facts, repair, files,
           )}
         </div>
         {apart && <p className="fin-apart">{apart}</p>}
-        {repair && !repair.met && (
-          <div className="fin-open">
-            <b>{repair.title}.</b>
-            {repair.text}
-            {repair.move && <div><button type="button" className="fin-ask" title="Puts the request into the message box, for you to read and send" onClick={repair.move.run}>{repair.move.label}</button></div>}
-          </div>
-        )}
-        {told.map((d) => {
-          const failed = d.kind === 'failed'
-          const next = move?.(d)
-          return (
-            <div key={d.text} className="fin-doubt" data-bad={failed || undefined}>
-              {failed ? <CircleAlert aria-hidden strokeWidth={2} /> : <CircleHelp aria-hidden strokeWidth={2} />}
-              <span className="fin-words" title={d.text}>
-                {LABEL[d.kind] ? <><b>{LABEL[d.kind]}: </b>{d.text}</> : upper(d.text)}
-                {d.by && <span className="text-ink-3"> · found by {d.by}</span>}
-              </span>
-              {next && <button type="button" className="fin-ask" title="Puts the request into the message box, for you to read and send" onClick={next.run}>{next.label}</button>}
-            </div>
-          )
-        })}
-        {rest > 0 && <button type="button" className="fin-rest" onClick={onOpen} aria-expanded={open}>and {rest} more</button>}
+        <StillOpen repair={repair} />
+        <Doubts doubts={told} move={move} open={open} onOpen={onOpen} />
         {actions && <div className="fin-acts">{actions}</div>}
       </div>
       {children}

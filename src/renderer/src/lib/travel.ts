@@ -3,6 +3,7 @@
 import type { AgentState, Chat, Folder } from '@shared/types'
 import { reviewsDue, reviewWords } from '@shared/work-copies'
 import type { InboxItem } from '@shared/watches'
+import { waitingIn, type OutboxView } from '@shared/outbox'
 import type { View } from '@/store'
 
 /**
@@ -55,7 +56,13 @@ export type Want =
       /** Other teammates in the same chat who also wait for an OK, or how many changes wait for a review. */
       more?: number
     }
-  | { kind: 'inbox'; count?: number }
+  | {
+      kind: 'inbox'
+      count?: number
+      /** Not a question of the Inbox: what waits in the tray to go out (src/shared/outbox.ts), and the first of it in words. */
+      of?: 'out'
+      text?: string
+    }
 
 export interface WantInput {
   order: string[]
@@ -67,6 +74,8 @@ export interface WantInput {
   chats?: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview' | 'standing'>[]
   /** Who leads each chat, so a failed reply and a stopped goal open on the lead. */
   leads?: Record<string, string | undefined>
+  /** What waits in the tray to go out, and the first of it in words. */
+  out?: { n: number; text: string }
   now?: number
 }
 
@@ -135,7 +144,7 @@ export function wants(i: WantInput): Want[] {
   const split = chats.findIndex((w) => ORDER.indexOf(w.why) > ORDER.indexOf('goal'))
   const head = split < 0 ? chats : chats.slice(0, split)
   const tail = split < 0 ? [] : chats.slice(split)
-  return [...head, ...(loose ? [{ kind: 'inbox' as const, count: loose }] : []), ...tail]
+  return [...head, ...(loose ? [{ kind: 'inbox' as const, count: loose }] : []), ...(i.out?.n ? [{ kind: 'inbox' as const, of: 'out' as const, count: i.out.n, text: i.out.text }] : []), ...tail]
 }
 
 /**
@@ -150,13 +159,16 @@ export const needsPerson = (w: Want): boolean => w.kind === 'inbox' || w.why !==
  */
 export const needCount = (list: Want[]): number => list.reduce((n, w) => n + (!needsPerson(w) ? 0 : w.kind === 'inbox' ? w.count || 1 : 1), 0)
 
+/** What waits in the tray until a person lets it go. */
+export const outWords = (n: number): string => (n === 1 ? 'One thing waits to go out' : `${n} things wait to go out`)
+
 /** "1 needs you", "6 need you". */
 export const needWords = (n: number): string => `${n} ${n === 1 ? 'needs' : 'need'} you`
 
 /** Move in displayed order, wrapping at the end. From outside the list, start at the first item. */
 export function nextWant(list: Want[], here: { chatId: string | null; view: View }): Want | null {
   if (!list.length) return null
-  const at = list.findIndex((w) => (w.kind === 'chat' ? w.chatId === here.chatId && !isOtherView(here.view) : here.view === 'inbox'))
+  const at = list.findIndex((w) => (w.kind === 'chat' ? w.chatId === here.chatId && !isOtherView(here.view) : !w.of && here.view === 'inbox'))
   if (at === 0 && list.length === 1) return null
   return list[(at + 1) % list.length]
 }
@@ -195,6 +207,7 @@ export function wantChip(w: Want): string {
 
 /** The same as a sentence about the chat: "“Checkout” has 3 changes to review". */
 export function wantSentence(w: Want, title: string): string {
+  if (w.kind === 'inbox' && w.of) return outWords(w.count || 1)
   if (w.kind === 'inbox') return (w.count || 1) === 1 ? 'The Inbox has a question for you' : `The Inbox has ${w.count} questions for you`
   const name = `“${title}”`
   switch (w.why) {
@@ -216,7 +229,7 @@ export function wantSentence(w: Want, title: string): string {
 }
 
 export function wantWords(w: Want): string {
-  if (w.kind === 'inbox') return 'The Inbox has something for you.'
+  if (w.kind === 'inbox') return w.of ? `${outWords(w.count || 1)}.` : 'The Inbox has something for you.'
   switch (w.why) {
     case 'ok': {
       const { kind } = askOf(w.text)
@@ -239,6 +252,7 @@ export function wantWords(w: Want): string {
 
 /** How a want reads in a list: what it is about, the step it leads to, and how loud it is. `who` names the teammate concerned. */
 export function wantDetail(w: Want, who?: string): { reason: string; action: string; tone: 'warn' | 'bad' | 'quiet' } {
+  if (w.kind === 'inbox' && w.of) return { reason: w.text || outWords(w.count || 1), action: 'Look', tone: 'warn' }
   if (w.kind === 'inbox') {
     const n = w.count || 1
     return { reason: `${n} ${n === 1 ? 'question' : 'questions'} in the Inbox`, action: 'Open Inbox', tone: 'warn' }
@@ -275,7 +289,7 @@ const ROW = '\u0002'
  * every word an agent writes; this does not, so nothing that lists wants redraws while text streams in.
  */
 export function wantSignature(
-  s: { agents: WantInput['agents']; unread: Record<string, number>; chats: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview' | 'standing'>[] },
+  s: { agents: WantInput['agents']; unread: Record<string, number>; chats: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview' | 'standing'>[]; outbox?: OutboxView | null },
   leadOf: (chatId: string) => string | undefined,
 ): string {
   const out: string[] = []
@@ -283,6 +297,8 @@ export function wantSignature(
     if (st.phase === 'waiting') out.push(['w', st.chatId, st.accountId, st.pendingItemId || '', st.activity || ''].join(SEP))
     else if (st.phase === 'error') out.push(['e', st.chatId, st.accountId].join(SEP))
   }
+  const out0 = waitingIn(s.outbox)
+  if (out0.length) out.push(['o', out0.length, out0[0].id].join(SEP))
   const atWork = atWorkIn(s.agents)
   for (const c of s.chats) {
     const lead = leadOf(c.id) || ''
