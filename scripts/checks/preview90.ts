@@ -272,6 +272,32 @@ export default async (c: Ctx): Promise<void> => {
 
   // ----- after a restart, and a chat from before -----
   await r.dispose()
+
+  // ----- the first version of a page is never bare text -----
+  {
+    const shop = path.join(base, 'dressing')
+    fs.mkdirSync(shop)
+    let busy = true
+    let list: ResultState | undefined
+    const b = new Results({ dataDir: path.join(base, 'dressing-data'), emit: (e) => { if (e.type === 'result') list = e.result }, folders: () => [shop], rows: () => [], name: () => 'Ada', busy: () => busy })
+    const write = (file: string, text: string): void => {
+      fs.writeFileSync(path.join(shop, file), text)
+      b.observe(step('Write', { file_path: path.join(shop, file) }))
+    }
+    const on = (): string[] => (list?.shown || []).map((s) => s.title).sort()
+    write('prices.html', '<title>Prices</title><link rel="stylesheet" href="prices.css"><h1>x</h1>')
+    write('plain.html', '<title>Plain</title><h1>x</h1>')
+    await until('preview90: a page without styles of its own comes at once', () => on().length > 0)
+    same('preview90: a page whose styles are still being written waits for them', on(), ['Plain'])
+    write('prices.css', 'h1{}')
+    await until('preview90: with its styles there it comes', () => on().length === 2)
+    write('other.html', '<title>Other</title><link rel="stylesheet" href="never.css">')
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    same('preview90: one whose styles do not come waits while somebody works', on(), ['Plain', 'Prices'])
+    busy = false
+    await until('preview90: and is shown as it is once nobody does', () => on().length === 3)
+    await b.dispose()
+  }
   r = make()
   same('preview90: the list is there after a restart', (await r.state('c1')).shown.filter((s) => s.kind === 'page').map((s) => [s.title, s.version >= 2]), [['Landing page', true]])
   rows = [{ id: 'x', kind: 'tool', ts: 5, name: 'Write', input: { file_path: path.join(work, 'landing.html') }, status: 'done' } as Item]

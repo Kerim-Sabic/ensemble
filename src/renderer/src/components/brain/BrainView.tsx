@@ -22,6 +22,7 @@ import { textWidth } from '../ultra/fit'
 import type { Neuron, NeuronState } from '../ultra/neural/layout'
 import { FOLD, arc, bridge, condense, layoutBrain, regionsOf, type BrainLayout, type Fold, type Region } from './model'
 import { useActivity, useLaterals, useRubricChart, type BrainMode } from './hooks'
+import { ARRIVE } from '@/lib/motion'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 const FOLD_KEY = 'ensemble.brain.folded'
@@ -927,14 +928,14 @@ export function BrainPanel({ chatId, mode, onOpen }: { chatId: string; mode: Bra
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: 'auto' }}
       exit={{ opacity: 0, height: 0 }}
-      transition={{ duration: 0.45, ease: EASE }}
+      transition={{ duration: ARRIVE, ease: EASE }}
       className="mx-auto w-full max-w-[1240px] overflow-hidden px-5"
       data-brain-view
     >
       <motion.div
         initial={{ scale: 0.985, y: -4 }}
         animate={{ scale: 1, y: 0 }}
-        transition={{ duration: 0.6, ease: EASE }}
+        transition={{ duration: ARRIVE, ease: EASE }}
         className={cn('relative mt-1 mb-2 flex flex-col overflow-hidden rounded-[18px] bg-surface transition-shadow duration-500', frame)}
       >
         {/* Depth through light: a soft glow behind the work, nothing drawn that means nothing. */}
@@ -1020,7 +1021,7 @@ export function BrainPanel({ chatId, mode, onOpen }: { chatId: string; mode: Bra
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.32, ease: EASE }}
+              transition={{ duration: ARRIVE, ease: EASE }}
               className="relative overflow-hidden"
             >
               <div className="h-[clamp(250px,44vh,500px)]">

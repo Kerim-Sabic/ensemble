@@ -16,21 +16,21 @@
 .fin-icon { width: 16px; height: 16px; flex: none; margin-right: 6px; color: var(--ink-3); }
 .fin-icon.text-bad { color: var(--bad); }
 .fin-good { color: var(--ok-ink); }
-.fin-time { flex: none; min-height: 24px; margin-right: 8px; padding: 0 4px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--ink); transition: background 0.15s; }
+.fin-time { flex: 0 1 auto; min-width: 0; min-height: 24px; margin-right: 8px; padding: 0 4px; border-radius: 6px; font-size: 13px; font-weight: 600; line-height: 18px; text-align: left; text-wrap: pretty; color: var(--ink); transition: background var(--quick); }
 .fin-time:hover { background: var(--hover); }
 /* A fact is never cut: what does not fit goes to the next line. */
 .fin-facts { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; column-gap: 14px; row-gap: 1px; line-height: 18px; }
 .fin-fact { position: relative; white-space: nowrap; }
 .fin-fact + .fin-fact::before { content: ''; position: absolute; top: 8px; left: -8.5px; width: 3px; height: 3px; border-radius: 50%; background: var(--ink-4); opacity: 0.7; }
 /* How many files, and on a press which ones and where they are. */
-.fin-files { margin: 0 -3px; padding: 0 3px; border-radius: 5px; color: inherit; transition: background 0.15s, color 0.15s; }
+.fin-files { margin: 0 -3px; padding: 0 3px; border-radius: 5px; color: inherit; transition: background var(--quick), color var(--quick); }
 .fin-files:hover { background: var(--hover); color: var(--ink); }
-.fin-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: auto; border-radius: 8px; color: var(--ink-3); transition: background 0.15s, color 0.15s; }
+.fin-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: auto; border-radius: 8px; color: var(--ink-3); transition: background var(--quick), color var(--quick); }
 .fin-more:hover { background: var(--hover); color: var(--ink); }
-.fin-more svg { width: 15px; height: 15px; transition: rotate 0.2s, transform 0.2s; }
+.fin-more svg { width: 15px; height: 15px; transition: rotate var(--move), transform var(--move); }
 /* What is not in the project yet: "Done" alone would sound as if it were. */
 .fin-apart { margin: 3px 0 0 26px; line-height: 18px; color: var(--ink-2); }
-.fin-earlier { margin: 0 -4px; padding: 0 4px; border-radius: 6px; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; transition: background 0.15s, color 0.15s; }
+.fin-earlier { margin: 0 -4px; padding: 0 4px; border-radius: 6px; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; transition: background var(--quick), color var(--quick); }
 .fin-earlier:hover { background: var(--hover); color: var(--ink); }
 .fin-doubt { display: flex; align-items: flex-start; margin-top: 5px; line-height: 18px; color: var(--ink-2); }
 .fin-doubt svg { width: 16px; height: 16px; flex: none; margin: 1px 10px 0 0; color: var(--warn-ink); }
@@ -38,13 +38,13 @@
 .fin-doubt[data-bad] { color: var(--bad); }
 .fin-doubt[data-bad] svg { color: var(--bad); }
 .fin-words { display: -webkit-box; flex: 0 1 auto; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
-.fin-ask { flex: none; margin: -2px 0 -2px 8px; padding: 2px 8px; border-radius: 7px; font-size: 12px; font-weight: 500; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); transition: background 0.15s; }
+.fin-ask { flex: none; margin: -2px 0 -2px 8px; padding: 2px 8px; border-radius: 7px; font-size: 12px; font-weight: 500; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); transition: background var(--quick); }
 .fin-ask:hover { background: var(--hover); }
 .fin-rest { margin: 1px 0 0 22px; padding: 1px 4px; border-radius: 6px; font-size: 12px; color: var(--ink-3); }
 .fin-rest:hover { background: var(--hover); color: var(--ink); }
 .fin-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .fin-acts:empty { display: none; }
-.fin-act { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; font-weight: 500; white-space: nowrap; color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); transition: background 0.15s, opacity 0.15s, transform 0.15s; }
+.fin-act { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; font-weight: 500; white-space: nowrap; color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); transition: background var(--quick), opacity var(--quick), transform var(--quick); }
 .fin-act:hover:enabled { background: var(--hover); }
 .fin-act:active:enabled { transform: scale(0.985); }
 .fin-act:disabled { opacity: 0.6; }
@@ -61,10 +61,33 @@
 .fin-detail { border-top: 1px solid var(--line); background: var(--surface-2); }
 .fin button:focus-visible { outline: 2px solid color-mix(in oklab, var(--link) 70%, transparent); outline-offset: -1px; }
 /* What can be done with an older one shows when it is pointed at. */
-.fin-old .fin-extra { opacity: 0; transition: opacity 0.15s; }
+.fin-old .fin-extra { opacity: 0; transition: opacity var(--quick); }
 .fin-old:hover .fin-extra, .fin-old:focus-within .fin-extra { opacity: 1; }
 .fin-extra { display: inline-flex; flex: none; align-items: center; margin-left: auto; }
 .fin-extra + .fin-more { margin-left: 2px; }
+
+/* The end of a job whose result stands beside the chat: what needs the person, then one line that says what is behind it. */
+.fin-calm { margin: 8px 0 14px; font-size: 13px; line-height: 19px; color: var(--ink-3); }
+.fin-calm .fin-doubt { margin: 0 0 6px; line-height: 19px; }
+.fin-calm .fin-doubt svg { width: 15px; height: 15px; margin: 2px 9px 0 0; }
+.fin-calm .fin-cut { align-items: center; }
+.fin-calm .fin-cut svg { margin-top: 0; color: var(--ink-3); }
+.fin-calm .fin-cut .fin-act { height: 28px; margin-left: 10px; }
+.fin-calm .fin-words { flex: 1 1 auto; -webkit-line-clamp: 4; }
+.fin-calm .fin-act svg { margin: 0; color: inherit; }
+.fin-behind { margin-top: 2px; margin-bottom: 0; padding-top: 5px; padding-bottom: 5px; line-height: 19px; }
+.fin-behind > span:nth-child(2) { flex: 0 1 auto; text-wrap: pretty; }
+.fin-told { padding: 6px 0 4px 22px; }
+.fin-rest-of { font-size: 13px; }
+.fin-told .fin-where { padding: 8px 0 0; }
+.fin-calm .fin-open { margin: 2px 0 8px 24px; line-height: 19px; }
+.fin-record { margin-top: 10px; overflow: hidden; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.fin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 8px 0 2px -7px; font-size: 12px; color: var(--ink-3); }
+.fin-foot-act { min-height: 26px; padding: 0 7px; border-radius: 7px; color: var(--ink-3); transition: background var(--quick), color var(--quick); }
+.fin-foot-act:hover { background: var(--hover); color: var(--ink); }
+.fin-detail .fin-foot { margin: 0; padding: 0 8px 8px; }
+.fin-calm button:focus-visible { outline: 2px solid color-mix(in oklab, var(--link) 70%, transparent); outline-offset: -1px; }
+.fin-calm[data-fresh] { animation: fin-in var(--arrive) cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 /* Beside the work there is less room: how it went takes a line of its own, under the time. */
 @container fin (max-width: 460px) {
@@ -79,13 +102,19 @@
 }
 
 /* It ended a moment ago: the tick is drawn, and what is known about it comes in under what was made. */
-.fin[data-fresh]:not([data-things]) { animation: fin-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.fin[data-fresh][data-things] .fin-body { animation: fin-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.fin[data-fresh] .fin-good path:last-child { stroke-dasharray: 10; animation: fin-tick 0.34s 0.14s cubic-bezier(0.65, 0, 0.35, 1) both; }
-.fin[data-fresh] .fin-fact { animation: fin-fact 0.24s both; }
+.fin[data-fresh]:not([data-things]) { animation: fin-in var(--arrive) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.fin[data-fresh][data-things] .fin-body { animation: fin-in var(--arrive) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.fin[data-fresh] .fin-good path:last-child { stroke-dasharray: 10; animation: fin-tick var(--arrive) 0.14s cubic-bezier(0.65, 0, 0.35, 1) both; }
+.fin[data-fresh] .fin-fact { animation: fin-fact var(--move) both; }
 @keyframes fin-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes fin-tick { from { stroke-dashoffset: 10; } to { stroke-dashoffset: 0; } }
 @keyframes fin-fact { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .fin, .fin *, .fin[data-fresh] .fin-body { animation: none !important; transition: none !important; }
+  .fin, .fin *, .fin[data-fresh] .fin-body, .fin-calm, .fin-calm * { animation: none !important; transition: none !important; }
 }
+/* With the thing on the stage there is no card: the offer stands alone, its picture in line with the words above, and
+   takes no room where there is none. */
+.fin-keep { display: flex; margin: 4px 0; }
+.fin-keep:has(> .fin-act-quiet) { margin: 2px 0 2px -8px; }
+.fin-keep:empty { display: none; }
+.fin-told .fin-saved { padding: 6px 0 0; }
