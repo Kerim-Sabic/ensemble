@@ -203,8 +203,8 @@ export default async function calm10(c: Ctx): Promise<void> {
   ], ['8 files, tests passed, reviewed by Ada, the code', '8 files, checks passed', '1 file', '3 commands ran', 'How it was done'])
 
   // ───────────── "Safe to leave: nothing needs you" ─────────────
-  const fine: LeaveFacts = { working: true, elapsed: 5 * 60_000, left: 8 * 60_000, asks: false, needs: false, stuck: false, level: 'auto', told: true }
-  same('leave: said under long work that goes on by itself', [safeToLeave(fine), safeToLeave({ ...fine, level: 'full', told: false }), safeToLeave({ ...fine, elapsed: 10_000 }), safeToLeave({ ...fine, left: undefined })], [true, true, true, true])
+  const fine: LeaveFacts = { working: true, elapsed: 5 * 60_000, asks: false, needs: false, stuck: false, level: 'auto', told: true }
+  same('leave: said under long work that goes on by itself', [safeToLeave(fine), safeToLeave({ ...fine, level: 'full', told: false }), safeToLeave({ ...fine, elapsed: 80_000 })], [true, true, true])
   const against: [string, Partial<LeaveFacts>][] = [
     ['somebody asks for an OK, has a question or needs a sign-in', { asks: true }],
     ['the chat is on the list of what needs you', { needs: true }],
@@ -213,13 +213,12 @@ export default async function calm10(c: Ctx): Promise<void> {
     ['every step is asked about', { level: 'ask' }],
     ['every command is asked about', { level: 'edits' }],
     ['a risky step may be asked about and nobody would tell you', { told: false }],
-    ['it is short work', { elapsed: 10_000, left: 30_000 }],
-    ['it has only begun and nobody knows how long it takes', { elapsed: 10_000, left: undefined }],
+    ['it has only begun: how long it takes nobody can know', { elapsed: 10_000 }],
   ]
   same('leave: never said when one thing speaks against it', against.filter(([, f]) => safeToLeave({ ...fine, ...f })).map(([what]) => what), [])
   // Every mix of the facts: whenever something waits, it is not said.
   const yes = [true, false]
-  const wrong = yes.flatMap((working) => yes.flatMap((asks) => yes.flatMap((needs) => yes.flatMap((stuck) => yes.flatMap((told) => (['ask', 'edits', 'auto', 'full'] as const).flatMap((level) => [0, 1e5, 1e7].map((elapsed) => ({ working, asks, needs, stuck, told, level, elapsed, left: 1e7 }))))))))
+  const wrong = yes.flatMap((working) => yes.flatMap((asks) => yes.flatMap((needs) => yes.flatMap((stuck) => yes.flatMap((told) => (['ask', 'edits', 'auto', 'full'] as const).flatMap((level) => [0, 1e5, 1e7].map((elapsed) => ({ working, asks, needs, stuck, told, level, elapsed }))))))))
     .filter((f) => (f.asks || f.needs || f.stuck || !f.working) && safeToLeave(f))
   same('leave: in no mix of the facts while something waits', wrong.length, 0)
 

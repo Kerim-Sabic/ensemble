@@ -71,7 +71,7 @@ export interface WantInput {
   /** Chats whose lead has replied while the user was elsewhere. */
   unread: Set<string>
   /** The chats themselves, for a goal that needs a decision and work that was cut short. Optional: without them only agents, the Inbox and replies count. */
-  chats?: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview'>[]
+  chats?: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview' | 'standing'>[]
   /** Who leads each chat, so a failed reply and a stopped goal open on the lead. */
   leads?: Record<string, string | undefined>
   /** What waits in the tray to go out, and the first of it in words. */
@@ -131,8 +131,10 @@ export function wants(i: WantInput): Want[] {
     if (due) add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'review', at: c.toReview!.at, more: due })
   }
   const updated = new Map(i.chats?.map((c) => [c.id, c.updatedAt]) ?? [])
+  // A reply that ended for want of allowance and goes on by itself has not failed, and asks nothing of anybody.
+  const goesOn = new Set(i.chats?.filter((c) => c.standing?.wait && c.standing.wait.on !== 'person').map((c) => c.id))
   for (const id of i.unread) {
-    if (known && !known.has(id)) continue
+    if ((known && !known.has(id)) || goesOn.has(id)) continue
     const lead = i.leads?.[id]
     const failed = !!lead && i.agents[`${id}:${lead}`]?.phase === 'error'
     add({ kind: 'chat', chatId: id, ...(lead ? { accountId: lead } : {}), why: failed ? 'failed' : 'reply', ...(updated.has(id) ? { at: updated.get(id) } : {}) })
@@ -287,7 +289,7 @@ const ROW = '\u0002'
  * every word an agent writes; this does not, so nothing that lists wants redraws while text streams in.
  */
 export function wantSignature(
-  s: { agents: WantInput['agents']; unread: Record<string, number>; chats: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview'>[]; outbox?: OutboxView | null },
+  s: { agents: WantInput['agents']; unread: Record<string, number>; chats: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview' | 'standing'>[]; outbox?: OutboxView | null },
   leadOf: (chatId: string) => string | undefined,
 ): string {
   const out: string[] = []
@@ -303,7 +305,7 @@ export function wantSignature(
     const review = c.toReview && !atWork.has(c.id) ? `${c.toReview.n}:${c.toReview.at}` : ''
     const unseen = lead && (s.unread[`${c.id}:${lead}`] || 0) > 0 ? 1 : 0
     const goal = c.goal?.status === 'blocked' ? c.goal.note || c.goal.text : ''
-    if (unseen || goal || c.recovery || review) out.push(['c', c.id, lead, unseen, goal, c.recovery?.at || '', review, c.updatedAt].join(SEP))
+    if (unseen || goal || c.recovery || review) out.push(['c', c.id, lead, unseen, goal, c.recovery?.at || '', review, c.updatedAt, c.standing?.wait && c.standing.wait.on !== 'person' ? 1 : 0].join(SEP))
   }
   return out.join(ROW)
 }

@@ -430,6 +430,8 @@ export interface Chat {
   worktrees?: boolean
   /** How quickly the team's models answer in this chat. Absent: the providers' standard speed. */
   pace?: Pace
+  /** While work is under way: what is done and left, and what it waits for (src/main/standing.ts). Every screen reads this one. */
+  standing?: import('./standing').Standing
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
   /** What the app sent the lead back for by itself, and how that stands (src/main/repair.ts). */
@@ -1676,6 +1678,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   resetLearning(): Promise<void>
   /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
   paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
+  /** Before a big job starts: who has room, and what happens when it runs out. In one line, or null. */
+  roomFor(chatId: string | null, leadId?: string | null): Promise<string | null>
   /** How many finished jobs the time estimates rest on. */
   paceKnown(): Promise<number>
 

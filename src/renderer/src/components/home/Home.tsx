@@ -25,7 +25,8 @@ import { GithubStarter } from '../github/FromGithub'
 import { JoinStarter } from '../rooms/Rooms'
 import { LabelIcon, Tile, useScene } from '../live/AgentWindow'
 import { TimeLeft } from '../live/TimeLeft'
-import { PaceLeft } from '../pace/PaceLeft'
+import { useStanding } from '@/lib/standing'
+import { farShort, farWords } from '@shared/standing'
 import '../live/live.css'
 import { WhereLine } from '../chat/composer/Where'
 import { DraftFolder } from './FolderPicker'
@@ -192,19 +193,6 @@ function NeedsPart({ wants, show, front }: { wants: Want[]; show: number; front?
 
 // ───────────── what is being worked on ─────────────
 
-/** The steps of the plan under way as "done|all|the step under way", or nothing. Read from the last request on. */
-function planLine(items: Item[]): string {
-  let from = Math.max(0, items.length - 800)
-  for (let i = items.length - 1; i >= from; i--) {
-    const it = items[i]
-    if (it.kind === 'user' && !it.steered && !it.queued && !it.withdrawn) from = i
-  }
-  const plan = planFrom(items.slice(from))
-  if (plan.length < 2) return ''
-  const now = plan.find((s) => s.status === 'in_progress')
-  return `${plan.filter((s) => s.status === 'completed').length}|${plan.length}|${now ? now.active || now.text : ''}`
-}
-
 type Words = Extract<Scene, { kind: 'words' | 'note' }>
 
 /** What was said, in its first sentence. Once that is whole nothing here listens to the words that follow. */
@@ -248,12 +236,11 @@ const WorkCard = memo(function WorkCard({ chat, live }: { chat: Chat; live: Acco
   useEffect(() => {
     void useStore.getState().ensureLoaded(chat.id).catch(() => undefined)
   }, [chat.id])
-  const leadKey = lead ? agentKey(chat.id, lead.id) : ''
-  const plan = useLazyStore((s) => planLine(s.items[leadKey] ?? NO_ITEMS), leadKey)
+  const standing = useStanding(chat.id)
+  const far = standing?.far
   // Whose window: someone the lead handed work to when there is one (the lead mostly waits for them), otherwise the lead.
   const shown = live.find((a) => a.id !== lead?.id) || live[0]
   const task = useStore((s) => s.tasks[chat.id]?.find((t) => t.to === shown.id && t.status === 'running')?.title)
-  const [done, total, now] = plan ? plan.split('|') : []
   const who = live.length === 1 ? live[0].name : live.length === 2 ? `${live[0].name} and ${live[1].name}` : `${live[0].name}, ${live[1].name} and ${live.length - 2} more`
   const pick = useCallback((id: string) => void open(chat.id, id), [open, chat.id])
   return (
@@ -270,17 +257,18 @@ const WorkCard = memo(function WorkCard({ chat, live }: { chat: Chat; live: Acco
       </button>
       <WorkWindow chatId={chat.id} account={shown} lead={shown.id === lead?.id} task={task} cwd={chat.cwd} onPick={pick} />
       <div className="home-work-foot">
-        {total ? (
-          <span className="home-progress" title={now || undefined}>
-            <span className="home-track" aria-hidden><i style={{ width: `${(100 * Number(done)) / Math.max(1, Number(total))}%` }} /></span>
-            <span className="tabular shrink-0">{done} of {total} steps</span>
-            {now && <span className="min-w-0 truncate text-ink-4">{now}</span>}
+        {standing?.wait ? (
+          <span className="min-w-0 truncate" title={standing.wait.says}>{standing.wait.says}</span>
+        ) : far ? (
+          <span className="home-progress" title={farWords(far)}>
+            <span className="home-track" aria-hidden><i style={{ width: `${(100 * far.done) / far.total}%` }} /></span>
+            <span className="tabular shrink-0">{farShort(far)}</span>
+            {far.now && <span className="min-w-0 truncate text-ink-4">{far.now}</span>}
           </span>
         ) : (
           <span className="min-w-0 truncate">{folderLabel(chat.cwd, home)}</span>
         )}
-        {/* The time the person gave, or else about how long is left: never both. */}
-        <span className="ml-auto shrink-0"><TimeLeft chatId={chat.id} /><PaceLeft chatId={chat.id} /></span>
+        <span className="ml-auto shrink-0"><TimeLeft chatId={chat.id} /></span>
       </div>
     </div>
   )

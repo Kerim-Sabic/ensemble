@@ -3,15 +3,14 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Clock3 } from 'lucide-react'
 import type { AgentState } from '@shared/types'
 import { runActivity } from '@shared/run-activity'
+import { farShort, farWords } from '@shared/standing'
 import { agentKey, isBusy, useStore } from '@/store'
-import { useLazyStore } from '@/lib/lazy'
-import { usePaceLeft } from '@/lib/pace'
+import { useStanding } from '@/lib/standing'
 import { showsWork } from '@/lib/stage'
 import { RunDetails } from '../chat/RunStatus'
 import { useStage } from '../stage/state'
 import { Since } from '../team/parts'
 import { useAlone } from './lone'
-import { planLine } from './Status'
 import { TimeLeft } from './TimeLeft'
 import { MOVE } from '@/lib/motion'
 import './live.css'
@@ -42,12 +41,11 @@ const useBoxed = (chatId: string): boolean =>
 /** The one time, which opens how everyone is getting on. */
 export function Clock({ chatId, runs, begin, align }: { chatId: string; runs: AgentState[]; begin: number; align?: 'start' | 'end' }) {
   const boxed = useBoxed(chatId)
-  const left = usePaceLeft(chatId)
   if (boxed) return <TimeLeft chatId={chatId} align={align} />
   return (
     <RunDetails runs={runs} align={align}>
-      <button type="button" className="ld-clock" aria-label="Run details" title={left ? left.tip : 'How each of them is getting on'}>
-        {left ? left.text : <Since at={begin} />}
+      <button type="button" className="ld-clock" aria-label="Run details" title="How long this has been going on, and how each of them is getting on">
+        <Since at={begin} />
       </button>
     </RunDetails>
   )
@@ -58,20 +56,20 @@ const QUICK_MS = 3000
 function Line({ chatId, run, since, said }: { chatId: string; run: AgentState; since: number; said: boolean }) {
   const quiet = useQuiet(run)
   const boxed = useBoxed(chatId)
-  const k = agentKey(chatId, run.accountId)
-  const [done, total] = useLazyStore((s) => planLine(s.items[k] ?? []), k).split('|')
+  const standing = useStanding(chatId)
   // What the row above, or the words being written, already say is not said again.
-  const words = quiet || (said ? '' : run.activity || 'Working')
+  const wait = standing?.wait?.says
+  const words = wait || quiet || (said ? '' : run.activity || 'Working')
   // Work that is over in a moment never shows a clock.
   const [delay] = useState(() => Math.max(0, QUICK_MS - (Date.now() - since)))
   return (
     <div className="ld-lone" data-lone-line>
       {/* A time that was given has a clock of its own. */}
       {(words || !boxed) && <Clock3 aria-hidden className="size-[15px] shrink-0 text-ink-4" strokeWidth={1.75} style={words ? undefined : { animationDelay: `${delay}ms` }} />}
-      {words && <span className={quiet ? 'text-ink-2' : 'shimmer-text'}>{words}</span>}
+      {words && <span className={wait || quiet ? 'text-ink-2' : 'shimmer-text'}>{words}</span>}
       <span className="ld-lone-time" style={{ animationDelay: `${delay}ms` }}>
         <Clock chatId={chatId} runs={[run]} begin={since} align="start" />
-        {Number(total) > 1 && <span title="Steps of the plan">{done} of {total} steps</span>}
+        {standing?.far && <span title={farWords(standing.far)}>{farShort(standing.far)}</span>}
       </span>
     </div>
   )

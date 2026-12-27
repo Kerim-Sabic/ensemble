@@ -251,7 +251,7 @@ export interface AwayOffer extends Absence {
 }
 
 export interface AwayInput {
-  chat: Pick<Chat, 'id' | 'title' | 'cwd' | 'goal' | 'recovery'>
+  chat: Pick<Chat, 'id' | 'title' | 'cwd' | 'goal' | 'recovery' | 'standing'>
   lead?: string
   recs: TraceRecord[]
   tasks: Task[]
@@ -510,19 +510,22 @@ export function storyOf(i: AwayInput): AwayStory | null {
   const later = running ? !onIt : all.some((r) => r.t === 'turn-start' && r.ts > i.to)
   const at = running ? i.to : part ? part.at : cut && state === 'stopped' ? cut.to : (last?.ts ?? newestTask?.at ?? goalOver?.at ?? recovery?.at ?? runs.at(-1)?.to ?? i.to)
   const files = evidence.changed.map((c) => c.path).filter((p) => !seen.has(p.replace(/\\/g, '/').toLowerCase()))
+  // It ended for want of allowance (or of an answer from the provider) and goes on by itself: that is not a failure.
+  const wait = i.chat.standing?.wait
+  const goesOn = state === 'failed' && !later && !part && wait && wait.on !== 'person' ? wait : undefined
   return {
     chatId: i.chat.id,
     title: i.chat.title,
     cwd: i.chat.cwd,
-    state,
+    state: goesOn ? 'running' : state,
     at,
     ...(later ? { later: true } : {}),
     ...(words ? { words } : {}),
-    ...(why ? { why } : {}),
+    ...(why && !goesOn ? { why } : {}),
     ...(last ? { place: { agent: last.agent, item: last.item } } : {}),
     ...(part ? { part: part.t.id } : {}),
     ...(short.length ? { short } : {}),
-    ...(Number.isFinite(parked) ? { resumesAt: parked } : {}),
+    ...(Number.isFinite(parked) ? { resumesAt: parked } : goesOn?.until ? { resumesAt: goesOn.until } : {}),
     ...(goalOver?.text ? { goal: { text: goalOver.text, status: goalOver.status } } : {}),
     tasks: tasks
       .sort((a, b) => a.at - b.at)

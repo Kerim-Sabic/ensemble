@@ -5,9 +5,8 @@ import type { PermissionLevel } from '@shared/types'
 export interface LeaveFacts {
   /** Somebody of this chat is at work, and does not only wait for an answer. */
   working: boolean
-  /** How long this work has been going on, and about how long it still takes, where that is known. In milliseconds. */
+  /** How long this work has been going on, in milliseconds. How long it still takes cannot be known (shared/standing.ts). */
   elapsed: number
-  left?: number
   /** An OK, a question or a sign-in is open in this chat, whoever asks. */
   asks: boolean
   /** The chat stands on the list of what needs the person, for whatever reason. */
@@ -22,11 +21,9 @@ export interface LeaveFacts {
 
 /** Shorter work is not worth leaving for. */
 export const LONG_RUN = 75_000
-export const LONG_LEFT = 120_000
 
 export function safeToLeave(f: LeaveFacts): boolean {
-  if (!f.working || f.asks || f.needs || f.stuck) return false
-  if (f.elapsed < LONG_RUN && !(f.left !== undefined && f.left >= LONG_LEFT)) return false
+  if (!f.working || f.asks || f.needs || f.stuck || f.elapsed < LONG_RUN) return false
   // Where every step or every risky one is asked about, one may still come: then it is only safe when they are told.
   if (f.level === 'ask' || f.level === 'edits') return false
   return f.level === 'full' || f.told

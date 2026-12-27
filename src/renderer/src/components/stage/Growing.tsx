@@ -8,7 +8,7 @@ import { baseOf, type Account, type Task } from '@shared/types'
 import { agentKey, isBusy, leadOf, useStore, useTeam } from '@/store'
 import { useLazyStore } from '@/lib/lazy'
 import { safeToLeave } from '@/lib/leave'
-import { usePaceLeft } from '@/lib/pace'
+import { useStanding } from '@/lib/standing'
 import { useNeeds } from '../home/needs'
 import { Orb } from '../Orb'
 import { ThingPicture } from '../thing/ThingPicture'
@@ -57,7 +57,7 @@ function useSafe(chatId: string, since: number): boolean {
     const t = setInterval(() => setNow(Date.now()), 5000)
     return () => clearInterval(t)
   }, [])
-  const left = usePaceLeft(chatId)?.ms
+  const wait = useStanding(chatId)?.wait
   const needs = useNeeds().some((w) => w.kind === 'chat' && w.chatId === chatId)
   const level = useStore((s) => s.chats.find((c) => c.id === chatId)?.permission || 'ask')
   const told = useStore((s) => s.settings.notifications)
@@ -77,7 +77,8 @@ function useSafe(chatId: string, since: number): boolean {
     }
     return `${working ? 1 : 0}${asks ? 1 : 0}${stuck ? 1 : 0}`
   })
-  return safeToLeave({ working: facts[0] === '1', asks: facts[1] === '1', stuck: facts[2] === '1', elapsed: since ? now - since : 0, left, needs, level, told })
+  // What the engine says it waits for counts too: for the person it is an open question, for anything else the line over the thing says so.
+  return safeToLeave({ working: facts[0] === '1', asks: facts[1] === '1' || wait?.on === 'person', stuck: facts[2] === '1' || (!!wait && wait.on !== 'person'), elapsed: since ? now - since : 0, needs, level, told })
 }
 
 export function SafeToLeave({ chatId, since }: { chatId: string; since: number }) {
@@ -89,17 +90,19 @@ export function SafeToLeave({ chatId, since }: { chatId: string; since: number }
 /** When the present request began. */
 export const useSince = (chatId: string): number => useStore((s) => { const lead = leadOf(s, chatId); return lead ? requestStart(s.items[agentKey(chatId, lead.id)]) || 0 : 0 })
 
-/** Over a thing that grows: who works on which part, and about how long it still takes. */
+/** Over a thing that grows: who works on which part, or what everybody waits for, and how far it is. */
 export function Crew({ chatId }: { chatId: string }) {
   const { parts, since } = useParts(chatId)
-  const on = parts.filter((p) => p.state === 'on')
+  const wait = useStanding(chatId)?.wait
+  const on = wait ? [] : parts.filter((p) => p.state === 'on')
   return (
     <p className="wb-crew">
+      {wait && <span title={wait.says} data-waits>{wait.says}</span>}
       {on.slice(0, LINE).map((p) => (
         <span key={p.id} title={`${p.who}: ${p.what}`}><Orb account={{ accent: p.accent }} size={13} live /><b>{p.who}</b> <i>{p.what}</i></span>
       ))}
       {on.length > LINE && <span>and {on.length - LINE} more</span>}
-      {!on.length && <span>Finishing</span>}
+      {!on.length && !wait && <span>Finishing</span>}
       <span className="wb-left"><OneTime chatId={chatId} since={since} /></span>
     </p>
   )
@@ -116,13 +119,14 @@ export const useRequest = (chatId: string): string =>
 /** Nothing to see yet: what will stand here, and who has begun on it. `part`: something made on the way there, a picture for the page. */
 export function Start({ chatId, request, part }: { chatId: string; request: string; part: Thing | null }) {
   const { parts, since } = useParts(chatId)
+  const wait = useStanding(chatId)?.wait
   const setView = useStore((s) => s.setView)
   const title = beingMade(request)
   return (
     <div className="wb-start" data-wb-start>
       <div>
         <h2>{title || 'Work has begun'}</h2>
-        <p className="wb-line">{title ? 'The first version stands here as soon as there is one.' : 'What comes of it stands here.'}</p>
+        <p className="wb-line" data-waits={wait ? '' : undefined}>{wait?.says || (title ? 'The first version stands here as soon as there is one.' : 'What comes of it stands here.')}</p>
         <ul aria-label="Who does what">
           {parts.slice(0, PARTS).map((p) => (
             <li key={p.id} data-state={p.state}>

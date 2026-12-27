@@ -127,6 +127,8 @@ import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
+import { Standings } from './standing'
+import { roomLine } from '@shared/standing'
 import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
 import { boxLine } from '@shared/timebox'
 import { jobWords } from '@shared/own-work'
@@ -836,6 +838,27 @@ export class Hub implements SessionHost {
       },
     })
     this.learning = new Learning(this.dataDir)
+    this.standings = new Standings({
+      chat: (id) => this.chats.get(id),
+      agents: (id) => this.sessionsOf(id).map((s) => ({ id: s.account.id, name: s.account.name, state: s.state, items: s.items })),
+      tasks: (id) => this.tasksOf(id),
+      leadId: (chat) => this.lead(chat)?.id,
+      job: (id) => {
+        const job = this.engine.jobs.of(id)
+        return job?.state === 'waiting' ? job.waiting : undefined
+      },
+      held: (id) => {
+        for (const s of this.sessionsOf(id)) {
+          const supply = this.accounts.supply(this.accounts.baseId(s.account.id))
+          // Only what is brought to them by itself: after Stop, notes stay for the next message and nothing goes on.
+          if (supply.state === 'out' && this.waiting.get(s.key)?.length && this.waitTimers.has(s.key)) return { who: s.account.name, until: supply.until ?? undefined }
+        }
+        return null
+      },
+      changed: (chat) => {
+        if (this.chats.has(chat.id)) this.emit({ type: 'chat', chat })
+      },
+    })
     this.pace = new PaceWatch(new PaceLog(this.dataDir, host.demo ? demoPace : undefined), {
       tasks: (id) => this.tasksOf(id),
       states: (id) => this.sessionsOf(id).map((s) => s.state),
@@ -1208,6 +1231,7 @@ export class Hub implements SessionHost {
     this.finishMoves()
     this.clockwork.resume(this.chats.values())
     this.pace.resume(this.chats.values())
+    for (const chat of this.chats.values()) delete chat.standing
     this.auto.start()
     this.repairs.start()
     if (this.settings.remote) void this.remote.setOn(true)
@@ -1318,6 +1342,7 @@ export class Hub implements SessionHost {
     if (ev.type === 'item' && ev.item.kind === 'tool' && ev.item.status === 'running') this.guard?.observe(ev.chatId, ev.accountId, ev.item.name, ev.item.input)
     this.host.emit(ev)
     if (ev.type === 'agent') this.pace?.state(ev.state)
+    this.standings?.heard(ev)
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     this.results?.observe(ev)
@@ -6491,6 +6516,8 @@ ${task.brief}`.slice(0, 3000)
 
   /** How long requests and tasks take, and what that says of the next one (src/main/pace-log.ts). */
   readonly pace: PaceWatch
+  /** What is done and left, and what a chat waits for (src/main/standing.ts). */
+  readonly standings: Standings
 
   private paceFeatures(chat: Chat | null, account: Account, a: { text: string; fit?: TaskProfile; way?: PaceAsk['way']; files?: Attachment[]; model?: string | null; effort?: string | null; box: boolean; cwd?: string }): PaceFeatures {
     const session = chat ? this.sessions.get(`${chat.id}:${account.id}`) : undefined
@@ -6511,6 +6538,21 @@ ${task.brief}`.slice(0, 3000)
     const like = { ...this.paceFeatures(chat, account, { text: '', fit: { kind: ask.kind, size: ask.size, parts: ask.parts } as TaskProfile, way, box: !!ask.box, cwd: ask.cwd ? String(ask.cwd) : undefined }), words: ask.words, files: ask.files, pictures: ask.pictures }
     const clean = cleanFeatures(like)
     return clean && this.pace.guess(clean)
+  }
+
+  /** Before a big job starts: who has room, and what happens when it runs out. */
+  roomFor(chatId: string | null, leadId?: string | null): string | null {
+    const chat = chatId ? this.chats.get(String(chatId)) : undefined
+    const lead = (leadId && this.accounts.get(String(leadId))) || this.lead(chat)
+    if (!lead) return null
+    const seats = this.accounts.accounts
+      .filter((a) => a.enabled && a.provider !== 'operator' && this.accounts.isReady(a.id))
+      // The same accounts a takeover may go to (successor).
+      .map((a) => ({
+        name: a.name, usage: this.accounts.usage.get(a.id), lead: a.id === this.accounts.baseId(lead.id),
+        can: (!chat || (this.engine.mayUse(chat, a) && !(attendedOnly(a.provider) && this.guard.unattended(chat)))) && !(a.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)),
+      }))
+    return roomLine(seats, this.settings.handover !== false, Date.now())
   }
 
   /** "Start over" in Settings: what it learned of models, and of how long work takes. */
@@ -10490,6 +10532,7 @@ ${task.brief}`.slice(0, 3000)
     await this.diskOf?.dispose()
     await this.storage.dispose()
     await this.pace.log.settled()
+    this.standings.dispose()
     await this.operator.dispose()
     this.auto.dispose()
     this.repairs.dispose()
