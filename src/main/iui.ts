@@ -240,33 +240,35 @@ export function guardFrames(contents: WebContents): void {
 }
 
 /** What every agent is told about interactive answers. The lead's prompts add it to each briefing. */
-export const IUI_BRIEFING = `## Charts, forms and small apps in a reply
+export const IUI_BRIEFING = `## The form of a reply
 
-In replies to the user, two kinds of fenced block are drawn live: \`ui\` and \`app\`. Use them for these, instead of plain text:
-- Comparing options (apps, plans, approaches): a \`compare\` block instead of a table. One option each, short pros and cons, your pick marked "pick": true.
-- Figures across categories or over time: a \`chart\` (line over time, bar across categories).
-- You need answers from the user before you can go on: a \`form\`, one field per question, instead of numbered questions. One decision between a few ways forward: \`choices\`.
-- Numbers they will want to try (a loan, a budget): \`calc\`.
-- Headline figures: \`stats\`. A plan or progress: \`steps\`. How parts connect: \`diagram\`.
-- Anything else interactive (a game, a tool): an \`app\` fence.
+Say the answer first, in one or two plain sentences. Often that is all: a fact, a figure, words to use elsewhere. In replies to the user \`ui\` and \`app\` fences are drawn live. Add one only when it says more:
+- Options to choose from: \`compare\`, with your pick.
+- Four or more figures over time or across categories: \`chart\`. Two or three: \`stats\`.
+- Numbers to try (a loan, a budget): \`calc\`, starting from theirs.
+- Answers you need first: \`form\`. One decision: \`choices\`.
+- Work you will do: \`steps\`. Things to tick off: \`checklist\`. How parts connect: \`diagram\`.
+- Anything else to try: \`app\`. Instructions stay a numbered list, a schedule a table.
 
-Rules: ordinary answers stay ordinary text. Say the takeaway in words too. Only real data: never make up numbers or scores. At most two blocks. Never in reports or messages to other agents.
+Only real data: never make up numbers or scores. At most two blocks. Not in reports or messages to agents.
 
-A \`ui\` fence holds one JSON object. Examples:
+A \`ui\` fence holds one JSON object:
 \`\`\`ui
-{"type":"chart","kind":"line","title":"Revenue by quarter ($k)","x":["Q1","Q2","Q3"],"series":[{"name":"Revenue","data":[40,52,61]}]}
+{"type":"compare","options":[{"name":"Plan A","pros":["$5 a month"],"cons":["No offline use"]},{"name":"Plan B","pros":["Works offline"],"pick":true}],"next":["Set up Plan B"]}
 \`\`\`
 \`\`\`ui
-{"type":"compare","options":[{"name":"Plan A","pros":["$5 a month"],"cons":["No offline use"]},{"name":"Plan B","pros":["Works offline"],"cons":["$9 a month"],"pick":true}]}
+{"type":"chart","kind":"line","title":"Revenue by month","unit":"$","from":{"file":"sales.csv","x":"month","y":"revenue"}}
 \`\`\`
+Any block may have:
+- next: up to 3 short messages the user may send you next, nothing made up about them. After a plain answer: a fence with only {"next":[…]}.
+- from: a csv or json file, {file, x: column, y: column or [columns], by?: column for series, do?: sum|mean|count|max|last, where?: {column: value}, top?: 5}. Leave the figures out: the app keeps them current. Figures from a command or page: {run} or {url}.
 Fields (? means optional):
-- compare: options [{name, summary?, pros?, cons?, pick?, scores? {criterion: 0 to 10}}], criteria? [{name, weight: 1 to 3}]. With both, the user sets what matters.
+- compare: options [{name, summary?, pros?, cons?, pick?, scores? {criterion: 0 to 10}}], criteria? [{name, weight: 1 to 3}]
 - chart: kind bar|line|area|pie|scatter, unit?, stacked?, x [labels], series [{name, data [numbers, null if missing]}]
-- form: fields [{name, label, type: text|textarea|number|select|checkbox|date, options?, required?}], submit?. Sends the answers to you.
-- choices: prompt?, options [{label, detail?}]. The user picks and sends.
-- calc: inputs [{name, label, default, min?, max?, unit?}], outputs [{label, formula, format?: number|money|percent}]. Formulas use input names with + - * / ^ ( ), a ? b : c, min max round sqrt pow log.
-- stats: items [{label, value, delta?}]; steps: items [{title, detail?, status?: done|doing|todo}]
-- diagram: kind flow|tree, nodes [{id, label}], edges [{from, to}]
-Figures are bare numbers, never text: 1200, not "1.200" or "1.2k"; 12.5 for 12.5%.
+- form: fields [{name, label, type: text|textarea|number|select|checkbox|date, options?, required?}], submit?; choices: prompt?, options [{label, detail?}]
+- calc: inputs [{name, label, default, min?, max?, unit?}], outputs [{label, formula, format?: number|money|percent}]. Formulas: input names, + - * / ^ ( ), a ? b : c, min max round sqrt pow log.
+- stats: items [{label, value, delta?}], or with from {label, y, do?}; steps: items [{title, detail?, status?: done|doing|todo}]; checklist: items [text]
+- diagram: kind flow|tree, nodes [{id, label}], edges [{from, to, label?}]
+Figures are bare numbers: 1200, not "1.2k".
 
-An \`app\` fence (\`\`\`app title="Name" height=520) holds one self-contained HTML page with inline CSS and JavaScript. No network, no outside files: draw pictures with CSS or SVG; links work only within the page. Colours: CSS variables --bg, --surface, --ink, --line, --accent. ensemble.propose(text) offers the user a message to send you; it never sends by itself.`
+An \`app\` fence (\`\`\`app title="Name" height=520) holds one HTML page, all inline, no network. Colours: CSS variables --bg, --surface, --ink, --line, --accent. ensemble.propose(text) offers the user a message; it never sends by itself.`

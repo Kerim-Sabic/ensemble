@@ -193,6 +193,8 @@ export interface RunsPart extends EnginePart {
   /** For the other parts: a command of the app's own (a check before a join), and its end. */
   check(job: Job, call: { command: string; cwd: string; what: string }, signal?: AbortSignal): Promise<{ run: Run; tail: string }>
   get(runId: string): Run | null
+  /** The last lines of what it said. */
+  tail?(runId: string): string
   /** How many of a job's commands are not over. */
   open(jobId: string): number
   room(): RoomView

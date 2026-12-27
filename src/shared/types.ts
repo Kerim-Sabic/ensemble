@@ -430,6 +430,8 @@ export interface Chat {
   pace?: Pace
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
+  /** What the app sent the lead back for by itself, and how that stands (src/main/repair.ts). */
+  repair?: Repair
   /** The request under way: since when, and how long ones like it usually take when enough is known (src/shared/pace.ts). Set by the app; gone when it ends. */
   expect?: import('./pace').Expect
   /** Finished work that waits for the person's review in copies of its own: how many, and when the last of it finished. Set by the app. */
@@ -459,6 +461,34 @@ export interface TimeBox {
   endedAt?: number
   /** The lead is not set going by the end of the time: it was once already ('told'), or the person stopped it and has not spoken since. */
   hush?: 'told' | 'stopped'
+}
+
+/** The app sends the lead back when a request left something failed behind, before it is called done. */
+export interface Repair {
+  id: string
+  /** 'active' while it is at it. 'met': repaired. 'stopped': it ended with something open. 'paused': the person stopped it, or the app closed. */
+  state: 'active' | 'met' | 'stopped' | 'paused'
+  /** When the request began, and the messages it is there for. */
+  from: number
+  cause: string[]
+  /** Whose transcript its row is in, and which row. */
+  by: string
+  row: string
+  round: number
+  /** What is still open, by key. */
+  keys?: string[]
+  /** What it waits for. */
+  wait?: 'allowance' | 'retry' | 'lead'
+  /** The way was changed once, and whom or what that brought in. */
+  anew?: boolean
+  fresh?: string
+  /** When and how it ended, and the words of its row. */
+  at?: number
+  how?: 'repaired' | 'alone' | 'checked' | 'before' | 'stuck' | 'blocked' | 'stopped' | 'closed' | 'time'
+  title?: string
+  text?: string
+  /** The person let it be. */
+  left?: boolean
 }
 
 // ───────────── goals, loops and ways of working ─────────────
@@ -708,7 +738,7 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean })
+  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -795,6 +825,8 @@ export type Item =
       answers?: Record<string, string>
       cut?: AskCut
     })
+  /** A choice offered while the work goes on (src/shared/fork.ts). It never waits for the person, so it is not one of the asks. */
+  | (ItemBase & { kind: 'fork' } & import('./fork').Fork)
   | (ItemBase & {
       kind: 'notice'
       level: 'info' | 'warn' | 'error'
@@ -816,7 +848,7 @@ export type Item =
        * back, ran it again, ended it. Shown as a slim card in the transcript.
        */
       kind: 'auto'
-      of: 'goal' | 'loop'
+      of: 'goal' | 'loop' | 'repair'
       event: 'set' | 'check' | 'met' | 'blocked' | 'paused' | 'resumed' | 'stopped' | 'run' | 'done'
       /** The goal's or the loop's id. */
       ref: string
@@ -1478,8 +1510,12 @@ export interface SendRequest {
    * person typing it. Such a message is never read as an app command and carries no mode, goal or loop.
    */
   fromControl?: boolean
+  /** What the person set in live answers since their last message, a line each (src/shared/along.ts). */
+  along?: string[]
   /** "Think longer" on a quick reply: the same words again, never run light. */
   thorough?: boolean
+  /** A new person's very first request, from the first-start screen (src/shared/first.ts). */
+  first?: true
   /** The person wants this ready in about so many minutes (Chat.timeBox). */
   readyIn?: number
 }
@@ -1541,6 +1577,12 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   /** The person is typing one: the copy that answers is made ready. Calls no model. */
   sidePrepare(chatId: string): Promise<void>
   sideAsk(chatId: string, question: string): Promise<import('./side').SideTurn>
+  /** The figures a live answer names a file for, read now; its age only, with `figuresAge` (src/main/figures.ts). */
+  figuresRead(chatId: string, source: string): Promise<{ ok: true; source: string; at: number; name: string } | { ok: false; why: string; gone?: true }>
+  figuresAge(chatId: string, file: string): Promise<number | null>
+  /** The person's pick at a fork (src/main/forks.ts), and the page of one of its options. */
+  forkPick(chatId: string, itemId: string, option: number): Promise<'same' | 'told' | 'gone'>
+  forkPage(chatId: string, itemId: string, option: number): Promise<string | null>
   /** Stops the answer being written, or takes back one that waits. All of them without an id. */
   sideStop(chatId: string, id?: string): Promise<void>
   sideClear(chatId: string): Promise<void>

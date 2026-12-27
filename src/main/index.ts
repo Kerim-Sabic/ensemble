@@ -186,7 +186,7 @@ const quick: QuickBar = new QuickBar({
     const chat = hub.chats.get(id)
     const lead = chat && hub.lead(chat)
     // Between two steps nobody is at work for a moment: a piece handed out, a message that waits, a goal being checked.
-    return !!chat && (chat.goal?.status === 'active' || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
+    return !!chat && (chat.goal?.status === 'active' || hub.repairs.busy(id) || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
   },
   ended: async (id) => {
     const lead = hub.lead(hub.chats.get(id))
@@ -911,6 +911,10 @@ function registerIpc(): void {
     ...previewHandlers(() => hub.results),
     side: (chatId: string) => hub.side.thread(String(chatId)),
     sidePrepare: (chatId: string) => hub.side.prepare(String(chatId)),
+    figuresRead: (chatId: string, source: string) => hub.figures.read(String(chatId), String(source || '')),
+    figuresAge: (chatId: string, file: string) => hub.figures.age(String(chatId), String(file || '')),
+    forkPick: (chatId: string, itemId: string, option: number) => hub.forks.pick(chatId, itemId, option),
+    forkPage: (chatId: string, itemId: string, option: number) => hub.forks.page(chatId, itemId, option),
     sideAsk: (chatId: string, question: string) => hub.side.ask(String(chatId), String(question || '')),
     sideStop: (chatId: string, id?: string) => hub.side.stop(String(chatId), id ? String(id) : undefined),
     sideClear: (chatId: string) => hub.side.clear(String(chatId)),

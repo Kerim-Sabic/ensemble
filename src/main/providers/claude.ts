@@ -269,7 +269,16 @@ export function sideOnly(options: Options, side: NonNullable<RuntimeOptions['sid
 /** Every place a reading tool is pointed at lies in one of these folders, links followed. */
 function staysIn(folders: string[], input: unknown, cwd = process.cwd()): boolean {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
-  const real = (p: string): string => { try { return fs.realpathSync.native(p) } catch { return p } }
+  // What is not there (yet) lies where the nearest folder that is there truly lies: the project itself may be reached through a link.
+  const real = (p: string): string => {
+    for (let at = p, rest = ''; ; ) {
+      try { return path.join(fs.realpathSync.native(at), rest) } catch { /* not there */ }
+      const up = path.dirname(at)
+      if (up === at) return p
+      rest = path.join(path.basename(at), rest)
+      at = up
+    }
+  }
   const win = process.platform === 'win32'
   // The program reads ~ as the home folder.
   if ([i.file_path, i.notebook_path, i.path].some((p) => typeof p === 'string' && p.trim().startsWith('~'))) return false

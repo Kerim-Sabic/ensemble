@@ -10,6 +10,7 @@ import side90 from './side90'
 import ask901 from './ask901'
 import speed90 from './speed90'
 import circles90 from './circles90'
+import answers100 from './answers100'
 import away85 from './away85'
 import codexlive90 from './codexlive90'
 import code90, { code90chat } from './code90'
@@ -23,6 +24,7 @@ import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
 import modes from './modes'
+import first100 from './first100'
 import github from './github'
 import goals from './goals'
 import speed from './speed'
@@ -164,6 +166,8 @@ import disk901 from './disk901'
 import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
+import repair100 from './repair100'
+import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
 import night10 from './night10'
@@ -331,6 +335,7 @@ export const CHECKS: [string, Checks][] = [
   ['Every agent starts light and knows its current role (light10)', light10],
   ['elsewhere10: what was begun in another app goes on here, and nothing changes there', elsewhere10],
   ['disk901: all transcripts together write little and nothing is less safe', disk901],
+  ['answers100: live answers put right, tied to their file, known to the team, and choices while it works', answers100],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],
@@ -357,6 +362,8 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['points100: a larger job is held to points that are proven', points100],
+  ['repair100: a failed check repairs itself and done means proven', repair100],
   ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
@@ -375,5 +382,6 @@ export const CHECKS: [string, Checks][] = [
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
+  ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
 ]

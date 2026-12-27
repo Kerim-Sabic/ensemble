@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react'
 import { ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop } from 'lucide-react'
 import type { Doubt, Fact } from '@shared/trace'
+import { FRESH_TITLE } from '@shared/repair'
 import { cn } from '@/lib/util'
 import { FACT_TONE } from '../evidence/Evidence'
 import type { MadeThing } from '../result/cards'
 import { MadeList } from '../result/MadeCards'
 import './finish.css'
+import './repair.css'
 
 // The end of a piece of work that left something behind, as one card under the answer: what was made, how it went,
 // what nobody has shown to be right (in words, not as a number), and what to do next. EndRow works it out; this only
@@ -24,12 +26,17 @@ const FILES = /^\d+ files? changed$/
 
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
-export function FinishCard({ chatId, things, status, time, facts, files, apart, doubts, move, open, onOpen, actions, extra, fresh, old, children }: {
+/** Nothing is unfinished but the fresh look at what the repair says itself. */
+const onlyFresh = (text: string): boolean => text.startsWith(`“${FRESH_TITLE}”`) && !/ and |”, “/.test(text)
+
+export function FinishCard({ chatId, things, status, time, facts, repair, files, apart, doubts, move, open, onOpen, actions, extra, fresh, old, children }: {
   chatId: string
   things: MadeThing[]
   status: 'done' | 'interrupted' | 'error'
   time: ReactNode
   facts: Fact[]
+  /** What the app had repaired by itself, or what is still open after it tried. */
+  repair?: { title: string; text?: string; met: boolean; move?: { label: string; run(): void } }
   /** How many files changed and where they are, when some are not in the project yet. */
   files?: { text: string; where: string }
   /** What is not in the project yet, in a sentence, or the way to what is left from before. */
@@ -48,12 +55,14 @@ export function FinishCard({ chatId, things, status, time, facts, files, apart, 
   old: boolean
   children?: ReactNode
 }) {
-  const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
+  const bad = status === 'done' && (facts.some((f) => f.tone === 'bad') || (!!repair && !repair.met))
   const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
-  const told = doubts.slice(0, DOUBTS)
-  const rest = doubts.length - told.length
+  // What failed is said by the repair, in full: not a second time as a doubt.
+  const open_ = repair && !repair.met ? doubts.filter((d) => d.kind !== 'failed' && d.kind !== 'untested' && !(d.kind === 'unfinished' && onlyFresh(d.text))) : doubts
+  const told = open_.slice(0, DOUBTS)
+  const rest = open_.length - told.length
   // Said in words right below, so not as a number too.
-  const line = told.length ? facts.filter((f) => !IN_WORDS.test(f.text)) : facts
+  const line = (told.length || (repair && !repair.met) ? facts.filter((f) => !IN_WORDS.test(f.text)) : facts).concat(repair?.met ? [{ text: repair.title, tone: 'ok' }] : [])
   return (
     <section className={cn('fin', old && 'fin-old')} data-end-row={status} data-fresh={fresh || undefined} data-things={things.length || undefined} aria-label="What came of it">
       {things.length > 0 && <MadeList chatId={chatId} things={things} within />}
@@ -78,6 +87,13 @@ export function FinishCard({ chatId, things, status, time, facts, files, apart, 
           )}
         </div>
         {apart && <p className="fin-apart">{apart}</p>}
+        {repair && !repair.met && (
+          <div className="fin-open">
+            <b>{repair.title}.</b>
+            {repair.text}
+            {repair.move && <div><button type="button" className="fin-ask" title="Puts the request into the message box, for you to read and send" onClick={repair.move.run}>{repair.move.label}</button></div>}
+          </div>
+        )}
         {told.map((d) => {
           const failed = d.kind === 'failed'
           const next = move?.(d)

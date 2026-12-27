@@ -252,6 +252,12 @@ export class Runs implements RunsPart {
     return { run: { ...x.run }, tail: lastLines(tailOf(this.folder(x)).text, TAIL_LINES) }
   }
 
+  /** The last lines of what a command said, for the record of the chat. */
+  tail(runId: string): string {
+    const x = this.all.get(runId)
+    return x?.t ? lastLines(tailOf(this.folder(x)).text, TAIL_LINES) : ''
+  }
+
   get(runId: string): Run | null {
     return this.all.get(runId)?.run ?? null
   }

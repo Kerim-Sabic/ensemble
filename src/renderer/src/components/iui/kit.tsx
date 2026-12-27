@@ -6,6 +6,7 @@ import { outline } from '@shared/iui-live'
 import { focusOf, useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { Menu, MenuItem } from '../ui'
+import { pruneAlong, setAlong } from '@/lib/along'
 import { blockKey, canAnswer, createKeep, messageOf } from './keep'
 
 export { hash } from './keep'
@@ -34,7 +35,11 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => kept.save())
   // Answers go with their chat: once the list of chats is known, what belongs to a deleted one is forgotten.
   useStore.subscribe((s, was) => {
-    if (s.chats !== was.chats && s.chats.length && s.chats.length < was.chats.length) kept.prune(new Set(s.chats.map((c) => c.id)))
+    if (s.chats !== was.chats && s.chats.length && s.chats.length < was.chats.length) {
+      const left = new Set(s.chats.map((c) => c.id))
+      kept.prune(left)
+      pruneAlong(left)
+    }
   })
 }
 
@@ -44,6 +49,13 @@ export function useKeepKey(kind: string, source: string): string {
   const place = useContext(PlaceContext)
   const chat = useStore((s) => s.chatId)
   return blockKey({ chat, msg, place, kind, source })
+}
+
+/** Says how a block stands after the person changed something in it: it goes along with their next message. Only in an agent's own message. */
+export function useGoesAlong(key: string): (words: string | null) => void {
+  const { msg } = useContext(IuiContext)
+  const chat = useStore((s) => s.chatId)
+  return useCallback((words) => void (msg && setAlong(chat, key, words)), [msg, chat, key])
 }
 
 /** The name a message's answers are kept under, the same wherever a teammate's report is shown (keep.ts, messageOf). `by`: who wrote it. */
