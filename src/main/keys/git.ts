@@ -1,6 +1,9 @@
-// A key that a command put into Git: in a file, a message, a stash or a tag. What was stored since the command began is
-// written anew without it, and everything that named it (branches, their history, the list of files) names the new. No Git
-// is started for it: its objects are small packed files, each named by the sum of what is in it.
+// A key that a command put into Git: in a file, a message, a stash or a tag. What the command stored is written anew
+// without it, and everything that named it (branches, their history, the list of files) names the new. Git's objects are
+// small packed files, each named by the sum of what is in it.
+//
+// What was there before is never touched, also when it looks new: commits that were fetched, or packed anew by Git itself.
+// A commit says when it was made. And a file that had the key in the last commit from before keeps it in the next one.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -11,10 +14,19 @@ import type { Blank } from './blank'
 const fsp = fs.promises
 const LOOSE = /^(.*)[\\/]objects[\\/][0-9a-f]{2}[\\/](?:[0-9a-f]{38}|[0-9a-f]{62})$/i
 const PACK = /^(.*)[\\/]objects[\\/]pack[\\/][^\\/]+\.(?:pack|idx|rev)$/i
-const PACK_MOST = 200 * 1024 * 1024
+/** Packs are opened into single files up to this size. In larger ones it is only said that the key is there. */
+const PACK_MOST = 40 * 1024 * 1024
 
 /** The Git folder this file is a stored object of. */
 export const inGitStore = (file: string): string | null => LOOSE.exec(file)?.[1] ?? PACK.exec(file)?.[1] ?? null
+
+/** What Git says to this, or null. Never a key among the words: other programs could read them. */
+export const says = (dir: string, args: string[], input?: string): Promise<Buffer | null> => new Promise((resolve) => {
+  const p = execFile('git', args, { cwd: dir, windowsHide: true, timeout: 20_000, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }, (e, out) => resolve(e ? null : out))
+  p.stdin?.on('error', () => undefined)
+  p.stdin?.end(input ?? '')
+})
+const lines = (b: Buffer | null): string[] => b?.toString('latin1').split('\n').filter(Boolean) ?? []
 
 interface Obj { id: string; file: string; type: string; body: Buffer }
 
@@ -31,7 +43,8 @@ async function looseSince(git: string, since: number): Promise<Map<string, Obj>>
       if (!/^[0-9a-f]{38}(?:[0-9a-f]{24})?$/.test(f)) continue
       const file = path.join(dir, f)
       const s = await fsp.stat(file).catch(() => null)
-      if (!s || s.mtimeMs < since) continue
+      // Git gives an object it is handed once more a new date. It is as old as its file.
+      if (!s || s.mtimeMs < since || (s.birthtimeMs && s.birthtimeMs < since)) continue
       try {
         const all = inflateSync(await fsp.readFile(file))
         const nul = all.indexOf(0)
@@ -67,14 +80,56 @@ function renamed(body: Buffer, ids: Map<string, string>, raw: boolean): Buffer |
   return out
 }
 
-/** Packs written since: opened into single objects when a key may be in them, so that it can be taken out. */
-async function openPacks(git: string, since: number): Promise<string[]> {
+/** The commits that were there before, and all they name. */
+function older(objects: Map<string, Obj>, since: number): Set<string> {
+  const out = new Set<string>()
+  const todo = [...objects.values()].filter((o) => (o.type === 'commit' || o.type === 'tag') && Number(/^(?:committer|tagger) .* (\d+) [+-]\d{4}$/m.exec(o.body.toString('latin1'))?.[1] ?? Infinity) * 1000 < since)
+  for (let o = todo.pop(); o; o = todo.pop()) {
+    if (out.has(o.id)) continue
+    out.add(o.id)
+    for (const id of named(o)) { const x = objects.get(id); if (x) todo.push(x) }
+  }
+  return out
+}
+
+/** Files that had a key in the last commit from before: what the command stored of them. */
+async function hadBefore(git: string, blank: Blank, head: string, hits: Set<string>, commits: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  if (!head || !hits.size) return out
+  const how = ['-r', '--raw', '--no-abbrev', '--no-renames']
+  const all = await Promise.all([...commits.slice(-20).map((c) => says(git, ['diff-tree', ...how, head, c])), says(git, ['diff-index', '--cached', ...how.slice(1), head])])
+  for (const l of all.flatMap(lines)) {
+    const [, was, now] = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) M/.exec(l) ?? []
+    if (was && now && hits.has(now) && !out.has(now) && blank.marks((await says(git, ['cat-file', 'blob', was]))?.toString('latin1') ?? '').length) out.add(now)
+  }
+  return out
+}
+
+/** Packs written since: opened into single objects when a key went into them, so that it can be taken out. */
+async function openPacks(git: string, blank: Blank, since: number, head: string): Promise<{ opened: string[]; left: string[]; many?: true }> {
   const dir = path.join(git, 'objects', 'pack')
   const opened: string[] = []
+  const packs: string[] = []
+  let size = 0
   for (const f of await fsp.readdir(dir).catch(() => [] as string[])) {
-    if (!f.endsWith('.pack')) continue
-    const s = await fsp.stat(path.join(dir, f)).catch(() => null)
-    if (!s || s.mtimeMs < since || s.size > PACK_MOST) continue
+    const s = f.endsWith('.pack') ? await fsp.stat(path.join(dir, f)).catch(() => null) : null
+    if (s && s.mtimeMs >= since) { packs.push(f); size += s.size }
+  }
+  if (!packs.length) return { opened, left: [] }
+  // What the command itself committed. All else in there was fetched, or was there before.
+  const made = lines(await says(git, ['rev-list', '--all', '--reflog', `--max-age=${Math.floor(since / 1000)}`, '--max-count=1000']))
+  if (!made.length) return { opened, left: [] }
+  const ids = lines(await says(git, ['rev-list', '--objects', '--stdin'], [...made, ...(head ? [`^${head}`] : []), ''].join('\n'))).map((l) => l.split(' ')[0]!)
+  const tags = lines(await says(git, ['for-each-ref', '--count=50', '--sort=-creatordate', '--format=%(objectname)', 'refs/tags']))
+  const all = ids.length ? await says(git, ['cat-file', '--batch'], [...ids, ...tags, ''].join('\n')) : null
+  if (!all) return { opened, left: [], many: true }
+  const left = new Set<string>()
+  for (let at = 0; at < all.length; at += 960 * 1024) {
+    for (const m of blank.marks(all.toString('latin1', at, at + 1024 * 1024))) left.add(m.name)
+    await new Promise((r) => setImmediate(r))
+  }
+  if (!left.size || size > PACK_MOST) return { opened, left: [...left] }
+  for (const f of packs) {
     const name = f.slice(0, -5)
     const aside = path.join(git, 'objects', `ens-${name}`)
     try {
@@ -89,9 +144,10 @@ async function openPacks(git: string, since: number): Promise<string[]> {
       // Back where it was: nothing was lost, and it is said that it was not looked into.
       for (const e of await fsp.readdir(aside).catch(() => [] as string[])) await fsp.rename(path.join(aside, e), path.join(dir, e)).catch(() => undefined)
       await fsp.rmdir(aside).catch(() => undefined)
+      return { opened, left: [...left] }
     }
   }
-  return opened
+  return { opened, left: [] }
 }
 
 async function refFiles(git: string): Promise<string[]> {
@@ -107,21 +163,27 @@ async function refFiles(git: string): Promise<string[]> {
   return out
 }
 
-/** Takes the key out of everything this Git folder was given since. What it did, in words, or nothing. */
-export async function repairGit(git: string, blank: Blank, since: number): Promise<{ names: string[]; now?: string }[]> {
-  const packs = await openPacks(git, since)
+export interface InGit { names: string[]; now?: string; how?: 'left' | 'many'; file?: string }
+/** Takes the key out of everything the command put into this Git folder. `head`: the commit the project was at before. What it did, in words, or nothing. */
+export async function repairGit(git: string, blank: Blank, since: number, head = ''): Promise<InGit[]> {
+  if (head && !(await says(git, ['cat-file', '-e', `${head}^{commit}`]))) head = ''
+  const { opened: packs, left, many } = await openPacks(git, blank, since, head)
+  const more: InGit[] = [...(left.length ? [{ names: left, how: 'left' as const }] : []), ...(many ? [{ names: [], how: 'many' as const, file: 'the packed files of Git' }] : [])]
   const objects = await looseSince(git, since)
+  const theirs = older(objects, since)
+  const hits = new Set([...objects.values()].filter((o) => o.type === 'blob' && !theirs.has(o.id) && blank.marks(o.body.toString('latin1')).length).map((o) => o.id))
+  for (const id of await hadBefore(git, blank, head, hits, [...objects.values()].filter((o) => o.type === 'commit' && !theirs.has(o.id)).map((o) => o.id))) theirs.add(id)
   const names = new Set<string>()
   const now = new Map<string, Obj>()
   const ids = new Map<string, string>()
   // From the bottom up: whatever an object names is written before it. No two can name each other, since each name is a
   // sum of what is in it.
   const done = new Set<string>()
-  const todo = [...objects.keys()]
+  const todo = [...objects.keys()].filter((id) => !theirs.has(id))
   while (todo.length) {
     const id = todo.at(-1)!
     const o = objects.get(id)!
-    const below = done.has(id) ? [] : named(o).filter((x) => x !== id && objects.has(x))
+    const below = done.has(id) ? [] : named(o).filter((x) => x !== id && objects.has(x) && !theirs.has(x))
     const first = below.filter((x) => !done.has(x))
     if (first.length) { todo.push(...first); continue }
     todo.pop()
@@ -130,7 +192,7 @@ export async function repairGit(git: string, blank: Blank, since: number): Promi
     const moved = new Map(below.flatMap((x) => (ids.has(x) ? [[x, ids.get(x)!] as const] : [])))
     let body = (moved.size && renamed(o.body, moved, o.type === 'tree')) || o.body
     // The names of files are in order there, and stay as they are.
-    if (o.type !== 'tree') body = blank.mask(body, names) ?? body
+    if (o.type !== 'tree' && (o.type !== 'blob' || hits.has(id))) body = blank.mask(body, names) ?? body
     if (body === o.body) continue
     const to = sum(o.type, body, id.length === 64)
     ids.set(id, to)
@@ -142,7 +204,7 @@ export async function repairGit(git: string, blank: Blank, since: number): Promi
       for (const e of await fsp.readdir(aside)) await fsp.rename(path.join(aside, e), path.join(git, 'objects', 'pack', e)).catch(() => undefined)
       await fsp.rmdir(aside).catch(() => undefined)
     }
-    return []
+    return more
   }
   for (const o of now.values()) {
     const dir = path.join(git, 'objects', o.id.slice(0, 2))
@@ -181,7 +243,7 @@ export async function repairGit(git: string, blank: Blank, since: number): Promi
   // Lists Git made to be quicker name the old ones: it makes them anew.
   for (const f of ['info/commit-graph', 'info/commit-graphs', 'pack/multi-pack-index']) await fsp.rm(path.join(git, 'objects', f), { recursive: true, force: true }).catch(() => undefined)
   const commits = [...objects.values()].filter((o) => o.type === 'commit' && ids.has(o.id)).map((o) => `${o.id.slice(0, 7)} is ${ids.get(o.id)!.slice(0, 7)} now`)
-  return [{ names: [...names], ...(commits.length ? { now: commits.length > 3 ? `${commits.length} commits have other numbers now` : `commit ${commits.join(', ')}` } : {}) }]
+  return [...more, { names: [...names], ...(commits.length ? { now: commits.length > 3 ? `${commits.length} commits have other numbers now` : `commit ${commits.join(', ')}` } : {}) }]
 }
 
 async function swap(file: string, body: Buffer): Promise<void> {

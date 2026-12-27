@@ -4,12 +4,13 @@
 // again without the key. A file that had the key before is the person's own and stays as it is.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { deflateRawSync, gzipSync, inflateSync } from 'node:zlib'
+import * as zlib from 'node:zlib'
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, inflateSync } from 'node:zlib'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { type Blank, unpack, zipped } from './blank'
-import { inGitStore, repairGit } from './git'
+import { inGitStore, repairGit, says } from './git'
 
 const fsp = fs.promises
 /** A file larger than this is gone through in pieces, and the app does other things between them. */
@@ -30,10 +31,14 @@ export interface Trace { file: string; names: string[]; how: 'blanked' | 'commit
 const LOG = /\.(?:log|out|err|jsonl|ndjson)(?:\.\d+)?$|[\\/](?:logs?|_logs)[\\/]/i
 /** Where people keep a key in the open: looked at before the command begins. */
 const SETTINGS = /^\.?(?:env|envrc|npmrc|pypirc|netrc|pgpass)(?:[.\w-]*)$|\.(?:env|ini|cfg|conf|config|properties|toml|ya?ml|json5?|tfvars|pem|key)$/i
-/** In a home, a program keeps its own things in folders like these. Elsewhere only a file that is new is one it wrote. */
+/** What people write by hand. One that was there before, outside the project, is not touched: it may be their own list of passwords. */
+const PAPERS = /\.(?:txt|md|rtf|docx?|xlsx?|csv|od[ts]|kdbx?|one|pdf|pages|numbers)$/i
+/** In a home, programs keep their own things in folders like these. */
 const TOOLS = /^(?:\.|AppData[\\/]|Library[\\/])/i
 /** Looked at again this long after the end, for what a program left behind still wrote. */
-const AFTER_MS = [4000, 45_000]
+const AFTER_MS = [1000, 4000, 45_000]
+/** Folders in a shared temporary folder that belong to the agents' own programs and to other commands with a key. */
+const OTHERS = /^(?:claude|codex|gemini|grok|ens-run-)/i
 /** What was fetched from elsewhere: thousands of files a program did not write itself. */
 const FETCHED = /(?:^|[\\/])(?:node_modules[\\/](?!\.cache)|_cacache[\\/]|\.pnpm-store[\\/]|\.m2[\\/]repository[\\/]|\.gradle[\\/]caches[\\/]|\.nuget[\\/]packages[\\/]|\.cargo[\\/]registry[\\/]|\.cache[\\/]pip[\\/]|go[\\/]pkg[\\/])/
 
@@ -44,6 +49,8 @@ const FAR = /^(?:\.(?:claude|codex|gemini|grok)[^\\/]*|AppData[\\/]Local[\\/](?:
 
 export class Traces {
   private readonly seen = new Set<string>()
+  /** Beside the project ("../notes.log") and in the temporary folder all programs share. */
+  private readonly beside = new Set<string>()
   private watchers: fs.FSWatcher[] = []
   /** The system could not say what was written somewhere: that folder is walked instead. */
   private readonly blind = new Set<string>()
@@ -53,15 +60,25 @@ export class Traces {
   private readonly had = new Set<string>()
   private since = 0
   private read = 0
+  private close = 0
   private busy: Promise<void> | null = null
-  /** `skip`: the app's own folder. */
-  constructor(private readonly o: { blank: Blank; root: string; home: string; temp: string; skip?: string }) {}
+  /** The temporary folders all programs share: what lies right in them is nobody's paper. */
+  private common = [os.tmpdir()]
+  /** The commit the project was at before. */
+  private head = ''
+  /** The folders of the work: the project's, and the copy of it a task has for itself. */
+  private readonly roots: string[]
+  /** `skip`: the app's own folder. `shared`: where the shell has its /tmp. */
+  constructor(private readonly o: { blank: Blank; root: string; home: string; temp: string; skip?: string; cwd?: string; shared?: Promise<string> }) {
+    this.roots = [o.root, ...(o.cwd && !this.under(o.root, o.cwd) ? [o.cwd] : [])]
+  }
 
   async begin(): Promise<void> {
-    await this.before()
+    const [head] = await Promise.all([says(this.o.root, ['rev-parse', '--verify', '-q', 'HEAD']), this.before()])
+    this.head = head?.toString().trim() ?? ''
     // Some file systems keep whole seconds only.
     this.since = Math.floor(Date.now() / 1000) * 1000 - 1000
-    for (const dir of new Set([this.o.root, this.o.home])) {
+    for (const dir of new Set([...this.roots, this.o.home])) {
       // Everywhere else the walk is as good: there Node itself would walk through all folders to listen.
       if (process.platform !== 'win32' && process.platform !== 'darwin') { this.blind.add(dir); continue }
       try {
@@ -75,6 +92,15 @@ export class Traces {
         this.watchers.push(w)
       } catch { this.blind.add(dir) }
     }
+    // Only what is right in these: they are shared with everybody, and may hold very much.
+    this.common = [os.tmpdir(), (await this.o.shared) || os.tmpdir()]
+    for (const dir of new Set([...this.roots.map((d) => path.dirname(d)), ...this.common])) {
+      try {
+        const w = fs.watch(dir, { persistent: false }, (_e, name) => { if (name && !OTHERS.test(name) && this.beside.size < 5000) this.beside.add(path.join(dir, name)) })
+        w.on('error', () => undefined)
+        this.watchers.push(w)
+      } catch { /* not there, or not for us */ }
+    }
   }
 
   /** The settings that hold one of the keys already. */
@@ -85,6 +111,7 @@ export class Traces {
       if (s?.isFile() && s.size && s.size <= 256 * 1024 && this.o.blank.marks(await fsp.readFile(p, 'latin1').catch(() => '')).length) this.had.add(p)
     }
     for (const f of SIGN_INS) await own(path.join(this.o.home, f))
+    await own(path.join(this.o.root, '.git', 'config'))
     const todo = [{ dir: this.o.root, at: 1 }]
     for (let i = 0, n = 0; i < todo.length && n < 400 && Date.now() < end; i++) {
       const { dir, at } = todo[i]!
@@ -134,7 +161,13 @@ export class Traces {
       if (s?.isDirectory()) { files.delete(f); if (s.mtimeMs >= this.since) await this.walk(f, files, 3) }
     }
     const heard = this.watchers.length > 0
-    await this.walk(this.o.root, files, heard && !this.blind.has(this.o.root) ? 2 : 0)
+    for (const dir of this.roots) await this.walk(dir, files, heard && !this.blind.has(dir) ? 2 : 0)
+    for (const p of this.beside) {
+      if (p === this.o.temp || this.roots.includes(p) || p === this.o.home) continue
+      const s = await fsp.lstat(p).catch(() => null)
+      if (s?.isFile()) files.add(p)
+      else if (s?.isDirectory() && s.birthtimeMs >= this.since) await this.walk(p, files, 4)
+    }
     await this.walk(this.o.home, files, this.blind.has(this.o.home) ? 0 : heard ? 2 : 3)
     const git = new Set<string>()
     let n = 0
@@ -149,7 +182,7 @@ export class Traces {
     await this.called(all)
     if (this.o.skip) await dropCopies(path.join(this.o.skip, 'undo', 'blobs'), this.o.blank, this.since, this.had)
     // A key in Git's own store is packed: there the whole of what was stored is written anew.
-    for (const dir of git) for (const t of await repairGit(dir, this.o.blank, this.since).catch((e: Error) => { console.error('[keys]', e.message); return [] })) this.list.push({ how: 'commit', file: this.named(dir), ...t })
+    for (const dir of git) for (const t of await repairGit(dir, this.o.blank, this.since, this.head).catch((e: Error) => { console.error('[keys]', e.message); return [] })) this.list.push({ how: 'commit', file: this.named(dir), ...t })
   }
 
   /** `deep`: so many folders down at most; 0: all the way. */
@@ -193,9 +226,13 @@ export class Traces {
 
   private async one(file: string): Promise<void> {
     const s = await fsp.lstat(file).catch(() => null)
-    if (!s?.isFile() || !s.size || s.mtimeMs < this.since || this.done.get(file) === s.mtimeMs || (this.o.skip && this.under(this.o.skip, file))) return
-    // Somebody else's file in the home folder, changed at the same time.
-    if (!this.under(this.o.root, file) && !this.under(this.o.temp, file) && s.birthtimeMs < this.since && !TOOLS.test(path.relative(this.o.home, file))) return
+    if (!s?.isFile() || !s.size || s.mtimeMs < this.since || this.done.get(file) === s.mtimeMs) return
+    if (!this.roots.some((d) => this.under(d, file)) && !this.under(this.o.temp, file)) {
+      if (this.o.skip && this.under(this.o.skip, file)) return
+      // What the person saved at the same time, in another project or among their papers, is theirs.
+      const tools = this.under(this.o.home, file) && TOOLS.test(path.relative(this.o.home, file))
+      if (s.birthtimeMs < this.since && !tools && (SETTINGS.test(path.basename(file)) || PAPERS.test(file)) && !this.common.includes(path.dirname(file))) this.had.add(file)
+    }
     const names = new Set<string>()
     if (this.had.has(file)) {
       this.o.blank.mask(await fsp.readFile(file), names)
@@ -208,7 +245,16 @@ export class Traces {
       if (s.size > PIECE && !(await packed(file, s.size))) { if (await this.large(file, s.size, names)) this.note(file, names, 'blanked') }
       else {
         const was = await fsp.readFile(file)
-        const now = masked(was, this.o.blank, names) ?? repacked(was, this.o.blank, names) ?? await byTool(was, this.o.blank, names)
+        let now = masked(was, this.o.blank, names) ?? repacked(was, this.o.blank, names, /\.br$/i.test(file)) ?? await byTool(was, this.o.blank, names)
+        // A small one is looked at as closely as the output is, for as long as that takes no time to speak of.
+        if (s.size < 65_536 && this.close < 1500 && !was.includes(0)) {
+          const t = performance.now()
+          const text = (now ?? was).toString('latin1')
+          const more = this.o.blank.deep(text, names, true)
+          if (more !== text) now = Buffer.from(more, 'latin1')
+          this.close += performance.now() - t
+        }
+        if (now && await this.kept(file)) { this.had.add(file); this.note(file, names, 'own'); return }
         if (!now && SHUT.some(([at, sign]) => was.toString('latin1', at, at + sign.length) === sign)) this.note(file, names, 'shut')
         if (now) {
           await writable(file, s.mode)
@@ -222,6 +268,13 @@ export class Traces {
       if (names.size) this.note(file, names, 'left')
     }
     this.done.set(file, (await fsp.stat(file).catch(() => null))?.mtimeMs ?? 0)
+  }
+
+  /** Whether this file had a key in the last commit from before: then it is the person's, whatever the command changed in it. */
+  private async kept(file: string): Promise<boolean> {
+    if (!this.head || !this.under(this.o.root, file)) return false
+    const was = await says(this.o.root, ['cat-file', 'blob', `${this.head}:./${path.relative(this.o.root, file).split(path.sep).join('/')}`])
+    return !!was && this.o.blank.marks(was.toString('latin1')).length > 0
   }
 
   /** A key in the name of a file or a folder: a page kept under its address, a report for each customer, a branch in Git. */
@@ -330,8 +383,18 @@ async function patch(file: string, was: Buffer, now: Buffer): Promise<void> {
 }
 
 /** A packed file with a key inside, packed anew without it. Null: none in it, or not one the app can open. */
-export function repacked(b: Buffer, blank: Blank, names: Set<string>): Buffer | null {
+export function repacked(b: Buffer, blank: Blank, names: Set<string>, brotli = false): Buffer | null {
   if (b.length < 8) return null
+  if (brotli || (b[0] === 0x78 && ((b[0] << 8) | b[1]!) % 31 === 0)) {
+    const inner = unpack(b)[0]
+    const now = inner && masked(inner, blank, names)
+    return now ? (brotli ? brotliCompressSync(now) : deflateSync(now)) : null
+  }
+  const z = zlib as unknown as Partial<Record<'zstdDecompressSync' | 'zstdCompressSync', (b: Buffer) => Buffer>>
+  if (b.readUInt32LE(0) === 0xfd2fb528 && z.zstdDecompressSync && z.zstdCompressSync) {
+    const now = masked(z.zstdDecompressSync(b), blank, names)
+    return now ? z.zstdCompressSync(now) : null
+  }
   if (b[0] === 0x1f && b[1] === 0x8b) {
     const inner = unpack(b)[0]
     const now = inner && (masked(inner, blank, names) ?? repacked(inner, blank, names))
@@ -349,8 +412,8 @@ export function repacked(b: Buffer, blank: Blank, names: Set<string>): Buffer | 
   return null
 }
 
-/** Packed in ways the app cannot open: 7z, RAR, Zstandard, a Git bundle, and what openssl and gpg lock. */
-const SHUT: [number, string][] = [[0, '7z\xbc\xaf\x27\x1c'], [0, 'Rar!\x1a\x07'], [0, '\x28\xb5\x2f\xfd'], [0, '# v2 git bundle'], [0, '# v3 git bundle']]
+/** Packed in ways the app cannot open: 7z, RAR, a Git bundle, and Zstandard where Node does not know it. */
+const SHUT: [number, string][] = [[0, '7z\xbc\xaf\x27\x1c'], [0, 'Rar!\x1a\x07'], ...('zstdDecompressSync' in zlib ? [] : [[0, '\x28\xb5\x2f\xfd'] as [number, string]]), [0, '# v2 git bundle'], [0, '# v3 git bundle']]
 
 /** The programs that pack these come with Git, or with the system. */
 async function byTool(b: Buffer, blank: Blank, names: Set<string>): Promise<Buffer | null> {

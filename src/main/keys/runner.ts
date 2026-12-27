@@ -49,8 +49,18 @@ interface One {
   rest?: () => void
 }
 
-/** The shell reads what to run from its environment: a command line is short on Windows, and what it left running ends with it. */
-const START = `c=$ENSEMBLE_RUN_COMMAND; unset ENSEMBLE_RUN_COMMAND; trap 'j=$(jobs -p); [ -n "$j" ] && kill $j 2>/dev/null' EXIT; exec 2>&1 </dev/null; eval "$c"`
+/**
+ * The shell reads what to run from its environment: a command line is short on Windows. What it left running ends with it:
+ * told more than once, since a program that is just starting does not hear it the first time.
+ */
+const START = `c=$ENSEMBLE_RUN_COMMAND; unset ENSEMBLE_RUN_COMMAND; trap 'r=$?; trap "" TERM; g=; read g 2>/dev/null </proc/$$/pgid; g=\${g:-$$}; for n in 1 2 3 4 5 6; do kill -TERM -- -$g 2>/dev/null; more=; for p in /proc/[0-9]*/pgid; do x=; read x 2>/dev/null <$p; [ "$x" = "$g" ] && [ "$p" != "/proc/$$/pgid" ] && more=1; done; [ -n "$more" ] || break; [ $n = 5 ] && kill -KILL $(jobs -p) 2>/dev/null; sleep 0.1; done; exit $r' EXIT; exec 2>&1 </dev/null; eval "$c"`
+
+let shellTemp: Promise<string> | null = null
+/** Where /tmp is for this shell. Git's own shell on Windows has it where Windows says, whatever its environment says. */
+function tempOf(shell: Shell): Promise<string> {
+  if (!WIN) return Promise.resolve('/tmp')
+  return (shellTemp ??= new Promise((resolve) => { execFile(path.join(path.dirname(shell.perl), 'cygpath.exe'), ['-w', '/tmp'], { windowsHide: true, timeout: 10_000 }, (e, out) => resolve(e ? '' : out.trim())) }))
+}
 
 /** Its output, in the files a keeper would write: the beginning, and of the rest the last. */
 class OutFiles {
@@ -98,7 +108,7 @@ export class KeyedRuns {
     await fsp.writeFile(path.join(o.dir, 'swept'), '')
     const temp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ens-run-'))
     const blank = new Blank(o.secrets)
-    const traces = new Traces({ blank, root: o.root, home: o.home ?? os.homedir(), temp, skip: o.skip })
+    const traces = new Traces({ blank, root: o.root, home: o.home ?? os.homedir(), temp, skip: o.skip, cwd: o.cwd, shared: tempOf(o.shell) })
     await traces.begin()
     const own = { ...Object.fromEntries(o.secrets.map((s) => [s.name, s.value])), TEMP: temp, TMP: temp, TMPDIR: temp, ENSEMBLE_RUN_COMMAND: o.command.replace(/\r\n/g, '\n') }
     const env = cleanEnv({ ...o.shell.env, ...o.env })

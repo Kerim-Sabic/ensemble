@@ -56,7 +56,7 @@ export function forOf(command: string): string[] {
 }
 const base = (w: string): string => w.replace(/\\/g, '/').split('/').pop()!.replace(/\.(?:exe|cmd|bat|ps1)$/i, '')
 function next(name: string, rest: string[]): string {
-  if (/^(?:node|python3?|py|ruby|perl|php|bash|sh|zsh|pwsh|powershell|deno|bun)$/.test(name) && rest.some((w) => /^-(?:e|c|p|r|Command|-eval|-print)$/i.test(w))) return 'with lines of its own'
+  if (/^(?:node|python3?|py|ruby|perl|php|bash|sh|zsh|pwsh|powershell|deno|bun)$/.test(name) && rest.some((w) => /^-(?:e|c|p|r|Command|-eval|-print)$/i.test(w))) return 'with code the agent writes'
   const words = rest.filter((w) => !/^-/.test(w))
   const n = /^(?:npm|pnpm|yarn|bun|docker|kubectl|gh|git|aws|gcloud|az|uv|poetry|bundle)$/.test(name) && /^(?:run|exec|compose|x)$/.test(words[0] ?? '') ? 2 : 1
   return words.slice(0, n).join(' ').slice(0, 80)

@@ -13,8 +13,11 @@ export interface Mark { from: number; to: number; name: string }
 
 // ───────────── what of a value is secret ─────────────
 
-/** What everybody may see: the maker's sign at the start of a key ("sk_live_", "ghp_", "xoxb-"). */
-export const signOf = (value: string): string => /^(?:[A-Za-z]{2,12}[_-](?:(?:live|test|prod|proj|api\d*|ant|admin|svcacct|pat|bot|v\d)[_-]?)*(?:api\d\d-)?|AKIA|ASIA|AIza|ya29\.|SG\.)/.exec(value)?.[0] ?? ''
+/** What everybody may see: the maker's sign at the start of a key ("sk_live_", "ghp_", "xoxb-"). The first of several words is none. */
+export const signOf = (value: string): string => {
+  const sign = /^(?:(?:[a-z]{2,12}|[A-Z][a-z]{1,11}|[A-Z]{2,12})[_-](?:(?:live|test|prod|proj|api\d*|ant|admin|svcacct|pat|bot|v\d)[_-]?)*(?:api\d\d-)?|AKIA|ASIA|AIza|ya29\.|SG\.)/.exec(value)?.[0] ?? ''
+  return sign && wordy(value.slice(sign.length)) ? '' : sign
+}
 
 /** What is the same in every private key of a kind: its first bytes, and the name of the curve. */
 const COMMON = [
@@ -29,8 +32,22 @@ const squeeze = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ''
 function wordy(s: string): boolean {
   const letters = s.replace(/[^A-Za-z]/g, '').length
   if (!letters) return true
-  const inWords = (s.match(/[A-Z]?[a-z]{3,}|[A-Z]{4,}/g) || []).join('').length
+  // A word has some vowels, and never many consonants in a row: PJLKIWPD is none.
+  const inWords = (s.match(/[A-Z]?[a-z]{3,}|[A-Z]{4,}/g) || []).filter((w) => { const v = w.replace(/[^aeiouy]/gi, '').length / w.length; return v >= 0.2 && v <= 0.75 && !/[^aeiouy]{5}/i.test(w) }).join('').length
   return squeeze(s).length < 12 || inWords / letters > 0.55
+}
+
+/** Each sign of a short password, however a program writes it: as it is, after a sign that keeps it from the shell, as %21, &#33; or \\u0021. */
+function anyWriting(t: string): RegExp {
+  const safe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+  const names: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;', ' ': '\\+' }
+  return new RegExp([...t].map((c) => {
+    if (/[A-Za-z0-9]/.test(c)) return c
+    const n = c.codePointAt(0)!
+    const units = [...Array(c.length).keys()].map((i) => c.charCodeAt(i).toString(16).padStart(4, '0'))
+    const bytes = [...Buffer.from(c, 'utf8')]
+    return `(?:[\\\\^\`]{0,3}${safe(c)}|${bytes.map((b) => `%(?:25)?${b.toString(16).padStart(2, '0')}`).join('')}|&#${n};|&#x0*${n.toString(16)};|${units.map((u) => `\\\\{1,2}u${u}`).join('')}|${bytes.map((b) => `\\\\{1,2}(?:x${b.toString(16).padStart(2, '0')}|${b.toString(8).padStart(3, '0')})`).join('')}${names[c] ? `|${names[c]}` : ''})`
+  }).join(''), 'gi')
 }
 
 /** One text to look for. `run`: so many characters in a row are enough; 0: all of it. */
@@ -138,7 +155,7 @@ function writings(core: Core, few: boolean): { text: string; run: number }[] {
   const back = [...t].reverse().join('')
   const uri = (s: string): string => { try { return encodeURIComponent(s) } catch { return s } }
   add(t, 1)
-  for (const s of new Set([uri(t), uri(uri(t)), t.replace(/[&<>'"=+/]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`), t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'), t.replace(/&/g, '&#38;').replace(/'/g, '&#x27;').replace(/"/g, '&#34;')])) if (squeeze(s) !== squeeze(t)) add(s, 1)
+  for (const s of new Set([uri(t), uri(uri(t)), t.replace(/[&<>'"=+/]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`), t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'), t.replace(/&/g, '&#38;').replace(/'/g, '&#x27;').replace(/"/g, '&#34;'), t.normalize('NFC'), t.normalize('NFD'), t.replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)])) if (squeeze(s) !== squeeze(t)) add(s, 1)
   for (const s of [...base64s(b), ...base64s(wide(t))]) add(s, 4 / 3, 11)
   const hex = b.toString('hex')
   add(hex, 2, 16)
@@ -180,8 +197,15 @@ function writings(core: Core, few: boolean): { text: string; run: number }[] {
 const poor = (s: string): boolean => new Set(s).size < Math.min(5, s.length / 2 + 1) && !/^[01]+$/.test(s)
 
 /** A sign written another way: %26 in an address, &amp; and &#38; in a page, \\u0026 and \\x26 in a string, =3D and a broken line in a letter. */
-const WRITTEN = /%[0-9a-f]{2}|\\\\?u00[0-9a-f]{2}|\\\\?x[0-9a-f]{2}|&#\d{2,3};|&#x[0-9a-f]{2};|&(?:amp|lt|gt|quot|apos|nbsp);|=(?:3D|\r?\n)/iy
-const HAS_WRITTEN = /%[0-9a-f]{2}|\\u00|\\x[0-9a-f]|&#?\w{2,5};|=3D|=\r?\n/i
+const WRITTEN = /%[0-9a-f]{2}|\\\\?u[0-9a-f]{4}|\\\\?x[0-9a-f]{2}|\\\\?[0-3][0-7]{2}|\\\\?[nrt]|&#\d{2,6};|&#x[0-9a-f]{2,6};|&[a-z]{2,8};|=(?:3D|\r?\n)|_x[0-9a-f]{4}_/iy
+const HAS_WRITTEN = /%[0-9a-f]{2}|\\[ux][0-9a-f]|\\[0-3nrt]|&#?\w{2,8};|=3D|=\r?\n|_x[0-9a-f]{4}_/i
+/** What it stands for. 0: a sign. */
+function meant(w: string): number {
+  const x = /^(?:%|\\+x|\\+u|&#x|_x)([0-9a-f]+)[;_]?$/i.exec(w)
+  if (x) return parseInt(x[1]!, 16)
+  if (/^&#\d/.test(w)) return Number(w.slice(2, -1))
+  return /^\\+\d/.test(w) ? parseInt(w.replace(/\\/g, ''), 8) : 0
+}
 
 /** The letters and digits of a text, small, and where each stood. Colours and other orders to the screen are not text. */
 interface Bare { n: number; code: Uint8Array; at: Int32Array; to: Int32Array }
@@ -193,11 +217,11 @@ function bareOf(s: string, undo = false): Bare {
   let n = 0
   for (let i = 0; i < s.length; i++) {
     let c = s.charCodeAt(i)
-    if (undo && (c === 37 || c === 92 || c === 38 || c === 61)) {
+    if (undo && (c === 37 || c === 92 || c === 38 || c === 61 || c === 95)) {
       WRITTEN.lastIndex = i
       const w = WRITTEN.exec(s)?.[0]
       if (w) {
-        const num = /^&#\d/.test(w) ? Number(w.slice(2, -1)) : /[0-9a-f]{2};?$/i.test(w) && !/^&[a-z]/i.test(w) ? parseInt(w.replace(';', '').slice(-2), 16) : 0
+        const num = meant(w)
         const x = num >= 65 && num <= 90 ? num + 32 : num
         if ((x >= 97 && x <= 122) || (x >= 48 && x <= 57)) { code[n] = x; at[n] = i; to[n++] = i + w.length }
         i += w.length - 1
@@ -233,9 +257,12 @@ export class Blank {
   private readonly texts: { text: string; name: string }[] = []
   private readonly wholes: { text: string; name: string }[] = []
   private readonly cores: { name: string; text: string; run: number }[] = []
-  private readonly exact: { name: string; text: string }[] = []
+  /** For what stands beside a key that was found: the key itself and its hex, and how many characters of it are no chance. */
+  private readonly beside = new Map<string, { text: string; least: number }[]>()
+  private readonly exact: { name: string; text: string; any: RegExp }[] = []
   /** What lies between each two neighbours of a key: by number and by bits. */
   private readonly steps: { name: string; by: [string, string][] }[] = []
+  private readonly spoken: { name: string; words: string[]; all: RegExp }[] = []
   private readonly signs = new Map<string, string>()
   private readonly ends = new Map<string, [string, string][]>()
   /** All writings in one, to see whether a text ends with the beginning of something. */
@@ -245,15 +272,24 @@ export class Blank {
     const all = new Set<string>()
     for (const { name, value } of secrets) {
       this.signs.set(name, signOf(value.trim()))
+      // What is the same in every token and every private key says nothing. With the beginning of what is not, it goes too.
+      const v = value.trim()
+      const head = /^(?:Bearer\s+)?(eyJ[\w-]+)\.[\w-]+\./.exec(v)?.[1]
+      const body = /-----BEGIN [^-]+-----([\s\S]+?)(?:-----END|$)/.exec(v)?.[1]
+      if (head) this.addRuns(squeeze(v), 48, name, 1, squeeze(head).length + 12)
+      else if (body) { const s = squeeze(body); const c = COMMON.map((x) => s.indexOf(squeeze(x)) === 0 ? squeeze(x).length : 0).reduce((a, x) => Math.max(a, x), 0); if (c) this.addRuns(s.slice(0, c + 60), 48, name, 1, c + 12) }
       for (const core of coresOf(value)) {
         const own = squeeze(core.text)
         if (ends(core.text).join('')) this.ends.set(name, [...(this.ends.get(name) ?? []), ends(core.text)])
         if (own.length <= LONG) this.cores.push({ name, text: own, run: core.run })
+        if (own.length >= 12) this.beside.set(name, [...(this.beside.get(name) ?? []), { text: own, least: own.length > LONG ? 8 : /^[0-9a-f]+$/.test(own) ? 5 : 4 }, { text: bytes(core.text).toString('hex'), least: own.length > LONG ? 16 : 8 }])
+        const words = core.run ? [] : core.text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+        if (!few && words.length > 2 && own.length >= 10) this.spoken.push({ name, words, all: new RegExp(words.join('[^]{1,60}?'), 'gi') })
         const b = bytes(core.text)
         if (!few && b.length >= 12 && b.length <= LONG) { const [x, y] = [apart(b, true), apart(b, false)]; this.steps.push({ name, by: Array.from({ length: Math.ceil((x.length - 10) / 5) + 1 }, (_, i) => [x.slice(i * 5, i * 5 + 10), y.slice(i * 5, i * 5 + 10)] as [string, string]).filter(([a, z]) => a.length === 10 && new Set(a).size > 3 && new Set(z).size > 3) }) }
         // Too short to be looked for without its signs.
         const tiny = !core.run && own.length < 8
-        if (tiny && core.text.length >= 3) this.exact.push({ name, text: core.text })
+        if (tiny && core.text.length >= 3) this.exact.push({ name, text: core.text, any: anyWriting(core.text) })
         for (const w of writings(core, few)) {
           if (tiny && w.text === own) continue
           if (w.run && w.run <= w.text.length) this.addRuns(w.text, w.run, name, own.length > LONG ? 4 : 1)
@@ -267,7 +303,7 @@ export class Blank {
   }
 
   /** `step`: of a long text only every so many: a few more characters in a row are needed then. */
-  private addRuns(text: string, len: number, name: string, step: number): void {
+  private addRuns(text: string, len: number, name: string, step: number, least = 0): void {
     let r = this.runs.get(len)
     if (!r) {
       let top = 1
@@ -279,7 +315,7 @@ export class Blank {
     for (let i = 0; i < text.length; i++) {
       h = (Math.imul(h, MUL) + text.charCodeAt(i) - (i >= len ? Math.imul(text.charCodeAt(i - len), r.top) : 0)) | 0
       const from = i - len + 1
-      if (from < 0 || (from % step && i < text.length - 1) || poor(text.slice(from, i + 1))) continue
+      if (from < 0 || i < least || (from % step && i < text.length - 1) || poor(text.slice(from, i + 1))) continue
       const bit = (h ^ (h >>> 13)) & (BITS - 1)
       r.rough[bit >> 3]! |= 1 << (bit & 7)
       const place = k * WIDE + from
@@ -306,10 +342,12 @@ export class Blank {
     // The same once more with each %26 and &amp; read as the sign it stands for: how much of a value is written so differs from program to program.
     if (HAS_WRITTEN.test(text)) this.look(bareOf(text, true), found)
     for (const x of this.exact) {
-      for (let i = text.indexOf(x.text); i >= 0; i = text.indexOf(x.text, i + 1)) {
-        const [a, z] = [text[i - 1] ?? ' ', text[i + x.text.length] ?? ' ']
-        if ((/[A-Za-z0-9]/.test(a) && /[A-Za-z0-9]/.test(x.text[0]!)) || (/[A-Za-z0-9]/.test(z) && /[A-Za-z0-9]/.test(x.text.at(-1)!))) continue
-        found.push({ from: i, to: i + x.text.length, name: x.name })
+      for (const m of text.matchAll(x.any)) {
+        const i = m.index
+        const [a, z] = [text[i - 1] ?? ' ', text[i + m[0].length] ?? ' ']
+        // Beside a letter it is a piece of another word, unless that letter ends an escaped sign ("%3AhT7").
+        if ((/[A-Za-z0-9]/.test(a) && /[A-Za-z0-9]/.test(x.text[0]!) && !/(?:%[0-9a-f]{2}|\\u[0-9a-f]{4}|\\[nrt])$/i.test(text.slice(Math.max(0, i - 6), i))) || (/[A-Za-z0-9]/.test(z) && /[A-Za-z0-9]/.test(x.text.at(-1)!))) continue
+        found.push({ from: i, to: i + m[0].length, name: x.name })
       }
     }
     return found.length ? this.joined(text, found) : found
@@ -362,6 +400,28 @@ export class Blank {
         if (z && text.startsWith(z, m.to)) { m.to += z.length; break }
       }
     }
+    const more = this.near(text, out)
+    return more.length ? [...out, ...more].sort((a, b) => a.from - b.from) : out
+  }
+
+  /** Beside a key that was found a few more of its characters may stand alone: where a table, a dump or a narrow screen broke it. */
+  private near(text: string, spots: readonly Mark[]): Mark[] {
+    const out: Mark[] = []
+    spots.forEach((m, i) => {
+      const of = this.beside.get(m.name)
+      if (!of) return
+      for (const [from, to] of [[Math.max(m.from - 160, spots[i - 1]?.to ?? 0, out.at(-1)?.to ?? 0), m.from], [m.to, Math.min(m.to + 160, spots[i + 1]?.from ?? text.length)]] as const) {
+        if (to - from < 4) continue
+        const b = bareOf(text.slice(from, to))
+        const all = Buffer.from(b.code.buffer, 0, b.n).toString('latin1')
+        for (let k = 0; k + 4 <= all.length;) {
+          let len = 0
+          for (const { text: own, least } of of) { let n = least; if (k + n > all.length || !own.includes(all.slice(k, k + n))) continue; while (k + n < all.length && own.includes(all.slice(k, k + n + 1))) n++; len = Math.max(len, n) }
+          if (len) out.push({ from: from + b.at[k]!, to: from + b.at[k + len - 1]! + 1, name: m.name })
+          k += len || 1
+        }
+      }
+    })
     return out
   }
 
@@ -403,7 +463,7 @@ export class Blank {
         if (is) from = Math.min(from, cut + b.at[i]!)
       }
     }
-    for (const x of this.exact) for (let k = Math.min(x.text.length, text.length); k > 0; k--) if (text.endsWith(x.text.slice(0, k))) { from = Math.min(from, text.length - k); break }
+    for (const x of this.exact) for (let k = Math.min(x.text.length - 1, text.length); k > 0; k--) if (text.endsWith(x.text.slice(0, k))) { from = Math.min(from, text.length - k); break }
     for (const sign of this.signs.values()) for (let k = Math.min(sign.length, text.length); k > 0; k--) if (text.endsWith(sign.slice(0, k))) { from = Math.min(from, text.length - k); break }
     if (from === text.length) return from
     // Its sign goes with it, or "sk_live_" stands there twice.
@@ -418,23 +478,40 @@ export class Blank {
    * For a text that has come to its end: what was not found run by run. Small pieces with words between them, one
    * character to a line, every second one, and packed text inside (base64 or hex of something compressed).
    */
-  deep(text: string, seen?: Set<string>): string {
-    let s = this.clean(text, seen)
+  deep(text: string, seen?: Set<string>, file = false): string {
+    let s = file ? text : this.clean(text, seen)
     if (this.empty || s.length > 1024 * 1024) return s
-    s = this.unpacked(s, seen)
-    if (s.length < 200_000) s = this.moved(s, seen)
+    /** In a file nothing moves: as many x as there were letters and digits. */
+    const as = (name: string, was: string): string => { if (!name) return was; seen?.add(name); return file ? was.replace(/[A-Za-z0-9]/g, 'x') : `[${name}]` }
+    s = this.unpacked(s, as)
+    if (s.length < 200_000) s = this.moved(s, as)
     s = this.columns(s, seen)
-    return this.pieces(s, seen)
+    s = this.words(this.pieces(s, seen), seen)
+    if (file) return s
+    const spots = [...s.matchAll(/\[([A-Za-z_]\w{1,63})\]/g)].flatMap((m) => (this.beside.has(m[1]!) ? [{ from: m.index, to: m.index + m[0].length, name: m[1]! }] : []))
+    for (const m of this.near(s, spots).sort((a, b) => b.from - a.from)) s = `${s.slice(0, m.from)}${s.slice(m.from, m.to).replace(/[A-Za-z0-9]/g, '*')}${s.slice(m.to)}`
+    return s
+  }
+
+  /** The words of a password one by one, in their order, with little between them: what a shell makes of one without quotes. */
+  private words(text: string, seen?: Set<string>): string {
+    if (text.length > 200_000) return text
+    for (const { name, words, all } of this.spoken) text = text.replace(all, (was) => {
+      seen?.add(name)
+      let at = 0
+      for (const w of words) { const i = was.toLowerCase().indexOf(w, at); was = `${was.slice(0, i)}${'*'.repeat(w.length)}${was.slice(i + w.length)}`; at = i + w.length }
+      return was
+    })
+    return text
   }
 
   /** Each letter moved by the same step, or changed by the same number: what lies between two neighbours is the same then. Also a letter put between each two. */
-  private moved(text: string, seen?: Set<string>): string {
+  private moved(text: string, as: (name: string, was: string) => string): string {
     const known = (b: Buffer): string => {
       if (b.length < 12) return ''
       const [x, y] = [apart(b, true), apart(b, false)]
       return this.steps.find((s) => s.by.some((d) => x.includes(d[0]) || y.includes(d[1])))?.name ?? ''
     }
-    const as = (name: string, was: string): string => { if (name) seen?.add(name); return name ? `[${name}]` : was }
     return text
       .replace(/(?:\d{1,3}[^\w\n]{1,3}){11,}\d{1,3}/g, (list) => { const n = list.split(/\D+/).filter(Boolean).map(Number); return n.every((v) => v < 256) ? as(known(Buffer.from(n)), list) : list })
       .replace(/[^\s"'`]{16,4000}/g, (word) => {
@@ -444,12 +521,12 @@ export class Blank {
       })
   }
 
-  private unpacked(text: string, seen?: Set<string>): string {
+  private unpacked(text: string, as: (name: string, was: string) => string): string {
     return text.replace(/(?:[A-Za-z0-9+/_-]{24,}(?:\r?\n|=|$)?)+=*/g, (run) => {
       const flat = run.replace(/\s+/g, '')
       for (const how of /^[0-9a-f]+$/i.test(flat) ? (['hex', 'base64'] as const) : (['base64'] as const)) {
         const name = this.inside(Buffer.from(flat, how), 2)
-        if (name) { seen?.add(name); return `[${name}]${run.endsWith('\n') ? '\n' : ''}` }
+        if (name) return `${as(name, run.trimEnd())}${run.slice(run.trimEnd().length)}`
       }
       return run
     })

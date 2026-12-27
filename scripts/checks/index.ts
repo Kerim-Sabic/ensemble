@@ -221,7 +221,7 @@ import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
 import { laterApp, laterFence, laterNights, laterRules } from './later10'
-import { blanks as keysBlanks, commands as keysCommands, hooks as keysHooks, inApp as keysInApp, openOnes as keysOpen, safe as keysSafe } from './keys10'
+import { blanks as keysBlanks, commands as keysCommands, hooks as keysHooks, inApp as keysInApp, openOnes as keysOpen, phone as keysPhone, safe as keysSafe } from './keys10'
 import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, slow as runnerSlow, sweeps as runnerSweeps } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
@@ -514,6 +514,7 @@ export const CHECKS: [string, Checks][] = [
   ['keys10 commands: a program has its key and nothing it leaves behind does', keysCommands],
   ['keys10 in the app: asked once, and in no record', keysInApp],
   ['keys10 hooks: the own tools of Claude and ChatGPT', keysHooks],
+  ['keys10 phone: a missing key is typed in at the computer only', keysPhone],
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 sweeps: what a killed keeper left is found and nothing else', runnerSweeps],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],

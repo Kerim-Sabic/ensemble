@@ -3,6 +3,7 @@
 // environment of a program it starts itself, once the person allowed that chat to use it there, and blanks it in all that
 // comes back (runner.ts). No agent's own shell gets one: what a provider's program reads there it also writes down.
 import path from 'node:path'
+import { nameFor } from '@shared/key-words'
 import { KEY_ASK, KEY_NAME, type KeyAskInput, type KeyMethods, type KeyReply, type KeysView, type OpenKey } from '@shared/keys'
 import { readJson, writeJson } from '../util'
 import type { PermissionAsk } from '../providers/types'
@@ -37,6 +38,8 @@ export interface NeedsKeys {
 
 const SHORTEST = 4
 const NO_LOCK = 'This computer has no lock the app can use, so no key is kept here. On Linux that takes a keyring, as GNOME and KDE have one.'
+/** A line end from copying is not part of a key. One of several lines keeps its own, as every program reads them. */
+const tidy = (v: string): string => { v = v.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'); return /\n./.test(v.trim()) ? v : v.trim() }
 const LOST = (n: string): string => `The lock of ${n} does not open here: it was locked by another account or another computer. It has to be typed in again, in Settings, Keys.`
 
 export class Keys implements KeyMethods {
@@ -85,17 +88,25 @@ export class Keys implements KeyMethods {
         name: k.name, madeAt: k.madeAt, ...(k.usedAt ? { usedAt: k.usedAt } : {}), ...(this.value(k) === null ? { lost: true as const } : {}), ...(k.plain ? { plain: true as const } : {}),
         allowed: k.allowed.flatMap((a) => { const chat = this.host.chatName(a.chatId); return chat === undefined ? [] : [{ chatId: a.chatId, chat, for: a.for }] }),
       })).sort((a, b) => a.name.localeCompare(b.name)),
-      open: this.found?.map((o) => ({ ...o, safe: !!this.of(o.name) })) ?? null,
+      open: this.found && await Promise.all(this.found.map(async (o) => { const { name, safe } = await this.place(o); return { ...o, name, safe } })),
     }
+  }
+
+  /** Whether a key that lies open is in the safe, and under which name it is or would be: never in the place of another. */
+  private async place(o: OpenKey): Promise<{ name: string; safe: boolean; value: string | null }> {
+    const value = await (await import('./open')).readOpen(o)
+    const full = `${nameFor(path.basename(o.folder)) || 'OTHER'}_${o.name}`.slice(-60).replace(/^[^A-Za-z]+/, '')
+    const names = [o.name, full, ...Array.from({ length: 50 }, (_, i) => `${o.name}_${i + 2}`)]
+    const same = value !== null && names.find((n) => { const k = this.of(n); return k && this.value(k) === tidy(value) })
+    if (same) return { name: same, safe: true, value }
+    return { name: names.find((n) => { const k = this.of(n); return !k || this.value(k) === null }) ?? o.name, safe: false, value }
   }
 
   async keysPut(name: string, value: string): Promise<KeyReply> {
     name = String(name ?? '').trim()
-    value = String(value ?? '').replace(/^\uFEFF/, '')
+    value = tidy(String(value ?? ''))
     if (!KEY_NAME.test(name)) return { ok: false, why: 'A name is letters, digits and underscores, and does not start with a digit: SHOP_API_KEY.' }
-    if (/^(?:PATH|HOME|USER|USERNAME|USERPROFILE|SHELL|TEMP|TMP|TMPDIR|PWD|LANG|SYSTEMROOT|WINDIR|COMSPEC|APPDATA|LOCALAPPDATA|NODE_OPTIONS|LD_PRELOAD|BASH_ENV|ENV|IFS|PERL5OPT|PYTHONPATH|DYLD_\w+|GIT_\w+|ENSEMBLE_\w+)$/i.test(name)) return { ok: false, why: 'Programs use this name for something else. Pick another.' }
-    // A line end from copying is not part of it. A key of several lines keeps its own.
-    if (!/\n./.test(value.trim())) value = value.trim()
+    if (/^(?:PATH|HOME|USER|USERNAME|USERPROFILE|SHELL|TEMP|TMP|TMPDIR|PWD|LANG|SYSTEMROOT|WINDIR|COMSPEC|APPDATA|LOCALAPPDATA|NODE_OPTIONS|LD_PRELOAD|BASH_ENV|ENV|IFS|PERL5OPT|PYTHONPATH|DYLD_\w+|GIT_(?!\w*(?:TOKEN|PASS|PASSWORD|SECRET|PAT)$)\w+|ENSEMBLE_\w+)$/i.test(name)) return { ok: false, why: 'Programs use this name for something else. Pick another.' }
     if (value.trim().length < SHORTEST) return { ok: false, why: 'This is too short to be known again in a text, so it could not be blanked.' }
     if (value.includes('\0') || value.length > 30_000) return { ok: false, why: 'No program could be given this. It has to be text of at most 30,000 characters.' }
     if (!this.host.sealer()) return { ok: false, why: NO_LOCK }
@@ -138,19 +149,18 @@ export class Keys implements KeyMethods {
   async keysTake(id: string, out: boolean): Promise<KeyReply> {
     const o = this.found?.find((x) => x.id === id)
     if (!o) return { ok: false, why: 'It is not there any more. Look again.' }
-    const { readOpen, takeOut } = await import('./open')
-    const value = await readOpen(o)
+    const { name, safe, value } = await this.place(o)
     if (value === null) return { ok: false, why: `${o.file} is different now. Look again.` }
-    if (!this.of(o.name) || this.value(this.of(o.name)!) !== value) {
-      const r = await this.keysPut(o.name, value)
+    if (!safe) {
+      const r = await this.keysPut(name, value)
       if (!r.ok) return r
     }
-    if (!out) return { ok: true, words: `${o.name} is in the safe. It is still in ${o.file} too.` }
-    const no = await takeOut(o, value)
+    if (!out) return { ok: true, words: `${name} is in the safe. It is still in ${o.file} too.` }
+    const no = await (await import('./open')).takeOut(o, value)
     if (no) return { ok: false, why: no }
     this.found = this.found!.filter((x) => x !== o)
     this.host.changed()
-    return { ok: true, words: `${o.name} is in the safe and out of ${o.file}.` }
+    return { ok: true, words: `${name} is in the safe and out of ${o.file}.` }
   }
 
   // ───────────── a command that needs keys ─────────────
@@ -168,11 +178,12 @@ export class Keys implements KeyMethods {
     const odd = names.find((n) => !KEY_NAME.test(n))
     if (odd) return { no: `${odd} is not the name of a key. Name it as the program reads it from its environment: SHOP_API_KEY.` }
     if (!this.host.sealer()) return { no: NO_LOCK }
-    const lost = names.find((n) => { const k = this.of(n); return k && this.value(k) === null })
+    /** Not in the safe, or behind a lock that does not open here: it is typed in first. */
+    const missing = new Set(names.filter((n) => { const k = this.of(n); return !k || this.value(k) === null }))
     const wants = forOf(o.command)
-    const news = names.filter((n) => { const k = this.of(n); return !k || k === this.of(lost ?? '') || wants.some((w) => !k.allowed.find((a) => a.chatId === o.chatId)?.for.includes(w)) })
+    const news = names.filter((n) => missing.has(n) || wants.some((w) => !this.of(n)!.allowed.find((a) => a.chatId === o.chatId)?.for.includes(w)))
     if (news.length) {
-      const input: KeyAskInput = { keys: news.map((name) => (this.of(name) && name !== lost ? { name } : { name, missing: true as const })), for: wants, command: o.command, what: o.what }
+      const input: KeyAskInput = { keys: news.map((name) => (missing.has(name) ? { name, missing: true as const } : { name })), for: wants, command: o.command, what: o.what }
       const r = await o.ask({ toolName: KEY_ASK, title: `${o.agent} wants to use ${news.join(', ')}`, detail: o.what, input, canRemember: false, signal: o.signal, personOnly: true })
       if (r.decision === 'deny') return { no: r.left ? `Not started. ${r.note || 'The person is asked whether it may use the key.'}` : `Not started: the person did not allow ${news.join(', ')} for this.${r.note ? ` They said: ${r.note}` : ''}` }
       const none = news.filter((n) => !this.of(n))
