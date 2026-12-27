@@ -49,7 +49,7 @@ function files(l: Loss): string {
   const risky = [l.deleted ? `deletes ${some(l.deleted, 'file')}` : '', l.over ? `overwrites ${some(l.over, 'file')}` : '', l.thrown ? `throws away changes in ${some(l.thrown, 'file')}` : ''].filter(Boolean)
   const n = l.deleted + l.over + l.thrown
   const parts = [l.moved ? `moves ${some(l.moved, 'file')}` : '', ...risky, l.moved && !n ? 'overwrites nothing' : ''].filter(Boolean)
-  const tail = !n ? '' : l.only === n ? (risky.length > 1 ? ', all of which only you have' : ' that only you have') : l.only ? `, ${num(l.only)} of them only you have` : l.back ? '' : ', none of them only yours'
+  const tail = !n ? '' : l.only === n ? (risky.length > 1 ? ', all of which only you have' : ' that only you have') : l.only ? `, ${num(l.only)} of them only you have` : l.back ? '' : n === 1 ? ', but not only you have it' : ', none of them only yours'
   return list(parts) + tail
 }
 
@@ -71,7 +71,9 @@ export function words(l: Loss): string {
   const lost = l.deleted + l.over + l.thrown
   const taken = l.served.filter((s) => s.gone || s.commits.length)
   // What a branch loses and what the files lose is one step of Git's: one sentence.
-  say(l.push ? list(taken.map(branch)) : [...taken.map(branch), files(l)].filter(Boolean).join(' and '))
+  const off = list(taken.map(branch))
+  const then = l.push ? '' : files(l)
+  say(off && then ? `${off}${off.includes(',') ? ',' : ''} and ${then}` : off || then)
   if (l.push) say(files(l))
   if (l.gone.n) say(`deletes ${some(l.gone.n, 'commit')} for good${others(l.gone.others, l.gone.n)}`)
   if (l.loose.n) say(`leaves ${some(l.loose.n, 'commit')} that nobody can find again${others(l.loose.others, l.loose.n)}`)

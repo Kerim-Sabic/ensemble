@@ -130,6 +130,7 @@ import fullaccess from './fullaccess'
 import { attackButton, attackCommands, attackDuo, attackDuoIgnored, attackRights, attackTray } from './attack10-out'
 import safe10 from './safe10'
 import { rehearseTwenty } from './rehearse10'
+import { rehearseChat, rehearseMore } from './rehearse10-more'
 import swift100 from './swift100'
 import ownfile10 from './ownfile10'
 import { culprit10asked, culprit10reading, culprit10real } from './culprit10'
@@ -329,6 +330,8 @@ export const CHECKS: [string, Checks][] = [
   ['safe unattended runs', guard],
   ['safe10: nothing leaves and nothing is lost without the person knowing', safe10],
   ['rehearse10: twenty risky commands, what was said and what then happened', rehearseTwenty],
+  ['rehearse10 more: other commands and silence and projects that want something started', rehearseMore],
+  ['rehearse10 in a chat: the question at once and the sentence after it', rehearseChat],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
   ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],

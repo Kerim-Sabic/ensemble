@@ -145,11 +145,13 @@ export class GitPlay {
     for (const l of r.out.split('\0')) if (l) { const i = l.indexOf('\n'); const k = i < 0 ? l : l.slice(0, i); out.set(k, [...(out.get(k) || []), i < 0 ? 'true' : l.slice(i + 1)]) }
     const last = (k: string): string => (out.get(k)?.at(-1) || '').toLowerCase()
     for (const k of out.keys()) if (/^extensions\.(?!worktreeconfig$)/.test(k) || (k === 'extensions.worktreeconfig' && last(k) === 'true')) throw new Unsure('a kind of history not known here')
+    // Settings that name a program, or take other projects along: what comes of them is not known here.
+    for (const k of out.keys()) if (/^hook\.|^gc\.recentobjectshook$|^core\.alternaterefscommand$/.test(k) || (/^(?:submodule\.recurse|push\.recursesubmodules|push\.gpgsign)$/.test(k) && !/^(?:false|no|off|0)$/.test(last(k)))) throw new Unsure('settings that start something of their own')
     if (last('core.sparsecheckout') === 'true') throw new Unsure('a project of which only a part is here')
     return out
   }
   private async write(git: string, set: Map<string, string[]>, more: [string, string][]): Promise<void> {
-    const keep = /^(?:core\.(?:autocrlf|eol|safecrlf|ignorecase|filemode|symlinks|longpaths|precomposeunicode|protecthfs|protectntfs|bare|logallrefupdates|abbrev|bigfilethreshold)|clean\.requireforce|user\.(?:name|email)|push\.(?:default|followtags)|branch\..+\.(?:remote|merge|pushremote)|remote\.pushdefault|remote\..+\.(?:fetch|push|mirror)|gc\..+|receive\..+|transfer\..+)$/
+    const keep = /^(?:core\.(?:autocrlf|eol|safecrlf|ignorecase|filemode|symlinks|longpaths|precomposeunicode|protecthfs|protectntfs|bare|logallrefupdates|abbrev|bigfilethreshold)|clean\.requireforce|user\.(?:name|email)|push\.(?:default|followtags)|branch\..+\.(?:remote|merge|pushremote)|remote\.pushdefault|remote\..+\.(?:fetch|push|mirror)|gc\.(?:.+\.)?(?:reflogexpire|reflogexpireunreachable|pruneexpire|packrefs|cruftpacks)|receive\.(?:deny\w+|maxinputsize|unpacklimit|fsckobjects|procreceiverefs)|transfer\.(?:hiderefs|unpacklimit|fsckobjects))$/
     const all: [string, string][] = [...[...set].filter(([k]) => keep.test(k)).flatMap(([k, v]) => v.map((x): [string, string] => [k, x])), ['core.fsmonitor', 'false'], ['core.checkstat', 'minimal'], ['core.trustctime', 'false'], ['gc.auto', '0'], ['maintenance.auto', 'false'], ['gc.autodetach', 'false'], ['protocol.allow', 'never'], ['protocol.file.allow', 'always'], ['receive.autogc', 'false'], ...more]
     const q = (v: string): string => `"${v.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n')}"`
     await P.writeFile(path.join(git, 'config'), `[core]\n\trepositoryformatversion = 0\n${all.map(([k, v]) => { const m = /^([^.]+)\.(?:(.+)\.)?([^.]+)$/.exec(k)!; return `[${m[1]}${m[2] === undefined ? '' : ` ${q(m[2])}`}]\n\t${m[3]} = ${q(v)}\n` }).join('')}`)
@@ -238,7 +240,7 @@ export class GitPlay {
         if (k.kind === 'link') throw new Unsure('links in the project')
         if (k.name === '.git') throw new Unsure('a project inside the project')
         if (k.kind === 'file') {
-          if (k.name === '.gitattributes' && /\b(?:filter|merge|diff|working-tree-encoding)\s*=/.test(await P.readFile(k.src!, 'utf8').catch(() => 'filter='))) throw new Unsure('programs of the project’s that change files on the way')
+          if (k.name === '.gitattributes') await this.plain(k.src!)
           list.push([k, r])
         } else if (!o.whole && madeAgain(k.src || r, () => [...(n.kids?.values() || [])].flatMap((x) => (x ? [x.name] : []))) && ![...s.tracked.keys()].some((f) => f.toLowerCase().startsWith(`${r.toLowerCase()}/`))) {
           // Thousands of files of which none is anybody's work: one stands for all. It goes as a whole or not at all.
@@ -250,13 +252,21 @@ export class GitPlay {
         } else { await P.mkdir(path.join(s.dir, r), { recursive: true }); await walk(k, r) }
       }
     }
+    await this.plain(path.join(s.git, 'info', 'attributes'))
     await walk(repo.node, '')
+    // Taken away here, and back again with the next step.
+    for (const f of s.tracked.keys()) if (/(?:^|\/)\.gitattributes$/.test(f) && !list.some(([, r]) => r === f)) throw new Unsure('rules for its files that are not there now')
     let i = 0
     await Promise.all(Array.from({ length: 24 }, async () => { while (i < list.length) { const [n, r] = list[i++]; const l = await this.lay(n.src!, path.join(s.dir, r)); if (!l) throw new Unsure('files that change meanwhile'); s.files!.set(r, { ...l, node: n }) } }))
     if (heavy.length && !o.whole) this.heavy.set(s, heavy)
     return s
   }
   private readonly heavy = new Map<Stage, string[]>()
+  /** Rules by which a program changes files on their way in and out: that program is not in the copy. */
+  private async plain(file: string): Promise<void> {
+    const text = await P.readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? '' : 'filter='))
+    if (/\b(?:filter|working-tree-encoding)\s*=/.test(text)) throw new Unsure('programs of the project’s that change files on the way')
+  }
 
   /** What Git did in the copy, done to the picture. */
   private async sync(s: Stage, verb: string): Promise<void> {
@@ -287,6 +297,7 @@ export class GitPlay {
       s.files!.delete(r)
     }
     for (const [r, st] of news) {
+      if (path.basename(r) === '.gitattributes') await this.plain(path.join(s.dir, r))
       const up = await this.tree.dir(path.join(s.repo.root, path.dirname(r)))
       if (!up) throw new Unsure('a file where a folder goes')
       const node: Node = { name: path.basename(r), kind: 'file', parent: null, src: path.join(s.dir, r), git: true }
