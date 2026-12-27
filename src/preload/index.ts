@@ -99,6 +99,7 @@ const METHODS = [
   'roomStop',
   'roomLeave',
   'roomNote',
+  'space',
   'trace',
   'evidence',
   'tracePath',
