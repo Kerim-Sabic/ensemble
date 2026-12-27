@@ -4,6 +4,8 @@
 // phone page. The owners of those pieces may add fields; renaming or removing one needs a note
 // on the team board first.
 
+import { plainAsk, type Roots } from './plain-ask'
+
 /** What sets a watch off. */
 export type WatchTrigger =
   /** By the clock: every so many minutes (at least 5), or at a local time on some days. */
@@ -141,6 +143,9 @@ export interface InboxItem {
 export interface ApprovalCall {
   text: string
   cut?: number
+  /** What it does in the app's own words, when it is sure of every part (plain-ask.ts). Without them `text` is shown first. */
+  says?: string
+  note?: string
 }
 
 /** The title of a request that has no line of its own: what it asks is in the body. */
@@ -150,9 +155,9 @@ export const CALL_KEPT = 4000
 
 /**
  * The command, the file or, for a run nobody watched, the whole call: what the request's own card shows. Nothing when
- * the card has more to it (a plan, a post, the mouse, a browser): that is answered there.
+ * the card has more to it (a plan, a post, the mouse, a browser): that is answered there. `roots`: where the project is.
  */
-export function callOf(item: { input?: unknown; social?: unknown; unattended?: boolean }): ApprovalCall | undefined {
+export function callOf(item: { toolName?: string; input?: unknown; social?: unknown; unattended?: boolean }, roots: Roots = []): ApprovalCall | undefined {
   const input = (item.input && typeof item.input === 'object' ? item.input : {}) as Record<string, unknown>
   if (item.social || typeof input.plan === 'string') return undefined
   const words = (v: unknown): string => (typeof v === 'string' && v.trim() ? v : '')
@@ -168,7 +173,8 @@ export function callOf(item: { input?: unknown; social?: unknown; unattended?: b
   // The transcript keeps a very long input shortened, and says so in these words.
   const before = [...text.matchAll(/… (\d+) more characters/g)].reduce((n, m) => n + Number(m[1]), 0)
   const cut = before + Math.max(0, text.length - CALL_KEPT)
-  return { text: text.slice(0, CALL_KEPT), ...(cut ? { cut } : {}) }
+  const plain = cut || item.unattended ? undefined : plainAsk(item.toolName || '', input, roots)
+  return { text: text.slice(0, CALL_KEPT), ...(cut ? { cut } : {}), ...(plain?.sure ? { says: plain.says, ...(plain.note ? { note: plain.note } : {}) } : {}) }
 }
 
 export const MIN_EVERY_MINUTES = 5

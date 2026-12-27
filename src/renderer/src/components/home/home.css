@@ -10,12 +10,14 @@
 .home-parts .continue-needs { margin: 0; }
 /* What comes in a moment after the page (the next steps, and what sits under them) arrives without a jump. */
 @media (prefers-reduced-motion: no-preference) {
-  .home-in { animation: home-in 0.22s var(--ease-out, ease-out) both; }
+  .home-in { animation: home-in var(--move) var(--ease-out, ease-out) both; }
   @keyframes home-in { from { opacity: 0; } }
 }
 
 .home-card { border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .dark .home-card { background: #101216; }
+.home-count { font-weight: 450; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.home-part[data-part='needs']:focus { outline: none; }
 .home-more { display: inline-flex; align-items: center; height: 28px; margin: 4px 0 0 4px; padding: 0 8px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .home-more:hover { background: var(--hover); color: var(--ink); }
 .home-parts button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
@@ -47,20 +49,20 @@
 .home-work-foot { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 8px 0 12px; font-size: 12px; color: var(--ink-3); }
 .home-progress { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .home-track { display: block; flex: none; width: 56px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
-.home-track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width 0.5s var(--ease-out, ease-out); }
+.home-track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width var(--arrive) var(--ease-out, ease-out); }
 
 /* good next steps */
 .home-next { padding: 4px; }
 .home-step { position: relative; display: flex; align-items: center; }
 .home-step + .home-step { margin-top: 1px; }
-.home-step-main { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 48px; padding: 6px 40px 6px 10px; border-radius: 10px; text-align: left; transition: background 0.15s; }
+.home-step-main { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 48px; padding: 6px 40px 6px 10px; border-radius: 10px; text-align: left; transition: background var(--quick); }
 .home-step-main:hover, .home-step-main:focus-visible { background: var(--hover); }
 .home-step-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 520; color: var(--ink); }
 .home-step-why { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; font-size: 12px; color: var(--ink-3); }
 .home-step-act { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; font-weight: 500; color: var(--ink-2); }
 .home-step-act svg { color: var(--ink-4); }
 .home-step-main:hover .home-step-act { color: var(--ink); }
-.home-step-x { position: absolute; right: 8px; top: 50%; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-top: -13px; border-radius: 7px; color: var(--ink-4); opacity: 0; transition: opacity 0.15s, background 0.15s; }
+.home-step-x { position: absolute; right: 8px; top: 50%; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-top: -13px; border-radius: 7px; color: var(--ink-4); opacity: 0; transition: opacity var(--quick), background var(--quick); }
 .home-step:hover .home-step-x, .home-step:focus-within .home-step-x { opacity: 1; }
 .home-step-x:hover { background: var(--active, var(--hover)); color: var(--ink); }
 @media (hover: none) { .home-step-x { opacity: 1; } }
@@ -70,7 +72,7 @@
 .home-dones[data-n='1'] { grid-template-columns: minmax(0, 1fr); }
 .home-dones[data-n='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .home-new { font-weight: 550; color: var(--link); }
-.continue-row.home-done { display: flex; align-items: center; gap: 11px; width: auto; height: auto; min-height: 68px; padding: 8px 10px 8px 8px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left; transition: box-shadow 0.15s, background 0.15s; }
+.continue-row.home-done { display: flex; align-items: center; gap: 11px; width: auto; height: auto; min-height: 68px; padding: 8px 10px 8px 8px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left; transition: box-shadow var(--quick), background var(--quick); }
 .dark .continue-row.home-done { background: #101216; }
 .continue-row.home-done:is(:hover, :focus-visible) { background: var(--surface); box-shadow: 0 0 0 1px var(--line-2), 0 8px 20px -16px rgba(20, 16, 8, 0.4); }
 .dark .continue-row.home-done:is(:hover, :focus-visible) { background: #14171d; }
@@ -85,7 +87,7 @@
 
 /* the first day */
 .home-first { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.home-first > button { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 13px 14px 11px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left; transition: box-shadow 0.15s; }
+.home-first > button { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 13px 14px 11px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left; transition: box-shadow var(--quick); }
 .dark .home-first > button { background: #101216; }
 .home-first > button:hover { box-shadow: 0 0 0 1px var(--line-2), 0 10px 24px -18px rgba(20, 16, 8, 0.45); }
 .home-first svg { color: var(--ink-3); }
@@ -106,3 +108,12 @@
   .home-work .lv-tile, .home-works[data-n='1'] .lv-tile { height: 104px; }
   .home-step-main { min-height: 42px; }
 }
+
+/* Somebody else in a shared project: one quiet line. The dot says they are here now. */
+.home-here { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 18px; }
+.home-here button { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 28px; padding: 0 10px 0 8px; margin-left: -8px; border-radius: 8px; font-size: 13px; color: var(--ink-2); transition: background var(--quick), color var(--quick); }
+.home-here button:hover { background: var(--hover); color: var(--ink); }
+.home-here button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.home-here i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-4); }
+.home-here i[data-on] { background: var(--ok); }
+.home-here span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }

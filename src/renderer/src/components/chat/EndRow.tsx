@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, Play, ShieldCheck, Undo2 } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { clockTime, minutes } from '@shared/timebox'
+import { calledFor, headlineOf } from '@shared/thing'
 import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf, onlyPaper } from '@shared/trace'
 import { goOn, moveFor, onlyLooking, stoppedAfter } from '@shared/work'
 import { awaitsReview } from '@shared/work-copies'
@@ -15,22 +16,29 @@ import { Tip } from '../ui'
 import { EvidenceDetail, FACT_TONE, rowsIn, useEvidence } from '../evidence/Evidence'
 import { openWork } from '../live/open'
 import { runAt } from '../live/useWork'
+import { Markdown } from '../Markdown'
 import { fixNow } from '../result/fix'
 import { useMade } from '../result/MadeCards'
+import { behindWords, splitAnswer } from './answer'
+import { CalmEnd, ShowAlways } from './CalmEnd'
 import { seedWork } from './Composer'
-import { FinishCard } from './FinishCard'
+import { FinishCard, IN_WORDS } from './FinishCard'
 import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
 import { repairMove } from '@shared/repair'
 import { GoBackUnder } from '../time/GoBackUnder'
+import { MOVE } from '@/lib/motion'
+import { PATIENCE, untold } from '@/lib/stage'
 import { KeepAsButton } from '../buttons/KeepAsButton'
 import { LONG_JOB, SavedOnJob } from '../usage/Saved'
 import './rows.css'
 
 // The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
 // one card: what came of it, what nobody has shown to be right, and what to do next (FinishCard.tsx). Anything else
-// closes with one quiet line: how long it took from the message to the answer. The time opens who did what, the arrow
-// the record itself. A turn the work went on after says nothing until it is pointed at.
+// closes with one quiet line. What it says is about the work, never about the seconds: how long it took is in its
+// tooltip, and pressed it opens who did what. The arrow opens the record itself. A turn the work went on after says
+// nothing until it is pointed at. Work whose result stands on the stage closes with one line under the answer that says
+// what is behind it (CalmEnd.tsx), unless the person always wants to see all of it.
 
 type Turn = Extract<Item, { kind: 'turn' }>
 
@@ -137,8 +145,12 @@ const JUST_NOW = 4_000
 /** How long the end waits for the record, so that it comes in once and in one piece. */
 const WAIT = 1_100
 
-export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: on, from, due, compact, by }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string }) {
+/** What is behind the line under an answer: the technical part of every reply that makes it up. */
+const restOf = (items: Item[] | undefined, ids: string): string => (ids ? ids.split(' ') : []).map((id) => items?.find((i) => i.id === id)).map((i) => (i?.kind === 'assistant' ? splitAnswer(i.text).rest : '')).filter(Boolean).join('\n\n')
+
+export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: on, from, due, compact, by, answer }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean; /** Whose things count as made here; everyone's when absent. */ by?: string; /** Its result stands on the stage: the replies that are the answer, by their ids. */ answer?: string }) {
   rendered('EndRow')
+  const rest = useStore((s) => (answer ? restOf(s.items[agentKey(chatId, accountId)], answer) : ''))
   const latest = useStore((s) => s.items[agentKey(chatId, accountId)]?.findLast((i) => i.kind === 'turn')?.id === item.id)
   const isLead = useStore((s) => leadOf(s, chatId)?.id === accountId)
   // Something failed is being repaired: the work is not over, though nobody may be at it for a moment. Then, how that ended.
@@ -178,11 +190,20 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const cwd = useStore((s) => (waiting > 0 ? s.chats.find((c) => c.id === chatId)?.cwd || '' : ''))
   const [fresh] = useState(() => latest && Date.now() - item.ts < JUST_NOW)
   const [late, setLate] = useState(!fresh)
+  const [patient, setPatient] = useState(fresh)
   useEffect(() => {
     if (late) return
     const t = setTimeout(() => setLate(true), WAIT)
     return () => clearTimeout(t)
   }, [late])
+  useEffect(() => {
+    if (!patient) return
+    const t = setTimeout(() => setPatient(false), PATIENCE)
+    return () => clearTimeout(t)
+  }, [patient])
+  // The app looks once more at what was made before it says that it is ready. Until then the end is not told: not as a
+  // card now and calmly a second later.
+  const unsaid = useStore((s) => patient && isLead && latest && !s.settings.showDetails && untold(s.things[chatId], from || item.ts - item.durationMs))
 
   const now = latest && !newer
   // Stopped while others were still at it: the lead's own last reply had ended well, the work had not.
@@ -198,6 +219,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const closing = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && (r.files > 0 || !!r.why)))
   const covered = useStore((s) => !!s.undos[chatId]?.some((r) => r.files > 0 && r.turnIds.includes(item.id)))
   const canUndo = !covered && !!item.checkpoint && !item.undone
+  const always = useStore((s) => !!s.settings.showDetails)
   // With no copy kept, Claude's own undo of a reply still stands. That there is no way back is said only of files that did change.
   const undoable = !!closing && closing.files > 0
   const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
@@ -213,7 +235,9 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   if (item.status === 'error' && !facts.length && !things.length && !undoable) return <div className="h-2" />
   // The end of what another app was asked (Hub.importRun): nobody worked here, so there is no time to say.
   if (status === 'done' && !item.durationMs && !item.steps && !things.length && !undoable) return <div className="h-2" />
-  if (!late && wanted && !ev && !quiet && !things.length) return <div className="end-wait" />
+  const calm = answer !== undefined && !quiet && !compact
+  if (!quiet && !compact && status === 'done' && unsaid && (things.length > 0 || (!late && wanted))) return <div className="end-wait" />
+  if (!late && wanted && !ev && !quiet && (calm || !things.length)) return <div className="end-wait" />
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
   const Icon = status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
@@ -221,26 +245,80 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const time = duration(took)
   // Said only of work the person gave a time. "About": a minute more is still in time.
   const kept = !due ? '' : item.ts <= due + 60_000 ? ', in time' : `, ${minutes(item.ts - due)} late`
-  const said = item.eased ? `Quick reply · ${time}` : quiet ? time : status === 'interrupted' ? `Stopped after ${time}` : status === 'error' || (mended && mended.state !== 'met' && mended.how !== 'before') ? `Ended after ${time}` : `Done in ${time}${kept}`
+  // About the thing itself where there is one, and in no case about the seconds.
+  const one = things.length === 1 ? things[0].shown : undefined
+  const broken = !!mended && mended.state !== 'met' && mended.how !== 'before'
+  const about = broken ? 'Not finished' : one ? headlineOf(calledFor(one.title, one.kind), status === 'done' ? 'ready' : 'stopped') : status === 'interrupted' ? 'Stopped before it was finished' : status === 'error' ? 'It ended with an error' : 'Done'
+  const said = quiet ? time : item.eased ? 'Quick reply' : `${about}${broken ? '' : kept}`
   const model = [item.model, item.requestedEffort ? `${effortLabel(item.requestedEffort)} effort` : '', item.tokens ? `${compactNumber(item.tokens)} tokens` : ''].filter(Boolean).join(' · ')
   const show = (): void => {
     const run = runAt(chatId, item.ts)
     openWork(isLead ? { tab: 'summary', run } : { who: accountId, run })
   }
-  const clock = (className: string): React.ReactNode => (
-    <Tip side="top" label={<>Who did what, and where the time went{due > 0 && <span className="block font-normal opacity-70">You wanted it by {clockTime(due)}</span>}{model && <span className="block font-normal opacity-70">{model}</span>}</>}>
-      <button type="button" className={className} onClick={show}>{said}</button>
+  const clock = (className: string, words = said): React.ReactNode => (
+    <Tip side="top" label={<>{!quiet && `Took ${time}. `}Who did what, and where the time went{due > 0 && <span className="block font-normal opacity-70">You wanted it by {clockTime(due)}</span>}{model && <span className="block font-normal opacity-70">{model}</span>}</>}>
+      <button type="button" className={className} onClick={show}>{words}</button>
     </Tip>
   )
+  const doubts = shown && item.status !== 'error' ? doubtsOf(ev) : []
+  const move = !now || asked?.kind !== 'user' ? undefined : (d: (typeof doubts)[number]): { label: string; now?: boolean; run(): void } | null => {
+    const m = moveFor(d, onlyLooking([asked.text]))
+    const ask = (): void => seedWork(chatId, m!.prompt, asked.id)
+    return m && { label: m.label, now: m.now, run: () => (m.now ? void fixNow(chatId, ask) : ask()) }
+  }
+  const repaired = mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }
+  const copiesLeft = waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)
+  const review = now && offers.first === 'review' && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>
+  // Offered only under a job that is likely to come back; then the same place holds the button itself (Saver's).
+  const keep = now && isLead && status === 'done' && !bad && asked?.kind === 'user' && <KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} since={asked.ts} made={made} />
+  const saved = now && isLead && took >= LONG_JOB && asked && <SavedOnJob chatId={chatId} since={asked.ts} until={item.ts} />
+  const undo = (className: string): React.ReactNode => (
+    <>
+      {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className={className} />}
+      {request && <GoBackUnder request={request} className={className} />}
+      {item.undone && <span className="fin-note">Changes undone</span>}
+    </>
+  )
+  if (calm) {
+    // What stands against the work and is not said in words above comes first in the line.
+    const against = facts.filter((f) => (f.tone === 'bad' || f.tone === 'warn') && !((doubts.length || broken) && IN_WORDS.test(f.text))).map((f) => f.text)
+    const behind = [...against, behindWords(facts.filter((f) => f.tone !== 'bad' && f.tone !== 'warn').map((f) => f.text), { rest, code: /^\s{0,3}(?:```|~~~)/m.test(rest) }).replace(/^[A-Z](?=[a-z ])/, (c) => (against.length ? c.toLowerCase() : c))].filter(Boolean).join(', ')
+    return (
+      <CalmEnd
+        chatId={chatId} things={things} status={status} words={behind ? behind.charAt(0).toUpperCase() + behind.slice(1) : 'How it was made'} doubts={doubts} move={move} repair={repaired}
+        apart={copiesLeft} review={review} keep={keep} open={open} onOpen={() => setOpen(!open)} fresh={fresh} old={!now}
+      >
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+              <div className="fin-told">
+                {rest && <div className="fin-rest-of"><Markdown text={rest} replyTo={accountId} /></div>}
+                {place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Go back covers what is in your project.'}</p>}
+                {shown && <div className="fin-record"><EvidenceDetail chatId={chatId} ev={ev} /></div>}
+                {latest && isLead && <WorkMoves chatId={chatId} />}
+                <div className="fin-acts">
+                  {now && offers.check && <CheckButton accountId={accountId} again={offers.check === 'details'} className="fin-act" />}
+                  {undo('fin-act fin-act-quiet')}
+                </div>
+                {saved}
+                <p className="fin-foot">{clock('fin-foot-act tabular', `Took ${time}${kept}`)}<ShowAlways className="fin-foot-act" /></p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </CalmEnd>
+    )
+  }
   const detail = (
     <AnimatePresence initial={false}>
       {open && shown && (
-        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
           <div className={card ? 'fin-detail' : 'end-card'}>
             {card && place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Go back covers what is in your project.'}</p>}
             <EvidenceDetail chatId={chatId} ev={ev} />
             {latest && isLead && !interim && <WorkMoves chatId={chatId} />}
             {now && offers.check === 'details' && <div className="fin-more-acts"><CheckButton accountId={accountId} again className="fin-act" /></div>}
+            {now && isLead && always && things.length > 0 && <p className="fin-foot"><ShowAlways className="fin-foot-act" /></p>}
           </div>
         </motion.div>
       )}
@@ -249,27 +327,20 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   if (card) {
     return (
       <FinishCard
-        chatId={chatId} things={things} status={status} time={clock('fin-time tabular')} facts={facts} repair={mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={shown && item.status !== 'error' ? doubtsOf(ev) : []}
-        move={!now || asked?.kind !== 'user' ? undefined : (d) => {
-          const m = moveFor(d, onlyLooking([asked.text]))
-          return m && { label: m.label, now: m.now, run: () => (m.now ? void fixNow(chatId, () => seedWork(chatId, m.prompt, asked.id)) : seedWork(chatId, m.prompt, asked.id)) }
-        }}
-        apart={waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)}
+        chatId={chatId} things={things} status={status} time={clock('fin-time')} facts={facts} repair={repaired} files={place ? { text: `${place.total} files changed`, where: placeWords(place) } : undefined} doubts={doubts} move={move} apart={copiesLeft}
         open={open && shown} onOpen={wanted ? () => setOpen(!open) : undefined} fresh={fresh} old={!now}
         actions={now ? (
           <>
-            {offers.first === 'review' && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>}
+            {review}
             {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
-            {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
-            {isLead && status === 'done' && !bad && asked?.kind === 'user' && <KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} since={asked.ts} made={made} />}
-            {request && <GoBackUnder request={request} className="fin-act fin-act-quiet" />}
-            {item.undone && <span className="fin-note">Changes undone</span>}
+            {keep}
+            {undo('fin-act fin-act-quiet')}
           </>
         ) : undefined}
         extra={now ? undefined : request ? <span className="fin-extra"><GoBackUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
       >
-        {now && isLead && took >= LONG_JOB && asked && <SavedOnJob chatId={chatId} since={asked.ts} until={item.ts} />}
+        {saved}
         {detail}
       </FinishCard>
     )
@@ -278,7 +349,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
     <div className={cn('end', quiet && 'end-quiet', !latest && 'end-old', compact && 'end-compact')} data-end-row={quiet ? 'quiet' : status}>
       <div className="end-line">
         {!quiet && !item.eased && <Icon aria-hidden className={cn('end-icon', bad ? 'text-bad' : facts.length > 0 && !ev?.uncertain.length && status === 'done' && 'text-ok')} strokeWidth={2} />}
-        {clock('end-time tabular')}
+        {clock(quiet ? 'end-time tabular' : 'end-time')}
         {item.undone && <span className="shrink-0">changes undone</span>}
         {waiting > 0 && <Reviews chatId={chatId} n={waiting} earlier={earlier} />}
         {facts.length > 0 ? (

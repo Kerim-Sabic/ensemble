@@ -163,7 +163,8 @@ export interface NeedRow {
 
 /**
  * Everything that needs the person, as the Inbox lists it. `needs` is the one list every place counts (home/needs.ts),
- * and there is a row for each thing in it: rows here and needCount() are the same number, whatever the mix.
+ * and there is a row for each thing in it: rows here and needCount() are the same number, whatever the mix. Only what
+ * waits to go out is one row that says how many: it is looked at together, in its tray.
  */
 export function needRows(needs: Want[], inbox: InboxItem[] | null, chats: ReadonlySet<string>, now = Date.now()): NeedRow[] {
   const open = groupInbox(inbox || []).needsYou.filter((i) => !lapsed(i, now))
@@ -173,7 +174,8 @@ export function needRows(needs: Want[], inbox: InboxItem[] | null, chats: Readon
   }
   const loose = open.filter((i) => !chatOf(i))
   return needs.flatMap((w): NeedRow[] => {
-    if (w.kind === 'inbox') return loose.map((i) => ({ key: i.id, items: [i] }))
+    // What waits to go out is looked at in its tray: one row, however much it is.
+    if (w.kind === 'inbox') return w.of ? [{ key: w.of, want: w, items: [] }] : loose.map((i) => ({ key: i.id, items: [i] }))
     const items = open.filter((i) => chatOf(i) === w.chatId)
     // The teammate who waits and the question in the Inbox are the same thing asked, unless more than one waits.
     const told = w.why === 'asked' || (w.why === 'ok' && !w.more && items.some((i) => i.approval)) || (w.why === 'goal' && items.some((i) => i.ref?.startsWith('goal:')))
@@ -195,7 +197,12 @@ export function answersOf(i: InboxItem): { yes: string; no: string } | null {
 }
 
 /** What an item says first, and what under it. A request without a line of its own says what it asks, not that it asks. */
-export const headOf = (i: InboxItem): { head: string; body: string } => (i.title === ASKS_OK && i.body ? { head: i.body, body: '' } : { head: i.title, body: i.body })
+export function headOf(i: InboxItem): { head: string; body: string } {
+  if (i.title !== ASKS_OK || !i.body) return { head: i.title, body: i.body }
+  // What will happen, when the app is sure of it; who asks and why under it.
+  const call = i.approval?.call
+  return call?.says ? { head: call.says, body: [call.note, i.body].filter(Boolean).join('\n') } : { head: i.body, body: '' }
+}
 
 /** When an approval lapses: "Lapses in 38 min", "Lapses at 18:30", "Lapsed". */
 export function lapseLine(expiresAt: number | undefined, now = Date.now()): string | null {

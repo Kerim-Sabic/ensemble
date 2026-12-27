@@ -22,7 +22,7 @@
 }
 .ct-play {
   flex: none; display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border: 1px solid rgba(134, 169, 255, 0.4); border-radius: 50%;
-  background: var(--cp-blue-soft); color: #dbe5ff; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease;
+  background: var(--cp-blue-soft); color: #dbe5ff; cursor: pointer; transition: background var(--quick) ease, transform var(--quick) ease;
 }
 .ct-play:hover { background: rgba(134, 169, 255, 0.26); }
 .ct-play:active { transform: scale(0.95); }

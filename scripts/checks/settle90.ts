@@ -98,7 +98,8 @@ export default async function settle90(c: Ctx): Promise<void> {
   const sent = new Set<string>()
   show(team.slice(0, 1), { may: sent })
   const later = show([...team.slice(0, 7), say('Still waiting for the other.'), turn()], { may: sent, going: new Set(['t2']), fresh: false })
-  same('when: a message just sent is not finished work, so the first words stay when the first report comes in', [sent.size, kinds(later.blocks).includes('fold'), later.blocks.filter((b) => b.type === 'item' && b.item.kind === 'assistant').length], [0, false, 2])
+  // "Still waiting for the other." is the lead's waiting, which one line stands for since 10.0 (story.ts, checked in calm10).
+  same('when: a message just sent is not finished work, so the first words stay when the first report comes in', [sent.size, kinds(later.blocks).includes('fold'), later.blocks.filter((b) => b.type === 'item' && b.item.kind === 'assistant').length, later.blocks.filter((b) => b.type === 'story').length], [0, false, 1, 1])
   const u3 = user('And now this')
   const moved = show([...job, u3, say('On it.')], { busy: true, may, fresh: false })
   same('when: it folds once something new begins', kinds(moved.blocks), 'user label fold assistant turn user label assistant')
