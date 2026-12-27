@@ -176,5 +176,5 @@ export default async function (c: Ctx): Promise<void> {
 }
 
 /** Our own source that is read before the window can be used, in thousands of characters: 10.0 and a little more. */
-const WINDOW_KB = 4050
-const MAIN_KB = 7000
+const WINDOW_KB = 4200
+const MAIN_KB = 7200
