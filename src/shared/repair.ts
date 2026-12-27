@@ -40,6 +40,8 @@ export interface Trouble {
   claimed?: boolean
   /** It passes and fails by turns on the same code, and the answer says so. */
   turns?: boolean
+  /** A document, not a page. */
+  paper?: boolean
 }
 
 export interface Look {
@@ -109,7 +111,7 @@ export interface LookInput {
   changed: boolean
   tasks: Task[]
   /** Pages on show that were made or changed in it, with what the app found when it opened them. */
-  pages: { id: string; title: string; found: Finding[] }[]
+  pages: { id: string; title: string; found: Finding[]; paper?: boolean }[]
   /** The person pressed "Fix it": whatever fails is to be put right, whoever broke it. */
   pressed?: boolean
   /** Everything written and every command in it, for a check made easier. */
@@ -189,7 +191,7 @@ export function lookOver(i: LookInput): Look {
   for (const p of i.pages) {
     // A file the person named and that is nowhere is theirs to give: no round of repairing makes their photo.
     const found = p.found.filter((f) => !(f.kind === 'missing' && f.file && said.toLowerCase().includes((f.file.split(/[\\/]/).pop() || f.file).toLowerCase())))
-    if (found.length) own.push({ key: `page|${p.id}`, kind: 'page', what: clip(p.title, 60), said: found.map(findingWords).join('; '), count: found.length })
+    if (found.length) own.push({ key: `page|${p.id}`, kind: 'page', what: clip(p.title, 60), said: found.map(findingWords).join('; '), count: found.length, ...(p.paper ? { paper: true } : {}) })
   }
   for (const t of i.tasks) {
     if (t.status !== 'failed' || t.createdAt < i.from || i.told?.has(`part|${t.id}`)) continue
@@ -345,7 +347,9 @@ export function troubleWords(own: Trouble[], still = false): string {
   const tests = Math.max(whole.reduce((a, t) => a + t.count, 0), failing.filter((t) => !whole.includes(t)).reduce((a, t) => a + t.count, 0))
   if (tests) out.push(`${num(tests)} ${tests === 1 ? `test ${s}fails` : `tests ${s}fail`}`)
   for (const [what, name] of [['Type check', 'The type check'], ['Build', 'The build'], ['Lint', 'The linter'], ['Checks', 'A check']] as const) if (of('failed', what).length) out.push(what === 'Lint' ? `The linter ${s}complains` : `${name} ${s}fails`)
-  const pages = of('page')
+  const papers = of('page').filter((t) => t.paper)
+  if (papers.length) out.push(papers.length === 1 ? `A document is ${s ? 'still ' : ''}not right yet` : `${num(papers.length)} documents are ${s ? 'still ' : ''}not right yet`)
+  const pages = of('page').filter((t) => !t.paper)
   if (pages.length) out.push(pages.length === 1 ? `A page ${s}does not open right` : `${num(pages.length)} pages ${s}do not open right`)
   const parts = of('part')
   if (parts.length) out.push(parts.length === 1 ? `One part is ${s ? 'still ' : ''}not finished` : `${num(parts.length)} parts are ${s ? 'still ' : ''}not finished`)
@@ -385,7 +389,7 @@ const fact = (t: Trouble): string => {
   switch (t.kind) {
     case 'again': return `- ${t.what}${cmd}: files changed after the last run, so nobody knows how it stands. Run it again.`
     case 'busy': return `- ${t.what}${cmd} failed${said}. This looks like a busy computer or an unsteady check: run it alone, with nothing else running, before you change anything.`
-    case 'page': return `- The page ${JSON.stringify(t.what)}${said}. Show it again when it is right.`
+    case 'page': return `- The ${t.paper ? 'document' : 'page'} ${JSON.stringify(t.what)}${said}. Show it again when it is right.`
     case 'part': return `- The part ${JSON.stringify(t.what)} (${t.key.replace(/^part\|/, '')}) was not finished. Finish it, or say where you covered it.`
     case 'weaker': return `- ${t.what} pass only because less is checked${said}. Put the check back as it was and repair the cause.`
     default: return `- ${t.what} failed${cmd}${said}${t.claimed ? '. You say this is older than this work, and nothing in the record shows it yet' : ''}`
@@ -423,7 +427,7 @@ export interface Ending { event: 'met' | 'stopped' | 'paused'; title: string; te
 
 /** How it ends, for the person: what fails, what was tried, what it needs. Three sentences at most. */
 export function endWords(o: { how: NonNullable<Repair['how']>; was: Trouble[]; own: Trouble[]; rounds: number; fresh?: string; note?: string }): Ending {
-  const names = and(uniq(o.was.map((t) => (t.kind === 'page' ? 'the page' : t.kind === 'part' ? 'the open part' : t.what === 'Checks' ? 'the check' : t.what === 'Tests' ? 'the tests' : `the ${t.what.toLowerCase()}`))))
+  const names = and(uniq(o.was.map((t) => (t.kind === 'page' ? (t.paper ? 'the document' : 'the page') : t.kind === 'part' ? 'the open part' : t.what === 'Checks' ? 'the check' : t.what === 'Tests' ? 'the tests' : `the ${t.what.toLowerCase()}`))))
   const upper = names.charAt(0).toUpperCase() + names.slice(1)
   const said = o.note ? o.note.replace(/([^.!?])$/, '$1.') : ''
   const tried = `${o.rounds === 1 ? 'One repair was tried' : `${o.rounds} repairs were tried`}${o.fresh ? `, the last by ${o.fresh}` : ''}.`

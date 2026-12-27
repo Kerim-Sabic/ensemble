@@ -9,12 +9,14 @@ import { stopGit } from '../code/disk'
 import { placeOf, say, show } from './answer'
 import { documents, secret, type Found } from './list'
 import { mark } from './mark'
+import { lookOver, type Fault } from './over'
 import { read } from './read'
 import { bytesOf, idOf, prune, quiet, Store, type State } from './store'
 
 export type ToDocs =
   | { id: number; op: 'ask'; root: string; question: string; about: string; before: string }
   | { id: number; op: 'open'; root: string; href: string; words: string }
+  | { id: number; op: 'over'; file: string }
   | { id: number; op: 'settled'; root: string }
   | { op: 'ping' }
   | { op: 'close' }
@@ -33,6 +35,8 @@ export type FromDocs =
     /** A PDF to show, with the passage marked. */
     bytes?: Uint8Array
     state?: State
+    /** What is wrong with a document. */
+    faults?: Fault[] | null
   }
 
 const HELD = 3
@@ -40,6 +44,7 @@ const LISTED_MS = 1500
 /** How long an agent waits for the first look. After that it hears what is known so far. */
 const LOOK_MS = 20_000
 const PIECES = 400
+const OVER_MAX = 60 * 1024 * 1024
 
 const port = parentPort!
 const { dir } = workerData as { dir: string }
@@ -163,6 +168,11 @@ port.on('message', (m: ToDocs) => {
       if (!x.bytes) return send({ id: m.id, doc: x.doc })
       const bytes = new Uint8Array(x.bytes)
       return send({ id: m.id, doc: x.doc, bytes }, [bytes.buffer as ArrayBuffer])
+    }
+    if (m.op === 'over') {
+      const st = await fs.promises.stat(m.file)
+      if (!st.isFile() || st.size > OVER_MAX) return send({ id: m.id })
+      return send({ id: m.id, faults: lookOver(m.file, await fs.promises.readFile(m.file)) })
     }
     if (m.op === 'settled') {
       const found = await list(m.root)

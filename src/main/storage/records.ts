@@ -6,6 +6,7 @@ import {
   cannotUnpack, DEFAULT_RECORD_DAYS, noRoomToUnpack, packedWords, RECORD_DAYS, unpackedWords,
   type RecordRow, type RecordsDid, type RecordState, type RecordsView,
 } from '@shared/records'
+import { builtBeside } from '../beside'
 import { breathe } from '../copy-base'
 import { readJson, writeJson } from '../util'
 import { ID, MB, PART, putIndex, sameFile, SPARE, stat, total, type FileOf, type Index, type PartFile, type Rec } from './records-files'
@@ -61,11 +62,7 @@ interface Own { id: string; chatId: string; at: number; /** When its chat was de
 interface Saved { v: 1; days: number; own: Own[] }
 
 
-export function recordsWorker(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['records-worker.js', 'records-worker.mjs'] : []) if (fs.existsSync(path.join(here, name))) return path.join(here, name)
-  return null
-}
+export const recordsWorker = (): string | null => builtBeside('records-worker')
 
 class Stopped extends Error {}
 
