@@ -183,7 +183,7 @@ import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
 import away10 from './away10'
-import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -425,6 +425,7 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
+  ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 agents: their commands’ temporary files have a place of their own and an end', storageAgents],

@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Moon } from 'lucide-react'
 import type { Check, JobView } from '@shared/job'
-import { useStore } from '@/store'
+import { leadOf, useStore } from '@/store'
+import { useStanding } from '@/lib/standing'
 import { api, cn } from '@/lib/util'
 import { useNow } from '../auto/shared'
 import { Button, Modal } from '../ui'
@@ -14,8 +15,6 @@ import { press, settle, useJob } from './state'
 const EASE = [0.22, 1, 0.36, 1] as const
 /** Work that is over within this time never offers to be handed over. */
 const SHORT = 2 * 60_000
-
-const time = (at: number): string => new Date(at).toLocaleString([], Math.abs(at - Date.now()) > 20 * 3600e3 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
 
 /** How many choices of a job were on screen when the list was closed: it opens by itself only for new ones. */
 const seen = new Map<string, number>()
@@ -33,6 +32,10 @@ export function JobLine({ chatId }: { chatId: string }) {
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
   const decides = useStore((s) => !!s.chats.find((c) => c.id === chatId)?.youDecide)
+  // The chat's own sentence for it (src/shared/standing.ts), the same everywhere. A message of the person's that waits
+  // for the same thing already says it, right above this line.
+  const wait = useStanding(chatId)?.wait
+  const said = useStore((s) => !!wait && wait.on !== 'person' && !!s.items[`${chatId}:${leadOf(s, chatId)?.id}`]?.slice(-20).some((i) => i.kind === 'user' && i.queued))
   const live = !!job && (job.state === 'working' || job.state === 'waiting')
   const now = useNow(live && (job.waiting?.on === 'start' || (!job.away && Date.now() - job.createdAt < SHORT)))
   const act = (what: Promise<unknown>): void => {
@@ -75,7 +78,7 @@ export function JobLine({ chatId }: { chatId: string }) {
     setOpen((o) => !o)
   }
 
-  const plain = job && line(job, now, { act, leave, take, busy })
+  const plain = job && line(job, now, { act, leave, take, busy, wait: said ? '' : wait?.says || job.waiting?.what || '' })
   const row: Row | null = list && (!plain || plain.quiet) ? { says: counted(list), buttons: plain?.buttons } : plain || null
   const morning = chosen || (!!job?.away && (job.asides.length > 0 || job.log.length > 1))
   return (
@@ -112,7 +115,7 @@ export function JobLine({ chatId }: { chatId: string }) {
 
 interface Row { title?: string; says?: string; buttons?: ReactNode; /** No frame: an offer, not news. */ quiet?: boolean }
 
-function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void; leave(): void; take(): void; busy: boolean }): Row | null {
+function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void; leave(): void; take(): void; busy: boolean; /** What it waits for, and what ends that. */ wait: string }): Row | null {
   const { act, busy } = o
   const button = (label: string, run: () => void, variant: 'soft' | 'ghost' | 'primary' = 'soft', kbd?: string): ReactNode => (
     <Button key={label} size="sm" variant={variant} disabled={busy} onClick={run} aria-keyshortcuts={kbd} title={kbd?.replace('+', ' ')}>{label}</Button>
@@ -125,14 +128,11 @@ function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void;
     return { says: w.what, title: left ? `Going on in ${left} s.` : 'Going on.', buttons: <>{button('Not now', () => act(press(api.jobPause(job.id))), 'ghost')}{button('Go on now', () => act(press(api.jobResume(job.id))))}</> }
   }
   const other = w?.other && button(`Ask ${w.other.name} instead`, () => act(press(api.jobAskOther(job.id))))
-  if (job.state === 'waiting' && (w?.on === 'refill' || w?.on === 'outage')) {
-    const at = w.until && w.until > now ? ` ${w.on === 'refill' ? 'Goes on' : 'Next try'} at ${time(w.until)}.` : ''
-    return { title: w.on === 'refill' ? 'Waits for allowance.' : w.what, says: at.trim(), buttons: <>{back}{other}</> }
-  }
+  if (job.state === 'waiting' && (w?.on === 'refill' || w?.on === 'outage')) return o.wait || job.away || other ? { title: job.away ? 'Handed over.' : undefined, says: o.wait, buttons: <>{back}{other}</> } : null
   // A question or an OK stands in the chat itself; a line that says so again is one too many, unless they come back to it.
-  if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { title: 'Needs you.', says: w.what, buttons: <>{back}{other}</> }
+  if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { title: 'Needs you.', says: o.wait, buttons: <>{back}{other}</> }
   if (job.away && job.state === 'ready') return { title: 'Finished.', says: waitsFor(job).length ? 'A few things were left for you.' : undefined, buttons: button('Take it', o.take, 'primary', 'Alt+Enter') }
-  if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? w.what : 'You can leave. It goes on by itself.', buttons: back }
+  if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? o.wait : 'You can leave. It goes on by itself.', buttons: back }
   if (job.state === 'working' && now - job.createdAt > SHORT) return { quiet: true, buttons: button('Hand it over', o.leave, 'ghost') }
   return null
 }

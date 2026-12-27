@@ -22,7 +22,8 @@ const LEVELS: PermissionLevel[] = ['ask', 'edits', 'auto', 'full']
 const PLAN = [['Prices', []], ['Pictures', []], ['Page', ['Prices', 'Pictures']], ['Checks', ['Page']], ['Texts', ['Page']]] as const
 const STEPS = 7
 
-const root = path.join(os.tmpdir(), `ensemble-auto-night10-${process.pid}`)
+/** One of its own for each part: a part can follow another in the same process while the last apps of that one still close. */
+let root = ''
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 /** Numbers that look random and are the same for the same seed. */
@@ -398,7 +399,7 @@ export default async function night10(c: Ctx, part = 0, of = 1): Promise<void> {
   process.env.ENSEMBLE_DEMO_SPEED = String(FAST)
   const one = process.env.ENSEMBLE_NIGHT
   if (!one) console.error = () => undefined
-  fs.rmSync(root, { recursive: true, force: true })
+  root = path.join(os.tmpdir(), `ensemble-auto-night10-${process.pid}-${part}`)
   try {
     const from = Number(process.env.ENSEMBLE_NIGHTS_FROM || 0)
     const seeds = (one ? one.split(',').map(Number) : Array.from({ length: Number(process.env.ENSEMBLE_NIGHTS || 16) }, (_, i) => from + i)).filter((_, i) => i % of === part)

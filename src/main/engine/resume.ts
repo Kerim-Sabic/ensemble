@@ -102,7 +102,9 @@ export class Away implements AwayPart {
       if (!mayStart(job.state)) continue
       const chat = this.host.chat(job.chatId)
       if (!chat) continue
-      const at = Date.now() + (job.away || this.ended === 'updated' ? 0 : pace.wait(COUNTDOWN))
+      // Nobody was in the middle of anything, only a command ran: there is nothing to go on with that they could stop.
+      const only = job.state === 'waiting' && job.waiting?.on === 'command' && !chat.recovery && chat.goal?.status !== 'active'
+      const at = Date.now() + (job.away || only || this.ended === 'updated' ? 0 : pace.wait(COUNTDOWN))
       this.jobs.go(job.id, 'waiting', 'engine', { waiting: { on: 'start', what: `${ENDED[this.ended]} while this was being worked on.`, until: at } })
     }
     this.timer = setInterval(() => this.tick(), Math.max(5, pace.wait(LOOK)))
@@ -273,7 +275,7 @@ export class Away implements AwayPart {
     if (f.held || (goal?.status === 'paused' && goal.waiting === 'allowance')) return wait({ on: 'refill', what: 'Waits for allowance, and goes on by itself.', until: f.refill })
     const runs = this.engine.runs?.open(id) || 0
     if (runs || f.commands) return f.open || !runs ? work() : wait({ on: 'command', what: 'A command is still running.' })
-    if (f.open || f.repairing) return work()
+    if (f.open || f.repairing || this.engine.runs?.owed?.(id)) return work()
     if (goal?.status === 'active') return work()
     if (goal?.status === 'blocked' || goal?.status === 'paused') return wait({ on: 'person', what: goal.note || 'The goal waits for you.' })
     if (goal?.status === 'stopped' && goal.note && goal.note !== 'Stopped by you.' && (goal.endedAt || 0) > job.createdAt) return wait({ on: 'person', what: goal.note })
