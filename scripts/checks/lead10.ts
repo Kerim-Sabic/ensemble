@@ -57,6 +57,10 @@ function reading(c: Ctx): void {
   const long = `Build the gallery page. ${'It shows our work with a picture and a line of text. '.repeat(20)}The colours are warm. Do not touch the checkout. ${'We like it calm. '.repeat(20)}Use only the pictures in assets/.`
   check('brief: a long request is shortened, and its limits are not lost', gist(long).length <= 700 && /^Build the gallery page/.test(gist(long)) && /Do not touch the checkout\..*Use only the pictures in assets\/\.$/.test(gist(long)) && gist('Short.') === 'Short.', gist(long))
   same('shape: a brief owns what it says to change, not what it only points at', owns('Build the tax page in src/tax.ts.\nRead src/types.ts first.\nDo not touch src/cart.ts.\nAdd its check to checks/tax.ts.'), ['src/tax.ts', 'checks/tax.ts'])
+  // Wordings of a real lead (the comparison with real models, 27 Dec 2026): who has what is said for the others too.
+  const real = (only: string, rest: string): string => `Read it, src/orders.js, public/orders.*. Match the style.\nYou work at the same time as Lead and Third. Touch ONLY these files: ${only}. Do not commit. Lead owns src/server.js, src/cart.js, public/shop.js. ${rest}`
+  same('shape: what a brief says somebody else has is not this one’s', [owns(real('src/csv.js (new), public/orders.html', 'Third owns src/stats.js, public/figures.*.')), owns('Build the page in web/page.ts. Mira is changing web/nav.ts at this moment.')], [['src/csv.js', 'public/orders.html'], ['web/page.ts']])
+  same('shape: where the brief draws the line itself, that line counts', [owns('Your files, the only ones you may change: pages/style.css and a new test/style.test.js.\nThe build is in build.mjs. Build into a temp folder.'), owns('Change only these files:\n- src/a.ts\n- src/b.ts\n\nThen src/c.ts gets them by itself.')], [['pages/style.css', 'test/style.test.js'], ['src/a.ts', 'src/b.ts']])
 }
 
 class Fake implements AgentRuntime {

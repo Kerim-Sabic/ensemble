@@ -16,10 +16,25 @@ const HANDS = /\b(?:agents|sub-?agents|helpers|team ?mates?|the (?:whole )?team|
 /** A sentence that only points at a file, or rules it out. */
 const ONLY_LOOK = /\b(?:do(?:n['’]?t| not)|never|without|leave|see|read|look(?:ing)? (?:at|in)|like (?:in|the)|as in|from|uses|calls|imports|reference|example|pattern|belongs? to|owned by|is (?:for|with)|others?)\b|(?:^|[,;:-]\s*)(?:use|call|import)\b/i
 
+/** What somebody else has: "Lead owns a.js", "Mira is changing b.js". */
+const THEIRS = /\b(?!(?:you|and|or|that|which|it|this)\b)[\p{L}\d]+ (?:owns|handles|edits|is (?:changing|editing|working|writing)|are (?:changing|editing|working|writing))\b/iu
+/** The brief draws the line itself: "touch only these files: …", "your files, the only ones you may change: …". */
+const MINE = /\b(?:(?:touch|change|edit|write(?: to)?|modify|work (?:in|on)) (?:only|nothing (?:but|except))|only (?:touch|change|edit|write(?: to)?|modify|work (?:in|on))|(?:only|just) (?:these|the following|those|your) files?|your (?:own )?files?(?: are)?\b(?=[^.\n]{0,60}:)|you own|(?:only|sole) (?:ones?|files?) (?:that )?you (?:may|can|should) (?:touch|change|edit))\b/i
+
 /** The files a brief says are to be changed. */
 export function owns(text: string): string[] {
+  const lines = text.split(/\n|(?<=[a-z)`'"*][.;!?])\s+/)
+  const mine = new Set<string>()
+  for (const [i, line] of lines.entries()) {
+    const at = MINE.exec(line)
+    if (!at || (THEIRS.test(line) && line.search(THEIRS) < at.index)) continue
+    for (const f of filesIn(line.slice(at.index))) mine.add(f)
+    // The list stands below it.
+    if (/:\s*$/.test(line)) for (const l of lines.slice(i + 1)) { if (!/^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/.test(l)) break; for (const f of filesIn(l)) mine.add(f) }
+  }
+  if (mine.size) return [...mine]
   const out = new Set<string>()
-  for (const line of text.split(/\n|(?<=[a-z)`'"][.;!?])\s+/)) if (!ONLY_LOOK.test(line)) for (const f of filesIn(line)) out.add(f)
+  for (const line of lines) if (!ONLY_LOOK.test(line) && !THEIRS.test(line)) for (const f of filesIn(line)) out.add(f)
   return [...out]
 }
 

@@ -582,7 +582,11 @@ export class Join implements JoinPart {
 
   // ───────────── ends ─────────────
 
-  stopped(job: Job): void { this.busy.get(job.id)?.abort() }
+  stopped(job: Job): void {
+    this.busy.get(job.id)?.abort()
+    // Its parts wait for the person one by one from now on. One whose copy is only being made is seen to by holdMerge.
+    for (const t of this.host.tasks(job.chatId)) this.onItsOwn(t)
+  }
   forget(chatId: string): void {
     for (const j of this.engine.jobs.list()) if (j.chatId === chatId) this.busy.get(j.id)?.abort()
     for (const [key, t] of this.turns) if (t.chatId === chatId) this.turns.delete(key)
