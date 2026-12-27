@@ -86,6 +86,9 @@ export interface EngineHost {
    * (src/shared/reach.ts).
    */
   reach?(who: Who, command: string, cwd: string): Promise<string | null | undefined>
+  /** Tries out in a copy which change broke this check, and when the chat's record last saw it pass (src/main/culprit). */
+  hunt?(who: Who, what: { command: string; cwd: string }, signal?: AbortSignal): Promise<import('@shared/culprit').Culprit | { no: string }>
+  passedBefore?(who: Who, command: string): Promise<number | undefined>
   /** What the agent's row says it waits for, and since when, or nothing. */
   waitsFor(who: Who, what: { what: string; since: number }[]): void
   /** The agent's running program, for what only it can do (Codex's `command/exec`). */

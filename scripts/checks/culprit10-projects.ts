@@ -110,10 +110,12 @@ function fault(now: Files, w: string, kind: number): { files: Files; title: stri
 const START = Date.UTC(2026, 11, 1, 8)
 const MIN = 60_000
 
+let seeds = 0
 interface Ask { name: string; seed: number; words: number; n: number; at: number; open?: number; kind?: 'git' | 'plain'; onlyTotal?: boolean; fault?: number; passed?: number; before?: (now: Files, i: number, words: string[]) => { files: Files; title: string } | null }
 
 function make(a: Ask): Planted {
-  const d = dice(a.seed)
+  const d = dice(a.seed + seeds)
+  if (seeds && a.at >= 0) a = { ...a, at: d(a.n), fault: d(3) }
   const words = WORDS.slice(0, a.words)
   const start = shop(words, !!a.onlyTotal)
   const now: Files = { ...start }
@@ -197,7 +199,9 @@ function settings(): Planted {
   return { ...together({ ...p, start: add(p.start) }, '12 One request, a number in a settings file'), file: 'config/shop.json', line: 3, wrong: '"extra": 5,', among: 19 }
 }
 
-export function projects(): Planted[] {
+/** `other`: the same kinds with other numbers, for a second look at projects nobody has seen while building. */
+export function projects(other = 0): Planted[] {
+  seeds = other
   return [
     make({ name: '1 Five commits', seed: 11, words: 5, n: 5, at: 2 }),
     make({ name: '2 Forty commits', seed: 21, words: 10, n: 40, at: 17 }),
@@ -214,10 +218,8 @@ export function projects(): Planted[] {
   ]
 }
 
-const git = (cwd: string, args: string[], at?: number): string => {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...(at ? { GIT_AUTHOR_DATE: new Date(at).toISOString(), GIT_COMMITTER_DATE: new Date(at).toISOString() } : {}) }
-  return execFileSync('git', ['-c', 'user.name=Mira', '-c', 'user.email=mira@example.invalid', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], { cwd, env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-}
+const git = (cwd: string, args: string[], input?: string): string =>
+  execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.hooksPath=', ...args], { cwd, input: input ?? '', encoding: 'utf8', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
 
 export function write(root: string, files: Files): void {
   for (const [p, s] of Object.entries(files)) {
@@ -228,18 +230,16 @@ export function write(root: string, files: Files): void {
   }
 }
 
-/** Puts the project in a folder, as it is after all its changes. */
+/** Puts the project in a folder, as it is after all its changes. The commits go in with one start of git. */
 export function lay(p: Planted, root: string): void {
   fs.mkdirSync(root, { recursive: true })
   write(root, p.start)
-  if (p.kind === 'plain') return p.changes.forEach((c) => write(root, c.files))
+  p.changes.forEach((c) => write(root, c.files))
+  if (p.kind === 'plain') return
+  const data = (s: string): string => `data ${Buffer.byteLength(s)}\n${s}\n`
+  const commit = (files: Files, at: number, title: string): string =>
+    `commit refs/heads/main\ncommitter Mira <mira@example.invalid> ${at / 1000} +0000\n${data(title)}${Object.entries(files).map(([f, s]) => (s === null ? `D ${f}\n` : `M 100644 inline ${f}\n${data(s)}`)).join('')}\n`
   git(root, ['init', '-q', '-b', 'main'])
-  git(root, ['add', '-A'])
-  git(root, ['commit', '-q', '-m', 'Start'], START)
-  p.changes.forEach((c, i) => {
-    write(root, c.files)
-    if (i >= p.changes.length - p.open) return
-    git(root, ['add', '-A'])
-    git(root, ['commit', '-q', '-m', c.title], c.at)
-  })
+  git(root, ['fast-import', '--quiet'], commit(p.start, START, 'Start') + p.changes.slice(0, p.changes.length - p.open).map((c) => commit(c.files, c.at, c.title)).join(''))
+  git(root, ['reset', '-q', '--mixed'])
 }

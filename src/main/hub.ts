@@ -195,6 +195,7 @@ import { Engine } from './engine'
 import type { AskNow, ChatNow, EngineHost } from './engine/part'
 import { leaveCheck } from './engine/leave-check'
 import { clock as jobClock, pace } from './engine/resume'
+import { hunt, knownOf } from './culprit/hunt'
 import { Repairs } from './repair'
 import { Points } from './engine/points'
 import { Runs } from './engine/runs'
@@ -1230,6 +1231,10 @@ export class Hub implements SessionHost {
       stronger: (chat, lead) => {
         const up = lead.model ? undefined : this.stronger(lead, this.sessions.get(`${chat.id}:${lead.id}`)?.state.model)
         return up ? { label: up.label, run: { model: up.value, why: `${up.label}, a step up: the last repairs did not help` } } : null
+      },
+      culprit: async (chat, lead, command, signal) => {
+        const r = await this.hunt(chat, lead, { command }, signal)
+        return 'no' in r ? null : r
       },
       held: (chat) => this.points.open(chat.id),
       points: (chat) => this.points.next(chat),
@@ -8050,6 +8055,16 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Someone who has none of the lead's explanations, to repair what the lead could not, in the project folder itself. Their name, or null when there is no room. */
+  /** Which change broke a check, tried out in a copy (src/main/culprit). */
+  private hunt(chat: Chat, who: Account, what: { command: string; cwd?: string }, signal?: AbortSignal): ReturnType<typeof hunt> {
+    return hunt({
+      data: this.dataDir, engine: this.engine, storage: () => this.storage, undo: () => this.undo,
+      records: async (id, from) => (await this.tracer.recent(id, from)).recs,
+      asked: (c) => this.sessionsOf(c.id).flatMap((s) => s.items.filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent && !i.copyOf)).sort((a, b) => a.ts - b.ts),
+      title: (id, row) => this.undoTitle(id, row),
+    }, chat, who, what, signal)
+  }
+
   private freshHead(chat: Chat, lead: Account, brief: string, role = 'repairs what still fails, with a fresh eye', title = FRESH_TITLE): string | null {
     if (this.spawnRoom(chat, lead) <= 0) return null
     const before = new Set((chat.agents || []).map((a) => a.id))
@@ -10911,6 +10926,11 @@ ${task.brief}`.slice(0, 3000)
       },
       gate: (who) => this.guard.gateFor(who.chatId, who.agentId),
       reach: (who, command, cwd) => this.reach(who.chatId, who.agentId, command, cwd),
+      hunt: (who, what, signal) => {
+        const w = at(who)
+        return w ? this.hunt(w.chat, w.a, what, signal) : Promise.resolve({ no: 'This agent is not in the chat any more.' })
+      },
+      passedBefore: async (who, command) => knownOf(await this.tracer.recent(who.chatId, Date.now() - 86_400_000).then((r) => r.recs), command).passedAt,
       waitsFor: (who, what) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.inform({ waitsFor: what.length ? what : undefined }),
       runtime: (who) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.program ?? null,
       begin: (chatId, taskId, note) => {
