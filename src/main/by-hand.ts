@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { type Compared, compareByHand, compareCommit, compareTaken, HAND_MAX, kindOf, type Lesson, LOOK_SYSTEM, readLook, spokenFile, type Unread } from '@shared/by-hand'
+import { changedLines, type Compared, compareByHand, compareCommit, compareTaken, HAND_MAX, kindOf, type Lesson, LOOK_SYSTEM, lookAt, readLook, spokenFile } from '@shared/by-hand'
 import { flatText, scopeKey } from '@shared/memory'
 import type { MemoryNote } from '@shared/types'
 import type { MemoryStore } from './memory'
@@ -97,6 +97,14 @@ function textOf(name: string, b: Buffer): string | null {
   return b.length > HAND_MAX * 2 || b.subarray(0, 8000).includes(0) ? null : b.toString('utf8')
 }
 
+/** The whole message of a commit made a moment ago: Git keeps it as a file of its own then. Nothing is started for it. */
+function commitText(cwd: string, id: string): string {
+  try {
+    const b = zlib.inflateSync(fs.readFileSync(path.join(cwd, '.git', 'objects', id.slice(0, 2), id.slice(2))), { maxOutputLength: 64_000 }).toString('utf8')
+    return b.startsWith('commit ') ? b.slice(b.indexOf('\n\n') + 2).trim() : ''
+  } catch { return '' }
+}
+
 /** What the person did to the files, for the agent that goes on with them, and the notes it made. */
 export interface HandNews { files: string[]; notes: MemoryNote[] }
 
@@ -166,8 +174,8 @@ export class ByHand {
       } catch { delete left.files[p] }
     }
     const git = this.gitSince(chat.cwd, left)
-    if (!other.length && !git.lessons.length) return null
-    const found: { from: string; key: string; got: Compared }[] = []
+    if (!other.length && !git.got) return null
+    const found: { from: string; key: string; file: string; got: Compared }[] = []
     const changed: string[] = []
     for (const o of other) {
       let b: Buffer
@@ -180,20 +188,21 @@ export class ByHand {
       if (git.moved || other.length > AT_ONCE) continue
       const before = this.host.bytes(o.was.id)
       const [x, y] = [before && textOf(o.path, before), textOf(o.path, b)]
-      if (x && y) found.push({ from: spokenFile(o.path), key: `${o.path}:${o.was.id}`, got: compareByHand(o.path, x, y) })
+      if (x && y) found.push({ from: spokenFile(o.path), key: `${o.path}:${o.was.id}`, file: o.path, got: compareByHand(o.path, x, y) })
     }
-    if (git.lessons.length) found.push({ from: 'the commit message', key: `commit:${git.id}`, got: { lessons: git.lessons, unread: [] } })
+    if (git.got) found.push({ from: 'the commit message', key: `commit:${git.id}`, file: 'commit message', got: git.got })
     const notes = found.flatMap((f) => this.keep(chat, f.got.lessons, f.from, f.key)).slice(0, NOTES)
     left.at = Date.now()
     this.save()
-    const unread = found.flatMap((f) => f.got.unread.map((u) => ({ ...u, from: f.from, key: f.key }))).slice(0, 6)
-    if (unread.length) this.look(chat, unread)
+    // One look at most: the file in which the most is left open.
+    const open = found.filter((f) => f.got.open).sort((x, y) => y.got.open!.length - x.got.open!.length)[0]
+    if (open) this.look(chat, open)
     return changed.length || notes.length ? { files: git.moved ? [] : changed.slice(0, AT_ONCE), notes } : null
   }
 
   /** What Git's own log says happened since: a commit of the team's written anew, or files that came from elsewhere. Reads one small file, starts nothing. */
-  private gitSince(cwd: string, left: Left): { moved: boolean; lessons: Lesson[]; id: string } {
-    const out = { moved: false, lessons: [] as Lesson[], id: '' }
+  private gitSince(cwd: string, left: Left): { moved: boolean; got: Compared | null; id: string } {
+    const out = { moved: false, got: null as Compared | null, id: '' }
     try {
       const file = path.join(cwd, '.git', 'logs', 'HEAD')
       const s = fs.statSync(file)
@@ -208,7 +217,12 @@ export class ByHand {
         if (/^(?:checkout|pull|merge|reset|rebase|clone|cherry-pick|revert)\b/.test(l.what)) out.moved = true
         const was = lines[i - 1]
         // Theirs only when the one before it was made while the team worked.
-        if (/^commit \(amend\): /.test(l.what) && was && /^commit/.test(was.what) && was.at >= left.since && was.at <= left.at + 999) { out.lessons = compareCommit(said(was.what), said(l.what)); out.id = l.id }
+        if (/^commit \(amend\): /.test(l.what) && was && /^commit/.test(was.what) && was.at >= left.since && was.at <= left.at + 999) {
+          const [a, b] = [commitText(cwd, was.id), commitText(cwd, l.id)]
+          const lessons = compareCommit(said(was.what), said(l.what))
+          out.got = { lessons, unread: [], open: !lessons.length && a && b ? changedLines(a, b) : '' }
+          out.id = l.id
+        }
       })
     } catch { /* no repository, or none that writes a log */ }
     return out
@@ -273,19 +287,14 @@ export class ByHand {
   }
 
   /** The one short look: in the background, a few a day, and only when an account may be used for such things. */
-  private look(chat: { id: string; cwd: string }, unread: (Unread & { from: string; key: string })[]): void {
+  private look(chat: { id: string; cwd: string }, f: { from: string; key: string; file: string; got: Compared }): void {
     if (this.state.day !== today()) { this.state.day = today(); this.state.looks = 0 }
     if (this.state.looks >= LOOKS_PER_DAY || !this.host.ask) return
-    const clip = (s: string): string => s.replace(/\s+/g, ' ').slice(0, 300)
-    const answer = this.host.ask(LOOK_SYSTEM, unread.map((u, i) => `${i + 1}. Before: ${clip(u.was)}\n   After: ${clip(u.now)}`).join('\n'))
+    const answer = this.host.ask(LOOK_SYSTEM, lookAt(f.file, f.got.open!, f.got.lessons.filter((l) => l.plain)))
     if (!answer) return
     this.state.looks++
     this.looking = answer.then((raw) => {
-      for (const from of new Set(unread.map((u) => u.from))) {
-        // Each file's own changes, by the numbers they were asked under.
-        const lessons = readLook(raw, unread.map((u) => (u.from === from ? u : { was: '', now: '' })))
-        this.keep(chat, lessons, from, unread.find((u) => u.from === from)!.key)
-      }
+      this.keep(chat, readLook(raw), f.from, f.key)
       this.save()
     }).catch(() => {})
   }
