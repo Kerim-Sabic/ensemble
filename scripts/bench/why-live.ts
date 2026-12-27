@@ -3,7 +3,7 @@
 // check.mjs <folder> -> {"kept","done"}. Both sides get the same model, briefing line and find_code; only one has the reasons,
 // given through the app's own parts (src/main/why).
 //   node why-live.mjs <cases> <work> dry                 no model: the quick way of undone/ is played, and what an agent would read is printed
-//   node why-live.mjs <cases> <work> <runs> l01,l02      real runs with the account in CLAUDE_CONFIG_DIR: stops at $1.50 (list prices) and when its session falls to 30 %
+//   node why-live.mjs <cases> <work> <runs> l01,l02 0.8  real runs with the account in CLAUDE_CONFIG_DIR: stops at that many dollars (1.50; list prices) and when its session falls to 30 %
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -14,8 +14,8 @@ import { findClaude } from '../../src/main/locate'
 import { Store } from '../../src/main/undo/store'
 import { Why } from '../../src/main/why'
 
-const [cases, work, what, only] = process.argv.slice(2)
-const MOST_USD = 1.5
+const [cases, work, what, only, most] = process.argv.slice(2)
+const MOST_USD = Number(most) || 1.5
 const MODEL = 'claude-sonnet-5-6'
 const DAY = 86_400_000
 let spent = 0
@@ -86,6 +86,7 @@ async function live(name: string, side: 'with' | 'without', n: number): Promise<
     prompt: c.later,
     options: {
       cwd: root, env, model: MODEL, abortController: stop, maxBudgetUsd: Math.min(0.4, MOST_USD - spent), maxTurns: 40, persistSession: false, settingSources: [],
+      strictMcpConfig: true, // As in the app: otherwise the account's own connectors join after the first step, 66,000 tokens a run.
       systemPrompt: { type: 'preset', preset: 'claude_code', excludeDynamicSections: true, append: 'Find code with `find_code` before you grep or list folders. Nobody can answer questions now: finish the work.' },
       pathToClaudeCodeExecutable: findClaude(null) || undefined, permissionMode: 'acceptEdits', tools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'], allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'mcp__team__find_code'],
       mcpServers: { team: createSdkMcpServer({ name: 'team', version: '1.0.0', tools: [tool(find.name, find.description, find.schema, async (a) => ({ content: [{ type: 'text' as const, text: String(await find.run(a as Record<string, unknown>)) }] }))] }) },
