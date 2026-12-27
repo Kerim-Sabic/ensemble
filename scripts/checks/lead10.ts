@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
-import { owns } from '../../src/main/engine/lead'
+import { gist, owns } from '../../src/main/engine/lead'
 import { Learning, PROVEN_POLICY } from '../../src/main/learning'
 import type { RunsPart } from '../../src/main/engine/part'
 import type { AgentRuntime, RuntimeHost } from '../../src/main/providers/types'
@@ -54,6 +54,8 @@ function reading(c: Ctx): void {
   check('shape: odd input never throws and stays quick', ['', '   ', '\n\n', '1. ', '- a\n- b', 'a/b '.repeat(5000), '('.repeat(5000), 'and '.repeat(5000), undefined as unknown as string].every((t) => shapeOf(t).kind === 'alone') && performance.now() - t0 < 20_000)
   same('shape: files are told from other words with a dot or a slash', filesIn('Change src/cart.ts, .\\lib\\tax.ts and extension/. See https://a.b/c.ts, and/or 24/7, e.g. version 2.5'), ['src/cart.ts', 'lib/tax.ts', 'extension/'])
   same('shape: the same file, or one inside a folder of the other, is shared', [shared(['src/a.ts'], ['src']), shared(['a.ts'], ['src/a.ts']), shared(['src/a.ts'], ['src/ab.ts'])], [['src/a.ts'], ['a.ts'], []])
+  const long = `Build the gallery page. ${'It shows our work with a picture and a line of text. '.repeat(20)}The colours are warm. Do not touch the checkout. ${'We like it calm. '.repeat(20)}Use only the pictures in assets/.`
+  check('brief: a long request is shortened, and its limits are not lost', gist(long).length <= 700 && /^Build the gallery page/.test(gist(long)) && /Do not touch the checkout\..*Use only the pictures in assets\/\.$/.test(gist(long)) && gist('Short.') === 'Short.', gist(long))
   same('shape: a brief owns what it says to change, not what it only points at', owns('Build the tax page in src/tax.ts.\nRead src/types.ts first.\nDo not touch src/cart.ts.\nAdd its check to checks/tax.ts.'), ['src/tax.ts', 'checks/tax.ts'])
 }
 

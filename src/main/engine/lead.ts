@@ -24,6 +24,16 @@ export function owns(text: string): string[] {
 }
 
 const cut = (s: string, n: number): string => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t }
+/** What a request must not lose when it is shortened: its limits, which people often write last. */
+const LIMIT = /(?:^|[^\p{L}])(?:do(?:n['’]?t| not)|never|without|only|must(?:n['’]?t)?|no more than|at most|leave|keep|until|nicht|kein\p{L}*|nie|nur|ohne|höchstens|nemoj\p{L}*|ne|samo|bez|nikad)(?=$|[^\p{L}])/iu
+export function gist(text: string, n = 700): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  if (t.length <= n) return t
+  const head = cut(t, Math.round(n * 0.6))
+  let out = ''
+  for (const s of t.slice(head.length - 1).split(/(?<=[.!?;])\s+/).slice(1)) if (LIMIT.test(s) && head.length + out.length + s.length + 3 <= n) out += ` ${s}`
+  return out ? `${head} […]${out}` : cut(t, n)
+}
 const few = (files: string[], n = 6): string => files.length > n ? `${files.slice(0, n).join(', ')} and ${files.length - n} more` : files.join(', ')
 /** “Yes, do it”, “weiter”, “nastavi”: goes on with what was asked before it. */
 const GO_ON = /^\W*(?:(?:yes|yep|yeah|ok(?:ay)?|sure|fine|good|great|perfect|please|go|continue|carry on|proceed|start|do (?:it|that|so)|sounds good|ja|gut|genau|weiter|mach|los|passt|da|mo[zž]e[sš]?|nastavi|kreni|dobro|uredu|u redu|super|va|oui|si|s[ií]|dale)\b[\s,.!]*)+/i
@@ -149,7 +159,7 @@ export class Lead implements LeadPart {
     const plain = (s: string): string => s.replace(/\s+/g, ' ').toLowerCase()
     // Only from the lead: a helper's helper works for that helper. Not what the brief says already.
     if (asked?.text && host.lead(chat)?.id === task.from && !plain(task.brief).includes(plain(asked.text).slice(0, 120))) {
-      lines.push(`The person's own words: “${cut(asked.text, 700)}” Your part of it is the brief above; their limits hold for you too.`)
+      lines.push(`The person's own words: “${gist(asked.text)}” Your part of it is the brief above; their limits hold for you too.`)
     }
     const mine = owns(`${task.title}\n${task.brief}`)
     const code = (task.kind || kindOf(task.title, task.brief)) === 'code'
