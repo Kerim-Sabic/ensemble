@@ -277,7 +277,14 @@ async function turns(c: Ctx): Promise<void> {
     at.set(s.chat.id, now.add(t.id))
     most.set(s.chat.id, Math.max(most.get(s.chat.id) || 0, now.size))
     put(t.worktree?.path || s.chat.cwd, `${t.id}.txt`, 'x\n')
-    setTimeout(() => { now.delete(t.id); me.finish('Outcome: done.') }, 150)
+    // With a copy of its own a part goes on until the third is at work too: on a slow computer the first would be done before that.
+    const till = Date.now() + (t.worktree ? 15_000 : 0)
+    const end = (): void => {
+      if (most.get(s.chat.id)! < 3 && Date.now() < till) return void setTimeout(end, 50)
+      now.delete(t.id)
+      me.finish('Outcome: done.')
+    }
+    setTimeout(end, 150)
     return null
   })
   const go = async (name: string, prepare: (dir: string) => void, chatHow?: (chat: Chat) => void): Promise<[number, boolean, string]> => {

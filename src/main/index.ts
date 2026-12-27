@@ -993,6 +993,7 @@ function registerIpc(): void {
     timeGo: (chatId: string, moment: string, maybe: boolean) => hub.timeGo(String(chatId), String(moment), maybe === true),
     timeThing: (chatId: string, moment: string, shownId: string) => thingThen(hub.undo, hub.results, String(chatId), String(moment), String(shownId)),
     timeText: (chatId: string, moment: string, file: string) => textThen(hub.undo, String(chatId), String(moment), String(file)),
+    timeDiffer: (chatId: string, then: string[], now: string, shownId: string, size: { w: number; h: number }) => import('./differ').then((m) => m.timeDiffer(hub.undo, hub.results, String(chatId), Array.isArray(then) ? then.map(String) : [], String(now || ''), String(shownId), { w: Number(size?.w) || 1100, h: Number(size?.h) || 800 })),
 
     screenWatch: (key: string, on: boolean, full?: boolean) => hub.screenWatch(String(key), !!on, !!full),
     screenInput: (chatId: string, accountId: string, input: ScreenInput) => hub.screenInput(chatId, accountId, input),

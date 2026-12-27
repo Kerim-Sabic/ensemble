@@ -165,6 +165,7 @@ const METHODS = [
   'timeGo',
   'timeThing',
   'timeText',
+  'timeDiffer',
   'listImages',
   'saveImage',
   'saveText',

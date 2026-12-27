@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Hub } from '../src/main/hub'
 import { drawLook } from '../src/main/preview/look'
+import { pressAll } from '../src/main/preview/press'
 import { SITE_PRIVILEGES } from '../src/main/preview/site'
 import type { Item } from '../src/shared/types'
 import { CASES } from './repair-live/cases'
@@ -36,6 +37,8 @@ for (const d of [home, temp, data, cwd]) fs.mkdirSync(d, { recursive: true })
 const claude = arg('claude')
 Object.assign(process.env, { USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'), TEMP: temp, TMP: temp, TMPDIR: temp })
 for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC|ENSEMBLE)/.test(k)) delete process.env[k]
+// What a program would hand to its smallest model goes to the one that is asked for.
+if (arg('small')) Object.assign(process.env, { ANTHROPIC_DEFAULT_HAIKU_MODEL: arg('small'), ANTHROPIC_SMALL_FAST_MODEL: arg('small') })
 if (claude) process.env.PATH = `${path.dirname(claude)}${path.delimiter}${process.env.PATH}`
 app.setPath('userData', path.join(at, 'profile'))
 app.disableHardwareAcceleration()
@@ -72,6 +75,11 @@ async function main(): Promise<void> {
     say(`opened ${path.basename(target)}: ${seen ? JSON.stringify(seen.found || 'not sure of anything').slice(0, 300) : 'nothing to see'}`)
     return seen
   }
+  hub.results.press = async (kind, target, bound) => {
+    const seen = await pressAll(kind, target, bound)
+    say(`pressed ${path.basename(target)}: ${seen ? `${seen.tried} tried, ${JSON.stringify(seen.found || 'not sure of anything').slice(0, 300)}` : 'nothing to press'}`)
+    return seen
+  }
   await hub.start()
   const account = hub.accounts.add({ name: 'Live', provider: 'claude', configDir: arg('config') })
   hub.updateAccount(account.id, { model, ...(arg('effort') ? { effort: arg('effort') as never } : {}) })
@@ -84,7 +92,14 @@ async function main(): Promise<void> {
   let calm = 0
   let end = ''
   let shown = 0
-  while (calm < 4) {
+  let next = c!.then
+  while (calm < 4 || next) {
+    if (calm >= 4 && next) {
+      hub.send({ chatId: chat.id, to: account.id, text: next })
+      say(`THE PERSON: ${next}`)
+      next = undefined
+      calm = 0
+    }
     await new Promise((r) => setTimeout(r, 1000))
     const all = items()
     for (const i of all.slice(shown)) if (i.kind === 'user' && shown) say(`TO THE AGENT: ${i.text.replace(/\s+/g, ' ').slice(0, 260)}`)

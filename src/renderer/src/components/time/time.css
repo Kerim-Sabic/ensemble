@@ -21,6 +21,7 @@
 .tm-cell[data-here] .tm-notch { background: var(--ink); }
 .tm-cell[data-over] .tm-notch { scale: 1.2; }
 .tm-cell[data-on] .tm-notch { scale: 1.5; background: var(--link); }
+.tm-cell[data-against] .tm-notch { scale: 1.4; background: var(--surface); box-shadow: inset 0 0 0 2px var(--link), 0 0 0 3px var(--surface); }
 .tm-cell[data-live] .tm-notch { background: var(--link); animation: tm-live 1.8s ease-in-out infinite; }
 @keyframes tm-live { 50% { opacity: 0.35; } }
 .tm-track[data-named] .tm-cell::before { top: 12px; }

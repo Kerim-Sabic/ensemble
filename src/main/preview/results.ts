@@ -75,6 +75,8 @@ const LOOK_WAIT = 3_500
 const EYES_WAIT = 16_000
 /** And for its buttons, counted from the call: they are tried while the pictures are made. What takes longer is heard before the work is called done. */
 const PRESS_WAIT = 8_000
+/** And this long for a second look, when the first one was not sure. */
+const AGAIN_WAIT = 3_000
 /** A document that can be read through: Word, Excel, PowerPoint, PDF. */
 const isPaper = (s: Shown): boolean => (s.kind === 'document' || s.kind === 'table') && /\.(?:pdf|docx|docm|pptx|pptm|xlsx|xlsm)$/i.test(s.full || '')
 
@@ -423,19 +425,30 @@ export class Results {
     if (paper ? !this.papers : !this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
     if (s.kind === 'app') this.touched.delete(chatId)
     let t: NodeJS.Timeout | undefined
+    let ready = false
+    const begun = Date.now()
     const done = this.inLine(() => this.look(chatId, s.id, eyes), true).then((news) => {
       if (news === 'late') this.picture(chatId, 6_000)
       else if (news) {
         this.tell(chatId)
         void this.sweep(chatId)
       }
-      return true
-    }, () => false)
-    const ready = await Promise.race([done, new Promise<false>((r) => { t = setTimeout(() => r(false), eyes ? this.eyesWait : LOOK_WAIT) })]).finally(() => clearTimeout(t))
+      ready = true
+    }, () => undefined)
+    await Promise.race([done, new Promise<void>((r) => { t = setTimeout(r, eyes ? this.eyesWait : LOOK_WAIT) })]).finally(() => clearTimeout(t))
+    // What came while its buttons were still being tried is said too.
     await tried
-    const versions = this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
+    const of = (): ShownVersion[] => this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
+    // Six windows at once make a page slow to open, and then nothing is certain about it. It is alone now: once more.
+    if (tried && eyes && ready && !of().find((v) => v.v === s.version)?.found && Date.now() - begun < PRESS_WAIT - AGAIN_WAIT) {
+      const more: Eye[] = []
+      const again = this.inLine(() => this.look(chatId, s.id, more), true).then((news) => { if (news === true) this.tell(chatId); if (more.length) eyes.splice(0, eyes.length, ...more) }, () => undefined)
+      await Promise.race([again, new Promise<void>((r) => { t = setTimeout(r, AGAIN_WAIT) })]).finally(() => clearTimeout(t))
+    }
+    const versions = of()
     const now = versions.find((v) => v.v === s.version)
-    return ready && now?.looked ? lookAnswer(now.found, versions.findLast((v) => v.v < s.version)?.found, now.tried, paper) : ''
+    // Not opened in time, and its buttons were tried: what that found is said, and that the rest is fine is not.
+    return (ready && now?.looked) || (now?.pressed && now.found?.length) ? lookAnswer(now.found, versions.findLast((v) => v.v < s.version)?.found, now.tried, paper) : ''
   }
 
   /** Pictures no version has any more. */

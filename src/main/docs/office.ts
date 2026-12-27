@@ -1,4 +1,5 @@
 // Word, Excel and PowerPoint, read from the files themselves: words, headings, pages where Word noted them, cells.
+import type { Block } from '../../shared/differ/blocks'
 import type { Doc, Piece } from './types'
 import { xml, Zip } from './zip'
 
@@ -28,7 +29,8 @@ const titleOf = (z: Zip): string => {
   return tidy(title)
 }
 
-export function word(b: Buffer): Doc {
+/** `each` hears every heading, paragraph, point of a list and row of a table by itself, in order. */
+export function word(b: Buffer, each?: (b: Block) => void): Doc {
   const z = new Zip(b)
   const levels = new Map<string, number>()
   let style = ''
@@ -51,7 +53,7 @@ export function word(b: Buffer): Doc {
   const close = (): void => { if (now.text.trim()) pieces.push({ ...now, text: now.text.trim() }) }
   let para = '', level: number | undefined, inText = false, skip = 0, size = 0
   let row: string[] | null = null, cell = ''
-  let depth = 0
+  let depth = 0, tables = 0, point = false, list = 0
   xml(body, (t) => {
     const n = local(t.name)
     // Words that were struck out, and the second copy of a drawing for old programs.
@@ -64,12 +66,13 @@ export function word(b: Buffer): Doc {
     else if (n === 'lastRenderedPageBreak') { page++; noted = true }
     else if (n === 'pStyle') level = levels.get(t.attr('w:val') || '')
     else if (n === 'outlineLvl' && t.open) { const v = Number(t.attr('w:val')); if (v < 9) level = v + 1 }
-    else if (n === 'tbl') depth += t.open ? 1 : -1
+    else if (n === 'tbl') { depth += t.open ? 1 : -1; if (t.open) tables++ }
+    else if (n === 'numPr' && t.open) point = true
     else if (n === 'tr') {
       if (t.open) row = []
-      else if (row) { const line = row.filter(Boolean).join(' | '); if (line) { now.text += line + '\n'; size += line.length } row = null }
+      else if (row) { const line = row.filter(Boolean).join(' | '); if (line) { now.text += line + '\n'; size += line.length; each?.({ k: 'row', s: line, cells: row, of: -tables }) } row = null }
     } else if (n === 'tc' && !t.open) { row?.push(tidy(cell)); cell = '' }
-    else if (n === 'p' && t.open && !t.close) { para = ''; level = undefined }
+    else if (n === 'p' && t.open && !t.close) { para = ''; level = undefined; point = false }
     else if (n === 'p' && t.close) {
       const words = para.split('\n').map(tidy).filter(Boolean).join('\n')
       para = ''
@@ -77,6 +80,8 @@ export function word(b: Buffer): Doc {
       size += words.length
       if (depth > 0 && row) { cell += (cell ? ' ' : '') + words; return }
       if (level === 0 && !title) title = words
+      if (!point) list = 0; else if (!list) list = size
+      each?.({ k: level !== undefined ? 'head' : point ? 'point' : 'text', s: words, ...(level !== undefined ? { level } : point ? { of: list } : {}) })
       if (level !== undefined && level > 0 && words.length < 200) {
         close()
         trail.length = Math.min(trail.length, level - 1)
@@ -133,8 +138,9 @@ export function table(rows: { n: number; cells: string[] }[], sheet: { n: number
   return out
 }
 
-export function excel(b: Buffer): Doc {
-  const z = new Zip(b)
+export interface Sheet { name: string; rows: { n: number; cells: string[]; /** Cells a formula works out. */ calc?: number[] }[] }
+/** Every sheet as its cells, as they read. */
+export function sheetsOf(z: Zip): Sheet[] {
   const shared: string[] = []
   let one = '', on = false, sound = false
   xml(z.text('xl/sharedStrings.xml') || '', (t) => {
@@ -161,26 +167,32 @@ export function excel(b: Buffer): Doc {
     if (n === 'workbookPr' && t.open) old = /^(?:1|true)$/.test(t.attr('date1904') || '')
     if (n === 'sheet' && t.open) { const file = to.get(t.attr('r:id') || ''); if (file) sheets.push({ name: t.attr('name') || '', file }) }
   }, () => undefined)
-  const pieces: Piece[] = []
   let total = 0
-  sheets.forEach((s, i) => {
-    const rows: { n: number; cells: string[] }[] = []
+  return sheets.map((s) => {
+    const rows: Sheet['rows'] = []
+    let calc: number[] = []
     let cells: string[] = [], r = 0, c = 0, type = '', style = 0, value = '', reading = false
     xml(z.text(s.file) || '', (t) => {
       const n = local(t.name)
       if (n === 'row') {
-        if (t.open) { r = Number(t.attr('r')) || r + 1; cells = []; c = -1 }
-        if (t.close && cells.length && total++ < ROWS_MAX) rows.push({ n: r, cells: Array.from(cells, (x) => x || '') })
+        if (t.open) { r = Number(t.attr('r')) || r + 1; cells = []; calc = []; c = -1 }
+        if (t.close && cells.length && total++ < ROWS_MAX) rows.push({ n: r, cells: Array.from(cells, (x) => x || ''), ...(calc.length ? { calc } : {}) })
       } else if (n === 'c') {
         if (t.open) { const ref = t.attr('r'); c = ref ? col(ref) : c + 1; type = t.attr('t') || ''; style = Number(t.attr('s') || 0); value = '' }
         if (t.close && value && c >= 0 && c < 400) {
           const v = type === 's' ? shared[Number(value)] || '' : type === 'b' ? (value === '1' ? 'yes' : 'no') : type === 'e' ? '' : type === 'str' || type === 'inlineStr' ? tidy(value) : type === 'd' ? value.replace(/T00:00.*/, '') : dates[style] && Number.isFinite(Number(value)) ? day(Number(value), old) : String(Number.isFinite(Number(value)) ? Math.round(Number(value) * 1e6) / 1e6 : value)
           cells[c] = v
         }
-      } else if (n === 'v' || n === 't') reading = t.open && !t.close
+      } else if (n === 'f' && t.open) calc.push(c)
+      else if (n === 'v' || n === 't') reading = t.open && !t.close
     }, (x) => { if (reading) value += x })
-    pieces.push(...table(rows, { kind: 'sheet', n: i + 1, name: s.name }))
+    return { name: s.name, rows }
   })
+}
+
+export function excel(b: Buffer): Doc {
+  const z = new Zip(b), sheets = sheetsOf(z)
+  const pieces = sheets.flatMap((s, i) => table(s.rows, { kind: 'sheet', n: i + 1, name: s.name }))
   return { title: titleOf(z), pieces, of: sheets.length, ...(pieces.length ? {} : { not: 'empty' as const }) }
 }
 
