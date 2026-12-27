@@ -206,6 +206,7 @@ import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
 import backAgain from './cleanup82-back'
 import browser652 from './browser652'
+import { better100 } from './better100'
 import modelRefresh from './model-refresh'
 
 export const CHECKS: [string, Checks][] = [
@@ -465,5 +466,6 @@ export const CHECKS: [string, Checks][] = [
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
+  ['better100: a guide for the kind of thing that is asked for', better100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
 ]
