@@ -139,6 +139,20 @@ check('one press takes what fits', a2.took && fs.existsSync(path.join(his, 'src/
 check('who does what names her and her part', /Checkout page/.test(a2.work || '') && /Ana/.test(a2.work || ''), a2.work)
 stop()
 
+// 3b. His agent hands something over: it waits in the tray, and a file changes before he presses.
+put(his, 'src/footer.js', 'export const footer = "seen"\n')
+const tray = `const w = await till(async () => (await window.ensemble.outboxView()).items.find(i => i.state === 'waiting')); if (!w) return null;`
+const a2b = await run('kerim', 'a2b', [
+  say('waits', `const i = await mine(); await window.__ensemble.getState().openChat(i.chatId); await window.ensemble.send({ chatId: i.chatId, text: 'Hand over src/footer.js: Footer' }); ${tray} window.__ensemble.getState().setModal({ kind: 'outbox' }); await till(() => document.querySelector('[data-out-tray] li button')); await new Promise(r => setTimeout(r, 900)); [...document.querySelectorAll('[data-out-tray] button')].find(b => /src\\/footer/.test(b.textContent)).click(); await till(() => /seen/.test(document.querySelector('[data-out-tray]').innerText)); await window.ensemble.space('sync', i.chatId); return { text: document.querySelector('[role=dialog]').innerText, given: (await mine()).pieces.some(p => p.title === 'Footer') }`, { wait: 600, shot: 'duo-6-tray.png' }),
+  { theme: 'dark', wait: 500, shot: 'duo-6-tray-dark.png' },
+  say('again', `await new Promise(r => setTimeout(r, 1500)); press(/^Send$/); await till(() => /changed after this was put here/.test(document.querySelector('[data-out-tray]').innerText)); await till(() => /not seen yet/.test(document.querySelector('[data-out-tray]').innerText)); return { text: document.querySelector('[data-out-tray]').innerText, given: (await mine()).pieces.some(p => p.title === 'Footer') }`, { theme: 'light', wait: 1200, shot: 'duo-7-changed.png' }),
+  say('gone', `press(/^Send$/); await till(async () => (await mine()).pieces.some(p => p.title === 'Footer')); const i = await mine(); await till(async () => !(await window.ensemble.space('sync', i.chatId)).waiting); return (await window.ensemble.outboxView()).items.map(x => x.state)`, { wait: 500 }),
+], (k) => k === 'waits' && put(his, 'src/footer.js', 'export const footer = "not seen yet"\n'))
+check('what his agent hands over waits in the tray, with who gets it and the change to read', a2b.waits && !a2b.waits.given && /Footer/.test(a2b.waits.text) && /Ana/.test(a2b.waits.text) && /seen/.test(a2b.waits.text), JSON.stringify(a2b))
+check('a file changed before the press: nothing goes, and the new state is shown', a2b.again && !a2b.again.given && /not seen yet/.test(a2b.again.text), JSON.stringify(a2b.again))
+check('pressed again it goes', a2b.gone?.includes('sent'), JSON.stringify(a2b.gone))
+stop()
+
 // 4. Both on at the same time, nobody presses anything.
 let wrote = 0
 const [a3, b2] = await Promise.all([
@@ -146,10 +160,11 @@ const [a3, b2] = await Promise.all([
     say('part', `const i = await till(async () => { const i = await mine(); return i && i.people.some(p => !p.me && p.online) ? i : null }, 90000); if (!i) return null; await window.ensemble.space('part', i.chatId, { what: 'Landing page', state: 'doing', mine: true }); return i.people.map(p => p.name + ' ' + p.online)`),
     { wait: 75_000 },
   ], (k) => k === 'part' && (wrote = Date.now())),
-  run('ana', 'b2', [say('saw', `const i = await till(async () => { const i = await mine(); return i && i.parts.some(p => p.what === 'Landing page') ? i : null }, 130000); return i && { people: i.people.map(p => p.name + ' ' + p.online).sort(), taken: i.pieces.filter(p => p.mine).map(p => p.title + ' ' + (p.takenBy || []).join()) }`)], (k) => k === 'saw' && (wrote = Date.now() - wrote)),
+  run('ana', 'b2', [say('saw', `const i = await till(async () => { const i = await mine(); return i && i.parts.some(p => p.what === 'Landing page') ? i : null }, 130000); return i && { people: i.people.map(p => p.name + ' ' + p.online).sort(), footer: i.pieces.some(p => p.title === 'Footer' && p.state === 'fits'), taken: i.pieces.filter(p => p.mine).map(p => p.title + ' ' + (p.takenBy || []).join()) }`)], (k) => k === 'saw' && (wrote = Date.now() - wrote)),
 ])
 check('each sees the other here, and a new line on the list arrives by itself', a3.part && b2.saw && b2.saw.people.join() === 'Ana true,Kerim true', JSON.stringify([a3, b2]))
 if (b2.saw) console.log(`     ${Math.round(wrote / 1000)} s from his press to her list`)
+check('what he sent from the tray is there for her to take', b2.saw?.footer, JSON.stringify(b2.saw))
 check('she sees what he took', b2.saw?.taken.includes('Contact form Kerim'), JSON.stringify(b2.saw))
 check('branches and history on the remote are as they were', git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags') === 'refs/heads/main' && git(remote, 'rev-list', '--count', 'main') === '1')
 const kept = execFileSync('git', ['cat-file', '--batch-all-objects', '--batch'], { cwd: remote, maxBuffer: 1 << 28 }).toString('latin1')

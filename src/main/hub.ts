@@ -635,6 +635,8 @@ export class Hub implements SessionHost {
     markShared: (id, shared) => (this.rooms as unknown as { host: { markShared(id: string, s: typeof shared): void } }).host.markShared(id, shared),
     deliver: (id, row, text, from) => (this.rooms as unknown as { host: { deliver(...a: unknown[]): void } }).host.deliver(id, row, text, from),
     projects: () => path.join(this.host.demo ? this.dataDir : os.homedir(), 'Documents'),
+    hold: (c) => this.outbox.put({ ...c, accountId: c.agentId, service: 'shared-project', serviceName: 'Shared project', tool: 'shared_work', what: 'piece', by: 'duo' })!,
+    held: (id) => this.outbox.item(id),
     bring: (id, about, work, files) => {
       const chat = this.chats.get(id)
       return chat ? this.undo.join(chat, { task: `space:${about.title}`, agent: about.from }, work, async (r) => files(r)) : work()
@@ -1037,7 +1039,7 @@ export class Hub implements SessionHost {
     this.outbox = new Outbox({
       file: this.file('outbox.json'),
       link: (service, accountId, by) => (by === 'social' ? this.connectors.socialStamp(service, accountId) : this.connectors.link(service, accountId)),
-      send: (i) => (i.by === 'social' ? this.social.sendHeld(i.accountId, i.service, i.tool, i.payload) : this.connectors.callOnce(i.service, i.accountId, i.rev || '', i.tool, JSON.parse(i.payload) as Record<string, unknown>)),
+      send: (i) => i.by === 'duo' ? this.duo.sendHeld(i, this.accounts.get(i.agentId)?.name) : (i.by === 'social' ? this.social.sendHeld(i.accountId, i.service, i.tool, i.payload) : this.connectors.callOnce(i.service, i.accountId, i.rev || '', i.tool, JSON.parse(i.payload) as Record<string, unknown>)),
       changed: (view) => this.emit({ type: 'outbox', view }),
       tell: (i, words) => this.outTold(i, words),
     })
@@ -1234,6 +1236,7 @@ export class Hub implements SessionHost {
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
     this.rooms.start()
     this.duo.start()
+    this.outbox.settle((i) => this.duo.gave(i))
     this.guard.start()
     this.watches.start()
     this.operator.start()

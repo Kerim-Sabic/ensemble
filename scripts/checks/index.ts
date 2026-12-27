@@ -25,6 +25,7 @@ import remote from './remote'
 import rooms from './rooms'
 import { duoApart, duoBeside, duoClashes, duoCutGiving, duoCutHalf, duoCutTaking, duoJoinCut, duoLine, duoPieces, duoTogether } from './duo10'
 import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
+import { duoOneLock, duoTray, duoTrayRestart } from './duo10-tray'
 import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
@@ -218,6 +219,9 @@ export const CHECKS: [string, Checks][] = [
   ['duo10 somebody removed', duoRemoved],
   ['duo10 leaving and ending', duoEnds],
   ['duo10 without a remote', duoWithout],
+  ['duo10 waits for the press', duoTray],
+  ['duo10 waits over a restart', duoTrayRestart],
+  ['duo10 one hand in the folder', duoOneLock],
   ['platforms and distribution', platform],
   ['voice', voice],
   ['model and account orchestration', orchestration703],
