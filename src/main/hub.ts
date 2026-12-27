@@ -215,7 +215,8 @@ import { FolderLine } from './folder-line'
 import { routeOf } from '@shared/shape'
 import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
-import { ProjectMap } from './code/map'
+import { PACK_WAIT_MS, ProjectMap } from './code/map'
+import { carry } from './code/carry'
 import { FolderDocs } from './docs/folder'
 import { CommandTimes, DemoTimes } from './command-times'
 import { coveredBy } from './code/covers'
@@ -4638,7 +4639,10 @@ ${task.brief}`.slice(0, 3000)
   private placesFor(chat: Chat, to: Account, ref: string, text: string, task = false): Pending['places'] {
     if (!this.host.projectMap || this.settings.projectMap === false || chat.shared || chat.imported || to.provider === 'operator') return
     return async () => {
-      const found = await this.map.pack(chat.cwd, text, { checks: task, coding: !task || !!taskProfile(text).coding })
+      const coding = !task || !!taskProfile(text).coding
+      const [small, places] = await Promise.all([coding ? carry(chat.cwd, PACK_WAIT_MS) : null, this.map.pack(chat.cwd, text, { checks: task, coding })])
+      if (small) return small
+      const found = places
       if (found) this.emit({ type: 'project-map', given: { chatId: chat.id, accountId: to.id, ref, places: found.files.length, ms: found.ms, files: found.files } })
       return found
     }
@@ -6665,6 +6669,7 @@ ${task.brief}`.slice(0, 3000)
   // ----- studies as they happen (src/main/live-study.ts) -----
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
+    if (ev.type === 'tool-page') return this.results.drafts.hear(session.chat.id, session.account.id, ev.id, session.chat.cwd, ev.piece)
     this.engine.step(session, ev)
     this.nowRunning.step(session, ev)
     this.studies.step(session.key, ev)
