@@ -56,7 +56,7 @@ export interface PlainHost {
   noted(about: string, since: number): Promise<boolean>
   /** The app is closing: what is half done is put right at the next start. */
   closed(): boolean
-  room(at: string, bytes: number, what: string): Promise<{ ok: true; at: string; moved?: boolean; done(): void } | { ok: false; why: string }>
+  room(at: string, bytes: number, what: string): Promise<{ ok: true; at: string; moved?: boolean; said?: string; done(): void } | { ok: false; why: string }>
 }
 
 const low = (p: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p)
@@ -370,7 +370,7 @@ export class Plain {
   // ───────────── a copy for each part ─────────────
 
   /** A copy of the folder for one task. Words: why there is none, and the task takes its turn in the folder itself. */
-  async copy(folder: string, task: { id: string; job: string; title: string }): Promise<TaskWorktree | string> {
+  async copy(folder: string, task: { id: string; job: string; title: string }, tell: (words: string) => void = () => {}): Promise<TaskWorktree | string> {
     if (!(await gitThere())) return 'Git is not on this computer'
     const no = this.never(folder)
     if (no) return no
@@ -379,6 +379,7 @@ export class Plain {
     if (typeof now === 'string') return now
     const room = await this.host.room(s.dir, Math.round(now.bytes * 1.3) + 1024 * 1024, `the copy for “${task.title}”`)
     if (!room.ok) return room.why
+    if (room.said) tell(room.said)
     const base = `${slug(path.basename(folder))}-${task.id}-${task.job.slice(-4)}`
     const under = room.moved ? path.join(room.at, s.key) : s.dir
     let at = path.join(under, base)

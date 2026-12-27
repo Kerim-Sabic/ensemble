@@ -6,7 +6,9 @@ import { shared } from '@shared/shape'
 import type { Kept } from '@shared/storage'
 import type { Chat, Task, TaskWorktree } from '@shared/types'
 import { kindOf } from '../learning'
+import { realPath } from '../guard'
 import { gitRoot } from '../repository'
+import { samePlace } from '../safe/lies'
 import { commitLeftovers, freeGb, identity, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
 import type { Engine } from './index'
 import { owns } from './lead'
@@ -558,11 +560,15 @@ export class Join implements JoinPart {
   /** What the last close cut short in a folder is put right before anything new goes in. */
   private right: Promise<void> = Promise.resolve()
 
+  gives(chat: Chat): boolean {
+    // Who is asked before every command is not to find work of the app's own in their folder either.
+    return !this.closed && !gitRoot(chat.cwd) && this.host.copies(chat) && this.engine.level(chat) !== 'ask' && !this.plain.never(chat.cwd)
+  }
+
   mayCopy(chat: Chat, task: Task): boolean {
     if (this.closed || task.worktree || task.parallel || task.worktreeWanted === false || this.none.has(`${chat.id}:${task.id}`)) return false
     if (task.worktreeWanted !== true && (task.kind || kindOf(task.title, task.brief)) !== 'code') return false
-    // Who is asked before every command is not to find work of the app's own in their folder either.
-    if (gitRoot(chat.cwd) || !this.host.copies(chat) || this.engine.level(chat) === 'ask' || this.plain.never(chat.cwd)) return false
+    if (!this.gives(chat)) return false
     const no = this.noCopies.get(chat.cwd)
     return !no || Date.now() - no.at > 60_000
   }
@@ -570,7 +576,7 @@ export class Join implements JoinPart {
   async ownCopy(chat: Chat, task: Task): Promise<TaskWorktree | string> {
     const job = this.engine.jobFor(chat.id, task.cause)
     await this.right
-    const r = job ? await this.plain.copy(chat.cwd, { id: task.id, job: job.id, title: task.title }).catch((e: unknown) => (e as Error).message.replace(/\.$/, '')) : 'the job could not be written down'
+    const r = job ? await this.plain.copy(chat.cwd, { id: task.id, job: job.id, title: task.title }, (words) => { const lead = this.host.lead(chat); if (lead) this.host.notice({ chatId: chat.id, agentId: lead.id }, words) }).catch((e: unknown) => (e as Error).message.replace(/\.$/, '')) : 'the job could not be written down'
     if (typeof r !== 'string') { this.noCopies.delete(chat.cwd); return r }
     this.none.add(`${chat.id}:${task.id}`)
     this.noCopies.set(chat.cwd, { why: r, at: Date.now() })
@@ -579,7 +585,7 @@ export class Join implements JoinPart {
 
   /** Somebody is about to hand parts out. */
   warm(chat: Chat): void {
-    if (!this.closed && !gitRoot(chat.cwd) && this.host.copies(chat) && this.engine.level(chat) !== 'ask') this.plain.warm(chat.cwd)
+    if (this.gives(chat)) this.plain.warm(chat.cwd)
   }
 
   /** Written down as soon as it is finished, beside the others: only going in is one after the other. */
@@ -792,10 +798,10 @@ export class Join implements JoinPart {
     try {
       await this.right
       for (const t of this.copies()) if (t.worktree!.state === 'merged' && (this.old.has(t) || !this.engine.jobs.of(t.chatId) || Date.now() - (t.worktree!.closedAt || 0) > 3600_000)) { this.old.delete(t); await this.tidyOne(t) }
-      const open = new Set([...this.host.chats()].map((c) => c.cwd))
+      const open = new Set([...this.host.chats()].map((c) => realPath(c.cwd)))
       for (const s of this.plain.list()) {
         if (this.closed) return
-        if (!this.used(s.dir) && (Date.now() - s.used > 86_400_000 || ![...open].some((cwd) => path.relative(s.folder, cwd) === ''))) await this.plain.drop(s.key, this.used)
+        if (!this.used(s.dir) && (Date.now() - s.used > 86_400_000 || ![...open].some((cwd) => samePlace(s.folder, cwd)))) await this.plain.drop(s.key, this.used)
       }
     } catch (e) { if (!this.closed) console.error('[join]', (e as Error).message) }
   }

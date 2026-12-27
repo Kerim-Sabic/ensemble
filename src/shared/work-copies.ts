@@ -140,6 +140,8 @@ export interface CopiesView {
 
 /** What is only in a task's copy, to show before it is discarded. */
 export interface Loss {
+  /** A copy of a folder without git: it is deleted, not put aside. */
+  forGood?: true
   /** Folder still there. */
   exists: boolean
   uncommitted: string[]
@@ -240,6 +242,7 @@ export function asideWords(h: HeldFiles | undefined, due: number | undefined): s
 /** What Discard does, and what of it is only there, for the person to read before confirming. */
 export function lossWords(l: Loss): string {
   if (l.blocked) return `${l.blocked} It cannot be discarded now.`
+  if (l.forGood) return `This task’s own copy is deleted and cannot be brought back. ${l.uncommitted.length ? `Only here: ${few(l.uncommitted)}. ` : ''}Your folder stays as it is.`
   const only = [
     l.commits ? `${l.commits === 1 ? '1 saved step that is' : `${l.commits} saved steps that are`} nowhere else` : '',
     l.uncommitted.length ? `changes not saved as a step: ${few(l.uncommitted)}` : '',

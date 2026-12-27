@@ -2598,6 +2598,7 @@ export class Hub implements SessionHost {
       skills: this.skills.count() ? this.skills.index(`${this.aboutOf(chat)}\n${chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' ')}`) : null,
       cwd: chat.cwd,
       worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && this.inRepo(chat.cwd),
+      copies: this.engine.givesCopies(chat),
       // Private notes are not loaded into a shared project: it has a memory of its own.
       memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? [this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }), this.claudeNotes(chat) ? this.saver.ownNotesLine(this.memory, chat.cwd) : ''].filter(Boolean).join('\n') : null,
       hasTools,
@@ -10371,7 +10372,7 @@ ${task.brief}`.slice(0, 3000)
     const task = this.worktreeTask(chatId, taskId)
     if (task?.worktree.plain && task.worktree.state === 'active') {
       const v = await reviewWorktree(task.worktree)
-      return { exists: v.exists, uncommitted: v.files.map((f) => f.path), files: [], commits: 0, stamp: JSON.stringify(v.files) }
+      return { exists: v.exists, uncommitted: v.files.map((f) => f.path), files: [], commits: 0, forGood: true, stamp: JSON.stringify(v.files) }
     }
     return task && !task.parallel && task.worktree.state === 'active' ? this.copies.loss(task.worktree) : null
   }

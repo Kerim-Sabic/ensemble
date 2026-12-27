@@ -15,6 +15,7 @@ import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/pro
 import type { AgentSession } from '../../src/main/session'
 import { Undo } from '../../src/main/undo'
 import type { Account, Chat, Task, TaskWorktree } from '../../src/shared/types'
+import { lossWords } from '../../src/shared/work-copies'
 import type { Ctx } from './ctx'
 import { engineHost } from './engine-host'
 
@@ -101,6 +102,7 @@ export default async function nogit10(c: Ctx, only = ''): Promise<void> {
     if (!only || only === 'hands') await hands(c)
     if (!only || only === 'turns') await turns(c)
     if (!only || only === 'files') await files(c)
+    if (!only || only === 'red') await red(c)
     console.error = () => undefined
     if (!only || only === 'ended') await ended(c, false)
     if (!only || only === 'at work') await ended(c, true)
@@ -156,7 +158,7 @@ async function hands(c: Ctx): Promise<void> {
     at.add(t.id)
     most = Math.max(most, at.size)
     seen[t.id] = Object.keys(all(here))
-    put(here, `part${n}.txt`, `part ${n}\n`)
+    put(here, `part${n}.txt`, first ? `part ${n}\n` : `part ${n}, again\n`)
     if (first && n <= 2) put(here, 'menu.txt', read(here, 'menu.txt').replace('middle', `middle ${n}`))
     if (first && n === 3) { fs.rmSync(path.join(here, 'old.txt')); put(here, 'hours.txt', read(here, 'hours.txt').replace('Tuesday', 'Tuesday, closed')) }
     if (first && n === 4) put(here, 'open.txt', 'changed by part 4\n')
@@ -233,8 +235,11 @@ async function hands(c: Ctx): Promise<void> {
   one.status = 'done'
   const took = await hub.worktreeMerge(stopped.id, one.id)
   const loss = await hub.worktreeLoss(stopped.id, two.id)
+  const words = loss ? lossWords(loss) : ''
   const drop = await hub.worktreeDiscard(stopped.id, two.id, loss?.stamp)
   same('no git: one by one, the person brings a part in or throws it away', [took, read(shop, 'part1.txt'), drop.ok, has(two.worktree!.path), foreign(shop)], [{ ok: true }, 'after the stop\n', true, false, []])
+
+  same('no git: before throwing away it is said what is lost, without a promise that it can be brought back', words, 'This task’s own copy is deleted and cannot be brought back. Only here: part2.txt. Your folder stays as it is.')
 
   // The chats go: so does everything the app kept of the folder.
   check('no git: the store lies in the app’s own data', sideOf('hands').length === 1)
@@ -294,6 +299,36 @@ async function turns(c: Ctx): Promise<void> {
   hubs.delete(hub)
 }
 
+/** The project's own quick checks run on the whole before a part goes in. What failed without it as well is not its fault. */
+async function red(c: Ctx): Promise<void> {
+  const { same } = c
+  const dir = path.join(root, 'prices')
+  put(dir, 'package.json', JSON.stringify({ name: 'shop', scripts: { typecheck: 'node check.mjs' } }))
+  put(dir, 'check.mjs', "import fs from 'node:fs'\nfor (const f of fs.readdirSync('.')) if (f.endsWith('.price') && !(Number(fs.readFileSync(f, 'utf8')) > 0)) { console.error(f + ' is no price'); process.exit(1) }\n")
+  const sent: string[] = []
+  const hub = await start('red', (s, text) => {
+    const t = s.currentTaskId ? hub['findTask'](s.chat.id, s.currentTaskId) : undefined
+    if (!t?.worktree) return 'Understood.'
+    if (/is no price/.test(text)) sent.push(text)
+    put(t.worktree.path, t.title === 'Build the tea' ? 'tea.price' : 'cake.price', sent.length || t.title !== 'Build the tea' ? '4' : 'much')
+    return 'Outcome: done.'
+  })
+  const chat = hub.createChat({ cwd: dir, title: 'Prices' })
+  const give = (n: number, title: string): unknown => hub['assign'](chat, hub['lead'](chat)!, { to: matesOf(hub, chat)[n].name, title, brief: 'Build the code of it.' })
+  const how = (e: Error): never => { throw new Error(`${e.message} ${JSON.stringify([sent, hub.tasksOf(chat.id).map((t) => [t.status, t.worktree?.path]), hub.engine.jobs.lastOf(chat.id)?.log?.map((l) => l.text)])}`) }
+  let early = false
+  const eye = setInterval(() => { early ||= has(dir, 'tea.price') && read(dir, 'tea.price') !== '4' }, 5)
+  give(0, 'Build the tea')
+  await c.until('the price is in', () => has(dir, 'tea.price'), 60_000).catch(how).finally(() => clearInterval(eye))
+  same('checks: what fails with everything together goes back to its author and never reaches the folder', [read(dir, 'tea.price'), sent.length, early], ['4', 1, false])
+  put(dir, 'coffee.price', 'I do not know yet')
+  give(1, 'Build the cake')
+  await c.until('the cake is in', () => has(dir, 'cake.price'), 60_000).catch(how)
+  same('checks: what failed in the folder before does not hold a part up, and is noted', [sent.length, hub.engine.jobs.lastOf(chat.id)!.log!.some((l) => /failed before “Build the cake” went in too/.test(l.text)), read(dir, 'coffee.price'), foreign(dir), Object.keys(all(dir))], [1, true, 'I do not know yet', [], ['cake.price', 'check.mjs', 'coffee.price', 'package.json', 'tea.price']])
+  await hub.dispose()
+  hubs.delete(hub)
+}
+
 /** File by file, with the store alone: bytes, names, swaps, links, and somebody at the same file at every moment. */
 async function files(c: Ctx): Promise<void> {
   const { check, same } = c
@@ -337,6 +372,15 @@ async function files(c: Ctx): Promise<void> {
   delete want['.git']
   same('files: what comes back is what the part left, to the byte, files git would leave out included', [outcome(await bring(a)), all(bytes)], ['in', want])
   same('files: a part that is in already, or changed nothing, changes nothing', [outcome(await bring(a)), outcome(await bring(await part(bytes)))], ['in', 'in'])
+
+  // A git that was cut off together with the app leaves a lock behind, which would stand there for good.
+  const locked = await part(bytes)
+  put(locked.path, 'after.txt', 'after the lock\n')
+  const store = path.dirname(locked.repo)
+  const old = new Date(Date.now() - process.uptime() * 1000 - 60_000)
+  for (const f of [path.join(locked.repo, 'worktrees', path.basename(locked.path), 'index.lock'), path.join(store, 'folder.index.lock'), path.join(locked.repo, 'refs', 'heads', 'ensemble', 'folder.lock')]) { put(path.dirname(f), path.basename(f), ''); fs.utimesSync(f, old, old) }
+  put(bytes, 'mine.txt', 'mine\n')
+  same('files: locks left behind by a git that was cut off do not hold anything up', [outcome(await bring(locked)), read(bytes, 'after.txt'), read(bytes, 'mine.txt')], ['in', 'after the lock\n', 'mine\n'])
 
   // Names and places.
   const swap = folder('swap', { 'readme.md': 'r\n', thing: 'a file\n', 'box/a.txt': 'a\n', 'box/b.txt': 'b\n', 'away/only.txt': 'o\n', 'keep/x.txt': 'x\n' })

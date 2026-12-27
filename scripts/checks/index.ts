@@ -439,6 +439,7 @@ export const CHECKS: [string, Checks][] = [
   ['nogit10: four at once in a folder without Git', (c) => nogit10(c, 'hands')],
   ['nogit10: where the parts still take turns', (c) => nogit10(c, 'turns')],
   ['nogit10: files and links and somebody at the same file', (c) => nogit10(c, 'files')],
+  ['nogit10: the checks of the project before a part goes in', (c) => nogit10(c, 'red')],
   ['nogit10: the app ends at every moment of putting a part in', (c) => nogit10(c, 'ended')],
   ['nogit10: the app ends at every moment and the person goes on working', (c) => nogit10(c, 'at work')],
   ['lead10: the right number of hands for a request', lead10],

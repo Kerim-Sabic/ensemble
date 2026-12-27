@@ -255,6 +255,8 @@ export interface JoinPart extends EnginePart {
   take(job: Job): Promise<JobReply>
   /** Several are about to work in this chat: what takes long is made ready. */
   warm(chat: Chat): void
+  /** A folder without git whose tasks get copies all the same. */
+  gives(chat: Chat): boolean
   /** One copy of a folder without git, by the person's own press: into the folder, or away. */
   bringOne(task: Task): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
   dropOne(task: Task): Promise<{ ok: boolean; error?: string }>

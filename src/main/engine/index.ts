@@ -269,6 +269,8 @@ export class Engine {
     return shape
   }
 
+  givesCopies(chat: Chat): boolean { return this.on && !this.closed && !!this.join?.gives(chat) }
+
   /** Many hands are about to begin in this chat. */
   warm(chat: Chat): void { if (this.on && !this.closed) this.join?.warm(chat) }
 
