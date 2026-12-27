@@ -41,10 +41,19 @@ export interface RecFile {
   notKept?: 'large' | 'locked'
 }
 
-/** The names a step gave, as names of this folder. */
+/** The names a step gave, as names of this folder, whichever of its names it was given by: a folder opened through a link has two. */
 export function inFolder(root: string, file: string): string | null {
-  const rel = path.relative(root, path.resolve(root, file))
-  return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? null : rel.replace(/\\/g, '/').toLowerCase()
+  const by = (dir: string, full: string): string | null => {
+    const rel = path.relative(dir, full)
+    return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? null : rel.replace(/\\/g, '/').toLowerCase()
+  }
+  const full = path.resolve(root, file)
+  const named = by(root, full)
+  if (named) return named
+  const lies = realPath(root)
+  // Another drive or computer is not asked about: it may not answer.
+  const drive = (p: string): string => path.parse(p).root.toLowerCase()
+  return by(lies, full) ?? ([root, lies].some((d) => drive(d) === drive(full)) ? by(lies, realPath(full)) : null)
 }
 
 const text = (b: Buffer): boolean => !b.subarray(0, 8000).includes(0)

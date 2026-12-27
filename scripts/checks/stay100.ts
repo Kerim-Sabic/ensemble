@@ -242,6 +242,8 @@ export async function whole(c: Ctx): Promise<void> {
   const cwd = path.join(dataDir, 'work', 'Bakery')
   fs.mkdirSync(cwd, { recursive: true })
   layOrders(cwd)
+  // The clock and the disk's own times can be some milliseconds apart: a file made in the same moment as the request looks made by the job.
+  await c.pause(200)
   try {
     const lead = hub.lead()!
     const chat = hub.createChat({ cwd, title: 'Orders' })

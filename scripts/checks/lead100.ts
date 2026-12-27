@@ -108,7 +108,7 @@ export default async function lead100(c: Ctx): Promise<void> {
     same('lead100: a check that did not pass steps it up before the repair begins', [chat.leadOn?.on, chat.leadOn?.fell], ['up', true])
     delete (chat as Any).repair
 
-    check('lead100: the folder the app gives an agent for its own files belongs to the chat, so clearing up in it asks nobody', h.safe.host.place(chat.id).own.some((d: string) => h.saver.outside.folder(chat.id, lead.id).startsWith(d + path.sep)))
+    check('lead100: the folder the app gives an agent for its own files belongs to the chat, so clearing up in it asks nobody', h.safe.scratch(chat.id).some((d: string) => h.saver.outside.folder(chat.id, lead.id).startsWith(d + path.sep)))
 
     // ───────────── the briefing a chat began with ─────────────
     const turn = (p: Any, spec: string): boolean => { s.current = p; s.spec = spec; const r = s.coding; s.current = null; return r }

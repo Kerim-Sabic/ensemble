@@ -5,7 +5,7 @@
 const OURS = [
   'repair', 'points', 'task', 'task-result', 'team-message', 'team-now', 'question', 'answer', 'handoff', 'recovery', 'recalled', 'memory', 'skills', 'note', 'way-of-working', 'goal', 'goal-check', 'loop',
   'page-marks', 'on-the-side', 'right-now', 'record-of-the-chat', 'asked-earlier-on-the-side',
-  'first-request', 'brought-back', 'own-command', 'team-briefing', 'team-balance', 'time-limit', 'project-times', 'from-github', 'imported-conversation', 'shared-project-message', 'shared-project-memory',
+  'first-request', 'brought-back', 'your-part', 'own-command', 'team-briefing', 'team-balance', 'time-limit', 'project-times', 'from-github', 'imported-conversation', 'shared-project-message', 'shared-project-memory',
   'you-decide', 'three-ways', 'shared-project-state', 'service-open', 'shared-files', 'changed-in-answers', 'native-review-open', 'full-access-refusal', 'full-access-held',
   'media-review', 'video-review', 'sound-review', 'video-link', 'channel-study', 'film-direction', 'project-signals', 'project-map', 'project-files', 'wish-copy', 'team-tools', 'local-timing', 'requested-result', 'documents', 'made-for',
   // What the agents' own programs put around words of theirs.

@@ -81,6 +81,19 @@ export default async function codexsave100({ check, same, until, work }: Ctx): P
     same('below that the conversation stays whole', [short.asked.length, short.events.some((e) => e.type === 'summarised')], [2, false])
     const side = await one(190_000, false)
     same('a question on the side keeps the program’s own point', [side.asked.length, side.events.some((e) => e.type === 'summarised')], [2, false])
+    // Shortened just as a reply ends: the program takes nothing in any more, so the record goes with the next message, once.
+    const calls: { method: string; text: string }[] = []
+    const late = new CodexLiveRuntime({ account: { id: 'gpt', name: 'Fixture', provider: 'chatgpt' }, configDir: top, cwd: top, permission: 'auto', briefing: '', tools: [], executable: binary, saver: { folder: top, keep: () => null, handBack: () => NOTES }, host: { emit: () => undefined } } as unknown as RuntimeOptions)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const inside = late as any
+    inside.wire = { call: async (method: string, p: unknown) => { calls.push({ method, text: JSON.stringify(p) }); if (method === 'turn/steer') throw new Error('no reply is running'); return { turn: { id: 'n' } } }, close: async () => undefined }
+    inside.openId = 't'
+    inside.shortened({ turnId: 'old' })
+    await new Promise((r) => setTimeout(r, 20))
+    for (const text of ['Go on.', 'And then?']) { void inside.turn({ text }, { steers: [] }, () => undefined).catch(() => undefined); await new Promise((r) => setTimeout(r, 20)) }
+    const begun = calls.filter((c) => c.method === 'turn/start').map((c) => c.text)
+    same('what the program did not take in time goes with the next message, and only once', [begun.length, begun[0]?.includes('Never touch the harbour prices'), begun[0]?.includes('Go on.'), begun[1]?.includes('harbour prices')], [2, true, true, false])
+    inside.wire = null
   } finally {
     put(was)
     model.closeAllConnections()

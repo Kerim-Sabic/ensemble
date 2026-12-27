@@ -46,8 +46,6 @@ export function noteSettings(root: string | null): CortexNoteSettings {
     ...(t ? { templates: { folder: str(t.folder), dateFormat: str(t.dateFormat), timeFormat: str(t.timeFormat) } } : {}),
   }
 }
-import { resortApi, rewiredOnGraph } from './resort-ipc'
-import { diagnoseApi, tumorsOnGraph } from './diagnose-ipc'
 import { keepTime, timeApi, type TimeHost } from './time'
 
 export interface CortexCtx {
@@ -98,11 +96,20 @@ export function libraryFor(root: string, ctx: Pick<CortexCtx, 'stateDir' | 'medi
   return l
 }
 
+/** The same calls, their file read with the first of them (180 kB of our own code nobody needs at the start). All of them answer with a promise. */
+function late<T extends { [K in keyof T]: (...args: never[]) => Promise<unknown> }>(there: () => Promise<T>, names: Record<keyof T, true>): T {
+  const call = (name: keyof T) => async (...args: never[]): Promise<unknown> => (await there())[name](...args)
+  return Object.fromEntries((Object.keys(names) as (keyof T)[]).map((name) => [name, call(name)])) as T
+}
+
 export function cortexApi(ctx: CortexCtx) {
   const lib = (): Library | null => {
     const root = ctx.vaultPath()
     return root && fs.existsSync(root) ? libraryFor(root, ctx) : null
   }
+  // Re-sort (src/main/cortex/resort-ipc.ts) and Diagnose (src/main/cortex/diagnose-ipc.ts): one file each, one owner each.
+  let resort: Promise<ReturnType<typeof import('./resort-ipc').resortApi>> | undefined
+  let diagnosis: Promise<ReturnType<typeof import('./diagnose-ipc').diagnoseApi>> | undefined
   return {
     cortexLibrary: (): CortexLibraryInfo | null => lib()?.info() ?? null,
     cortexStudy: async (name: string, page?: number) => {
@@ -155,15 +162,18 @@ export function cortexApi(ctx: CortexCtx) {
     cortexAsset: (ref: string, from?: string) => lib()?.asset(String(ref || ''), from ? String(from) : undefined) ?? null,
     cortexReview: (): ReviewItem[] => lib()?.review() ?? [],
     cortexDecide: (id: string, state: ReviewItem['state'], snoozeDays?: number): void => lib()?.decide(String(id), state, snoozeDays),
-    cortexGraph: (opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): CortexGraphData => tumorsOnGraph(lib()?.root ?? null, rewiredOnGraph(lib()?.root ?? null, lib()?.graph(opts) ?? { nodes: [], edges: [], totals: { notes: 0, links: 0, missing: 0, orphans: 0 } })),
+    cortexGraph: async (opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData> => {
+      const [{ rewiredOnGraph }, { tumorsOnGraph }] = await Promise.all([import('./resort-ipc'), import('./diagnose-ipc')])
+      const l = lib()
+      return l ? tumorsOnGraph(l.root, rewiredOnGraph(l.root, l.graph(opts))) : { nodes: [], edges: [], totals: { notes: 0, links: 0, missing: 0, orphans: 0 } }
+    },
     cortexActivity: (): CortexActivity[] => [],
     // Tags and property names for the Tags pane: the library's cached index, read in the main process only.
     cortexPropertyIndex: (): import('../../shared/cortex-types').CortexPropertyIndexRow[] => lib()?.propertyIndex() ?? [],
     // Obsidian's Daily notes and Templates settings, so a person who moved keeps their habits. Read only.
     cortexNoteSettings: (): CortexNoteSettings => noteSettings(lib()?.root ?? null),
-    // Re-sort (src/main/cortex/resort-ipc.ts) and Diagnose (src/main/cortex/diagnose-ipc.ts): one file each, one owner each.
-    ...resortApi(ctx, lib),
-    ...diagnoseApi(ctx, lib),
+    ...late(() => (resort ??= import('./resort-ipc').then((m) => m.resortApi(ctx, lib))), { cortexResort: true, cortexResortLast: true, cortexResortCancel: true, cortexAcceptLinks: true, cortexUndoLinks: true, cortexRelated: true }),
+    ...late(() => (diagnosis ??= import('./diagnose-ipc').then((m) => m.diagnoseApi(ctx, lib))), { cortexDiagnose: true, cortexDiagnoseCancel: true, cortexDiagnosisLast: true, cortexTumors: true, cortexTumorAct: true }),
     ...timeApi(ctx, lib),
   }
 }

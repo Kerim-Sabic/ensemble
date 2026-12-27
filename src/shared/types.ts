@@ -47,6 +47,8 @@ export interface Account {
 }
 
 export interface SpawnInfo {
+  /** A copy of the lead's own conversation that makes one part of its work, and goes when that is in (src/main/split.ts). */
+  copy?: boolean
   /** Permanent binding for a person-reviewed parallel assignment. */
   parallel?: boolean
   chatId: string
@@ -415,7 +417,7 @@ export interface Chat {
    */
   /** brief: a fingerprint of the briefing the conversation was last given, so a changed one is given again. */
   /** costBase: the conversation's running cost total the provider last reported, so the next turn's cost is the difference (src/shared/usage.ts costDelta). */
-  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; /** The outside services open in this conversation (src/main/shelf.ts). Absent: it began before 10.0, with all of them. */ services?: string[]; costBase?: number; /** The conversation's running token total the provider last reported (Codex), so the next turn's usage is the difference. */ usageBase?: TurnUsage }>
+  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; /** When this conversation was last shortened to a summary: what was said before is then the past for its agent. */ summarised?: number; /** The outside services open in this conversation (src/main/shelf.ts). Absent: it began before 10.0, with all of them. */ services?: string[]; costBase?: number; /** The conversation's running token total the provider last reported (Codex), so the next turn's usage is the difference. */ usageBase?: TurnUsage }>
   /** What every turn in this chat used, added up. */
   usage?: UsageTotal
   /** The folder it is filed under. Absent or null means none. */
@@ -1459,6 +1461,8 @@ export type HubEvent =
   | { type: 'buttons'; buttons: import('./button').ButtonCard[] }
   /** What is kept up to date: made anew, stopped, current (src/shared/stay.ts). */
   | { type: 'stays'; stays: import('./stay').StayCard[] }
+  /** A result was opened for a phone, looked at there, or closed again (src/shared/phone.ts). For the window alone: it holds the secret. */
+  | { type: 'phone'; phone: import('./phone').PhoneState | null; ended?: { shownId: string; why: import('./phone').PhoneEnd } }
   /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
   | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
@@ -1660,6 +1664,12 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   /** Starts one of the project's own scripts, as the person asked. */
   devStart(chatId: string, script: string): Promise<import('./preview').DevRun>
   devStop(chatId: string): Promise<void>
+  /** The one result that is open for a phone in the same network, if any (src/shared/phone.ts). */
+  phoneNow(): Promise<import('./phone').PhoneState | null>
+  /** What there is to say before it is opened: can it be, in which network, what will Windows ask. Opens nothing. */
+  phoneBefore(chatId: string, shownId: string): Promise<import('./phone').PhoneBefore>
+  phoneOn(chatId: string, shownId: string, address?: string): Promise<import('./phone').PhoneState | { error: string }>
+  phoneOff(): Promise<void>
 
   updateSettings(patch: Partial<Settings>): Promise<Settings>
   previewPlacement(chatId: string): Promise<Placement | null>

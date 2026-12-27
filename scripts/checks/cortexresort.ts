@@ -41,7 +41,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const root = library()
     const before = sums(root)
     const a = api(root)
-    c.check('rewire: nothing is kept before the first Rewire', (await a.api.cortexResortLast()) === null && a.api.cortexGraph({ orphans: true }).nodes.every((n) => !n.sortedRegion && !n.topic))
+    c.check('rewire: nothing is kept before the first Rewire', (await a.api.cortexResortLast()) === null && (await a.api.cortexGraph({ orphans: true })).nodes.every((n) => !n.sortedRegion && !n.topic))
     const report = await a.api.cortexResort()
     c.check('rewire: every note is placed, in one of the lobes or a region of its own', report.notes === REWIRE_NOTES.length && report.placements.length === REWIRE_NOTES.length && report.placements.every((p) => report.regions.some((r) => r.region === p.region)), `${report.placements.length} of ${REWIRE_NOTES.length}`)
     c.check('rewire: all ten lobes are in the legend, each with a plain meaning and a colour', LOBES.every((l) => report.regions.some((r) => lobeKeyOf(r.region) === l.key && r.meaning.length > 3 && /^#[0-9a-f]{6}$/.test(r.color))), report.regions.map((r) => r.region).join(' | '))
@@ -52,7 +52,7 @@ export default async function checks(c: Ctx): Promise<void> {
     c.check('rewire: notes whose folder or type says what they are land in that lobe (9 in 10 or better)', right / told.length >= 0.9, `${right}/${told.length}`)
     c.check('rewire: 6 to 14 topics, named in two to four words, each its own colour', report.topics.length >= 6 && report.topics.length <= 14 && report.topics.every((t) => { const w = t.name.split(' ').filter((x) => x !== 'and').length; return w >= 2 && w <= 4 }) && new Set(report.topics.map((t) => t.color)).size === report.topics.length, report.topics.map((t) => t.name).join(' | '))
     const linked = new Set<string>()
-    for (const e of a.api.cortexGraph({ orphans: true }).edges) if (!e.suggested) linked.add([e.source, e.target].sort().join('\n'))
+    for (const e of (await a.api.cortexGraph({ orphans: true })).edges) if (!e.suggested) linked.add([e.source, e.target].sort().join('\n'))
     c.check('rewire: 30 or more suggested links, strongest first, none already written, each with a reason', report.suggestions.length >= 30 && report.suggestions.every((s, i) => !linked.has([s.source, s.target].sort().join('\n')) && /^[A-Z].*\.$/.test(s.why) && (!i || s.score <= report.suggestions[i - 1].score)), `${report.suggestions.length}`)
     c.check('rewire: orphans get links, twins are found, and the notes nobody wrote are listed by how often they are asked for', report.orphans.length >= 12 && report.orphans.filter((o) => o.best.length >= 1 && o.best.length <= 3).length >= report.orphans.length * 0.7 && report.duplicates.length >= 2 && report.missing[0]?.target === 'Pricing FAQ' && report.missing[0].from.length === 3, `${report.orphans.length} orphans, ${report.duplicates.length} twins, ${report.missing.length} missing`)
     c.check('rewire: progress goes reading, placing, linking, naming, done', ['reading', 'placing', 'linking', 'naming', 'done'].every((p) => a.events.some((e) => e.phase === p)) && a.events[a.events.length - 1].phase === 'done' && /^Rewired \d+ notes$/.test(a.events[a.events.length - 1].message || ''), a.events.map((e) => e.phase).join(','))
@@ -66,7 +66,7 @@ export default async function checks(c: Ctx): Promise<void> {
     c.same('rewire: and the same placements', again.placements, report.placements)
 
     // ── what the graph and the reader get
-    const graph = a.api.cortexGraph({ orphans: true })
+    const graph = await a.api.cortexGraph({ orphans: true })
     const nodes = new Map(graph.nodes.map((n) => [n.id, n]))
     c.check('rewire: the graph carries where each note was placed and its topic', report.placements.every((p) => (p.source === 'note' ? !nodes.get(p.path)?.sortedRegion && !!nodes.get(p.path)?.region : nodes.get(p.path)?.sortedRegion === p.region) && nodes.get(p.path)?.topic === p.topic))
     const soft = graph.edges.filter((e) => e.suggested)
@@ -82,7 +82,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const wrote = await a.api.cortexAcceptLinks(pick.map((s) => ({ source: s.source, target: s.target })))
     c.check('rewire: accepted links are written, in one batch', wrote.written === pick.length && wrote.refused.length === 0 && /^b-/.test(wrote.batch), JSON.stringify(wrote))
     c.check('rewire: writing only adds lines at the end', files.every((f) => { const now = fs.readFileSync(path.join(root, f)); const old = was.get(f)!; return now.length > old.length && now.subarray(0, old.length).equals(old) && /^(\r?\n)+(\[\[[^\]]+\]\]\r?\n)+$/.test(now.subarray(old.length).toString()) }))
-    const after = a.api.cortexGraph({ orphans: true })
+    const after = await a.api.cortexGraph({ orphans: true })
     c.check('rewire: the graph sees the new links at once, and no longer suggests them', pick.every((s) => after.edges.some((e) => !e.suggested && e.source === s.source && e.target === s.target) && !after.edges.some((e) => e.suggested && [e.source, e.target].sort().join() === [s.source, s.target].sort().join())))
     const lastNow = (await a.api.cortexResortLast())!
     c.check('rewire: the kept report stops offering links that were written', lastNow.suggestions.length === report.suggestions.length - pick.length && pick.every((s) => !lastNow.suggestions.some((x) => x.source === s.source && x.target === s.target)), `${lastNow.suggestions.length} of ${report.suggestions.length}`)
