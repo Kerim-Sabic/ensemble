@@ -1,0 +1,24 @@
+/* What was done with allowance that would have run out (10.0): each thing as it looks, with the two presses beside it. */
+/* On the page for coming back: in line with everything else there (away.css). */
+.wish-done { width: min(780px, calc(100% - 2 * clamp(24px, 3.4cqi, 48px))); margin: 4px clamp(24px, 3.4cqi, 48px) 28px; }
+.wish-done > .home-label { margin: 0 0 8px 2px; padding-left: 0; }
+.wish-list { display: grid; gap: 10px; container: wishes / inline-size; }
+.wish-row { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; padding: 12px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-card, inset 0 0 0 1px var(--line)); }
+.wish-row:has(.wish-pic[data-none]) { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; }
+.wish-pic { display: block; border-radius: 10px; }
+.wish-pic[data-none] { display: none; }
+.wish-pic .th-pic { width: 100%; max-height: 112px; }
+.wish-pic:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.wish-row h3 { font-size: 13.5px; line-height: 1.35; font-weight: 580; color: var(--ink); overflow-wrap: anywhere; }
+.wish-row h3 button { text-align: left; }
+.wish-row h3 button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.wish-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.wish-meta { margin-top: 3px; font-size: 12px; color: var(--ink-3); }
+.wish-no { margin-top: 6px; font-size: 12.5px; line-height: 1.4; color: var(--warn); }
+.wish-do { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.wish-open { border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-card, inset 0 0 0 1px var(--line)); }
+.wish-open > li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 8px 9px 14px; }
+.wish-open > li + li { border-top: 1px solid var(--line); }
+.wish-x { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; border-radius: 7px; color: var(--ink-4); }
+.wish-x:hover { background: var(--hover); color: var(--ink); }
+@container wishes (max-width: 430px) { .wish-row { grid-template-columns: minmax(0, 1fr); } .wish-pic .th-pic { max-height: 150px; } }

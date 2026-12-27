@@ -246,6 +246,8 @@ export interface SessionHost {
   nearLimit?(session: AgentSession, pending: Pending): void
   /** A step of its own ended: notices when the agent goes in circles and tells it (src/shared/circles.ts). How many more repeats it gets before the app stops it. */
   circles?(session: AgentSession, pending: Pending, step: Item): number
+  /** A step of its own ended, and no other of them is under way. */
+  stepsEnded?(session: AgentSession): void
   /**
    * At Full access: the decision made at once for a permission card, so nothing waits for the
    * person (src/main/fullaccess.ts). Null when this one still goes to them (a level below Full, or
@@ -1976,6 +1978,9 @@ export class AgentSession implements RuntimeHost {
         this.started.delete(ev.id)
         const it = this.byId.get(ev.id)
         const video = it?.kind === 'tool' ? videoToolKind(it.name) : null
+        // An agent of its own (Task) is only the frame around steps that are counted one by one.
+        const busy = (id: string): boolean => { const x = this.byId.get(id); return x?.kind === 'tool' && x.status === 'running' && !/^(?:Agent|Task)$/.test(x.name) }
+        if (![...this.started.keys()].some(busy)) this.host.stepsEnded?.(this)
         this.patch(ev.id, { status: ev.isError ? 'error' : 'done', output: video ? videoToolOutput(video, ev.output, ev.isError) : ev.output, durationMs: t0 ? Date.now() - t0 : undefined })
         if (!ev.isError && it?.kind === 'tool') this.showMade(it.name, it.input, ev.output)
         if (it?.kind === 'tool') this.clock.ended(ev.id, ev.output, ev.isError, !!(it.input as { run_in_background?: unknown } | undefined)?.run_in_background, Date.now())

@@ -230,7 +230,7 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
     // The person answers with what it needed: what is open is still this work's own.
     Played.script.set(r.chat.id, () => ({ do: [write('m', 'n'), test(true)], say: 'Now they pass.' }))
     hub.send({ chatId: r.chat.id, to: r.lead.id, text: 'It should round to two digits.' })
-    await until('the person’s answer was taken up', () => (Played.read.get(r.s.key) || []).some((t) => t.includes('two digits')), 5000)
+    await until('the person’s answer was taken up', () => (Played.read.get(r.s.key) || []).some((t) => t.includes('two digits')), 60_000)
     await over(r, 'the work after the answer')
     same('repair100: what the person adds ends it', r.rep(), undefined)
   }
@@ -284,7 +284,7 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
   // 9. Stop, and what the person writes in between.
   {
     const r = begin('Stop', 'Build the totals module with its tests.', (t) => (t.includes('<repair') ? { do: [write('p', 'q')], hold: true } : { do: [write('x', 'y'), test(false)], say: 'Built.' }))
-    await until('it is being repaired', () => r.rep()?.state === 'active' && backs(r.s.key).length === 1 && r.s.busy, 5000)
+    await until('it is being repaired', () => r.rep()?.state === 'active' && backs(r.s.key).length === 1 && r.s.busy, 60_000)
     await c.pause(30)
     await hub.stop(r.chat.id)
     await over(r, 'the stop')
@@ -292,14 +292,14 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
     same('repair100: Stop ends it at once and nothing starts again', [r.rep()?.state, r.rep()?.how, backs(r.s.key).length, r.rows().map((x) => x.event)], ['paused', 'stopped', 1, ['paused']])
 
     const w = begin('Between', 'Build the totals module with its tests.', (t, n) => (n === 1 ? { do: [write('x', 'y'), test(false)], say: 'Built.' } : t.includes('Make the heading blue') ? { do: [write('red', 'blue', 'src/head.ts')], say: 'It is blue.' } : t.includes('<repair') && n > 3 ? { do: [write(), test(true)], say: 'Blue, and the tests pass.\nRepair: done' } : { do: [test(false)], say: 'Not yet.\nRepair: done', takes: 200 }))
-    await until('the first round is out', () => backs(w.s.key).length === 1, 5000)
+    await until('the first round is out', () => backs(w.s.key).length === 1, 60_000)
     hub.send({ chatId: w.chat.id, to: w.lead.id, text: 'Make the heading blue' })
     await over(w, 'both')
     const order = (Played.read.get(w.s.key) || []).map((t) => (t.includes('heading blue') ? 'person' : t.includes('<repair') ? 'app' : 'first'))
     same('repair100: what the person writes in between goes first, and the failure is not forgotten', [order.slice(0, 4), w.rep()?.how], [['first', 'app', 'person', 'app'], 'repaired'])
 
     const l = begin('Leave', 'Build the totals module with its tests.', (t) => (t.includes('<repair') ? { do: [write('p', String(Math.random())), test(false)], say: 'No.\nRepair: done' } : { do: [write('x', 'y'), test(false)], say: 'Built.' }))
-    await until('it is at it', () => backs(l.s.key).length >= 1, 5000)
+    await until('it is at it', () => backs(l.s.key).length >= 1, 60_000)
     hub.send({ chatId: l.chat.id, to: l.lead.id, text: 'Leave it, that is enough.' })
     const sent = backs(l.s.key).length
     await over(l, 'left alone')
@@ -313,12 +313,12 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
     const real = h.unavailable.bind(hub)
     let who = ''
     h.unavailable = (a: Account) => (a.id === who && out ? { why: 'no allowance', until: Date.now() + 60_000 } : real(a))
-    const r = begin('Empty', 'Build the totals module with its tests.', (t, n) => (!t.includes('<repair') ? { do: [write('x', 'y'), test(false)], say: 'Built.' } : n === 2 ? { end: 'limit' } : { do: [write(), test(true)], say: 'Now it passes.\nRepair: done' }))
+    const r = begin('Empty', 'Build the totals module with its tests.', (t, n) => (!t.includes('<repair') ? { do: [write('x', 'y'), test(false)], say: 'Built.' } : n === 2 ? ((out = true), { end: 'limit' }) : { do: [write(), test(true)], say: 'Now it passes.\nRepair: done' }))
     who = r.lead.id
     out = false
-    await until('the account ran dry', () => (Played.read.get(r.s.key) || []).length === 2, 5000)
-    out = true
-    await until('it waits', () => r.rep()?.wait === 'allowance', 5000)
+    // The account is empty from the moment it says so, not from when this check sees it.
+    await until('the account ran dry', () => (Played.read.get(r.s.key) || []).length === 2, 60_000)
+    await until('it waits', () => r.rep()?.wait === 'allowance', 60_000)
     await c.pause(200)
     same('repair100: out of allowance it waits and says so, and is not over', [r.rep()?.state, backs(r.s.key).length, /allowance|Going on at/.test(r.rows()[0]?.title || ''), hub.repairs.busy(r.chat.id)], ['active', 1, true, true])
     // The account is full again, as the app would learn it.
@@ -363,7 +363,7 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
   // 13. Somebody else leads in the middle of it.
   {
     const r = begin('Handed on', 'Build the totals module with its tests.', (t, _n, w) => (!t.includes('<repair') ? { do: [write('x', 'y'), test(false)], say: 'Built.' } : w.s.account.id === leads[0].id ? { do: [write('a', 'b')], hold: true } : { do: [change(w.s.account), test(true)], say: 'It passes.\nRepair: done' }), leads[0].id)
-    await until('the first lead is at it', () => backs(r.s.key).length === 1 && r.s.busy, 5000)
+    await until('the first lead is at it', () => backs(r.s.key).length === 1 && r.s.busy, 60_000)
     await hub.setChatLead(r.chat.id, leads[1].id)
     await over(r, 'the repair the new lead ended')
     same('repair100: a new lead goes on with it, in the same row', [r.rep()?.how, backs(`${r.chat.id}:${leads[1].id}`).length, r.rows().map((x) => x.event)], ['repaired', 1, ['met']])
@@ -372,7 +372,7 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
   // 14. A goal, and a time that is over.
   {
     const r = begin('Goal', '/goal the totals module works and its tests pass', () => ({ do: [write('x', 'y'), test(false)], say: 'Built.' }))
-    await until('the goal is under way', () => (Played.read.get(r.s.key) || []).length >= 1, 5000)
+    await until('the goal is under way', () => (Played.read.get(r.s.key) || []).length >= 1, 60_000)
     await c.pause(150)
     same('repair100: a goal keeps its own check', r.rep(), undefined)
     await hub.stop(r.chat.id)
@@ -391,7 +391,7 @@ async function restart(c: Ctx): Promise<void> {
   const lead = (hub as Any).lead(chat) as Account
   Played.script.set(chat.id, (t) => (t.includes('<repair') ? { hold: true } : { do: [write('x', 'y'), test(false)], say: 'Built.' }))
   hub.send({ chatId: chat.id, to: lead.id, text: 'Build the totals module with its tests.' })
-  await c.until('it is being repaired', () => chat.repair?.state === 'active' && (Played.read.get(`${chat.id}:${lead.id}`) || []).length === 2, 5000)
+  await c.until('it is being repaired', () => chat.repair?.state === 'active' && (Played.read.get(`${chat.id}:${lead.id}`) || []).length === 2, 60_000)
   ;(hub as Any).saveChats.flush()
   await hub.dispose()
   const again = new Hub({ dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })

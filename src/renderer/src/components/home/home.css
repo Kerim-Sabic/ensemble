@@ -67,6 +67,8 @@
 .home-step-main:hover .home-step-act { color: var(--ink); }
 .home-step-x { position: absolute; right: 8px; top: 50%; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-top: -13px; border-radius: 7px; color: var(--ink-4); opacity: 0; transition: opacity var(--quick), background var(--quick); }
 .home-step:hover .home-step-x, .home-step:focus-within .home-step-x { opacity: 1; }
+.home-step-room { right: 36px; }
+.home-step:has(.home-step-room) .home-step-main { padding-right: 68px; }
 .home-step-x:hover { background: var(--active, var(--hover)); color: var(--ink); }
 @media (hover: none) { .home-step-x { opacity: 1; } }
 

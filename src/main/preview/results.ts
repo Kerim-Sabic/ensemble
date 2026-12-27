@@ -508,6 +508,15 @@ export class Results {
     this.changing.set(id, t)
   }
 
+  /** The app made it anew itself (src/main/stay): the same thing, looked at again as it stands now. */
+  async remade(chatId: string, full: string): Promise<void> {
+    if (this.over || !this.host.folders(chatId)) return
+    await this.fill(chatId)
+    const s = this.store.of(chatId, { full })
+    if (s && this.store.stale(chatId, s.id, true)) this.tell(chatId)
+    else if (s) this.picture(chatId)
+  }
+
   /** An agent changed files: a running program is not what it was. It is opened again once the agent is done, not at every step. */
   private touch(chatId: string): void {
     if (!this.draw || this.touched.has(chatId)) return

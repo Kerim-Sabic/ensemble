@@ -34,7 +34,7 @@ export function stem(w: string): string {
 
 let groups: Map<string, string[][]> | null = null
 /** Words of the same meaning, without the word itself. */
-function same(s: string): string[] {
+export function same(s: string): string[] {
   if (!groups) {
     groups = new Map()
     for (const line of SAME.trim().split('\n')) {

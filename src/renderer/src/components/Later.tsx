@@ -12,13 +12,15 @@ import { BringKnowledge } from './cortex/BringKnowledge'
 import { useCortex } from './cortex/cortexStore'
 import { CortexSearch } from './cortex/Search'
 import { DeliverablesDialog } from './DeliverablesDialog'
-import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './Dialogs'
+import { ConfirmDialog, SettingsDialog, ShortcutsDialog, Toasts } from './Dialogs'
+import { Palette } from './find/Palette'
 import { FolderDialog } from './FolderDialog'
 import { GrokBotDialog } from './GrokBotDialog'
 import { ImportDialog } from './ImportDialog'
 import { DiffDialog, TaskDialog } from './Inspector'
 import { ReviewDialog } from './ReviewDialog'
 import { OutTray } from './safe/OutTray'
+import { WishList } from './wishes/WishList'
 import { FilmPlanner } from './studio/FilmPlanner'
 import { StudioDialog } from './studio/StudioDialog'
 import { WatchEditor } from './watches/WatchEditor'
@@ -35,6 +37,7 @@ export default function Later(): ReactElement | null {
       <WhatsNewDialog />
       <ImportDialog />
       <OutTray />
+      <WishList />
       <CortexSearch />
       <CortexImportPage />
       <WatchEditor />
