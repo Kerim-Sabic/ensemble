@@ -2327,6 +2327,7 @@ export class AgentSession implements RuntimeHost {
         expire: () => done({ decision: 'deny' }, 'expired'),
       })
       ask.signal.addEventListener('abort', () => this.host.dropAsk(requestId))
+      void ask.would?.then((would) => { if (would && this.openAsks.has(requestId)) this.patch(itemId, { would }) })
     })
   }
 

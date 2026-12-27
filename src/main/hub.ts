@@ -96,6 +96,7 @@ import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { KeptCopies } from './safe/kept'
 import { beforeTool, SafeGuard } from './safe/guard'
+import { rehearser, rehearseWorkerFile } from './safe/rehearse'
 import { changeFilesTool, finishEdits, type Change } from './safe/edits'
 import { editRules } from './engine/shell-rights'
 import { Outbox } from './safe/outbox'
@@ -1169,6 +1170,7 @@ export class Hub implements SessionHost {
       keep: () => this.settings.keepFolders || [],
       undoOn: () => this.settings.keepUndo !== false,
       ask: async (who, ask) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.askPermission(ask) ?? { decision: 'deny' },
+      rehearse: rehearser({ dataDir: this.dataDir, workerFile: rehearseWorkerFile }),
       about: (chatId, file) => this.duo.about(chatId, file),
     })
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and

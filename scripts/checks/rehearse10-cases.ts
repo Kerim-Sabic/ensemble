@@ -148,7 +148,7 @@ export const TWENTY: Case[] = [
       plainShop(at)
       put(path.join(at, 'notes'), { 'a.md': '1\n', 'b.md': '2\n', 'c.md': '3\n', '.hidden.md': '4\n', 'D.MD': '5\n', 'keep.txt': '6\n', 'old/1.txt': '7\n', 'old/2.txt': '8\n', 'old/deep/3.txt': '9\n' })
     },
-    is: { deleted: 5, only: 5 }, says: 'Deletes 5 files that only you have.',
+    is: { deleted: 5, only: 5 }, says: `Deletes 5 files that only you have.${BACK}`,
   },
   {
     name: '07 found by name', shell: 'sh', command: 'find ../logs -name "*.log" -delete',

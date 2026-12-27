@@ -12,6 +12,7 @@ import { SafeGuard } from '../../src/main/safe/guard'
 import { KeptCopies } from '../../src/main/safe/kept'
 import { Outbox } from '../../src/main/safe/outbox'
 import { rehearser } from '../../src/main/safe/rehearse'
+import { trial } from '../../src/main/safe/rehearse/play'
 import type { Ctx } from './ctx'
 import { ME, TWENTY, git, type Case, type Truth } from './rehearse10-cases'
 
@@ -64,8 +65,8 @@ const stores = (files: string[], at: string): string[] => {
   return out
 }
 async function look(at: string): Promise<World> {
-  const own = (r: string): boolean => /^(?:data|bin|kept)$/.test(r)
-  const files = picture(at, (r) => own(r) && r !== 'data' ? true : isGit(r))
+  const own = (r: string): boolean => r === 'app'
+  const files = picture(at, (r) => own(r) || isGit(r))
   const commits = new Map<string, Map<string, string>>()
   for (const s of stores([], at)) {
     const dir = path.join(at, s)
@@ -134,7 +135,7 @@ async function measure(at: string, was: World, bytes: Map<string, Buffer>, want:
   return { truth, lost, lostCommits }
 }
 
-export interface Played { name: string; command: string; said?: string; asked: number; ms: number; askedMs: number; truth: Truth; untouched: boolean; same: boolean; back?: string; log: string }
+export interface Played { name: string; command: string; said?: string; asked: number; ms: number; askedMs: number; truth: Truth; untouched: boolean; same: boolean; back?: string; why?: string; log: string }
 
 export async function play(c: Case, at: string): Promise<Played> {
   await c.make(at)
@@ -142,6 +143,7 @@ export async function play(c: Case, at: string): Promise<Played> {
   const data = path.join(at, 'app')
   fs.mkdirSync(data, { recursive: true })
   const kept = new KeptCopies(data)
+  let why: string | undefined
   const tray = new Outbox({ dataDir: data } as ConstructorParameters<typeof Outbox>[0])
   const was = await look(at)
   const bytes = new Map([...was.files.keys()].map((f) => [f, fs.existsSync(path.join(at, f)) && !fs.lstatSync(path.join(at, f)).isSymbolicLink() ? fs.readFileSync(path.join(at, f)) : Buffer.alloc(0)]))
@@ -155,7 +157,7 @@ export async function play(c: Case, at: string): Promise<Played> {
   const start = Date.now()
   const host = (rehearse: boolean, answer: (a: PermissionAsk) => Promise<string>): SafeGuard => new SafeGuard({
     dataDir: data, home: path.join(at, 'home'), outbox: tray, kept, place: () => ({ cwd: shop, own: [shop], since: Date.now() + 60_000 }), asked: () => 'Make the shop nicer', steps: () => [], keep: () => [],
-    undoOn: () => true, temp: [path.join(at, 'temp')], ...(rehearse ? { rehearse: rehearser({ dataDir: data }) } : {}), ask: async (_w, a) => ({ decision: await answer(a) }),
+    undoOn: () => true, temp: [path.join(at, 'temp')], ...(rehearse ? { rehearse: rehearser({ dataDir: data, trial, told: (t) => { why = t.why } }) } : {}), ask: async (_w, a) => ({ decision: await answer(a) }),
   })
   const who = { chatId: 'c', agentId: 'a', accountId: 'x', name: 'Claude' }
   const call = { tool: c.shell === 'ps' ? 'PowerShell' : 'Bash', input: { command: c.command }, shell: c.shell, signal: new AbortController().signal }
@@ -182,14 +184,20 @@ export async function play(c: Case, at: string): Promise<Played> {
       const full = path.join(at, file)
       const copy = kept.view().find((k) => path.resolve(k.path).toLowerCase() === path.resolve(full).toLowerCase())
       if (copy) kept.putBack(copy.id)
-      else await git(path.dirname(full), 'checkout', 'HEAD', '--', path.basename(full)).catch(() => '')
+      else {
+        let from = path.dirname(full)
+        while (!fs.existsSync(from)) from = path.dirname(from)
+        await git(from, 'checkout', 'HEAD', '--', path.relative(from, full).replace(/\\/g, '/')).catch(() => '')
+      }
       if (!fs.existsSync(full) || !fs.readFileSync(full).equals(b)) bad.push(file)
     }
     if (lostCommits.length) { const here = (await git(shop, 'rev-list', '--all')).split('\n'); bad.push(...lostCommits.filter((x) => !here.includes(x))) }
     back = bad.length ? `not back: ${bad.slice(0, 5).join(', ')}` : 'all back'
   }
-  return { name: c.name, command: c.command, said, asked: asks.length, ms, askedMs, truth, untouched, same, back, log: `${r.code} ${r.out.slice(0, 300)}` }
+  return { name: c.name, command: c.command, said, asked: asks.length, ms, askedMs, truth, untouched, same, back, why, log: `${r.code} ${r.out.slice(0, 300)}` }
 }
+
+const sorted = (t: Truth): Truth => Object.fromEntries(Object.entries(t).sort(([a], [b]) => (a < b ? -1 : 1))) as Truth
 
 /** Several worlds at a time: what takes long is starting Git, not work for this computer. */
 export async function each<T, R>(list: T[], n: number, does: (x: T, i: number) => Promise<R>): Promise<R[]> {
@@ -210,7 +218,7 @@ export async function rehearseTwenty(c: Ctx): Promise<void> {
     for (const [i, r] of results.entries()) {
       const want = list[i]
       same(`rehearse ${r.name}: said`, r.said, want.says)
-      same(`rehearse ${r.name}: what then happened is what was said`, r.truth, want.is)
+      same(`rehearse ${r.name}: what then happened is what was said`, sorted(r.truth), sorted(want.is))
       check(`rehearse ${r.name}: one question, as it was before, and the original was not touched`, r.asked === 1 && r.same && r.untouched, JSON.stringify([r.asked, r.same, r.untouched, r.log]))
       if (/Nothing is lost/.test(want.says)) same(`rehearse ${r.name}: all of it could be put back`, r.back, 'all back')
     }
