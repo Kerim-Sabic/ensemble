@@ -111,12 +111,12 @@ function PieceRow({ x, others }: { x: Piece; others: DiskView['others'] }) {
           <span className="min-w-0 truncate text-ink" title={x.at}>{x.name}</span>
           <span className="tabular shrink-0 text-[11.5px] text-ink-2">{sizeWords(x.bytes)}</span>
         </div>
-        <div className="mt-0.5 truncate text-[11.5px] text-ink-3" title={folder}>{x.changed ? `Last changed ${when(x.changed)} · ` : ''}{folder}</div>
+        <div className="mt-0.5 truncate text-[11.5px] text-ink-3" title={folder}>{x.stays ? `${x.stays} · ` : ''}{x.changed ? `Last changed ${when(x.changed)} · ` : ''}{folder}</div>
         {x.twin && <div className="mt-0.5 text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">Looks the same as {x.twin}</div>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <Button size="sm" variant="ghost" aria-label={`Show ${x.name} in its folder`} title="Show in its folder" onClick={() => void api.showInFolder(x.at)}><FolderOpen aria-hidden className="size-3.5" /></Button>
-        {x.offer && to && (
+        {x.offer && to && !x.folder && (
           <Button size="sm" variant="ghost" disabled={!!busy} aria-label={`Move ${x.name} to ${to.name}`} onClick={() => void act('move', () => api.storageMove(x.id, to.at))}>
             {busy === 'move' ? <Spinner className="size-3" /> : <ArrowRight aria-hidden className="size-3.5" />} {busy === 'move' ? 'Moving…' : `To ${to.name}`}
           </Button>
@@ -133,7 +133,8 @@ function PieceRow({ x, others }: { x: Piece; others: DiskView['others'] }) {
 
 /** One pile: a sentence, and behind it what it is made of. */
 function PileRow({ p, others }: { p: Pile; others: DiskView['others'] }) {
-  const [open, setOpen] = useState(false)
+  // What can be let go early is what somebody came for.
+  const [open, setOpen] = useState(p.cls === 'ours')
   const words = (
     <span className="min-w-0 flex-1">
       <span className="flex items-baseline gap-2 text-[13px]">

@@ -75,10 +75,11 @@ function Piece({ info, p, act, busy }: { info: DuoInfo; p: PieceView; act(id: st
             {p.files.length > 60 && <li className="px-2.5 py-1.5 text-[11.5px] text-ink-3">and {p.files.length - 60} more files</li>}
           </ul>
           {!!p.with?.length && fresh && <p className="text-[12px] text-ink-3">It stands on {namesOf(p.with.map((t) => `"${t}"`))}, which comes with it.</p>}
-          {!!p.starts?.length && fresh && (
+          {!!p.without?.length && fresh && <p className="text-[12px] text-ink-3">It was made on top of {namesOf(p.without.map((t) => `"${t}"`))}, which you turned down. That stays out{p.stays?.length ? `, with ${namesOf(p.stays.slice(0, 3))}` : ''}.</p>}
+          {(p.starts?.length || 0) > (p.stays?.length || 0) && fresh && (
             <p className="flex gap-1.5 text-[12px] leading-snug text-ink-2">
               <TriangleAlert className="mt-0.5 size-3 shrink-0 text-warn" />
-              <span className="min-w-0 break-words">Can start or steer something on your computer later: {p.starts.slice(0, 4).join(', ')}. Read it first.</span>
+              <span className="min-w-0 break-words">Can start or steer something on your computer later: {p.starts!.filter((x) => !p.stays?.includes(x)).slice(0, 4).join(', ')}. Read it first.</span>
             </p>
           )}
           {live && fresh && (
@@ -123,7 +124,9 @@ function Pieces({ info, act, busy }: { info: DuoInfo; act(id: string, run: () =>
       setTitle('')
       setHanding(false)
     })
-  const kinds = info.leftOut
+  const kinds = info.leftOut.filter((k) => k.why !== 'ignored')
+  const ignored = over(info) ? [] : info.leftOut.filter((k) => k.why === 'ignored')
+  const [all, setAll] = useState(false)
   return (
     <div className="space-y-3">
       {info.both.length > 0 && (
@@ -165,6 +168,22 @@ function Pieces({ info, act, busy }: { info: DuoInfo; act(id: string, run: () =>
               {kinds.length > 3 ? ` and ${kinds.length - 3} more` : ''}
             </p>
           )}
+        </div>
+      )}
+      {ignored.length > 0 && (
+        <div className="rounded-[11px] bg-surface px-3.5 py-2.5 text-[12.5px] leading-snug shadow-card">
+          <p className="text-ink-2">Git ignored {ignored.length === 1 ? 'this file' : `these ${ignored.length} files`} here and does not any more. {ignored.length === 1 ? 'It stays' : 'They stay'} on this computer unless you say otherwise.</p>
+          <ul className="mt-1">
+            {ignored.slice(0, all ? 200 : 4).map((k) => (
+              <li key={k.path} className="flex min-h-7 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={k.path}>{k.path}</span>
+                <button className="shrink-0 text-[12px] text-ink-3 hover:text-ink hover:underline" disabled={!!busy} onClick={() => act('letGo', () => api.space('letGo', info.chatId, k.path))}>
+                  May go along
+                </button>
+              </li>
+            ))}
+          </ul>
+          {ignored.length > 4 && !all && <button className="text-[12px] text-ink-3 hover:text-ink hover:underline" onClick={() => setAll(true)}>Show {Math.min(ignored.length, 200) - 4} more</button>}
         </div>
       )}
       {info.pieces.length === 0 ? (

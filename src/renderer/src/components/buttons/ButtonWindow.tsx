@@ -159,7 +159,7 @@ function Inside({ b }: { b: ButtonCard }) {
         <div className="kept-plan">
           <div className="kept-head">{busy ? 'At work' : 'What it does'}</div>
           <Steps b={b} />
-          {!busy && <p className="kept-safe">It puts the result in <b>{baseName(b.cwd)}</b> beside what is there. Nothing is written over, and nothing is sent anywhere.</p>}
+          {!busy && <p className="kept-safe">It puts the result in <b>{baseName(b.cwd)}</b> beside what is there. Nothing is written over, and {b.reaches?.length ? `its scripts reach only ${b.reaches.join(', ')}, which you allowed.` : 'its scripts reach no network.'}</p>}
           {!busy && (scripts
             ? <div className="kept-code">{scripts.map((s) => <details key={s.name}><summary>{s.name}</summary><pre>{s.text}</pre></details>)}</div>
             : <button type="button" className="kept-more" onClick={() => void api.buttonSteps(b.id).then(setScripts)}>Show the saved steps as they are</button>)}

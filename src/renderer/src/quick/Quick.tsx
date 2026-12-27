@@ -70,6 +70,8 @@ export function Quick() {
   const back = useRef(before)
   const [text, setText] = useState(before?.text || '')
   const typed = useRef(new Typed())
+  // What came back from the last time may have been pasted then. A short line is their own, as always.
+  useEffect(() => { if (before?.text) typed.current.add(before.text) }, [before])
   const [files, setFiles] = useState<Attachment[]>(before?.files || [])
   // A longer copied text the person asked to send along. Shorter ones go straight into the box.
   const [clip, setClip] = useState(before?.clip || '')
@@ -318,6 +320,7 @@ export function Quick() {
     box.current?.focus()
     if (!copied) return setNote('There is no text to paste. Something marked as private is left alone.')
     setNote('')
+    if (clipInline(copied)) typed.current.add(copied)
     if (clipInline(copied)) setText((t) => (t.trim() ? `${t.trimEnd()} ${copied}` : copied))
     else setClip(copied)
   }

@@ -13,7 +13,7 @@ export function keepPrompt(dir?: string): string {
 
 How a run works. The steps run in order in an empty work folder (their current directory). The app puts in.json there: {"<id of each ask>": value, "project": the project's folder, "out": a folder for results}. Files and folders in it are full paths. A result goes to out/ under the same path it has in the project (out/reports/may.html becomes reports/may.html); nothing in the project is changed by a script. Steps hand things on as files in the work folder.
 
-1. Scripts do everything that can be computed, looked up or put in form. They cost nothing. Programs you may start: ${PROGRAMS.join(', ')}, with what is installed here already. Take the form of the result (layout, wording, rounding, order) over exactly from what you made; put a template beside the script if that helps.
+1. Scripts do everything that can be computed, looked up or put in form. They cost nothing. A step starts one of ${PROGRAMS.join(', ')}, with what is installed here already. A script itself starts no other program, writes only in the work folder and reaches no network. git only reads (log, show, diff, status and the like), runs in the project's folder by itself, and what it prints lands in <step id>.txt; ffmpeg gets paths from the work folder only. If the job cannot be done without fetching something, name the addresses in "reaches": the person is asked about each. Take the form of the result (layout, wording, rounding, order) over exactly from what you made; put a template beside the script if that helps.
 2. An "ask" step is one small question to a model without tools, only where words or judgement are needed. It gets the files named in "about", at most ${BUTTON_LIMITS.material.toLocaleString('en')} characters in all, and its answer lands in <step id>.json with your fields. Give it exactly the facts it needs, worked out by a script before it (it may not use a number that is not in them), and tell it what you paid attention to. The app adds the rules for the answer's form. A field may also be a list or an object if you say so.
 3. The next input will differ. Think of what may be different: more or fewer rows, another order, capital letters in file names, umlauts, an empty line, a value of zero, a missing entry. Handle what has one clear answer. For everything else, and always when a value you need is missing or cannot be read, end the script with exit code 3 and one line on stderr: HAND OVER: <what is wrong, in one sentence for the person>. Never guess, never leave something out silently. If the result is right but the person should know something (a picture that could not be read and was left out), print a line NOTE: <one sentence>.
 4. Nothing of the first input is written into a script: names, dates, counts and titles come from the input, or follow from it. What the person must choose is an ask; what follows from another ask is worked out. Few asks are better than many.
@@ -29,7 +29,8 @@ button.json:
   {"id": "words", "kind": "ask", "says": "Writes the opening sentence", "prompt": "...", "about": ["facts.json"], "fields": {"opening": "one sentence of at most 25 words"}},
   {"id": "page", "kind": "script", "says": "Fills the page", "run": ["node", "page.mjs"]}
  ],
- "made": ["the results of the job you just did, as paths from the project's folder"]
+ "made": ["the results of the job you just did, as paths from the project's folder"],
+ "reaches": ["only if a script has to fetch something: api.example.com"]
 }
 At most ${BUTTON_LIMITS.asks} asks and ${BUTTON_LIMITS.steps} steps. "says" is read by the person: plain words, no file names. A date is written 2026-05-31.
 

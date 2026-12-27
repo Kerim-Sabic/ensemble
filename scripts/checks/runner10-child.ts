@@ -34,9 +34,13 @@ if (what === 'start') {
   // Never got that far: the end of it is the last step there is.
   setTimeout(() => { fs.writeSync(1, `steps ${n}\n`); process.kill(process.pid, 'SIGKILL') }, 2500)
 } else {
+  let since = 0
   const t = setInterval(() => {
     const all = [...s.runs['all'].values()]
     if (all.some((x) => !x.closed)) return
+    // It is over a moment before its agent is called: that is waited for, not taken for missing.
+    since ||= Date.now()
+    if (s.woken.length < all.length && Date.now() - since < 5000) return
     clearInterval(t)
     fs.writeSync(1, JSON.stringify(all.map((x) => ({ state: x.run.state, code: x.run.code, t: x.t, told: s.woken.length }))) + '\n')
     s.engine.dispose()
