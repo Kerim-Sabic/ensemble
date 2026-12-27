@@ -348,13 +348,14 @@ export class Join implements JoinPart {
     }
   }
 
-  private async filesOf(repo: string, from: string, to: string): Promise<string[]> {
+  /** Null: git could not say. */
+  private async filesOf(repo: string, from: string, to: string): Promise<string[] | null> {
     const r = await runGit(repo, ['diff', '--name-only', '--no-renames', '-z', from, to])
-    return r.ok ? r.out.split('\0').filter(Boolean) : []
+    return r.ok ? r.out.split('\0').filter(Boolean) : null
   }
 
-  private joined(job: Job, task: Task, sha: string, files: string[]): void {
-    if (!this.put(job.id, task.id, { state: 'joined', sha, files: files.slice(0, 400) }, { sha })) throw new Error('The join could not be written down.')
+  private joined(job: Job, task: Task, sha: string, files: string[] | null): void {
+    if (!this.put(job.id, task.id, { state: 'joined', sha, files: files?.slice(0, 400) }, { sha })) throw new Error('The join could not be written down.')
     this.io.step('noted')
     // One that came back red counts as what it was, not as what it became.
     if (this.green.delete(job.id) && !this.reds.has(`${job.id}:${task.id}`)) this.host.proven(task, true)
@@ -546,7 +547,7 @@ export class Join implements JoinPart {
         ? 'Your project folder has changes to the same files that are not saved in git yet. Commit them or put them aside, then press “Take it” again. Nothing was changed.'
         : `git refused it: ${said.trim().split('\n').filter(Boolean).pop() || 'no reason given'}`
     }
-    return (await this.filesOf(root, before, 'HEAD')).map((f) => path.join(root, f))
+    return ((await this.filesOf(root, before, 'HEAD')) ?? []).map((f) => path.join(root, f))
   }
 
   /** It is in: the tasks' copies count as merged, and the one the parts were put together in goes. */
