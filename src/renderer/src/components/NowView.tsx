@@ -18,7 +18,8 @@ import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
 import { NeedsYouList } from './NeedsYou'
 import { TimeLeft } from './live/TimeLeft'
-import { PaceLeft } from './pace/PaceLeft'
+import { useStanding } from '@/lib/standing'
+import { farShort, farWords } from '@shared/standing'
 import { openAway } from './away/state'
 import { InboxList, markAllDone } from './watches/InboxList'
 import { WatchList } from './watches/WatchList'
@@ -36,7 +37,7 @@ import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
 // "While you were away" opens from here. The views 'now' and 'inbox' are both this page, on the tab the address names.
 //
 // The headline says what needs the person before what runs. Nothing is said twice on Now: what needs you is in one
-// list at the top and not again in a chat's card; a chat at work has one card (who does what, how far the plan is, how much time is left); a chat that went quiet is one
+// list at the top and not again in a chat's card; a chat at work has one card (who does what, how far the plan is, what it waits for); a chat that went quiet is one
 // row; an account is one line with the allowance that is closest to running out, and its details open on a click.
 // The drawing of the network lives in the Team view.
 
@@ -147,7 +148,7 @@ const AgentLine = memo(function AgentLine({ chatId, account, lead, onOpen }: { c
 /** Past this many agents in one chat, the rest wait behind a button. */
 const MAX_LINES = 6
 
-/** One chat at work, said once: who does what, how far the plan is, and how much time is left. */
+/** One chat at work, said once: who does what, how far the plan is, and what it waits for. */
 function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Account[]; leadId: string | undefined; want?: Want }) {
   const openChat = useStore((s) => s.openChat)
   const setView = useStore((s) => s.setView)
@@ -180,15 +181,10 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
     const on = new Set(sig.split('|').filter(Boolean))
     return team.filter((a) => on.has(a.id))
   }, [sig, team])
-  const plan = useMemo(() => planFrom(leadItems), [leadItems])
-  const done = plan.filter((p) => p.status === 'completed').length
-  const current = plan.find((p) => p.status === 'in_progress')
+  const standing = useStanding(chat.id)
+  const far = standing?.far
   const open = tasks.filter((t) => t.status === 'running' || t.status === 'queued').length
-  const finished = tasks.filter((t) => t.status === 'done').length
   const [all, setAll] = useState(false)
-  // How far: the plan's steps when there is a plan, otherwise the tasks handed out.
-  const far = plan.length ? { done, of: plan.length, what: 'steps' } : tasks.length ? { done: finished, of: tasks.length, what: 'tasks' } : null
-
   const go = (accountId?: string, view: 'chat' | 'flow' = 'chat'): void => {
     // The teammate who waits for an OK opens with that very question in view.
     if (view === 'chat' && want?.kind === 'chat' && want.why === 'ok' && want.accountId === accountId) return goWant(want)
@@ -220,7 +216,6 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
           </div>
         </div>
         <TimeLeft chatId={chat.id} />
-        <span className="flex h-7 shrink-0 items-center text-[12px] empty:hidden"><PaceLeft chatId={chat.id} /></span>
         <Tip label="Who is doing what in this chat, as a drawing" side="top">
           <button onClick={() => go(undefined, 'flow')} className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
             Team
@@ -235,16 +230,18 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         )}
       </header>
 
+      {standing?.wait && <p className="mt-2 text-[12.5px] leading-snug text-ink-2" data-waits>{standing.wait.says}</p>}
+
       {far && (
         <div className="mt-2.5 flex items-center gap-3 text-[12px]" data-far>
           <span className="block h-[4px] w-[88px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
-            <span className="block h-full rounded-full bg-ok transition-[width] duration-500 ease-out" style={{ width: `${(100 * far.done) / Math.max(1, far.of)}%` }} />
+            <span className="block h-full rounded-full bg-ok transition-[width] duration-500 ease-out" style={{ width: `${(100 * far.done) / far.total}%` }} />
           </span>
-          <span className="tabular shrink-0 text-ink-2">
-            {far.done} of {far.of} {far.what}
+          <span className="tabular shrink-0 text-ink-2" title={farWords(far)}>
+            {farShort(far)}
           </span>
-          {current && <span className="min-w-0 truncate text-ink-3">{current.active || current.text}</span>}
-          {plan.length > 0 && open > 0 && (
+          {far.now && <span className="min-w-0 truncate text-ink-3">{far.now}</span>}
+          {far.of === 'steps' && open > 0 && (
             <span className="tabular ml-auto shrink-0 text-ink-4">
               {open} {open === 1 ? 'task' : 'tasks'} out
             </span>
