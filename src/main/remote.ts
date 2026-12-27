@@ -4,7 +4,6 @@
 // things it may do: read chats, send a message, stop, answer an approval or a question, pick up
 // work that was cut short, and start a chat in a folder that already has chats. Permission levels,
 // accounts, settings, connectors and computer control cannot be reached from here at all.
-import { type Meant, meantWords } from '@shared/meant'
 import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
@@ -152,8 +151,6 @@ interface Sink {
   end(): void
 }
 
-const understood = (m: Meant): string => `${m.was ? 'You meant' : 'Understood as'} ${meantWords(m)}`
-
 /** One piece of a chat as the phone shows it. Short keys: it travels over Wi-Fi a lot. */
 export interface RemoteRow {
   id: string
@@ -161,8 +158,6 @@ export interface RemoteRow {
   k: 'user' | 'assistant' | 'step' | 'approval' | 'question' | 'notice' | 'fork'
   ts: number
   text?: string
-  /** How the lead understood it, in a line (shared/meant.ts). */
-  und?: string
   /** Whose row it is, when it is not the lead's. */
   who?: string
   /** streaming, queued, running, done, error, pending, allowed, denied, answered, expired, info, warn */
@@ -1091,7 +1086,7 @@ export class RemoteServer {
     const base = { id: it.id, ts: it.ts, ...(who ? { who } : {}) }
     switch (it.kind) {
       case 'user':
-        return it.withdrawn ? null : { ...base, k: 'user', text: clip(it.text, REMOTE_LIMITS.text), st: it.queued ? 'queued' : undefined, ...(it.meant ? { und: understood(it.meant) } : {}) }
+        return it.withdrawn ? null : { ...base, k: 'user', text: clip(it.text, REMOTE_LIMITS.text), st: it.queued ? 'queued' : undefined }
       case 'assistant':
         return { ...base, k: 'assistant', text: clip(this.words(chatId, it.text), 30_000), st: it.streaming ? 'streaming' : undefined }
       case 'tool':
@@ -1344,7 +1339,6 @@ export class RemoteServer {
           const it = this.hub.openChat(ev.chatId).items[ev.accountId]?.find((i) => i.id === ev.id)
           if (it?.kind === 'assistant' && /`{3}|~{3}/.test(it.text)) patch.text = clip(this.words(ev.chatId, it.text), 30_000)
         }
-        if (ev.patch.meant) patch.und = understood(ev.patch.meant as Meant)
         if (typeof ev.patch.picked === 'number') Object.assign(patch, { now: ev.patch.picked, st: 'picked' })
         if ('streaming' in ev.patch) patch.st = ev.patch.streaming ? 'streaming' : ''
         if ('queued' in ev.patch) patch.st = ev.patch.queued ? 'queued' : ''

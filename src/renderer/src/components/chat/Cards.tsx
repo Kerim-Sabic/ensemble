@@ -43,7 +43,6 @@ import { CutAskList } from './CutAsk'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
 import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
 import { NotedLine } from '../memory/NotedLine'
-import { MeantLine } from './MeantLine'
 import './rows.css'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
@@ -159,7 +158,6 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
           </div>
         </div>
       )}
-      {item.meant && chatId && !waiting && <MeantLine chatId={chatId} itemId={item.id} meant={item.meant} />}
       {!!item.along?.length && <WentAlong lines={item.along} />}
       {!!item.readyBy && (
         <div className="mt-1 flex items-center gap-1 text-[11.5px] text-ink-3" data-ready-by>

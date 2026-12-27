@@ -300,7 +300,6 @@ const METHODS = [
   'deleteMemory',
   'forgetMemory',
   'undoMemory',
-  'changeMeant',
   'decideMemory',
   'toldMemory',
   'memoryCore',
