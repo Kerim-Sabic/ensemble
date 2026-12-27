@@ -172,7 +172,7 @@ const Row = memo(function Row({
     case 'ask':
       return <AskCard item={it} onOpen={onOpen} />
     case 'permission':
-      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <Waiting item={it}><PermissionCard item={it} /></Waiting>
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <Waiting item={it}><PermissionCard item={it} chatId={chatId} about /></Waiting>
     case 'signin':
       return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <Waiting item={it}><SignInCard item={it} chatId={chatId} accountId={accountId} /></Waiting>
     case 'question':

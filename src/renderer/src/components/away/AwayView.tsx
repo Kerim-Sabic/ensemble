@@ -423,7 +423,7 @@ function Pending({ want, accountId, itemId }: { want: Extract<Want, { kind: 'cha
           <Orb account={asker} size={15} /> {asker?.name || 'A teammate'} asks
         </p>
       )}
-      {item.kind === 'permission' ? <PermissionCard item={item as Of<'permission'>} /> : <QuestionCard item={item as Of<'question'>} accountId={accountId} />}
+      {item.kind === 'permission' ? <PermissionCard item={item as Of<'permission'>} chatId={want.chatId} about /> : <QuestionCard item={item as Of<'question'>} accountId={accountId} />}
     </div>
   )
 }

@@ -1,0 +1,14 @@
+/* An approval in words (AskWords.tsx): who, what will happen, what goes with it, and the call itself. */
+.ask-row { container: ask-card / inline-size; min-width: 0; flex: 1; }
+.ask-both { display: flex; gap: 18px; align-items: flex-start; }
+.ask-words { min-width: 0; flex: 1; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+.ask-who { color: var(--ink-2); }
+.ask-says { font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: -0.005em; color: var(--ink); overflow-wrap: anywhere; }
+.ask-note, .ask-why { margin-top: 4px; overflow-wrap: anywhere; }
+.ask-open { display: inline-flex; align-items: center; gap: 4px; margin-top: 9px; font-size: 12px; font-weight: 550; color: var(--ink-2); }
+.ask-open:hover { color: var(--ink); }
+.ask-open svg { color: var(--ink-3); transition: transform 0.2s; }
+.ask-exact { max-height: 260px; overflow: auto; margin-top: 7px; padding: 8px 12px; border-radius: 9px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-family: var(--font-mono); font-size: 12px; line-height: 1.55; font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.ask-thing { flex: none; width: 148px; }
+.ask-thing figcaption { overflow: hidden; margin-top: 5px; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink-2); }
+@container ask-card (max-width: 400px) { .ask-thing { display: none; } }

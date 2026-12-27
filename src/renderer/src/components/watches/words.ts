@@ -195,7 +195,12 @@ export function answersOf(i: InboxItem): { yes: string; no: string } | null {
 }
 
 /** What an item says first, and what under it. A request without a line of its own says what it asks, not that it asks. */
-export const headOf = (i: InboxItem): { head: string; body: string } => (i.title === ASKS_OK && i.body ? { head: i.body, body: '' } : { head: i.title, body: i.body })
+export function headOf(i: InboxItem): { head: string; body: string } {
+  if (i.title !== ASKS_OK || !i.body) return { head: i.title, body: i.body }
+  // What will happen, when the app is sure of it; who asks and why under it.
+  const call = i.approval?.call
+  return call?.says ? { head: call.says, body: [call.note, i.body].filter(Boolean).join('\n') } : { head: i.body, body: '' }
+}
 
 /** When an approval lapses: "Lapses in 38 min", "Lapses at 18:30", "Lapsed". */
 export function lapseLine(expiresAt: number | undefined, now = Date.now()): string | null {

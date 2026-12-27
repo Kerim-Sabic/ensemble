@@ -902,6 +902,7 @@ export class Hub implements SessionHost {
       busy: () => [...this.sessions.values()].some((x) => x.busy && !x.chat.watchId),
       handTo: (w, title, body, accountId) => this.watchHand(w, title, body, accountId),
       teamBusy: () => this.watchTeamBusy(),
+      cwdOf: (id) => this.chats.get(id)?.cwd,
       github: new Github(host.demo),
       ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
     })

@@ -142,7 +142,7 @@ function NeedHere({ want, front }: { want: Want; /** With the thing it is about 
   const item = useStore((s) => (pending ? s.items[agentKey(chatId, accountId)]?.find((i) => i.id === itemId) : undefined))
   // Its place is kept while the chat is read, so that nothing under it moves.
   const waits = !!chatId && !loaded
-  const card = item?.kind === 'permission' ? <PermissionCard item={item} /> : item?.kind === 'question' ? <QuestionCard item={item} accountId={accountId} /> : null
+  const card = item?.kind === 'permission' ? <PermissionCard item={item} chatId={chatId} about={!front} /> : item?.kind === 'question' ? <QuestionCard item={item} accountId={accountId} /> : null
   return (
     <>
       <NeedsYouRow want={want} dense named={(waits || !!card) && !(want.kind === 'chat' && want.more)} />

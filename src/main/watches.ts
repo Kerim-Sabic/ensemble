@@ -76,6 +76,8 @@ export interface WatchHost {
   handTo(w: Watch, title: string, body: string, accountId: string): Promise<string | undefined>
   /** A team chat a watch started is still working: watches hand over one at a time, so the next finding is told, not handed. */
   teamBusy?(): boolean
+  /** The folder of a chat, for what an approval in it is about (src/shared/plain-ask.ts). */
+  cwdOf?(chatId: string): string | undefined
   /** GitHub, read only (src/main/github.ts). */
   github: { list(q: { cwd?: string | null; address?: string | null }): Promise<GhList> }
   /** Overrides for the demo and the checks. */
@@ -686,7 +688,8 @@ export class Watches {
     if (!this.started) return
     if (ev.type === 'item' && ev.item.kind === 'permission') {
       const ref = `perm:${ev.item.id}`
-      const call = callOf(ev.item)
+      const root = this.host.cwdOf?.(ev.chatId)
+      const call = callOf(ev.item, root ? [root] : [])
       if (ev.item.status === 'pending' && ev.item.toolName === OPERATOR_TOOL)
         // An Operator approval: what will happen, where, the exact action, and when it lapses.
         this.add({ kind: 'needs-you', ref, chatId: ev.chatId, approval: { chatId: ev.chatId, requestId: ev.item.requestId }, ...operatorInboxWords(ev.item) })

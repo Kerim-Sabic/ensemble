@@ -155,6 +155,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .card .who { font-size: 12.5px; color: var(--ink-3); margin-bottom: 2px; }
 .card .what { font-weight: 600; }
 .card .detail { margin-top: 4px; font-size: 13.5px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow: auto; }
+.card .show { min-height: 44px; padding: 0 2px; font-size: 13.5px; font-weight: 550; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 .card .acts { display: flex; gap: 8px; margin-top: 12px; }
 .card .acts button { flex: 1; min-height: 46px; border-radius: 12px; font-weight: 600; background: var(--surface-3); }
 .card .acts .go { background: var(--ink); color: var(--inverse); }
@@ -459,9 +460,23 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
   const until = (ts) => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
   // What it would do, exactly: nobody says yes to something this page does not show. False when it does not all fit here.
+  // Where the words above it say all of it (the app knows every part of the call), it is one press away.
   function exact(card, call) {
     if (!call || !call.text) return true
-    card.append(el('div', 'opblock call', call.text))
+    const box = el('div', 'opblock call', call.text)
+    if (call.says) {
+      const show = el('button', 'show', 'Show exactly what it does')
+      show.setAttribute('aria-expanded', 'false')
+      box.hidden = true
+      show.addEventListener('click', () => {
+        box.hidden = !box.hidden
+        show.setAttribute('aria-expanded', String(!box.hidden))
+        show.textContent = box.hidden ? 'Show exactly what it does' : 'Hide it'
+      })
+      card.append(show, box)
+      return true
+    }
+    card.append(el('div', 'detail', 'Ensemble cannot tell for sure what this does. Word for word:'), box)
     if (!call.cut) return true
     card.append(el('div', 'done', 'It is longer than fits here. Open it at the computer to allow it.'))
     return false
@@ -470,7 +485,9 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
   function inboxCard(it) {
     const card = el('div', 'card')
     if (it.approval && it.approval.chatId) card.append(aboutOf(it.approval.chatId))
-    card.append(el('div', 'what', it.title))
+    const says = it.approval && it.approval.call && it.approval.call.says
+    card.append(el('div', 'what', says || it.title))
+    if (says && it.approval.call.note) card.append(el('div', 'detail', it.approval.call.note))
     const op = it.operator
     if (op) {
       // An Operator approval, in parts: where and for which errand, the exact action, and when it lapses.
@@ -818,10 +835,16 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 
   function approval(r) {
     const card = el('div', 'card')
+    const waits = r.st === 'pending' && !(r.exp && r.exp < Date.now())
+    const says = waits && r.call && r.call.says
     if (r.who) card.append(el('div', 'who', `${r.who} asks`))
-    if (r.st === 'pending' && !(r.exp && r.exp < Date.now())) card.append(aboutOf(current))
-    card.append(el('div', 'what', r.text))
-    if (r.detail) card.append(el('div', 'detail', r.detail))
+    if (waits) card.append(aboutOf(current))
+    card.append(el('div', 'what', says || r.text))
+    if (says && r.call.note) card.append(el('div', 'detail', r.call.note))
+    // Not sure what it does: the call itself comes before anything the asker says about it.
+    const whole = waits ? exact(card, r.call) : true
+    if (waits && r.sends) card.append(el('div', 'detail', 'This is what it would send, word for word:'), el('div', 'opblock call', r.sends))
+    if (r.detail) card.append(el('div', 'detail', waits && r.call && !r.risk ? `Its reason: ${r.detail}` : r.detail))
     // Asked in a run nobody is watching: why, line by line, and until when it waits.
     if (Array.isArray(r.risk)) for (const line of r.risk) card.append(el('div', 'detail', `• ${line}`))
     const lapsed = r.exp && r.exp < Date.now()
@@ -830,7 +853,6 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       return card
     }
     if (r.exp) card.append(el('div', 'done', `Waits for your answer until ${until(r.exp)}. Asked while nobody was watching, so it covers this one step only.`))
-    const whole = exact(card, r.call)
     const acts = el('div', 'acts')
     const deny = el('button', '', 'Don’t allow')
     const allow = el('button', 'go', 'Allow')

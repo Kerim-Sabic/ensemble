@@ -13,12 +13,13 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Account, AgentState, Bootstrap, Chat, ChatSnapshot, HubEvent, Item, PermissionDecision, RemoteDevice, RemoteInfo, SendRequest } from '@shared/types'
 import type { Thing } from '@shared/thing'
 import { goalLine } from '@shared/auto'
-import { purposeOf, toolLine } from '@shared/tools'
+import { isHandsTool, purposeOf, toolLine } from '@shared/tools'
 import { readJson, uid, writeJson } from './util'
 import { RelayLink, type TunnelHost } from './relay'
 import { Pusher, validSubscription, type PushKind, type PushSubscription } from './push'
 import { Tailscale } from './tailscale'
-import { callOf, type InboxItem } from '@shared/watches'
+import { OPERATOR_TOOL } from '@shared/operator-ui'
+import { callOf, type ApprovalCall, type InboxItem } from '@shared/watches'
 import type { RemoteReach, RemoteReachPatch } from '@shared/types'
 import type { Sealer } from './connectors'
 
@@ -160,8 +161,10 @@ export interface RemoteRow {
   /** An approval asked by the guard in a run nobody is watching: when it lapses, and why it asks (a line each). */
   exp?: number
   risk?: string[]
-  /** The command or the file, exactly. `cut`: how much of it did not fit, and then it is answered at the computer. */
-  call?: { text: string; cut?: number }
+  /** The command or the file, exactly. `cut`: how much of it did not fit, and then it is answered at the computer. `says`: what it does, when the app is sure. */
+  call?: ApprovalCall
+  /** What another tool would be sent (a service, a page), so that nobody says yes to a name alone. */
+  sends?: string
   questions?: { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[]
 }
 
@@ -1050,7 +1053,7 @@ export class RemoteServer {
   }
 
   /** One transcript row as the phone shows it, or null for what it leaves out (thinking, bookkeeping). */
-  private row(it: Item, who?: string): RemoteRow | null {
+  private row(it: Item, who?: string, cwd?: string): RemoteRow | null {
     const base = { id: it.id, ts: it.ts, ...(who ? { who } : {}) }
     switch (it.kind) {
       case 'user':
@@ -1076,7 +1079,7 @@ export class RemoteServer {
           k: 'approval',
           text: clip(it.title, 300),
           detail: clip(it.detail || purposeOf(it.input), 600) || undefined,
-          ...(it.status === 'pending' ? { call: callOf(it) } : {}),
+          ...(it.status === 'pending' ? this.asked(it, cwd) : {}),
           requestId: it.requestId,
           st: it.status === 'always' ? 'allowed' : it.status,
           ...(it.unattended && typeof it.expiresAt === 'number' ? { exp: it.expiresAt } : {}),
@@ -1089,6 +1092,14 @@ export class RemoteServer {
       default:
         return null
     }
+  }
+
+  /** What a request would do, for the phone: its command or file, or else everything the tool would be sent. */
+  private asked(it: Extract<Item, { kind: 'permission' }>, cwd?: string): Pick<RemoteRow, 'call' | 'sends'> {
+    const call = callOf(it, cwd ? [cwd] : [])
+    if (call || isHandsTool(it.toolName) || it.toolName === OPERATOR_TOOL) return { call }
+    const all = callOf({ ...it, unattended: true })
+    return all ? { sends: `${clip(all.text, 1_500)}${all.cut || all.text.length > 1_500 ? '\nThe rest is at the computer.' : ''}` } : {}
   }
 
   private names: { at: number; map: Map<string, string> } | null = null
@@ -1134,7 +1145,7 @@ export class RemoteServer {
     const snap = this.hub.openChat(chat.id)
     const rows: RemoteRow[] = []
     for (const it of (lead && snap.items[lead.id]) || []) {
-      const r = this.row(it)
+      const r = this.row(it, undefined, chat.cwd)
       if (r) rows.push(r)
     }
     // Cards from teammates: an approval or a question can come from anyone on the team.
@@ -1144,7 +1155,7 @@ export class RemoteServer {
         if ((it.kind !== 'permission' && it.kind !== 'question') || it.status !== 'pending') continue
         open.add(it.id)
         if (who === lead?.id) continue
-        const r = this.row(it, this.nameOf(who))
+        const r = this.row(it, this.nameOf(who), chat.cwd)
         if (r) rows.push(r)
       }
     }
@@ -1270,7 +1281,7 @@ export class RemoteServer {
           this.push(null, { t: 'chat', chat: this.summary(chat) })
         }
         if (!lead && !ask) return
-        const r = this.row(it, lead ? undefined : this.nameOf(ev.accountId))
+        const r = this.row(it, lead ? undefined : this.nameOf(ev.accountId), chat.cwd)
         if (r) this.push(ev.chatId, { t: 'row', chatId: ev.chatId, row: r })
         return
       }

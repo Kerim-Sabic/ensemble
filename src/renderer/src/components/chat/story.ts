@@ -201,8 +201,9 @@ export function storyWords(s: { total: number; back: number; out: string[]; over
   const { total, back, out } = s
   if (!total) return s.over ? 'Waited for the team' : 'Waiting for the team'
   const parts = `${back} of ${total} parts`
+  const are = back === 1 ? 'is' : 'are'
   if (s.over) return total === 1 ? (back ? 'The part that was handed out came back' : 'The part that was handed out did not come back') : back === total ? `All ${total} parts came back` : `${parts} came back`
-  if (out.length) return back ? `${parts} are back, waiting for ${listed(out)}` : `Waiting for ${listed(out)}`
+  if (out.length) return back ? `${parts} ${are} back, waiting for ${listed(out)}` : `Waiting for ${listed(out)}`
   const goes = s.lead ? `, ${s.lead} ${total === 1 ? 'goes on with it' : 'is putting them together'}` : ''
-  return total === 1 ? `The part is back${goes}` : back === total ? `All ${total} parts are back${goes}` : `${parts} are back${goes}`
+  return total === 1 ? `The part is back${goes}` : back === total ? `All ${total} parts are back${goes}` : `${parts} ${are} back${goes}`
 }
