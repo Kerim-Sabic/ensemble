@@ -50,7 +50,7 @@ export function JobLine({ chatId }: { chatId: string }) {
     setChecks(found)
   })())
 
-  const done = !!job?.away && job.state === 'ready'
+  const done = job?.state === 'ready' && !!(job.away || job.result)
   const take = (): void => { if (job) act(press(api.jobTake(job.id))) }
   const paused = job?.state === 'paused'
   // Alt+Enter takes what is finished and sets going what stands still, wherever the person is in the chat.
@@ -80,7 +80,7 @@ export function JobLine({ chatId }: { chatId: string }) {
   }
 
   const plain = job && line(job, now, { act, leave, take, busy, wait: said ? '' : wait?.says || job.waiting?.what || '' })
-  const row: Row | null = list && (!plain || plain.quiet) ? { says: counted(list), buttons: plain?.buttons } : plain || null
+  const row: Row | null = list && (!plain || plain.quiet || list.state === 'ready') ? { says: counted(list), buttons: plain?.buttons } : plain || null
   const morning = chosen || (!!job?.away && (job.asides.length > 0 || job.log.length > 1))
   return (
     <div className="ws-side mx-auto w-full max-w-[780px] px-7">
@@ -134,6 +134,8 @@ function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void;
   // A question or an OK stands in the chat itself; a line that says so again is one too many, unless they come back to it.
   if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { title: 'Needs you.', says: o.wait, buttons: <>{back}{other}</> }
   if (job.away && job.state === 'ready') return { title: 'Finished.', says: waitsFor(job).length ? 'A few things were left for you.' : undefined, buttons: button('Take it', o.take, 'primary', 'Alt+Enter') }
+  // Work of several hands is in one result beside the project until this press, also when nobody was away.
+  if (job.state === 'ready' && job.result) return { title: 'Finished.', says: 'Your project changes when you take it.', buttons: button('Take it', o.take, 'primary', 'Alt+Enter') }
   if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? o.wait : 'You can leave. It goes on by itself.', buttons: back }
   if (job.state === 'working' && now - job.createdAt > SHORT) return { quiet: true, buttons: button('Hand it over', o.leave, 'ghost') }
   return null

@@ -185,7 +185,7 @@ import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
 import away10 from './away10'
-import { closed as runnerClosed, commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -425,6 +425,7 @@ export const CHECKS: [string, Checks][] = [
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],
+  ['runner10 hung: programs of others that give no answer', runnerHung],
   ['runner10 limits: heavy commands and agents wait for room', runnerLimits],
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],

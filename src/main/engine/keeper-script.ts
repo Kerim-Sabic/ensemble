@@ -20,6 +20,16 @@ chdir '/'; $SIG{HUP} = $SIG{INT} = $SIG{TERM} = 'IGNORE'; $SIG{PIPE} = 'IGNORE';
 sub slurp { my ($f) = @_; open(my $h, '<', $f) or return undef; binmode $h; local $/; my $t = <$h>; close $h; $t }
 sub ms { int(time() * 1000) }
 my ($mark, $child) = ('', 0);
+# When the command's keeper began, and what each program answered when it was asked for the mark.
+my ($since, %said, %mute) = (0);
+# A program that hangs, whoever's it is, answers only after seconds. So only what began after the command is asked, each
+# once, and one that gives no answer twice at most.
+sub marked {
+  my ($p) = @_; my $began = (stat "/proc/$p")[10] or return 0; return 0 if $began < $since;
+  my $who = "$p $began"; return $said{$who} if defined $said{$who}; return 0 if ($mute{$who} || 0) > 1;
+  my $e = slurp("/proc/$p/environ"); if (!defined $e || index($e, '=') < 0) { $mute{$who}++; return 0 }
+  return $said{$who} = index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 ? 1 : 0;
+}
 # Everything of the command: what carries its mark or is in a session of what does, and what those started (on Windows by
 # the system's own list, for programs that are not the shell's own).
 sub tree {
@@ -27,7 +37,7 @@ sub tree {
   if ($win) {
     opendir(my $d, '/proc') or return; my @all = grep { /^\d+$/ && $_ != $$ } readdir $d; closedir $d;
     my %of; for my $p (@all) { my $s = slurp("/proc/$p/sid"); next unless defined $s; chomp $s; $of{$p} = $s }
-    for my $p (keys %of) { my $e = slurp("/proc/$p/environ"); $sid{$of{$p}} = $in{$p} = 1 if defined $e && index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 }
+    for my $p (keys %of) { $sid{$of{$p}} = $in{$p} = 1 if !$sid{$of{$p}} && marked($p) }
     for my $p (keys %of) { $in{$p} = 1 if $sid{$of{$p}} }
     return keys %in;
   }
@@ -61,10 +71,14 @@ sub end_all {
 # The command's mark: every program it starts has it. A keeper that somebody else ended leaves the command running; the app
 # sends another then, only to clear up.
 ($mark) = $dir =~ m{([^/]+/[^/]+)$};
-if (delete $ENV{ENSEMBLE_RUN_SWEEP}) { end_all(); open(my $h, '>', "$dir/swept"); exit 0 }
+if (delete $ENV{ENSEMBLE_RUN_SWEEP}) {
+  # A clock may have been set a little meanwhile.
+  $since = int($1 / 1000) - 10 if (slurp("$dir/pid") || '') =~ /^1 \d+ (\d+)/;
+  end_all(); open(my $h, '>', "$dir/swept"); exit 0;
+}
 my $me = $win ? slurp("/proc/$$/winpid") : $$; chomp $me;
 sysopen(my $claim, "$dir/pid", O_CREAT | O_EXCL | O_WRONLY) or exit 3;
-syswrite $claim, "1 $me " . ms() . "\n"; close $claim;
+syswrite $claim, "1 $me " . ms() . "\n"; close $claim; $since = int(time()) - 10;
 my ($shell, $cwd, $hours, $alive, $first, $last) = split /\n/, slurp("$dir/spec");
 my $chunk = 1024 * 1024; $chunk = $first if $first < $chunk;
 

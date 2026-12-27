@@ -60,12 +60,59 @@ export default async function away10(c: Ctx): Promise<void> {
     await living(c, hub)
     await deciding(c, hub)
     await refusing(c, hub)
+    await idling(c, hub)
     await back(c, hub, dir)
   } finally {
     pace.wait = was.wait
     console.error = was.error
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }) } catch { /* a folder still held says nothing about what was checked */ }
   }
+}
+
+/** A goal of somebody who is away has nothing under way any more, whatever the reason: it goes on while work gets done. */
+async function idling(c: Ctx, hub: Hub): Promise<void> {
+  const r = room(hub, 'Nothing under way')
+  said(hub, r, 'Build the shop.')
+  await c.until('at work', () => !!r.program(r.lead)?.heard.length)
+  await hub.engine.api.jobHandOver(r.chat.id)
+  await c.until('it has a goal', () => r.chat.goal?.status === 'active')
+  const goal = r.chat.goal!
+  const auto = hub['auto'] as unknown as { due: Map<string, unknown>; adrift: Map<string, number>; check(): Promise<void>; tick(): void }
+  // Its reply ends and the look at it gets lost.
+  auto.check = async () => undefined
+  const heard = (): number => r.program(r.lead).heard.length
+  const quiet = async (): Promise<void> => {
+    r.program(r.lead).finish('That is how far it is.')
+    await c.until('nobody works', () => !hub['session'](r.chat, r.lead).busy)
+    auto.due.delete(goal.id)
+    auto.adrift.set(goal.id, 1)
+    auto.tick()
+    await wait(30)
+  }
+  const work = async (k: number): Promise<void> => {
+    hub['assign'](r.chat, r.lead, { to: r.mate.name, title: `Part ${k}`, brief: 'Build this part.', worktree: false })
+    const n = r.program(r.mate)?.heard.length || 0
+    await c.until('the mate has it', () => (r.program(r.mate)?.heard.length || 0) > n || hub.tasksOf(r.chat.id).some((x) => x.title === `Part ${k}` && x.status === 'running'))
+    r.program(r.lead).finish('It is being built.')
+    await c.until('the lead is free', () => !hub['session'](r.chat, r.lead).busy)
+    auto.tick()
+    const before = heard()
+    r.program(r.mate).finish('Outcome: done. It stands.')
+    await c.until('the lead has the report', () => heard() > before)
+  }
+  const went: boolean[] = []
+  for (let k = 0; k < 3; k++) {
+    if (k) await work(k)
+    const n = heard()
+    await quiet()
+    went.push(heard() > n && goal.status === 'active' && goal.round === 0)
+  }
+  c.same('away: a goal that falls idle goes on by itself, and again in the same round once the team has worked', went, [true, true, true])
+  const n = heard()
+  await quiet()
+  c.same('away: with nothing done in between it is paused and says so', [heard() - n, goal.status, r.job()?.waiting?.on], [0, 'paused', 'person'])
+  delete (auto as { check?: unknown }).check
+  hub.stop(r.chat.id)
 }
 
 function words({ same }: Ctx): void {

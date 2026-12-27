@@ -84,6 +84,8 @@ const MAX_LOG = 60
 const JUDGE_WAIT = 90_000
 /** How long an active goal may have nothing under way (and no check owed) before it is paused. */
 const ADRIFT_MS = 30_000
+/** A goal of somebody who is away is set going again this often in one round, each time only after work was done. */
+const SENT_BACK_MAX = 5
 /** How long a check that is owed may wait for the lead to be free before the app makes it itself. */
 const DUE_GRACE_MS = 3_000
 /** How long a check waits for teammates who are mid-reply without a task (answering a note, a loop's run) before it goes ahead. */
@@ -145,8 +147,8 @@ export class Autopilot {
   private idle = new Map<string, number>()
   /** Since when an active goal has had nothing under way, by goal id. */
   private adrift = new Map<string, number>()
-  /** The round in which a goal of somebody who is away was set going again after it had fallen idle. */
-  private sentBack = new Map<string, number>()
+  /** When a goal of somebody who is away was set going again after it had fallen idle: in which round, how often, and whether the team worked since. */
+  private sentBack = new Map<string, { round: number; times: number; worked: boolean }>()
   /** A round of work on the goal ended and its check has not been made yet, by goal id. */
   private due = new Map<string, Due>()
   /** The latest check started for each goal. A verdict from any earlier check is thrown away. */
@@ -362,6 +364,8 @@ export class Autopilot {
     const u = this.host.under ? this.host.under(chat, lead) : { tasks: this.host.out(chat, lead), agents: 0 }
     if (u.tasks > 0) {
       this.others.delete(goal.id)
+      const sent = this.sentBack.get(goal.id)
+      if (sent) sent.worked = true
       return 'team'
     }
     if (u.agents > 0) {
@@ -1324,9 +1328,12 @@ ${lines.join(' ')}
           }
         } else if (now - (this.adrift.get(goal.id) || now) > this.wait(ADRIFT_MS)) {
           this.adrift.delete(goal.id)
-          // Handed over: nobody is there to press Resume, so the lead is sent back to it, once in each round.
-          if (this.host.handedOver?.(chat) && this.sentBack.get(goal.id) !== goal.round) {
-            this.sentBack.set(goal.id, goal.round)
+          // Handed over: nobody is there to press Resume, so the lead is sent back to it. In the same round again only
+          // when the team worked since, and not for ever: a round can take hours, and one that does nothing ends here.
+          const last = this.sentBack.get(goal.id)
+          const sent = last?.round === goal.round ? last : null
+          if (this.host.handedOver?.(chat) && (!sent || (sent.worked && sent.times < SENT_BACK_MAX))) {
+            this.sentBack.set(goal.id, { round: goal.round, times: (sent?.times || 0) + 1, worked: false })
             this.sendResume(chat, goal, lead)
             continue
           }

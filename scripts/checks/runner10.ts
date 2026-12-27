@@ -167,6 +167,49 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   s.engine.dispose()
 }, c)
 
+/** A program stands still in the middle of what it did, as one that hangs, and gives no answer to anybody. */
+function hang(pids: number[]): void {
+  if (process.platform !== 'win32') return pids.forEach((pid) => process.kill(pid, 'SIGSTOP'))
+  const call = `$n = Add-Type -PassThru -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'; foreach ($p in ${pids.join(',')}) { [void]$n::NtSuspendProcess((Get-Process -Id $p).Handle) }`
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', call], { stdio: 'ignore' })
+}
+
+/** Shells of somebody else that hang, on a computer where many are open: a Stop is as quick as without them. */
+export const hung = (c: Ctx): Promise<void> => clean(async ({ check, same, until }) => {
+  const work = fresh('work')
+  const shell = findShell()!
+  const others: number[] = []
+  const more = (count: number): void => {
+    const next = Array.from({ length: count }, () => spawn(shell.perl, ['-e', 'sleep 300'], { stdio: 'ignore', windowsHide: true }).pid!)
+    others.push(...next)
+    // Each has to be a program of the shell's own by then.
+    execFileSync(shell.perl, ['-e', 'select undef, undef, undef, 1'])
+    hang(next)
+  }
+  try {
+    more(6)
+    // What began in the last seconds before a command is asked all the same.
+    await wait(11_000)
+    const s = small(fresh('data'), work)
+    const never = put(s, 'while true; do echo tick >> ticks.txt; sleep 0.2; done')
+    const twice = put(s, 'echo x >> twice.txt; [ $(wc -l < twice.txt) -ge 2 ] && exit 0; sleep 60', { again: true })
+    await until('both run', () => !!s.runs.get(never)!.pid && lines(path.join(work, 'ticks.txt')) > 0 && lines(path.join(work, 'twice.txt')) === 1, 20_000)
+    more(1)
+    const pid = s.runs.get(never)!.pid!
+    const began = Date.now()
+    s.runs.stop(never)
+    await until('it is gone', () => over(s, never) && !there(pid), 30_000)
+    const took = Date.now() - began
+    check('runner: Stop does not wait for programs of others that hang', took < 8000, `${took} ms`)
+    execFileSync('taskkill', ['/PID', String(s.runs.get(twice)!.pid), '/T', '/F'], { stdio: 'ignore' })
+    await until('it is noticed', () => over(s, twice), 40_000)
+    same('runner: nor does what is started again after it was cut off', [s.runs.get(twice)!.state, lines(path.join(work, 'twice.txt'))], ['ended', 2])
+    s.engine.dispose()
+  } finally {
+    for (const pid of others) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+  }
+}, c)
+
 export const limits = (c: Ctx): Promise<void> => clean(async ({ same, check, until }) => {
   const s = small(fresh('data'), fresh('work'))
   s.runs.computer.limits = { heavy: 2, agents: 3 }
