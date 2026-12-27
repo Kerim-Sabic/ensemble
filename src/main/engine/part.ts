@@ -227,6 +227,8 @@ export interface AwayPart extends EnginePart {
   goal(chat: Chat): void
   /** An agent asks the person something. */
   asked(chatId: string): void
+  /** The person allowed something from the list: the next request is shown to them, whatever the chat is set to. */
+  lets(chatId: string): boolean
   check(chatId: string): Promise<Check[]>
   pause(job: Job): Promise<JobReply>
   askOther(job: Job): Promise<JobReply>

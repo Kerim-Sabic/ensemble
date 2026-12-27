@@ -96,7 +96,7 @@ export function JobLine({ chatId }: { chatId: string }) {
                   {row.buttons}
                 </div>
               </div>
-              {morning && open && <div className="max-h-[38vh] overflow-y-auto border-t border-line px-3 py-3 [scrollbar-width:thin]"><JobMorning chatId={chatId} bare brief={chosen} /></div>}
+              {morning && open && <div className="max-h-[38vh] overflow-y-auto border-t border-line px-3 py-3"><JobMorning chatId={chatId} bare brief={chosen} /></div>}
             </section>
           </motion.div>
         )}

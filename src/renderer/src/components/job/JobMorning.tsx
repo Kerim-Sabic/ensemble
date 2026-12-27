@@ -54,7 +54,7 @@ function Decided({ aside: a, job, asks }: { aside: Aside; job: JobView; asks: bo
     setBusy(true)
     void press(api.jobAnswer(job.id, a.itemId, answer)).then((ok) => { if (ok) setEditing(false) }).finally(() => setBusy(false))
   }
-  const options = a.kind === 'permission' ? ['Allow', 'Do not do it'] : a.kind === 'signin' ? ['I have signed in', 'Leave it out'] : a.kind === 'fork' && a.how === 'set-aside' ? ['Do it', 'Leave it out'] : a.options
+  const options = a.kind === 'permission' ? ['Allow', 'Do not do it'] : a.kind === 'signin' ? ['I have signed in', 'Leave it out'] : a.kind === 'fork' && a.how === 'set-aside' ? ['Leave it out'] : a.options
   return (
     <li className="py-2">
       <div className="flex items-start gap-3">
@@ -66,7 +66,7 @@ function Decided({ aside: a, job, asks }: { aside: Aside; job: JobView; asks: bo
       {open && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {options?.filter((o) => o !== a.answer).map((o) => <Button key={o} size="sm" variant="soft" disabled={busy} onClick={() => say(o)}>{o}</Button>)}
-          {(!options || editing) && (
+          {(!options || editing || (asks && a.kind === 'fork')) && (
             <form className="flex min-w-[200px] flex-1 gap-1.5" onSubmit={(e) => { e.preventDefault(); if (text.trim()) say(text) }}>
               <input aria-label={`Your answer to: ${a.question}`} className={cn(inputClass, 'h-7 text-[12.5px]')} value={text} onChange={(e) => setText(e.target.value)} placeholder="Or say it in your own words" />
               <Button size="sm" type="submit" disabled={busy || !text.trim()}>Send</Button>

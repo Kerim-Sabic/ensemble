@@ -3898,9 +3898,11 @@ export class Hub implements SessionHost {
     return `${session.account.name}'s account has used up its allowance for the strongest model. Carrying on with ${label}.`
   }
 
+  answersItself(session: AgentSession): boolean {
+    return !!session.chat.youDecide && this.engine.on && !this.engine.away?.lets(session.chat.id)
+  }
+
   onAttention(session: AgentSession, what: string): void {
-    // "You decide": it is answered or set aside before anyone could read this.
-    if (session.chat.youDecide && this.engine.on) return
     if (this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(what, session.chat.title, { chatId: session.chat.id, accountId: session.account.id })
     }
@@ -10277,8 +10279,8 @@ ${task.brief}`.slice(0, 3000)
     this.saveChats()
     this.emit({ type: 'chat', chat })
     if (on) this.engine.asked(chatId)
-    // Those at work hear it now, the others with their next turn.
-    for (const s of this.sessionsOf(chatId)) if (s.busy && !s.account.spawned?.parallel) s.nudge(this.decide.note(chat))
+    // Those at work hear it now, the others with their next turn. The scripted team reads its turns word for word.
+    if (!this.host.demo || this.contextInDemo) for (const s of this.sessionsOf(chatId)) if (s.busy && !s.account.spawned?.parallel) s.nudge(this.decide.note(chat))
     return chat
   }
 

@@ -32,10 +32,10 @@ export function defaultFor(q: AskedOf): string | null {
 }
 
 /** Why it is that answer, in a few words for the list. */
-export function whyFor(q: AskedOf, answer: string): string {
+export function whyFor(q: AskedOf, answer: string, by: string): string {
   if (answer === OWN_CHOICE) return 'can be changed later'
   const o = q.options.find((x) => x.label === answer)
-  return o && RECOMMENDED.test(`${o.label} ${o.description || ''}`) ? 'the one they recommended' : 'their first suggestion, can be changed later'
+  return o && RECOMMENDED.test(`${o.label} ${o.description || ''}`) ? `${by} recommended it` : `the first ${by} named`
 }
 
 // ───────────── the person's own words ─────────────
@@ -323,5 +323,5 @@ export const ASK_AGAIN_NOTE = '<you-decide>\nThe person has taken "You decide" b
 export const GO_ON_NOTE = '<you-decide>\nYour reply ended by asking the person, who said "You decide": nobody answers. Choose the likeliest and easiest to change later yourself, go on, and finish. If it is one of the things that are not yours to decide, leave it and list it. If the work was finished and this was only an offer, do not do it: answer with one short line.\n</you-decide>'
 
 /** To an agent whose request the app turned down, in place of the person. */
-export const REFUSED_WORDS = 'This needs the person\'s OK, and they asked not to be asked. It was not allowed and is on their list. Look for another way that needs no permission, never a way around this one. If there is none, leave this step, finish everything else, and say at the end what is left for them.'
-export const NOT_YOURS = 'The person asked not to be asked, and this is not something to decide for them. If their own message already asked for exactly this, that is the answer. Otherwise leave it exactly as it is, finish everything else, and say at the end what is left for them.'
+export const REFUSED_WORDS = 'This needs the person\'s OK, and they asked not to be asked. It was not allowed and is on their list. Look for another way that needs no permission, never a way around this one. If there is none, leave this step and finish everything else. No need to list it again.'
+export const NOT_YOURS = 'The person asked not to be asked, and this is not something to decide for them. If their own message already asked for exactly this, that is the answer. Otherwise leave it exactly as it is and finish everything else. It is on their list already, so do not list it again.'

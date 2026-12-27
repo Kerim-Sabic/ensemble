@@ -44,12 +44,14 @@ class Stage {
   got: { who: string; text: string }[] = []
   /** Notices on the desktop. */
   told: string[] = []
+  /** Every state an agent was shown in. */
+  phases: string[] = []
   play: Play = async () => 'Fine.'
   constructor(readonly name: string) {}
   get dir(): string { return path.join(root, this.name, 'data') }
   async open(): Promise<void> {
     fs.mkdirSync(path.join(root, this.name, 'shop'), { recursive: true })
-    this.hub = new Hub({ dataDir: this.dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: (t: string, b: string) => void this.told.push(`${t} | ${b}`), emit: () => {}, engine: true })
+    this.hub = new Hub({ dataDir: this.dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: (t: string, b: string) => void this.told.push(`${t} | ${b}`), emit: (ev: { type: string; state?: { phase: string } }) => void (ev.type === 'agent' && this.phases.push(ev.state!.phase)), engine: true })
     this.hub.contextInDemo = true
     this.hub.buildRuntime = (s: AgentSession) => new Program(s, this)
     this.hub.updateSettings({ notifications: true, quickReplies: false })
@@ -128,6 +130,7 @@ export default async function decide10(c: Ctx): Promise<void> {
       let round = 0
       stage.got = []
       stage.told = []
+      stage.phases = []
       stage.play = async (s, _text, host) => {
         if (s.account.id !== lead) {
           answers[8] = await host.askQuestion([q('Publish the page now?', 'Yes', 'No')], never())
@@ -169,6 +172,7 @@ export default async function decide10(c: Ctx): Promise<void> {
       check(`${provider}: and what waits for them`, waits.length === 6 && waits.some((w) => w.includes('git push --force')) && waits.includes('Sign in to shop.example') && waits.includes('Put it on the live site'), JSON.stringify(waits))
       check(`${provider}: nothing is open, and no notice asked for them`, stage.asks(chat).length === 10 && stage.asks(chat).every((i) => i.status !== 'pending' && i.decided) && !stage.told.some((t) => /question|needs your|sign in|review|\bOK\b/.test(t)), `${stage.asks(chat).length} ${JSON.stringify(stage.told)}`)
       const leadRows = stage.hub['session'](chat, stage.hub.accounts.get(lead)!).items
+      check(`${provider}: nobody was ever shown as waiting for them`, stage.phases.length > 5 && !stage.phases.includes('waiting'))
       check(`${provider}: the lists are not in the replies`, !leadRows.some((i) => i.kind === 'assistant' && /```(?:chosen|left)/.test(i.text)))
       check(`${provider}: the lead reads what the teammate chose`, stage.got.some((g) => g.who === lead && g.text.includes('Chosen: Page width: 1100 px')))
       check(`${provider}: every agent was told`, stage.got.filter((g) => g.text.includes(DECIDE_NOTE)).map((g) => g.who).filter((x, i, l) => l.indexOf(x) === i).length === 2)
@@ -198,7 +202,7 @@ export default async function decide10(c: Ctx): Promise<void> {
     check('After their OK in the list the app asks them that once', await until(() => stage.asks(chat).some((i) => i.status === 'pending')))
     await sleep(60)
     const open = stage.asks(chat).find((i) => i.status === 'pending')
-    check('and that question is not taken from them', !!open)
+    check('and that question is not taken from them', !!open && stage.told.some((t) => /needs your OK/.test(t)))
     if (open) stage.hub.respondPermission(open.requestId, 'allow')
     await until(() => !!answer && stage.quiet(chat))
     same('It is done with their OK', (answer as { decision?: string })?.decision, 'allow')

@@ -96,9 +96,11 @@ function Decides({ chatId }: { chatId: string }) {
   const run = useStore((s) => s.run)
   if (!on) return null
   return (
-    <span role="status" data-decides className="flex min-w-0 shrink animate-fade-in items-center gap-0.5 pl-2 text-[12.5px] text-ink-3">
-      <span className="truncate" title="No questions in this chat. The team chooses, and lists what it chose.">
-        <span className="font-medium text-ink-2">You decide</span> is on{asks && ', but with this access every change waits for you'}
+    <span role="status" data-decides className="flex min-w-0 shrink-[0.2] animate-fade-in items-center pl-2 text-[12.5px] text-ink-3" title="No questions in this chat. The team chooses, and lists what it chose.">
+      {/* Without room for all of it, the second part goes to a line nobody sees, rather than being cut in the middle. */}
+      <span className="flex h-[18px] min-w-0 flex-wrap overflow-hidden leading-[18px] whitespace-nowrap">
+        <span className="font-medium text-ink-2">You decide</span>
+        <span className="whitespace-pre"> is on{asks && ', but with this access every change waits for you'}</span>
       </span>
       <button type="button" className="lp-quiet shrink-0 !px-1.5 underline decoration-line-2 underline-offset-[3px]" onClick={() => void run(api.setYouDecide(chatId, false))}>Turn off</button>
     </span>

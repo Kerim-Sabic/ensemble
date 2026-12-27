@@ -426,6 +426,10 @@ export class Away implements AwayPart {
 
   // ───────────── questions nobody answers ─────────────
 
+  lets(chatId: string): boolean {
+    return Date.now() - (this.allowed.get(chatId) || 0) < ALLOWED
+  }
+
   asked(chatId: string): void {
     setImmediate(() => { if (this.timer) this.answers(chatId) })
   }
@@ -442,7 +446,7 @@ export class Away implements AwayPart {
   private answerFor(chat: Chat, ask: AskNow, since: number, away: boolean): void {
     if (this.settling.has(ask.requestId)) return
     // They pressed Allow in the list a moment ago: that step is asked again, and this once it is theirs to answer.
-    if (ask.kind === 'permission' && !ask.about && Date.now() - (this.allowed.get(chat.id) || 0) < ALLOWED) {
+    if (ask.kind === 'permission' && !ask.about && this.lets(chat.id)) {
       this.allowed.delete(chat.id)
       this.settling.add(ask.requestId)
     }
@@ -459,7 +463,7 @@ export class Away implements AwayPart {
     if (!job) return
     const by = this.host.account(ask.agentId)?.name || 'A teammate'
     const answer = plan ? 'Carried out as written' : ask.about === 'parallel' ? 'Kept with one teammate' : safe ? choices.map((c) => (c.a === OWN_CHOICE ? 'Left to the team' : c.a!)).join(' · ') : undefined
-    const why = plan ? 'can be changed later' : !safe || ask.about ? undefined : choices.length === 1 ? whyFor(choices[0].q, choices[0].a!) : 'can be changed later'
+    const why = plan ? 'can be changed later' : !safe || ask.about ? undefined : choices.length === 1 ? whyFor(choices[0].q, choices[0].a!, by) : 'can be changed later'
     const aside: Aside = {
       at: Date.now(), question: plan ? `${by}'s plan` : ask.about === 'parallel' ? 'Work side by side' : ask.what, how: safe ? 'default' : 'set-aside', itemId: ask.itemId, kind: ask.about === 'plan' ? 'plan' : ask.kind,
       ...(answer ? { answer } : {}), ...(why ? { why } : {}), ...(ask.taskId ? { taskId: ask.taskId } : {}),
