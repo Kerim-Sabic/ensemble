@@ -47,3 +47,28 @@ export const final: Search[] = [
   { q: 'podcast intro music', want: 'made:podcast-jingle' },
   { q: 'moving boxes', want: 'chat:move' },
 ]
+
+// Twenty more (28 December 2026), written before anything was changed for them: words made of words, one language asking
+// for what stands there in the other, and a message against a chat whose name has a part of it. In the world with `more`.
+export const joined: Search[] = [
+  { q: 'kellerschlüssel', want: 'said:cellar-key' },
+  { q: 'heizungsrechnung', want: 'made:heating-bill' },
+  { q: 'geburtstagskuchen', want: 'note:birthday-cake' },
+  { q: 'hundeversicherung', want: 'said:dog-insurance' },
+  { q: 'gartenzaun streichen', want: 'said:fence' },
+  { q: 'apfelkuchen rezept', want: 'note:apple-cake' },
+  { q: 'wohnzimmerlampe', want: 'said:lamp' },
+  { q: 'stromzähler', want: 'said:power-meter' },
+  { q: 'mietvertrag garage', want: 'doc:garage' },
+  { q: 'zugfahrkarte', want: 'said:train-ticket' },
+  { q: 'bookshelf', want: 'said:bookshelf' },
+  { q: 'parking ticket', want: 'said:parking-ticket' },
+  { q: 'passport photo', want: 'said:passport-photo' },
+  { q: 'raincoat', want: 'said:raincoat' },
+  { q: 'fire alarm', want: 'said:fire-alarm' },
+  { q: 'water meter reading', want: 'said:water-meter' },
+  { q: 'screenprint shirts', want: 'made:shirts' },
+  { q: 'swimming pool rules', want: 'made:pool-rules' },
+  { q: 'cottage deposit', want: 'doc:cottage' },
+  { q: 'babysitter phone number', want: 'said:babysitter' },
+]

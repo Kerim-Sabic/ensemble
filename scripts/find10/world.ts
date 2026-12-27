@@ -21,7 +21,7 @@ interface Thing { key?: string; kind: Kind; title: string; file: string; at: num
 interface Said { key?: string; user: boolean; text: string; at?: number }
 interface Talk { key?: string; title: string; at: number; things?: Thing[]; said?: Said[] }
 
-const TALKS: Talk[] = [
+const FIRST: Talk[] = [
   { title: 'Harvest market', at: day(2026, 10, 14), things: [
     { key: 'flyer-blue', kind: 'picture', title: 'Harvest market flyer', file: 'flyers/harvest-market-2.png', at: day(2026, 10, 14), note: 'Now on a deep blue ground, with the opening hours larger', ask: 'Please make the flyer for the harvest market blue instead of orange.' },
   ] },
@@ -75,7 +75,7 @@ const TALKS: Talk[] = [
   { title: 'Shelf from old crates', at: day(2026, 4, 3), said: [{ user: true, text: 'The boxes are 40 by 60, moving them should be easy.' }] },
 ]
 
-const NOTES: { key?: string; path: string; title: string; parts: [string, string][] }[] = [
+const FIRST_NOTES: { key?: string; path: string; title: string; parts: [string, string][] }[] = [
   { key: 'guest-wifi', path: 'Home/Guests.md', title: 'Guests', parts: [['Wifi', 'The network for guests is called Lantern. The password stands on the card beside the door.'], ['Keys', 'The second key is with the neighbour.']] },
   { path: 'Home/Router.md', title: 'Router', parts: [['Setup', 'The wifi reaches the garden since the second box is there.']] },
   { key: 'sourdough', path: 'Kitchen/Sourdough.md', title: 'Sourdough', parts: [['Dough', 'Hydration 72 percent works best with our flour. Fold three times.'], ['Oven', 'Forty minutes, the first twenty with steam.']] },
@@ -85,7 +85,7 @@ const NOTES: { key?: string; path: string; title: string; parts: [string, string
 ]
 const NOTE_WORDS = ['Compost', 'Bike repair', 'Books to read', 'Piano practice', 'Board games', 'Car service', 'Insurance', 'First aid', 'Knitting', 'Bird list', 'Film list', 'Gift ideas', 'Coffee', 'Knots', 'Stars', 'Chess openings', 'Spanish words', 'Running shoes', 'Attic', 'Cellar']
 
-const PAPERS: { key?: string; path: string; title: string; name: string; page: number; text: string }[] = [
+const FIRST_PAPERS: { key?: string; path: string; title: string; name: string; page: number; text: string }[] = [
   { path: 'Contracts/Lease Mill Road.pdf', title: 'Lease of the workshop in Mill Road', name: '1. Term', page: 1, text: 'The lease runs for five years from 1 May 2025.' },
   { key: 'lease-heating', path: 'Contracts/Lease Mill Road.pdf', title: 'Lease of the workshop in Mill Road', name: '2. Heating', page: 2, text: 'The landlord services the boiler once a year. The tenant pays no more than 480 euros a year for it.' },
   { key: 'lease-notice', path: 'Contracts/Lease Mill Road.pdf', title: 'Lease of the workshop in Mill Road', name: '3. End of the lease', page: 3, text: 'Either side may end the lease with a notice period of nine months.' },
@@ -94,6 +94,45 @@ const PAPERS: { key?: string; path: string; title: string; name: string; page: n
 ]
 
 const FILES = ['src/shop/checkout.ts', 'src/shop/cart.ts', 'src/shop/checkout.test.ts', 'src/shop/prices.ts', 'tools/inventory.py', 'tools/export.py', 'data/inventory.csv', 'src/app.ts', 'README.md', 'package.json']
+
+// ───────────── for the third set: words made of words, in both languages, with something close beside each ─────────────
+
+const MORE_TALKS: Talk[] = [
+  { title: 'Hausordnung', at: day(2026, 9, 21), said: [{ key: 'cellar-key', user: false, text: 'Der Schlüssel für den Keller hängt hinter der Tür im Flur.' }] },
+  { title: 'Schlüsselanhänger', at: day(2026, 10, 9), said: [{ user: true, text: 'Zwanzig Anhänger aus Holz, was kostet das?' }] },
+  { title: 'Papiere 2025', at: day(2026, 2, 5), things: [{ key: 'heating-bill', kind: 'document', title: 'Rechnung der Heizung', file: 'papiere/heizung-25.pdf', at: day(2026, 2, 5) }, { kind: 'document', title: 'Rechnung für das Wasser', file: 'papiere/wasser-25.pdf', at: day(2026, 2, 5) }] },
+  { title: 'Bello zieht ein', at: day(2026, 7, 27), said: [{ key: 'dog-insurance', user: false, text: 'Die Versicherung für den Hund kostet 84 Euro im Jahr, bis zu fünf Millionen.' }] },
+  { title: 'Versicherung vom Auto', at: day(2026, 11, 9), said: [{ user: true, text: 'Welche Versicherung ist die günstigste?' }] },
+  { title: 'Before the winter', at: day(2026, 9, 30), said: [{ key: 'fence', user: true, text: 'The fence in the garden has to be painted before it gets cold. How much paint for 22 metres?' }] },
+  { title: 'Garden party', at: day(2026, 6, 28), said: [{ user: true, text: 'Thirty guests, half of them children.' }] },
+  { title: 'Kleine Reparaturen', at: day(2026, 10, 19), said: [{ key: 'lamp', user: true, text: 'Die Lampe im Wohnzimmer flackert, seit wir die neue Birne haben.' }] },
+  { title: 'Lampen für das Büro', at: day(2026, 11, 12), said: [{ user: true, text: 'Sechs Lampen, warmes Licht.' }] },
+  { title: 'Übergabe', at: day(2026, 8, 31), said: [{ key: 'power-meter', user: true, text: 'Der Zähler für den Strom steht auf 48210, bitte ins Protokoll.' }] },
+  { title: 'Stromausfall', at: day(2026, 11, 14), said: [{ user: true, text: 'Seit acht Uhr ist alles dunkel.' }] },
+  { title: 'Visit in Hamburg', at: day(2026, 10, 23), said: [{ key: 'train-ticket', user: false, text: 'The train ticket is booked: coach 7, seat 41, leaving at 9:06.' }] },
+  { title: 'Karte der Wanderwege', at: day(2026, 8, 25), said: [{ user: true, text: 'Zeichne die drei Wege in eine Karte.' }] },
+  { title: 'Room for Mika', at: day(2026, 9, 12), said: [{ key: 'bookshelf', user: true, text: 'The shelf for the books must not be wider than 180, there is a socket.' }] },
+  { title: 'Bookshop reading', at: day(2026, 11, 6), said: [{ user: true, text: 'Forty chairs and a microphone.' }] },
+  { title: 'Letter to the town', at: day(2026, 8, 17), said: [{ key: 'parking-ticket', user: true, text: 'I got a ticket for parking in Mill Road, 25 euros, but the sign was hidden by a tree.' }] },
+  { title: 'Papers for the journey', at: day(2026, 3, 30), said: [{ key: 'passport-photo', user: false, text: 'The photo for the passport has to be 35 by 45 millimetres, without a smile.' }] },
+  { title: 'Photo of the team', at: day(2026, 11, 18), said: [{ user: true, text: 'Everyone in the yard at noon, please.' }] },
+  { title: 'Things for school', at: day(2026, 8, 28), said: [{ key: 'raincoat', user: true, text: 'Jo needs a coat for the rain, size 128, and boots.' }] },
+  { title: 'Safety in the house', at: day(2026, 10, 12), said: [{ key: 'fire-alarm', user: false, text: 'The alarm for fire is tested every first Thursday, at ten.' }] },
+  { title: 'Meter readings', at: day(2026, 1, 4), said: [{ key: 'water-meter', user: true, text: 'The meter for the water says 318, last year it was 262.' }, { user: true, text: 'The one for gas says 9120.' }] },
+  { title: 'Water in the cellar', at: day(2026, 11, 21), said: [{ user: true, text: 'Two centimetres since the rain, whom do I call?' }] },
+  { title: 'Club shirts', at: day(2026, 5, 27), things: [{ key: 'shirts', kind: 'picture', title: 'Shirts, screen print in two colours', file: 'club/shirts.png', at: day(2026, 5, 27) }, { kind: 'picture', title: 'Shirts, embroidered', file: 'club/shirts-2.png', at: day(2026, 5, 28) }] },
+  { title: 'Summer at the hotel', at: day(2026, 6, 15), things: [{ key: 'pool-rules', kind: 'document', title: 'Rules for the pool', file: 'hotel/pool.docx', at: day(2026, 6, 15), note: 'Swimming from seven to nine' }, { kind: 'document', title: 'Rules for the sauna', file: 'hotel/sauna.docx', at: day(2026, 6, 15) }] },
+  { title: 'Evening out', at: day(2026, 10, 17), said: [{ key: 'babysitter', user: true, text: 'Write it down for Kim: the number of the baby sitter is on the fridge, she comes at six.' }] },
+]
+const MORE_NOTES: typeof FIRST_NOTES = [
+  { key: 'birthday-cake', path: 'Kitchen/Cake for a birthday.md', title: 'Cake for a birthday', parts: [['Dough', 'Four eggs, and let it cool before the cream goes on.']] },
+  { key: 'apple-cake', path: 'Kitchen/Apple cake.md', title: 'Apple cake', parts: [['Recipe', 'Six sour apples, cinnamon, fifty minutes.']] },
+]
+const MORE_PAPERS: typeof FIRST_PAPERS = [
+  { key: 'garage', path: 'Contracts/Garage.pdf', title: 'Rental contract', name: 'Garage 14', page: 1, text: 'The garage is rented from 1 March for 70 euros a month.' },
+  { path: 'Contracts/Cottage.pdf', title: 'Cottage by the lake', name: '1. Stay', page: 1, text: 'The guests stay from Saturday to Saturday.' },
+  { key: 'cottage', path: 'Contracts/Cottage.pdf', title: 'Cottage by the lake', name: '2. Money', page: 2, text: 'The deposit of 300 euros is paid back within two weeks.' },
+]
 
 // ───────────── everything around it ─────────────
 
@@ -116,7 +155,9 @@ const ADJ = ['calmer', 'shorter', 'brighter', 'simpler', 'warmer', 'larger']
 export interface World { dir: string; chats: { id: string; title: string; cwd: string; updatedAt: number; snippet: string }[]; answers: Map<string, string>; project: string; files: string[]; notes: string; papers: string; messages: number; things: number }
 
 /** Writes it all under `root`, as the app would keep it, and says what each planted thing is called there. */
-export function makeWorld(root: string, size = { messages: 5000, things: 800, chats: 250 }): World {
+export function makeWorld(root: string, size = { messages: 5000, things: 800, chats: 250 }, more = false): World {
+  // `more`: the things the third set of searches is after stand in it too. Without them it is the world the first forty were written for.
+  const TALKS = more ? [...FIRST, ...MORE_TALKS] : FIRST, NOTES = more ? [...FIRST_NOTES, ...MORE_NOTES] : FIRST_NOTES, PAPERS = more ? [...FIRST_PAPERS, ...MORE_PAPERS] : FIRST_PAPERS
   const r = dice(22)
   const pick = <T>(l: readonly T[]): T => l[Math.floor(r() * l.length)]
   const data = path.join(root, 'data'), work = path.join(root, 'work'), project = path.join(work, 'shop')

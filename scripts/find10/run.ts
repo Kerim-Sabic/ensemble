@@ -7,11 +7,11 @@ import { together } from '../../src/shared/find'
 import { COMMAND_WORDS } from '../../src/renderer/src/components/find/words'
 import { findSettings } from '../../src/renderer/src/components/settings/find'
 import { SETTINGS } from '../../src/renderer/src/components/settings/list'
-import { build, final } from './searches'
+import { build, final, joined } from './searches'
 import { makeWorld, NOW } from './world'
 
-const which = process.argv[2] === 'final' ? 'final' : 'build', root = path.resolve(process.argv[3] || 'D:/ens10-tmp/Duo/find-world')
-const w = makeWorld(root)
+const which = (['final', 'joined', 'old'] as const).find((x) => x === process.argv[2]) || 'build', root = path.resolve(process.argv[3] || 'D:/ens10-tmp/Duo/find-world')
+const w = makeWorld(root, undefined, which === 'joined' || !!process.env.MORE)
 fs.mkdirSync(path.join(w.dir, 'cortex'), { recursive: true })
 const index = new ChatIndex(path.join(w.dir, 'cortex'))
 await index.syncFiles(path.join(w.dir, 'chats'))
@@ -35,7 +35,7 @@ if (process.argv[2] === 'try') {
   for (const q of process.argv.slice(4)) { console.log(`\n${q}`); for (const h of (await ask(q)).slice(0, +(process.env.N || 5))) console.log(`   ${h.score.toFixed(3)} ${h.key}  ${h.title}${h.where ? ` [${h.where}]` : ''}${h.text ? `  "${h.text.slice(0, 80)}"` : ''}`) }
   process.exit(0)
 }
-const searches = which === 'final' ? final : build
+const searches = { build, final, joined, old: [...build, ...final] }[which]
 for (const s of searches) {
   const want = w.answers.get(s.want) ?? s.want
   for (let i = 1; i < s.q.length; i++) await ask(s.q.slice(0, i))
