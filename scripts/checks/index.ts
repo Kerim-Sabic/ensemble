@@ -63,6 +63,7 @@ import stage90 from './stage90'
 import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
+import point10 from './point10'
 import look90 from './look90'
 import phone10 from './phone10'
 import thing10 from './thing10'
@@ -179,7 +180,12 @@ import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
-import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import join10 from './join10'
+import lead10 from './lead10'
+import night10 from './night10'
+import decide10 from './decide10'
+import away10 from './away10'
+import { closed as runnerClosed, commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -309,6 +315,7 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
+  ['pointing and talking: twenty spoken changes, late words, corrections and one microphone (point10)', point10],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
@@ -408,12 +415,21 @@ export const CHECKS: [string, Checks][] = [
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['join10: many hands and one result', (c) => join10(c, 'twelve')],
+  ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
+  ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
+  ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
+  ['lead10: the right number of hands for a request', lead10],
+  ['decide10: “You decide” and nobody is asked anything', decide10],
+  ['away10: a job handed over and taken back in the morning', away10],
+  ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],
   ['runner10 limits: heavy commands and agents wait for room', runnerLimits],
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
+  ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 agents: their commands’ temporary files have a place of their own and an end', storageAgents],

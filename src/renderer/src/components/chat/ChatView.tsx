@@ -13,6 +13,7 @@ import { Orb } from '../Orb'
 import { Inspector } from '../Inspector'
 import { Transcript } from './Transcript'
 import { Composer } from './Composer'
+import { JobLine } from '../job/JobLine'
 import { AutoBar } from './AutoBar'
 import { NetworkStrip, UltraEdge, UltraMark } from '../ultra/Ultra'
 import { OverflowChip, usePhases, working } from '../ultra/Team'
@@ -174,6 +175,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
 const Tabs = memo(AgentTabs)
 const Strip = memo(NetworkStrip)
 const Bar = memo(AutoBar)
+const Job = memo(JobLine)
 const Box = memo(Composer)
 const Panel = memo(Inspector)
 
@@ -187,6 +189,12 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   const setFocus = useStore((s) => s.setFocus)
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
+  // Handed over, one line says how it goes; the goal behind it says it a second time only when it stands still.
+  const handed = useStore((s) => {
+    const job = chatId ? s.jobs[chatId] : null
+    const goal = s.chats.find((c) => c.id === chatId)?.goal?.status
+    return !!job?.away && (job.state === 'ready' ? goal === 'met' : job.state !== 'paused' && goal === 'active')
+  })
   const front = useFront()
   const calm = useStage((s) => s.calm)
   const inspector = useStore((s) => s.settings.inspector)
@@ -202,7 +210,8 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
         <div className={chatId ? 'contents' : cn('launchpad calm', front && 'front')}>
           {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : front ? <Front /> : <EmptyState />}
-          {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
+          {chatId && <Job key={'job' + chatId} chatId={chatId} />}
+          {chatId && <Bar chatId={chatId} hideGoal={brain.on || handed} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
           {chatId && <YourTurn key={'turn' + chatId} chatId={chatId} />}

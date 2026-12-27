@@ -89,6 +89,24 @@ function SideNote({ chatId }: { chatId: string }) {
   )
 }
 
+/** "You decide" is on, however that came about, and one press takes it back. */
+function Decides({ chatId }: { chatId: string }) {
+  const on = useStore((s) => !!s.chats.find((c) => c.id === chatId)?.youDecide)
+  const asks = useStore((s) => s.chats.find((c) => c.id === chatId)?.permission === 'ask')
+  const run = useStore((s) => s.run)
+  if (!on) return null
+  return (
+    <span role="status" data-decides className="flex min-w-0 shrink-[0.2] animate-fade-in items-center pl-2 text-[12.5px] text-ink-3" title="No questions in this chat. The team chooses, and lists what it chose.">
+      {/* Without room for all of it, the second part goes to a line nobody sees, rather than being cut in the middle. */}
+      <span className="flex h-[18px] min-w-0 flex-wrap overflow-hidden leading-[18px] whitespace-nowrap">
+        <span className="font-medium text-ink-2">You decide</span>
+        <span className="whitespace-pre"> is on{asks && ', but with this access every change waits for you'}</span>
+      </span>
+      <button type="button" className="lp-quiet shrink-0 !px-1.5 underline decoration-line-2 underline-offset-[3px]" onClick={() => void run(api.setYouDecide(chatId, false))}>Turn off</button>
+    </span>
+  )
+}
+
 /** The quiet line under the message box: where the work happens, and what it may do there without asking. */
 export function WhereLine() {
   const chatId = useStore((s) => s.chatId)
@@ -97,6 +115,7 @@ export function WhereLine() {
     <div className="flex min-w-0 flex-1 items-center gap-0.5" data-where>
       {chatId && cwd ? <ChatFolder chatId={chatId} cwd={cwd} /> : <FolderPicker />}
       <Permission />
+      {chatId && <Decides chatId={chatId} />}
       {chatId && <SideNote chatId={chatId} />}
     </div>
   )

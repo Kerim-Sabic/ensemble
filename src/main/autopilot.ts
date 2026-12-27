@@ -61,6 +61,12 @@ export interface AutoHost {
    * What the app can check of a goal by itself, from the chat's trace (From GitHub goals: see ghProof).
    * null when it has nothing to say about this goal; a goal is not met while this says not ok.
    */
+  /** The person handed the chat's work over and is not here. */
+  handedOver?(chat: Chat): boolean
+  /** A goal was set. */
+  started?(chat: Chat): void
+  /** The goal stopped for something only the person can give. */
+  left?(chat: Chat, why: string, ref: string): void
   proof?(chat: Chat, goal: Goal): Promise<{ ok: boolean; why: string; next?: string } | null>
 }
 
@@ -70,6 +76,7 @@ type Verdict = { met: boolean; blocked?: boolean; why: string; next?: string; /*
 type Due = { ev: TurnEnd; leadId: string }
 
 const MIN = 60_000
+const CLOSED_NOTE = 'Paused when Ensemble closed. Resume to carry on.'
 /** A self-paced loop that was not told when to run next. */
 const OWN_PACE = 10 * MIN
 const MAX_LOOPS = 8
@@ -138,16 +145,22 @@ export class Autopilot {
   private idle = new Map<string, number>()
   /** Since when an active goal has had nothing under way, by goal id. */
   private adrift = new Map<string, number>()
+  /** The round in which a goal of somebody who is away was set going again after it had fallen idle. */
+  private sentBack = new Map<string, number>()
   /** A round of work on the goal ended and its check has not been made yet, by goal id. */
   private due = new Map<string, Due>()
   /** The latest check started for each goal. A verdict from any earlier check is thrown away. */
   private seq = new Map<string, number>()
   /** Goals whose user was already told that no fresh check could be made. */
   private fellBack = new Set<string>()
+  /** Goals that said they were blocked while "You decide" was on, and were sent on once. */
+  private overruled = new Set<string>()
   /** Goals resumed while the lead was busy: the lead is sent back to them once free. */
   private wake = new Set<string>()
   /** Why each goal in `wake` is being sent to its lead, when it is not the user's resume. */
-  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill' | 'moved'>()
+  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill' | 'moved' | 'start'>()
+  /** A note for the lead of a chat, for the front of the goal's next message. */
+  private after = new Map<string, string>()
   /** Chats in which a reply is being cut short because its message goes to another chat: that is not the person stopping the goal. */
   readonly sparing = new Set<string>()
   /** Since when a goal's check has waited only for teammates mid-reply without a task, by goal id. */
@@ -186,7 +199,7 @@ export class Autopilot {
       }
       if (g?.status === 'active') {
         g.status = 'paused'
-        g.note = 'Paused when Ensemble closed. Resume to carry on.'
+        g.note = CLOSED_NOTE
         touched = true
       }
       for (const l of chat.loops || []) {
@@ -294,13 +307,41 @@ export class Autopilot {
     this.row(chat, lead, { of: 'goal', event: 'set', ref: goal.id, title: `Goal set · ${limits}`, text: goal.doneWhen ? `Done when: ${goal.doneWhen}` : undefined, round: 1, max: rounds })
     // Persist the active goal before returning, even if the app closes before the next chat save.
     this.host.changed(chat, true)
+    this.host.started?.(chat)
     return { goal, intro: this.goalIntro(goal) }
+  }
+
+  /** The person handed the chat's work over: it gets a goal, and the lead is told now if nothing is under way. */
+  finish(chat: Chat, input: GoalInput, note: string, cause?: string[]): void {
+    const lead = this.host.lead(chat)
+    if (!lead) return
+    const { intro } = this.setGoal(chat, input, false, cause)
+    // Whoever is at work hears of it with the next check, which every goal gets at the end of its round.
+    if (this.free(chat, lead) && !this.host.out(chat, lead)) this.send(chat, lead, `${intro}${note}\n\nCarry on with what was asked: ${input.text}`)
+    else if (!this.host.session(chat, lead).nudge(note)) this.after.set(chat.id, note)
+  }
+
+  /** After a restart the job goes on, and its goal with it. `any`: the person pressed Resume, so a pause of any kind ends. */
+  goOn(chat: Chat, any: boolean): void {
+    const goal = chat.goal
+    const lead = this.host.lead(chat)
+    if (!goal || !lead || goal.status !== 'paused' || !(any || goal.note === CLOSED_NOTE || goal.waiting === 'allowance')) return
+    goal.status = 'active'
+    goal.endedAt = undefined
+    goal.note = undefined
+    goal.waiting = null
+    this.row(chat, lead, { of: 'goal', event: 'resumed', ref: goal.id, title: 'Goal going again after the restart', round: goal.round + 1, max: goal.maxRounds })
+    // Sent back only if nobody is on it once what was cut short is going again (see tick).
+    this.wake.add(goal.id)
+    this.wakeWhy.set(goal.id, 'start')
+    this.host.changed(chat)
   }
 
   private forget(goal: Goal): void {
     this.claims.delete(goal.id)
     this.idle.delete(goal.id)
     this.adrift.delete(goal.id)
+    this.sentBack.delete(goal.id)
     this.due.delete(goal.id)
     this.wake.delete(goal.id)
     this.wakeWhy.delete(goal.id)
@@ -377,7 +418,9 @@ After each of your replies ${check}. If it is not, you are sent back with what i
 
   /** The reminder of the way of working a goal keeps, for the front of a round's message. */
   private way(chat: Chat): string {
-    const w = this.host.goalWay?.(chat) || ''
+    const note = this.after.get(chat.id)
+    this.after.delete(chat.id)
+    const w = [note, this.host.goalWay?.(chat)].filter(Boolean).join('\n\n')
     return w ? `${w}
 
 ` : ''
@@ -406,6 +449,8 @@ Carry on from where things stand: do the work, check it, and end with what is no
       this.due.delete(goal.id)
       return false
     }
+    // Something was under way just now: an idle moment seen before it is not the same one.
+    this.adrift.delete(goal.id)
     // The lead is being changed, and this is the old lead's reply being cut short for it: that is
     // not the user stopping the goal, and not a round of work.
     const handing = this.handing.get(chat.id)
@@ -666,7 +711,13 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
 
   private async verdict(chat: Chat, goal: Goal, report: string, record: string): Promise<Verdict> {
     const claim = this.claims.get(goal.id)
-    if (claim?.state === 'blocked') return { met: false, blocked: true, why: claim.note || 'The lead needs something from you to go on.' }
+    if (claim?.state === 'blocked') {
+      const why = claim.note || 'The lead needs something from you to go on.'
+      // "You decide": once they are sent back to settle it themselves. Twice blocked, it really is not theirs.
+      if (!chat.youDecide || this.overruled.has(goal.id)) return { met: false, blocked: true, why }
+      this.overruled.add(goal.id)
+      return { met: false, why, next: 'The person said "You decide" and is not asked. Choose the likeliest yourself and go on. What is not yours to decide (money, sending or publishing in their name, deleting what the team did not make, passwords, sign-ins) stays undone: finish everything else, then report the goal as blocked and name only that.' }
+    }
     const own: Verdict = claim?.state === 'met' ? { met: true, why: claim.note || 'The lead reports it is done.' } : { met: false, why: 'The lead has not reported the goal as met.', next: 'Finish what is left, check it, and report it with goal_report.' }
     if (goal.check === 'self') return own
     if (this.host.demo) {
@@ -770,6 +821,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
       this.host.tell('Goal met', oneLine(goal.text, 140), chat, lead.id)
     } else if (v.blocked) {
       goal.status = 'blocked'
+      this.host.left?.(chat, v.why, goal.id)
       this.row(chat, lead, { of: 'goal', event: 'blocked', ref: goal.id, title: 'The goal needs you', text: v.why, round: rounds, max: goal.maxRounds })
       this.host.tell('The goal needs you', oneLine(v.why, 140), chat, lead.id)
     } else {
@@ -885,6 +937,8 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
         ? 'You lead this chat now, and its goal is in play. It is not met yet.'
         : why === 'retry'
           ? `Your last reply stopped with a problem before it finished${retry ? ` (${retry})` : ''}. Nothing is lost. The goal is not met yet.`
+          : why === 'start'
+            ? 'Ensemble was restarted, and the goal goes on. Look at what is already done before redoing anything. It is not met yet.'
           : why === 'moved'
             ? 'The message you were on has been moved to another chat, so leave that. This chat’s goal is still in play and not met yet.'
           : why === 'refill'
@@ -1270,6 +1324,12 @@ ${lines.join(' ')}
           }
         } else if (now - (this.adrift.get(goal.id) || now) > this.wait(ADRIFT_MS)) {
           this.adrift.delete(goal.id)
+          // Handed over: nobody is there to press Resume, so the lead is sent back to it, once in each round.
+          if (this.host.handedOver?.(chat) && this.sentBack.get(goal.id) !== goal.round) {
+            this.sentBack.set(goal.id, goal.round)
+            this.sendResume(chat, goal, lead)
+            continue
+          }
           this.pauseGoal(chat, goal, lead, 'Paused because nothing was under way on it. Resume to carry on.')
           this.host.tell('Goal paused', 'Nothing was under way on the goal, so it was paused rather than left looking busy. Resume to carry on.', chat, lead.id)
         }
