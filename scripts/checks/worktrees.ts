@@ -209,7 +209,11 @@ const checks: Checks = async (c) => {
     same('in the same worktree, one round counted', [task('t1').worktree!.path, task('t1').worktree!.rounds], [w1.path, 1])
     check('the feedback reached the teammate with the task', c.rows(chat, member.id).filter((i) => i.kind === 'peer' && i.taskId === 't1').length >= 2)
 
-    const m = await hub.worktreeMerge(chat.id, 't1')
+    // Pressed at the same moment: merging holds the task from the press on.
+    const merging = hub.worktreeMerge(chat.id, 't1')
+    const meanwhile = await Promise.all([hub.worktreeChanges(chat.id, 't1', 'One more thing.'), hub.worktreeDiscard(chat.id, 't1'), hub.worktreeMerge(chat.id, 't1')])
+    const m = await merging
+    same('while it is merged it cannot be sent back, discarded or merged again', [meanwhile.map((r) => r.ok), task('t1').status, task('t1').worktree!.rounds], [[false, false, false], 'done', 1])
     check('merging from the review puts the work into main in the project folder', m.ok && fs.existsSync(path.join(proj, 'src', 'pages', 'Pricing.tsx')), JSON.stringify(m))
     check('the worktree is then removed and the task says merged', task('t1').worktree!.state === 'merged' && !fs.existsSync(w1.path))
     check('whoever handed it out sees that in their transcript', c.rows(chat, c.leadId).some((i) => i.kind === 'notice' && /You merged "Build the pricing page"/.test(i.text || '')))

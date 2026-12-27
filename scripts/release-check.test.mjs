@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeLatest, assertRelease, checkLocal, checkRemote, installersOf, parseFeed, parseSums, plan, readDist, releaseNotes, requiredAssets, tagOf, uploads } from './release-check.mjs'
+import { makeLatest, assertRelease, checkLocal, checkRemote, installersOf, parseFeed, parseSums, plan, readDist, releaseNotes, requiredAssets, tagOf, uploads, whichFile } from './release-check.mjs'
 import { mergeMacFeeds } from './mac-feed.mjs'
 import { signRelease } from './update-sign.mjs'
 
@@ -196,10 +196,17 @@ test('tags: a version gives its tag and title; a prerelease is never made latest
 test('the desktop update link leads to notes for this exact version', () => {
   const log = ['# Changelog', '## 8.0.10', 'Another release', '## 8.0.1 (2026-12-20)', '',
     '- Try **Work**', '', '### More', 'The guide', '## 8.0.1-beta.1', 'Preview'].join('\r\n')
-  assert.equal(releaseNotes(log, 'v8.0.1'), '## What’s new\n\n- Try **Work**\n\n### More\nThe guide')
-  assert.equal(releaseNotes(log, 'v8.0.1-beta.1'), '## What’s new\n\nPreview')
-  assert.equal(releaseNotes(log, 'v8.0.0'), '')
+  assert.equal(releaseNotes(log, 'v8.0.1'), whichFile('v8.0.1') + '\n\n## What’s new\n\n- Try **Work**\n\n### More\nThe guide')
+  assert.equal(releaseNotes(log, 'v8.0.1-beta.1'), whichFile('v8.0.1-beta.1') + '\n\n## What’s new\n\nPreview')
+  assert.equal(releaseNotes(log, 'v8.0.0'), whichFile('v8.0.0'))
   assert.throws(() => releaseNotes(log, 'v8.*'), /not a version/)
+})
+
+test('the release page says first which one file a person needs, by the names the release really carries', () => {
+  const says = releaseNotes('', `v${V}`)
+  const named = [...says.matchAll(/\[([^\]]+)\]\((\S+)\)/g)].map((m) => [m[1], m[2]])
+  assert.deepEqual(named.map(([name]) => name), installersOf(V).filter((name) => /\.(exe|dmg)$/.test(name)))
+  for (const [name, link] of named) assert.equal(link, `https://github.com/Kerim-Sabic/ensemble/releases/download/v${V}/${name}`)
 })
 
 test('the feed reader reads the shape electron-builder writes, signatures included', () => {

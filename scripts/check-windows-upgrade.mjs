@@ -99,8 +99,8 @@ try {
   assert.equal(version(app + '.next'), now)
   const seconds = await restart()
   // Nothing is left to do but look at the list of files and change two names. It took 195 s when the look moved the
-  // progress bar for each instruction (22 Dec 2026).
-  assert(seconds < 30, `the app is away for ${seconds} s`)
+  // progress bar for each instruction (22 Dec 2026), and 14.9 s when it asked Windows for the details of every file (25 Dec).
+  assert(seconds < 14, `the app is away for ${seconds} s`)
   assert.equal(version(), now)
   assert(!fs.existsSync(app + '.next'))
   ok('an update made ready while the app was open only changes places at Restart now')
@@ -135,6 +135,7 @@ try {
   assert.equal(fs.readFileSync(mine, 'utf8'), 'still here')
   const left = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce'], { encoding: 'utf8', windowsHide: true }).stdout || ''
   assert(!left.includes('ensemble'), 'nothing is left for the next sign-in: ' + left)
+  assert(!fs.existsSync(path.join(local, 'ensemble-updater')), 'the kept installer is gone')
   ok('uninstalling takes the app and what updates left, and leaves what the person made')
   console.log('\nall passed')
 } finally {
