@@ -119,7 +119,7 @@ export function BudgetMeter({ budget, className }: { budget: Budget; className?:
   const lead = budget.session || budget.weekly
   return (
     <span className={cn('flex shrink-0 items-center gap-1.5', className)}>
-      <span className="tabular w-[30px] text-right text-[10.5px] text-ink-3">{lead ? `${Math.round(lead.left * 100)}%` : ''}</span>
+      <span className="tabular min-w-[46px] text-right text-[10.5px] whitespace-nowrap text-ink-3">{lead ? `${Math.round(lead.left * 100)}% left` : ''}</span>
       <span className="flex w-[22px] flex-col gap-[2px]">
         {rows.map((w, i) => (
           <span key={i} className="block h-[3px] overflow-hidden rounded-full bg-line-2">

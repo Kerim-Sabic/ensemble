@@ -159,6 +159,15 @@ export const needsPerson = (w: Want): boolean => w.kind === 'inbox' || w.why !==
  */
 export const needCount = (list: Want[]): number => list.reduce((n, w) => n + (!needsPerson(w) ? 0 : w.kind === 'inbox' ? w.count || 1 : 1), 0)
 
+/**
+ * The number beside a list of them: the one every place says, or none (0) where one of them stands somewhere else on the
+ * page and the list is short of it. "3 need you" in the sidebar over "Needs you 2" would be two answers to one question.
+ */
+export const listCount = (all: Want[], here: Want[]): number => {
+  const n = needCount(all)
+  return n > 1 && needCount(here) === n ? n : 0
+}
+
 /** What waits in the tray until a person lets it go. */
 export const outWords = (n: number): string => (n === 1 ? 'One thing waits to go out' : `${n} things wait to go out`)
 

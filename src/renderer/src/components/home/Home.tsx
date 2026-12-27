@@ -5,7 +5,7 @@ import { finishedLine, type Finished, type NextKind, type NextStep } from '@shar
 import { agentKey, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, errorText, folderLabel, relative, tildify } from '@/lib/util'
 import { goWant, openReviews, type Want } from '@/lib/goto'
-import { needCount } from '@/lib/travel'
+import { listCount, needCount } from '@/lib/travel'
 import { labelOf, type Scene } from '@/lib/scene'
 import { useStreamed } from '@/lib/streams'
 import { NeedsYouRow } from '../NeedsYou'
@@ -165,7 +165,7 @@ function NeedHere({ want, front }: { want: Want; /** With the thing it is about 
  * The one list of what needs the person (10.0): every chat, every question of a watch, what waits to go out. Each is
  * answered here or leads to where it is. Every other place says the number and leads to this list (lib/goto.ts).
  */
-function NeedsPart({ wants, show, front }: { wants: Want[]; show: number; front?: boolean }) {
+function NeedsPart({ wants, all = wants, show, front }: { wants: Want[]; /** Every one there is, where one of them stands large beside this list. */ all?: Want[]; show: number; front?: boolean }) {
   const items = useWatches((w) => w.inbox)
   const chats = useStore((s) => s.chats)
   const known = useMemo(() => new Set(chats.map((c) => c.id)), [chats])
@@ -174,20 +174,21 @@ function NeedsPart({ wants, show, front }: { wants: Want[]; show: number; front?
     const ok = wants.find((w) => w.kind === 'chat' && w.why === 'ok' && w.chatId === r.key)
     return ok ? { key: r.key, want: ok, items: [] } : r
   }), [wants, items, known])
-  const [all, setAll] = useState(false)
+  const [whole, setWhole] = useState(false)
   const count = needCount(wants)
+  const said = listCount(all, wants)
   return (
     <section className="home-part continue-needs" data-part="needs" data-count={count} aria-label="Needs you" tabIndex={-1}>
-      <h2 className="home-label">Needs you{count > 1 && <span className="home-count">{count}</span>}</h2>
+      <h2 className="home-label">Needs you{said > 0 && <span className="home-count">{said}</span>}</h2>
       <ul className="home-card home-needs" aria-label="Needs you">
-        {rows.slice(0, all ? rows.length : show).map((r, i) => (
+        {rows.slice(0, whole ? rows.length : show).map((r, i) => (
           <li key={r.key} data-need={r.key}>
             {r.want && (r.want.kind === 'chat' && (i === 0 || (front && r.want.why === 'ok')) ? <NeedHere want={r.want} front={front} /> : <NeedsYouRow want={r.want} dense />)}
             {r.items.map((x) => <InboxAsk key={x.id} item={x} />)}
           </li>
         ))}
       </ul>
-      {rows.length > show && <button type="button" className="home-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${count}`}</button>}
+      {rows.length > show && <button type="button" className="home-more" aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? 'Show fewer' : `Show all ${count}`}</button>}
     </section>
   )
 }
@@ -597,7 +598,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
         )}
         {aside && (
           <div className="front-aside" role="complementary" aria-label="What needs you, and what goes on">
-            {beside.length > 0 && <NeedsPart wants={beside} show={3} front />}
+            {beside.length > 0 && <NeedsPart wants={beside} all={wants} show={3} front />}
             {working.length > 0 && <WorkPart chats={working} live={live} show={2} />}
             {settled && nexts.length > 0 && <NextPart steps={nexts} show={beside.length || working.length ? 1 : 2} where="" onDismiss={dismiss} />}
             {!top.lead && !elsewhere.length && <HomeButtons cwd={cwd} />}
