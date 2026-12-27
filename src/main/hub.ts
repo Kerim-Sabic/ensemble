@@ -10314,7 +10314,9 @@ ${task.brief}`.slice(0, 3000)
         if (!said) this.auto.goOn(chat, pressed)
         // Nothing was cut in the middle, but it was not over either: the lead takes it up again.
         const now = this.chatNow(chat)
-        if (!said && !now.busy && !now.open && !now.held && (now.unread || (newLead && !!chat.handoff) || (chat.goal?.status !== 'active' && now.last && now.last !== 'done'))) this.takeUp(chat)
+        // A repair the close cut short: whatever it was mending has not been seen to hold.
+        const mend = chat.repair?.state === 'paused' && chat.repair.how === 'closed' ? 'A check had found something that does not hold, and it was being repaired when the app closed. Look at that first, and check it again.' : ''
+        if (!said && !now.busy && !now.open && !now.held && (now.unread || mend || (newLead && !!chat.handoff) || (chat.goal?.status !== 'active' && now.last && now.last !== 'done'))) this.takeUp(chat, mend)
         return said
       },
       takeUp: (chat) => this.takeUp(chat),
@@ -10391,11 +10393,12 @@ ${task.brief}`.slice(0, 3000)
   private handedIn = new Set<string>()
 
   /** The lead goes on after a restart, with whatever it had not read yet. */
-  private takeUp(chat: Chat): void {
+  private takeUp(chat: Chat, first = ''): void {
     const lead = this.lead(chat)
     if (!lead) return
     const left = this.takeWaiting(chat, lead)
-    this.session(chat, lead).enqueue({ kind: 'team', text: `${this.catchUp(chat, lead)}<recovery>\nEnsemble was closed before this work was finished, and is open again. Look at what is already done before redoing anything, then carry on from where it stopped.${left.text ? ' What follows reached you before that, and you had not read it.' : ''}\n</recovery>\n\n${left.text}`.trimEnd(), origin: { kind: 'peer', name: 'Ensemble' }, itemIds: left.itemIds })
+    if (first && chat.repair) chat.repair.how = undefined
+    this.session(chat, lead).enqueue({ kind: 'team', text: `${this.catchUp(chat, lead)}<recovery>\nEnsemble was closed before this work was finished, and is open again. Look at what is already done before redoing anything, then carry on from where it stopped.${first && ` ${first}`}${left.text ? ' What follows reached you before that, and you had not read it.' : ''}\n</recovery>\n\n${left.text}`.trimEnd(), origin: { kind: 'peer', name: 'Ensemble' }, itemIds: left.itemIds })
   }
 
   /** What is going on in a chat at this moment (engine/part.ts), read from what is there. */
