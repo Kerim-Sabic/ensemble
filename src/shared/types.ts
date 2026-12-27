@@ -1718,6 +1718,9 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   /** What the team has learned about its models, and forgetting it. */
   learning(): Promise<ModelRecord[]>
   resetLearning(): Promise<void>
+  /** What it learned of the ways of working, in plain sentences, and forgetting one of them. */
+  tuned(): Promise<{ id: string; text: string }[]>
+  forgetTuned(id: string): Promise<void>
   /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
   paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
   /** Before a big job starts: who has room, and what happens when it runs out. In one line, or null. */

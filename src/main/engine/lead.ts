@@ -75,10 +75,13 @@ export class Lead implements LeadPart {
     const hands = HANDS.test(text) || mates.some((n) => new RegExp(`(?:^|\\W)@?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\W|$)`, 'i').test(text))
     // The person decides: what the app would have done stays unsaid.
     if (hands && shape.kind !== 'split' && room > 0 && AT_ONCE.test(text) && shape.why !== ANSWER) shape = { kind: 'split', atOnce: Math.min(room, Math.max(1, mates.length - 1)) + 1, parts: [], why: 'Several side by side, because you ask for it.' }
+    // What the person says about who works is never overruled, nor learned from.
+    const said = shape
+    if (!hands && this.engine.host.tuned) shape = this.engine.host.tuned(chat, text, said)
     this.now.set(chat.id, { shape, text, hands, turned: false })
     const lead = this.engine.host.lead(chat)
     // Said only where it is more than the usual one.
-    if (lead && shape.kind !== 'alone') this.engine.host.notice({ chatId: chat.id, agentId: lead.id }, shape.why)
+    if (lead && (shape.kind !== 'alone' || shape !== said)) this.engine.host.notice({ chatId: chat.id, agentId: lead.id }, shape.why)
     return shape
   }
 

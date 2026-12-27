@@ -48,6 +48,7 @@ over the app, `memory:` a tab Cortex had, `key:` a key, `tab:` a tab of Mission 
 | Settings, Team | Settings, Team and usage | `settings:Team` | `[data-settings-page="Team and usage"]` |
 | Settings, Permissions | Settings, Permissions | `settings:Permissions` | `[data-settings-page="Permissions"]` |
 | Settings, Operator | Settings, Team and usage, Operator | `settings:Operator` | `[data-settings-page="Team and usage"] [data-part="Operator"]` |
+| What it has learned, now with how it works for you and "Forget this" | Settings, Team and usage, More | `settings:How the team works` | `[data-settings-page="Team and usage"] [data-part="How the team works"]` |
 | Settings, Models and allowance | Settings, Team and usage, Models and allowance | `settings:Models and allowance` | `[data-settings-page="Team and usage"] [data-part="Models and allowance"]` |
 | Settings, Video review | Settings, Connected apps, More | `settings:Video review` | `[data-settings-page="Connected apps"] [data-part="Video review"]` |
 | Settings, Goals | Settings, Team and usage, More | `settings:Goals` | `[data-settings-page="Team and usage"] [data-part="Goals"]` |

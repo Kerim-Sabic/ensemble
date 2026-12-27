@@ -74,6 +74,8 @@ const METHODS = [
   'connectorSignOut',
   'browserForget',
   'resetLearning',
+  'tuned',
+  'forgetTuned',
   'paceFor',
   'roomFor',
   'waysFor',

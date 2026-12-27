@@ -132,6 +132,7 @@ import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
+import { Tuner, demoTuned } from './tuner'
 import { Standings } from './standing'
 import { roomLine } from '@shared/standing'
 import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
@@ -515,6 +516,9 @@ export function boundedReport(text: string, limit: number): string {
 
 export { incompleteReport, saysDone }
 
+/** The tools an agent changes files with. */
+const EDITS = /^(?:Edit|Write|MultiEdit|NotebookEdit|FileChange|mcp__team__change_files)$/
+
 /** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
 const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
 
@@ -886,6 +890,18 @@ export class Hub implements SessionHost {
       },
     })
     this.learning = new Learning(this.dataDir, Date.now, host.engine ? PROVEN_POLICY : undefined)
+    this.tuner = new Tuner(this.dataDir, {
+      chats: () => this.chats.values(),
+      tasks: (id) => this.tasksOf(id),
+      model: (chat) => {
+        const a = this.lead(chat)
+        return (a && (this.sessions.get(`${chat.id}:${a.id}`)?.state.model || (chat.leadOn?.on !== 'mid' && this.pace.modelOf.get(a.id)))) || ''
+      },
+      lead: (chat) => this.lead(chat)?.id,
+      unattended: (chat) => this.guard.unattended(chat),
+      edited: (id, since) => this.sessionsOf(id).some((s) => s.items.some((i) => i.kind === 'tool' && i.ts >= since && i.status !== 'error' && EDITS.test(i.name))),
+      evidence: (id, from) => this.evidence(id, { kind: 'since', from }),
+    }, undefined, host.demo ? demoTuned() : undefined)
     this.standings = new Standings({
       chat: (id) => this.chats.get(id),
       agents: (id) => this.sessionsOf(id).map((s) => ({ id: s.account.id, name: s.account.name, state: s.state, items: s.items })),
@@ -916,6 +932,7 @@ export class Hub implements SessionHost {
         const row = this.sessions.get(`${chat.id}:${id}`)?.items.findLast((i) => i.id === item)
         return row?.kind === 'user' && !!row.queued
       },
+      over: (chat, ms, waited, more, cut) => this.tuner.end(chat, ms, waited, more, cut),
       changed: (chat) => {
         if (!this.chats.has(chat.id)) return
         this.saveChats()
@@ -2803,7 +2820,10 @@ export class Hub implements SessionHost {
   }
 
   /** The lead's model where it was left to the app. */
+  /** Whether several hands and a checker pay for this person's work, by kind (src/main/tuner.ts). */
+  readonly tuner: Tuner
   readonly leadStarts = new LeadStarts({
+    since: () => this.tuner.leadSince,
     settings: () => this.settings,
     chats: () => this.chats.values(),
     held: (chat) => !!this.ultraOf(chat) || !!chat.watchId || chat.goal?.status === 'active' || this.guard.unattended(chat),
@@ -5029,6 +5049,7 @@ ${task.brief}`.slice(0, 3000)
     }
     if (!control) this.studies.movedOn(chat.id)
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
+    if (!words && CORRECTION.test(text)) this.tuner.corrected(chat.id)
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
     // app's record of that job (src/shared/work.ts): this chat's only, read now, never sent by itself.
@@ -5071,6 +5092,7 @@ ${task.brief}`.slice(0, 3000)
       // The person was told the same as they wrote: what matters most comes first.
       if (guess && toLead && isTight(guess, req.readyIn)) body = body.replace('\n</time-limit>', () => ` ${tightLead(guess)}\n</time-limit>`)
     }
+    if (toLead) this.tuner.begin(chat.id)
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
@@ -6811,6 +6833,7 @@ ${task.brief}`.slice(0, 3000)
   /** "Start over" in Settings: what it learned of models, and of how long work takes. */
   async resetLearning(): Promise<void> {
     this.learning.reset()
+    this.tuner.reset()
     await this.pace.log.reset()
   }
 
@@ -7027,6 +7050,7 @@ ${task.brief}`.slice(0, 3000)
     set?.delete(session.account.id)
     if (set && !set.size) this.running.delete(chat.id)
     this.saveRunning()
+    this.tuner.turn(chat.id, session.account.id, session.state.model, ev.durationMs, ev.usage)
     // What the turn used, added to its chat and its task (src/shared/usage.ts).
     if (ev.usage) {
       chat.usage = addUsage(chat.usage, ev.usage)
@@ -11001,6 +11025,7 @@ ${task.brief}`.slice(0, 3000)
         if (task) this.stepUp(task)
         return this.worktreeChanges(chatId, taskId, what, true)
       },
+      tuned: (chat, text, shape) => this.tuner.shape(chat, text, shape),
       proven: (task, ok) => { if (task.ranOn) this.learning.proven(task.ranOn, task, ok) },
       free: (chat, task) => this.freeFor(chat, task)?.id,
       moveTo: (task, agentId) => {
