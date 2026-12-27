@@ -23,6 +23,8 @@ import routing from './routing'
 import trace from './trace'
 import remote from './remote'
 import rooms from './rooms'
+import { duoApart, duoBeside, duoClashes, duoCutGiving, duoCutHalf, duoCutTaking, duoJoinCut, duoLine, duoPieces, duoTogether } from './duo10'
+import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
 import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
@@ -198,6 +200,24 @@ export const CHECKS: [string, Checks][] = [
   ['execution trace and evidence', trace],
   ['phone and remote access', remote],
   ['shared projects', rooms],
+  ['duo10 one code', duoTogether],
+  ['duo10 finished pieces', duoPieces],
+  ['duo10 beside ordinary Git', duoBeside],
+  ['duo10 apart and clashing', duoApart],
+  ['duo10 other clashes', duoClashes],
+  ['duo10 line cut', duoLine],
+  ['duo10 cut off giving', duoCutGiving],
+  ['duo10 cut off taking', duoCutTaking],
+  ['duo10 cut off half written', duoCutHalf],
+  ['duo10 joining cut off', duoJoinCut],
+  ['duo10 wrong codes', duoCodes],
+  ['duo10 hostile pieces', duoAttack],
+  ['duo10 hostile words', duoWords],
+  ['duo10 linked folders', duoLinks],
+  ['duo10 lying remote', duoNames],
+  ['duo10 somebody removed', duoRemoved],
+  ['duo10 leaving and ending', duoEnds],
+  ['duo10 without a remote', duoWithout],
   ['platforms and distribution', platform],
   ['voice', voice],
   ['model and account orchestration', orchestration703],
