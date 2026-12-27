@@ -659,6 +659,9 @@ export function SettingsDialog() {
           <SRow label="Open the work beside the chat" keywords="live result preview split side by side panel stage automatic open by itself" hint="Live opens when work starts, the Result when it ends.">
             <Toggle checked={settings.autoStage !== false} onChange={(autoStage) => set({ autoStage })} label="Open the work beside the chat" />
           </SRow>
+          <SRow label="Show files, code and checks" keywords="details technical answer end of a job fold open always record programmer" hint="At the end of a job they stand open in the answer. Off, one line says what there is and opens them.">
+            <Toggle checked={!!settings.showDetails} onChange={(showDetails) => set({ showDetails })} label="Show files, code and checks" />
+          </SRow>
           <SRow label="Suggest my next message" keywords="suggestions autocomplete follow-up predict prompt completion" hint="After a reply, the lead offers a next message. Tab takes it.">
             <Toggle checked={settings.suggestions} onChange={(suggestions) => set({ suggestions })} label="Suggest my next message" />
           </SRow>
@@ -1007,6 +1010,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
       { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
       { keys: ['Ctrl', 'N'], what: 'New chat' },
       { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
+      { keys: ['Space'], what: 'See the thing you point at large, and back' },
       { keys: ['Alt', '↓'], what: 'Next chat' },
       { keys: ['Alt', '↑'], what: 'Previous chat' },
       { keys: ['Ctrl', '0'], what: 'Mission control' },

@@ -2,7 +2,8 @@
 // waits for the person is answered. Pure, so scripts/checks/stage90.ts can hold every rule.
 
 import type { ResultState, Shown } from '@shared/preview'
-import type { Item, Task } from '@shared/types'
+import type { Thing } from '@shared/thing'
+import type { Item, Repair, Task } from '@shared/types'
 import { stoppedAfter } from '../../../shared/work'
 import { begins } from '../components/chat/settle'
 import type { View } from '@/store'
@@ -114,11 +115,28 @@ export function nextStage(f: StageFacts): View | null {
  */
 export const offersResult = (view: View, result: Shown | undefined, seen: number, chatShown: boolean): boolean => !chatShown && !!result && result.at > seen && view !== 'result'
 
+/** As long as the app may take to say what was just made: it opens a page and looks at it before it calls it ready. */
+export const PATIENCE = 6_000
+
+/** Something came out a moment ago, and the app has not said yet what it is. `newest`: when it came, 0 for nothing. */
+export const unnamed = (newest: number, thing: Pick<Thing, 'at'> | null | undefined, now: number): boolean => newest > 0 && now - newest < PATIENCE && (!thing || thing.at < newest - 2_000)
+
+/** The work since `from` is over, but not yet told: what it made has no name, or is still being looked at. */
+export const untold = (thing: Pick<Thing, 'at' | 'state'> | null | undefined, from: number): boolean => !thing || thing.state === 'growing' || thing.at < from - 2_000
+
 // ───────────── how a piece of work ended ─────────────
 
 /** Work that was stopped is never called done. */
 export type Ending = 'done' | 'stopped' | 'failed'
-export const ENDINGS: Record<Ending, string> = { done: 'Done in', stopped: 'Stopped after', failed: 'Ended after' }
+/** How it ended, in words that stand on their own. How long it took is no headline: it is said beside it, or in a tooltip. */
+export const ENDINGS: Record<Ending, string> = { done: 'Done', stopped: 'Stopped before it was finished', failed: 'Ended with an error' }
+
+/** What the app tried to repair at the end of this work and could not: then it did not end well, whatever was made. */
+export const stillOpen = (repair: Repair | undefined, run: { to: number }): Repair | undefined => (repair && repair.state !== 'met' && repair.state !== 'active' && repair.how !== 'before' && (repair.at || 0) >= run.to - 2_000 ? repair : undefined)
+
+/** The headline of work that has ended: the thing it made where there is one ("Your pricing page is ready"), else how it ended. */
+export const endedWords = (ending: Ending, run: { from: number; to: number }, thing?: Pick<Thing, 'headline' | 'at' | 'state' | 'kind'> | null, open?: Repair): string =>
+  open ? open.title || 'Something still fails' : ending !== 'failed' && thing && thing.state !== 'growing' && thing.kind !== 'answer' && thing.at >= run.from && thing.at <= run.to + 5000 ? thing.headline : ENDINGS[ending]
 
 /**
  * How the lead's last reply in the work between `from` and `to` ended, and what it took. Counted as the card under that

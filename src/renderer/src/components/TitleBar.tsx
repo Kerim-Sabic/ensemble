@@ -255,7 +255,7 @@ export function TitleBar() {
 
       {/* Left of the tabs, so that it can come and go without moving them. */}
       {chat && onStage(view) && room && !tiny && (
-        <IconButton label={full ? 'Back beside the chat' : 'Give it the whole window'} onClick={() => setStage({ full: !full })}>
+        <IconButton label={full ? 'Back beside the chat' : 'Give it the whole window'} kbd={view === 'result' ? 'Space' : undefined} data-give-window onClick={() => setStage({ full: !full })}>
           {full ? <Minimize2 className="size-[14px]" /> : <Maximize2 className="size-[14px]" />}
         </IconButton>
       )}
