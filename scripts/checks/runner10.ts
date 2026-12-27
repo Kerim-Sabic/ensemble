@@ -70,10 +70,10 @@ export async function rules(c: Ctx): Promise<void> {
   let all = 0
   r['times' as never] = (() => ({ busy, all })) as never
   for (let i = 0; i <= 12; i++) { all = i * 100; busy = i * 95; r.look(i * 1000) }
-  same('runner: a full processor or little memory starts nothing more, but one of ours always may', [r.full(0), r.full(1), r.full(3)], [undefined, 'the processor is busy', '3 heavy commands are running'])
+  same('runner: a full processor or little memory starts nothing more, but half of ours always may', [r.full(0), r.full(1), r.full(2), r.full(3)], [undefined, undefined, 'the processor is busy', '3 heavy commands are running'])
   for (let i = 13; i <= 30; i++) { all = i * 100; busy = 1140 + (i - 12) * 10; r.look(i * 1000) }
   free = 0.1
-  same('runner: and goes on when there is room', [r.full(1), r.agents(), ((free = 0.5), r.full(1)), r.agents()], ['memory is short', 4, undefined, 8])
+  same('runner: and goes on when there is room', [r.full(2), r.agents(), ((free = 0.5), r.full(2)), r.agents()], ['memory is short', 4, undefined, 8])
 
   const dir = fresh('rules')
   const who = (provider: string): Account => ({ id: 'a', provider, configDir: dir }) as unknown as Account

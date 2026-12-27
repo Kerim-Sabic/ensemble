@@ -634,6 +634,9 @@ export class Runs implements RunsPart {
     this.computer.look()
     await Promise.all(open.map(async (x) => {
       if (x.unsaved) this.save(x)
+      // Taken or stopped, whoever did it: nothing of it runs on.
+      const job = this.engine.jobs.get(x.run.jobId)
+      if (!over(x.run) && job && isOver(job.state)) this.end(x)
       await this.follow(x)
       await this.lookIn(x)
     }))

@@ -9,6 +9,8 @@ import type { Account, Chat, PermissionLevel } from '@shared/types'
 //             so a card, Auto's second model and Full access work as they do for Bash. Its own rules for the shell name
 //             Bash and would not see `run`: where there are any, the command stays in its shell.
 //   ChatGPT   below Full access its commands run in a sandbox only Codex can make. `run` has none, so it is for Full only.
+//             Codex's own `command/exec` is no way round it (0.177.3, tried on Windows): without its sandbox set up it
+//             takes a read-only policy and writes anywhere all the same, and its commands end with its program.
 //   others    the person is asked for each command, as they are for its shell.
 
 const LEVELS: readonly PermissionLevel[] = ['ask', 'edits', 'auto', 'full']

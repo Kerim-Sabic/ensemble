@@ -1,7 +1,9 @@
 import os from 'node:os'
 
 // What this computer has room for, over all chats. Two limits only: heavy commands at the same time, and agents at work.
-// Measured on the first computer (32 threads): scripts/checks/runs10-measure.ts.
+// On the first computer (32 threads, 128 GB, busy with other work) five type checks of this project at once got the most
+// done, 71 a minute; one got 19, eight got 65. Each took about 0.7 GB, an agent's program about 0.25 GB
+// (scripts/checks/runner10-measure.mjs).
 
 export interface Load {
   /** Share of all processors in use over the last ten seconds, or null when it is not known yet. */
@@ -57,13 +59,14 @@ export class Room {
 
   /**
    * Why no further heavy command starts now, as one plain sentence, or undefined. One of ours always may: a game or a
-   * render of the person's own can keep the computer full for hours, and nothing would ever start.
+   * render of the person's own can keep the computer full for hours, and nothing would ever start. A full processor
+   * holds back the upper half only: measured on a full one, three at once still got more than twice as much done as one.
    */
   full(heavy: number): string | undefined {
     if (!heavy) return undefined
     if (heavy >= this.limits.heavy) return heavy === 1 ? 'another heavy command is running' : `${heavy} heavy commands are running`
     const { cpu, free } = this.load()
-    if (cpu !== null && cpu > CPU_FULL) return 'the processor is busy'
+    if (cpu !== null && cpu > CPU_FULL && heavy >= Math.ceil(this.limits.heavy / 2)) return 'the processor is busy'
     if (free < MEMORY_LOW) return 'memory is short'
     return undefined
   }
