@@ -23,6 +23,8 @@ export interface RecordsView {
   packed: RecordSum & { was: number }
   /** Not from a chat Ensemble knows: the person's own, or from a chat deleted before Ensemble kept track. */
   other: RecordSum
+  /** Copies of what rests so long that Claude Code deletes it. `out`: too old and large to get one. */
+  month: RecordSum & { out: number }
   /** Databases Codex keeps beside them. */
   base: number
   /** Under way. `back`: unpacking. */
