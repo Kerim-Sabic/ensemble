@@ -124,6 +124,7 @@ export async function laterFence(c: Ctx): Promise<void> {
     }
   } finally {
     gone(base)
+    try { fs.rmdirSync(root) } catch { /* another part of these checks is at work in it */ }
   }
 }
 
@@ -134,6 +135,7 @@ class Killed extends Error {}
 
 /** One made-up stretch of days. `kill`: the app ends at that step, and is opened again ten minutes later. */
 async function days(o: { kill?: number; wishes?: number; from?: number; hours?: number; here?(hour: number): boolean; battery?(t: number): boolean; loaded?(t: number): boolean; refill?: Record<string, number>; used?: Record<string, number>; on?: boolean; pays?: string[]; off?(t: number): boolean }): Promise<{ steps: number; night: Night; list: readonly Wish[]; bad: string[]; went: { t: number; what: string }[] }> {
+  fs.mkdirSync(root, { recursive: true })
   const dir = fs.mkdtempSync(path.join(root, 'nights-'))
   const file = path.join(dir, 'wishes.json')
   // Monday, midnight: so many hours later.
