@@ -52,7 +52,7 @@ export function JoinSpace({ text, code, onJoined, onClose }: { text: string; cod
         <button className={cn(field, 'flex items-center gap-2 text-left')} onClick={() => void pick(setThrough)}>
           <FolderOpen className="size-3.5 shrink-0 text-ink-3" />
           <span className="min-w-0 flex-1 truncate">{through || `The folder you both open: ${code.u}`}</span>
-          <span className="text-[12px] font-medium text-accent">{through ? 'Change' : 'It lies elsewhere here'}</span>
+          <span className="text-[12px] font-medium text-accent">Change</span>
         </button>
       )}
       <GoesAndStays

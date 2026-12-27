@@ -227,7 +227,7 @@ export function plainRemote(url: string): string {
 
 /** "github.com/you/site" */
 export function remoteLabel(url: string): string {
-  return plainRemote(url).replace(/^(?:https?|ssh):\/\//i, '').replace(/^[A-Za-z0-9._-]+@/, '').replace(/^([A-Za-z0-9.-]{2,}):(?![\\/])/, '$1/').replace(/\.git\/?$|\.ensemble$/, '')
+  return plainRemote(url).replace(/^(?:https?|ssh):\/\//i, '').replace(/^[A-Za-z0-9._-]+@/, '').replace(/^([A-Za-z0-9.-]{2,}):(?![\\/])/, '$1/').replace(/\.git\/?$/, '')
 }
 
 export const makeDuoCode = (c: DuoCode): string => codeParts.make({ v: 2, ...c })
