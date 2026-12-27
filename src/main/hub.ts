@@ -2537,7 +2537,7 @@ export class Hub implements SessionHost {
       // The skills that fit what this chat is about (its title, the user's last words and its folder), within the fixed budget.
       skills: this.skills.count() ? this.skills.index(`${this.aboutOf(chat)}\n${chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' ')}`) : null,
       cwd: chat.cwd,
-      worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat),
+      worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && this.inRepo(chat.cwd),
       // Private notes are not loaded into a shared project: it has a memory of its own.
       memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? [this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }), this.claudeNotes(chat) ? this.saver.ownNotesLine(this.memory, chat.cwd) : ''].filter(Boolean).join('\n') : null,
       hasTools,

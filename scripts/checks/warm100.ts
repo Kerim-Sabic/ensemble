@@ -105,14 +105,18 @@ export default async function warm100(c: Ctx): Promise<void> {
 
     // ───────────── the briefing is the same in every folder ─────────────
     h.contextInDemo = true
-    const [plain, repo] = ['plain', 'repo'].map((n) => path.join(c.work, `warm100-${n}`))
-    for (const d of [plain, repo]) fs.mkdirSync(d, { recursive: true })
-    execFileSync('git', ['init', '-q'], { cwd: repo })
-    const [one, two] = [plain, repo].map((cwd) => hub.createChat({ cwd, title: 'x' }))
-    for (const coding of [false, true]) same(`warm100: a lead is briefed alike in a folder with git and one without${coding ? ', for code' : ''}`, h.brief(one, h.lead(one), true, coding), h.brief(two, h.lead(two), true, coding))
-    const mate = h.accounts.accounts.find((x: Any) => x.provider === 'claude' && x.id !== h.lead(one).id) || h.accounts.accounts.find((x: Any) => x.id !== h.lead(one).id && x.provider !== 'operator')
-    same('warm100: and so is a teammate', h.brief(one, mate, true), h.brief(two, mate, true))
-    check('warm100: no folder is named in it', !h.brief(one, h.lead(one), true, true).includes('warm100-plain') && !h.brief(one, mate, true).includes('warm100-plain'))
+    // With Git and without are two kinds: only in a repository do tasks get worktrees, and the lead is told what is true.
+    const dirs = ['plain-1', 'plain-2', 'repo-1', 'repo-2'].map((n) => path.join(c.work, `warm100-${n}`))
+    for (const d of dirs) fs.mkdirSync(d, { recursive: true })
+    for (const d of dirs.slice(2)) execFileSync('git', ['init', '-q'], { cwd: d })
+    const chats = dirs.map((cwd) => hub.createChat({ cwd, title: 'x' }))
+    const mate = h.accounts.accounts.find((x: Any) => x.provider === 'claude' && x.id !== h.lead(chats[0]).id) || h.accounts.accounts.find((x: Any) => x.id !== h.lead(chats[0]).id && x.provider !== 'operator')
+    for (const [kind, one, two] of [['without Git', chats[0], chats[1]], ['with Git', chats[2], chats[3]]] as Any[]) {
+      for (const coding of [false, true]) same(`warm100: a lead is briefed alike in every folder ${kind}${coding ? ', for code' : ''}`, h.brief(one, h.lead(one), true, coding), h.brief(two, h.lead(two), true, coding))
+      same(`warm100: and so is a teammate, ${kind}`, h.brief(one, mate, true), h.brief(two, mate, true))
+    }
+    same('warm100: a teammate reads the same with Git and without', h.brief(chats[0], mate, true), h.brief(chats[2], mate, true))
+    check('warm100: no folder is named in it', chats.every((x: Any) => !h.brief(x, h.lead(x), true, true).includes('warm100-') && !h.brief(x, mate, true).includes('warm100-')))
   } finally {
     hub.dispose()
   }

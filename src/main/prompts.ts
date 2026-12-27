@@ -53,7 +53,7 @@ export interface BriefingContext {
   /** The skills library as this chat sees it: the lines that fit (already within the fixed budget) and how many active skills there are. Absent when there are none. */
   skills?: { lines: string[]; fit: number; total: number } | null
   cwd: string
-  /** Coding tasks handed out in this chat get worktrees of their own where the folder is a git repository (src/main/worktrees.ts): nothing turned them off. Said alike in every folder, so that a new chat reads this briefing again instead of writing it anew. */
+  /** Coding tasks handed out in this chat get worktrees of their own (src/main/worktrees.ts): the folder is a git repository and nothing turned them off. */
   worktrees?: boolean
   memory: string | null
   hasTools: boolean
@@ -1203,7 +1203,7 @@ Your account carries the lead, so spare it: when a <team-balance> note names a t
 
 ## Writing a brief
 A teammate knows only what you write to it, and a good brief saves more time than anything else here: the outcome and what it is for, with the user’s own words, exclusions and corrections; what you already know (the files and lines, what was decided, what was ruled out), so nobody looks for it twice; what it may change; the checks that cover its part, not the whole suite; what to report, and when to stop. Give researchers a question, which sources count and how recent, and ask for links and dates.${draws(ctx) ? ' Give designers the rubric, references and paths of the generated images.' : ''}
-Give each its own files or questions.${ctx.worktrees ? ' In a git repository the app gives each coding task its own worktree and branch, so tasks running at once can change the same files. The user reviews each in Ensemble and adds it to the project: say which wait, never that all is in. Do not make worktrees or merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
+Give each its own files or questions.${ctx.worktrees ? ' In this git repository the app gives each coding task its own worktree and branch, so tasks running at once can change the same files. The user reviews each in Ensemble and adds it to the project: say which wait, never that all is in. Do not make worktrees or merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
     spawnSection(ctx) +
     talkSection(ctx) +
     modelSection(ctx) +
