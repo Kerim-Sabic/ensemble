@@ -61,7 +61,7 @@
 button.front-about:hover b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .front-about b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; color: var(--ink); }
 .front-about b + span { display: block; font-size: 12px; color: var(--ink-3); }
-.front-about-none { padding: 2px 6px 0; font-size: 12.5px; color: var(--ink-3); }
+.front-about-none { padding: 0 0 0 26px; font-size: 12.5px; color: var(--ink-3); }
 .front-aside .home-answer { padding: 2px 4px 6px; color: var(--ink); }
 
 .launchpad.front .prompt-wrap { flex: none; padding-top: 10px; }
