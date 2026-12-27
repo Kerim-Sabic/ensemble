@@ -892,7 +892,7 @@ export function BrainView(props: BrainViewProps) {
     }
     const test = focusTest({ region: ui.region, family: ui.family, topic: ui.topic, mark: ui.mark }, props.tumors)
     const notes = data.nodes.filter((n) => !n.ghost && test(n))
-    if (ui.mark === 'tumors') return { kind: listKind, title: 'Tumors', sub: 'Notes the last look into a problem marked as suspects', colour: TUMOR_RGB, sortable: true, total: notes.length, groups: [{ head: '', notes: keep(order(notes)) }] }
+    if (ui.mark === 'tumors') return { kind: listKind, title: 'Harmful notes', sub: 'Notes the last look into a problem found to be behind it', colour: TUMOR_RGB, sortable: true, total: notes.length, groups: [{ head: '', notes: keep(order(notes)) }] }
     if (ui.topic) {
       const t = props.topics?.find((x) => x.id === ui.topic)
       return { kind: listKind, title: t?.name ?? ui.topic, sub: 'A topic found by the last Rewire', colour: t ? hexToRgb01(onDark(t.color)) : null, sortable: true, total: notes.length, groups: [{ head: '', notes: keep(order(notes)) }] }
@@ -1621,7 +1621,7 @@ export function BrainView(props: BrainViewProps) {
               {tumorOf(hovered) && (
                 <div className="cb-tumor-line">
                   <i />
-                  <span><b>{tumorOf(hovered)!.confidence === 'likely' ? 'Likely' : 'Possible'} tumor · {tumorOf(hovered)!.kind}.</b> {tumorOf(hovered)!.why}</span>
+                  <span><b>{tumorOf(hovered)!.confidence === 'likely' ? 'Likely' : 'Possibly'} harmful · {tumorOf(hovered)!.kind}.</b> {tumorOf(hovered)!.why}</span>
                 </div>
               )}
             </>
@@ -1660,7 +1660,7 @@ export function BrainView(props: BrainViewProps) {
               {tumorOf(selected) && (
                 <div className="cb-tumor-line">
                   <i />
-                  <span><b>{tumorOf(selected)!.confidence === 'likely' ? 'Likely' : 'Possible'} tumor · {tumorOf(selected)!.kind}.</b> {tumorOf(selected)!.why}</span>
+                  <span><b>{tumorOf(selected)!.confidence === 'likely' ? 'Likely' : 'Possibly'} harmful · {tumorOf(selected)!.kind}.</b> {tumorOf(selected)!.why}</span>
                 </div>
               )}
               <div className="cg-meta tabular">
@@ -1824,7 +1824,7 @@ export function BrainView(props: BrainViewProps) {
               onClick={() => patch(ui.mark === 'tumors' ? { mark: '' } : { mark: 'tumors', topic: '', region: '', family: '', mode: 'global', query: '', path: null, pathFrom: null, pathPicking: false, status: '' })}
             >
               <i className="cb-tumor-dot" />
-              <span>Tumors</span>
+              <span>Harmful notes</span>
               <em className="tabular">{tumorItems.length}</em>
             </button>
           </div>

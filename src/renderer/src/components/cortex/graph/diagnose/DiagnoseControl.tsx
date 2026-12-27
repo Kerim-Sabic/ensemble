@@ -22,7 +22,7 @@ export function DiagnoseControl({ open, count, options, onOptions, onToggle }: P
           <button className="cp-go" aria-pressed={open} onClick={onToggle} aria-label="Diagnose: what is going wrong?" title="What's going wrong? Say what is bad and Ensemble looks for the notes behind it.">
             <Stethoscope aria-hidden="true" />
             <span>Diagnose</span>
-            {count > 0 && <span className="cp-count" aria-label={`${count} tumors`}>{count}</span>}
+            {count > 0 && <span className="cp-count" aria-label={`${count} harmful ${count === 1 ? 'note' : 'notes'}`}>{count}</span>}
           </button>
           <button ref={ref} className="cp-chev" onClick={toggle} aria-haspopup="dialog" aria-expanded={menu} aria-label="Diagnose options" title="Diagnose options">
             <ChevronDown aria-hidden="true" />
