@@ -9626,7 +9626,10 @@ ${task.brief}`.slice(0, 3000)
       this.worktreeTold(task,'Set aside '+task.id+'. The branch and worktree were left untouched. Check '+task.worktree.path+'.')
       return {ok:true}
     }
-    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title })
+    // Discarding holds it the same way: a merge pressed meanwhile would bring in a copy that is going.
+    const key = this.reviewKey(task)
+    this.parallelReviews.add(key)
+    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title }).finally(() => this.parallelReviews.delete(key))
     if (!r.ok) return r
     task.worktree.state = 'discarded'
     task.worktree.closedAt = Date.now()

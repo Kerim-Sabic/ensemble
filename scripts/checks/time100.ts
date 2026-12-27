@@ -433,7 +433,8 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
 
     // ───────────── the page as it was ─────────────
     {
-      const root = folder('serve', { 'index.html': '<h1>Now</h1>', 'css/a.css': 'now{}', 'same.js': 'same()' })
+      // As the app hands it over: a temp folder on a hosted runner goes by its short name.
+      const root = fs.realpathSync.native(folder('serve', { 'index.html': '<h1>Now</h1>', 'css/a.css': 'now{}', 'same.js': 'same()' }))
       const kept = new Map<string, () => Buffer | null>([['index.html', () => Buffer.from('<h1>Then</h1>')], ['css/a.css', () => Buffer.from('then{}')], ['later.png', () => null], ['.env', () => Buffer.from('KEY=1')], ['run.exe', () => Buffer.from('MZ')]])
       put(root, 'later.png', 'x')
       const site: Site = { id: 'x', root, page: 'index.html', online: false, asked: new Set(), then: kept }

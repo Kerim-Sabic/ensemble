@@ -242,7 +242,12 @@ const checks: Checks = async (c) => {
     // The demo writes and commits its "work" just after the task ends; discarding in the middle of that commit would find the folder busy.
     await c.until('the demo work to be committed in the worktree', () => sh(proj, 'rev-list', '--count', `main..${w5.branch}`) !== '0' && sh(w5.path, 'status', '--porcelain') === '', 30_000)
     const confirm = async () => hub.worktreeDiscard(chat.id, 't5', (await hub.worktreeLoss(chat.id, 't5'))?.stamp)
-    let d = await confirm()
+    // Pressed at the same moment: what is being discarded cannot be brought in or sent back.
+    const stamp = (await hub.worktreeLoss(chat.id, 't5'))?.stamp
+    const going = hub.worktreeDiscard(chat.id, 't5', stamp)
+    const against = await Promise.all([hub.worktreeMerge(chat.id, 't5'), hub.worktreeChanges(chat.id, 't5', 'One more thing.')])
+    let d = await going
+    same('while it is discarded it cannot be merged or sent back', [against.map((r) => r.ok), task('t5').status], [[false, false], 'done'])
     // The scripted team makes the very same commit on another task's branch, in the same second. What only this branch
     // holds then changes under the question, which is shown again, as in the window.
     if (!d.ok && d.loss && !d.loss.blocked) d = await confirm()
