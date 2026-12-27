@@ -128,6 +128,7 @@ import fullaccess from './fullaccess'
 import { attackButton, attackCommands, attackDuo, attackDuoIgnored, attackRights, attackTray } from './attack10-out'
 import safe10 from './safe10'
 import swift100 from './swift100'
+import ownfile10 from './ownfile10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import four10 from './four10'
@@ -322,6 +323,7 @@ export const CHECKS: [string, Checks][] = [
   ['safe10: nothing leaves and nothing is lost without the person knowing', safe10],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
+  ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
   ['attack10 the tray', attackTray],
   ['attack10 rights and own words', attackRights],
   ['attack10 commands', attackCommands],
