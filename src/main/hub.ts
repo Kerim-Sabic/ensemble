@@ -1100,7 +1100,7 @@ export class Hub implements SessionHost {
       place: (chatId) => {
         const chat = this.chats.get(chatId)
         const root = this.vault?.root
-        return chat ? { cwd: chat.cwd, since: chat.createdAt, own: [chat.cwd, ...this.tasksOf(chatId).flatMap((t) => (t.worktree?.path ? [t.worktree.path] : [])), ...(root ? [root] : []), ...this.storage.temporary] } : null
+        return chat ? { cwd: chat.cwd, since: chat.createdAt, own: [chat.cwd, ...this.tasksOf(chatId).flatMap((t) => (t.worktree?.path ? [t.worktree.path] : [])), ...(root ? [root] : []), ...this.storage.temporary, this.saver.outside.folder(chatId, '')] } : null
       },
       asked: (chatId) => this.sessionsOf(chatId).flatMap((s) => s.items).filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent).sort((a, b) => a.ts - b.ts).slice(-12).map((i) => (i as { text: string }).text).join('\n'),
       steps: (chatId) => [

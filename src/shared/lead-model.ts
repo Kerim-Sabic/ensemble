@@ -24,6 +24,8 @@ const CODE = /```|\b(?:function|class|component|endpoint|api|script|module|repo(
 const CAUSE = /\b(?:why|how come|cause|reason|za[sš]to|warum|weshalb)\b/i
 /** A mistake here costs a right or somebody's health. */
 const GRAVE = /\b(?:contracts?|legal(?:ly)?|lawsuit|court|medical|medicines?|dosage|diagnosis|ugovor\w*|tu[zž]b\w*|lijek\w*|vertr[aä]g\w*|klage)\b/i
+/** "That's wrong" in German, beside what CORRECTION knows. */
+const WRONG = /^\s*(?:nein\b|falsch\b|(?:das|es) (?:stimmt|passt) (?:so )?nicht|(?:das|es) ist (?:falsch|nicht richtig)|noch immer falsch|immer noch (?:falsch|kaputt))/i
 const words = (t: string): number => t.trim().split(/\s+/).filter(Boolean).length
 
 const more = (text: string, p: TaskProfile): boolean =>
@@ -47,7 +49,7 @@ export function easyStart(text: string, p: TaskProfile = taskProfile(text)): str
 
 /** Why a later message is more than the chat started with, or null: it stays where it is. */
 export function outgrown(text: string, p: TaskProfile = taskProfile(text)): string | null {
-  if (CORRECTION.test(text)) return 'the last answer was not right'
+  if (CORRECTION.test(text) || WRONG.test(text)) return 'the last answer was not right'
   if (p.kind === 'talk' || p.kind === 'resume') return null
   if (PROSE.test(text) && !CODE.test(text) && !p.risky && !GRAVE.test(text)) return null
   if (more(text, p) || ['design', 'research', 'technical', 'review'].includes(p.kind)) return 'this asks for more than the chat began with'

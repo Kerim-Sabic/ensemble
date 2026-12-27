@@ -47,7 +47,7 @@ export default async function lead100(c: Ctx): Promise<void> {
   ]) same(`lead100: starts on the usual one: ${t.slice(0, 44)}`, easyStart(t), null)
   for (const t of ['Thanks! And what were our three best products in November?', 'Good, but shorter please, and leave out the baby.', 'now make it bold', 'ok', 'Write a reply to that e-mail too'])
     same(`lead100: stays where it is: ${t.slice(0, 40)}`, outgrown(t), null)
-  for (const t of ["That's wrong, the total should be 40", 'Now build a dashboard for it', 'Redesign the start page', 'Why does it crash on Windows?', 'Delete the old invoices in production'])
+  for (const t of ["That's wrong, the total should be 40", 'Das stimmt nicht, es sind 40', 'Now build a dashboard for it', 'Redesign the start page', 'Why does it crash on Windows?', 'Delete the old invoices in production'])
     check(`lead100: steps up: ${t.slice(0, 40)}`, !!outgrown(t), outgrown(t))
   const past = (n: number, fell: number): Any[] => Array.from({ length: n }, (_, i) => ({ createdAt: i, leadOn: { on: i < fell ? 'up' : 'mid', why: 'x', ...(i < fell ? { fell: true } : {}) } }))
   same('lead100: where such chats keep falling short, none starts lower any more', [startsPay([]), startsPay(past(20, 4)), startsPay(past(20, 6)), startsPay(past(20, 7)), startsPay(past(5, 5))], [true, true, true, false, false])
@@ -104,6 +104,8 @@ export default async function lead100(c: Ctx): Promise<void> {
     h.repairs.host.changed(chat)
     same('lead100: a check that did not pass steps it up before the repair begins', [chat.leadOn?.on, chat.leadOn?.fell], ['up', true])
     delete (chat as Any).repair
+
+    check('lead100: the folder the app gives an agent for its own files belongs to the chat, so clearing up in it asks nobody', h.safe.host.place(chat.id).own.some((d: string) => h.saver.outside.folder(chat.id, lead.id).startsWith(d + path.sep)))
 
     // ───────────── the briefing a chat began with ─────────────
     const turn = (p: Any, spec: string): boolean => { s.current = p; s.spec = spec; const r = s.coding; s.current = null; return r }

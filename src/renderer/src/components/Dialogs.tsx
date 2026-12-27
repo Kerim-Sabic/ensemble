@@ -827,8 +827,8 @@ export function SettingsDialog() {
               settings.economy === 'quality'
                 ? 'Every agent runs the strongest model it can afford. Uses allowance fastest.'
                 : settings.economy === 'saver'
-                  ? 'The lead keeps the strongest model, agents it hands work to run the mid-sized one, their helpers the smallest.'
-                  : 'The lead runs the strongest model, agents it hands work to a step below. Ensemble adjusts that as it learns.'
+                  ? 'Plain requests start on the mid-sized model and step up when that is not enough. For the rest the lead keeps the strongest, agents it hands work to run the mid-sized one, their helpers the smallest.'
+                  : 'Plain requests start on the mid-sized model and step up when that is not enough. For the rest the lead runs the strongest, agents it hands work to a step below. Ensemble adjusts that as it learns.'
             }
           >
             <Segmented<Settings['economy']>
