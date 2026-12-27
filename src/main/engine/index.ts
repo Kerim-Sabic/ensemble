@@ -2,7 +2,7 @@ import path from 'node:path'
 import { isOver, jobView, lowerLevel, mayStart, rightsNow, type Aside, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
 import type { Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
-import type { Account, Chat, PermissionLevel, Task } from '@shared/types'
+import type { Account, Chat, PermissionLevel, Task, TaskWorktree } from '@shared/types'
 import type { RuntimeEvent, TeamTool } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import type { createWorktree } from '../worktrees'
@@ -259,7 +259,9 @@ export class Engine {
     if (!this.on || this.closed) return undefined
     // What the computer has room for, over all chats, with the lead itself at work.
     const cap = this.each((p) => p.agents?.(chat))
-    return this.lead?.asked(chat, text, read, cap === undefined ? room : Math.max(0, Math.min(room, cap - Math.max(1, this.host.atWork()))))
+    const shape = this.lead?.asked(chat, text, read, cap === undefined ? room : Math.max(0, Math.min(room, cap - Math.max(1, this.host.atWork()))))
+    if (shape?.kind === 'split') this.join?.warm(chat)
+    return shape
   }
 
   /** Somebody hands work on. `started`: the helper for it is there already, so only its place in the line is asked. */
@@ -282,6 +284,15 @@ export class Engine {
 
   copyFrom(chat: Chat, task: Task): Partial<Parameters<typeof createWorktree>[0]> {
     return this.each((p) => p.copyFrom?.(chat, task, this.jobs.of(chat.id))) ?? {}
+  }
+
+  mayCopy(chat: Chat, task: Task): boolean {
+    return !!this.each((p) => p.mayCopy?.(chat, task))
+  }
+
+  /** A copy of a folder without git. Words, or nothing: there is none. */
+  async ownCopy(chat: Chat, task: Task): Promise<TaskWorktree | string | undefined> {
+    return this.each((p) => p.ownCopy?.(chat, task))
   }
 
   holdMerge(task: Task): string | undefined {

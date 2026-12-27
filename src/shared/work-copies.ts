@@ -3,7 +3,7 @@
 import type { Chat, Task } from './types'
 
 /** One part of a job's joined result (src/main/engine/join.ts): it goes in by itself, and the person takes the whole. */
-export const joinsItself = (t: Task | undefined): boolean => /^ensemble\/j[0-9a-f]+$/.test(t?.worktree?.base || '')
+export const joinsItself = (t: Task | undefined): boolean => /^ensemble\/(?:j[0-9a-f]+|folder)$/.test(t?.worktree?.base || '')
 
 const finished = (t: Task): boolean => t.status === 'done' && t.worktree?.state === 'active'
 
@@ -12,7 +12,8 @@ export const awaitsReview = (t: Task | undefined): boolean => !!t && finished(t)
 
 /** What a chat's tasks leave for the person to review, or nothing. */
 export function reviewsIn(tasks: Task[]): Chat['toReview'] {
-  const parts = tasks.filter(joinsItself)
+  // In a folder without git each part goes in as soon as it fits: there is nothing to take.
+  const parts = tasks.filter((t) => joinsItself(t) && !t.worktree?.plain)
   // Parts that join are one thing to take, once nobody is at work on any of them.
   const whole = parts.some((t) => t.status === 'running' || t.status === 'queued') ? [] : parts.filter(finished)
   const waiting = [...tasks.filter(awaitsReview), ...whole]

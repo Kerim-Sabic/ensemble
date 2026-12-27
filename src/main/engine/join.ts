@@ -3,13 +3,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isOver, mayStart, notReady, type Job, type JobReply, type Part } from '@shared/job'
 import { shared } from '@shared/shape'
-import type { Chat, Task } from '@shared/types'
+import type { Kept } from '@shared/storage'
+import type { Chat, Task, TaskWorktree } from '@shared/types'
 import { kindOf } from '../learning'
 import { gitRoot } from '../repository'
 import { commitLeftovers, freeGb, identity, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
 import type { Engine } from './index'
 import { owns } from './lead'
 import type { JoinPart } from './part'
+import { FOLDER, LINE, Plain, type Put } from './plain'
 
 // Many hands, one result (part C). A job in a git project has a branch of its own, `ensemble/<job>`. Every task's copy
 // is made from it and goes back into it by itself once its checks pass; what comes next starts from there. The
@@ -18,6 +20,9 @@ import type { JoinPart } from './part'
 // One part at a time: what its author left lying is committed → does it clash? → it is put together in the job's own
 // copy → the project's quick checks → the branch moves. Until that last step nothing has changed, so a stop at any
 // moment leaves the branch either as it was or with the whole part in it.
+//
+// A folder without git goes the same way with a store of the app's own (plain.ts). There a part goes straight into the
+// person's folder once it fits, as a moment they can take back, so that the thing grows in front of them.
 
 type Wt = NonNullable<Task['worktree']>
 type CopyFrom = Partial<Parameters<typeof createWorktree>[0]>
@@ -75,6 +80,15 @@ export class Join implements JoinPart {
     }
   }
   private task_(job: Job, id: string): Task | undefined { return this.host.tasks(job.chatId).find((t) => t.id === id) }
+  /** Folders without git. */
+  private plainOf?: Plain
+  get plain(): Plain {
+    return (this.plainOf ??= new Plain({
+      dataDir: this.host.dataDir,
+      alone: (folder, work) => this.host.alone(folder, 'Other work', work),
+      room: (at, bytes, what) => this.host.storage().room({ at, bytes, what, elsewhere: 'copies' }),
+    }))
+  }
   private partOf(job: Job | null, taskId: string): Part | undefined { return job?.parts.find((p) => p.taskId === taskId) }
 
   /** Changes one part. False: not on disk, so what was to follow does not happen. */
@@ -214,13 +228,27 @@ export class Join implements JoinPart {
   task(task: Task, job: Job | null): void {
     if (DONE_WITH.has(task.status)) this.nextTurn(task)
     const wt = task.worktree
-    if (!job || isOver(job.state) || !wt || !job.result || wt.base !== job.result.branch) return
+    if (!wt && task.status === 'queued' && task.waitingOn?.length) {
+      const chat = this.host.chat(task.chatId)
+      if (chat && !this.warmed.has(chat.id) && this.mayCopy(chat, task)) { this.warmed.add(chat.id); this.warm(chat) }
+    }
+    if (!job || isOver(job.state) || !wt) return
+    if (wt.plain) {
+      // Picked up again after its job was over, or changed again after it was in.
+      if ((task.status === 'queued' || task.status === 'running') && (wt.base !== LINE || wt.state === 'merged') && fs.existsSync(wt.path)) {
+        Object.assign(wt, { base: LINE, state: 'active', closedAt: undefined })
+        this.host.saveTask(task)
+        return
+      }
+      if (wt.base !== LINE) return
+    } else if (!job.result || wt.base !== job.result.branch) return
     const part = this.partOf(job, task.id)
     if (!part) {
       if (task.status === 'queued' || task.status === 'running') this.engine.jobs.set(job.id, { parts: [...job.parts, { taskId: task.id, branch: wt.branch, state: 'open', owner: task.to }] })
       return
     }
     if (task.status === 'done' && (part.state === 'open' || part.state === 'clash' || part.state === 'failed')) {
+      if (wt.plain) this.saveAhead(task, wt)
       if (this.put(job.id, task.id, { state: 'queued', owner: task.to })) this.go(job.id)
     } else if ((task.status === 'running' || task.status === 'queued') && part.state !== 'open') {
       // Asked for changes after it was in: it comes in again.
@@ -240,13 +268,19 @@ export class Join implements JoinPart {
 
   /** The job changed: it may go on now. */
   jobChanged(job: Job): void {
-    if (mayStart(job.state) && job.parts.some((p) => p.state === 'queued')) this.go(job.id)
+    if (mayStart(job.state) && this.nextPart(job)) this.go(job.id)
+    else if (isOver(job.state) && !this.closed) this.sweepSoon()
   }
 
   /** Jobs the last close of the app caught in the middle of a join. */
   private cut = new Set<string>()
 
   start(): void {
+    this.right = this.plain.recover()
+    this.host.storage().keeper({ id: 'side', what: 'copies for working side by side', list: async () => this.kept(), drop: (key) => this.dropKept(key) })
+    this.sweeping = setInterval(() => void this.sweep(), 30 * 60_000)
+    this.sweeping.unref?.()
+    this.sweepSoon(60_000)
     for (const job of this.engine.jobs.list()) {
       if (isOver(job.state) || !job.parts.length) continue
       if (job.parts.some((p) => p.state === 'checking')) this.cut.add(job.id)
@@ -266,7 +300,7 @@ export class Join implements JoinPart {
     const work = async (): Promise<void> => {
       for (;;) {
         const job = this.engine.jobs.get(jobId)
-        const part = job?.parts.find((p) => p.state === 'queued')
+        const part = job && this.nextPart(job)
         // Asked before each one: a job that was stopped or paused takes nothing more in.
         if (!job || !part || this.closed || abort.signal.aborted || typeof this.engine.may(jobId) === 'string') return
         await this.bring(job, part, abort.signal)
@@ -277,9 +311,11 @@ export class Join implements JoinPart {
     }).finally(() => {
       this.busy.delete(jobId)
       const job = this.engine.jobs.get(jobId)
-      if (!this.closed && !abort.signal.aborted && job && mayStart(job.state) && job.parts.some((p) => p.state === 'queued') && !this.stuck.has(jobId)) this.go(jobId)
+      if (!this.closed && !abort.signal.aborted && job && mayStart(job.state) && this.nextPart(job) && !this.stuck.has(jobId)) this.go(jobId)
     })
   }
+  /** The first in the line that does not wait for a file somebody has open. */
+  private nextPart(job: Job): Part | undefined { return job.parts.find((p) => p.state === 'queued' && !this.later.get(`${job.id}:${p.taskId}`)?.timer) }
   /** Something about the drive or git is wrong: not tried again and again, but at the next change of a task. */
   private stuck = new Set<string>()
 
@@ -287,6 +323,7 @@ export class Join implements JoinPart {
     let job = was
     const task = this.task_(job, part.taskId)
     const wt = task?.worktree
+    if (task && wt?.plain) return this.bringPlain(job, task, wt, signal)
     if (!task || !wt || !job.result) return void this.engine.jobs.set(job.id, { parts: job.parts.filter((p) => p !== part) })
     const repo = wt.repo
     const branch = job.result.branch
@@ -327,7 +364,7 @@ export class Join implements JoinPart {
       }
       if (red) {
         await this.backTo(job, at, from)
-        return await this.red(job, task, red)
+        return await this.red(job, task, red, `In your copy run \`git merge ${job.result!.branch}\`, find the cause, put it right, run \`${red.command}\` until it passes, commit, and report again in a few lines.`)
       }
       this.io.step('checked')
       if (!(await runGit(repo, ['update-ref', `refs/heads/${branch}`, sha, from])).ok) {
@@ -359,6 +396,7 @@ export class Join implements JoinPart {
   private joined(job: Job, task: Task, sha: string, files: string[] | null): void {
     if (!this.put(job.id, task.id, { state: 'joined', sha, files: files?.slice(0, 400) }, { sha })) throw new Error('The join could not be written down.')
     this.io.step('noted')
+    if (task.worktree?.plain) this.inFolder(task, sha)
     // One that came back red counts as what it was, not as what it became.
     if (this.green.delete(job.id) && !this.reds.has(`${job.id}:${task.id}`)) this.host.proven(task, true)
     this.engine.proof?.joined(this.engine.jobs.get(job.id)!, task.id, files)
@@ -366,7 +404,8 @@ export class Join implements JoinPart {
     const now = this.engine.jobs.get(job.id)
     // The last one is in: the lead hears where the whole is, once.
     if (now && now.parts.length > 1 && now.parts.every((p) => p.state === 'joined') && !this.host.tasks(job.chatId).some((t) => t.status === 'running' || t.status === 'queued')) {
-      this.tellLead(now, `All ${now.parts.length} parts are in one result now, on branch \`${now.result!.branch}\`, and the project's quick checks passed on it. The whole is at ${now.result!.copy}. Look at it there as its user would. What you still change, change in that folder; it becomes part of the result. The person's own branch gets it when they press "Take it": do not merge it yourself.`)
+      if (!now.result) this.tellLead(now, `All ${now.parts.length} parts are in the project folder now. Look at the whole there as its user would. What you still change, change in that folder.`)
+      else this.tellLead(now, `All ${now.parts.length} parts are in one result now, on branch \`${now.result.branch}\`, and the project's quick checks passed on it. The whole is at ${now.result.copy}. Look at it there as its user would. What you still change, change in that folder; it becomes part of the result. The person's own branch gets it when they press "Take it": do not merge it yourself.`)
     }
   }
 
@@ -412,14 +451,14 @@ export class Join implements JoinPart {
   /** Parts whose checks failed with everything together, and how often. */
   private reds = new Map<string, number>()
 
-  private red(job: Job, task: Task, red: { command: string; tail: string }): Promise<void> {
+  private red(job: Job, task: Task, red: { command: string; tail: string }, then: string): Promise<void> {
     const key = `${job.id}:${task.id}`
     const times = (this.reds.get(key) || 0) + 1
     this.reds.set(key, times)
     // Once may be how the parts meet. Twice is the work: it goes on one model up, and counts against the one that did it.
     if (times === 2) this.host.proven(task, false)
     return this.back(job, task, 'failed',
-      `Together with the parts that are joined already, \`${red.command}\` fails, so your part is not in the result yet:\n${red.tail.slice(-3000)}\nIn your copy run \`git merge ${job.result!.branch}\`, find the cause, put it right, run \`${red.command}\` until it passes, commit, and report again in a few lines.`,
+      `Together with the parts that are joined already, \`${red.command}\` fails, so your part is not in the result yet:\n${red.tail.slice(-3000)}\n${then}`,
       `“${task.title}” goes back: \`${red.command}\` failed with everything together.`, times >= 2)
   }
 
@@ -427,17 +466,17 @@ export class Join implements JoinPart {
 
   proofs(job: Job): string[] {
     const chat = this.host.chat(job.chatId)
-    const root = chat && gitRoot(chat.cwd)
+    const root = chat && (gitRoot(chat.cwd) || (job.parts.some((p) => this.task_(job, p.taskId)?.worktree?.plain) ? chat.cwd : null))
     return root ? this.checksOf(root) : []
   }
 
   /** Joins whose checks ran to their end and were green: that says something about the work. */
   private green = new Set<string>()
 
-  private async check(job: Job, at: string, signal: AbortSignal): Promise<{ command: string; tail: string } | null> {
+  private async check(job: Job, at: string, signal: AbortSignal, only?: string): Promise<{ command: string; tail: string } | null> {
     const may = this.engine.may(job.id)
     if (typeof may === 'string') return null
-    const list = this.checksOf(at)
+    const list = only ? [only] : this.checksOf(at)
     if (!list.length) return null
     // "Ask first" means every command: the app does not run the project's scripts there on its own either.
     if (may.permission === 'ask') return this.engine.jobs.note(job.id, 'Joined without running the checks: this chat asks before every command.'), null
@@ -458,7 +497,8 @@ export class Join implements JoinPart {
 
   /** One folder, no copies: the ones who write take turns, unless their briefs name files of their own and share none. */
   holdTask(task: Task, _job: Job | null, note?: string): boolean {
-    if (!this.writesHere(task)) return false
+    const chat = this.host.chat(task.chatId)
+    if (!this.writesHere(task) || (chat && this.mayCopy(chat, task))) return false
     const all = this.host.tasks(task.chatId)
     // Whoever handed this out waits for it: their own part, and the one above it, must not hold it up, or nobody ever goes on.
     const above = new Set<string>()
@@ -469,6 +509,12 @@ export class Join implements JoinPart {
       return false
     }
     this.turns.set(`${task.chatId}:${task.id}`, { chatId: task.chatId, note })
+    const why = chat && this.noCopies.get(chat.cwd)?.why
+    const lead = why && !this.saidTurns.has(chat.id) && this.host.lead(chat)
+    if (chat && lead) {
+      this.saidTurns.add(chat.id)
+      this.host.notice({ chatId: chat.id, agentId: lead.id }, `“${task.title}” waits for its turn: in this folder one after the other writes, because ${why}.`)
+    }
     return true
   }
 
@@ -494,11 +540,277 @@ export class Join implements JoinPart {
     }
   }
 
+  // ───────────── without git: a copy for each all the same ─────────────
+
+  /** Tasks that got none, and why the folder gives none, for a while. */
+  private none = new Set<string>()
+  private noCopies = new Map<string, { why: string; at: number }>()
+  private saidTurns = new Set<string>()
+  private warmed = new Set<string>()
+  /** Parts that wait because somebody has a file open. */
+  private later = new Map<string, { n: number; timer?: ReturnType<typeof setTimeout> }>()
+  /** What the last close cut short in a folder is put right before anything new goes in. */
+  private right: Promise<void> = Promise.resolve()
+
+  mayCopy(chat: Chat, task: Task): boolean {
+    if (this.closed || task.worktree || task.parallel || task.worktreeWanted === false || this.none.has(`${chat.id}:${task.id}`)) return false
+    if (task.worktreeWanted !== true && (task.kind || kindOf(task.title, task.brief)) !== 'code') return false
+    // Who is asked before every command is not to find work of the app's own in their folder either.
+    if (gitRoot(chat.cwd) || !this.host.copies(chat) || this.engine.level(chat) === 'ask' || this.plain.never(chat.cwd)) return false
+    const no = this.noCopies.get(chat.cwd)
+    return !no || Date.now() - no.at > 60_000
+  }
+
+  async ownCopy(chat: Chat, task: Task): Promise<TaskWorktree | string> {
+    const job = this.engine.jobFor(chat.id, task.cause)
+    await this.right
+    const r = job ? await this.plain.copy(chat.cwd, { id: task.id, job: job.id, title: task.title }).catch((e: unknown) => (e as Error).message.replace(/\.$/, '')) : 'the job could not be written down'
+    if (typeof r !== 'string') { this.noCopies.delete(chat.cwd); return r }
+    this.none.add(`${chat.id}:${task.id}`)
+    this.noCopies.set(chat.cwd, { why: r, at: Date.now() })
+    return r
+  }
+
+  /** Somebody is about to hand parts out. */
+  warm(chat: Chat): void {
+    if (!this.closed && !gitRoot(chat.cwd) && this.host.copies(chat) && this.engine.level(chat) !== 'ask') this.plain.warm(chat.cwd)
+  }
+
+  /** Written down as soon as it is finished, beside the others: only going in is one after the other. */
+  private ahead = new Map<Task, Promise<{ links: string[] }>>()
+  private saveAhead(task: Task, wt: TaskWorktree): void {
+    const p = this.right.then(() => this.plain.save(wt, `${task.title} (${task.id})`))
+    p.catch(() => undefined)
+    this.ahead.set(task, p)
+  }
+
+  private async bringPlain(was: Job, task: Task, wt: TaskWorktree, signal: AbortSignal): Promise<void> {
+    let job = was
+    const key = `${job.id}:${task.id}`
+    const halt = (): boolean => signal.aborted || this.closed || typeof this.engine.may(job.id) === 'string'
+    const again = (): void => void this.put(job.id, task.id, { state: 'queued' })
+    try {
+      await this.right
+      const chat = this.host.chat(job.chatId)
+      if (!chat) return
+      if (!this.put(job.id, task.id, { state: 'checking' })) { this.stuck.add(job.id); throw new Error('The job could not be written down.') }
+      job = this.engine.jobs.get(job.id)!
+      this.io.step('checking')
+      const ahead = this.ahead.get(task)
+      this.ahead.delete(task)
+      const { links } = await (ahead ?? this.plain.save(wt, `${task.title} (${task.id})`))
+      if (links.length) this.engine.jobs.note(job.id, `“${task.title}” made links (${names(links)}). They stay in its copy: a link can lead anywhere.`)
+      this.io.step('saved')
+      const look = await this.plain.look(wt)
+      if (halt()) return again()
+      if (look.is === 'in') return this.joined(job, task, wt.baseSha, [])
+      if (look.is === 'clash') return await this.clashPlain(job, task, wt, look)
+      this.green.delete(job.id)
+      if (this.checksOf(wt.path).length || this.checksOf(chat.cwd).length) {
+        const red = await this.check(job, await this.plain.stage(wt, look, job.id), signal)
+        if (halt()) return again()
+        // Nobody keeps such a folder green: what failed without the part as well is not the part's fault.
+        const before = red && (await this.check(job, await this.plain.stage(wt, look, job.id, false), signal, red.command))
+        if (halt()) return again()
+        if (red && !before) {
+          await this.plain.meet(wt).catch(() => [])
+          return await this.red(job, task, red, `Your copy (${wt.path}) holds what the folder holds now as well. Find the cause there, put it right, run \`${red.command}\` until it passes, and report again in a few lines.`)
+        }
+        if (before) {
+          this.green.delete(job.id)
+          this.engine.jobs.note(job.id, `\`${red!.command}\` failed before “${task.title}” went in too.`)
+        }
+      }
+      this.io.step('checked')
+      let r: Put | undefined
+      const files = await this.host.bringIn(chat, { task: task.id, agent: this.host.account(task.to)?.name || '' }, async () => {
+        // It may have waited its turn: a stop counts.
+        if (halt()) return null
+        r = await this.plain.put(wt)
+        return r.ok ? r.files : null
+      })
+      this.io.step('moment')
+      if (!r) return again()
+      if (!r.ok) {
+        if ('busy' in r) return this.waitFor(job, task, `${path.basename(r.busy)} is open in another program`)
+        if ('readonly' in r) throw new Error(`${r.readonly} may not be changed (it is read-only).`)
+        if (r.look.is === 'clash') return await this.clashPlain(job, task, wt, r.look)
+        return this.joined(job, task, wt.baseSha, [])
+      }
+      await this.plain.over(wt)
+      this.noWait(key)
+      this.stuck.delete(job.id)
+      this.joined(job, task, r.sha, (files || []).map((f) => path.relative(chat.cwd, f).replace(/\\/g, '/')))
+    } catch (e) {
+      if (this.closed) throw e
+      const { held, full, message } = e as Error & { held?: string; full?: boolean }
+      if (held || full) return this.waitFor(job, task, held ? `${path.basename(held)} is open in another program` : 'the drive is full')
+      const why = message.replace(/\.$/, '')
+      console.error('[join]', why)
+      this.stuck.add(job.id)
+      this.put(job.id, task.id, { state: 'failed' })
+      this.engine.jobs.note(job.id, `“${task.title}” could not be put into the folder: ${why}.`)
+      this.tellLead(job, `“${task.title}” (${task.id}) could not be put into the project folder: ${why}. Nothing in the folder was changed by it. Its work is in ${wt.path}. Put this right, or say what is missing.`)
+    }
+  }
+
+  /** It goes in by itself as soon as it can. Said once. */
+  private waitFor(job: Job, task: Task, why: string): void {
+    const key = `${job.id}:${task.id}`
+    const n = (this.later.get(key)?.n || 0) + 1
+    if (n === 1) {
+      const chat = this.host.chat(job.chatId)
+      const lead = chat && this.host.lead(chat)
+      const words = `“${task.title}” is finished and waits: ${why}. It goes into your folder by itself after that.`
+      this.engine.jobs.note(job.id, words)
+      if (lead) this.host.notice({ chatId: job.chatId, agentId: lead.id }, words)
+    }
+    const timer = setTimeout(() => {
+      this.later.set(key, { n })
+      if (!this.closed) this.go(job.id)
+    }, Math.min(60_000, Join.waitMs * 2 ** Math.min(n - 1, 5)))
+    timer.unref?.()
+    this.later.set(key, { n, timer })
+    this.put(job.id, task.id, { state: 'queued' })
+  }
+  static waitMs = 2_000
+  private noWait(key: string): void {
+    clearTimeout(this.later.get(key)?.timer)
+    this.later.delete(key)
+  }
+
+  private async clashPlain(job: Job, task: Task, wt: TaskWorktree, look: { files: string[]; yours: string[] }): Promise<void> {
+    this.noWait(`${job.id}:${task.id}`)
+    const { files, yours } = look
+    const both = await this.plain.meet(wt)
+    this.io.step('met')
+    const others = job.parts.filter((p) => p.state === 'joined' && p.files?.some((f) => files.includes(f))).map((p) => this.task_(job, p.taskId)).filter((t): t is Task => !!t)
+    const whose = yours.length ? ` ${names(yours)} ${yours.length === 1 ? 'was' : 'were'} changed in the project folder itself, by the person or by whoever works there: keep that.` : others.length ? ` What is there came from ${others.map((t) => `“${t.title}” (${t.id})`).join(' and ')}.` : ''
+    return this.back(job, task, 'clash',
+      `Your part is not in the project folder yet: ${files.join(', ')} changed there while you worked.${whose}\nThe app has put both into your copy (${wt.path}). ${both.length ? `Where they overlap, ${both.join(', ')} ${both.length === 1 ? 'holds' : 'hold'} both versions, between lines that begin with <<<<<<< and >>>>>>>: make one of them that keeps what both were for, and take those lines out. A file that is no text holds yours; the other one is in the project folder.` : 'They do not overlap: look that nothing of either is lost.'} Run the checks that cover it and report again in a few lines. Change nothing else.`,
+      yours.length ? `${names(yours)} changed in your folder while “${task.title}” was being made. ${this.host.account(task.to)?.name || 'Its author'} puts the two together; yours stays.` : `“${task.title}” changes the same places as an earlier part (${names(files)}). ${this.host.account(task.to)?.name || 'Its author'} puts the two together.`)
+  }
+
+  /** What an agent still changes in its copy after its part was in would never be seen: it goes in as well. */
+  turnEnd(session: { chat: Chat; account: { id: string } }): boolean {
+    const mine = this.host.tasks(session.chat.id).filter((t) => t.to === session.account.id && t.worktree?.plain && t.worktree.state === 'merged' && !t.worktree.cleanedAt).at(-1)
+    if (mine && !this.closed) void this.stray(mine).catch((e: unknown) => { if (!this.closed) console.error('[join]', (e as Error).message) })
+    return false
+  }
+  private async stray(task: Task): Promise<void> {
+    const wt = task.worktree!
+    if (!(await this.plain.more(wt)) || this.closed || wt.state !== 'merged' || task.status !== 'done') return
+    const job = this.engine.jobFor(task.chatId, task.cause)
+    if (!job) return
+    Object.assign(wt, { state: 'active', base: LINE, closedAt: undefined })
+    this.host.saveTask(task)
+    const part = this.partOf(job, task.id)
+    this.engine.jobs.set(job.id, { parts: part ? job.parts.map((p) => (p === part ? { ...p, state: 'queued' } : p)) : [...job.parts, { taskId: task.id, branch: wt.branch, state: 'queued', owner: task.to }] })
+    this.go(job.id)
+  }
+
+  async bringOne(task: Task): Promise<{ ok: boolean; error?: string; conflicts?: string[] }> {
+    const wt = task.worktree
+    const chat = this.host.chat(task.chatId)
+    if (!wt?.plain || !chat) return { ok: false, error: 'There is no copy to bring in.' }
+    try {
+      await this.right
+      await this.plain.save(wt, `${task.title} (${task.id})`)
+      let r: Put | undefined
+      await this.host.bringIn(chat, { task: task.id, agent: this.host.account(task.to)?.name || '' }, async () => {
+        r = await this.plain.put(wt)
+        return r.ok ? r.files : null
+      })
+      if (r?.ok) await this.plain.over(wt)
+      else if (r && 'busy' in r) return { ok: false, error: `${path.basename(r.busy)} is open in another program. Close it and try again.` }
+      else if (r && 'readonly' in r) return { ok: false, error: `${r.readonly} is read-only, so nothing was changed.` }
+      else if (r && r.look.is === 'clash') {
+        await this.plain.meet(wt).catch(() => [])
+        return { ok: false, conflicts: r.look.files, error: `${names(r.look.files)} changed in your folder meanwhile. Send it back and ask for the two to be put together.` }
+      }
+      this.inFolder(task, r?.ok ? r.sha : undefined)
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, error: `It could not be put into your folder: ${(e as Error).message}` }
+    }
+  }
+  async dropOne(task: Task): Promise<{ ok: boolean; error?: string }> {
+    if (!task.worktree?.plain || !(await this.plain.remove(task.worktree))) return { ok: false, error: 'Its copy is in use. Try again in a moment.' }
+    Object.assign(task.worktree, { state: 'discarded', closedAt: Date.now(), cleanedAt: Date.now() })
+    this.host.saveTask(task)
+    return { ok: true }
+  }
+  private inFolder(task: Task, sha?: string): void {
+    Object.assign(task.worktree!, { state: 'merged', closedAt: Date.now(), ...(sha ? { mergeSha: sha } : {}) })
+    this.host.saveTask(task)
+    // Its author's older copies are of no use any more.
+    for (const t of this.host.tasks(task.chatId)) if (t !== task && t.to === task.to && t.worktree?.plain && t.worktree.state === 'merged' && !t.worktree.cleanedAt) void this.tidyOne(t)
+  }
+
+  // ───────────── what is kept of such folders ─────────────
+
+  private sweeping?: ReturnType<typeof setInterval>
+  private soonSweep?: ReturnType<typeof setTimeout>
+  private copies(): Task[] { return [...this.host.chats()].flatMap((c) => this.host.tasks(c.id)).filter((t) => t.worktree?.plain && !t.worktree.cleanedAt) }
+  private used = (dir: string): boolean => this.copies().some((t) => path.dirname(t.worktree!.repo) === dir)
+
+  /** A copy whose work is in goes, unless something was changed in it since. */
+  private async tidyOne(t: Task): Promise<boolean> {
+    const wt = t.worktree!
+    if (wt.state !== 'merged' || this.host.busy({ chatId: t.chatId, agentId: t.to })) return false
+    if (fs.existsSync(wt.path)) {
+      if (await this.plain.more(wt).catch(() => true)) { void this.stray(t).catch(() => undefined); return false }
+      if (!(await this.plain.remove(wt))) return false
+    }
+    wt.cleanedAt = Date.now()
+    this.host.saveTask(t)
+    return true
+  }
+  private sweepSoon(ms = 1_000): void {
+    clearTimeout(this.soonSweep)
+    if (!this.closed) (this.soonSweep = setTimeout(() => void this.sweep(), ms)).unref?.()
+  }
+  /** Copies go an hour after their work is in, or with their job; the store of a folder a day after its last use, or with its last chat. */
+  async sweep(): Promise<void> {
+    try {
+      await this.right
+      for (const t of this.copies()) if (t.worktree!.state === 'merged' && (!this.engine.jobs.of(t.chatId) || Date.now() - (t.worktree!.closedAt || 0) > 3600_000)) await this.tidyOne(t)
+      const open = new Set([...this.host.chats()].map((c) => c.cwd))
+      for (const s of this.plain.list()) {
+        if (this.closed) return
+        if (!this.used(s.dir) && (Date.now() - s.used > 86_400_000 || ![...open].some((cwd) => path.relative(s.folder, cwd) === ''))) await this.plain.drop(s.key, this.used)
+      }
+    } catch (e) { if (!this.closed) console.error('[join]', (e as Error).message) }
+  }
+  private kept(): Kept[] {
+    const size = new Map(this.plain.list().map((s) => [s.dir, s]))
+    const copies = this.copies().flatMap((t): Kept[] => {
+      const wt = t.worktree!
+      if (t.status === 'running' || t.status === 'queued') return []
+      const done = wt.state === 'merged'
+      return [{ key: `copy:${t.chatId}:${t.id}`, at: wt.path, bytes: size.get(path.dirname(wt.repo))?.bytes || 0, used: wt.closedAt || t.finishedAt || wt.createdAt, chatId: t.chatId, ...(done ? { again: 'yes' as const } : { again: 'no' as const, until: (t.finishedAt || wt.createdAt) + 30 * 86_400_000 }) }]
+    })
+    return [...copies, ...[...size.values()].filter((s) => !this.used(s.dir)).map((s): Kept => ({ key: `store:${s.key}`, at: s.dir, bytes: s.bytes, used: s.used, again: 'yes' }))]
+  }
+  private async dropKept(key: string): Promise<boolean> {
+    const [kind, a, b] = key.split(':')
+    if (kind === 'store') return this.plain.drop(a, this.used)
+    const t = this.copies().find((x) => x.chatId === a && x.id === b)
+    if (!t || t.status === 'running' || t.status === 'queued') return false
+    if (t.worktree!.state === 'merged') return this.tidyOne(t)
+    // Unfinished work nobody came back to: only after its thirty days.
+    if (Date.now() < (t.finishedAt || t.worktree!.createdAt) + 30 * 86_400_000 || !(await this.plain.remove(t.worktree!))) return false
+    Object.assign(t.worktree!, { state: 'kept', closedAt: Date.now(), cleanedAt: Date.now() })
+    this.host.saveTask(t)
+    return true
+  }
+
   // ───────────── the person ─────────────
 
   holdMerge(task: Task, job: Job | null): string | undefined {
     const part = this.partOf(job, task.id)
     if (!part || isOver(job!.state)) { this.onItsOwn(task); return undefined }
+    if (task.worktree?.plain) return part.state === 'joined' ? 'This is in your folder already.' : 'This goes into your folder by itself as soon as it fits.'
     return part.state === 'joined' ? 'This is already in the joined result. Press “Take it” to have all of it.' : 'This goes into the joined result by itself. Press “Take it” there when it is ready.'
   }
 
@@ -509,6 +821,12 @@ export class Join implements JoinPart {
   private onItsOwn(task: Task): void {
     const wt = task.worktree
     if (wt?.state !== 'active') return
+    if (wt.plain) {
+      const now = this.engine.jobs.of(task.chatId)
+      if (wt.base === FOLDER || (now && this.partOf(now, task.id))) return
+      wt.base = FOLDER
+      return void this.host.saveTask(task)
+    }
     const job = this.engine.jobs.list().find((j) => j.chatId === task.chatId && j.result?.branch === wt.base)
     if (!job?.result || !isOver(job.state)) return
     wt.base = job.result.from
@@ -596,14 +914,26 @@ export class Join implements JoinPart {
   stopped(job: Job): void {
     this.busy.get(job.id)?.abort()
     // Its parts wait for the person one by one from now on. One whose copy is only being made is seen to by holdMerge.
+    const out = this.host.tasks(job.chatId).filter((t) => t.worktree?.plain && t.worktree.state === 'active' && t.worktree.base === LINE && t.startedAt)
     for (const t of this.host.tasks(job.chatId)) this.onItsOwn(t)
+    for (const p of job.parts) this.noWait(`${job.id}:${p.taskId}`)
+    const chat = this.host.chat(job.chatId)
+    const lead = chat && this.host.lead(chat)
+    // Without git they are used to seeing half a page after Stop: here it lies in the copy.
+    if (lead && out.length) this.host.notice({ chatId: job.chatId, agentId: lead.id }, `${out.length === 1 ? `“${out[0].title}” was` : `${out.length} parts were`} not in your folder yet. What was done is kept: say “go on” to carry on with it.`)
   }
   forget(chatId: string): void {
     for (const j of this.engine.jobs.list()) if (j.chatId === chatId) this.busy.get(j.id)?.abort()
     for (const [key, t] of this.turns) if (t.chatId === chatId) this.turns.delete(key)
+    const copies = this.host.tasks(chatId).flatMap((t) => (t.worktree?.plain && !t.worktree.cleanedAt ? [t.worktree] : []))
+    // Everything of a chat that goes away goes with it.
+    if (copies.length) void Promise.all(copies.map((wt) => this.plain.remove(wt))).then(() => this.sweepSoon(), () => undefined)
   }
   dispose(): void {
     this.closed = true
+    clearInterval(this.sweeping)
+    clearTimeout(this.soonSweep)
+    for (const key of [...this.later.keys()]) this.noWait(key)
     for (const a of this.busy.values()) a.abort()
   }
   folders(): { dir: string; why: string }[] {
