@@ -33,6 +33,8 @@ import { Viewer } from './components/Viewer'
 import { DropFiles } from './components/DropFiles'
 import { rendered } from '@/lib/perf'
 import { goNeedsMe, goStep } from '@/lib/goto'
+import { installDragOut } from '@/lib/dragOut'
+import { installChimes } from '@/lib/chime'
 import { LaunchScene } from './components/ultra/LaunchScene'
 import { SideSheet } from './components/side/SideSheet'
 
@@ -78,6 +80,10 @@ export function App() {
       document.removeEventListener('visibilitychange', mark)
     }
   }, [])
+
+  // Any result can be dragged out, to the desktop or into a mail.
+  useEffect(() => installDragOut(), [])
+  useEffect(() => installChimes(), [])
 
   // Between chats: Alt+Down and Alt+Up for the next and previous one, Alt+J for whatever is waiting for you.
   useEffect(() => {

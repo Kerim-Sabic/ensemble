@@ -215,6 +215,8 @@ export interface Settings {
   taskLimits?: Partial<TaskLimits>
   smartTitles: boolean
   notifications: boolean
+  /** A soft sound with a notice: one for finished work, one for when it needs you. Unset: on. */
+  sounds?: boolean
   /** The daily limits on work nobody is watching (watches, memory reviews). Unset: DEFAULT_CAPS in watches.ts. */
   unattended?: import('./watches').UnattendedCaps
   /** Even at Full access, ask before the Operator spends money or sends messages in the person's name. Both on unless turned off. */
@@ -1419,6 +1421,8 @@ export type HubEvent =
   | { type: 'summon'; fresh?: boolean }
   /** What a chat has to show beside the conversation changed (src/shared/preview.ts). */
   | { type: 'result'; result: import('./preview').ResultState }
+  /** What a job made, as the one thing to put in front of the person (shared/thing.ts). Null: nothing to show yet. */
+  | { type: 'thing'; chatId: string; thing: import('./thing').Thing | null }
   /** A question on the side, its answer as it is written, or its thread cleared (src/shared/side.ts). */
   | import('./side').SideEvent
   /** What the app knows of a project's files moved on, or likely places went along with a request (src/shared/code-map.ts). */
@@ -1692,6 +1696,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   dismissRecovery(id: string): Promise<void>
   /** What the start page shows for a folder: good next steps and what was finished lately (src/shared/next-steps.ts). Read from this computer only. */
   homeFacts(cwd: string, recent?: string[]): Promise<import('./next-steps').HomeFacts>
+  /** What these chats' jobs made, one thing each (shared/thing.ts); of the newest chats when none is named. */
+  things(chatIds?: string[]): Promise<import('./thing').Thing[]>
   /** Not this step again, as it stands. */
   dismissNextStep(id: string): Promise<void>
   /**
@@ -2025,5 +2031,9 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   copyImage(path: string): Promise<void>
   openExternal(url: string): Promise<void>
   fileUrl(path: string): string
+  /** Start dragging this file out of the window, onto the desktop or into another program. */
+  dragOut(path: string): void
+  /** A notice went up: play its soft sound. */
+  onChime(cb: (kind: import('./details').Chime) => void): () => void
   pathForFile(file: File): string
 }

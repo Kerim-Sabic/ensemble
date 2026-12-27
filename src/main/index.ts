@@ -18,6 +18,8 @@ import { projectSignals } from './project-signals'
 import { textThen, thingThen } from './undo/thing'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
 import { drawLook } from './preview/look'
+import { draggable } from './drag-out'
+import { chimeFor, taskbarProgress } from '@shared/details'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -143,6 +145,8 @@ const skipped = new Set<string>()
 
 // Which agents are mid-turn, so the taskbar button can show the team is working.
 const working = new Set<string>()
+/** When the work now under way began: the taskbar counts the tasks of this stretch only. */
+let workingSince = 0
 
 const send = (ev: HubEvent): void => {
   if (ev.type === 'agent') {
@@ -150,8 +154,10 @@ const send = (ev: HubEvent): void => {
     const before = working.size
     if (ev.state.phase === 'idle' || ev.state.phase === 'error') working.delete(key)
     else working.add(key)
+    if (before === 0 && working.size) workingSince = Date.now()
     if ((before === 0) !== (working.size === 0)) showActivity()
   }
+  if (ev.type === 'task' && working.size) showProgress()
   if (ev.type === 'job' || ev.type === 'run') showActivity()
   toWindow('hub', ev)
   quick.event(ev)
@@ -205,9 +211,19 @@ function showActivity(): void {
     awake = null
   }
   if (!win || win.isDestroyed()) return
-  // An indeterminate bar on the taskbar button while anyone is working.
-  win.setProgressBar(working.size ? 2 : -1, { mode: working.size ? 'indeterminate' : 'none' })
+  showProgress()
   tray?.setToolTip(working.size ? `Ensemble · ${working.size} working` : 'Ensemble')
+}
+
+/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work. */
+function showProgress(): void {
+  if (!win || win.isDestroyed()) return
+  if (!working.size) return win.setProgressBar(-1, { mode: 'none' })
+  const chats = [...new Set([...working].map((k) => k.slice(0, k.indexOf(':'))))]
+  const share = taskbarProgress(chats.flatMap((id) => hub?.tasksOf(id) || []), workingSince)
+  if (process.env.ENSEMBLE_SCRIPT) console.log('[script]', `taskbar ${share === null ? 'working' : Math.round(share * 100) + '%'}`)
+  if (share === null) win.setProgressBar(2, { mode: 'indeterminate' })
+  else win.setProgressBar(share, { mode: 'normal' })
 }
 
 function reveal(): void {
@@ -841,6 +857,7 @@ function registerIpc(): void {
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
     homeFacts: (cwd: string, recent?: string[]) => hub.next.home(String(cwd || ''), Array.isArray(recent) ? recent.map(String).slice(0, 12) : []),
+    things: (ids?: string[]) => hub.things.of(Array.isArray(ids) ? ids.map(String) : undefined),
     dismissNextStep: (id: string) => hub.next.dismiss(String(id || '')),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
     olderClips: async (chatId: string, noticeId: string) => hub.olderClips(String(chatId), String(noticeId)),
@@ -1190,7 +1207,10 @@ function startUpdates(): void {
 function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {
   if (quick.told(target.chatId)) return
   if (!Notification.isSupported() || HIDDEN) return
-  const n = new Notification({ title, body, silent: false })
+  // Our own soft sound, played by the window, in place of the system's; with sounds off the notice is silent.
+  const soft = !!win && !win.isDestroyed()
+  const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false })
+  if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', chimeFor(title))
   n.on('click', () => {
     if (!win) return
     reveal()
@@ -1212,6 +1232,17 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       if (child.reason !== 'clean-exit' && !quitting) note('child', { type: child.type, reason: child.reason, code: child.exitCode })
     })
   }
+  // A result dragged out of the window: the system takes the drag over, with a copy of the file, never a move.
+  ipcMain.on('drag-out', (e, named: unknown) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return
+    const file = draggable(named)
+    if (!file) return
+    const picture = IMAGE_EXT.test(file) ? nativeImage.createFromPath(file) : null
+    const icon = picture && !picture.isEmpty() ? picture.resize({ width: 96, quality: 'good' }) : nativeImage.createFromPath(ICON).resize({ width: 48, quality: 'best' })
+    // A step script has no hand on the mouse: a real drag would hold the app until somebody pressed it.
+    if (process.env.ENSEMBLE_SCRIPT) return console.log('[script]', `drag ${file}`)
+    e.sender.startDrag({ file, icon })
+  })
   ipcMain.on('frame-seen', (_e, key: string) => {
     unseen.delete(key)
     // A picture was held back while the last one was being drawn: send the current one now.

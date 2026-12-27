@@ -3,6 +3,7 @@
 import type { Checks } from './ctx'
 import integrity from './integrity'
 import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
+import details10 from './details10'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -56,6 +57,8 @@ import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
 import look90 from './look90'
+import phone10 from './phone10'
+import thing10 from './thing10'
 import versions90 from './versions90'
 import made90 from './made90'
 import scene90 from './scene90'
@@ -163,6 +166,7 @@ import tour90 from './tour90'
 import undo90 from './undo90'
 import time100 from './time100'
 import engine10 from './engine10'
+import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -262,6 +266,8 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
   ['the result beside the chat: versions, their pictures and the card under an answer (made90)', made90],
   ['the result beside the chat: the app opens every page itself and says what is broken (look90)', look90],
+  ['what a job made: one answer for every job (thing10)', thing10],
+  ['the phone shows what a job made and never asks for an OK without it (phone10)', phone10],
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
@@ -351,12 +357,19 @@ export const CHECKS: [string, Checks][] = [
   ['button100: the form, the numbers, the offer and the words', buttonRules],
   ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
   ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
+  ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['runner10 rules: who goes first and with which rights', runnerRules],
+  ['runner10 commands: output and codes and one that never ends', runnerCommands],
+  ['runner10 limits: heavy commands and agents wait for room', runnerLimits],
+  ['runner10 kills: the app ended at every step of a start', runnerKills],
+  ['runner10 restarts: ended or running or lost', runnerRestarts],
+  ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],

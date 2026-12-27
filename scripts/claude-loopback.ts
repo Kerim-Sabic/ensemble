@@ -102,6 +102,31 @@ readline.createInterface({ input: process.stdin }).on('line', (l) => {
 })
 `
 const parts: Record<string, () => Promise<void>> = {
+  /** `run` is a command: the program asks for it as for one, and the other team tools need no asking. */
+  async run() {
+    const seen: string[] = []
+    const one = async (permission: RuntimeOptions['permission'], decision: 'allow' | 'deny' | 'always') => {
+      const asked: { toolName: string; input: unknown; canRemember: boolean }[] = []
+      let ran = 0
+      const tool: TeamTool = { name: 'run', description: 'Runs a command', schema: { command: z.string(), what: z.string() }, run: async () => { ran++; return 'ran' } }
+      const agent = new Agent({ briefing: 'B', permission, tools: [tool, note('note')] })
+      ;(agent.runtime as unknown as { o: RuntimeOptions }).o.host.askPermission = async (a) => { asked.push({ toolName: a.toolName, input: a.input, canRemember: a.canRemember }); return { decision } }
+      const call = { tool: 'mcp__team__run', input: { command: 'npm test', what: 'Runs the tests' } }
+      plan = [{ tool: 'mcp__team__note' }, call, call, {}]
+      await agent.say('Test it')
+      agent.runtime.dispose()
+      seen.push(`${permission} ${decision}: asked ${asked.length}, ran ${ran}`)
+      return { asked, ran }
+    }
+    const ask = await one('ask', 'always')
+    assert.deepEqual(ask.asked[0], { toolName: 'Bash', input: { command: 'npm test', description: 'Runs the tests' }, canRemember: false }, 'it is shown as the command it is')
+    assert.deepEqual([ask.asked.length, ask.ran], [2, 2], 'a yes is for one command only, and the note needed none')
+    const no = await one('edits', 'deny')
+    assert.deepEqual([no.asked.length, no.ran], [2, 0], 'may edit is not may run')
+    const full = await one('full', 'deny')
+    assert.deepEqual([full.asked.length, full.ran], [0, 2], 'Full access asks nothing')
+    console.log('     ' + seen.join(' · '))
+  },
   /** A changed briefing reaches an agent whose conversation goes on: once, in words, and as its instructions after a compaction. */
   async briefing() {
     const one = new Agent({ briefing: 'ROLE-ONE: you are a teammate.', tools: [note('note')] })
