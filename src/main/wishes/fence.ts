@@ -41,7 +41,7 @@ export function fenced(call: BeforeCall, f: Fence): string | null {
   try { linked = fs.lstatSync(path.join(f.copy, 'node_modules')).isSymbolicLink() } catch { /* nothing is installed */ }
   const theirs = f.project ? lies(f.project) : []
   const far = reachOf(line, {
-    ...here(), cwd, own: [f.copy], temp: f.temp ?? tempFolders(), lies: (d) => lies(d), back: true,
+    ...here(), cwd, own: [f.copy], temp: f.temp ?? tempFolders(), real: (p) => (near(p) ? realPath(p) : p), lies: (d) => lies(d), back: true,
     read: (file) => { if (!near(file)) return null; try { const s = fs.statSync(file); return s.isFile() && s.size < 256 * 1024 ? fs.readFileSync(file, 'utf8') : null } catch { return null } },
     env: (name) => process.env[name],
     touches: (file) => { if (!file.includes('\u0001') && !/[*?]/.test(file) && !inside(file)) note(`change ${file}, outside its own copy`) },
