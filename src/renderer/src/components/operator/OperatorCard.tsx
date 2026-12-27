@@ -1,10 +1,11 @@
-// Mission control's card for the Operator: this month's spend against its limit, the forecast, and
+// The card for the Operator in Settings, Team and usage: this month's spend against its limit, the forecast, and
 // what it is doing now. It sits with the teammates' allowance cards.
 import { Globe } from 'lucide-react'
 import type { Account } from '@shared/types'
 import { usd } from '@shared/operator-ui'
 import { accentVars, cn } from '@/lib/util'
 import { useStore } from '@/store'
+import { openSettingsAt } from '../settings/at'
 import { Orb } from '../Orb'
 import { useOperatorView } from './state'
 
@@ -26,7 +27,7 @@ export function OperatorCard({ account }: { account: Account }) {
       void openChat(e.chatId).then(() => {
         watch('operator')
       })
-    } else setModal({ kind: 'settings' })
+    } else openSettingsAt('Operator')
   }
   const now = waiting
     ? `Waiting for your OK: ${e?.approval?.title.replace(/^Operator wants to /, '') || e?.now}`
@@ -35,7 +36,7 @@ export function OperatorCard({ account }: { account: Account }) {
       : view?.queue.length
         ? `${view.queue.length} ${view.queue.length === 1 ? 'errand' : 'errands'} waiting`
         : engine === 'failed'
-          ? 'Could not start. See Settings › Operator.'
+          ? 'Could not start. See Settings › Team and usage.'
           : engine === 'starting'
             ? 'Starting'
             : view?.model.checked && !view.model.ready

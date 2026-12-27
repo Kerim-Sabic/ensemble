@@ -64,7 +64,7 @@ export const COMPUTER_ERRORS = {
   notClosedOff: 'The computer could not be closed off from this PC’s files and programs, so it was stopped. Try again.',
   leftover: 'The setup was cancelled, but Windows did not let go of what was set up. Remove what was set up, then start again.',
   removing: 'The Operator’s computer is being removed. Set it up again when that is done.',
-  stoppedItself: 'The Operator’s computer is not running. Start it in Settings › Operator.',
+  stoppedItself: 'The Operator’s computer is not running. Start it in Settings › Team and usage.',
 
 }
 

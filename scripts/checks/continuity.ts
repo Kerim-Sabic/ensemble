@@ -96,7 +96,7 @@ export default async function checks(c: Ctx): Promise<void> {
   same('attention: rows say what is asked and the step it leads to', [wantDetail(plan, 'Hello'), wantDetail(list[3], 'Main'), wantDetail({ kind: 'inbox', count: 2 })], [
     { reason: 'Hello needs your OK: wants to run "pnpm test --filter checkout" · 1 more here', action: 'Decide', tone: 'warn' },
     { reason: "Main's last reply ended with a problem", action: 'See why', tone: 'bad' },
-    { reason: '2 questions in the Inbox', action: 'Open Inbox', tone: 'warn' },
+    { reason: '2 questions for you', action: 'Open', tone: 'warn' },
   ])
 
   // Redraws: the list's signature ignores what streams in, and follows what matters.

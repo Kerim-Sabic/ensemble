@@ -87,7 +87,7 @@ export class VercelError extends Error {
   }
 }
 
-const NO_TOKEN = 'This Vercel connection has no token. Add one in Settings › Connectors.'
+const NO_TOKEN = 'This Vercel connection has no token. Add one in Settings › Connected apps.'
 
 // ── hiding secrets in free text (log lines, commit messages, Vercel's own error messages) ──
 
@@ -169,7 +169,7 @@ function grantOf(values: Record<string, string>): Grant {
   if (raw && !/^\{\{.*\}\}$/.test(raw)) {
     if (TEAM_ID.test(raw)) team = { teamId: raw }
     else if (TEAM_SLUG.test(raw)) team = { slug: raw }
-    else throw new VercelError('The Vercel team is not a team ID (team_…) or a team slug. Check it in Settings › Connectors.')
+    else throw new VercelError('The Vercel team is not a team ID (team_…) or a team slug. Check it in Settings › Connected apps.')
   }
   return { token, team, secrets: [token] }
 }
@@ -199,8 +199,8 @@ function failure(status: number, body: unknown, c: Call, notFound: string): Verc
   const tail = said ? ` Vercel said: “${said}”` : ''
   const team = c.grant.team ? ' for the team set on this connection' : ''
   let text: string
-  if (status === 401 || err.invalidToken === true) text = 'Vercel did not accept the token (it may be revoked or expired). Make a new token and update the connection in Settings › Connectors.'
-  else if (status === 403) text = `The token is not allowed to read this${team}. Check the token's scope${c.grant.team ? ' and the team ID' : ''} in Settings › Connectors.${tail}`
+  if (status === 401 || err.invalidToken === true) text = 'Vercel did not accept the token (it may be revoked or expired). Make a new token and update the connection in Settings › Connected apps.'
+  else if (status === 403) text = `The token is not allowed to read this${team}. Check the token's scope${c.grant.team ? ' and the team ID' : ''} in Settings › Connected apps.${tail}`
   else if (status === 404) text = `${notFound}${tail}`
   else if (status === 410) text = 'That is gone from Vercel (it was deleted).'
   else if (status === 429 || code === 'rate_limited') text = 'Vercel is limiting requests right now. Try again in a minute.'
