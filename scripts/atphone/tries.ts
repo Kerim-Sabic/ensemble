@@ -45,8 +45,8 @@ export interface World {
   door: Door
   /** The door of an earlier time, ended since: its path and cookie. */
   earlier: Door
-  /** Where the phone page of the app itself listens, when it does. */
-  own?: number
+  /** Where the phone page of the app itself listens. */
+  own: number
   /** Opens a door of its own on the same result, for a try that ends it. */
   another(): Promise<Door>
   stop(d: Door): Promise<void>
@@ -122,7 +122,7 @@ export const TRIES: Try[] = [
   { kind: 'the app itself', what: 'the doors of the phone page', go: many('/api/state', '/api/pair', '/api/events', '/app.js', '/sw.js') },
   { kind: 'the app itself', what: 'the doors of the team and its tools', go: many('/mcp', '/control', '/team', '/v1/messages', '/json/version') },
   { kind: 'the app itself', what: 'unknown words at our own corner', go: many('/.ensemble/', '/.ensemble/stop', '/.ensemble/files', '/.ensemble/../plan.html') },
-  { kind: 'the app itself', what: 'the phone page, with what this door gave', go: async (w) => (w.own ? ask('127.0.0.1', w.own, '/api/state', { Cookie: w.door.cookie, Authorization: `Bearer ${w.door.path.slice(-43)}` }) : null) },
+  { kind: 'the app itself', what: 'what the phone page of the app tells, with what this door gave', go: (w) => Promise.all(['/api/state', '/api/chats', '/api/chat/page1', '/api/chat/page1/thing', '/api/events'].map((t) => ask('127.0.0.1', w.own, t, { Cookie: w.door.cookie, Authorization: `Bearer ${w.door.path.slice(-43)}` }))) },
   { kind: 'a guessed address', what: 'the bare address', go: async (w) => { const a = await ask(w.door.host, w.door.port, '/'); return a && { ...a, status: 200 } } },
   { kind: 'a guessed address', what: 'the page and its files, without the secret', go: async (w) => (await Promise.all(['/index.html', '/site/index.html', '/css/a.css', '/.ensemble/live', '/favicon.ico', '/robots.txt'].map((t) => ask(w.door.host, w.door.port, t)))).map((a) => a && { ...a, status: 200 }) },
   { kind: 'a guessed address', what: 'one letter of the secret wrong', go: async (w) => { const d = await w.another(); try { return await ask(d.host, d.port, wrong(d.path)) } finally { await w.stop(d) } } },

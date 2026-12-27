@@ -21,6 +21,7 @@ import { cleanMarks, lookupOf, marksNote, plainName, searchPlaces, type Places }
 import { Kept, placeOf, planBack, putBack, within } from './keep'
 import { watchSite } from './watch'
 import type { Eye, Look, LookFor } from './look'
+import { Phones } from './phones'
 
 export interface ResultsHost {
   dataDir: string
@@ -54,6 +55,8 @@ export interface Open extends OpenPreview {
   origin?: string
   site?: Site
   stop?: () => void
+  /** The files its page has loaded. */
+  used?: Set<string>
 }
 
 const CLOSE_AFTER = 1_000
@@ -118,6 +121,18 @@ export class Results {
     tell: (chatId) => this.tell(chatId),
     open: (site, chatId) => void this.open.set(site.id, { id: site.id, chatId, shownId: 'draft', src: siteUrl(site), kind: 'page', asked: [], online: false, site }),
     close: (id) => this.end(id),
+  })
+
+  /** The one result that is open for a phone in the same network. */
+  readonly phones = new Phones({
+    shown: (chatId, shownId) => {
+      const folders = this.host.folders(chatId)
+      const shown = folders && this.store.list(chatId).find((s) => s.id === shownId)
+      if (!shown) return null
+      return { shown, bound: (shown.full && holder(folders, shown.full)) || null, online: [...this.open.values()].some((o) => o.shownId === shownId && !o.v && o.online) }
+    },
+    used: (shownId) => [...this.open.values()].find((o) => o.shownId === shownId && !o.v)?.used || [],
+    tell: (phone, ended) => this.host.emit({ type: 'phone', phone, ...(ended ? { ended } : {}) }),
   })
 
   constructor(private host: ResultsHost) {
@@ -203,6 +218,7 @@ export class Results {
 
   /** Tells the window, at most a few times a second. */
   tell(chatId: string): void {
+    this.phones.check(chatId)
     this.picture(chatId)
     if (this.over || this.telling.has(chatId)) return
     const t = setTimeout(() => {
@@ -862,6 +878,7 @@ export class Results {
       o.site.online = !!on
       o.online = !!on
       this.frames?.reload(id)
+      if (!o.v) this.phones.online(o.shownId, o.online)
     }
     return pub(o)
   }
@@ -891,12 +908,14 @@ export class Results {
     for (const k of this.up) if (k.startsWith(`${chatId}|`)) this.up.delete(k)
     for (const o of [...this.open.values()]) if (o.chatId === chatId) this.end(o.id)
     this.store.forget(chatId)
+    this.phones.check(chatId)
     for (const key of [...this.begun.keys()]) if (key.startsWith(`${chatId}|`)) this.begun.delete(key)
     await this.dev.stop(chatId, true)
   }
 
   async dispose(): Promise<void> {
     this.over = true
+    this.phones.off('app')
     for (const m of [this.timers, this.telling, this.closing, this.drawing]) for (const t of m.values()) clearTimeout(t)
     for (const id of [...this.open.keys()]) this.end(id)
     this.store.flush()

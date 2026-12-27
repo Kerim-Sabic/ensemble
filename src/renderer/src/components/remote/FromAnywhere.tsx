@@ -3,7 +3,7 @@ import { Bell, Globe, Lock, Network } from 'lucide-react'
 import type { RemoteInfo, RemoteReach } from '@shared/types'
 import { api, cn } from '@/lib/util'
 import { Button, Toggle } from '../ui'
-import { Qr } from './RemoteSection'
+import { Qr } from './Qr'
 
 const clock = (ms: number): string => {
   const s = Math.max(0, Math.ceil(ms / 1000))

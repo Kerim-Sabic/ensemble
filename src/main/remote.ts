@@ -19,6 +19,7 @@ import { readJson, uid, writeJson } from './util'
 import { RelayLink, type TunnelHost } from './relay'
 import { Pusher, validSubscription, type PushKind, type PushSubscription } from './push'
 import { Tailscale } from './tailscale'
+import { nearby, onlyNear } from './near'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { callOf, type ApprovalCall, type InboxItem } from '@shared/watches'
 import type { RemoteReach, RemoteReachPatch } from '@shared/types'
@@ -219,49 +220,6 @@ class Refused extends Error {
   ) {
     super(message)
   }
-}
-
-/** An IPv4 address as a number, or null. */
-const v4 = (ip: string): number | null => {
-  const m = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(ip.trim())
-  if (!m) return null
-  const parts = m.slice(1).map(Number)
-  if (parts.some((n) => n > 255)) return null
-  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]
-}
-const inRange = (ip: number, base: string, bits: number): boolean => {
-  const b = v4(base) as number
-  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0
-  return ((ip & mask) >>> 0) === ((b & mask) >>> 0)
-}
-
-/**
- * Whether a connection comes from the local network: this computer, the private ranges a home or
- * office network hands out, Tailscale and similar private networks (100.64.0.0/10), link-local, or
- * the same subnet as one of this computer's own network cards (a campus network can use public
- * addresses for its own devices). Anything else is the wider internet and is cut before a byte is read,
- * whatever the firewall allows. `nets` is os.networkInterfaces(), passed in so it can be checked.
- */
-export function localPeer(ip: string | undefined, nets: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): boolean {
-  if (!ip) return false
-  const a = v4(ip)
-  if (a === null) {
-    const x = ip.trim().toLowerCase()
-    // IPv6 (only when the server is bound to it): loopback, link-local, unique local (Tailscale's are fd7a:...).
-    return x === '::1' || /^fe[89ab][0-9a-f]:/.test(x) || /^f[cd][0-9a-f]{2}:/.test(x)
-  }
-  if (inRange(a, '127.0.0.0', 8) || inRange(a, '10.0.0.0', 8) || inRange(a, '172.16.0.0', 12) || inRange(a, '192.168.0.0', 16) || inRange(a, '100.64.0.0', 10) || inRange(a, '169.254.0.0', 16)) return true
-  for (const list of Object.values(nets)) {
-    for (const n of list || []) {
-      if (n.family !== 'IPv4' || !n.netmask) continue
-      const mine = v4(n.address)
-      const mask = v4(n.netmask)
-      // A mask wider than /16 is not one network's own subnet.
-      if (mine === null || mask === null || mask < 0xffff0000) continue
-      if (((a & mask) >>> 0) === ((mine & mask) >>> 0)) return true
-    }
-  }
-  return false
 }
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -502,19 +460,11 @@ export class RemoteServer {
     return new Promise((resolve, reject) => {
       // Senders that are slow or stuck are looked for every two seconds, so the time limits mean what they say.
       const server = http.createServer({ connectionsCheckingInterval: 2_000 }, (req, res) => void this.handle(req, res, false))
-      // From outside the local network: cut before a byte is read (see localPeer).
-      server.on('connection', (socket) => {
-        if (!localPeer(socket.remoteAddress)) socket.destroy()
-      })
       server.on('clientError', (_e, socket) => {
         if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n')
         else socket.destroy()
       })
-      server.headersTimeout = REMOTE_LIMITS.headersMs
-      server.requestTimeout = REMOTE_LIMITS.requestMs
-      server.keepAliveTimeout = 5_000
-      server.maxConnections = REMOTE_LIMITS.connections
-      server.maxHeadersCount = 60
+      onlyNear(server, REMOTE_LIMITS)
       server.once('error', reject)
       server.listen(port, this.bind, () => {
         server.off('error', reject)
@@ -541,17 +491,8 @@ export class RemoteServer {
 
   /** The addresses a phone can use to reach this computer. */
   private addresses(): RemoteInfo['addresses'] {
-    const out: RemoteInfo['addresses'] = []
     if (this.bind === '127.0.0.1') return [{ url: `http://127.0.0.1:${this.port}`, label: 'This computer only', kind: 'this' }]
-    for (const list of Object.values(os.networkInterfaces())) {
-      for (const a of list || []) {
-        if (a.family !== 'IPv4' || a.internal || a.address.startsWith('169.254.')) continue
-        const [x, y] = a.address.split('.').map(Number)
-        // 100.64.0.0/10 is what Tailscale and similar private networks hand out.
-        const priv = x === 100 && y >= 64 && y <= 127
-        out.push({ url: `http://${a.address}:${this.port}`, label: priv ? 'Private network (Tailscale)' : 'Same Wi-Fi or local network', kind: priv ? 'private' : 'wifi' })
-      }
-    }
+    const out: RemoteInfo['addresses'] = nearby().map((n) => ({ url: `http://${n.address}:${this.port}`, label: n.far ? 'Private network (Tailscale)' : 'Same Wi-Fi or local network', kind: n.far ? 'private' : 'wifi' }))
     return out.sort((a, b) => Number(a.kind === 'private') - Number(b.kind === 'private'))
   }
 
@@ -1435,13 +1376,8 @@ export class RemoteServer {
     if (!key) return
     await new Promise<void>((resolve) => {
       const server = https.createServer({ key, cert: crt, connectionsCheckingInterval: 2_000 } as https.ServerOptions, (req, res) => void this.handle(req, res, true))
-      // Before the TLS handshake: from outside the local network or the private network, cut at once.
-      server.on('connection', (socket: import('node:net').Socket) => {
-        if (!localPeer(socket.remoteAddress)) socket.destroy()
-      })
-      server.headersTimeout = REMOTE_LIMITS.headersMs
-      server.requestTimeout = REMOTE_LIMITS.requestMs
-      server.maxConnections = REMOTE_LIMITS.connections
+      // Cut before the TLS handshake.
+      onlyNear(server, REMOTE_LIMITS)
       server.once('error', () => resolve())
       server.listen(this.port + 1, this.bind, () => {
         const a = server.address()

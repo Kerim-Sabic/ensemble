@@ -31,6 +31,7 @@ over the app, `memory:` a tab Cortex had, `key:` a key, `tab:` a tab of Mission 
 | Live, Side by side | The work, Live, Team, Side by side | `view:team` | `[data-view="live"] [data-team-way="side"]` |
 | Team, Map and List | The work, Live, Team | `view:flow` | `[data-view="live"] [data-team-way="map"]` |
 | Result | The work, Result | `view:result` | `[data-view="result"]` |
+| On my phone: a result opened for a phone in the same Wi-Fi (new in 10.0) | The work, Result, the code sign over it, or More | - | `[data-view="result"] [data-rv-phone]` |
 | Sources | The work, Sources | `view:sources` | `[data-view="sources"]` |
 | Cortex | Memory | `view:memory` | `[data-memory-page]` |
 | Cortex, Notes | Memory, Notes | `memory:notes` | `[data-memory-page="notes"]` |
