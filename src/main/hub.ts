@@ -8390,6 +8390,7 @@ ${task.brief}`.slice(0, 3000)
   private async mayChange(session: AgentSession, root: string, list: Change[], signal?: AbortSignal): Promise<string | null> {
     const { chat, account } = session
     if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return 'Not in a chat nobody is watching.'
+    if (account.provider === 'chatgpt' && chat.permission === 'ask') return 'This chat only lets you read.'
     if (account.provider === 'claude' && editRules([account.configDir || path.join(os.homedir(), '.claude')], root)) return 'Use your own edit tool: this project or account has rules of its own for edits.'
     const files = [...new Set(list.map((c) => path.resolve(root, c.path)))]
     const names = `${files.slice(0, 3).map((f) => path.basename(f)).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`
@@ -9226,7 +9227,8 @@ ${task.brief}`.slice(0, 3000)
       // On a task with a work copy of its own, the code is the one there.
       tools.push(findCodeTool(this.map, () => this.folderOf(session)))
     }
-    if (!this.guard.unattended(chat)) {
+    // At “Ask” ChatGPT's own program can only read; this tool gives it no way round that.
+    if (!this.guard.unattended(chat) && !(session.account.provider === 'chatgpt' && chat.permission === 'ask')) {
       tools.push(changeFilesTool({
         root: () => this.folderOf(session), dataDir: this.dataDir,
         may: (root, list, signal) => this.mayChange(session, root, list, signal),

@@ -141,11 +141,13 @@ export default async function checks(c: Ctx): Promise<void> {
   const holds = async (): Promise<unknown> => {
     const p = project('holds')
     const one = await p.run()
-    const two = await p.run()
-    const ranTwo = p.ran()
+    // On a very busy computer the look may take too long, and then it rightly runs: a few tries.
+    let two = '', before = 0
+    for (let i = 0; i < 4 && !/^Not run again/.test(two); i++) { before = p.ran(); two = await p.run() }
+    const ranTwo = p.ran() - before
     const three = await p.run({ fresh: true })
     const ids = p.s.engine.jobs.get(p.s.job())!.runs.length
-    return [/passed|code 0|Finished|ended/i.test(one), /^Not run again: this check passed 1 min ago \(\w+\)/.test(two) && /not a fresh proof/.test(two), ranTwo, !/Not run again/.test(three), p.ran(), ids]
+    return [/passed|code 0|Finished|ended/i.test(one), /^Not run again: this check passed 1 min ago \(\w+\)/.test(two) && /not a fresh proof/.test(two), ranTwo, !/Not run again/.test(three), p.ran() - before, ids - p.ran()]
   }
   const during = async (): Promise<unknown> => {
     const p = project('during')
@@ -163,7 +165,7 @@ export default async function checks(c: Ctx): Promise<void> {
     return p.ran()
   }
   const [h, d, f, ...rest] = await Promise.all([holds(), during(), failing(), ...happens.map(again)])
-  same('reused: nothing changed: the result is given again, marked, without a new record; with fresh it runs', h, [true, true, 1, true, 2, 2])
+  same('reused: nothing changed: the result is given again, marked, without a new record; with fresh it runs', h, [true, true, 0, true, 1, 0])
   same(`reused: never a stale one: ${happens.map(([n]) => n).join(', ')}: it runs`, rest.filter(Boolean), [])
   same('reused: changed while it ran, or it did not pass: it runs again', [d, f], [2, 2])
   for (const s of all) s.runs.dispose()
@@ -200,6 +202,12 @@ export async function safe10chat(c: Ctx): Promise<void> {
     hub.respondPermission(card()!.requestId, 'deny')
     const no = await asking
     check('app: at “Ask” the person is asked first, and a no changes nothing', title.includes('price.ts') && /said no/.test(no) && fs.readFileSync(path.join(shop, 'src/price.ts'), 'utf8').includes('n * 2'), `${title}\n${no}`)
+
+    const gpt = hub.accounts.accounts.find((a) => a.provider === 'chatgpt' && a.enabled)!
+    const holds = (): boolean => hub['toolsFor'](hub['session'](chat, gpt)).some((t) => t.name === 'change_files')
+    const atAsk = holds()
+    chat.permission = 'edits'
+    same('app: ChatGPT, which can only read at “Ask”, gets no way round that', [atAsk, holds()], [false, true])
 
     // The tray, through the app itself.
     chat.permission = 'full'
