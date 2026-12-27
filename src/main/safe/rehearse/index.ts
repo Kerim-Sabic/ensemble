@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { builtBeside } from '../../beside'
 import type { Given, Job, Trial } from './play'
 
 /** The sentence is there by then, or it does not come. */
@@ -14,14 +15,7 @@ const ROOM = 1024 ** 3
 /** `kept`: files of which a copy is made first when the person says yes. The answer comes once nothing holds the project's files. */
 export type Rehearse = (job: Job, kept: () => string[], signal: AbortSignal) => Promise<string | undefined>
 
-export function rehearseWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['rehearse-worker.js', 'rehearse-worker.mjs'] : []) {
-    const p = path.join(here, name)
-    if (fs.existsSync(p)) return p
-  }
-  return null
-}
+export const rehearseWorkerFile = (): string | null => builtBeside('rehearse-worker')
 
 export interface RehearseHost {
   dataDir: string

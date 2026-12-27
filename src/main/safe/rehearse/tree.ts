@@ -28,6 +28,21 @@ export interface Node {
 }
 
 export const fold = (name: string): string => (FOLDS ? oneCase(name) : name)
+/** Another name the project lies under (a Mac's /var, a folder moved to another drive, a short name such as RUNNER~1): where it seems to be, and where it is. */
+export interface Lead { from: string; to: string }
+const under = (dir: string, full: string): boolean => { const [d, f] = [fold(dir), fold(full)]; return f === d || f.startsWith(d.endsWith(path.sep) ? d : d + path.sep) }
+
+/** The link on the way to a folder, if there is one. The folder itself being a link is left as it is: a way up from it means two things. */
+export function leadTo(dir: string): Lead | null {
+  if (shareOf(dir)) return null
+  const real = fs.realpathSync.native(dir)
+  if (fold(real) === fold(dir)) return null
+  let [from, to] = [dir, real]
+  // Up to the link itself. It can have the name of what it leads to (/var and /private/var): so its folder is asked, not its name.
+  while (path.dirname(from) !== from && fold(path.basename(from)) === fold(path.basename(to)) && fold(fs.realpathSync.native(path.dirname(from))) === fold(path.dirname(to))) [from, to] = [path.dirname(from), path.dirname(to)]
+  return from === dir ? null : { from, to }
+}
+
 /** So many names are looked at, at most. A name costs next to nothing; time ends it sooner. */
 const MOST = 250_000
 
@@ -37,7 +52,14 @@ export class Tree {
   /** What was copied to a second place. */
   readonly copies: Node[] = []
   private readonly drives = new Map<string, Node>()
-  constructor(private readonly go: () => void) {}
+  constructor(private readonly go: () => void, private readonly lead: Lead | null = null) {}
+
+  /** The same place without that link. */
+  real(full: string): string {
+    return this.lead && under(this.lead.from, full) ? path.join(this.lead.to, full.slice(this.lead.from.length)) : full
+  }
+  /** Whether a way up left what is known to lie behind the link: from there the shell and its programs go on differently. */
+  above(full: string): boolean { return !!this.lead && !under(this.lead.to, full) }
 
   private made(parent: Node, name: string, e: fs.Stats | fs.Dirent): Node {
     const kind = e.isSymbolicLink() ? 'link' : e.isDirectory() ? 'dir' : e.isFile() ? 'file' : null
@@ -52,8 +74,9 @@ export class Tree {
   }
 
   /** What is at a place now. Null: nothing. */
-  async at(full: string): Promise<Node | null> {
-    if (shareOf(full)) throw new Unsure('a place on another computer')
+  async at(named: string): Promise<Node | null> {
+    if (shareOf(named)) throw new Unsure('a place on another computer')
+    const full = this.real(named)
     const { root } = path.parse(full)
     let n = this.drives.get(fold(root))
     if (!n) this.drives.set(fold(root), (n = { name: root, kind: 'dir', parent: null, src: root, was: root, kids: new Map() }))

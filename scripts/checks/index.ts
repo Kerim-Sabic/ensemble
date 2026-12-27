@@ -142,6 +142,7 @@ import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import four10 from './four10'
 import noted100 from './noted100'
+import hand100 from './hand100'
 import recall from './recall'
 import inboxui from './inboxui'
 import links from './links'
@@ -196,6 +197,7 @@ import tour90 from './tour90'
 import undo90 from './undo90'
 import proof100 from './proof100'
 import soon100 from './soon100'
+import differ10 from './differ10'
 import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
@@ -205,11 +207,14 @@ import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
+import presses10 from './presses10'
+import { papersRead, papersTold } from './papers10'
 import nogit10 from './nogit10'
 import { findFinds, findOpens, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import copies10 from './copies10'
+import records10 from './records10'
 import night10 from './night10'
 import owed10 from './owed10'
 import decide10 from './decide10'
@@ -229,6 +234,7 @@ import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
 import backAgain from './cleanup82-back'
 import browser652 from './browser652'
+import { better100 } from './better100'
 import modelRefresh from './model-refresh'
 
 export const CHECKS: [string, Checks][] = [
@@ -358,6 +364,7 @@ export const CHECKS: [string, Checks][] = [
   ['memory with receipts', recall],
   ['four10: four places with everything of before in them and every setting found by the words people use', four10],
   ['noted100: what was corrected once is known next time', noted100],
+  ['hand100: it learns from what the person changes by hand', hand100],
   ['watches and inbox in the window', inboxui],
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
@@ -490,6 +497,7 @@ export const CHECKS: [string, Checks][] = [
   ['nogit10: the app ends at every moment and the person goes on working', (c) => nogit10(c, 'at work')],
   ['lead10: the right number of hands for a request', lead10],
   ['copies10: a copy of the lead instead of a fresh helper, where several are wanted anyway', copies10],
+  ['records10: the agents’ own conversation records are named, packed on a press and back by themselves', records10],
   ['tune10: it tunes itself to this person’s work', tune10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
   ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
@@ -536,7 +544,11 @@ export const CHECKS: [string, Checks][] = [
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
+  ['better100: a guide for the kind of thing that is asked for', better100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
+  ['presses10: every button is pressed before the person sees the page: words and waiting and what goes to the repair', presses10],
+  ['papers10 read: what is wrong with a document is read from its file', papersRead],
+  ['papers10 told: the agent hears it and what is left goes to the repair', papersTold],
   ['find10 reads: days and kinds and small words, and the order of the list', findReads],
   ['find10 finds: everything in one list, nothing that is gone, and away again', findFinds],
   ['find10 opens: words made of words, and Enter at the right place', findOpens],
@@ -545,4 +557,5 @@ export const CHECKS: [string, Checks][] = [
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
   ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
   ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
+  ['differ10: what is different between two moments, as it is seen and nothing else', differ10],
 ]

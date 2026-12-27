@@ -995,6 +995,7 @@ function registerIpc(): void {
     timeGo: (chatId: string, moment: string, maybe: boolean) => hub.timeGo(String(chatId), String(moment), maybe === true),
     timeThing: (chatId: string, moment: string, shownId: string) => thingThen(hub.undo, hub.results, String(chatId), String(moment), String(shownId)),
     timeText: (chatId: string, moment: string, file: string) => textThen(hub.undo, String(chatId), String(moment), String(file)),
+    timeDiffer: (chatId: string, then: string[], now: string, shownId: string, size: { w: number; h: number }) => import('./differ').then((m) => m.timeDiffer(hub.undo, hub.results, String(chatId), Array.isArray(then) ? then.map(String) : [], String(now || ''), String(shownId), { w: Number(size?.w) || 1100, h: Number(size?.h) || 800 })),
 
     screenWatch: (key: string, on: boolean, full?: boolean) => hub.screenWatch(String(key), !!on, !!full),
     screenInput: (chatId: string, accountId: string, input: ScreenInput) => hub.screenInput(chatId, accountId, input),
@@ -1066,6 +1067,10 @@ function registerIpc(): void {
     storageAlways: async (id: string, on: boolean) => hub.disk.always(String(id), on === true),
     storageTrash: (id: string) => hub.disk.trash(String(id)),
     storageMove: (id: string, drive: string) => hub.disk.moveTo(String(id), String(drive)),
+    recordsView: async (again?: boolean) => (await hub.records()).view(again === true),
+    recordsPack: async () => (await hub.records()).pack(),
+    recordsUnpack: async () => (await hub.records()).unpackAll(),
+    recordsDays: async (days: number) => (await hub.records()).setDays(Number(days)),
     workCopies: async (refresh?: boolean) => hub.copies.show(refresh === true),
     cleanWorkCopies: (only?: string[]) => hub.copies.clean('button', Array.isArray(only) ? only.map(String) : undefined),
     bringBackCopy: (id: string, anew?: boolean) => hub.copies.back(String(id), anew === true),
@@ -1525,6 +1530,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     applyTheme(hub.settings.theme)
     previews = startPreviews(() => hub.results, { window: () => win })
     hub.results.draw = drawLook
+    hub.results.press = async (...a) => (await import('./preview/press')).pressAll(...a)
     registerIpc()
     quick.register((e) => !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame)
     createWindow()

@@ -8,9 +8,10 @@
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { BrowserWindow, nativeImage, session, type NativeImage, type Session, type WebContents } from 'electron'
+import { BrowserWindow, nativeImage, type NativeImage, type Session, type WebContents } from 'electron'
 import { LOOK_SIZES, cleanFindings, type Finding } from '@shared/look'
-import { firstBytes, serveSite, type Site, SITE_SCHEME, siteFolder, siteParts, siteUrl } from './site'
+import { type Ear, type Kind, makeRoom, NOWHERE, pause, Watch, within } from './room'
+import { type Site, siteFolder, siteParts, siteUrl } from './site'
 
 /** `found`: absent when the look could not be sure of anything. `used`: the files the page was made of, at either size. */
 export interface Look { jpg: Buffer | null; found?: Finding[]; used?: string[]; /** For the agent that made it: all of the page at each size. */ eyes?: Eye[] }
@@ -27,83 +28,19 @@ const LOADED = 5_000
 const SETTLED = 1_200
 /** The window waits this long for the next page before it goes. */
 const KEPT = 8_000
-/** A page may send itself on to another of its own pages this often. */
-const HOPS = 3
-/** Of a page that fails without end, only the first is of interest. */
-const EVENTS = 400
 const WORLD = 1_005
-/** Nothing answers there: whatever gets past the filter below ends at this address, without a name being looked up. */
-const NOWHERE = 'http://127.0.0.1:9'
-const SANDBOX = 'sandbox allow-scripts allow-same-origin allow-forms allow-popups'
 
-type Kind = 'page' | 'app'
 const sites = new Map<string, Site & { used: Set<string> }>()
 const rooms = new Map<Kind, Promise<Session>>()
-/** The one program the second room may read: "localhost:5173". */
-let host = ''
 let win: BrowserWindow | null = null
 let kindOf: Kind = 'page'
 let ending: NodeJS.Timeout | undefined
-let watch: Watch | null = null
-
-const pause = (ms: number): Promise<null> => new Promise((r) => setTimeout(() => r(null), ms))
-const within = <T>(p: Promise<T>, ms: number): Promise<T | null> => {
-  let t: NodeJS.Timeout | undefined
-  return Promise.race([p.catch(() => null), new Promise<null>((r) => { t = setTimeout(() => r(null), ms) })]).finally(() => clearTimeout(t))
-}
+const ear: Ear = { site: (id) => sites.get(id), host: '', watch: null }
 
 function room(kind: Kind): Promise<Session> {
   let made = rooms.get(kind)
-  if (!made) rooms.set(kind, (made = makeRoom(kind)))
+  if (!made) rooms.set(kind, (made = makeRoom(kind, kind === 'page' ? 'ensemble-look' : 'ensemble-look-app', ear)))
   return made
-}
-
-async function makeRoom(kind: Kind): Promise<Session> {
-  const ses = session.fromPartition(kind === 'page' ? 'ensemble-look' : 'ensemble-look-app')
-  ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
-  ses.setPermissionCheckHandler(() => false)
-  ses.setDevicePermissionHandler(() => false)
-  ses.on('will-download', (e) => e.preventDefault())
-  if (kind === 'page') {
-    ses.protocol.handle(SITE_SCHEME, async (req) => {
-      const site = sites.get(new URL(req.url).hostname)
-      if (!site) return new Response(null, { status: 404 })
-      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onLeft: () => { if (watch) watch.web = true }, onServed: (f) => site.used.add(f) })
-      if (res.status === 404) watch?.miss(req.url)
-      res.headers.append('Content-Security-Policy', SANDBOX)
-      return res
-    })
-    ses.webRequest.onBeforeRequest((d, cb) => {
-      const cancel = !/^(ensemble-site:|data:|blob:|about:)/.test(d.url)
-      if (cancel) watch?.refuse(d.url, d.resourceType)
-      cb({ cancel })
-    })
-    await ses.setProxy({ mode: 'fixed_servers', proxyRules: NOWHERE, proxyBypassRules: '<-loopback>' })
-    return ses
-  }
-  ses.webRequest.onBeforeRequest((d, cb) => {
-    const cancel = !/^(data:|blob:|about:)/.test(d.url) && !(ownHost(d.url) && (d.method === 'GET' || d.method === 'HEAD'))
-    if (cancel) watch?.refuse(d.url, d.resourceType)
-    cb({ cancel })
-  })
-  ses.webRequest.onCompleted((d) => { if (d.statusCode === 404 || d.statusCode === 410) watch?.miss(d.url, d.resourceType) })
-  ses.webRequest.onErrorOccurred((d) => { if (ownHost(d.url) && !/ERR_ABORTED|ERR_BLOCKED/.test(d.error)) watch?.refuse(d.url, d.resourceType) })
-  ses.webRequest.onHeadersReceived((d, cb) => {
-    if (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame') return cb({})
-    const headers = { ...d.responseHeaders }
-    const name = Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy') || 'Content-Security-Policy'
-    cb({ responseHeaders: { ...headers, [name]: [...(headers[name] || []), SANDBOX] } })
-  })
-  return ses
-}
-
-function ownHost(url: string): boolean {
-  try {
-    const u = new URL(url)
-    return !!host && u.host === host && (u.protocol === 'http:' || u.protocol === 'ws:') && !u.username && !u.password
-  } catch {
-    return false
-  }
 }
 
 async function hidden(kind: Kind): Promise<BrowserWindow> {
@@ -120,19 +57,19 @@ async function hidden(kind: Kind): Promise<BrowserWindow> {
   // Calls between browsers go through the same nowhere.
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   wc.setWindowOpenHandler(() => {
-    if (watch) watch.web = true
+    if (ear.watch) ear.watch.web = true
     return { action: 'deny' }
   })
   const leave = (e: Electron.Event<{ url: string; isMainFrame?: boolean }>): void => {
-    if (e.isMainFrame !== false && !watch?.goes(e.url)) e.preventDefault()
+    if (e.isMainFrame !== false && !ear.watch?.goes(e.url)) e.preventDefault()
   }
   wc.on('will-navigate', leave)
   wc.on('will-redirect', leave)
   wc.on('will-prevent-unload', (e) => e.preventDefault())
-  wc.on('did-fail-load', (_e, code, _why, _url, main) => { if (main && code !== -3 && watch) watch.gone = true })
+  wc.on('did-fail-load', (_e, code, _why, _url, main) => { if (main && code !== -3 && ear.watch) ear.watch.gone = true })
   try {
     wc.debugger.attach('1.3')
-    wc.debugger.on('message', (_e, method, p) => watch?.hear(method, p))
+    wc.debugger.on('message', (_e, method, p) => ear.watch?.hear(method, p))
     // There has to be a page before the engine answers.
     await within(wc.loadURL('about:blank'), 2_000)
     await within(wc.debugger.sendCommand('Runtime.enable'), 1_000)
@@ -149,119 +86,6 @@ function drop(): void {
   clearTimeout(ending)
   if (win && !win.isDestroyed()) win.destroy()
   win = null
-}
-
-// ----- what the engine of the page tells -----
-
-/** What an error is about when this window is the reason for it, not the page. */
-const OURS = /^(NotAllowed|Security|NotSupported|Abort|QuotaExceeded)Error|service ?worker|webgl|webgpu|\bgpu|\bRTC[A-Z]|getUserMedia|mediaDevices|clipboard|full ?screen|Failed to fetch|Load failed|NetworkError|ResizeObserver loop|^Script error/i
-/** Style sheets that only bring letters: without them a page looks a little different, and nothing breaks. */
-const LETTERS = /^https?:\/\/(fonts\.googleapis\.com|fonts\.bunny\.net|use\.typekit\.net|api\.fontshare\.com|rsms\.me|fonts\.cdnfonts\.com)\//i
-
-interface CdpError {
-  exceptionId: number; text?: string; url?: string; lineNumber?: number; columnNumber?: number
-  stackTrace?: { callFrames?: { url?: string; lineNumber?: number; columnNumber?: number }[] }
-  exception?: { type?: string; className?: string; description?: string; value?: unknown }
-}
-
-/** Everything that is heard while one page is open. */
-class Watch {
-  /** Something from the web was asked for that the page may need to run or to be laid out. */
-  web = false
-  /** A page opened as a file asked a server for something, and there is none here. */
-  server = false
-  letters = false
-  pictures = false
-  /** Something else that only happens here: nothing good can be said for certain. */
-  odd = false
-  /** It left for something that did not load: what the window shows now is not the page. */
-  gone = false
-  hops = 0
-  private count = 0
-  private errors = new Map<number, Finding & { parse: boolean }>()
-  private missing = new Map<string, string>()
-
-  constructor(private kind: Kind, private start: string) {}
-
-  private own(url: string): boolean {
-    return this.kind === 'page' ? url.startsWith(new URL('/', this.start).href) : ownHost(url)
-  }
-
-  /** Its own pages only, and not for ever. */
-  goes(url: string): boolean {
-    if (this.own(url) && ++this.hops <= HOPS) return true
-    this.odd = true
-    return false
-  }
-
-  hear(method: string, p: Record<string, unknown>): void {
-    if (++this.count > EVENTS) return
-    if (method === 'Runtime.exceptionThrown') this.error(p.exceptionDetails as CdpError)
-    else if (method === 'Runtime.exceptionRevoked') this.errors.delete(Number(p.exceptionId))
-  }
-
-  /** A file or address of its own that answered "not found". */
-  miss(url: string, type = ''): void {
-    if (this.missing.size >= EVENTS || !this.own(url)) return
-    this.missing.set(url, type)
-    if (this.kind === 'page' && !path.posix.extname(new URL(url).pathname)) this.server = true
-  }
-
-  /** Something that does not load here. What that can break decides what may be said. */
-  refuse(url: string, type: string): void {
-    if (type === 'font' || (type === 'stylesheet' && LETTERS.test(url))) this.letters = true
-    else if (type === 'image' || type === 'media') this.pictures = true
-    else if (!/^(ping|cspReport)$/.test(type)) this.web = true
-  }
-
-  /** Hosts its own policy kept away before anyone could see what they were asked for. */
-  kept(hosts: Set<string>): void {
-    for (const h of hosts) this.refuse(`https://${h}/`, 'stylesheet')
-  }
-
-  private error(e: CdpError | undefined): void {
-    if (!e || this.errors.size >= EVENTS) return
-    const x = e.exception
-    const said = (typeof x?.description === 'string' ? x.description : typeof x?.value === 'string' ? x.value : '').slice(0, 2_000).split('\n')[0]
-    if (OURS.test(said)) { this.odd = true; return }
-    const frames = e.stackTrace?.callFrames || []
-    // Where it happened, in a file of its own: a library may be in between.
-    const spot = [{ url: e.url, lineNumber: e.lineNumber, columnNumber: e.columnNumber }, ...frames].find((f) => f.url && this.own(f.url))
-    const file = spot?.url ? this.name(spot.url) : ''
-    // A program's files reach the browser translated and packed: the line would not be the one in the source.
-    const line = file && typeof spot?.lineNumber === 'number' && (this.kind === 'page' ? !(spot.lineNumber === 0 && (spot.columnNumber || 0) > 500) : /\.m?js$|\.html?$/i.test(file) && (spot.columnNumber || 0) <= 500 && !/-[\w-]{8}\.m?js$|\/chunks?\//.test(file)) ? spot.lineNumber + 1 : undefined
-    this.errors.set(e.exceptionId, {
-      kind: 'error', ...(file ? { file } : {}), ...(line ? { line } : {}),
-      text: said.replace(/^(Uncaught )?(\(in promise\) )?[A-Za-z]*(Error|Exception): /, '').replace(/\bensemble-site:\/\/[a-f0-9]+\//g, '').replace(/^(Object|Error)$/, ''),
-      // A script that cannot be read at all, whatever else did not load. An answer that is no JSON comes as a promise.
-      parse: x?.className === 'SyntaxError' && !frames.length && !/in promise/.test(e.text || ''),
-    })
-  }
-
-  /** A file as the page's own folder names it. */
-  private name(url: string): string {
-    try {
-      const p = decodeURIComponent(new URL(url).pathname).replace(/^\//, '')
-      const dir = decodeURIComponent(new URL('.', this.start).pathname).replace(/^\//, '')
-      return (this.kind === 'page' && dir && p.startsWith(dir) ? p.slice(dir.length) : p) || 'the page'
-    } catch {
-      return ''
-    }
-  }
-
-  /** What is certain by now. `there`: a file that is on the disk after all, and was held back for another reason. */
-  async found(there: (url: string) => Promise<boolean>): Promise<Finding[]> {
-    const out: Finding[] = [...this.errors.values()].filter((e) => !(this.web || this.server) || e.parse).map(({ parse: _p, ...f }) => f)
-    for (const [url, type] of [...this.missing].slice(0, 20)) {
-      let p = ''
-      try { p = decodeURIComponent(new URL(url).pathname) } catch { continue }
-      // An address without a file's ending is a question to a server. A program may well answer "not found" on purpose.
-      if (!path.posix.extname(p) || /\.map$|(^|\/)favicon\.ico$/i.test(p) || url === this.start || (this.kind === 'app' && !/^(script|stylesheet|image|font|media)$/.test(type))) continue
-      if (await there(url)) { this.odd = true; continue }
-      out.push({ kind: 'missing', file: this.name(url) })
-    }
-    return out
-  }
 }
 
 // ----- what our own eyes tell -----
@@ -440,7 +264,7 @@ async function besides(w: BrowserWindow, url: string, there: (url: string) => Pr
 async function open(kind: Kind, url: string, there: (url: string) => Promise<boolean>, site?: Site, { version, eyes }: LookFor = {}): Promise<Look> {
   const w = await hidden(kind)
   const wc = w.webContents
-  const seen = (watch = new Watch(kind, url))
+  const seen = (ear.watch = new Watch(kind, url, ear))
   const alive = async (): Promise<boolean> => !wc.debugger.isAttached() || !!(await within(wc.debugger.sendCommand('Runtime.evaluate', { expression: '1' }), 1_500))
   const load: { state: '' | 'loaded' | 'failed' | 'stuck' } = { state: '' }
   try {
@@ -521,7 +345,7 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
     drop()
     throw e
   } finally {
-    watch = null
+    ear.watch = null
     if (win && !win.isDestroyed()) {
       win.webContents.setFrameRate(10)
       void win.loadURL('about:blank').catch(() => undefined)
@@ -561,13 +385,13 @@ async function running(url: string, how?: LookFor): Promise<Look | null> {
   const ses = await room('app')
   // A window from the program before is not used again: nothing one program left is there for the next.
   drop()
-  host = u.host
-  await ses.setProxy({ mode: 'fixed_servers', proxyRules: NOWHERE, proxyBypassRules: `<-loopback>;${host}` })
+  ear.host = u.host
+  await ses.setProxy({ mode: 'fixed_servers', proxyRules: NOWHERE, proxyBypassRules: `<-loopback>;${ear.host}` })
   try {
     return await open('app', u.href, async () => false, undefined, how)
   } finally {
     drop()
-    host = ''
+    ear.host = ''
     await Promise.all([ses.clearStorageData(), ses.clearCache(), ses.closeAllConnections()]).catch(() => undefined)
   }
 }

@@ -299,12 +299,24 @@ export const NOT_OWN: Record<NotOwn, string> = {
   reported: "it tells somebody else's words",
 }
 
-/** The line a person reads, once, where they are next. `earlier`: they said it before this version of the app. */
-export function notedLine(titles: string[], earlier = false): string {
+/** Where a note came from when the person did something in place of saying it: "from your change to the offer". */
+export function fromHand(notes: { source?: { by: string; from?: string; how?: 'change' | 'choice' | 'return' } }[]): string {
+  const s = notes.map((n) => n.source)
+  if (!s.length || s.some((x) => x?.by !== 'hand')) return ''
+  const files = [...new Set(s.map((x) => x!.from || ''))]
+  const how = s[0]!.how
+  if (s.some((x) => x!.how !== how)) return ' from what you changed'
+  if (how === 'choice') return ' from the version you took'
+  if (how === 'return') return ' from the version you brought back'
+  return files.length === 1 && files[0] ? ` from your change to ${/^the /.test(files[0]) ? files[0] : `“${files[0].length > 40 ? `${files[0].slice(0, 38).trimEnd()}…` : files[0]}”`}` : ' from your changes'
+}
+
+/** The line a person reads, once, where they are next. `earlier`: they said it before this version of the app. `from`: see fromHand. */
+export function notedLine(titles: string[], earlier = false, from = ''): string {
   const n = titles.length
   if (earlier) return `${n} ${n === 1 ? 'thing' : 'things'} you said earlier ${n === 1 ? 'is' : 'are'} known from now on`
-  if (n <= 2) return `Noted: ${titles.join(' · ')}`
-  return `Noted: ${titles.slice(0, 2).join(' · ')} and ${n - 2} more`
+  if (n <= 2) return `Noted${from}: ${titles.join(' · ')}`
+  return `Noted${from}: ${titles.slice(0, 2).join(' · ')} and ${n - 2} more`
 }
 
 /**

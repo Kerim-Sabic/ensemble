@@ -61,6 +61,8 @@
 
 /* What an OK is about stands beside it, large enough to be judged; on a narrow page above it. */
 .front-aside { container: ask / inline-size; }
+/* In the column beside the thing the name of a chat comes first: when and where it was and what the press does give way to it. */
+@container ask (max-width: 430px) { .front-aside [data-want] :is([data-project], [data-want-step]) { display: none; } }
 .front-ask { display: grid; gap: 14px; padding: 4px 8px 8px; }
 .front-about { display: block; width: 100%; border-radius: 10px; text-align: left; }
 .front-about .th-pic { width: 100%; max-height: 230px; margin-bottom: 9px; }
@@ -85,6 +87,8 @@ button.front-about:hover b { text-decoration: underline; text-decoration-thickne
 [data-away-page] .front-pic .th-pic[data-size='lead'] { max-height: clamp(200px, 38vh, 360px); }
 
 /* Made: what came of every chat, by when. */
+/* Beside the search there is no room for the whole sentence in a narrow window: then it is left out, not cut in a word. */
+@container home (max-width: 720px) { .made-says[data-half='all'] { display: none; } }
 .made-when { padding-top: 14px; }
 .made-when h2 { margin-bottom: 10px; font-size: 12px; font-weight: 550; color: var(--ink-3); }
 .made-when + .made-when { margin-top: 18px; }

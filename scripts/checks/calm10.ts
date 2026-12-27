@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url'
 import { ARRIVE, MOVE, QUICK } from '../../src/renderer/src/lib/motion'
 import { calmTitle, leftBy } from '../../src/renderer/src/components/away/words'
 import { needRows } from '../../src/renderer/src/components/watches/words'
-import { needCount, needsPerson, wantDetail, wants, wantSignature, wantWords } from '../../src/renderer/src/lib/travel'
+import { listCount, needCount, needsPerson, wantDetail, wants, wantSignature, wantWords } from '../../src/renderer/src/lib/travel'
 import { headline } from '../../src/shared/away'
 import { hereWords } from '../../src/renderer/src/components/home/here-words'
 import type { OutboxView } from '../../src/shared/outbox'
@@ -248,6 +248,7 @@ export default async function calm10(c: Ctx): Promise<void> {
   const chatsNow = ['c1', 'c2', 'c3'].map((id) => ({ id, updatedAt: 1, ...(id === 'c2' ? { goal: { status: 'blocked', text: 'Refund', note: 'From which account?' } } : {}) })) as unknown as Chat[]
   const list = wants({ order: ['c1', 'c2', 'c3'], agents: { 'c1:a': { ...idle, phase: 'waiting', pendingItemId: 'ask' } }, inbox, unread: new Set(['c3']), chats: chatsNow, out: { n: 3, text: 'Mail to Ada' } })
   same('needs: chats, the questions of a watch and what waits to go out are in one list and one number, news is not', [list.map((w) => (w.kind === 'inbox' ? w.of || 'inbox' : `${w.chatId}:${w.why}`)), needCount(list)], [['c1:ok', 'c2:goal', 'inbox', 'out', 'c3:reply'], 6])
+  same('needs: the number beside the list is the one every place says, and there is none where one of them stands large beside it', [listCount(list, list), listCount(list, list.slice(1)), listCount(list, list.slice(0, 4)), listCount(list.slice(0, 1), list.slice(0, 1)), listCount([], [])], [6, 0, 6, 0, 0])
   same('needs: every one of them has its row, and what goes out one that says how many', [needRows(list.filter(needsPerson), inbox, new Set(['c1', 'c2', 'c3']), 10).map((r) => [r.key, r.items.length]), wantDetail(list[3]).reason, wantWords(list[3])], [[['c1', 1], ['c2', 0], ['loose', 1], ['out', 0]], 'Mail to Ada', '3 things wait to go out.'])
   const tray = (ids: string[]): OutboxView => ({ rules: [], items: ids.map((id, n) => ({ id, at: n, state: 'waiting' })) as unknown as OutboxView['items'] })
   const sign = (outbox: OutboxView | null): string => wantSignature({ agents: {}, unread: {}, chats: [], outbox }, () => undefined)

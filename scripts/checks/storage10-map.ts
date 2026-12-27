@@ -345,7 +345,7 @@ export async function own(c: Ctx): Promise<void> {
     check('a bin that only says yes is not believed', /still there/.test((await y.map.trash(await id(third))).words))
     y.host.trash = trash
     const gone = await y.map.trash(await id(third))
-    check('one press puts one file into the bin, and says when the room is free', gone.ok && /^“third\.mov” is in the recycle bin\. The 5 MB are free once you empty it\.$/.test(gone.words) && y.binned.length === 1 && !fs.existsSync(third) && fs.existsSync(fourth), JSON.stringify(gone))
+    check('one press puts one file into the bin, and says when the room is free', gone.ok && /^“third\.mov” is in the (recycle bin|Trash)\. The 5 MB are free once you empty it\.$/.test(gone.words) && y.binned.length === 1 && !fs.existsSync(third) && fs.existsSync(fourth), JSON.stringify(gone))
     same('it is off the list', await id(third), 'none')
 
     // ───── to another drive ─────

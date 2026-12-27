@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads'
 import { keptFor, minutesWords, winnable, type DiskView, type Piece, type Pile, type StorageLine, type Writer } from '@shared/disk-map'
 import { driveName, type Promised } from '@shared/storage'
 import { sizeWords } from '@shared/work-copies'
+import { builtBeside } from '../beside'
 import { finish, keyOf, network, there, warmKeys, win, within } from '../copy-base'
 import { readJson, writeJson } from '../util'
 import { CACHES, cacheRoot, dockerBytes, foldersSaid, programAt, runProgram, stranger, type Cache, type RunProgram } from './caches'
@@ -67,11 +68,7 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n ==
 const idOf = (at: string): string => createHash('sha256').update(at).digest('hex').slice(0, 16)
 
 /** The built thread, beside this program. */
-function workerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['storage-worker.js', 'storage-worker.mjs'] : []) if (fs.existsSync(path.join(here, name))) return path.join(here, name)
-  return null
-}
+const workerFile = (): string | null => builtBeside('storage-worker')
 
 /** Folders of the desk among the pieces. */
 const DESK = 'desk:'

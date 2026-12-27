@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { FindAnswer, OwnDoc } from '@shared/find'
+import { builtBeside } from '../beside'
 import type { Finder, FindChat, FindWorld } from './engine'
 import type { FromFind, ToFind } from './worker'
 
@@ -25,11 +26,7 @@ function first(): void {
   swift.unref()
 }
 
-export function findWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['find-worker.js', 'find-worker.mjs'] : []) if (fs.existsSync(path.join(here, name))) return path.join(here, name)
-  return null
-}
+export const findWorkerFile = (): string | null => builtBeside('find-worker')
 
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never
 

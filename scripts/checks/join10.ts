@@ -29,6 +29,9 @@ function shop(name: string, checks = true): string {
   fs.mkdirSync(at, { recursive: true })
   git(at, 'init', '-q', '-b', 'main')
   git(at, 'config', 'core.autocrlf', 'false')
+  // Newer ones tidy up in the background after a commit, and the folder is copied meanwhile.
+  git(at, 'config', 'gc.auto', '0')
+  git(at, 'config', 'maintenance.auto', 'false')
   git(at, 'config', 'user.name', 'Demo')
   git(at, 'config', 'user.email', 'demo@localhost')
   fs.writeFileSync(path.join(at, 'menu.txt'), 'top\nmiddle\nend\n')

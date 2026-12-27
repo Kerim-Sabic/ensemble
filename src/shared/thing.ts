@@ -158,7 +158,7 @@ export function weigh(s: Shown, f: Pick<ThingFacts, 'request' | 'said'>, wants =
 }
 
 /** Certainly broken, so the one before it is the better thing to look at. */
-const broken = (v: ShownVersion | undefined): boolean => !!v?.found?.some((x) => x.kind === 'blank' || x.kind === 'missing' || x.kind === 'error')
+export const broken = (v: ShownVersion | undefined): boolean => !!v?.found?.some((x) => x.kind === 'blank' || x.kind === 'missing' || (x.kind === 'error' && !x.after))
 
 /** The newest version that opens well; the last one when none is known to. */
 export function goodVersion(s: Shown): { v: ShownVersion | undefined; older: boolean } {
@@ -343,7 +343,7 @@ export function sepOf(text: string): ',' | ';' | '\t' {
 
 const SLACK = 2_000
 
-/** What is wrong with a page, as a sentence. */
+/** What is wrong with a page or a document, as a sentence. */
 const wrongLine = (found: Finding[]): string => {
   const kinds = new Set(found.map((f) => f.kind))
   if (kinds.has('blank')) return 'It opens, but there is nothing to see on it yet.'
@@ -435,7 +435,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       ...(pick.full && (pick.kind === 'video' || pick.kind === 'audio' || pick.kind === 'document' || pick.kind === 'table') ? { full: pick.full } : {}),
       ...(wrong ? { wrong } : {}),
       more: Math.max(0, (earlier ? f.shown : fresh).length - group.length),
-      step: step(((wrong && !f.busy) || failing) && f.repair ? repaired(f.repair) : wrong && !f.busy ? { do: 'write', label: 'Have it fixed', text: `${older || now!.found!.some((x) => x.kind !== 'wide' && x.kind !== 'viewport') ? `“${name}” does not open well` : `“${name}” does not fit a phone`}: ${lookLine(now!.found!).replace(/^./, (c) => c.toLowerCase())}. Please fix it.` } : { do: 'change', label: 'Change something' }),
+      step: step(((wrong && !f.busy) || failing) && f.repair ? repaired(f.repair) : wrong && !f.busy ? { do: 'write', label: 'Have it fixed', text: `${now!.found!.every((x) => x.kind === 'paper') ? `“${name}” is not right yet` : older || now!.found!.some((x) => x.kind !== 'wide' && x.kind !== 'viewport') ? `“${name}” does not open well` : `“${name}” does not fit a phone`}: ${lookLine(now!.found!).replace(/^./, (c) => c.toLowerCase())}. Please fix it.` } : { do: 'change', label: 'Change something' }),
     }
   }
   if (f.busy) return null

@@ -1,7 +1,7 @@
 // Many hands at once in a folder without Git (10.0): each part that writes has a copy of its own, made from a store the app
 // keeps in its own data, and goes into the person's folder by itself. Whatever happens in between, nothing of the person's is
 // lost, no file of git ever lies in their folder, and nothing is left behind. Real git and real files in throwaway folders.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -47,6 +47,11 @@ const link = (to: string, at: string): void => fs.symlinkSync(to, at, 'junction'
 
 /** Another program that has a file open so that nobody may write or replace it, until `free`. */
 async function hold(file: string): Promise<{ free(): Promise<void> }> {
+  // On a Mac the file is locked as Finder does it: that one cannot be replaced, and everything beside it can, as with an open one on Windows.
+  if (process.platform === 'darwin') {
+    execFileSync('/usr/bin/chflags', ['uchg', file])
+    return { free: async () => { execFileSync('/usr/bin/chflags', ['nouchg', file]) } }
+  }
   if (process.platform !== 'win32') {
     const dir = path.dirname(file)
     fs.chmodSync(dir, 0o555)
@@ -272,7 +277,14 @@ async function turns(c: Ctx): Promise<void> {
     at.set(s.chat.id, now.add(t.id))
     most.set(s.chat.id, Math.max(most.get(s.chat.id) || 0, now.size))
     put(t.worktree?.path || s.chat.cwd, `${t.id}.txt`, 'x\n')
-    setTimeout(() => { now.delete(t.id); me.finish('Outcome: done.') }, 150)
+    // With a copy of its own a part goes on until the third is at work too: on a slow computer the first would be done before that.
+    const till = Date.now() + (t.worktree ? 15_000 : 0)
+    const end = (): void => {
+      if (most.get(s.chat.id)! < 3 && Date.now() < till) return void setTimeout(end, 50)
+      now.delete(t.id)
+      me.finish('Outcome: done.')
+    }
+    setTimeout(end, 150)
     return null
   })
   const go = async (name: string, prepare: (dir: string) => void, chatHow?: (chat: Chat) => void): Promise<[number, boolean, string]> => {

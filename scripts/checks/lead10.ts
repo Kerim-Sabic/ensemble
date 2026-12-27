@@ -87,7 +87,7 @@ async function through(c: Ctx): Promise<void> {
   const heard = new Map<string, string>()
   const hub = await make(true)
   let cap = 10
-  hub.engine.use({ runs: { agents: () => cap } as unknown as RunsPart })
+  hub.engine.use({ runs: { agents: () => cap, open: () => 0, lined: () => 0, list: () => [] } as unknown as RunsPart })
   hub.buildRuntime = (s: AgentSession) => new Fake(s, (at, text) => void heard.set(at.key, text))
   const work = path.join(root, 'work')
   fs.mkdirSync(work)

@@ -61,7 +61,7 @@ export function NeedsYouRow({ want, dense, named }: { want: Want; dense?: boolea
       {!dense && <span className="tabular hidden text-right text-[12px] text-ink-4 @[760px]/needs:block">{at}</span>}
       {!dense && <span className="hidden truncate text-[12px] text-ink-3 @[760px]/needs:block">{project}</span>}
       <span className="flex shrink-0 items-center justify-end gap-2 text-[12px]">
-        <span className="font-medium text-ink-2 group-hover/want:text-ink">{named ? 'Open' : d.action}</span>
+        <span data-want-step className="font-medium text-ink-2 group-hover/want:text-ink">{named ? 'Open' : d.action}</span>
         <ArrowUpRight aria-hidden className="size-3.5 text-ink-4 group-hover/want:text-ink-2" />
       </span>
     </button>
