@@ -4,6 +4,7 @@ import type { Account } from '@shared/types'
 import { peakEffort, selectedModel } from '@shared/astra'
 import { modelForTier, newestAstra } from '@shared/budget'
 import { agentKey, useStore } from '@/store'
+import { changeModel } from '@/lib/changeModel'
 import { PERSISTENT, api, effortChoices, effortLabel, prettyModel } from '@/lib/util'
 import { Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../../ui'
 import { ModelRefresh } from '../../ModelRefresh'
@@ -56,7 +57,7 @@ export function ModelPill({ account, strongest, row }: { account: Account; stron
   const modelName = current?.label.replace(/\s*\(.*\)$/, '') || 'this model'
   const effortNow = missing ? `${effortLabel(missing)} (not offered)` : account.effort ? effortLabel(account.effort) : automatic ? effortLabel(automatic) + ' (auto)' : 'Default'
   const name = chosen?.label.replace(/\s*\(.*\)$/, '') || top?.label.replace(/\s*\(.*\)$/, '') || prettyModel(account.model === 'default' ? live : account.model || live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : account.provider === 'gemini' ? 'Gemini' : 'Default model')
-  const set = (patch: { model?: string | null; effort?: string | null }): void => void run(api.updateAccount(account.id, patch))
+  const set = (patch: { model?: string | null; effort?: string | null }): void => changeModel(account, patch)
 
   const effortPatch = (effort: string) => set({ effort, ...(top && effort === PERSISTENT ? { model: top.value } : {}) })
   const body = (

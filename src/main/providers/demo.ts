@@ -1367,6 +1367,12 @@ export class DemoRuntime implements AgentRuntime {
       const done = await this.modeTurn(mode, input)
       if (done !== null) return done
     }
+    // A hung program: nothing more is said, and it does not answer when asked (the app then starts it again).
+    if (input.origin.kind === 'human' && /stop answering/i.test(input.text)) {
+      this.hung = true
+      return new Promise<never>(() => {})
+    }
+    if (input.text.startsWith('Note from the app: your program stopped answering')) return this.said('I am back, and carrying on where I was.')
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
     if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
     // "Add the yearly discount, with a test": its own test fails first, and the app has it repaired. "… from the old price list": it stays failed.
@@ -1944,6 +1950,13 @@ export class DemoRuntime implements AgentRuntime {
     await this.think("My critic's points first: contrast, the headline on a phone, the hover.", 600)
     await this.tool('Edit', { file_path: `${this.o.cwd}\\designs\\${V.toLowerCase()}\\index.html`, old_string: '.muted { opacity: .55 }', new_string: '.muted { opacity: .72 }' }, 'Applied 1 edit', 600)
     return this.said(`Done: version ${V} is complete in \`designs/${V.toLowerCase()}/index.html\`. My ${kinds.has('Test') ? 'critic and tester' : 'critic'} found ${kinds.has('Test') ? 'a contrast failure and a long headline' : 'three weak spots'}; all are fixed and re-rendered in light and dark (\`designs/${V.toLowerCase()}/shots/\`).`)
+  }
+
+  /** Set by "stop answering": the script goes silent, as a program that has hung. */
+  private hung = false
+
+  async answers(): Promise<boolean> {
+    return !this.hung
   }
 
   async interrupt(): Promise<void> {

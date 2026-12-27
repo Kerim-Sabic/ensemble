@@ -27,6 +27,7 @@ import {
   type HubEvent,
   type ImportResult,
   type ImportScan,
+  type ImportSession,
   type Item,
   type LibraryImage,
   type ModelOption,
@@ -95,7 +96,10 @@ import { builtIn, socialService, teamServed } from '@shared/connectors'
 import { CLOSED, colabTools, OFF, type Leave } from './colab'
 import { SocialBroker } from './social'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
-import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
+import { lookElsewhere, talkRows, type Talk } from './elsewhere'
+import { redact } from '@shared/trace'
+import { homeToList } from './firstrun'
+import { scanClaudeCode } from './importer'
 import { AccountManager } from './accounts'
 import { MemoryStore, demoNotes, scrubFiles, scrubItems } from './memory'
 import { SkillLibrary } from './skills'
@@ -107,7 +111,8 @@ import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { OwnWork } from './own-work'
 import { Side, SIDE_NO, SIDE_TOOLS } from './side'
-import { lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
+import { asideMessage, lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
+import { Asides } from './aside'
 import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
@@ -154,7 +159,7 @@ import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { FRESH_TITLE } from '@shared/repair'
-import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
+import { approvedSounds, soundContext, soundFile, shareable, soundReach, wholeFile, type SoundApproval, type SoundReach } from '@shared/media'
 import { ListenError, ListenStopped, listenWindow } from './audio'
 import { clock as secs } from '@shared/youtube'
 import { ClaudeUpdates, NEW_USER, installClaude, setupStatus } from './setup'
@@ -185,6 +190,8 @@ import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shar
 import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
+import { betterFresh, HubSaver } from './saver'
+import { noteSections, type NotesInput } from './saver/notes'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
 import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
@@ -199,6 +206,8 @@ import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
+  /** The home folder other apps keep their conversations in: another one for checks. */
+  elsewhereHome?: string
   /** Bundled stdio adapter for a Gemini CLI without HTTP support. */
   geminiRelay?: string
   /** Bounded local marker inspection. Off for scripted and terminal runs by default. */
@@ -230,14 +239,16 @@ const NEW_TITLE = 'New chat'
 /** What the lead is told about the Operator in the roster. */
 const OPERATOR_ROSTER_LINE =
   'the Operator: runs errands on the web (find, compare, fill in forms, book, buy) with a computer and browser of its own, one errand at a time. Hand it errands by name with assign_task, with what "done" means and any limit (a price, a date). It asks the person before anything that pays, sends, signs in or deletes, and its report says what it did, where, what was approved and what it cost. Never for code or files'
-/** How long someone who asked a teammate a question waits for the answer. */
-const ASK_WAIT_MS = 8 * 60 * 1000
+/** How long someone who asked a teammate a question stands still for the answer. Later it reaches them as a note. */
+const ASK_WAIT_MS = 2 * 60 * 1000
 /** How long a report or a note may wait to be read with the reader's next piece of work before they are woken for it. */
 const HOLD_MS = 12 * 60 * 1000
 /** Reports that finish this close together reach an idle reader as one, where a later one could not join the reply the first set off. */
 const GATHER_MS = 20_000
 /** A note that asks nothing waits for the reader's next turn at most this long while they are idle. */
 const NOTE_MS = 60_000
+/** The time worked on a task is saved each time so much more of it has come together; the end of a turn saves it anyway. */
+const WORK_SAVE_MS = 5 * 60_000
 /** How long a task may be marked as under way with nobody working on it before it is closed as not finished. */
 const STALE_TASK_MS = 2 * 60 * 1000
 /** In Ultra, an agent the lead started that has sat this long with nothing to do is sent home. */
@@ -609,6 +620,8 @@ export class Hub implements SessionHost {
 
   readonly dataDir: string
   private ledger: UsageLedger
+  /** Long output outside the conversation, and what matters kept when one gets shorter (src/main/saver). */
+  readonly saver: HubSaver
   /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
@@ -635,6 +648,7 @@ export class Hub implements SessionHost {
     })
     this.engine.use({ proof: this.points })
     this.ledger = new UsageLedger(this.dataDir)
+    this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
     this.spend = new Spend({
       dataDir: this.dataDir,
@@ -825,6 +839,7 @@ export class Hub implements SessionHost {
       rows: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items,
       records: (chatId, from, budget) => this.tracer.recent(chatId, from, budget).then((r) => r.recs),
       look: (chatId, since) => this.results.lookSince(chatId, since),
+      elsewhere: (cwd) => this.beganHere(cwd),
     })
     this.fullAccess = new FullAccess({
       dataDir: this.dataDir,
@@ -1069,6 +1084,7 @@ export class Hub implements SessionHost {
     this.operator.start()
     this.copies.start()
     this.storage.keeper(this.undo.keeper())
+    this.saver.outside.attach(this.storage)
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
@@ -1423,7 +1439,7 @@ export class Hub implements SessionHost {
   private readonly videoChecks = new VideoChecks()
 
   /** What each Gemini agent said it takes when it last started, by account. Known only after it has run once. */
-  private takes = new Map<string, { audio?: boolean; image?: boolean }>()
+  private takes = new Map<string, { audio?: boolean; image?: boolean; files?: boolean }>()
 
   /** How an account's model (its own, or one chosen for this message) can take a sound. */
   soundReach(id: string, model?: string): SoundReach {
@@ -1443,11 +1459,11 @@ export class Hub implements SessionHost {
     return a.id === grant.accountId && this.accounts.baseId(a.id) === grant.baseId &&
       this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) &&
       !this.guard.unattended(session.chat) && !session.mediaOff && this.soundModel(a, grant.model)?.value === grant.model &&
-      this.soundReach(a.id, grant.model).route !== 'local'
+      ((reach) => grant.paths.some((p) => shareable(p, reach)))(this.soundReach(a.id, grant.model))
   }
 
   /** A runtime said what it takes (Gemini, when it starts). */
-  onCapabilities(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void {
+  onCapabilities(session: AgentSession, caps: { audio?: boolean; image?: boolean; files?: boolean }): void {
     this.takes.set(this.accounts.baseId(session.account.id), caps)
   }
 
@@ -1457,8 +1473,10 @@ export class Hub implements SessionHost {
    * quietly dropped (the notice goes in the chat).
    */
   private hearing(chat: Chat, account: Account, attachments: Attachment[], text: string, how: { control?: boolean; goal?: boolean; runModel?: string }): { audio?: SoundApproval; note: string; refused?: string } {
-    const sounds = attachments.filter((f) => soundFile(f.path))
+    // A video or a PDF counts only when somebody let Gemini have it: without that its path goes along, as for everyone.
+    const sounds = attachments.filter((f) => soundFile(f.path) || (wholeFile(f.path) && !!f.nativeAudioFor))
     if (!sounds.length) return { note: '' }
+    const thing = sounds.some((f) => wholeFile(f.path)) ? 'file' : 'sound'
     const asked = sounds.filter((f) => f.nativeAudioFor)
     const approved = how.control || how.goal || chat.recovery ? [] : approvedSounds(sounds, text, account.id)
     const choice = approved.find((f) => f.nativeAudioModel)?.nativeAudioModel
@@ -1468,16 +1486,17 @@ export class Hub implements SessionHost {
     const mismatch = !model || (how.runModel && how.runModel !== model.value) ||
       approved.some(f => f.nativeAudioModel && f.nativeAudioModel !== model.value)
     const offline = !!chat.videoOffline || localSourcesOnly(text)
-    const usable = ready && !mismatch && !offline && !this.guard.unattended(chat) && reach.route !== 'local' ? approved : []
+    const usable = ready && !mismatch && !offline && !this.guard.unattended(chat) ? approved.filter((f) => shareable(f.path, reach)) : []
     const note = soundContext(sounds, text, reach, usable.length ? account.id : undefined)
     const why = !asked.length || usable.length === asked.length ? ''
       : localVideoOnly(text) ? ''
-      : how.control || how.goal ? 'goals, loops and answers from a control do not send sound'
+      : how.control || how.goal ? `goals, loops and answers from a control do not send ${thing === 'file' ? 'files' : 'sound'}`
       : offline ? 'this chat is set to work offline'
       : asked.some((f) => f.nativeAudioFor !== account.id) ? `it was approved for another account, and this message went to ${account.name}`
       : !ready ? `${account.name} is not available right now`
       : chat.recovery || this.guard.unattended(chat) ? 'this review requires a new message in an attended chat'
-      : mismatch && reach.route !== 'local' ? 'the selected model does not match the sound approval'
+      : mismatch && (reach.route !== 'local' || reach.files) ? `the selected model does not match the ${thing} approval`
+      : thing === 'file' ? (account.provider === 'gemini' ? 'this Gemini agent does not take it' : `${account.name} does not take files this way`)
       : reach.why.replace(/\.$/, '')
     const audio = usable.length && model ? {
       accountId: account.id, baseId: this.accounts.baseId(account.id), model: model.value,
@@ -1486,7 +1505,7 @@ export class Hub implements SessionHost {
     return {
       audio,
       note: audio ? '' : note,
-      refused: why ? `The sound was not sent for this message: ${why}. The agent was told it cannot hear it, and nothing was sent.` : undefined,
+      refused: why ? thing === 'file' ? `Not everything you approved was sent with this message: ${why}. The agent was told.` : `The sound was not sent for this message: ${why}. The agent was told it cannot hear it, and nothing was sent.` : undefined,
     }
   }
 
@@ -1752,6 +1771,7 @@ export class Hub implements SessionHost {
     this.engine.stop(id)
     this.quiet.set(id, Symbol())
     this.side.forget(id)
+    this.dropAsks(id)
     this.history.forget(id)
     this.rooms.forget(id)
     this.guard.forget(id)
@@ -1766,6 +1786,7 @@ export class Hub implements SessionHost {
       this.own.forget(s.key)
     }
     this.quiet.delete(id)
+    void this.saver.outside.forget(id)
     this.clockwork.forget(id)
     this.pace.forget(id)
     this.colabOk.delete(id)
@@ -2474,9 +2495,12 @@ export class Hub implements SessionHost {
     const briefed = kept?.providerSessionId ? kept.brief === brief : undefined
     // One started while the person types has been told nothing yet: that counts once a message goes (session.dispatch).
     if (!session.startsAhead && !passing) this.briefed(session)
+    // Long output in short form and what matters handed back after a summary: a Claude agent at real work.
+    const saver = account.provider === 'claude' && !this.host.demo && !group && !textOnly && !process.env.ENSEMBLE_NO_SAVER && !this.guard.unattended(chat) ? this.saver.hostFor(chat.id, account.id, () => this.recordOf(session)) : undefined
     const options = {
       account,
       configDir: account.configDir,
+      saver,
       cwd: group?.worktree?.path || chat.cwd,
       permission: chat.permission,
       model,
@@ -2484,7 +2508,7 @@ export class Hub implements SessionHost {
       speed,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
-      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
+      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account), ...(saver ? [saver.folder] : [])],
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
@@ -2586,7 +2610,7 @@ export class Hub implements SessionHost {
   }
 
   /** The program that answers: set up as the lead's own is, so what its conversation has read is read again cheaply, and only reading. */
-  private sideRuntime(chat: Chat, lead: Account, host: RuntimeHost, copy: boolean): AgentRuntime {
+  private sideRuntime(chat: Chat, lead: Account, host: RuntimeHost, copy: boolean, key?: string): AgentRuntime {
     const session = this.session(chat, lead)
     const ran = session.items.findLast((it) => it.kind === 'turn' && it.model)
     const known = this.convModel.get(session.key)
@@ -2596,6 +2620,7 @@ export class Hub implements SessionHost {
     const model = chosen ?? (known && known !== 'default' ? known : undefined) ?? lead.model ?? (ran?.kind === 'turn' && !this.host.demo ? ran.model : undefined)
     const effective = selectedModel(this.choices(lead), model)
     const gated = this.guard.unattended(chat)
+    const trusted = chat.permission === 'auto' || chat.permission === 'full'
     const alone = attendedOnly(lead.provider)
     const tools = alone ? [] : this.givenTo(session, this.everyTool(session, model || effective?.value).map((t) => (SIDE_TOOLS.has(t.name) ? t : { ...t, run: async () => ({ text: SIDE_NO, isError: true }) })))
     const base = this.accounts.get(this.accounts.baseId(lead.id)) || lead
@@ -2619,8 +2644,10 @@ export class Hub implements SessionHost {
       briefed: copy,
       jsonOnly: alone || undefined,
       tools,
-      toolsUrl: lead.provider === 'chatgpt' && !this.host.demo ? this.toolServer.register(`side:${chat.id}`, tools) : undefined,
-      side: { tools: SIDE_TOOLS, web: !gated },
+      toolsUrl: lead.provider === 'chatgpt' && !this.host.demo ? this.toolServer.register(key || `side:${chat.id}`, tools) : undefined,
+      // Asked by a teammate (`key`), a copy reaches no further than the agent itself may without asking the person.
+      extraDirs: key && lead.provider === 'claude' ? this.worktreeDirs(chat, lead) : undefined,
+      side: { tools: SIDE_TOOLS, web: !gated && (!key || trusted), ...(key && !trusted ? { within: [chat.cwd, ...this.worktreeDirs(chat, lead)] } : {}) },
       host,
     }
     if (this.host.demo) return new DemoSide(options)
@@ -2688,12 +2715,38 @@ export class Hub implements SessionHost {
     if (!session.chat.sessions[session.account.id]?.providerSessionId) return undefined
     const was = this.convModel.get(key)
     const target = next.run?.model
-    if (!was || !target || was === target) return undefined
+    const moved = !!was && !!target && was !== target
+    // On the same model only when the old conversation would be written again whole and has nothing to do with the task (src/main/saver).
+    const task = this.findTask(session.chat.id, next.taskId)
+    const cold = !moved && !!task && !task.retried && session.account.provider === 'claude' && betterFresh({ items: session.items, tokens: session.state.context?.used, next: task, earlier: this.tasksOf(session.chat.id).filter((t) => t.to === session.account.id && t.id !== task.id) })
+    if (!moved && !cold) return undefined
+    const kept = this.saver.before(this.recordOf(session))
     delete session.chat.sessions[session.account.id]
     this.contextSent.delete(key)
     this.methodsTold.delete(session)
     this.saveChats()
-    return this.handover(session.chat, session.account, next.taskId)
+    return this.handover(session.chat, session.account, next.taskId, moved ? 'on another model' : 'because the earlier one was about something else', kept)
+  }
+
+  /** What the app knows of an agent's work in a chat, for the notes that outlast its conversation (src/main/saver/notes.ts). */
+  private recordOf(session: AgentSession): NotesInput {
+    const chat = session.chat
+    const lead = this.lead(chat)
+    const task = this.tasksOf(chat.id).find((t) => t.to === session.account.id && t.status === 'running')
+    const person = this.sessionsOf(chat.id)
+      .filter((s) => s === session || s.account.id === lead?.id)
+      .flatMap((s) => s.items)
+      .flatMap((it) => (it.kind === 'user' && !it.withdrawn && !it.copyOf && !it.queued && it.text.trim() ? [it] : []))
+      .sort((a, b) => a.ts - b.ts)
+      .map((it) => it.text)
+    return { items: session.items, person, task: task && { id: task.id, title: task.title, brief: task.brief }, goal: chat.goal && chat.goal.status !== 'met' && chat.goal.status !== 'stopped' ? { text: chat.goal.text, doneWhen: chat.goal.doneWhen } : undefined }
+  }
+
+  /** A conversation was summarised to make room: written down, so that it can be counted, and the chat's note in Cortex is brought up to date. */
+  onSummarised(session: AgentSession, ev: Extract<RuntimeEvent, { type: 'summarised' }>): void {
+    const chat = session.chat
+    this.ledger.add({ ts: Date.now(), kind: 'summary', chatId: chat.id, accountId: session.account.id, model: session.state.model || undefined, taskId: this.tasksOf(chat.id).find((t) => t.to === session.account.id && t.status === 'running')?.id, trigger: ev.trigger, pre: ev.pre, ...(typeof ev.post === 'number' ? { post: ev.post } : {}) })
+    if (this.lead(chat)?.id === session.account.id) this.noteSoon(chat)
   }
 
   /** The limits every task is held to: the person's settings over the defaults (src/shared/runaway.ts). */
@@ -2705,6 +2758,7 @@ export class Hub implements SessionHost {
   overLimit(session: AgentSession, pending: Pending, inner = false): string | null {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
+    this.countWork(task, session)
     const used = this.usedOf(task, session)
     const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
     // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
@@ -2723,8 +2777,23 @@ export class Hub implements SessionHost {
     return session.takesNotes && session.stepRunning && wait() ? null : over
   }
 
-  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
-    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
+  /** Adds what the agent worked since the last time to its task, and saves it now and then: a crash loses minutes, not hours. */
+  private countWork(task: Task, session: AgentSession): void {
+    const before = task.workedMs || 0
+    task.workedMs = before + session.takeWorked()
+    if (Math.floor(task.workedMs / WORK_SAVE_MS) > Math.floor(before / WORK_SAVE_MS)) this.saveWork(task)
+  }
+
+  /** The clock alone is no news and no reason to pause anything: a disk that cannot take it now takes it with the next save. */
+  private saveWork(task: Task): void {
+    if (!this.chats.has(task.chatId) || !this.tasks.get(task.chatId)?.includes(task)) return
+    const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
+    this.handoffStore.ordinaryEdit(file)
+    this.taskWrites.put(file, () => this.tasksOf(task.chatId))
+  }
+
+  private usedOf(task: Task, session: AgentSession): { steps: number; workedMs?: number; usd: number; paid: string } {
+    return { steps: (task.steps || 0) + (session.state.steps || 0), workedMs: task.workedMs, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
   }
 
   /**
@@ -2736,6 +2805,7 @@ export class Hub implements SessionHost {
     this.clockwork.step(session)
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
+    this.countWork(task, session)
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
     if (near && session.nudge(wrapUpNote(near))) this.toldNear(session, task, near)
   }
@@ -2821,6 +2891,7 @@ export class Hub implements SessionHost {
     if (!session.busy || session.takesNotes) return ''
     const task = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return ''
+    this.countWork(task, session)
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
     if (!near) return ''
     this.toldNear(session, task, near)
@@ -2857,13 +2928,13 @@ export class Hub implements SessionHost {
   }
 
   /** What a fresh conversation is told about the agent's earlier work in this chat: its last few tasks and how they ended. */
-  private handover(chat: Chat, account: Account, now: string): string {
+  private handover(chat: Chat, account: Account, now: string, why: string, kept: string): string {
     const done = this.tasksOf(chat.id)
       .filter((t) => t.to === account.id && t.id !== now && (t.status === 'done' || t.status === 'failed'))
       .slice(-5)
-    if (!done.length) return ''
+    if (!done.length && !kept) return ''
     const lines = done.map((t) => `- ${t.id} "${truncate(t.title, 80)}" (${t.status}): ${truncate((t.result || '').replace(/\s+/g, ' '), 240) || 'no report'}`)
-    return `<handover>\nThis task starts a fresh conversation on another model, so your earlier conversation in this chat is not carried over. Your earlier tasks here:\n${lines.join('\n')}\nThe files are as you left them. Read them, or ask the teammate concerned, if you need more.\n</handover>`
+    return `<handover>\nThis task starts a fresh conversation ${why}, so your earlier conversation in this chat is not carried over.${lines.length ? ` Your earlier tasks here:\n${lines.join('\n')}` : ''}${kept ? `\n\nFrom the app's own record of it:\n${untagged(kept)}\n` : ''}\nThe files are as you left them. Read them, or ask the teammate concerned, if you need more.\n</handover>`
   }
 
   /** Every turn that reported usage in the last `days` days, for the usage page. */
@@ -4654,7 +4725,7 @@ ${task.brief}`.slice(0, 3000)
       const asked = askNote(this.session(chat, account).unfinished?.asks || [])
       body = `${this.recoveryNote(chat, false, asked ? [asked] : [])}\n\n${body}`
     }
-    // A chat brought in from Claude Code as a summary: the lead is told what was said, once.
+    // A chat brought in from another app as a summary: the lead is told what was said, once.
     const imp = chat.imported
     if (imp && !imp.resumed && !imp.told && toLead) {
       imp.told = true
@@ -5001,6 +5072,7 @@ ${task.brief}`.slice(0, 3000)
     for (const [id, r] of this.awaitingBrief) {
       if (r.chatId === chatId && (!accountId || id === accountId || r.by === accountId)) this.awaitingBrief.delete(id)
     }
+    this.dropAsks(chatId, accountId)
     const targets = this.sessionsOf(chatId).filter((s) => !accountId || s.account.id === accountId)
     const quiet = Symbol('stop')
     if (!accountId) this.quiet.set(chatId, quiet)
@@ -5689,6 +5761,8 @@ ${task.brief}`.slice(0, 3000)
       list = this.handoffStore.read(file, chatId)
       let cut = false
       for (const t of list) {
+        // Told by a version that counted waiting as work (before 9.0.1): its clock starts anew, and so does the telling.
+        if (t.workedMs === undefined && /\bminutes\b/.test(t.nearLimit?.what || '')) t.nearLimit = undefined
         if (t.status === 'running' || t.status === 'queued') {
           t.status = 'interrupted'
           t.result = t.result || 'The app closed before this finished. It can be picked up again.'
@@ -6462,6 +6536,8 @@ ${task.brief}`.slice(0, 3000)
     this.hands.release(session)
     // ChatGPT and Grok accounts do not report their allowance as they work, so ask after each turn.
     if (session.account.provider === 'chatgpt' || (session.account.provider === 'grok' && ev.reason !== 'auth')) void this.accounts.refreshUsage(session.account.id)
+    // Google's program answers without a model turn, but it has to be started for it: now and then, not after each reply.
+    if (session.account.provider === 'gemini' && ev.reason !== 'auth') this.accounts.geminiAfterReply(session.account.id)
     if (session.account.provider === 'gemini' && ev.reason === 'auth') this.accounts.googleExpired(session.account.id)
     if (session.account.provider === 'grok' && ev.reason === 'auth') this.accounts.grokExpired(session.account.id)
     const set = this.running.get(chat.id)
@@ -6473,7 +6549,7 @@ ${task.brief}`.slice(0, 3000)
       chat.usage = addUsage(chat.usage, ev.usage)
       const owner = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
       if (owner) owner.usage = addUsage(owner.usage, ev.usage)
-      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}) })
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}), ...(ev.context ? { ctx: ev.context } : {}) })
 
       this.saveChats()
     } else if (attendedOnly(session.account.provider) && ev.status !== 'interrupted' && (ev.resultText || ev.steps)) {
@@ -6483,6 +6559,8 @@ ${task.brief}`.slice(0, 3000)
     // The task's tool steps over all its turns, for its step limit.
     const stepsOf = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (stepsOf && ev.tools) stepsOf.steps = (stepsOf.steps || 0) + ev.tools
+    // And the time it worked on it, for its time limit. Kept through a restart, a new try and a move to another account.
+    if (stepsOf && ev.workedMs) stepsOf.workedMs = (stepsOf.workedMs || 0) + ev.workedMs
     // The agent's process died under it, which is not the agent failing: give the same work one more go.
     // A live correction or a lost receipt may already have taken effect.
     // Only a person can decide whether to try that work again.
@@ -7469,6 +7547,7 @@ ${task.brief}`.slice(0, 3000)
     if (!agent?.spawned) return 'There is no such agent in this chat.'
     if (agent.spawned.gone) return `${agent.name} was already sent home.`
     if (by && this.lead(chat)?.id !== by.id && agent.spawned.by !== by.id) return `${agent.name} was started by someone else. Only they or the lead can send it home.`
+    this.dropAsks(chatId, agentId)
     // Anyone it started goes first.
     for (const sub of this.agentsOf(chat, agent)) await this.removeAgent(chatId, sub.id)
     const s = this.sessions.get(`${chatId}:${agentId}`)
@@ -7609,6 +7688,8 @@ ${task.brief}`.slice(0, 3000)
       ...(tasks.length ? ['', '## Work handed out', ...tasks.slice(-30).map((t) => `- ${t.title} (${name(t.to)}${t.ranOn ? `, ${familyOf(t.ranOn)?.name || t.ranOn}` : ''}): ${t.status}`)] : []),
       ...(board.length ? ['', '## Agreed', ...board.map((b) => `- **${b.title}**: ${truncate(b.text.replace(/\s+/g, ' '), 300)}`)] : []),
       ...(files.size ? ['', '## Files changed', ...[...files].slice(-30).map((f) => `- \`${f}\``)] : []),
+      // Rules, checks and dead ends, so that later work does not have to find them again.
+      ...(lead ? noteSections(this.saver.notes({ ...this.recordOf(this.session(chat, lead)), items: this.sessionsOf(chat.id).flatMap((s) => s.items).sort((a, b) => a.ts - b.ts) })) : []),
       '',
     ]
       .filter((l, i, all) => (l !== '' || all[i - 1] !== '') && !(l === '' && all.indexOf('---', 1) > i))
@@ -7922,7 +8003,7 @@ ${task.brief}`.slice(0, 3000)
     return `\n\nPinned on the team board, the latest first (board_read with a title gives one in full; read those your work touches before you start): ${shown.map((n) => `"${n.title}"`).join(', ')}${list.length > shown.length ? ` and ${list.length - shown.length} older` : ''}.`
   }
 
-  // ----- chats brought in from Claude Code -----
+  // ----- chats begun in another app on this computer -----
 
   /** What was said in a conversation that was brought in as a summary, for the lead's first message in it. */
   private importDigest(session: AgentSession): string {
@@ -7940,89 +8021,143 @@ ${task.brief}`.slice(0, 3000)
       used += lines[i].length
     }
     if (kept.length < lines.length) kept.unshift(`(${lines.length - kept.length} earlier entries left out)`)
-    return `<imported-conversation from="Claude Code">\nThis chat was brought in from a Claude Code conversation the user had earlier in this folder. You were not in it, so this is what was said, oldest first. File changes made back then are on disk. Carry on from here without asking the user to repeat anything.\n\n${untagged(kept.join('\n\n'))}\n</imported-conversation>\n\n`
+    const app = session.chat.imported?.app || 'Claude Code'
+    return `<imported-conversation from="${esc(app)}">\nThis chat was brought in from a conversation the user had earlier in ${app}, in this folder. You were not in it, so this is what was said, oldest first. File changes made back then are on disk. Carry on from here without asking the user to repeat anything.\n\n${untagged(kept.join('\n\n'))}\n</imported-conversation>\n\n`
   }
 
-  importScan(): ImportScan {
-    if (this.host.demo) return { found: false, sections: [], loose: [] }
-    const have = new Set([...this.chats.values()].map((c) => c.imported?.sessionId).filter(Boolean))
-    const found = scanClaudeCode()
-    const view = (s: FoundSession) => ({ id: s.id, title: s.title, cwd: s.cwd, updatedAt: s.updatedAt, resumable: !!s.transcript && exists(s.cwd), imported: have.has(s.id) })
-    return {
-      found: found.found,
-      sections: found.sections.map((sec) => ({ id: sec.id, name: sec.name, sessions: sec.sessions.map(view) })),
-      loose: found.loose.map(view),
-    }
+  /** Where the other apps' conversations are looked for. A demo or a check never looks in the person's own folders. */
+  private get elsewhereHome(): string {
+    return this.host.elsewhereHome || homeToList(!!this.host.demo, this.dataDir, os.homedir())
   }
+
+  /** Conversations that began here: they are chats already. One brought in and not yet carried on still has the other app's id. */
+  private begunHere(): Set<string> {
+    return new Set([...this.chats.values()].flatMap((c) => Object.values(c.sessions || {}).flatMap((s) => (s.providerSessionId && !s.fork ? [s.providerSessionId] : []))))
+  }
+
+  private broughtIn(): Map<string, Chat> {
+    return new Map([...this.chats.values()].flatMap((c) => (c.imported ? [[c.imported.sessionId, c] as const] : [])))
+  }
+
+  /** The account whose own program holds the conversation, and can so carry a copy of it on. */
+  private holder(t: Talk): Account | undefined {
+    const provider = t.from === 'claude-code' ? 'claude' : t.from === 'codex' ? 'chatgpt' : null
+    if (!provider || !t.home || !t.nativeId || !exists(t.cwd)) return undefined
+    return this.accounts.accounts.find((a) => a.enabled && a.provider === provider && path.resolve(a.configDir || this.accounts.defaultDir(provider)).toLowerCase() === path.resolve(t.home!).toLowerCase())
+  }
+
+  /** What other apps on this computer hold: the sections of the Claude desktop app, and everything else by project. */
+  private async elsewhere(): Promise<{ found: boolean; groups: { id: string; name: string; project?: string; talks: Talk[] }[]; loose: Talk[] }> {
+    const at = this.elsewhereHome
+    const desktop = scanClaudeCode(at)
+    const inDesktop = (s: (typeof desktop.loose)[number]): Talk => ({
+      id: s.id, from: 'claude-code', app: 'Claude Code', nativeId: s.cliSessionId || '', title: redact(s.title), cwd: s.cwd, project: s.cwd,
+      createdAt: s.createdAt, updatedAt: s.updatedAt, file: s.transcript?.file || '', home: s.transcript?.configDir,
+    })
+    const groups: { id: string; name: string; project?: string; talks: Talk[] }[] = desktop.sections.map((s) => ({ id: s.id, name: s.name, talks: s.sessions.map(inDesktop) }))
+    const listed = new Set([...desktop.sections.flatMap((s) => s.sessions), ...desktop.loose].map((s) => s.cliSessionId))
+    const others = (await lookElsewhere({ home: at, known: this.begunHere() })).filter((t) => !listed.has(t.nativeId))
+    const loose: Talk[] = []
+    const projects = new Map<string, { id: string; name: string; project: string; talks: Talk[] }>()
+    for (const t of [...desktop.loose.map(inDesktop), ...others].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      if (!t.project) { loose.push(t); continue }
+      const k = path.resolve(t.project).toLowerCase()
+      if (!projects.has(k)) projects.set(k, { id: `project:${k}`, name: path.basename(t.project) || t.project, project: t.project, talks: [] })
+      projects.get(k)!.talks.push(t)
+    }
+    return { found: desktop.found || others.length > 0, groups: [...groups, ...projects.values()].filter((g) => g.talks.length), loose }
+  }
+
+  private importView(t: Talk, have: ReadonlyMap<string, Chat>): ImportSession {
+    return { id: t.id, from: t.from, app: t.app, title: t.title, cwd: t.cwd, updatedAt: t.updatedAt, resumable: !!this.holder(t), imported: have.has(t.id) }
+  }
+
+  async importScan(): Promise<ImportScan> {
+    const have = this.broughtIn()
+    const all = await this.elsewhere()
+    const view = (t: Talk): ImportSession => this.importView(t, have)
+    return { found: all.found, sections: all.groups.map((g) => ({ id: g.id, name: g.name, ...(g.project ? { project: g.project } : {}), sessions: g.talks.map(view) })), loose: all.loose.map(view) }
+  }
+
+  /** The latest conversations another app had in this folder, for the start page: only this folder is looked at. */
+  private async beganHere(cwd: string): Promise<{ id: string; title: string; app: string; at: number }[]> {
+    const have = this.broughtIn()
+    const talks = (await lookElsewhere({ home: this.elsewhereHome, known: this.begunHere(), cwd })).filter((t) => !have.has(t.id))
+    for (const t of talks) this.lately.set(t.id, t)
+    return talks.slice(0, 2).map((t) => ({ id: t.id, title: t.title, app: t.app, at: t.updatedAt }))
+  }
+  /** What the start page offered: gone on with at once, without looking through everything again. */
+  private lately = new Map<string, Talk>()
 
   /**
-   * Brings conversations in from the Claude desktop app: each becomes a chat with its history
-   * on show, filed under a folder named after its section there. `mode` 'continue' has the
-   * lead carry on in a copy of the very conversation; 'summary' tells it what was said instead.
+   * Brings conversations in from other apps on this computer: each becomes a chat with its history on show. `file` puts
+   * it in a folder named after its section or project. `mode` 'continue' has the lead carry on in a copy of the very
+   * conversation where the account's own program holds it; otherwise it is told what was said. Nothing is written there.
    */
-  importRun(ids: string[], mode: 'continue' | 'summary' = 'continue'): ImportResult {
+  async importRun(ids: string[], mode: 'continue' | 'summary' = 'continue', file = true): Promise<ImportResult> {
     const want = new Set(ids)
-    const have = new Set([...this.chats.values()].map((c) => c.imported?.sessionId).filter(Boolean))
-    const found = scanClaudeCode()
+    const quick = ids.map((id) => this.lately.get(id))
+    const all = !file && quick.every((t): t is Talk => !!t) ? { groups: [], loose: quick as Talk[] } : await this.elsewhere()
     const result: ImportResult = { chats: 0, folders: 0, skipped: 0 }
     const lead = this.lead()
-    const bring = (s: FoundSession, folderId: string | null): void => {
-      if (!want.has(s.id)) return
-      if (have.has(s.id)) {
+    const bring = async (t: Talk, folderId: () => string | null): Promise<void> => {
+      if (!want.has(t.id)) return
+      const had = this.broughtIn().get(t.id)
+      if (had) {
         result.skipped++
+        result.chatId = had.id
         return
       }
       const now = Date.now()
-      const here = exists(s.cwd)
-      // The conversation itself lives in one account's folder: whoever holds it carries it on.
-      const owner = s.transcript ? this.accounts.accounts.find((a) => a.enabled && a.provider === 'claude' && (a.configDir || this.accounts.defaultDir('claude')).toLowerCase() === s.transcript!.configDir.toLowerCase()) : undefined
-      const resumed = mode === 'continue' && here && !!owner && !!s.cliSessionId
-      const keeper = resumed ? owner : lead
+      const owner = mode === 'continue' ? this.holder(t) : undefined
+      const keeper = owner || lead
+      const items = t.file ? await talkRows(t) : []
+      // Asked twice at once: the second finds the first one's chat.
+      if (this.broughtIn().has(t.id)) return
       const chat: Chat = {
         id: uid('c'),
-        title: truncate(s.title || 'Imported chat', 80),
+        title: truncate(t.title || 'Imported chat', 80),
         titleLocked: true,
-        cwd: here ? s.cwd : os.homedir(),
-        createdAt: s.createdAt || now,
-        updatedAt: s.updatedAt || now,
+        cwd: [t.cwd, t.project].find((p) => p && exists(p)) || os.homedir(),
+        createdAt: t.createdAt || now,
+        // Gone on with now: it stands at the top. Filed away with others, it keeps its place in time.
+        updatedAt: file ? t.updatedAt || now : now,
         permission: this.settings.defaultPermission,
-        sessions: resumed && owner ? { [owner.id]: { providerSessionId: s.cliSessionId, fork: true } } : {},
-        folderId,
+        sessions: owner ? { [owner.id]: { providerSessionId: t.nativeId, fork: true } } : {},
+        folderId: folderId(),
         leadId: keeper && keeper.id !== lead?.id ? keeper.id : null,
-        imported: { from: 'claude-code', sessionId: s.id, resumed, at: now },
+        imported: { from: t.from, app: t.app, sessionId: t.id, resumed: !!owner, at: now },
       }
-      const items = s.transcript ? importTranscript(s.transcript.file) : []
       const last = [...items].reverse().find((i) => i.kind === 'assistant' || i.kind === 'user')
       if (last && 'text' in last) chat.snippet = truncate(last.text.replace(/\s+/g, ' ').trim(), 140)
       items.push({
         id: uid('n'),
         kind: 'notice',
-        ts: chat.updatedAt,
+        ts: t.updatedAt || now,
         level: 'info',
-        text: resumed
-          ? `Brought in from Claude Code. ${keeper?.name || 'The lead'} carries on in a copy of this conversation and remembers all of it. The original in Claude Code is not touched.`
-          : `Brought in from Claude Code. ${keeper?.name || 'The lead'} was not in this conversation, so it is told what was said with your first message here.`,
+        text: owner
+          ? `Brought in from ${t.app}. ${keeper?.name || 'The lead'} carries on in a copy of this conversation and remembers all of it. The original in ${t.app} is not touched.`
+          : `Brought in from ${t.app}. ${keeper?.name || 'The lead'} was not in this conversation, so it is told what was said with your first message here. The original in ${t.app} is not touched.`,
       })
-      items.push({ id: uid('e'), kind: 'turn', ts: chat.updatedAt, status: 'done', durationMs: 0 })
+      items.push({ id: uid('e'), kind: 'turn', ts: t.updatedAt || now, status: 'done', durationMs: 0 })
       if (keeper) writeJson(path.join(this.dataDir, 'chats', chat.id, `${keeper.id}.json`), items)
       this.chats.set(chat.id, chat)
-      have.add(s.id)
       this.emit({ type: 'chat', chat })
       result.chats++
+      result.chatId = chat.id
     }
-    for (const sec of found.sections) {
-      if (!sec.sessions.some((s) => want.has(s.id) && !have.has(s.id))) {
-        result.skipped += sec.sessions.filter((s) => want.has(s.id)).length
-        continue
+    for (const g of all.groups) {
+      let folder: string | null | undefined
+      const folderId = (): string | null => {
+        if (!file) return null
+        if (folder !== undefined) return folder
+        const had = this.folders.find((f) => f.source === g.id) || this.folders.find((f) => f.name.toLowerCase() === g.name.toLowerCase())
+        if (!had) result.folders++
+        return (folder = (had || this.createFolder(g.name, g.id)).id)
       }
-      let folder = this.folders.find((f) => f.source === sec.id) || this.folders.find((f) => f.name.toLowerCase() === sec.name.toLowerCase())
-      if (!folder) {
-        folder = this.createFolder(sec.name, sec.id)
-        result.folders++
-      }
-      for (const s of sec.sessions) bring(s, folder.id)
+      for (const t of g.talks) await bring(t, folderId)
     }
-    for (const s of found.loose) bring(s, null)
+    for (const t of all.loose) await bring(t, () => null)
     this.saveChats()
     return result
   }
@@ -8322,8 +8457,13 @@ ${task.brief}`.slice(0, 3000)
     this.chatter.set(chat.id, recent)
 
     this.session(chat, from).add({ id: uid('o'), kind: 'outgoing', ts: now, to: to.id, text })
+    return this.leaveNote(chat, from, to, text)
+  }
+
+  /** Puts a note from one teammate in front of another, now or with what reaches them next. Says how it went. */
+  private leaveNote(chat: Chat, from: Account, to: Account, text: string): string {
     const target = this.session(chat, to)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'message', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
+    const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'message', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
     const dry = this.accounts.limitedUntil(to.id)
     if (dry) {
       item.queued = true
@@ -8351,7 +8491,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Puts a question to a teammate and waits for their answer, which comes back as the tool's result. */
-  private consult(chat: Chat, from: Account, args: { to: string; question: string; depth?: string }): Promise<string> | string {
+  private consult(chat: Chat, from: Account, args: { to: string; question: string; depth?: string }, signal?: AbortSignal): Promise<string> | string {
     const to = this.accounts.byName(args.to || '', chat.id)
     if (!to || !to.enabled || to.spawned?.gone) return `There is no teammate called "${args.to}". Call roster to see who is on the team.`
     if (to.id === from.id) return 'That is you.'
@@ -8377,42 +8517,116 @@ ${task.brief}`.slice(0, 3000)
     const card: Item = { id: uid('k'), kind: 'ask', ts: now, to: to.id, text, status: 'waiting' }
     asker.add(card)
     asker.note(`Waiting for ${to.name}'s answer`)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'question', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
-    target.add(item)
     this.asking.set(me, them)
-    // A quick question does not need the teammate's heaviest model. A careful one does.
-    const light = this.settings.lightTalk && args.depth !== 'careful' ? this.lightModel(to) : undefined
-    const run = light ? this.fits(to, target, { model: light }) : undefined
-    const pre = this.takeWaiting(chat, to)
+    const task = asker.currentTaskId
     return new Promise<string>((resolve) => {
-      let settled = false
-      const finish = (answer: string, ok: boolean): void => {
-        if (settled) return
-        settled = true
+      /** No answer yet, and the asker stands still for it. */
+      let open = true
+      let held = true
+      let row = ''
+      let copy: { stop(): void } | undefined
+      const letGo = (words: string): void => {
+        if (!held) return
+        held = false
         clearTimeout(timer)
         if (this.asking.get(me) === them) this.asking.delete(me)
-        asker.patch(card.id, { status: ok ? 'answered' : 'failed', answer: truncate(answer, 12000), durationMs: Date.now() - now })
-        resolve(ok ? `<answer from="${esc(to.name)}">\n${untagged(answer)}\n</answer>` : answer)
+        resolve(words)
       }
-      const timer = setTimeout(() => finish(`${to.name} has not answered after ${Math.round(ASK_WAIT_MS / 60000)} minutes and may be deep in other work. Carry on with your best judgment and say what you assumed.`, false), this.wait(ASK_WAIT_MS))
-      target.enqueue(
-        {
-          kind: 'ask',
-          study: this.studies.of(this.session(chat, from).key),
-          text: `${pre.text}<question from="${esc(from.name)}">\n${untagged(text)}\n</question>\n\n${from.name} has paused their work to wait for your answer. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
-          origin: { kind: 'peer', name: from.name },
-          itemIds: [...pre.itemIds, item.id],
-          run: run?.model ? run : undefined,
-          onDone: (ev) =>
-            ev.status === 'done' && ev.resultText.trim()
-              ? finish(ev.resultText.trim(), true)
-              : finish(`${to.name} could not answer${ev.reason === 'limit' ? ' (out of allowance)' : ev.status === 'interrupted' ? ' (they were stopped)' : ''}. Carry on with your best judgment and say what you assumed.`, false),
+      const finish = (answer: string, ok: boolean): void => {
+        if (!open) return
+        open = false
+        this.openAsks.delete(card.id)
+        asker.patch(card.id, { status: ok ? 'answered' : 'failed', answer: truncate(answer, 12000), durationMs: Date.now() - now })
+        if (held) letGo(ok ? `<answer from="${esc(to.name)}">\n${untagged(answer)}\n</answer>` : answer)
+        // The asker went on without it: it reaches them as a note, unless what they asked it for was called off.
+        else if (ok && !from.spawned?.gone && (!task || this.findTask(chat.id, task)?.status !== 'cancelled')) this.leaveNote(chat, to, from, `The answer to your question “${truncate(text.replace(/\s+/g, ' '), 160)}”:\n\n${answer}`)
+      }
+      const cannot = (why = ''): void => finish(`${to.name} could not answer${why}. Carry on with your best judgment and say what you assumed.`, false)
+      this.openAsks.set(card.id, {
+        chatId: chat.id, from: from.id, to: to.id,
+        stop: (words) => {
+          finish(words, false)
+          copy?.stop()
+          if (row) target.dequeueAsk(row)
         },
-        // A question goes ahead of work that has not started: someone is standing still for it.
-        true,
-      )
+      })
+      signal?.addEventListener('abort', () => { if (held) this.openAsks.get(card.id)?.stop('Stopped before the answer came.') }, { once: true })
+      const timer = setTimeout(() => {
+        if (!open) return
+        asker.patch(card.id, { status: 'failed', answer: `${to.name} has not answered yet. The answer comes as a note.`, durationMs: Date.now() - now })
+        letGo(`${to.name} has not answered yet and may be deep in other work. Carry on with your best judgment and say what you assumed. The question stays with them: if an answer comes, it reaches you as a note, so do not ask again.`)
+      }, this.wait(ASK_WAIT_MS))
+      /** To the teammate: at once when they are free, otherwise when their reply ends. */
+      const line = (): void => {
+        const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'question', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
+        row = item.id
+        target.add(item)
+        // A quick question does not need the teammate's heaviest model. A careful one does.
+        const light = this.settings.lightTalk && args.depth !== 'careful' ? this.lightModel(to) : undefined
+        const run = light ? this.fits(to, target, { model: light }) : undefined
+        const pre = this.takeWaiting(chat, to)
+        target.enqueue(
+          {
+            kind: 'ask',
+            study: this.studies.of(asker.key),
+            text: `${pre.text}<question from="${esc(from.name)}">\n${untagged(text)}\n</question>\n\n${from.name} ${held ? 'has paused their work to wait for your answer' : 'has gone on meanwhile and reads your answer as a note'}. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
+            origin: { kind: 'peer', name: from.name },
+            itemIds: [...pre.itemIds, item.id],
+            run: run?.model ? run : undefined,
+            onDone: (ev) =>
+              ev.status === 'done' && ev.resultText.trim()
+                ? finish(ev.resultText.trim(), true)
+                : cannot(ev.reason === 'limit' ? ' (out of allowance)' : ev.status === 'interrupted' ? ' (they were stopped)' : ''),
+          },
+          // A question goes ahead of work that has not started: someone is standing still for it.
+          true,
+        )
+      }
+      if (!target.busy || !this.mayCopy(chat, to)) return line()
+      // They are in the middle of a reply that can go on for an hour: a copy of their conversation answers beside it.
+      const st = target.state
+      const asked = this.asides.ask(chat, to, asideMessage({
+        name: to.name, by: from.name, question: text, task: (st.taskId && this.findTask(chat.id, st.taskId)?.title) || undefined,
+        minutes: st.turnStartedAt ? Math.round((now - st.turnStartedAt) / 60_000) : undefined, doing: st.activity, steps: lastSteps(target.items),
+      }))
+      copy = asked
+      void asked.done.then((r) => {
+        if (!open) return
+        if ('answer' in r) finish(`${r.answer}\n\n(From a copy of ${to.name}'s conversation, because ${to.name} is at work: they have not seen the question.)`, true)
+        else if (r.why === 'failed') line()
+        else cannot(r.why === 'limit' ? ' (out of allowance)' : ' (they were stopped)')
+      })
     })
   }
+
+  /** Questions between teammates with no answer yet, by the asker's card. */
+  private openAsks = new Map<string, { chatId: string; from: string; to: string; stop(words: string): void }>()
+
+  /** Whoever asks, or is asked, is stopped or gone: the question ends there, wherever it stands. */
+  private dropAsks(chatId?: string, accountId?: string): void {
+    for (const a of [...this.openAsks.values()]) {
+      if (chatId && a.chatId !== chatId) continue
+      if (accountId && a.from !== accountId && a.to !== accountId) continue
+      a.stop(!chatId ? 'The app closed before the answer came.' : accountId === a.to ? `${this.accounts.get(a.to)?.name || 'They'} could not answer (they were stopped). Carry on with your best judgment and say what you assumed.` : 'Stopped before the answer came.')
+    }
+  }
+
+  /**
+   * Whether a copy of this agent's conversation can answer for it. Not in a run nobody is watching, which has rules of its
+   * own for every step; not where there is nothing to copy, or a program that cannot.
+   */
+  private mayCopy(chat: Chat, a: Account): boolean {
+    if ((a.provider !== 'claude' && a.provider !== 'chatgpt') || a.spawned?.parallel || this.guard.unattended(chat) || this.guard.gateFor(chat.id, a.id)) return false
+    if (chat.handoff && this.lead(chat)?.id === a.id) return false
+    return !!chat.sessions[a.id]?.providerSessionId
+  }
+
+  private readonly asides = new Asides({
+    runtime: (chat, of, host, key) => this.sideRuntime(chat, of, host, true, key),
+    closed: (key) => this.toolServer.unregister(key),
+    used: (chat, of, ev, model) => this.sideUsed(chat, of, ev, model, true),
+    allowance: (of, usage) => this.onUsage(of.id, usage),
+  })
 
   async cancelTask(chatId: string, taskId: string, byUser = true, by?: Account): Promise<string> {
     const task = this.findTask(chatId, taskId)
@@ -8560,7 +8774,7 @@ ${task.brief}`.slice(0, 3000)
       {
         name: 'ask',
         description:
-          "Put a question to a teammate and get their answer back as the result of this call, without ending your turn. Use it for something they know or can judge and you need now: a second opinion on an approach, a fact about the part they built, a choice only they can make. They answer when their current step ends, so it can take a few minutes; if they cannot answer you are told, and carry on with your best judgment. It costs their allowance, so ask what you really need. For work to be done, use a task instead.",
+          "Put a question to a teammate and get their answer back as the result of this call, without ending your turn. Use it for something they know or can judge and you need now: a second opinion on an approach, a fact about the part they built, a choice only they can make. Someone at work is not disturbed: a copy of their conversation, which knows what they know so far and can only read, usually answers within a minute. If there is no answer after two minutes you are told and carry on with your best judgment; one that comes later reaches you as a note. It costs their allowance, so ask what you really need. For work to be done, use a task instead.",
         schema: {
           to: z.string().describe("The teammate's name, as shown in the roster"),
           question: z.string().describe('The question, with enough context that it can be answered without seeing your conversation'),
@@ -8569,7 +8783,7 @@ ${task.brief}`.slice(0, 3000)
             .optional()
             .describe('quick (the default): a fact or a yes-or-no, answered on their lightest model to save allowance. careful: an answer that needs their full judgment, such as an opinion on a design or a subtle bug, answered on the model they normally run'),
         },
-        run: async (a) => this.consult(chat, me, a as { to: string; question: string; depth?: string }),
+        run: async (a, signal) => this.consult(chat, me, a as { to: string; question: string; depth?: string }, signal),
       },
     ]
     if (canSpawn) {
@@ -9898,9 +10112,18 @@ ${task.brief}`.slice(0, 3000)
     this.engine.dispose()
     this.studies.close()
     this.side.dispose()
+    this.dropAsks()
+    this.asides.dispose()
     this.away.dispose()
     this.spare.drop()
-    for (const s of this.sessions.values()) s.closeForApp()
+    for (const s of this.sessions.values()) {
+      const task = s.currentTaskId ? this.findTask(s.chat.id, s.currentTaskId) : undefined
+      if (task) {
+        this.countWork(task, s)
+        this.saveWork(task)
+      }
+      s.closeForApp()
+    }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.results.dispose()
