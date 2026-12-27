@@ -7,7 +7,7 @@
 .ways-row { display: grid; gap: 22px 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ways-row[data-n='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ways-row figure { display: grid; grid-template-rows: subgrid; grid-row: span 3; gap: 10px; min-width: 0; margin: 0; }
-.ways-pic { display: block; align-self: start; width: 100%; overflow: hidden; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-2); cursor: zoom-in; transition: box-shadow 0.16s ease; }
+.ways-pic { display: block; align-self: start; width: 100%; overflow: hidden; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-2); cursor: zoom-in; transition: box-shadow var(--quick) ease; }
 .ways-pic:hover { box-shadow: 0 0 0 1.5px var(--ink-3); }
 .ways-pic:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .ways-pic img { display: block; width: 100%; height: auto; }
