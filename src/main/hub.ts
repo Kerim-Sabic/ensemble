@@ -826,7 +826,7 @@ export class Hub implements SessionHost {
       emit: (ev) => this.emit(ev),
       chats: () => this.chatList(),
       chat: (id) => this.chats.get(id),
-      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy) || this.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'),
+      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy) || this.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued') || !!this.repairs?.busy(id),
       lead: (chat) => this.lead(chat) || undefined,
       rows: (id, accountId) => this.sessions.get(`${id}:${accountId}`)?.items,
       records: (id, from, budget) => this.tracer.recent(id, from, budget).then((r) => r.recs),
