@@ -209,7 +209,8 @@ export async function rehearseMore(c: Ctx): Promise<void> {
     same('rehearse: what a run that ended in the middle left behind is taken away', fs.readdirSync(path.join(data, 'rehearsal')), [])
     const stop = new AbortController()
     const halfway = rehearser({ dataDir: data, trial })({ command: 'git -C ../site reset --hard', shell: 'sh', cwd: path.join(at, 'shop') }, () => [], stop.signal)
-    setTimeout(() => stop.abort(), 60)
+    // At once: a quick computer is done with it in less than a tenth of a second.
+    setTimeout(() => stop.abort(), 1)
     const began = Date.now()
     same('rehearse: once the question is answered it stops and says nothing', await halfway, undefined)
     check('rehearse: and stops soon', Date.now() - began < 3000, `${Date.now() - began}`)

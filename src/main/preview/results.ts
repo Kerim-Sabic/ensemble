@@ -440,9 +440,9 @@ export class Results {
     await tried
     const of = (): ShownVersion[] => this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
     // Six windows at once make a page slow to open, and then nothing is certain about it. It is alone now: once more.
-    if (tried && eyes && ready && !of().find((v) => v.v === s.version)?.found && Date.now() - begun < PRESS_WAIT - AGAIN_WAIT) {
+    if (this.press && tried && eyes && ready && !of().find((v) => v.v === s.version)?.found && Date.now() - begun < PRESS_WAIT - AGAIN_WAIT) {
       const more: Eye[] = []
-      const again = this.inLine(() => this.look(chatId, s.id, more), true).then((news) => { if (news === true) this.tell(chatId); if (more.length) eyes.splice(0, eyes.length, ...more) }, () => undefined)
+      const again = this.inLine(() => this.look(chatId, s.id, more), true).then((news) => { if (news === true) { this.tell(chatId); void this.sweep(chatId) } if (more.length) eyes.splice(0, eyes.length, ...more) }, () => undefined)
       await Promise.race([again, new Promise<void>((r) => { t = setTimeout(r, AGAIN_WAIT) })]).finally(() => clearTimeout(t))
     }
     const versions = of()

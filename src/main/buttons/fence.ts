@@ -3,7 +3,7 @@
 // Node and Python are held to that while they run. PowerShell and ffmpeg cannot be, so their steps are read beforehand
 // (src/shared/button.ts, powershellOdd). This keeps a mistake or a planted line from getting out; it is not a wall
 // against a program made to break out of its own language.
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -95,23 +95,31 @@ sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))
 runpy.run_path(sys.argv[0], run_name='__main__')
 `
 
-const able = new Map<string, { hold: boolean; net: boolean }>()
-/** Whether this Node can be held to a folder, asked of it once. */
-function nodeCan(file: string, env: NodeJS.ProcessEnv): { hold: boolean; net: boolean } {
+interface Can { hold: boolean; net: boolean }
+const able = new Map<string, Promise<Can>>()
+/** Whether this Node can be held to a folder, asked of it once and without holding up the app. */
+function nodeCan(file: string, env: NodeJS.ProcessEnv): Promise<Can> {
   let a = able.get(file)
   if (!a) {
-    const r = spawnSync(file, ['--permission', '--allow-fs-read=*', '-p', "process.allowedNodeEnvironmentFlags.has('--allow-net')"], { env, encoding: 'utf8', windowsHide: true, timeout: 20_000 })
-    able.set(file, (a = { hold: r.status === 0, net: /true/.test(r.stdout || '') }))
+    a = new Promise((done) => {
+      execFile(file, ['--permission', '--allow-fs-read=*', '-p', "process.allowedNodeEnvironmentFlags.has('--allow-net')"], { env, encoding: 'utf8', windowsHide: true, timeout: 20_000 }, (e, out) => {
+        // Only a Node that says it does not know the word goes without. One that never answered is held, and asked again.
+        const said = !e || typeof e.code === 'number'
+        if (!said) able.delete(file)
+        done({ hold: !e || !said, net: /true/.test(out || '') })
+      })
+    })
+    able.set(file, a)
   }
   return a
 }
 
 /** The words that start a script behind its fence, for the programs that can have one. */
-export function fenced(program: 'node' | 'python', file: string, script: string, rest: string[], f: Fence, env: NodeJS.ProcessEnv): { args: string[]; env: Record<string, string> } {
+export async function fenced(program: 'node' | 'python', file: string, script: string, rest: string[], f: Fence, env: NodeJS.ProcessEnv): Promise<{ args: string[]; env: Record<string, string> }> {
   // What a library puts aside goes to the work folder and leaves with it.
   const own = { TEMP: f.work, TMP: f.work, TMPDIR: f.work, NODE_OPTIONS: '', PYTHONDONTWRITEBYTECODE: '1' }
   if (program === 'python') return { args: ['-c', PYTHON, JSON.stringify(f), script, ...rest], env: own }
-  const can = nodeCan(file, env)
+  const can = await nodeCan(file, env)
   const real = ((): string => { try { return fs.realpathSync.native(f.work) } catch { return f.work } })()
   const hold = can.hold ? ['--permission', '--allow-fs-read=*', ...[...new Set([f.work, real])].map((d) => `--allow-fs-write=${path.join(d, '*')}`), '--allow-addons', '--disable-warning=SecurityWarning', ...(can.net && f.reaches.length ? ['--allow-net'] : [])] : []
   return { args: [...hold, '--import', `data:text/javascript,${encodeURIComponent(NODE.replace('MAY', () => JSON.stringify(f.reaches)))}`, script, ...rest], env: own }

@@ -74,7 +74,7 @@ export default async function copies10(c: Ctx): Promise<void> {
     await hub.accounts.refresh()
     hub.updateSettings({ smartTitles: false, handover: true })
     // A small computer lets fewer work at once. That is checked elsewhere (engine10); here every copy of every chat is needed.
-    ;(hub.engine.runs as unknown as { computer: { agents(): number } }).computer.agents = () => 40
+    Object.assign((hub.engine.runs as unknown as { computer: object }).computer, { agents: () => 40, live: () => 40 })
     const real = hub.buildRuntime.bind(hub)
     const heard = new Map<string, string>()
     hub.buildRuntime = (s: AgentSession) => new Fake(s, (at, text) => void heard.set(at.key, text))

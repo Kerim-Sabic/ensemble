@@ -37,6 +37,8 @@ const options = (args: string[], known: RegExp, more: (o: string) => void): stri
 export function placed(p: Pick<Play, 'at' | 'shell' | 'tree'>, word: string): string {
   const s = word.replace(/\\/g, win ? '/' : '\\')
   if (!s || /[\0-\x1f]/.test(s)) throw new Unsure('an empty name')
+  // Not on a Mac either: what stands behind two strokes is the system's to say, and PowerShell's HKCU: is no folder anywhere.
+  if (/^\/\//.test(s) || (p.shell === 'ps' && /^[^\\/]{2,}:/.test(word))) throw new Unsure('a place that is no folder here')
   if (win) {
     if (/^\/\//.test(s) || (/^\//.test(s) && (p.shell !== 'sh' || !/^\/[a-z](?:\/|$)/i.test(s))) || /^[a-z]:(?!\/)/i.test(s) || /[<>|"]|^..+:/.test(s)) throw new Unsure('a place that is not named in full')
     if (s.split('/').some((x) => /[. ]$/.test(x) && x !== '.' && x !== '..') || s.split('/').some((x) => /^(?:nul|con|prn|aux|com\d|lpt\d)(?:\.|$)/i.test(x))) throw new Unsure('a name Windows changes')
@@ -232,7 +234,7 @@ export async function cp(p: Play, args: string[]): Promise<Went> {
   let deep = false
   const of = await spreadAll(p, options(args, /^(?:-[rRafpv]+|--recursive|--force|--archive|--verbose)$/, (o) => { deep ||= /^-[^-]*[rRa]|^--[ra]/.test(o) }))
   if (of.length < 2) return false
-  if (mac && of.some((w) => /\/$/.test(w))) throw new Unsure('what is in a folder, by its stroke')
+  if (mac && of.slice(0, -1).some((w) => /\/$/.test(w))) throw new Unsure('what is in a folder, by its stroke')
   const to = await target(p, of)
   if (!to) return false
   let went = true
