@@ -62,7 +62,10 @@ fs.mkdirSync(work, { recursive: true })
 // scripts/auto-test-fast.mjs runs several of these side by side: one makes the main file's own checks, and each takes
 // the next section from the shared list when it is done with one. Alone, this file does everything itself.
 const worker = !!process.send && !!process.env.ENSEMBLE_WORKER
-const mainToo = !worker || process.env.ENSEMBLE_WORKER === 'main'
+// ENSEMBLE_PART=2/3: the second of three computers that share the list. The first also makes the main file's own checks.
+const [part, parts] = (process.env.ENSEMBLE_PART || '1/1').split('/').map(Number)
+if (!(part >= 1 && part <= parts)) throw new Error(`ENSEMBLE_PART is not a part of a whole: ${process.env.ENSEMBLE_PART}`)
+const mainToo = (!worker || process.env.ENSEMBLE_WORKER === 'main') && part === 1
 let said: string[] = []
 if (worker) console.log = (...a: unknown[]): void => void said.push(a.map(String).join(' '))
 
@@ -1868,9 +1871,14 @@ console.log('\nlive answers: blocks and formulas')
   // ENSEMBLE_ONLY=<parts of sections' names, with commas between> runs just the sections that match, after the main
   // file's own checks: for working on one piece while another piece's checks are mid-change. A full run has it unset.
   const only = (process.env.ENSEMBLE_ONLY || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean)
-  const wanted = CHECKS.filter(([name]) => !only.length || only.some((x) => name.toLowerCase().includes(x)))
-  if (!worker) for (const [name, run] of wanted) await section(name, run)
-  else {
+  // One after the other to each part, so that long neighbours do not all land on the same computer.
+  const wanted = CHECKS.filter(([name]) => !only.length || only.some((x) => name.toLowerCase().includes(x))).filter((_, i) => i % parts === part - 1)
+  if (!worker) {
+    // The small sums above run in every part, and count once.
+    if (part > 1) [passed, failed.length] = [0, 0]
+    for (const [name, run] of wanted) await section(name, run)
+    if (parts > 1) console.log(`\nPart ${part} of ${parts}: ${wanted.length} of ${CHECKS.length} sections`)
+  } else {
     // The small sums above run in every one of them, and count once.
     const tell = (name: string): void => {
       process.send!({ name, passed, failed: [...failed], said })
