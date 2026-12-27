@@ -8,7 +8,7 @@ import { PreviewFrames, type FrameHost } from './frame'
 export { SITE_PRIVILEGES, SITE_SCHEME }
 
 /** The calls only the window's own page may make: never a frame inside it. */
-export const PREVIEW_CALLS = new Set(['result', 'previewOpen', 'previewBack', 'previewClose', 'previewOnline', 'previewPoint', 'previewWhere', 'previewScroll', 'previewTry', 'previewShot', 'devStart', 'devStop'])
+export const PREVIEW_CALLS = new Set(['result', 'previewOpen', 'previewBack', 'previewClose', 'previewOnline', 'previewPoint', 'previewWhere', 'previewScroll', 'previewTry', 'previewShot', 'devStart', 'devStop', 'phoneNow', 'phoneBefore', 'phoneOn', 'phoneOff'])
 
 let frames: PreviewFrames | null = null
 
@@ -19,7 +19,7 @@ export function startPreviews(results: () => Results | undefined, host: FrameHos
     const id = new URL(req.url).hostname
     const open = results()?.open.get(id)
     if (!open?.site) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain', 'Content-Security-Policy': "default-src 'none'" } })
-    return serveSite(open.site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onAsked: () => results()?.asked(id) })
+    return serveSite(open.site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onAsked: () => results()?.asked(id), onServed: (f) => (open.used ??= new Set()).add(f) })
   })
   return frames
 }
@@ -43,5 +43,9 @@ export function previewHandlers(results: () => Results): Record<string, (...args
     previewShot: (id: string, box?: { x: number; y: number; w: number; h: number }) => frame().shot(String(id), box),
     devStart: (chatId: string, script: string) => results().devStart(String(chatId), String(script)),
     devStop: (chatId: string) => results().dev.stop(String(chatId)),
+    phoneNow: () => results().phones.now(),
+    phoneBefore: (chatId: string, shownId: string) => results().phones.before(String(chatId), String(shownId)),
+    phoneOn: (chatId: string, shownId: string, address?: string) => results().phones.on(String(chatId), String(shownId), address ? String(address) : undefined),
+    phoneOff: () => results().phones.off(),
   }
 }
