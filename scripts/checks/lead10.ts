@@ -196,6 +196,14 @@ async function through(c: Ctx): Promise<void> {
   same('lead: a yes keeps the shape of what it says yes to, a new request gets its own', [before?.kind, hub.engine.shape(more.chat, REQUESTS[2].text, taskProfile(REQUESTS[2].text), 6)?.kind], ['split', 'alone'])
   check('lead: what is under way goes with the person’s next words, so only the part it touches changes', /Still at work: t1 “The import” with .+ \(src\/import\.ts\)\. If what the person says now changes one of these, tell only that one/.test(note) && note.length < 500, note)
 
+  // What the team learned about the project before goes along, where it bears on the work.
+  hub.memory.save({ title: 'Gallery pictures', body: 'The gallery pictures are at most 1200 pixels wide.', scope: work, kind: 'decision', quote: 'at most 1200 pixels wide' } as never)
+  const aware = await open('Use the team: the gallery pictures.')
+  aware.give({ title: 'Gallery pictures', brief: 'Write down which gallery pictures are missing on the gallery page.' })
+  const sent = (): string => heard.get(`${aware.chat.id}:${hub.tasksOf(aware.chat.id)[0].to}`) || ''
+  await c.until('the brief is there', () => !!sent(), 10_000)
+  check('lead: what is known about the project from earlier work goes with the brief', /at most 1200 pixels wide/.test(sent()), sent().slice(-1500))
+
   // What was proven decides, not what was said.
   const praise = new Learning(path.join(root, 'praise'), Date.now, PROVEN_POLICY)
   const proof = new Learning(path.join(root, 'proof'), Date.now, PROVEN_POLICY)

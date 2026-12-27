@@ -2881,6 +2881,18 @@ export class Hub implements SessionHost {
     return this.saver.known.forWork(chat.cwd, text, this.memory.live())
   }
 
+  /** The same, for a brief that is handed out while the engine leads. Never a reason for work not to begin. */
+  private knownWith(chat: Chat, task: Task): string {
+    if (!this.engine.on) return ''
+    try {
+      const known = this.knownFor(chat, `${task.title}\n${task.brief.slice(0, 2000)}`)
+      return known && `\n\n${known}`
+    } catch (e) {
+      console.error('[known]', (e as Error).message)
+      return ''
+    }
+  }
+
   /** What the app knows of an agent's work in a chat, for the notes that outlast its conversation (src/main/saver/notes.ts). */
   private recordOf(session: AgentSession): NotesInput {
     const chat = session.chat
@@ -6121,7 +6133,7 @@ ${task.brief}`.slice(0, 3000)
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${task.parallel ? '' : this.memberNotes(target, `${task.title}\n${task.brief}`, false)}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${note || task.parallel ? '' : untagged(this.engine.brief(task))}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
+      text: `${pre.text}${task.parallel ? '' : this.memberNotes(target, `${task.title}\n${task.brief}`, false)}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${note || task.parallel ? '' : untagged(this.engine.brief(task) + this.knownWith(chat, task))}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
