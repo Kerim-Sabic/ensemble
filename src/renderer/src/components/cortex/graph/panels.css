@@ -21,7 +21,7 @@
 .cp-go svg { width: 14px; height: 14px; flex: none; }
 .cp-go .cp-phase { font-size: 12.5px; font-weight: 500; color: var(--cg-ink-2); }
 .cp-go .cp-bar { width: 34px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
-.cp-go .cp-bar b { display: block; height: 100%; background: var(--cp-blue); border-radius: 2px; transition: width 0.3s ease; }
+.cp-go .cp-bar b { display: block; height: 100%; background: var(--cp-blue); border-radius: 2px; transition: width var(--arrive) ease; }
 .cp-go .cp-bar b.cp-indet { width: 40%; animation: cp-slide 1.4s ease-in-out infinite; }
 .cp-chev { display: inline-flex; align-items: center; justify-content: center; width: 26px; border: 0; border-left: 1px solid var(--cg-line); border-radius: 0 8px 8px 0; background: transparent; color: var(--cg-ink-3); font: inherit; cursor: pointer; }
 .cp-chev:hover { background: rgba(255, 255, 255, 0.08); color: var(--cg-ink); }
@@ -166,7 +166,7 @@ button.cp-row:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(134, 169, 255, 
 .cp-eg button:hover { color: var(--cg-ink); background: rgba(255, 255, 255, 0.06); }
 .cp-progress { display: flex; flex-direction: column; gap: 10px; padding: 14px 0 4px; }
 .cp-progress .track { height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
-.cp-progress .track b { display: block; height: 100%; background: var(--cp-blue); border-radius: 2px; transition: width 0.3s ease; }
+.cp-progress .track b { display: block; height: 100%; background: var(--cp-blue); border-radius: 2px; transition: width var(--arrive) ease; }
 .cp-progress .track b.cp-indet { width: 35%; animation: cp-slide 1.4s ease-in-out infinite; }
 .cp-steps { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--cg-ink-3); }
 .cp-steps li { display: flex; align-items: center; gap: 8px; }

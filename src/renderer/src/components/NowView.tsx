@@ -7,7 +7,7 @@ import { agentKey, isBusy, leadOf, teamOf, useAccounts, useStore } from '@/store
 import { accentVars, api, cn, duration, folderLabel, relative } from '@/lib/util'
 import { planFrom } from '@/lib/derive'
 import { ActivityLabel } from './ActivityLabel'
-import { Button, IconButton, Kbd, Segmented, Tip } from './ui'
+import { Button, IconButton, Segmented, Tip } from './ui'
 import { UsageView } from './UsageView'
 import { Orb, PaceChip } from './Orb'
 import { useElapsed } from './chat/Cards'
@@ -16,7 +16,7 @@ import { plain } from './auto/plain'
 import { UltraGlyph, UltraWord } from './ultra/Ultra'
 import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
-import { NeedsYouList } from './NeedsYou'
+import { NeedsLine, NeedsYouList } from './NeedsYou'
 import { TimeLeft } from './live/TimeLeft'
 import { useStanding } from '@/lib/standing'
 import { farShort, farWords } from '@shared/standing'
@@ -333,8 +333,7 @@ function writeTab(tab: Tab): void {
 }
 
 const FOUND_MAX = 40
-/** What needs you and what is ready to read, on Now: the rest is one click away, in the Inbox. */
-const MOST_NEEDS = 6
+/** What is ready to read, on Now: the rest is one click away, in the Inbox. */
 const MOST_READY = 3
 
 /** One chat that is working towards a goal or running loops by itself, with a quick pause. */
@@ -560,7 +559,7 @@ export function MissionControl({ at }: { at: Here }) {
             onChange={setTab}
             options={[
               { value: 'now', label: 'Now' },
-              { value: 'inbox', label: 'Inbox', badge: needs || undefined },
+              { value: 'inbox', label: 'Inbox', badge: ready.length + found || undefined },
               { value: 'watches', label: 'Watches', badge: activeWatches || undefined },
               { value: 'usage', label: 'Usage' },
             ]}
@@ -645,20 +644,7 @@ export function MissionControl({ at }: { at: Here }) {
               <>
                 {(wants.length > 0 || ready.length > 0) && (
                   <div data-waiting className="mt-5 space-y-5">
-                    {wants.length > 0 && (
-                      <section aria-labelledby="now-wants">
-                        <div className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
-                          <h2 id="now-wants">Needs you</h2>
-                          <span className="ml-auto hidden items-center gap-1 font-normal text-ink-4 sm:flex">
-                            <Kbd>Alt</Kbd>
-                            <Kbd>J</Kbd> goes to the next one
-                          </span>
-                        </div>
-                        <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
-                          <NeedsYouList wants={wants} limit={MOST_NEEDS} more={{ label: `See all ${needs} in the Inbox`, onClick: openInbox }} />
-                        </div>
-                      </section>
-                    )}
+                    <NeedsLine count={needs} />
                     {ready.length > 0 && (
                       <section aria-labelledby="now-ready">
                         <h2 id="now-ready" className="mb-2 text-[12px] font-medium text-ink-3">Ready to read</h2>

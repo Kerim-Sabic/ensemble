@@ -76,6 +76,8 @@ export interface WatchHost {
   handTo(w: Watch, title: string, body: string, accountId: string): Promise<string | undefined>
   /** A team chat a watch started is still working: watches hand over one at a time, so the next finding is told, not handed. */
   teamBusy?(): boolean
+  /** The folder of a chat, for what an approval in it is about (src/shared/plain-ask.ts). */
+  cwdOf?(chatId: string): string | undefined
   /** Presses a kept button with what is new since the last time. No model looks; what does not fit is said, or handed to the team. */
   button?(id: string, signal: AbortSignal): Promise<{ state: 'nothing' } | { state: 'done'; title: string; body: string } | { state: 'handed'; title: string; body: string } | { state: 'failed'; why: string }>
   /** GitHub, read only (src/main/github.ts). */
@@ -713,7 +715,8 @@ export class Watches {
     if (!this.started) return
     if (ev.type === 'item' && ev.item.kind === 'permission') {
       const ref = `perm:${ev.item.id}`
-      const call = callOf(ev.item)
+      const root = this.host.cwdOf?.(ev.chatId)
+      const call = callOf(ev.item, root ? [root] : [])
       if (ev.item.status === 'pending' && ev.item.toolName === OPERATOR_TOOL)
         // An Operator approval: what will happen, where, the exact action, and when it lapses.
         this.add({ kind: 'needs-you', ref, chatId: ev.chatId, approval: { chatId: ev.chatId, requestId: ev.item.requestId }, ...operatorInboxWords(ev.item) })
