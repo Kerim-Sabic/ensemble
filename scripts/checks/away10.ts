@@ -278,5 +278,23 @@ async function back(c: Ctx, hub: Hub, dir: string): Promise<void> {
   await c.until('the repair is taken up', () => kept.program(kept.lead).heard.length > seen)
   check('away: a repair cut short by the close is looked at first, once', /does not hold, and it was being repaired/.test(kept.program(kept.lead).heard.at(-1)!) && !fixed.repair?.how)
   for (const r of [given, kept, no]) hub2.stop(r.chat.id)
+
+  // Nothing is left but a report, and its reader is out of allowance: the line over the message box has something to say.
+  const h = room(hub2, 'Only a report')
+  hub2.updateSettings({ handover: false })
+  for (const a of hub2.accounts.accounts) if (a.id !== h.lead.id && a.id !== h.mate.id) a.enabled = false
+  said(hub2, h, 'Count the stock.')
+  await c.until('at work', () => !!h.program(h.lead)?.heard.length)
+  hub2['assign'](h.chat, h.lead, { to: h.mate.name, title: 'Count it', brief: 'Count the stock. Say what you find.', worktree: false })
+  await c.until('the mate has it', () => !!h.program(h.mate)?.heard.length)
+  h.program(h.lead).say({ type: 'usage', usage: { session: { utilization: 1, resetsAt: Date.now() + 3 * 3600e3, status: 'rejected' } } } as never)
+  h.program(h.lead).finish('It is being counted.')
+  await wait(50)
+  const read = h.program(h.lead).heard.length
+  h.program(h.mate).finish('Outcome: done. There are 12.')
+  const says = (): string => hub2.chats.get(h.chat.id)?.standing?.wait?.says || ''
+  await c.until('it says so', () => h.job()?.waiting?.on === 'refill' && !!says(), 6000)
+  check('away: only a report is held back for allowance: the job waits for the refill, and the chat says whose and until when', new RegExp(`^${h.lead.name} is out of allowance\\. Goes on by itself at `).test(says()) && h.program(h.lead).heard.length === read, says())
+  hub2.stop(h.chat.id)
   void hub2.dispose().catch(() => undefined)
 }
