@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, Play, ShieldCheck, Undo2 } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { clockTime, minutes } from '@shared/timebox'
-import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf } from '@shared/trace'
+import { doubtsOf, evidenceShown, evidenceStamp, evidenceWanted, factsOf, onlyPaper } from '@shared/trace'
 import { goOn, moveFor, onlyLooking, stoppedAfter } from '@shared/work'
 import { awaitsReview } from '@shared/work-copies'
 import { agentKey, leadOf, useStore } from '@/store'
@@ -199,7 +199,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const undoable = !!closing && closing.files > 0
   const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
   const place = useMemo(() => (ev && copies && request?.state === 'done' ? placeFiles(ev.changed, request, JSON.parse(copies), cwd) : null), [ev, copies, request, cwd])
-  const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length })
+  const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length || (!!ev && !ev.uncertain.length && onlyPaper(ev.changed.map((c) => c.path))) })
   // Plain talk needs no line of its own; what it took is there when pointed at.
   const talk = status === 'done' && !item.steps && !canUndo && !undoable && took < 20_000 && took < item.durationMs + 3000
   const quiet = !undoable && (interim || (talk && !item.eased))

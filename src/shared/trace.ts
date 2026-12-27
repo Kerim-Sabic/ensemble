@@ -695,6 +695,14 @@ const ASIDE = /(?:^|[\\/])(?:temp|tmp|scratch[^\\/]*|scratchpad|\.shots|node_mod
 const NOT_CODE = /\.(md|mdx|markdown|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico|pdf|log)$|(^|[\\/])(LICENSE|CHANGELOG|AUTHORS|NOTICE)$/i
 export const codeFile = (path: string): boolean => !NOT_CODE.test(path)
 
+const PAPER = /\.(docx?|odt|rtf|xlsx?|ods|csv|tsv|pptx?|odp|eml|ics|tex)$/i
+const PAGE = /\.html?$/i
+const DRESS = /\.css$/i
+/** Only a letter, a table or a page of its own was made: nobody expects a test of that. The app opens pages itself. */
+export function onlyPaper(paths: string[]): boolean {
+  return paths.length > 0 && paths.every((p) => !codeFile(p) || PAPER.test(p) || PAGE.test(p) || (DRESS.test(p) && paths.some((q) => PAGE.test(q))))
+}
+
 /**
  * What the evidence proves about the work, for a model's record and a goal's check: 'pass' when
  * every check suite's final run passed on the final code, 'fail' when any failed, null when nothing
@@ -1052,7 +1060,7 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
     else uncertain.push({ what: `${r.what} ran, but did not show a result`, detail: `${r.command}. ${r.why}`, minor: runs.some((o) => o.what === r.what && o.state === 'passed') || undefined })
   }
   // Changes to code with nothing run after them. Words and pictures alone need no test.
-  if (changed.some((c) => counts(c.path)) && !runs.length && triedAt < lastChangeAt) uncertain.push({ what: 'Files changed, and no test, build or check was run', detail: 'Nothing in the record shows the change working.' })
+  if (changed.some((c) => counts(c.path)) && !onlyPaper(changed.map((c) => c.path)) && !runs.length && triedAt < lastChangeAt) uncertain.push({ what: 'Files changed, and no test, build or check was run', detail: 'Nothing in the record shows the change working.' })
 
   // A step that was under way when its agent was stopped did not fail: it was cut short. It is told
   // with the stop ("while writing a.ts"), not as a failure.
