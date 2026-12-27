@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { takeAlong } from '@/lib/along'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { reviewKey, reviewPaths } from './components/studio/review'
@@ -140,6 +141,8 @@ export interface State {
   /** What can still be taken back, by chat (src/shared/undo.ts). */
   undos: Record<string, import('@shared/undo').UndoRequest[]>
   results: Record<string, ResultState>
+  /** What each chat's job made, the one thing to put in front of the person (src/shared/thing.ts). Null: asked, and there is none. */
+  things: Record<string, import('@shared/thing').Thing | null>
   /** Which screen the Live view is showing, and which step of its replay (null means live). */
   live: { key: string | null; step: string | null; control?: boolean }
   vault: VaultInfo | null
@@ -226,6 +229,8 @@ export interface SendOptions {
   readyIn?: number
   /** What the person pointed at in a page of this chat (SendRequest.marks). */
   marks?: PageMarks
+  /** A new person's very first request (SendRequest.first). */
+  first?: true
   /** A Live answers control sent this (a choice, a form, a mini app's offer), not the person typing. */
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
@@ -461,6 +466,8 @@ export const useStore = create<State>((set, get) => {
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }
       case 'result':
         return { results: { ...s.results, [ev.result.chatId]: ev.result } }
+      case 'thing':
+        return { things: { ...s.things, [ev.chatId]: ev.thing } }
       case 'screen-closed': {
         const k = screenKey(ev.chatId, ev.accountId, ev.kind)
         forgetFrames(k)
@@ -652,6 +659,7 @@ export const useStore = create<State>((set, get) => {
     changes: {},
     undos: {},
     results: {},
+    things: {},
     screens: {},
     live: { key: null, step: null },
     vault: null,
@@ -809,6 +817,8 @@ export const useStore = create<State>((set, get) => {
       if (f) set((st) => ({ unread: { ...st.unread, [key(id, f)]: 0 } }))
       get().refreshChanges(id)
       if (!get().undos[id]) void api.undoList(id).then((r) => set((st) => (st.undos[id] ? {} : { undos: { ...st.undos, [id]: r } })), () => undefined)
+      if (get().things[id] === undefined)
+        void api.things([id]).then(([t]) => set((st) => (st.things[id] !== undefined ? {} : { things: { ...st.things, [id]: t || null } })), () => undefined)
       if (!get().results[id])
         void api.result(id).then(
           (r) => set((st) => (st.results[id] || !r ? {} : { results: { ...st.results, [id]: r } })),
@@ -893,6 +903,7 @@ export const useStore = create<State>((set, get) => {
         s.toast('Add an account first.', 'warn')
         return false
       }
+      let along: ReturnType<typeof takeAlong> | undefined
       try {
         let chatId = s.chatId
         if (!chatId) {
@@ -932,10 +943,16 @@ export const useStore = create<State>((set, get) => {
         if (opts?.marks?.marks.length) req.marks = opts.marks
         if (opts?.fromControl) req.fromControl = true
         if (opts?.thorough) req.thorough = true
+        if (opts?.first) req.first = true
         if (opts?.readyIn && !req.fromControl) req.readyIn = opts.readyIn
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope
+        // What they set in live answers since they last wrote (lib/along.ts). An app command is no message to the team.
+        if (req.fromControl || !/^\s*\//.test(text)) {
+          along = takeAlong(chatId)
+          if (along.lines.length) req.along = along.lines
+        }
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
         if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview && !req.scope) {
           if (opts.liveGemini) req.liveGemini = true
@@ -955,6 +972,7 @@ export const useStore = create<State>((set, get) => {
         if (!opts?.fromControl) uiBus.dispatchEvent(new CustomEvent('sent', { detail: key(chatId, target) }))
         return true
       } catch (e) {
+        along?.back()
         s.toast(errorText(e), 'error')
         return false
       }

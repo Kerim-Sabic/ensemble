@@ -100,7 +100,7 @@ export function TitleBar() {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5">
+      <div data-top-names={collapsed ? undefined : ''} className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5">
         {view === 'memory' || view === 'library' || view === 'now' || view === 'inbox' || view === 'away' ? (
           <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : view === 'away' ? 'While you were away' : 'Mission control'}</span>
         ) : chat ? (
@@ -122,7 +122,7 @@ export function TitleBar() {
               />
             ) : (
               <Tip label={<span className="[overflow-wrap:anywhere]">{chat.title}<span className="mt-0.5 block opacity-75">Click to rename</span></span>}>
-                <button data-chat-title aria-label={`Rename chat, ${chat.title}`} onClick={() => setRenaming(true)} className="no-drag min-w-0 truncate rounded-[7px] px-1.5 py-1 text-[13px] font-semibold hover:bg-hover">
+                <button data-chat-title data-steps-back aria-label={`Rename chat, ${chat.title}`} onClick={() => setRenaming(true)} className="no-drag min-w-0 truncate rounded-[7px] px-1.5 py-1 text-[13px] font-semibold hover:bg-hover">
                   {chat.title}
                 </button>
               </Tip>
@@ -160,7 +160,7 @@ export function TitleBar() {
             <Menu
               width={220}
               trigger={
-                <button aria-label="Chat options" className="no-drag flex size-7 shrink-0 items-center justify-center rounded-[7px] text-ink-3 hover:bg-hover hover:text-ink">
+                <button data-steps-back aria-label="Chat options" className="no-drag flex size-7 shrink-0 items-center justify-center rounded-[7px] text-ink-3 hover:bg-hover hover:text-ink">
                   <Ellipsis className="size-4" />
                 </button>
               }

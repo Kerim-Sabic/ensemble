@@ -189,7 +189,7 @@ function staying(blocks: Block[], from: number, to: number): Set<number> {
     const it = b.item
     if (it.kind === 'image') pictures.push(i)
     // The person's own words, what the app did for a goal, a change of lead, and anything that still offers a way on.
-    else if (it.kind === 'user' || it.kind === 'auto' || (it.kind === 'notice' && (it.handover || it.review || (it.action && !it.action.done)))) keep.add(i)
+    else if (it.kind === 'user' || it.kind === 'auto' || (it.kind === 'fork' && !it.own) || (it.kind === 'notice' && (it.handover || it.review || (it.action && !it.action.done)))) keep.add(i)
   }
   for (const i of pictures.slice(-PICTURES)) keep.add(i)
   return keep

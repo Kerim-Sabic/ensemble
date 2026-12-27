@@ -88,6 +88,7 @@ import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/wo
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
+import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { fewer } from './fewer-tools'
@@ -200,6 +201,12 @@ import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
+import { FigureReader } from './figures'
+import { forkLine } from '@shared/fork'
+import { stillAnswer } from '@shared/iui-still'
+import { Forks } from './forks'
+import { alongNote, readAlong } from '@shared/along'
+import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
 import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
@@ -614,6 +621,11 @@ export class Hub implements SessionHost {
   readonly away: Away
   /** What each chat has to show beside the conversation (src/main/preview). */
   readonly results: Results
+  /** Figures a live answer names a file for (src/main/figures.ts). */
+  readonly figures: FigureReader
+  /** Choices offered while the work goes on (src/main/forks.ts). */
+  readonly forks: Forks
+  readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
   /** How long commands take in each project (src/main/command-times.ts). */
@@ -802,6 +814,10 @@ export class Hub implements SessionHost {
       tasks: (chatId) => this.tasks.get(chatId) || [],
     })
     this.moves = Moves.in(this.dataDir)
+    const folders = (id: string): string[] | null => {
+      const chat = this.chats.get(id)
+      return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
+    }
     this.results = new Results({
       dataDir: this.dataDir,
       emit: (ev) => this.emit(ev),
@@ -812,10 +828,29 @@ export class Hub implements SessionHost {
       },
       busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy),
       rows: (id) => { this.openChat(id); return this.sessionsOf(id).flatMap((s) => s.items) },
-      folders: (id) => {
-        const chat = this.chats.get(id)
-        return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
-      },
+      folders,
+    })
+    this.figures = new FigureReader(folders)
+    this.forks = new Forks({
+      id: () => uid('f'),
+      folders,
+      sessions: (id) => { this.openChat(id); return this.sessionsOf(id) },
+      tell: (chat, account, text) => this.tellFork(chat, account, text),
+      alone: (chat) => this.guard.unattended(chat),
+      decided: (chat, item) => this.engineAside(chat, item),
+      esc,
+    })
+    this.things = new Things({
+      dataDir: this.dataDir,
+      emit: (ev) => this.emit(ev),
+      chats: () => this.chatList(),
+      chat: (id) => this.chats.get(id),
+      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy) || this.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'),
+      lead: (chat) => this.lead(chat) || undefined,
+      rows: (id, accountId) => this.sessions.get(`${id}:${accountId}`)?.items,
+      records: (id, from, budget) => this.tracer.recent(id, from, budget).then((r) => r.recs),
+      writtenAt: (id) => this.tracer.writtenAt(id),
+      made: (id) => this.results.made(id),
     })
     this.away = new Away({
       dataDir: this.dataDir,
@@ -1145,6 +1180,7 @@ export class Hub implements SessionHost {
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     this.results?.observe(ev)
+    this.things?.observe(ev)
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
@@ -1772,6 +1808,7 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
+    this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
@@ -4071,9 +4108,10 @@ ${task.brief}`.slice(0, 3000)
       return 'sent'
     }
     const spots = this.results.noteOf(req.marks)
-    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
+    const along = readAlong(req.along)
+    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`) + alongNote(along)
     const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? markPictures(req.marks!) : [])]
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), ...(along.length ? { along } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : this.memberNotes(session, text, true)
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
@@ -4508,7 +4546,9 @@ ${task.brief}`.slice(0, 3000)
     if (goalWay && (!mode || mode === 'ultra')) mode = goalWay
     // What the person pointed at in the page beside the chat goes with their words (src/main/preview/marks.ts).
     const spots = control ? '' : this.results.noteOf(req.marks)
-    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
+    // What they set in live answers since they last wrote goes along too (src/shared/along.ts).
+    const along = readAlong(req.along)
+    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`) + alongNote(along)
     if (loopIn) {
       const prompt = videoContext(attachments, text) + (loopIn.prompt?.trim() || text) + files
       this.auto.addLoop(chat, { ...loopIn, prompt, to: loopIn.to || account.id })
@@ -4534,14 +4574,14 @@ ${task.brief}`.slice(0, 3000)
         this.warmed = null
       }
     }
-    const eligible = !spots && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
+    const eligible = !spots && !along.length && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
     // A greeting, a short general question or a small follow-up in Auto needs no long thinking
     // (src/shared/simple.ts). It takes the short briefing, or stays with the program that is already
     // there, only lighter. Anything chosen by hand (a way of working, a model, an effort, Max) stays.
-    const ease = !scope && !req.thorough && !req.readyIn && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
+    const ease = !scope && !req.thorough && !req.first && !req.readyIn && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
       !this.ultraOf(chat) && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram)) : null
     const automatic = ease === 'brief'
     const followUp = ease === 'follow'
@@ -4558,6 +4598,7 @@ ${task.brief}`.slice(0, 3000)
       ...(scope ? { scope } : {}),
       attachments: attachments.length ? attachments.map(plainFile) : undefined,
       ...(spots ? { marks: req.marks } : {}),
+      ...(along.length ? { along } : {}),
       ...(req.moves?.length ? { movedIn: req.moves } : {}),
       queued: session.busy,
       control: control || undefined,
@@ -4621,7 +4662,7 @@ ${task.brief}`.slice(0, 3000)
       if (!quick) this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
-    const fit = !scope && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const fit = !scope && !req.first && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     if (!control && !scope && !goalIn && !studying && !chat.watchId && !cmd && !text.startsWith('/') && chat.goal?.status !== 'active') {
       const guess = this.pace.sent(chat, account.id, item.id, this.paceFeatures(chat, account, { text, fit, way: mode, files: attachments, box: !!req.readyIn }))
       // The person was told the same as they wrote: what matters most comes first.
@@ -4658,6 +4699,7 @@ ${task.brief}`.slice(0, 3000)
     // A small follow-up goes without the team's notes: one line that it needs none.
     else if (followUp) body = LIGHT_NOTE + body
     if (req.thorough) body = THINK_NOTE + body
+    if (req.first && toLead && !control && !text.startsWith('/')) body = FIRST_NOTE + body
     if (!toLead && !jsonOnly && !brief && !cmd && !text.startsWith('/')) body = this.memberNotes(session, text, true) + body
     // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
     if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
@@ -5937,6 +5979,19 @@ ${task.brief}`.slice(0, 3000)
     if (ms !== false && (this.waitDue.get(key) ?? Infinity) > Date.now() + this.wait(ms)) this.wakeIn(chat, account, this.wait(ms))
   }
 
+  /** A pick at a fork: into the work under way when it can take it, else as a turn of its own. */
+  private tellFork(chat: Chat, account: Account, text: string): void {
+    // An agent that was sent home cannot act on it any more: whoever leads can.
+    const to = this.accounts.get(account.id) && !account.spawned?.gone ? account : this.lead(chat)
+    if (to && !this.session(chat, to).nudge(text)) this.hold(chat, to, { text, itemIds: [] })
+  }
+
+  /** "You decide": the choice goes on the list at the end, where the job engine keeps one. */
+  private engineAside(chat: Chat, item: Extract<Item, { kind: 'fork' }>): boolean {
+    const engine = this.engine as { aside?(chatId: string, a: object): boolean }
+    return !!engine.aside?.(chat.id, { at: item.ts, question: item.question, answer: item.options[item.favourite].label, options: item.options.map((o) => o.label), itemId: item.id, how: 'default', kind: 'fork' })
+  }
+
   /** Delivers what is waiting for an agent after `ms`, or once its allowance refills if it has none left by then. */
   private wakeIn(chat: Chat, account: Account, ms: number): void {
     const key = `${chat.id}:${account.id}`
@@ -6939,6 +6994,19 @@ ${task.brief}`.slice(0, 3000)
   }
 
   // Save pending writes without tearing down live sessions if the installer cannot start.
+  /** What a restart now would cut short, for one that waits until nothing is (update-quiet.ts). */
+  underWayNow(): { agents: number; asks: number; errand: boolean } {
+    let agents = 0
+    let asks = 0
+    for (const s of this.sessions.values()) {
+      if (!s.busy && !s.state.queued && !s.state.waitsFor?.length && !this.waits(s)) continue
+      agents++
+      if (s.state.phase === 'waiting') asks++
+    }
+    const { errand, queue } = this.operator.view()
+    return { agents, asks, errand: queue.length > 0 || (!!errand && !['done', 'failed', 'stopped'].includes(errand.status)) }
+  }
+
   flushBeforeUpdate(): void {
     for (const session of this.sessions.values()) session.flush(true)
     this.saveRunning.flush()
@@ -9214,6 +9282,7 @@ ${task.brief}`.slice(0, 3000)
     if (service) tools.push(service)
     tools.push(...this.rooms.tools(session.chat, session.account), ...this.duo.tools(session.chat, session.account))
     tools.push(this.results.tool(chat.id, me.name))
+    if (isLead && !this.guard.unattended(chat)) tools.push(this.forks.tool(session))
     if (isLead && !session.direct && !me.spawned && this.settings.parallelWork === true &&
         chat.worktrees !== false && this.settings.worktrees !== false && !this.guard.unattended(chat) && !this.ultraOf(chat)) {
       tools.push(parallelTool((payload,signal) => this.proposeParallel(session,payload,signal)))
@@ -9481,12 +9550,25 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
+  /** What a merge holds while it runs: the whole project for parallel work, the task's own copy otherwise. */
+  private reviewKey(task: Task): string {
+    return task.parallel ? task.parallel.repo : `task:${task.id}`
+  }
+
   /** Brings a task's work in from its copy. It is a moment of the chat's line of time, with a way back. */
   async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
     const chat = this.chats.get(chatId)
     const task = this.worktreeTask(chatId, taskId)
     if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
-    return this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+    // Taken with the press itself, before anything is waited for: sending back, discarding or merging again wait for it.
+    const key = this.reviewKey(task)
+    if (this.parallelReviews.has(key)) return { ok: false, error: task.parallel ? 'Another review is changing this project. Check again when it finishes.' : 'It is being merged already.' }
+    this.parallelReviews.add(key)
+    try {
+      return await this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+    } finally {
+      this.parallelReviews.delete(key)
+    }
   }
 
   private async mergeCopy(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
@@ -9499,49 +9581,43 @@ ${task.brief}`.slice(0, 3000)
     if (held) return { ok: false, error: held }
     if (task.parallel) {
       const key = task.parallel.repo
-      if (this.parallelReviews.has(key)) return { ok:false,error:'Another review is changing this project. Check again when it finishes.' }
-      this.parallelReviews.add(key)
-      try {
-        // Saving a failed acknowledgement as a worker interruption could wake
-        // the worker a second time. Keep the report and the original checkout.
-        const file=path.join(this.dataDir,'chats',chatId,'tasks.json')
-        const save = () => !!task.handoff && this.tasks.get(chatId)?.includes(task) &&
-          this.chats.has(chatId) && this.saveHandoff(file,this.tasksOf(chatId),[task])
-        const r = await mergeParallel(task,stamp, intent=>{
-          wt.accepting=intent
-          if (save()) return true
-          delete wt.accepting
-          return false
-        })
-        if (!r.ok) {
-          if (wt.accepting) this.emit({type:'task',task})
-          return {ok:false,error:r.error}
-        }
-        const intent=wt.accepting
-        wt.state = 'merged'
-        wt.closedAt = Date.now()
-        wt.mergeSha = r.sha
+      // Saving a failed acknowledgement as a worker interruption could wake
+      // the worker a second time. Keep the report and the original checkout.
+      const file=path.join(this.dataDir,'chats',chatId,'tasks.json')
+      const save = () => !!task.handoff && this.tasks.get(chatId)?.includes(task) &&
+        this.chats.has(chatId) && this.saveHandoff(file,this.tasksOf(chatId),[task])
+      const r = await mergeParallel(task,stamp, intent=>{
+        wt.accepting=intent
+        if (save()) return true
         delete wt.accepting
-        if (!save()) {
-          wt.state='active'
-          wt.accepting=intent
-          delete wt.closedAt
-          delete wt.mergeSha
-          this.emit({type:'task',task})
-          return {ok:false,error:'Git merged the changes. Check storage and reopen this review to record the existing merge.'}
-        }
-        this.emit({type:'task',task})
-        this.countReviews(chatId)
-        if (r.recovered) {
-          this.worktreeTold(task,'Recorded existing merge '+r.sha.slice(0,12)+' on '+wt.base+'. The branch and worktree were left untouched.')
-          return {ok:true}
-        }
-        const removed = await tidyStage(wt,r.tip,key).catch(()=>false)
-        this.worktreeTold(task,'Merged the reviewed changes into '+wt.base+'.'+(removed ? '' : ' Check the remaining worktree or branch '+wt.branch+'.'))
-        return { ok:true }
-      } finally {
-        this.parallelReviews.delete(key)
+        return false
+      })
+      if (!r.ok) {
+        if (wt.accepting) this.emit({type:'task',task})
+        return {ok:false,error:r.error}
       }
+      const intent=wt.accepting
+      wt.state = 'merged'
+      wt.closedAt = Date.now()
+      wt.mergeSha = r.sha
+      delete wt.accepting
+      if (!save()) {
+        wt.state='active'
+        wt.accepting=intent
+        delete wt.closedAt
+        delete wt.mergeSha
+        this.emit({type:'task',task})
+        return {ok:false,error:'Git merged the changes. Check storage and reopen this review to record the existing merge.'}
+      }
+      this.emit({type:'task',task})
+      this.countReviews(chatId)
+      if (r.recovered) {
+        this.worktreeTold(task,'Recorded existing merge '+r.sha.slice(0,12)+' on '+wt.base+'. The branch and worktree were left untouched.')
+        return {ok:true}
+      }
+      const removed = await tidyStage(wt,r.tip,key).catch(()=>false)
+      this.worktreeTold(task,'Merged the reviewed changes into '+wt.base+'.'+(removed ? '' : ' Check the remaining worktree or branch '+wt.branch+'.'))
+      return { ok:true }
     }
     const r = await mergeWorktree(wt, `Merge ${wt.branch}: ${task.title} (${task.id})`)
     if (!r.ok) return { ok: false, error: r.error, conflicts: r.conflicts }
@@ -9560,7 +9636,7 @@ ${task.brief}`.slice(0, 3000)
   async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && task.worktree.accepting) return {ok:false,error:'Check the earlier merge before starting any more work.'}
-    if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
+    if (task && this.parallelReviews.has(this.reviewKey(task))) return {ok:false,error:'Wait for the current review to finish.'}
     const words = String(feedback || '').trim()
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (!words) return { ok: false, error: 'Say what should change.' }
@@ -9588,7 +9664,7 @@ ${task.brief}`.slice(0, 3000)
   /** `stamp`: what the person was shown (worktreeLoss). Anything else, or anything new, and nothing is discarded. */
   async worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: Loss; aside?: string }> {
     const task = this.worktreeTask(chatId, taskId)
-    if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
+    if (task && this.parallelReviews.has(this.reviewKey(task))) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
@@ -9611,7 +9687,10 @@ ${task.brief}`.slice(0, 3000)
       this.worktreeTold(task,'Set aside '+task.id+'. The branch and worktree were left untouched. Check '+task.worktree.path+'.')
       return {ok:true}
     }
-    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title })
+    // Discarding holds it the same way: a merge pressed meanwhile would bring in a copy that is going.
+    const key = this.reviewKey(task)
+    this.parallelReviews.add(key)
+    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title }).finally(() => this.parallelReviews.delete(key))
     if (!r.ok) return r
     task.worktree.state = 'discarded'
     task.worktree.closedAt = Date.now()
@@ -9707,7 +9786,8 @@ ${task.brief}`.slice(0, 3000)
       if (order.length > 1) out.push(`## ${name(id)}${id === lead?.id ? ' (lead)' : ''}`, '')
       for (const it of items) {
         if (it.kind === 'user' && it.text.trim()) out.push(`**You:** ${it.text.trim()}`, '', ...(it.moved ? [`> Moved to ${it.moved.title}`, ''] : []))
-        else if (it.kind === 'assistant' && it.text.trim()) out.push(it.text.trim(), '')
+        else if (it.kind === 'assistant' && it.text.trim()) out.push(stillAnswer(it.text.trim(), 'md', (src) => this.figures.have(chatId, src)), '')
+        else if (it.kind === 'fork') out.push(`> ${forkLine(it)}`, '')
         else if (it.kind === 'delegate') out.push(`> Handed to ${name(it.to)}: **${it.title}**`, '')
         else if (it.kind === 'auto') out.push(`> ${it.title}${it.text ? `: ${it.text.replace(/\s+/g, ' ')}` : ''}`, '')
         else if (it.kind === 'peer') {
@@ -10070,6 +10150,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
+    this.things.dispose()
     await this.results.dispose()
     await this.copies.dispose()
     await this.storage.dispose()

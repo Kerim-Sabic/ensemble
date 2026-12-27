@@ -7,10 +7,6 @@ name: Windows setup
 # push to a branch named "check/windows-setup" starts it too.
 on:
   workflow_dispatch:
-    inputs:
-      from:
-        description: The published version to update from
-        default: 8.6.0
   push:
     branches: ['check/windows-setup']
 
@@ -62,14 +58,70 @@ jobs:
           retention-days: 14
           path: .setup-check/logs
 
-  # The real thing at its real size: the published version is installed, and this branch's installer updates it.
-  upgrade:
+  # This branch's installer at its real size, built once for all the jobs below. Unsigned, and as version 99.0.0: an
+  # update is only offered to a lower version, and no release will ever have this one.
+  installer:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - name: Build it
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-hands.mjs
+          pnpm exec electron-vite build
+          pnpm operator:prepare
+          pnpm exec electron-builder --win --publish never -c.extraMetadata.version=99.0.0
+      - name: What it carries is whole, and nothing in it is only for editors
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/check-windows-payload.mjs dist/Ensemble-Setup-99.0.0.exe dist/win-unpacked
+          n=$(find dist/win-unpacked/resources/operator/node_modules -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' | wc -l)
+          echo "$(find dist/win-unpacked -type f | wc -l) files, $n type declarations among the packages of the Operator, $(stat -c %s dist/Ensemble-Setup-99.0.0.exe) bytes to download"
+          [ "$n" = 0 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/Ensemble-Setup-99.0.0.exe
+            dist/Ensemble-Setup-99.0.0.exe.blockmap
+            dist/latest.yml
+
+  # The real thing: a published version is installed, and this branch's installer updates it. Each way on a machine of its
+  # own. "selfupdate" is what a person has: the published app finds, fetches and installs it with its own updater.
+  update:
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [8.6.0, 9.0.0, latest]
+        way: [selfupdate, upgrade, killed]
+        # The last one published is there for what has come out since. Being cut off is tried from the two before it.
+        exclude:
+          - { from: latest, way: killed }
     permissions:
       contents: read
     env:
-      FROM: ${{ inputs.from || '8.6.0' }}
+      FROM: ${{ matrix.from }}
+      WAY: ${{ matrix.way }}
       LOGS: ${{ github.workspace }}\.setup-check\logs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,38 +134,33 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: .setup-check/new
       - name: The published installer, checked against its release's list
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$FROM" = latest ]; then
+            FROM=$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' "https://github.com/$GITHUB_REPOSITORY/releases/latest")
+            FROM=${FROM##*/v}
+          fi
           [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version: $FROM" >&2; exit 1; }
+          echo "FROM=$FROM" >> "$GITHUB_ENV"
           mkdir -p "$LOGS" .setup-check/old && cd .setup-check/old
-          for f in "Ensemble-Setup-$FROM.exe" SHA256SUMS.txt; do
+          for f in "Ensemble-Setup-$FROM.exe" "Ensemble-Setup-$FROM.exe.blockmap" SHA256SUMS.txt; do
             curl -fsSL --retry 3 -o "$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$FROM/$f"
           done
           grep "Ensemble-Setup-$FROM.exe\$" SHA256SUMS.txt | sha256sum -c -
-      # Unsigned, and as version 8.999.0, which no release will ever have.
-      - name: This branch's installer
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/build-hands.mjs
-          pnpm exec electron-vite build
-          pnpm operator:prepare
-          pnpm exec electron-builder --win --publish never -c.extraMetadata.version=8.999.0
-          rm -rf dist/win-unpacked
-      - name: Install, update, restart into an update that was made ready, uninstall
+      - name: Update it
         shell: powershell
-        timeout-minutes: 30
-        run: scripts/as-plain-user.ps1 -Script scripts/check-windows-upgrade.mjs -Arguments ".setup-check\old\Ensemble-Setup-$env:FROM.exe dist\Ensemble-Setup-8.999.0.exe" -Log "$env:LOGS\upgrade.txt"
-      - name: Kill the installer halfway, again and again
-        shell: powershell
-        timeout-minutes: 45
-        run: scripts/as-plain-user.ps1 -Script scripts/check-windows-killed.mjs -Arguments ".setup-check\old\Ensemble-Setup-$env:FROM.exe dist\Ensemble-Setup-8.999.0.exe" -Log "$env:LOGS\killed.txt" -Minutes 40
+        timeout-minutes: 50
+        run: scripts/as-plain-user.ps1 -Script "scripts/check-windows-$env:WAY.mjs" -Arguments ".setup-check\old\Ensemble-Setup-$env:FROM.exe .setup-check\new\Ensemble-Setup-99.0.0.exe" -Log "$env:LOGS\$env:WAY.txt" -Minutes 45
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: upgrade-logs
+          name: ${{ matrix.way }}-${{ matrix.from }}-logs
           retention-days: 14
           path: .setup-check/logs
 

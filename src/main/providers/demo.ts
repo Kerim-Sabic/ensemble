@@ -7,7 +7,8 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
-import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, writeDemoSite } from './demo-site'
+import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
+import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
 import { PartialInput } from '@shared/partial-input'
@@ -340,10 +341,24 @@ export class DemoRuntime implements AgentRuntime {
     }
   }
 
+  private firstTitle = ''
+  /** A new person's first request: the page that was prepared for it, marked as an example. */
+  private async firstRequest(ask: string): Promise<string> {
+    await this.think('One page, from what was said. Gaps where a fact is missing.', 500)
+    const made = writeFirst(this.o.cwd, ask)
+    if (!made) return this.said('This is the demo, and it has nothing prepared for that sentence. With your own account, your team would start on it now.')
+    this.firstTitle = made.example.name
+    await this.tool('Write', { file_path: made.file, content: made.html }, 'File created', 900)
+    await this.call('show_result', { title: made.example.name, path: made.file, note: 'A first version' })
+    return this.said(`It is ready beside this chat. This is an example that was written beforehand.\n\n${made.example.check} Say what should be different, or click it in the page.`)
+  }
+
   /** Spots the person pointed at in the page on show: the page is really changed. Null when the message has none. */
   private async pointed(text: string): Promise<string | null> {
     if (!text.includes('<page-marks ')) return null
-    const plan = planMarks(this.o.cwd, text)
+    const mine = firstPage(this.o.cwd)
+    const first = path.relative(mine, readMarks(text)?.file || '') === ''
+    const plan = first ? planMarks(this.o.cwd, text, { file: mine, css: 'first.css' }) : planMarks(this.o.cwd, text)
     if (!plan) return this.said('I can see what you pointed at. This scripted team only changes the pricing page it made itself.')
     const n = (text.match(/^\d+\. /gm) || []).length
     await this.think(n === 1 ? 'One spot, with the exact element. Straight to its file.' : `${n} spots, each with its exact element. Straight to their files.`, 400)
@@ -351,7 +366,7 @@ export class DemoRuntime implements AgentRuntime {
     const last = plan.edits.at(-1)
     for (const e of plan.edits) await this.tool('Edit', { file_path: e.file, old_string: e.old, new_string: e.new }, 'Applied 1 edit', 350, false, () => { if (e === last) applyMarks(plan) })
     if (last) {
-      await this.call('show_result', { title: 'Pricing page', path: plan.page, note: 'With the changes you pointed at' })
+      await this.call('show_result', { title: first ? this.firstTitle || 'Your page' : 'Pricing page', path: plan.page, note: 'With the changes you pointed at' })
     }
     const did = plan.edits.map((e) => `- ${e.said[0].toUpperCase()}${e.said.slice(1)}`).join('\n')
     const not = plan.unsure.length ? `${did ? '\n\n' : ''}Not done: ${plan.unsure.map((u) => `“${u}”`).join(', ')}. This scripted team only understands simple wishes, such as bigger, bold, rounder, a colour, new words in quotes, or remove.` : ''
@@ -434,9 +449,9 @@ export class DemoRuntime implements AgentRuntime {
       return false
     }
     const words = JSON.stringify(input) || ''
-    // Writing takes as long as there is to write. A command is short to write and then runs.
+    // Writing takes as long as there is to write, a file written over again not: it was seen before. A command is short to write and then runs.
     const file = /^(?:Write|Edit|MultiEdit)$/.test(name)
-    const writes = file ? Math.max(ms, Math.min(5200, words.length * 2.3)) : /^(?:Bash|PowerShell)$/.test(name) ? 380 : 0
+    const writes = file ? Math.max(ms, Math.min(output === 'File updated' ? 700 : 5200, words.length * 2.3)) : /^(?:Bash|PowerShell)$/.test(name) ? 380 : 0
     if (writes / SPEED < 150) {
       this.emit({ type: 'tool-start', id, name, input })
       await this.pause(file ? writes : ms)
@@ -1336,8 +1351,10 @@ export class DemoRuntime implements AgentRuntime {
     // The app's one follow-up when teammates had no part of an Ultra or Go crazy run: hand each a part, start nothing again.
     const left = /Your reply left (?:these teammates|this teammate) without any part of the work: ([^\n]+?)\. (?:Each|It) is/.exec(input.text)
     if (left) return this.branchCatchUp(left[1].split(', ').map((s) => s.trim()).filter(Boolean))
+    if (input.text.includes('<first-request>')) return this.firstRequest(input.text.split('</first-request>').pop()!.trim())
     const spots = input.origin.kind === 'human' ? await this.pointed(input.text) : null
     if (spots !== null) return spots
+    if (this.firstTitle && input.origin.kind === 'human') return this.said('This is the demo, so words typed here change nothing. What you point at in the page does change: try “bold” or “bigger”, or type new words over the old ones. With your own account you can say anything.')
     const mode = /<way-of-working mode="(\w+)"/.exec(input.text)?.[1]
     if (mode) {
       const done = await this.modeTurn(mode, input)

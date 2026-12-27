@@ -1,7 +1,7 @@
 // What live answers can do beyond being drawn: be read while they are still being written, be put in
 // another order by what matters to the reader, be asked about, and be taken along as data. Pure
 // functions only, checked by scripts/checks/iui85.ts. Text from an agent stays text throughout.
-import { asTyped, BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, runCalc, text, twoWays, whyNoAnswer, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type CalcBlock, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
+import { asTyped, BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, runCalc, strings, text, twoWays, whyNoAnswer, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type CalcBlock, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
 
 // ───────────── a block that is still being written ─────────────
 
@@ -110,8 +110,12 @@ export function readArriving(src: string): Arriving {
   if (type === 'chart' && !o.x && !o.labels && !o.categories && text(o.kind) !== 'scatter') return { type, title }
   const body = PARTS.has(type) ? o : read(true)
   if (!body) return { type, title }
-  const r = parseBlock(JSON.stringify(body))
-  return { type, title, block: r.ok ? r.block : undefined }
+  const r = parseBlock(JSON.stringify(body), true)
+  if (!r.ok) return { type, title }
+  // What may still turn into another form is not shown before that is settled: nothing on the screen changes its kind.
+  const b = r.block
+  const open = b.type !== type || (b.type === 'chart' && b.kind !== 'scatter' && b.x.length < 3 && b.series.length < 2) || (b.type === 'table' && b.rows.length < 2) || (b.type === 'compare' && b.options.every((p) => !p.pros.length && !p.cons.length && !p.summary && p.score == null && !p.pick && !p.scores))
+  return { type, title, block: open ? undefined : b }
 }
 
 const PLAIN: Record<string, string> = { x: 'labels', y: 'values', data: 'figures', pros: 'for', cons: 'against' }
@@ -649,4 +653,85 @@ export function changesText(fields: FormField[], was: FormValues, now: FormValue
     })
   if (!parts.length) return ''
   return parts.length === 1 && !parts[0].includes('\n') ? `Changed answer. ${parts[0]}` : `Changed answers:\n${parts.map((p) => `- ${under(p)}`).join('\n')}`
+}
+
+// ───────────── what goes along with the next message ─────────────
+
+const titled = (t: string | undefined, what: string): string => (t ? `“${t}”` : what)
+
+/** The inputs that were moved, what they were before, and what it comes to now. Null when nothing was. */
+export function calcAlong(b: CalcBlock, values: Record<string, number>): string | null {
+  const said = (i: CalcBlock['inputs'][number], v: number): string => i.options?.find((o) => o.value === v)?.label ?? (Number.isFinite(v) ? asTyped(v, i.unit) : 'empty')
+  const moved = b.inputs.filter((i) => values[i.name] !== i.default)
+  if (!moved.length) return null
+  const results = runCalc(b, values)
+  const main = Math.max(0, b.outputs.findIndex((o) => o.main))
+  const o = b.outputs[main]
+  const now = Number.isFinite(results[main]) ? `. ${o.label} is then ${formatValue(results[main], o.format, o.unit, o.digits)}` : ''
+  return `${titled(b.title, 'The calculator')}: ${moved.map((i) => `${i.label} ${said(i, values[i.name])} (was ${said(i, i.default)})`).join(', ')}${now}`
+}
+
+/** What matters to the person in a comparison, and what that puts first. Null when the weights are the agent's own. */
+export function weightsAlong(b: CompareBlock, weights: readonly number[]): string | null {
+  const crit = b.criteria || []
+  if (!crit.some((c, j) => weights[j] !== c.weight)) return null
+  const WORDS = ['not at all', 'a little', 'matters', 'matters most']
+  const { totals, best } = standing(b, weights)
+  const lead = best.filter((i) => totals[i] != null).map((i) => b.options[i].name)
+  return `${titled(b.title, 'The comparison')}: ${crit.map((c, j) => `${c.name} ${WORDS[weights[j]] ?? weights[j]}`).join(', ')}${lead.length ? `. Highest then: ${lead.join(' and ')}` : ''}`
+}
+
+/** What was ticked and unticked in a list. Null when it is as it was written. */
+export function ticksAlong(title: string | undefined, items: readonly { label: string; done: boolean }[], ticks: readonly boolean[]): string | null {
+  const named = (on: boolean): string[] => items.filter((i, k) => ticks[k] !== i.done && ticks[k] === on).map((i) => (i.label.length > 60 ? `${i.label.slice(0, 58)}…` : i.label))
+  const [yes, no] = [named(true), named(false)]
+  if (!yes.length && !no.length) return null
+  const some = (l: string[]): string => (l.length > 4 ? `${l.slice(0, 4).join(', ')} and ${l.length - 4} more` : l.join(', '))
+  return `${titled(title, 'The checklist')}: ${[yes.length ? `done ${some(yes)}` : '', no.length ? `not done ${some(no)}` : ''].filter(Boolean).join('; ')} (${ticks.filter(Boolean).length} of ${items.length} done)`
+}
+
+/** Several blocks written into one fence, each as its own. Null for a single one. */
+export function severalBlocks(src: string): string[] | null {
+  if (!/^\s*\[/.test(src)) return null
+  try {
+    const v = looseJson(src)
+    if (!Array.isArray(v) || v.length < 2 || v.length > 8 || !v.every((x) => x && typeof x === 'object' && !Array.isArray(x) && 'type' in x)) return null
+    return v.map((x) => JSON.stringify(x))
+  } catch {
+    return null
+  }
+}
+
+/** Blocks that say something true without their last part. A form or a formula does not. */
+const CUT_OK = new Set<BlockType>(['chart', 'table', 'stats', 'compare', 'steps', 'checklist'])
+export const cutOff = (reason: string): boolean => /ends too early|never (closed|ends)|Expected ","/.test(reason)
+/** What arrived of a block that was cut off, when that much can stand by itself. */
+export function readCut(src: string, reason: string): Block | null {
+  if (!cutOff(reason)) return null
+  const a = readArriving(src)
+  return a.block && a.type && CUT_OK.has(a.type) ? a.block : null
+}
+
+/** A fence that holds nothing but next steps: they are drawn at the end of the answer, and nothing where it stood. */
+export function nextOnly(src: string): boolean {
+  try {
+    const v = looseJson(src)
+    return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => k === 'next' || k === 'type') && 'next' in v
+  } catch {
+    return false
+  }
+}
+
+/** What the person may well want to say next, from every live answer in a reply. */
+export function nextOf(text: string, most = 4): string[] {
+  if (!/\bnext\b/.test(text)) return []
+  const out: string[] = []
+  for (const m of text.matchAll(/(?:^|\n) {0,3}(`{3,}|~{3,})[ \t]*ui[^\n]*\n([\s\S]*?)\n {0,3}\1/g))
+    for (const src of severalBlocks(m[2]) || [m[2]])
+      try {
+        out.push(...strings((looseJson(src) as { next?: unknown }).next).map((t) => t.replace(/\s+/g, ' ').trim().slice(0, 160)).filter(Boolean).slice(0, 3))
+      } catch {
+        /* a block that cannot be read has nothing to say here */
+      }
+  return [...new Set(out)].slice(0, most)
 }

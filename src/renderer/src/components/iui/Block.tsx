@@ -1,9 +1,9 @@
 // Where a ```ui or ```app fence in any Markdown becomes a live block. Parsed once per text,
 // drawn only when it comes near the view, guarded so a bad block shows its source instead.
 import './iui.css'
-import { memo, useMemo, type ReactNode } from 'react'
+import { memo, useCallback, useContext, useMemo, type ReactNode } from 'react'
 import { APP_LIMITS, isWholePage, parseAppMeta, parseBlockCached, type Block, type ChartBlock } from '@shared/iui'
-import { readArriving } from '@shared/iui-live'
+import { nextOnly, readArriving, readCut, severalBlocks } from '@shared/iui-live'
 import { ChartSheet } from './Chart'
 import { Compare } from './Compare'
 import { Table } from './Table'
@@ -12,7 +12,8 @@ import { Choices, Form } from './Interactive'
 import { Calc } from './Calc'
 import { Diagram } from './Diagram'
 import { AppFrame } from './AppFrame'
-import { Fallback, Guard, useNear, Waiting } from './kit'
+import { Living, Sourced } from './Living'
+import { Fallback, Guard, Notes, PlaceContext, useNear, Waiting } from './kit'
 
 export const IUI_LANGS = new Set(['ui', 'app'])
 
@@ -43,7 +44,7 @@ function draw(b: Block, source: string, notes: string[], arriving?: boolean): Re
     case 'form':
       return <Form block={b} source={source} arriving={arriving} />
     case 'calc':
-      return <Calc block={b} notes={notes} />
+      return <Calc block={b} source={source} notes={notes} />
   }
 }
 
@@ -53,14 +54,52 @@ function Lazy({ height, now, children }: { height: number; now?: boolean; childr
   return <div ref={ref} className="my-3" style={{ height }} aria-hidden />
 }
 
+const titleOf = (b: Block): string | undefined => ('title' in b ? b.title : 'prompt' in b ? (b as { prompt?: string }).prompt : undefined)
+
 /**
  * A ```ui fence. `open`: it is still being written. The block is the same one before and after its last word
  * arrives: what is already there stays where it is, and only what was still coming changes.
  */
 export const UiFence = memo(function UiFence({ source, open }: { source: string; open?: boolean }) {
   const coming = useMemo(() => (open ? readArriving(source) : null), [open, source])
+  const many = useMemo(() => (open ? null : severalBlocks(source)), [open, source])
+  const place = useContext(PlaceContext)
+  // The words a block goes by when its figures come from a file: its own, whatever the file says today.
+  const filled = useCallback((now: string) => {
+    const r = parseBlockCached(now)
+    return r.ok ? draw(r.block, source, r.notes) : <Fallback source={now} lang="ui" reason={r.reason} />
+  }, [source])
+  if (many)
+    return many.map((one, i) => (
+      <PlaceContext.Provider key={i} value={`${place}.${i}`}>
+        <UiFence source={one} />
+      </PlaceContext.Provider>
+    ))
   const parsed = coming ? null : parseBlockCached(source)
-  if (parsed && !parsed.ok) return <Fallback source={source} lang="ui" reason={parsed.reason} />
+  const from = parsed && (parsed.ok ? parsed.block.from : parsed.from)
+  if (parsed && from?.file) {
+    const [type, title] = parsed.ok ? [parsed.block.type, titleOf(parsed.block)] : [readArriving(source).type, readArriving(source).title]
+    return (
+      <Guard source={source} lang="ui">
+        <Lazy height={HEIGHT[type || ''] || 160}>
+          <Living source={source} from={from} title={title}>{filled}</Living>
+        </Lazy>
+      </Guard>
+    )
+  }
+  if (parsed && !parsed.ok) {
+    if (nextOnly(source)) return null
+    const cut = readCut(source, parsed.reason)
+    if (!cut) return <Fallback source={source} lang="ui" reason={parsed.reason} />
+    return (
+      <Guard source={source} lang="ui">
+        <Lazy height={HEIGHT[cut.type] || 160}>
+          {draw(cut, source, [])}
+          <Notes facts={['This was cut off before it was finished, so only what arrived is shown']} />
+        </Lazy>
+      </Guard>
+    )
+  }
   const block = parsed ? parsed.block : coming!.block
   const type = block?.type || coming?.type
   return (
@@ -73,6 +112,7 @@ export const UiFence = memo(function UiFence({ source, open }: { source: string;
         ) : (
           <Waiting kind={type} title={coming?.title} />
         )}
+        {parsed && from && <Sourced from={from} title={titleOf(parsed.block)} />}
       </Lazy>
     </Guard>
   )

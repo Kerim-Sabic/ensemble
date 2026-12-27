@@ -5,6 +5,9 @@
 // Text from an agent is untrusted. Nothing here ever turns it into code: formulas are parsed
 // into a tree and walked, never handed to eval or Function.
 
+import { bestForm, kindSaid, tidy, tidyFormula } from './iui-fit'
+import { readFrom, type From } from './iui-from'
+
 // ───────────── the blocks ─────────────
 
 export type Format = 'text' | 'number' | 'integer' | 'money' | 'percent'
@@ -190,12 +193,17 @@ export interface CalcBlock {
   chart?: { kind: 'line' | 'bar' | 'area'; x: string; y: number; from: number; to: number }
 }
 
-export type Block = ChartBlock | TableBlock | StatsBlock | CompareBlock | StepsBlock | DiagramBlock | TabsBlock | ChecklistBlock | ChoicesBlock | FormBlock | CalcBlock
+/** What any block may carry: what the person may well want to say next, and where its figures come from. */
+export interface Carried {
+  next?: string[]
+  from?: From
+}
+export type Block = (ChartBlock | TableBlock | StatsBlock | CompareBlock | StepsBlock | DiagramBlock | TabsBlock | ChecklistBlock | ChoicesBlock | FormBlock | CalcBlock) & Carried
 export type BlockType = Block['type']
 
 export const BLOCK_TYPES: BlockType[] = ['chart', 'table', 'stats', 'compare', 'steps', 'diagram', 'tabs', 'checklist', 'choices', 'form', 'calc']
 
-export type Parsed = { ok: true; block: Block; notes: string[] } | { ok: false; reason: string }
+export type Parsed = { ok: true; block: Block; notes: string[] } | { ok: false; reason: string; from?: From }
 
 // Limits that keep one block from swamping the window.
 export const LIMITS = { compared: 20, points: 200, series: 8, rows: 500, columns: 14, items: 40, options: 12, nodes: 60, fields: 20, tabs: 8, inputs: 12, outputs: 10, text: 4000 }
@@ -559,7 +567,7 @@ const bool = (v: unknown): boolean => v === true || v === 1 || (typeof v === 'st
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v == null ? [] : [v])
 
-const strings = (v: unknown, max = 12): string[] =>
+export const strings = (v: unknown, max = 12): string[] =>
   list(v)
     .map((x) => text(x))
     .filter(Boolean)
@@ -623,7 +631,9 @@ export function formatValue(n: number | null | undefined, fmt: Format = 'number'
     return `${nf({ maximumFractionDigits: d, minimumFractionDigits: even ? d : 0 }).format(n)}%`
   }
   if (fmt === 'money') {
-    const d = digits ?? (Math.abs(n) >= 1000 ? 0 : 2)
+    // 9.5 cents is $0.095, not $0.10: below ten cents the figure keeps what it says.
+    const a = Math.abs(n)
+    const d = digits ?? (a >= 1000 ? 0 : a >= 0.1 || a < 0.0001 || Math.abs(a * 100 - Math.round(a * 100)) < 1e-9 ? 2 : Math.min(6, 1 - Math.floor(Math.log10(a))))
     const body = nf({ maximumFractionDigits: d, minimumFractionDigits: d }).format(Math.abs(n))
     const sign = n < 0 ? '-' : ''
     if (!u || CURRENCY_SIGN.test(u)) return `${sign}${u || '$'}${body}`
@@ -1058,7 +1068,7 @@ export const KIND_ALIASES: Record<string, Partial<ChartBlock>> = {
 
 function readChart(o: Obj, notes: string[]): ChartBlock {
   const kindText = text(o.kind ?? o.chart ?? o.chartType ?? 'bar').toLowerCase()
-  const alias = KIND_ALIASES[kindText] || KIND_ALIASES[kindText.replace(/[^a-z]/g, '')]
+  const alias = KIND_ALIASES[kindText] || KIND_ALIASES[kindText.replace(/[^a-z]/g, '')] || (kindSaid(kindText) as Partial<ChartBlock> | undefined)
   need(alias, `"${kindText}" is not a chart kind (bar, line, area, pie, donut or scatter)`)
   const kind = alias!.kind!
   let series = list(o.series ?? o.datasets ?? o.data)
@@ -1173,7 +1183,6 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
   if (kind === 'pie' || kind === 'donut') {
     if (out.length > 1) notes.push('A pie shows one series: the first')
     b.series = [out[0]]
-    if (out[0].data.some((v) => v != null && v < 0)) throw new Unreadable('A pie cannot show negative values')
   }
   return b
 }
@@ -1267,9 +1276,13 @@ function readStats(o: Obj): StatsBlock {
   const items: StatItem[] = []
   for (const it of list(o.items ?? o.stats).slice(0, 12)) {
     if (!isObj(it)) continue
-    const label = text(it.label ?? it.name ?? it.title, 80)
+    let label = text(it.label ?? it.name ?? it.title, 80)
     const raw = it.value
-    const value = typeof raw === 'number' ? formatValue(raw, format(it.format) || 'number', opt(it.unit, 12)) : text(raw, 40)
+    // "Share (%)" beside a bare 33: the sign belongs with the figure.
+    const sign = typeof raw === 'number' && !opt(it.unit, 12) ? /^(.*\S)\s*\(([^()]{1,4})\)$/.exec(label) : null
+    const own = sign && (sign[2] === '%' || isCurrency(sign[2])) ? sign[2] : undefined
+    if (own) label = sign![1]
+    const value = typeof raw === 'number' ? formatValue(raw, format(it.format) || 'number', opt(it.unit, 12) ?? own) : text(raw, 40)
     if (!label && !value) continue
     let delta: string | undefined
     let dir = 0
@@ -1504,27 +1517,42 @@ function readCalc(o: Obj, notes: string[]): CalcBlock {
   need(inputs.length, 'A calculator needs inputs')
   const outputs: CalcOutput[] = []
   const known = new Set([...names, ...Object.keys(CONSTS)])
+  let broken: Unreadable | undefined
+  const left: string[] = []
   for (const [i, f] of list(o.outputs).slice(0, LIMITS.outputs).entries()) {
     if (!isObj(f)) continue
-    const label = text(f.label ?? f.name, 80) || `Result ${i + 1}`
-    const formula = text(f.formula ?? f.expr ?? f.expression ?? f.value, 2000)
-    need(formula, `"${label}" has no formula`)
+    let label = text(f.label ?? f.name, 80) || `Result ${i + 1}`
+    // "Monthly payment (€)" says its currency in the label: it belongs with the figure.
+    const coin = /^(.*\S)\s*\(([^()]{1,4})\)$/.exec(label)
+    const inLabel = !opt(f.unit, 16) && coin && isCurrency(coin[2]) ? coin[2] : undefined
+    if (inLabel) label = coin![1]
+    const formula = tidyFormula(text(f.formula ?? f.expr ?? f.expression ?? f.value, 2000), [...inputs, ...outputs.filter((x) => x.name).map((x) => ({ name: x.name!, label: x.label }))])
     let expr: Expr
     try {
-      expr = parseFormula(formula)
+      need(formula, `"${label}" has no formula`)
+      try {
+        expr = parseFormula(formula)
+      } catch (e) {
+        throw new Unreadable(`The formula of "${label}" cannot be read: ${(e as Error).message}`)
+      }
+      for (const n of namesIn(expr)) need(known.has(n), `The formula of "${label}" uses "${n}", which is not an input`)
     } catch (e) {
-      throw new Unreadable(`The formula of "${label}" cannot be read: ${(e as Error).message}`)
+      // One result that cannot be worked out does not take the others with it.
+      broken ||= e as Unreadable
+      left.push(label)
+      continue
     }
-    for (const n of namesIn(expr)) need(known.has(n), `The formula of "${label}" uses "${n}", which is not an input`)
     const name = f.name ? ident(f.name, '') || undefined : undefined
     if (name) known.add(name)
-    const unit = opt(f.unit, 16)
-    let fmt = format(f.format)
+    const unit = opt(f.unit, 16) ?? inLabel
+    let fmt = inLabel ? 'money' : format(f.format)
     if (!fmt && unit && CURRENCY_SIGN.test(unit)) fmt = 'money'
     if (!fmt && unit === '%') fmt = 'percent'
-    outputs.push({ name, label, formula, expr, format: fmt || 'number', unit: fmt === 'percent' && unit === '%' ? undefined : unit, digits: num(f.digits ?? f.decimals) ?? undefined, main: bool(f.main ?? f.primary) || undefined })
+    outputs.push({ name, label, formula, expr, format: fmt || 'number', unit: fmt === 'percent' && unit === '%' ? undefined : unit, digits: num(f.digits ?? f.decimals) ?? (expr.t === 'call' && /^(round|floor|ceil)$/.test(expr.fn) && expr.args.length === 1 ? 0 : undefined), main: bool(f.main ?? f.primary) || undefined })
   }
+  if (!outputs.length && broken) throw broken
   need(outputs.length, 'A calculator needs outputs with formulas')
+  if (left.length) notes.push(`Left out, because its formula could not be read: ${left.join(', ')}`)
   // Money worked out from euros is in euros, also when the agent did not say so again.
   const paid = new Set(inputs.map((x) => x.unit).filter(isCurrency))
   if (paid.size === 1) for (const x of outputs) if (x.format === 'money' && !x.unit) x.unit = [...paid][0]
@@ -1562,11 +1590,11 @@ const READERS: Record<BlockType, (o: Obj, notes: string[]) => Block> = {
 export const TYPE_ALIASES: Record<string, BlockType> = { graph: 'chart', plot: 'chart', grid: 'table', metrics: 'stats', kpi: 'stats', kpis: 'stats', comparison: 'compare', options: 'compare', plan: 'steps', timeline: 'steps', progress: 'steps', flow: 'diagram', flowchart: 'diagram', tree: 'diagram', graphviz: 'diagram', todo: 'checklist', todos: 'checklist', choice: 'choices', buttons: 'choices', question: 'choices', calculator: 'calc' }
 
 /**
- * Read the inside of a ```ui fence. A model's slips (trailing commas, numbers as text, a
+ * Read the inside of a ```ui fence. `arriving`: only part of it is here, so its form is not chosen yet. A model's slips (trailing commas, numbers as text, a
  * missing optional field, a series of the wrong length) are forgiven and noted; what cannot be
  * drawn comes back with one readable reason.
  */
-export function parseBlock(src: string): Parsed {
+export function parseBlock(src: string, arriving = false): Parsed {
   if (src.length > 400_000) return { ok: false, reason: 'The block is too large to draw' }
   let raw: unknown
   try {
@@ -1576,18 +1604,21 @@ export function parseBlock(src: string): Parsed {
   }
   if (Array.isArray(raw) && raw.length === 1) raw = raw[0]
   if (!isObj(raw)) return { ok: false, reason: 'The block should be one JSON object with a "type"' }
-  const t = text(raw.type ?? raw.block ?? raw.kind).toLowerCase()
-  let type = (BLOCK_TYPES as string[]).includes(t) ? (t as BlockType) : TYPE_ALIASES[t]
-  // { "type": "bar", ... } reads as a bar chart.
-  if (!type && KIND_ALIASES[t]) {
-    type = 'chart'
-    raw = { ...raw, kind: raw.kind && raw.kind !== raw.type ? raw.kind : t }
-  }
-  if (!type) return { ok: false, reason: t ? `"${t}" is not a block type (${BLOCK_TYPES.join(', ')})` : 'The block has no "type"' }
+  const said = text(raw.type ?? raw.block ?? raw.kind).toLowerCase()
+  const { type, o } = tidy(raw, BLOCK_TYPES, TYPE_ALIASES, KIND_ALIASES)
+  if (!type) return { ok: false, reason: said ? `"${said}" is not a block type (${BLOCK_TYPES.join(', ')})` : 'The block has no "type"' }
+  const from = readFrom(raw.from ?? o.from)
+  const next = strings(raw.next ?? o.next).map((t) => t.trim().slice(0, 160)).filter(Boolean).slice(0, 3)
   const notes: string[] = []
   try {
-    return { ok: true, block: READERS[type](raw as Obj, notes), notes }
+    let block: Block = READERS[type](o, notes)
+    if (!arriving || block.type === 'chart') block = bestForm(block, notes, (v, b) => formatValue(v, b.format || 'number', b.unit))
+    if (next.length) block.next = [...new Set(next)]
+    if (from) block.from = from
+    return { ok: true, block, notes }
   } catch (e) {
+    // The figures are in a file, and only the app has read access to it: the block says what it needs (iui-from.ts).
+    if (from?.file) return { ok: false, reason: e instanceof Unreadable ? e.message : 'The figures are not here yet', from }
     if (e instanceof Unreadable) return { ok: false, reason: e.message }
     return { ok: false, reason: `The ${type} could not be read` }
   }
