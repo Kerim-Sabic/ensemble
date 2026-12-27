@@ -60,6 +60,8 @@ export const ORDER = {
   numbers: 50,
   /** Which tests cover it (G12). */
   tests: 80,
+  /** What those said, run beside the work (G12). */
+  beside: 82,
 } as const
 
 export const MOST_CHARS = 600

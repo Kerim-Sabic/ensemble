@@ -319,6 +319,11 @@ export class Runs implements RunsPart {
     return { running: list.filter((x) => x.run.state === 'running').length, queued: queued + this.tasks.size, ...(queued && why ? { why } : {}) }
   }
 
+  crowded(): string | undefined {
+    this.computer.look()
+    return this.computer.full([...this.all.values()].filter((x) => x.run.size === 'heavy' && x.run.state === 'running').length)
+  }
+
   list(chatId: string): ReturnType<RunsPart['list']> {
     return [...this.all.values()].filter((x) => !over(x.run) && this.chatOf(x) === chatId).map((x) => {
       const u = this.host.times()?.usual(x.run.cwd, x.run.command)?.usual

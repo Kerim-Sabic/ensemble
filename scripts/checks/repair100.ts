@@ -256,6 +256,16 @@ async function cases(c: Ctx, hub: Hub, told: string[]): Promise<void> {
     same('repair100: a reproduction is left as it is', [r.rep(), backs(r.s.key).length], [undefined, 0])
   }
 
+  // 5b. A test that failed among others and passes alone on the same files.
+  {
+    const luck = h.beside.luck, asked: string[] = []
+    h.beside.luck = async (_root: string, command: string) => { asked.push(command); return true }
+    const r = begin('Now and then', 'Build the totals module with its tests.', () => ({ do: [write('x', 'y'), test(false)], say: 'Built.' }))
+    await over(r, 'the end with a test that fails now and then')
+    h.beside.luck = luck
+    same('repair100: a test that fails now and then starts no repair', [r.rep(), backs(r.s.key).length, asked], [undefined, 0, ['npm test']])
+  }
+
   // 6. A busy computer.
   {
     const r = begin('Busy', 'Build the totals module with its tests.', (t) => (t.includes('<repair') ? { do: [test(true)], say: 'Built. Alone it passes.\nRepair: done' } : { do: [write('x', 'y'), test(false, 'Error: timeout of 5000ms exceeded')], say: 'Built.' }))

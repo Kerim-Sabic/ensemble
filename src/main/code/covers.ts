@@ -15,6 +15,14 @@ export const testsIn = (text: string): string[] =>
 export const usersIn = (text: string): string[] =>
   (/^Used by \(\d+\): (.+)$/m.exec(text)?.[1] || '').split(', ').map((s) => s.trim()).filter((s) => s && s !== '…')
 
+/** The tests that reach a file: its own, or where it has none those of the files that use it. */
+export async function testsOf(map: Pick<ProjectMap, 'find'>, root: string, rel: string): Promise<string[]> {
+  const text = await map.find(root, '', rel)
+  const own = testsIn(text)
+  if (own.length) return own
+  return [...new Set((await Promise.all(usersIn(text).slice(0, 4).map((f) => map.find(root, '', f)))).flatMap(testsIn))].slice(0, 12)
+}
+
 /** One sentence, or nothing: no test is known, or the map does not say in time. Never holds a step up for long. */
 export async function coveredBy(map: Pick<ProjectMap, 'usable' | 'find'>, root: string, files: string[], wait = WAIT_MS): Promise<string> {
   if (!map.usable(root)) return ''

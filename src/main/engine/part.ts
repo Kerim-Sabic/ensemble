@@ -230,6 +230,8 @@ export interface RunsPart extends EnginePart {
   /** A command ended, and its agent is still to hear so. */
   owed?(jobId: string): boolean
   room(): RoomView
+  /** Why nothing heavy should start beside the work now. */
+  crowded?(): string | undefined
   /** Everything of a chat that is not over, for the window's list. */
   list(chatId: string): { run: RunView; held: boolean; why?: string; usual?: { mid: number; hi: number; atLeast?: boolean } }[]
   /** Its agent goes on without waiting for it. */
