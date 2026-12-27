@@ -6,8 +6,8 @@ import type { TeamTool } from '../providers/types'
 import type { FolderDocs } from '../docs/folder'
 import type { ProjectMap } from './map'
 
-/** `folder` is the chat's own, or the work copy of the task at hand. `docs`: the documents in it (src/main/docs). */
-export function findCodeTool(map: ProjectMap, folder: () => string, docs?: Pick<FolderDocs, 'usable' | 'ask'>): TeamTool {
+/** `folder` is the chat's own, or the work copy of the task at hand. `docs`: the documents in it (src/main/docs). `also`: what the app knows of the passages found. */
+export function findCodeTool(map: ProjectMap, folder: () => string, docs?: Pick<FolderDocs, 'usable' | 'ask'>, also?: (root: string, answer: string) => Promise<string>): TeamTool {
   return {
     name: 'find_code',
     description:
@@ -36,9 +36,10 @@ export function findCodeTool(map: ProjectMap, folder: () => string, docs?: Pick<
         }
       }
       if (!map.usable(root) && root === base) return 'This chat works in a folder of many things. Say in `folder` which project inside it to look in, or use your own search.'
-      if (!docs?.usable(root)) return map.find(root, question, about)
+      const find = async (): Promise<string> => { const text = await map.find(root, question, about); return also ? also(root, text).catch(() => text) : text }
+      if (!docs?.usable(root)) return find()
       // Both are asked at once: a folder of papers has no code to wait for, and code never waits for papers it does not have.
-      const code = map.find(root, question, about)
+      const code = find()
       const said = await docs.ask(root, question, about, path.relative(base, root).split(path.sep).join('/'))
       if (!said?.text) return code
       return said.source && !(about && !question) ? `${await code}\n\n${said.text}` : said.text

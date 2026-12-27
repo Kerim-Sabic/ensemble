@@ -11,6 +11,7 @@ import { LiveFrame, Pointer, SurfaceIcon } from './screen/Screen'
 import { useScreens, type ScreenEntry } from './screen/LiveView'
 import { Button, IconButton, Modal, Spinner, Tip } from './ui'
 import { Orb, OrbStack } from './Orb'
+import { useWhy, WhyBar } from './why/Why'
 import { Markdown } from './Markdown'
 import { EvidenceBlock } from './evidence/Evidence'
 import { useElapsed, waitingLabel } from './chat/Cards'
@@ -989,10 +990,15 @@ export function parseDiff(raw: string): DiffLine[] {
   return out
 }
 
-/** One file's diff as a table: line numbers before and after, added lines green, removed red. */
-export function DiffTable({ lines }: { lines: DiffLine[] }) {
-  return (
-    <table className="selectable w-full border-collapse font-mono text-[12px] leading-[1.6]">
+/** One file's diff as a table: line numbers before and after, added lines green, removed red. `why`: whose file it is, for saying where a line is from. */
+export function DiffTable({ lines, why }: { lines: DiffLine[]; why?: { chatId: string; file: string } }) {
+  const reason = useWhy(why?.chatId, why?.file)
+  const table = (
+    <table
+      className="selectable w-full border-collapse font-mono text-[12px] leading-[1.6]"
+      onMouseMove={why && ((e) => { const n = Number((e.target as HTMLElement).closest('tr')?.dataset.line); if (n) reason.at(String(n), { line: n }); else reason.away() })}
+      onMouseLeave={why && reason.away}
+    >
       <tbody>
         {lines.map((l, i) =>
           l.kind === 'hunk' ? (
@@ -1002,7 +1008,7 @@ export function DiffTable({ lines }: { lines: DiffLine[] }) {
               </td>
             </tr>
           ) : (
-            <tr key={i} className={cn(l.kind === 'add' && 'bg-ok-soft', l.kind === 'del' && 'bg-bad-soft')}>
+            <tr key={i} data-line={l.b} className={cn(l.kind === 'add' && 'bg-ok-soft', l.kind === 'del' && 'bg-bad-soft', why && l.b && 'hover:shadow-[inset_2px_0_0_var(--ink-3)]')}>
               <td className="tabular w-[1%] min-w-10 px-2 text-right text-[11px] whitespace-nowrap text-ink-4 select-none">{l.a ?? ''}</td>
               <td className="tabular w-[1%] min-w-10 px-2 text-right text-[11px] whitespace-nowrap text-ink-4 select-none">{l.b ?? ''}</td>
               <td className="pr-4 pl-2 whitespace-pre">
@@ -1015,6 +1021,7 @@ export function DiffTable({ lines }: { lines: DiffLine[] }) {
       </tbody>
     </table>
   )
+  return why ? <>{table}<WhyBar said={reason.said} hint="Point at a line to see which request it is from." /></> : table
 }
 
 export function DiffDialog() {
@@ -1074,7 +1081,7 @@ export function DiffDialog() {
         ) : !lines.length ? (
           <div className="flex h-[200px] items-center justify-center px-8 text-center text-[13px] text-ink-3">There is nothing to show for this file. It may be unchanged, binary, or too large.</div>
         ) : (
-          <DiffTable lines={lines} />
+          <DiffTable lines={lines} why={{ chatId: target.chatId, file: target.path }} />
         )}
       </div>
     </Modal>

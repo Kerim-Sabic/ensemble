@@ -842,6 +842,7 @@ export function PageStage({
           <Bubble
             key={held[0].id}
             chatId={chatId}
+            file={shown.kind === 'page' ? shown.path : undefined}
             pins={held}
             cropping={!!cropPin}
             onCrop={() => held[0] && crop(held[0])}

@@ -192,6 +192,7 @@ import tour90 from './tour90'
 import undo90 from './undo90'
 import proof100 from './proof100'
 import soon100 from './soon100'
+import why10 from './why10'
 import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
@@ -526,5 +527,6 @@ export const CHECKS: [string, Checks][] = [
   ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
   ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
+  ['why10: every line knows which request it is from and the agents hear it', why10],
   ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
 ]

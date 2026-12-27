@@ -1879,6 +1879,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   undoDiff(chatId: string, reqId: string, file: string): Promise<import('./undo').UndoDiff>
   undoApply(chatId: string, reqId: string, paths: string[]): Promise<import('./undo').UndoResult>
   undoRedo(chatId: string, reqId: string): Promise<import('./undo').UndoResult>
+  /** Which request of the person's a line of a file is from. Null: not known. */
+  whyLine(chatId: string, file: string, at: import('./why').WhyPlace): Promise<import('./why').WhyAnswer | import('./why').WhyCommit | null>
   /** The line of moments of a chat (src/shared/time.ts). It changed whenever an `undo` event of the chat arrives. */
   timeLine(chatId: string): Promise<import('./time').Timeline>
   /** What going back to a moment would do. Writes nothing. */
