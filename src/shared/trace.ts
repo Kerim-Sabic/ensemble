@@ -172,7 +172,7 @@ export const NO_EVIDENCE: Evidence = { from: 0, to: 0, changed: [], ran: [], run
 /** Tools that run a command. */
 export const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'Shell', 'BashOutput'])
 /** Tools that write or change files. */
-export const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'FileChange'])
+export const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'FileChange', 'mcp__team__change_files'])
 
 // Telling a check that really ran from one that was only named, listed, installed or echoed.
 // A shell command is read the way the shell reads it: split into the commands it runs one after

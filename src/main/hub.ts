@@ -91,6 +91,8 @@ import { readMark, signedInAs, StartupSeen } from './startup'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { KeptCopies } from './safe/kept'
 import { beforeTool, SafeGuard } from './safe/guard'
+import { changeFilesTool, finishEdits, type Change } from './safe/edits'
+import { editRules } from './engine/shell-rights'
 import { Outbox } from './safe/outbox'
 import { goesOut, outLine, type OutItem } from '@shared/outbox'
 import { noWayBackWords, type WayBack } from '@shared/safe'
@@ -188,6 +190,7 @@ import { gitRoot } from './repository'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
+import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { paidBy, paidWords, usedLine } from '@shared/billing'
@@ -923,6 +926,7 @@ export class Hub implements SessionHost {
       changed: (view) => this.emit({ type: 'outbox', view }),
       tell: (i, words) => this.outTold(i, words),
     })
+    finishEdits(this.dataDir)
     this.kept = new KeptCopies(this.dataDir, (at) => this.storage.level(at))
     this.safe = new SafeGuard({
       dataDir: this.dataDir,
@@ -8363,6 +8367,44 @@ ${task.brief}`.slice(0, 3000)
     return this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
   }
 
+  /** Where it works: the work copy of the task at hand, or the chat's folder. */
+  private folderOf(session: AgentSession): string {
+    const tree = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId)?.worktree : undefined
+    return (tree?.state === 'active' && tree.path) || session.chat.cwd
+  }
+
+  /** Several changes in one step need what a single one of its own would need. Words: not done. */
+  private async mayChange(session: AgentSession, root: string, list: Change[], signal?: AbortSignal): Promise<string | null> {
+    const { chat, account } = session
+    if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return 'Not in a chat nobody is watching.'
+    if (account.provider === 'claude' && editRules([account.configDir || path.join(os.homedir(), '.claude')], root)) return 'Use your own edit tool: this project or account has rules of its own for edits.'
+    const files = [...new Set(list.map((c) => path.resolve(root, c.path)))]
+    const names = `${files.slice(0, 3).map((f) => path.basename(f)).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`
+    const stop = signal ?? new AbortController().signal
+    if (chat.permission === 'ask') {
+      const r = await session.askPermission({ toolName: 'mcp__team__change_files', title: `${account.name} wants to change ${names}`, detail: `${list.length} ${list.length === 1 ? 'change' : 'changes'}, all of them or none`, input: { changes: list }, canRemember: false, signal: stop })
+      if (r.decision === 'deny') return r.note ? `Not done. The person said: ${r.note}` : 'The person said no to this change.'
+    }
+    const left = await this.safe.keepFirst(chat.id, chat.cwd, files)
+    if (left.length) {
+      const r = await session.askPermission({ toolName: 'mcp__team__change_files', title: `${account.name} wants to change ${names}, and no copy could be kept first`, detail: 'It is too large, or the drive is almost full. It could not be put back.', input: { changes: list }, canRemember: false, personOnly: true, signal: stop })
+      if (r.decision === 'deny') return `Not done. No copy of ${left[0]} could be kept first, and the person did not want it changed without one.`
+    }
+    return stop.aborted ? 'This work was stopped.' : null
+  }
+
+  private readonly testsTold = new WeakMap<object, Set<string>>()
+  /** The tests that cover a file an agent has just changed; once for each file in a reply. */
+  async edited(session: AgentSession, file: string, turn: object): Promise<string> {
+    const root = this.folderOf(session)
+    const full = path.resolve(root, file)
+    const told = this.testsTold.get(turn) || new Set<string>()
+    this.testsTold.set(turn, told)
+    if (told.has(full)) return ''
+    told.add(full)
+    return coveredBy(this.map, root, [full])
+  }
+
   private undoQuiet(chatId: string): boolean {
     return !this.sessionsOf(chatId).some((s) => s.busy || s.state.queued) && !this.tasksOf(chatId).some((t) => t.status === 'running')
   }
@@ -8392,7 +8434,7 @@ ${task.brief}`.slice(0, 3000)
         const input = (i.input && typeof i.input === 'object' ? i.input : {}) as Record<string, unknown>
         const at = (file: unknown): string[] => (typeof file === 'string' && file ? [path.resolve(s.chat.cwd, file)] : [])
         const edited = /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(i.name) ? at(input.file_path || input.notebook_path)
-          : i.name === 'FileChange' && Array.isArray(input.changes) ? (input.changes as { path?: unknown }[]).flatMap((c) => at(c.path)) : []
+          : /^(?:FileChange|mcp__team__change_files)$/.test(i.name) && Array.isArray(input.changes) ? (input.changes as { path?: unknown }[]).flatMap((c) => at(c.path)) : []
         if (edited.length && i.status !== 'error') {
           if (mine) work.push({ agent: s.account.name, kind: 'edit', paths: edited, start: i.ts, end: i.ts + (i.durationMs || 0), saw: this.undo.seen(chatId, i.id) })
           else others.push(...edited)
@@ -9169,7 +9211,14 @@ ${task.brief}`.slice(0, 3000)
     )
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
-      tools.push(findCodeTool(this.map, () => (session.currentTaskId && this.findTask(chat.id, session.currentTaskId)?.worktree?.state === 'active' && this.findTask(chat.id, session.currentTaskId)?.worktree?.path) || chat.cwd))
+      tools.push(findCodeTool(this.map, () => this.folderOf(session)))
+    }
+    if (!this.guard.unattended(chat)) {
+      tools.push(changeFilesTool({
+        root: () => this.folderOf(session), dataDir: this.dataDir,
+        may: (root, list, signal) => this.mayChange(session, root, list, signal),
+        after: (root, files) => coveredBy(this.map, root, files),
+      }))
     }
     const vault = this.vault?.exists ? this.vault : null
     if (vault) {

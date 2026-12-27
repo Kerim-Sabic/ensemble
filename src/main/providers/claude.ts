@@ -261,6 +261,28 @@ export function askFirst(options: Options, before: NonNullable<RuntimeHost['befo
   }
 }
 
+/** After a change it is told which tests cover the file. Words beside the answer; the answer itself stays as it is. */
+export function tellTests(options: Options, edited: NonNullable<RuntimeHost['edited']>): void {
+  options.hooks = {
+    ...options.hooks,
+    PostToolUse: [
+      ...(options.hooks?.PostToolUse || []),
+      {
+        matcher: 'Edit|MultiEdit|Write',
+        timeout: 5,
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name !== 'PostToolUse') return {}
+            const file = (input.tool_input as { file_path?: unknown } | null)?.file_path
+            const words = typeof file === 'string' ? await edited(file).catch(() => '') : ''
+            return words ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: words } } : {}
+          },
+        ],
+      },
+    ],
+  }
+}
+
 /** What a question on the side may use of the program's own tools. */
 const SIDE_READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch'])
 const SIDE_WEB = new Set(['WebSearch', 'WebFetch'])
@@ -465,6 +487,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.before) askFirst(options, o.host.before, o.cwd)
+    if (!o.guard && !o.side && !o.jsonOnly && o.host.edited) tellTests(options, o.host.edited)
     if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
     if (o.jsonOnly) {
       options.tools = []

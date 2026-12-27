@@ -13,6 +13,7 @@ import { askStop, claim, dropOutput, endHard, findShell, isOurs, launch, lifeOf,
 import type { RunsPart, Who } from './part'
 import { Room } from './room'
 import { mayUseShell } from './shell-rights'
+import { HOLDS_MS, onlyChecks, trackedPrint, untouched, WORTH_MS, type Tracked } from './still'
 
 // Part A, the engine room: a command belongs to the app and not to the reply that started it.
 //
@@ -61,6 +62,8 @@ interface Live extends Saved {
   stopAt?: number
   /** Its keeper is gone: since when what it left is being ended. */
   sweepAt?: number
+  /** For a check: how the project stood when it began and when it ended. Lost with the app, and then it runs again. */
+  still?: { start?: Tracked | null; end?: Promise<Tracked | null> }
   /** Its last state is final and its process gone. */
   closed?: boolean
   waiters: Set<() => void>
@@ -94,7 +97,7 @@ export class Runs implements RunsPart {
   private readonly sleepers = new Map<string, 'saw' | 'told'>()
   private keeping?: { end(): void }
   /** The checks shorten these. */
-  times = { come: COME_MS, still: STILL_MS, stop: STOP_MS, tell: TELL_AFTER_MS, tick: 1000 }
+  times = { come: COME_MS, still: STILL_MS, stop: STOP_MS, tell: TELL_AFTER_MS, tick: 1000, worth: WORTH_MS }
   found: () => Shell | null = findShell
 
   constructor(private readonly engine: Engine) {
@@ -191,6 +194,12 @@ export class Runs implements RunsPart {
       const what = String(call.what || '').trim().slice(0, 200) || 'A command'
       const right = mayUseShell(session.account, session.chat, may.permission)
       if (typeof right === 'string') return no(right)
+      const held = call.fresh === true ? null : await this.holds(job.id, command, cwd)
+      if (held) {
+        const min = Math.max(1, Math.round((Date.now() - held.run.endedAt!) / 60_000))
+        return `Not run again: this check passed ${min} min ago (${held.run.id}) and not a file in the project has changed since. This is that result, reused. It is not a fresh proof; to run it all the same, call run with fresh: true.\n\n${this.say(held)}`
+      }
+      if (signal?.aborted) return no('Not started. This work was stopped.')
       if (right.ask) {
         const r = await this.host.ask(who, { toolName: 'Bash', title: '', detail: what, input: { command, description: what, ...(cwd !== base ? { cwd } : {}) }, canRemember: false, signal: signal ?? new AbortController().signal, personOnly: right.personOnly })
         if (r.decision === 'deny') return no(r.note ? `Not started: ${r.note}` : 'The person said no to this command.')
@@ -213,6 +222,19 @@ export class Runs implements RunsPart {
       return this.say(x)
     }
     return `${x.run.id}: ${this.standingOf(x)}. You are called when it ends. Do something else now, or end your reply; do not sleep or ask for it again and again.`
+  }
+
+  /** A check that passed and whose result still holds. When in doubt there is none. */
+  private async holds(jobId: string, command: string, cwd: string): Promise<Live | null> {
+    const x = [...this.all.values()].filter((o) => o.run.jobId === jobId && o.run.command === command && o.run.cwd === cwd && over(o.run)).sort((a, b) => (b.run.endedAt || 0) - (a.run.endedAt || 0))[0]
+    if (!x?.still?.start || !x.still.end || !x.closed || x.run.state !== 'ended' || x.run.code !== 0 || x.t !== 1) return null
+    const took = x.run.endedAt! - (x.run.startedAt ?? x.run.endedAt!)
+    if (took < this.times.worth || Date.now() - x.run.endedAt! > HOLDS_MS || Date.now() < x.run.endedAt!) return null
+    const [end, is] = await Promise.all([x.still.end, trackedPrint(cwd)])
+    const { start } = x.still
+    if (!end || !is || start.root !== is.root || start.print !== end.print || end.print !== is.print || !(await untouched(is.left, x.run.endedAt!, Math.min(4000, took / 3)))) return null
+    // Something may have been written while this was looked at.
+    return (await trackedPrint(cwd))?.print === end.print ? x : null
   }
 
   async runs(session: AgentSession, call: RunsCall): Promise<string | ToolOutput> {
@@ -453,6 +475,7 @@ export class Runs implements RunsPart {
       }
       const dir = this.folder(x)
       this.touch(true)
+      if (x.t === 1 && x.run.by && onlyChecks(x.run.command, x.run.cwd)) x.still = { start: await trackedPrint(x.run.cwd) }
       await prepare(dir, { command: x.run.command, cwd: x.run.cwd, alive: path.join(this.dir, 'alive'), shell })
       // Stopped while that was written.
       if (over(x.run) || this.closed) return void claim(dir)
@@ -518,6 +541,7 @@ export class Runs implements RunsPart {
       return this.close(x)
     }
     this.set(x, { state: life.how === 'stopped' ? 'stopped' : 'ended', code: life.code, endedAt: life.at })
+    if (x.still?.start && !life.code) x.still.end = trackedPrint(x.run.cwd)
     if (life.how === 'ended') this.host.times().record(x.run.cwd, x.run.command, life.at - (x.run.startedAt ?? life.at), life.code ? 'fail' : 'ok')
     this.close(x)
   }

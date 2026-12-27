@@ -19,7 +19,7 @@ export function touchedFiles(items: Item[]): { path: string; ts: number }[] {
     if (it.name === 'Edit' || it.name === 'Write' || it.name === 'MultiEdit' || it.name === 'NotebookEdit') {
       const p = str(inp.file_path) || str(inp.notebook_path)
       if (p) paths.push(p)
-    } else if (it.name === 'FileChange' && Array.isArray(inp.changes)) {
+    } else if (/^(?:FileChange|mcp__team__change_files)$/.test(it.name) && Array.isArray(inp.changes)) {
       for (const c of inp.changes as Record<string, unknown>[]) if (str(c.path)) paths.push(str(c.path))
     }
     for (const p of paths) {
@@ -97,7 +97,7 @@ export function vaultTouches(items: Item[], vaultPath: string): NoteTouch[] {
     else if (it.name === 'mcp__team__vault_read') add(str(inp.note), 'read', it.ts)
     else if (it.name === 'Edit' || it.name === 'Write' || it.name === 'MultiEdit') add(str(inp.file_path), 'wrote', it.ts)
     else if (it.name === 'Read') add(str(inp.file_path), 'read', it.ts)
-    else if (it.name === 'FileChange' && Array.isArray(inp.changes)) for (const c of inp.changes as Record<string, unknown>[]) add(str(c.path), 'wrote', it.ts)
+    else if (/^(?:FileChange|mcp__team__change_files)$/.test(it.name) && Array.isArray(inp.changes)) for (const c of inp.changes as Record<string, unknown>[]) add(str(c.path), 'wrote', it.ts)
   }
   return [...out.values()]
 }

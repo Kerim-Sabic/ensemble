@@ -31,7 +31,7 @@ export function limitsOf(set?: Partial<TaskLimits> | null): TaskLimits {
 }
 
 /** Tools whose calls change files: the same one made again is a loop even when it "succeeds". */
-export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'FileChange'])
+export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'FileChange', 'mcp__team__change_files'])
 
 /** The same input gives the same text whatever order its keys came in. */
 function stable(v: unknown): string {
@@ -50,7 +50,7 @@ const list = (names: string[]): string => (names.length <= 2 ? names.join(' and 
 /** The files a call changes, by name: ["Pricing.tsx"]. */
 function filesOf(name: string, input: unknown): string[] {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
-  if (name === 'FileChange' && Array.isArray(i.changes)) return [...new Set((i.changes as Record<string, unknown>[]).map((c) => base(String(c?.path ?? ''))).filter(Boolean))]
+  if (Array.isArray(i.changes)) return [...new Set((i.changes as Record<string, unknown>[]).map((c) => base(String(c?.path ?? ''))).filter(Boolean))]
   const p = i.file_path ?? i.path ?? i.notebook_path
   return typeof p === 'string' && p ? [base(p)] : []
 }

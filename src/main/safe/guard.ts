@@ -179,6 +179,12 @@ export class SafeGuard {
     return !mine || !back || !this.host.undoOn() || (st.isFile() && st.size > MAX_FILE)
   }
 
+  /** Copies of what nothing else would bring back, before the app changes it for an agent. What could not be kept. */
+  async keepFirst(chatId: string, cwd: string, files: string[]): Promise<string[]> {
+    const { back } = await this.wayBack(cwd)
+    return this.host.kept.take(chatId, files.filter((f) => this.bare(chatId, f, back))).left
+  }
+
   /** Null: the step may go on as it always did. */
   async before(who: SafeWho, call: BeforeCall): Promise<BeforeAnswer> {
     const mcp = /^mcp__(.+?)__(.+)$/.exec(call.tool)

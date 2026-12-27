@@ -212,6 +212,8 @@ export abstract class AcpRuntime implements AgentRuntime {
     const deny = p.options.find(x => x.kind === 'reject_once')
     // Never choose a permanent rule on the person's behalf, even a permanent refusal.
     if (this.o.jsonOnly || !allow) return deny ? { outcome: { outcome: 'selected', optionId: deny.optionId } } : cancel
+    // Judged by what was announced when the question came, not by what arrives while the app looks at the step.
+    const decided = this.decided(call)
     // Before any rule of the access level: what leaves waits in the tray, what reaches far is asked about.
     const step = connectorStep(call, Object.keys(this.o.connectors || {})) || this.step(call)
     const first = this.o.host.before && !this.o.guard && !this.o.side ? await this.person(this.o.host.before({ tool: step.name, input: step.name.startsWith('mcp__') ? step.input : { ...plainObject(step.input), ...plainObject(this.input(call)) }, signal }).catch(() => ({ no: 'The app could not check this step.', asked: undefined }))) : null
@@ -219,7 +221,7 @@ export abstract class AcpRuntime implements AgentRuntime {
       this.refusedWith(call, first.no)
       return signal.aborted || !deny ? cancel : { outcome: { outcome: 'selected', optionId: deny.optionId } }
     }
-    const answer = (first?.asked ? 'allow' : undefined) || this.decided(call) || (await this.person(this.o.host.askPermission({
+    const answer = (first?.asked ? 'allow' : undefined) || decided || (await this.person(this.o.host.askPermission({
       toolName: this.label(call), title: call.title || `Allow this ${this.words.name} action?`,
       input: this.input(call),
       detail: call.locations?.map(loc => loc.path).join(', '), canRemember: false, signal,
