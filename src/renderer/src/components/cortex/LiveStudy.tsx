@@ -261,7 +261,7 @@ function Outcome({ study }: { study: LiveStudy }) {
       <div className="flex flex-wrap gap-1.5 pt-1">
         {note && <>
           <Button size="sm" variant="primary" data-live-open-note onClick={() => useCortex.getState().open(note.path)}>Open note</Button>
-          <Button size="sm" data-live-graph onClick={() => useCortex.getState().showInGraph(note.path)}><Network size={14} />Show in graph</Button>
+          <Button size="sm" data-live-graph onClick={() => useCortex.getState().showInGraph(note.path)}><Network size={14} />Show on the map</Button>
           {note.made && <Button size="sm" variant="ghost" data-live-undo disabled={busy} title="Removes this note, if it is unchanged. The skill stays." onClick={() => void act(() => api.liveStudyUndo(study.id))}><Undo2 size={14} />Undo</Button>}
         </>}
         {!note && study.offer === 'save' && <Button size="sm" variant="primary" data-live-save disabled={busy} onClick={() => void act(() => api.liveStudySave(study.id))}><FileText size={14} />Save as a note</Button>}
@@ -324,7 +324,7 @@ function Evidence({ study, node, seq, around, select }: { study: LiveStudy; node
     if (l.why === 'read') body.push(<p key="a">{name(l.by)} read it for this study.</p>)
     if (l.sources?.length) body.push(<p key="b">It cites {l.sources.length === 1 ? 'a source' : `${l.sources.length} sources`} this skill lists, by the same address.</p>)
     body.push(<div key="o" className="flex flex-wrap gap-1.5">{l.kind === 'note'
-      ? <><Button size="sm" onClick={() => useCortex.getState().open(l.ref)}>Open note<ArrowRight size={13} /></Button><Button size="sm" variant="ghost" onClick={() => useCortex.getState().showInGraph(l.ref)}><Network size={14} />Show in graph</Button></>
+      ? <><Button size="sm" onClick={() => useCortex.getState().open(l.ref)}>Open note<ArrowRight size={13} /></Button><Button size="sm" variant="ghost" onClick={() => useCortex.getState().showInGraph(l.ref)}><Network size={14} />Show on the map</Button></>
       : <Button size="sm" onClick={() => useCortex.getState().study(l.ref)}>Open study<ArrowRight size={13} /></Button>}</div>)
   }
   return (

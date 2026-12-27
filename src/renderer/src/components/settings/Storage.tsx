@@ -188,7 +188,7 @@ export function StoragePanel() {
       {main && (
         <p className="max-w-[60ch] text-[17px] leading-[1.45] font-medium tracking-[-0.01em] text-ink">
           {main.name} has {sizeWords(main.free)} free.{' '}
-          <span className="text-ink-2">{lately.length ? `Ensemble freed ${sizeWords(total(lately))} in the last 30 days. ` : 'Ensemble had nothing to clean up yet. '}{win ? `${sizeWords(win)} more can be won with one press each.` : v.lookedAt ? 'Nothing more can be won with one press.' : ''}</span>
+          <span className="text-ink-2">{lately.length ? `Ensemble freed ${sizeWords(total(lately))} in the last 30 days. ` : 'Ensemble had nothing to clean up yet. '}{win ? `${sizeWords(win)} more can be freed, one press each.` : v.lookedAt ? 'Nothing more can be freed with one press.' : ''}</span>
         </p>
       )}
       <div className="mt-4 flex flex-wrap gap-x-8 gap-y-4">{v.drives.map((d) => <Drive key={d.at} d={d} />)}</div>

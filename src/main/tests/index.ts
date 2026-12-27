@@ -5,6 +5,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { NOW_AND_THEN } from '@shared/runs'
 import type { AfterPart } from '../after-step'
 import { program } from '../buttons/programs'
 import { filesNamed } from '../files-named'
@@ -279,7 +280,7 @@ export class BesideTests {
         }
         if (!passes.length) return ''
         done(true)
-        return `${passes.join('; ')}. It fails now and then; nothing in this work has to be repaired for it.`
+        return `${passes.join('; ')}. ${NOW_AND_THEN}`
       } catch { return '' } finally { done(false) }
     // Said with this step when it is ready in time, with the next one otherwise.
     })().then((w) => { if (w) p.ready.push(w); return w })

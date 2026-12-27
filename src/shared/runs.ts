@@ -60,6 +60,8 @@ export function standing(r: Run, now = Date.now(), why?: string): string {
   }
 }
 
+/** Ends the words about a check that failed among others and passes alone (src/main/tests). */
+export const NOW_AND_THEN = 'It fails now and then; nothing in this work has to be repaired for it.'
 export interface Said { run: Run; tail: string; file?: string; why?: string; /** What the app adds (src/main/after-step.ts). */ words?: string }
 
 /** One command and what it said, as an agent reads it. */

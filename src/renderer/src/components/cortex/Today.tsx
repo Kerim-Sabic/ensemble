@@ -23,7 +23,7 @@ export function Today({ nodes, recent, review, tumors }: { nodes: CortexGraphNod
         {!changed.length && <p className="text-[13px] text-ink-3">No recent changes.</p>}
       </section>
       <section className="mt-7"><h2 className="mb-2 text-[16px] font-semibold">Notes with no links <span className="ml-1 text-[12px] font-normal text-ink-3">{orphans.length}</span></h2>
-        {orphans.slice(0, 5).map(n => <button className={row} key={n.id} onClick={() => open(n.id)}><span className="flex-1 break-words">{n.title}</span><span className="text-right text-[11.5px] text-ink-3">{n.folder || 'Library'}</span></button>)}
+        {orphans.slice(0, 5).map(n => <button className={row} key={n.id} onClick={() => open(n.id)}><span className="flex-1 break-words">{n.title}</span><span className="text-right text-[11.5px] text-ink-3">{n.folder || 'Top folder'}</span></button>)}
         {!orphans.length && <p className="text-[13px] text-ink-3">No isolated notes.</p>}
       </section>
     </div>

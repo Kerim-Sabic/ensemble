@@ -38,7 +38,7 @@ export function LearnedEntry({ note, inCore }: { note: MemoryNote; inCore: boole
   const nameOf = (id: string): string => members[id]?.name || (id === 'review' ? 'The look back' : 'an agent')
 
   if (note.status === 'forgotten') {
-    return <div className="px-1 py-1.5 text-[12px] text-ink-4">Something was forgotten on {dayLabel(note.forgottenAt || note.updatedAt)}. Its words are gone from Ensemble.</div>
+    return <div className="py-1.5 text-[12px] text-ink-4">Something was forgotten on {dayLabel(note.forgottenAt || note.updatedAt)}. Its words are gone from Ensemble.</div>
   }
   const waiting = note.status === 'waiting'
   const replaced = note.status === 'replaced'
@@ -208,8 +208,8 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
           aria-label="Project"
           className="h-7 rounded-[8px] bg-surface px-2 text-[12.5px] text-ink shadow-card outline-none"
         >
-          <option value="all">Every project</option>
-          <option value="everywhere">General (every project)</option>
+          <option value="all">All projects</option>
+          <option value="everywhere">For every project</option>
           {scopes.map((s) => (
             <option key={s} value={s}>
               {folderName(s)}
@@ -217,7 +217,7 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
           ))}
         </select>
         <select value={show} onChange={(e) => setShow(e.target.value as ShowState)} aria-label="Which notes" className="h-7 rounded-[8px] bg-surface px-2 text-[12.5px] text-ink shadow-card outline-none">
-          <option value="current">Current notes</option>
+          <option value="current">In use</option>
           <option value="waiting">Waiting for you{counts.waiting ? ` (${counts.waiting})` : ''}</option>
           <option value="retired">Retired{counts.retired ? ` (${counts.retired})` : ''}</option>
           <option value="all">Everything</option>
@@ -227,15 +227,15 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search facts and decisions" aria-label="Search what the team learned" className={cn(inputClass, 'h-7 pl-8 text-[12.5px]')} />
         </label>
       </div>
-      <p className="-mt-2 px-1 text-[12px] text-ink-3">
+      {notes.length > 0 && <p className="-mt-2 text-[12px] text-ink-3">
         {counts.inUse} in use
         {counts.waiting ? ` · ${counts.waiting} waiting for you` : ''}
         {counts.retired ? ` · ${counts.retired} retired` : ''}
         {counts.outOfDate ? ` · ${counts.outOfDate} out of date, recalled last` : ''}
-      </p>
+      </p>}
       {groups.map(([label, list]) => (
         <section key={label}>
-          <h2 className="mb-2 px-1 text-[12px] font-medium text-ink-3">{label}</h2>
+          <h2 className="mb-2 text-[12px] font-medium text-ink-3">{label}</h2>
           <div className="space-y-2.5">
             {list.map((n) => (
               <LearnedEntry key={n.id} note={n} inCore={inCore.has(n.id)} />
@@ -246,7 +246,7 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
       {!shown.length && (
         <div className="flex flex-col items-center rounded-[14px] border border-dashed border-line-2 px-8 py-12 text-center">
           <BookOpen className="size-6 text-ink-4" strokeWidth={1.5} />
-          <div className="mt-3 text-[13.5px] font-medium">{notes.length ? (query ? `Nothing matches "${query}"` : 'Nothing here with this filter') : 'Nothing learned yet'}</div>
+          <div className="mt-3 text-[13.5px] font-medium">{notes.length ? (query ? `Nothing matches "${query}"` : 'Nothing here with this filter') : 'Nothing remembered yet'}</div>
           <p className="mt-1 max-w-[340px] text-[12.5px] leading-relaxed text-ink-3">
             {notes.length
               ? 'Try other words, another project, or Everything.'
