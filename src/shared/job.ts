@@ -117,7 +117,8 @@ export interface Aside {
   how: 'default' | 'set-aside'
   taskId?: string
   itemId: string
-  kind?: 'question' | 'permission' | 'signin'
+  /** 'fork': a choice the team made while it worked, which nobody had to answer. */
+  kind?: 'question' | 'permission' | 'signin' | 'fork'
   /** What there was to choose from. */
   options?: string[]
   /** The person has answered it since. */

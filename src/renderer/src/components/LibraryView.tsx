@@ -53,17 +53,18 @@ export function LibraryView() {
     void api.listImages().then(setImages, () => setImages([]))
   }, [])
 
+  // The same ground as the page that follows, from the first frame; the words only if it takes a moment.
   if (images === null) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 text-[13px] text-ink-3">
-        <Spinner /> Gathering pictures…
+      <div className="page-ground flex h-full items-center justify-center bg-surface-2 text-[13px] text-ink-3">
+        <span className="flex animate-fade-in items-center gap-2 [animation-delay:.4s]" role="status"><Spinner /> Gathering pictures…</span>
       </div>
     )
   }
 
   if (!images.length) {
     return (
-      <div className="flex h-full flex-col items-center justify-center px-8 text-center">
+      <div className="page-ground flex h-full flex-col items-center justify-center bg-surface-2 px-8 text-center">
         <span className="flex size-12 items-center justify-center rounded-[14px] bg-surface-2 text-ink-3 shadow-[inset_0_0_0_1px_var(--line)]">
           <Images className="size-5" strokeWidth={1.75} />
         </span>

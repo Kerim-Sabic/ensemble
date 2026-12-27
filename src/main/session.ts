@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type { Account, AgentState, Chat, HubEvent, Item, PermissionDecision, PermissionLevel, QuestionSpec, RewindPreview } from '@shared/types'
 import type { TurnUsage } from '@shared/usage'
+import { ANSWER_MS, CARRY_ON, LOOK_MS, QUIET_MS } from '@shared/quiet'
 import { SOCIAL_DEADLINE, SOCIAL_NAMES, socialAction, type SocialReview } from '@shared/social'
 import type { SocialHost } from './social'
 import type { ParallelPreview } from '@shared/parallel'
@@ -194,6 +195,8 @@ export interface SessionHost {
   beforeAsk?(session: AgentSession): void
   /** An unattended run's request that can still be answered after a restart (src/main/guard.ts): nobody waits on it. */
   askStands?(requestId: string): boolean
+  /** The access that holds in a chat now. Absent: the chat's own. */
+  levelOf?(chat: Chat): PermissionLevel
   registerAsk(requestId: string, ask: OpenAsk): void
   dropAsk(requestId: string): void
   /** Reports and notes that were waiting when the agent was stopped: kept unread for its next turn, not lost. */
@@ -209,6 +212,8 @@ export interface SessionHost {
    * turn row and added to the task and chat totals. Absent in hosts that keep no account of cost.
    */
   meter?(session: AgentSession, ev: TurnEnd): TurnUsage | undefined
+  /** The agent's conversation was summarised to make room (src/main/saver). */
+  onSummarised?(session: AgentSession, ev: Extract<RuntimeEvent, { type: 'summarised' }>): void
   /** What to add to a turn about what changed since its conversation was last told, or nothing. */
   turnContext?(session: AgentSession): string | undefined
   /** What a program started ahead of time was built from outside the chat: the files it read as it started, the sign-in, settings. */
@@ -354,6 +359,12 @@ export class AgentSession implements RuntimeHost {
   private readonly worked = new WorkClock()
   private underAsk?: Pick<AgentState, 'phase' | 'activity'>
   private liveTools = new Map<string, { activity: string; heartbeat?: number; plan?: boolean }>()
+  /** A silent program (src/shared/quiet.ts): when it was last heard, and what was already done about it. */
+  private heardAt = Date.now()
+  private quietTimer?: NodeJS.Timeout
+  private askingAlive = false
+  private saidQuiet?: Pending
+  private restartedFor?: Pending
   private signalTimer?: NodeJS.Timeout
   /** Media already put on show, by path and when it was written, so a file is shown once per version. */
   private shown = new Set<string>()
@@ -482,7 +493,7 @@ export class AgentSession implements RuntimeHost {
     const worked = asks.length > 0 || tail.some((i) => i.kind === 'assistant' || i.kind === 'thinking' || i.kind === 'tool' || i.kind === 'screen' || i.kind === 'delegate' || i.kind === 'ask' || i.kind === 'outgoing')
     const inputs = this.items.filter((i, index) => i.kind === 'user'
       ? !i.withdrawn && !i.delivery && (index > last || i.awaitingReply)
-      : index > last && i.kind === 'peer')
+      : i.kind === 'peer' && (index > last || i.awaitingReply))
     if (worked || inputs.length) this.unfinished = { worked, inputs, asks }
     this.state = { chatId: chat.id, accountId: account.id, phase: 'idle', queued: 0 }
     this.saver = new Saver(this.file, () => [...this.items, ...this.checkpoint()], SAVE_GAP_MS, { list: () => this.items, more: () => this.checkpoint() })
@@ -519,7 +530,7 @@ export class AgentSession implements RuntimeHost {
   /** Draws a line under work that was cut short, once it has been dealt with. */
   closeTail(): void {
     if (!this.unfinished) return
-    for (const i of this.unfinished.inputs) if (i.kind === 'user') {
+    for (const i of this.unfinished.inputs) if (i.kind === 'user' || i.kind === 'peer') {
       this.changing(i)
       delete i.awaitingReply
     }
@@ -921,6 +932,13 @@ export class AgentSession implements RuntimeHost {
       }
       this.patch(id, { queued: false })
     }
+    // A report given to it is kept as unanswered too: a second close in the middle must not lose what the first one brought back.
+    for (const id of [...next.itemIds, ...(next.about || [])]) {
+      const item = this.byId.get(id)
+      if (item?.kind !== 'peer' || (item.tag !== 'result' && item.tag !== 'message')) continue
+      this.changing(item)
+      item.awaitingReply = true
+    }
     next.cause ??= this.host.causeOf?.(this, next)
     this.lastCause = next.cause
     this.lastStudy = next.study
@@ -1012,7 +1030,7 @@ export class AgentSession implements RuntimeHost {
         this.setState({ phase: 'starting', activity: 'Waking up', model: undefined, requestedModel: undefined, requestedEffort: undefined })
         this.runtime = this.host.buildRuntime(this, next.run)
         this.spec = spec
-        this.builtAt = this.chat.permission
+        this.builtAt = this.level
         this.beforeLight = null
       }
       if (next.liveEffort) {
@@ -1068,6 +1086,9 @@ export class AgentSession implements RuntimeHost {
         nativeClips: video ? clips : undefined,
         audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
       this.joinWaiting()
+      this.heardAt = Date.now()
+      this.quietTimer ??= setInterval(() => void this.lookAtSilence(), LOOK_MS)
+      this.quietTimer.unref?.()
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
@@ -1094,7 +1115,7 @@ export class AgentSession implements RuntimeHost {
   /** What a program started ahead of time was built from. A change to any of it and it is not used. */
   private warmKey(): string {
     const { chat, account } = this
-    return JSON.stringify([chat.cwd, chat.permission, chat.leadId, chat.ultra, chat.worktrees, account.model, account.effort, account.configDir, chat.sessions[account.id]?.providerSessionId, this.host.warmStamp?.(this)])
+    return JSON.stringify([chat.cwd, this.level, chat.leadId, chat.ultra, chat.worktrees, account.model, account.effort, account.configDir, chat.sessions[account.id]?.providerSessionId, this.host.warmStamp?.(this)])
   }
 
   /** A program with the full briefing is here to carry the next message: left by a turn, or started while typing. */
@@ -1128,7 +1149,7 @@ export class AgentSession implements RuntimeHost {
       this.stale = false
       this.runtime = this.host.buildRuntime(this, shape.run)
       this.spec = spec
-      this.builtAt = this.chat.permission
+      this.builtAt = this.level
       this.beforeLight = null
       this.warm = this.warmKey()
       this.runtime.prepare?.()
@@ -1199,6 +1220,11 @@ export class AgentSession implements RuntimeHost {
   /** Whether a report that comes while this agent works can be read in that same reply without cutting anything short. */
   get readsAtStep(): boolean {
     return this.runtime ? this.takesNotes && this.runtime.steersAtStep === true : this.account.provider === 'claude'
+  }
+
+  /** With which access it works now: the chat's, or less while a job began with less (src/main/engine). */
+  get level(): PermissionLevel {
+    return this.host.levelOf?.(this.chat) ?? this.chat.permission
   }
 
   /** A step is under way: words put in now may cut it short. */
@@ -1557,8 +1583,8 @@ export class AgentSession implements RuntimeHost {
    * next turn runs at the new level for certain and never keeps a level the user lowered.
    */
   async setPermission(): Promise<void> {
-    if (this.current && this.runtime && this.builtAt !== this.chat.permission) this.stale = true
-    await this.runtime?.setPermission(this.chat.permission)
+    if (this.current && this.runtime && this.builtAt !== this.level) this.stale = true
+    await this.runtime?.setPermission(this.level)
   }
 
   /** The permission level of the running process, or null when none is running. */
@@ -1604,7 +1630,7 @@ export class AgentSession implements RuntimeHost {
     if (!this.runtime) {
       this.runtime = this.host.buildRuntime(this)
       this.spec = specKey()
-      this.builtAt = this.chat.permission
+      this.builtAt = this.level
     }
     const runtime = this.runtime
     if (!runtime.rewind) return cannotRestore(`${this.account.name} cannot undo file changes.`)
@@ -1644,6 +1670,7 @@ export class AgentSession implements RuntimeHost {
     this.stoppingDone?.()
     clearTimeout(this.signalTimer)
     this.signalTimer = undefined
+    clearInterval(this.quietTimer)
     this.abandonPreparation()
     if (this.idleTimer) clearTimeout(this.idleTimer)
     // The program goes first: what it says on the way out (a native review's checkpoint) is then saved with the rest.
@@ -1677,9 +1704,54 @@ export class AgentSession implements RuntimeHost {
     this.dispose()
   }
 
+  /**
+   * A turn that has been silent for a long time, with no command running and nothing asked of the person: the
+   * program is asked whether it still answers. If it does, it is left to go on and the person is told once. If it
+   * does not, it is started again in the same turn, once; a second time, the turn is ended.
+   */
+  async lookAtSilence(now = Date.now()): Promise<void> {
+    const cur = this.current
+    if (!cur) return
+    if (this.ended || this.preparing || this.stopping || this.openAsks.size || this.liveTools.size || this.jobs.length || this.state.phase === 'waiting') {
+      this.heardAt = now
+      return
+    }
+    const runtime = this.runtime
+    if (!runtime?.answers || this.askingAlive || now - this.heardAt < QUIET_MS) return
+    const since = this.heardAt
+    this.askingAlive = true
+    const answered = await runtime.answers(ANSWER_MS).catch(() => undefined)
+    this.askingAlive = false
+    if (this.current !== cur || this.runtime !== runtime || this.heardAt !== since || this.ended || this.stopping) return
+    const say = (level: 'info' | 'warn', text: string): void => this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level, text })
+    const minutes = Math.round((now - since) / 60_000)
+    if (answered !== false) {
+      if (answered && this.saidQuiet !== cur) say('info', `Nothing heard from ${this.account.name} for ${minutes} minutes. Its program still answers, so it is left to go on. Stop ends the wait.`)
+      this.saidQuiet = cur
+      return
+    }
+    if (this.restartedFor === cur) {
+      say('warn', `${this.account.name}’s program stopped answering again, so the reply was ended. Send “carry on” to try once more.`)
+      this.settleStopped(cur)
+      return
+    }
+    this.restartedFor = cur
+    this.runtime = null
+    try { runtime.dispose() } catch { /* it may already be gone */ }
+    say('warn', `${this.account.name}’s program stopped answering. It was started again and carries on.`)
+    try {
+      this.runtime = this.host.buildRuntime(this, cur.run)
+      this.heardAt = Date.now()
+      this.runtime.send({ text: CARRY_ON, origin: cur.origin })
+    } catch (e) {
+      this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
+    }
+  }
+
   // ----- RuntimeHost -----
 
   emit(ev: RuntimeEvent): void {
+    this.heardAt = Date.now()
     // Activity with no turn under way is from a program that already ended (or was stopped): it is not
     // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
     // A study still hears what its helpers do after the reply that started them (src/main/live-study.ts).
@@ -1878,6 +1950,10 @@ export class AgentSession implements RuntimeHost {
         this.setState({ context: { used: ev.used, max: ev.max } })
         return
 
+      case 'summarised':
+        this.host.onSummarised?.(this, ev)
+        return
+
       case 'suggestion':
         if (!this.current) this.setState({ suggestion: ev.text })
         return
@@ -1952,9 +2028,9 @@ export class AgentSession implements RuntimeHost {
         if (this.host.meter) ev.usage = this.host.meter(this, ev)
         this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model, requestedEffort: ev.requestedEffort, inputIds: pending?.itemIds, ...(pending?.eased && ev.status === 'done' && retry === null ? { eased: pending.eased } : {}) })
         // Commit the closing row and its consumed inputs in the same snapshot.
-        for (const id of pending?.itemIds || []) {
+        for (const id of [...(pending?.itemIds || []), ...(pending?.about || [])]) {
           const item = this.byId.get(id)
-          if (item?.kind === 'user') {
+          if (item?.kind === 'user' || item?.kind === 'peer') {
             this.changing(item)
             delete item.awaitingReply
           }
@@ -1963,6 +2039,8 @@ export class AgentSession implements RuntimeHost {
         this.unfinished = null
         this.saver.now()
         this.current = null
+        clearInterval(this.quietTimer)
+        this.quietTimer = undefined
         this.setState({
           phase: failed ? 'error' : 'idle',
           activity: undefined,
@@ -2169,7 +2247,7 @@ export class AgentSession implements RuntimeHost {
   askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }> {
     if (this.refusesWork) return Promise.resolve({ decision: 'deny', note: 'The person stopped this work.' })
     // Full access: nothing waits for the person. The step is decided now and logged instead.
-    const auto = this.chat.permission === 'full' && !ask.personOnly ? this.host.decideForYou?.(this, ask) : null
+    const auto = this.level === 'full' && !ask.personOnly ? this.host.decideForYou?.(this, ask) : null
     if (auto) return auto
     const requestId = uid('p')
     const itemId = uid('q')

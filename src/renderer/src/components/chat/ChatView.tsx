@@ -4,6 +4,7 @@ import { LiveDock } from '../live/Dock'
 import { WorkBar } from './WorkBar'
 import { StudyLine } from './StudyLine'
 import { agentKey, focusOf, leadOf, useStore, useTeam, type View } from '@/store'
+import { useStage } from '../stage/state'
 import { showsWork } from '@/lib/stage'
 import { accentVars, api, cn } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../ui'
@@ -11,6 +12,7 @@ import { Orb } from '../Orb'
 import { Inspector } from '../Inspector'
 import { Transcript } from './Transcript'
 import { Composer } from './Composer'
+import { JobLine } from '../job/JobLine'
 import { AutoBar } from './AutoBar'
 import { NetworkStrip, UltraEdge, UltraMark } from '../ultra/Ultra'
 import { OverflowChip, usePhases, working } from '../ultra/Team'
@@ -19,7 +21,7 @@ import { AnimatePresence } from 'motion/react'
 import { BrainPanel } from '../brain/BrainView'
 import { useBrainMode } from '../brain/hooks'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
-import { EmptyState, Shortcuts } from '../home/Home'
+import { EmptyState, Front, Shortcuts, useFront } from '../home/Home'
 import './launchpad.css'
 
 
@@ -52,6 +54,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
   const ultra = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.ultra)
   const focused = team.find((a) => a.id === focusId)
   const phases = usePhases(chatId, team)
+  const calm = useStage((s) => s.calm)
   const [rowRef, rowWidth] = useMeasured<HTMLDivElement>()
   // Who finished something you have not looked at, as one string: the tabs redraw when that changes, not on every event.
   const newSig = useStore((s) => (chatId ? team.filter((a) => s.unread[agentKey(chatId, a.id)]).map((a) => a.id).join('|') : ''))
@@ -60,8 +63,9 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
   const dots = useMemo(() => new Set([...news, ...team.filter((a) => working(phases.get(a.id))).map((a) => a.id)]), [news, team, phases])
   // The lead and the agents that matter now get tabs, as many as fit; the rest share one chip.
   const { shown, hidden } = useMemo(
-    () => fitTabs(team, rowWidth, { leadId, focusId, phases, dots }),
-    [team, rowWidth, leadId, focusId, phases, dots],
+    // While the bench beside it says who does what, the others share the one chip.
+    () => fitTabs(team, calm ? Math.min(rowWidth, 170) : rowWidth, { leadId, focusId, phases, dots }),
+    [team, rowWidth, calm, leadId, focusId, phases, dots],
   )
 
   if (!team.length) return null
@@ -113,7 +117,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
           align="end"
           width={248}
           trigger={
-            <button aria-label={`${focused.name} options`} className="no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+            <button data-steps-back aria-label={`${focused.name} options`} className="no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
               <SlidersHorizontal className="size-[15px]" />
             </button>
           }
@@ -170,6 +174,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
 const Tabs = memo(AgentTabs)
 const Strip = memo(NetworkStrip)
 const Bar = memo(AutoBar)
+const Job = memo(JobLine)
 const Box = memo(Composer)
 const Panel = memo(Inspector)
 
@@ -183,6 +188,14 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
   const setFocus = useStore((s) => s.setFocus)
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
+  // Handed over, one line says how it goes; the goal behind it says it a second time only when it stands still.
+  const handed = useStore((s) => {
+    const job = chatId ? s.jobs[chatId] : null
+    const goal = s.chats.find((c) => c.id === chatId)?.goal?.status
+    return !!job?.away && (job.state === 'ready' ? goal === 'met' : job.state !== 'paused' && goal === 'active')
+  })
+  const front = useFront()
+  const calm = useStage((s) => s.calm)
   const inspector = useStore((s) => s.settings.inspector)
   const wide = useWide(1180)
   // Beside the stage there is no room for a third column, and what the panel says is on the stage.
@@ -194,14 +207,15 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
         {chatId && <Tabs canInspect={wide && !beside} />}
         {chatId && ultra && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
-        <div className={chatId ? 'contents' : 'launchpad calm'}>
-          {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : <EmptyState />}
-          {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
+        <div className={chatId ? 'contents' : cn('launchpad calm', front && 'front')}>
+          {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop /> : front ? <Front /> : <EmptyState />}
+          {chatId && <Job key={'job' + chatId} chatId={chatId} />}
+          {chatId && <Bar chatId={chatId} hideGoal={brain.on || handed} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
-          {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside)} />}
+          {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside) || calm} />}
           <Box />
-          {!chatId && <Shortcuts />}
+          {!chatId && <Shortcuts front={front} />}
         </div>
       </div>
       {showPanel && chatId && <Panel chatId={chatId} />}

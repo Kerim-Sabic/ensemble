@@ -73,6 +73,8 @@ export class Away implements AwayPart {
   private still = new Map<string, number>()
   private soon = new Set<string>()
   private going = new Set<string>()
+  /** Went on after a restart since the app was opened. */
+  private resumed = new Set<string>()
   /** A refusal or a dead end, until the person or a new reply changes it, by job. */
   private stuck = new Map<string, Waits>()
   /** Finished steps since they were last noted, by chat. */
@@ -209,7 +211,7 @@ export class Away implements AwayPart {
     try {
       const may = this.engine.may(id)
       if (typeof may === 'string') return void this.jobs.go(id, 'paused', 'engine', { why: `${may} Look at it, then press Resume.` })
-      const crash = !pressed && (this.ended === 'crashed' || this.ended === 'computer')
+      const crash = !pressed && this.ended === 'crashed'
       const step = job.did || 0
       const last = job.starts.slice(-3)
       if (crash && last.length === 3 && last.every((s) => s.step === step && s.crash)) {
@@ -227,6 +229,7 @@ export class Away implements AwayPart {
       if (this.jobs.get(id)?.state !== 'working') return
       const lead = this.host.lead(chat)
       if (lead && !pressed) this.host.notice({ chatId: chat.id, agentId: lead.id }, line)
+      this.resumed.add(id)
       const said = await this.host.resume(chat.id, this.jobs.get(id)!.tasks, pressed)
       if (said) this.stuck.set(id, { on: 'person', what: said })
     } catch (e) {
@@ -293,6 +296,8 @@ export class Away implements AwayPart {
     }
     if (Date.now() - since < pace.wait(STILL)) return
     this.still.delete(id)
+    // A report that came in just before the app ended is read before anything is called finished.
+    if (f.unread && this.resumed.has(id)) return this.host.takeUp(chat)
     const r = this.jobs.go(id, 'ready', 'engine', { open: { tasks: 0, runs, repairs: f.repairing } })
     if (!r.ok) return wait({ on: 'person', what: r.why })
     this.outages.delete(id)

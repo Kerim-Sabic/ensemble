@@ -22,6 +22,8 @@ export interface LedgerRow {
   ms?: number
   /** Requests to the model in the turn, when the provider says (the price of some models depends on the size of each). */
   steps?: number
+  /** What the turn did to the agent's conversation, when the provider says (src/shared/saver.ts). */
+  ctx?: import('./saver').TurnContext
   /**
    * 'history': not a turn the app recorded, but an hour of requests read from the programs' own
    * session files (src/main/spend-history.ts). `requests` says how many. Never counted as a turn.

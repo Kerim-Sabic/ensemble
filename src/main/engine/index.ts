@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { isOver, jobView, lowerLevel, mayStart, rightsNow, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
+import { isOver, jobView, lowerLevel, mayStart, rightsNow, type Aside, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
 import type { Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
 import type { Account, Chat, PermissionLevel, Task } from '@shared/types'
@@ -102,6 +102,12 @@ export class Engine {
     if (this.on && !this.closed) this.away?.goal(chat)
   }
 
+  /** Something was decided for the person: it joins the list of the chat's job. True once it is written down. */
+  aside(chatId: string, aside: Aside): boolean {
+    const job = this.jobFor(chatId)
+    return !!job && this.jobs.set(job.id, { asides: [...job.asides.filter((a) => a.itemId !== aside.itemId), aside] }).ok
+  }
+
   asked(chatId: string): void {
     if (this.on && !this.closed) this.away?.asked(chatId)
   }
@@ -121,6 +127,7 @@ export class Engine {
     if (!more && !joins) return
     const text = [more ? `You changed the access from “${PERMISSION_LABELS[job.rights.permission]}” to “${PERMISSION_LABELS[now.permission]}”.` : '', joins ? `You let ${this.host.account(id!)?.name || 'another account'} work on it.` : ''].filter(Boolean).join(' ')
     this.jobs.raise(job.id, { ...job.rights, permission: more ? now.permission : job.rights.permission, accounts: joins ? [...job.rights.accounts, id!] : job.rights.accounts }, text)
+    this.host.relevel(chatId)
   }
 
   /** The computer woke from sleep. */
@@ -165,6 +172,12 @@ export class Engine {
     if (!job || !chat) return 'There is no such job.'
     if (!mayStart(job.state)) return job.why || (job.state === 'paused' ? 'This job is paused.' : 'This job is over.')
     return rightsNow(job.rights, this.host.rights(chat))
+  }
+
+  /** With which access agents work in a chat: the chat's, or what its job began with when that is less. */
+  level(chat: Chat): PermissionLevel {
+    const job = this.jobOf(chat.id)
+    return job ? lowerLevel(job.rights.permission, chat.permission) : chat.permission
   }
 
   /** Whether an account may be brought into the chat's work by the app. The person can always do it themselves. */
@@ -353,7 +366,13 @@ export class Engine {
         await this.jobs.sure(job.id)
         return { ok: true, value: undefined }
       }),
-    jobTake: (id) => this.press(id, (job) => this.join?.take(job)),
+    jobTake: (id) =>
+      this.press(id, (job) => {
+        if (this.join && job.result) return this.join.take(job)
+        // Nothing to bring in: the work was done where the person works.
+        const r = this.jobs.go(job.id, 'taken', 'person')
+        return r.ok ? { ok: true, value: undefined } : r
+      }),
     jobSetPoint: (id, point) => this.press(id, (job) => (isOver(job.state) ? { ok: false, why: 'This job is over.' } : this.proof?.setPoint(job, point || {}))),
     jobAnswer: (id, itemId, answer) => this.press(id, (job) => this.away?.answer(job, String(itemId), String(answer))),
     runStop: async (id) => this.runs?.stop(String(id)) ?? WAIT,

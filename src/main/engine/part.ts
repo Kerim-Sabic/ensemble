@@ -33,6 +33,8 @@ export interface ChatNow {
   repairing: boolean
   /** Work the last close cut short has not gone on. */
   cut: boolean
+  /** The lead has something it was left and has not read, and nothing brings it to them by itself. */
+  unread: boolean
   /** How the lead's last reply ended. */
   last?: 'done' | 'interrupted' | 'error'
   error?: string
@@ -56,6 +58,8 @@ export interface EngineHost {
   cut(chat: Chat): string[]
   /** How many agents are at work, over all chats. */
   atWork(): number
+  /** Whether the agent is in the middle of a reply. */
+  busy(who: Who): boolean
 
   /**
    * Wakes an agent, or lines it up behind the reply under way. With `taskId` the reply belongs to that task, which
@@ -68,6 +72,11 @@ export interface EngineHost {
   ask(who: Who, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string }>
   /** Set in a chat nobody is watching: every command goes through its `check` first, as a shell does. */
   gate(who: Who): ToolGate | undefined
+  /**
+   * What a command would really touch, before it runs: a sentence when it may not. The person may be asked for it
+   * (src/shared/reach.ts).
+   */
+  reach?(who: Who, command: string, cwd: string): Promise<string | null | undefined>
   /** What the agent's row says it waits for, and since when, or nothing. */
   waitsFor(who: Who, what: { what: string; since: number }[]): void
   /** The agent's running program, for what only it can do (Codex's `command/exec`). */
@@ -110,12 +119,16 @@ export interface EngineHost {
 
   // Going on, and the person who left (resume.ts).
   now(chat: Chat): ChatNow
+  /** The access changed: the programs that run are told. */
+  relevel(chatId: string): void
   /** The app's own "restart to update" ended it last time. */
   updating(): boolean
   /** The computer was started after this moment. */
   bootedAfter(at: number): boolean
   /** Picks up what the last close cut short of these tasks, and a goal. Words: it needs the person. */
   resume(chatId: string, tasks: string[], pressed: boolean): Promise<string>
+  /** The lead goes on, with what it had not read yet. */
+  takeUp(chat: Chat): void
   /** Timers that fell due while the computer slept. */
   overdue(): void
   /** What waits for allowance or a provider in a chat that was stopped is not sent any more. */

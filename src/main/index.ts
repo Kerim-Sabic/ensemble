@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
-import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
+import type { Attachment, BraveStatus, HubEvent, UpdateStatus, UpdateWait, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
@@ -18,6 +18,8 @@ import { projectSignals } from './project-signals'
 import { textThen, thingThen } from './undo/thing'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
 import { drawLook } from './preview/look'
+import { draggable } from './drag-out'
+import { chimeFor, taskbarProgress } from '@shared/details'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -53,6 +55,8 @@ import { operatorHandlers } from './operator/ipc'
 import { packagedSelfTest, selfTestTarget } from './selftest'
 import { pageShows, startCheck } from './start-check'
 import { HeldBack, makeReady, opened, tidy } from './update-ready'
+import { QuietRestart } from './update-quiet'
+import { withRoom, type RoomKeeper } from './update-room'
 
 // `__dirname` is supplied by the bundler for the ESM build.
 
@@ -143,6 +147,8 @@ const skipped = new Set<string>()
 
 // Which agents are mid-turn, so the taskbar button can show the team is working.
 const working = new Set<string>()
+/** When the work now under way began: the taskbar counts the tasks of this stretch only. */
+let workingSince = 0
 
 const send = (ev: HubEvent): void => {
   if (ev.type === 'agent') {
@@ -150,8 +156,10 @@ const send = (ev: HubEvent): void => {
     const before = working.size
     if (ev.state.phase === 'idle' || ev.state.phase === 'error') working.delete(key)
     else working.add(key)
+    if (before === 0 && working.size) workingSince = Date.now()
     if ((before === 0) !== (working.size === 0)) showActivity()
   }
+  if (ev.type === 'task' && working.size) showProgress()
   if (ev.type === 'job' || ev.type === 'run') showActivity()
   toWindow('hub', ev)
   quick.event(ev)
@@ -205,9 +213,19 @@ function showActivity(): void {
     awake = null
   }
   if (!win || win.isDestroyed()) return
-  // An indeterminate bar on the taskbar button while anyone is working.
-  win.setProgressBar(working.size ? 2 : -1, { mode: working.size ? 'indeterminate' : 'none' })
+  showProgress()
   tray?.setToolTip(working.size ? `Ensemble · ${working.size} working` : 'Ensemble')
+}
+
+/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work. */
+function showProgress(): void {
+  if (!win || win.isDestroyed()) return
+  if (!working.size) return win.setProgressBar(-1, { mode: 'none' })
+  const chats = [...new Set([...working].map((k) => k.slice(0, k.indexOf(':'))))]
+  const share = taskbarProgress(chats.flatMap((id) => hub?.tasksOf(id) || []), workingSince)
+  if (process.env.ENSEMBLE_SCRIPT) console.log('[script]', `taskbar ${share === null ? 'working' : Math.round(share * 100) + '%'}`)
+  if (share === null) win.setProgressBar(2, { mode: 'indeterminate' })
+  else win.setProgressBar(share, { mode: 'normal' })
 }
 
 function reveal(): void {
@@ -713,7 +731,7 @@ function registerIpc(): void {
     })),
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
-    bootstrap: () => ({ ...hub.bootstrap(), update: updateStatus }),
+    bootstrap: () => ({ ...hub.bootstrap(), update: updateSaid() }),
     checkUpdates: () => beginUpdates?.()?.check(),
     switchDemo: (on: boolean) => switchDemo(!!on),
     updateSettings: (patch: Partial<Settings>) => {
@@ -852,6 +870,7 @@ function registerIpc(): void {
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
     homeFacts: (cwd: string, recent?: string[]) => hub.next.home(String(cwd || ''), Array.isArray(recent) ? recent.map(String).slice(0, 12) : []),
+    things: (ids?: string[]) => hub.things.of(Array.isArray(ids) ? ids.map(String) : undefined),
     dismissNextStep: (id: string) => hub.next.dismiss(String(id || '')),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
     olderClips: async (chatId: string, noticeId: string) => hub.olderClips(String(chatId), String(noticeId)),
@@ -1072,7 +1091,11 @@ function registerIpc(): void {
       drawWindowButtons()
     },
     presentLaunch: (active: boolean) => presentScene(active === true),
-    installUpdate: () => updates?.install(),
+    installUpdate: (when?: 'now' | 'quiet' | 'stay') => {
+      if (when === 'quiet') return void (updateStatus?.state === 'ready' && quietRestart.ask())
+      quietRestart.forget()
+      return when === 'stay' ? undefined : updates?.install()
+    },
     openExternal: async (url: string) => {
       if (/^https?:\/\//.test(url)) await shell.openExternal(url)
     },
@@ -1127,6 +1150,24 @@ let updates: ReturnType<typeof startUpdateChecks> | undefined
 /** Starts the checks, once. They begin a moment after the window: their library takes a while to read, and the first look for a new version is 20 seconds away anyway. */
 let beginUpdates: (() => typeof updates) | undefined
 let updateStatus: UpdateStatus | undefined
+/** What the window is told of it: with what a restart at the next quiet moment waits for. */
+let updateWait: UpdateWait | null = null
+const updateSaid = (): UpdateStatus | undefined => (updateStatus?.state === 'ready' && updateWait ? { ...updateStatus, wait: updateWait } : updateStatus)
+/** "When the team is done" (update-quiet.ts). */
+const quietRestart = new QuietRestart({
+  now: () => ({ ...hub.underWayNow(), idle: powerMonitor.getSystemIdleTime() * 1000 }),
+  ready: () => updateStatus?.state === 'ready',
+  restart: () => {
+    note('update', 'nothing is at work: restarting into the new version, as asked')
+    return updates?.install()
+  },
+  show: (wait) => {
+    updateWait = wait
+    const said = updateSaid()
+    if (said) send({ type: 'update', ...said })
+  },
+  log: (error) => note('update', error),
+})
 /** Whether this start has told the installer that it opened. */
 let settled = false
 
@@ -1170,11 +1211,12 @@ function startUpdates(): void {
     verify: policy.verify ? info => checkDownloaded(UPDATE_PUBLIC_KEY, info) : undefined,
     ready: INSTALLED ? async info => {
       await tidied
+      let free = (): void => {}
       return makeReady({
         installer: info.downloadedFile, version: info.version, dir: INSTALLED,
-        room: async () => !(await room(info.downloadedFile)), log: what => note('update', what),
+        room: () => withRoom((hub as { storage?: RoomKeeper }).storage, () => room(info.downloadedFile), `getting Ensemble ${info.version} ready`, room => { free = room }), log: what => note('update', what),
         fs: originalFs, argv: process.argv,
-      })
+      }).finally(() => free())
     } : undefined,
     held,
     room: process.platform === 'win32' ? room : undefined,
@@ -1182,7 +1224,9 @@ function startUpdates(): void {
     current: () => send({ type: 'toast', level: 'info', text: 'Ensemble ' + app.getVersion() + ' is up to date.' }),
     show: status => {
       updateStatus = status
-      send({ type: 'update', ...status })
+      // A look at the feed in between, or a newer version on its way, leaves the person's wish as it is.
+      if (status.state === 'failed' || status.state === 'installing') quietRestart.forget()
+      send({ type: 'update', ...updateSaid()! })
     },
   })
   // On a clock of its own, whatever becomes of the window: a version whose window is broken must still find the next one.
@@ -1192,7 +1236,10 @@ function startUpdates(): void {
 function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {
   if (quick.told(target.chatId)) return
   if (!Notification.isSupported() || HIDDEN) return
-  const n = new Notification({ title, body, silent: false })
+  // Our own soft sound, played by the window, in place of the system's; with sounds off the notice is silent.
+  const soft = !!win && !win.isDestroyed()
+  const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false })
+  if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', chimeFor(title))
   n.on('click', () => {
     if (!win) return
     reveal()
@@ -1214,6 +1261,17 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       if (child.reason !== 'clean-exit' && !quitting) note('child', { type: child.type, reason: child.reason, code: child.exitCode })
     })
   }
+  // A result dragged out of the window: the system takes the drag over, with a copy of the file, never a move.
+  ipcMain.on('drag-out', (e, named: unknown) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return
+    const file = draggable(named)
+    if (!file) return
+    const picture = IMAGE_EXT.test(file) ? nativeImage.createFromPath(file) : null
+    const icon = picture && !picture.isEmpty() ? picture.resize({ width: 96, quality: 'good' }) : nativeImage.createFromPath(ICON).resize({ width: 48, quality: 'best' })
+    // A step script has no hand on the mouse: a real drag would hold the app until somebody pressed it.
+    if (process.env.ENSEMBLE_SCRIPT) return console.log('[script]', `drag ${file}`)
+    e.sender.startDrag({ file, icon })
+  })
   ipcMain.on('frame-seen', (_e, key: string) => {
     unseen.delete(key)
     // A picture was held back while the last one was being drawn: send the current one now.
