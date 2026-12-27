@@ -3,8 +3,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import type { FindAnswer } from '@shared/find'
-import { Finder, type FindWorld } from './engine'
+import type { FindAnswer, OwnDoc } from '@shared/find'
+import { Finder, type FindChat, type FindWorld } from './engine'
 import type { FromFind, ToFind } from './worker'
 
 const REST_MS = 4 * 60_000
@@ -120,5 +120,76 @@ export class Find {
     w.on('error', (e) => { this.opts.log?.(`Search stopped: ${e.message}`); lost() })
     w.on('exit', lost)
     return w
+  }
+}
+
+export interface DeskHost {
+  dataDir: string
+  worker: boolean
+  chats(): FindChat[]
+  names(root: string): Promise<string[]>
+  /** What was said a moment ago goes into the index of the chats. */
+  fresh(): Promise<void>
+  notes(): string | null
+  papers(): string | null
+  /** A folder's documents are read from now on, beside the app. */
+  read(root: string): void
+  log?(line: string): void
+}
+/** Files are found by name in the projects of late. */
+const PROJECTS = 6
+/** What takes longer than this joins later: the first letters find what is there. */
+const SOON_MS = 220
+
+/** The search as the window asks for it: opened with Ctrl+K, then asked with every letter. */
+export class FindDesk {
+  readonly find: Find
+  private own: OwnDoc[] = []
+  private here = ''
+  private turn = 0
+  private late = false
+  private asked = new Set<string>()
+
+  constructor(private host: DeskHost) {
+    this.find = new Find({ dataDir: host.dataDir, worker: host.worker, log: host.log })
+  }
+
+  /** `own`: the window's commands and settings, as words. `chatId`: the chat on screen, whose project comes first. */
+  async open(own: OwnDoc[], chatId?: string | null): Promise<void> {
+    const turn = ++this.turn, { host } = this
+    this.own = own
+    const chats = host.chats()
+    this.here = chats.find((c) => c.id === chatId)?.cwd || ''
+    const roots = [...new Set([this.here, ...[...chats].sort((a, b) => b.at - a.at).map((c) => c.cwd)].filter(Boolean))].slice(0, PROJECTS)
+    const files: FindWorld['files'] = []
+    const all = Promise.all([host.fresh().catch(() => undefined), ...roots.map((root) => host.names(root).then((names) => { files.push({ root, names }) }, () => undefined))]).then(() => true)
+    const know = (): Promise<void> => this.find.know({ chats: host.chats(), files: [...files], own, notes: host.notes(), papers: host.papers() })
+    const whole = await Promise.race([all, new Promise<false>((r) => { setTimeout(() => r(false), SOON_MS) })])
+    if (turn !== this.turn) return
+    this.late = !whole
+    if (!whole) void all.then(async () => { if (turn === this.turn) { await know(); this.late = false } }).catch(() => { this.late = false })
+    await know()
+  }
+
+  async ask(typed: string, chatId?: string | null): Promise<FindAnswer | null> {
+    // The box was open so long that everything was put away.
+    if (!this.find.awake) await this.open(this.own, chatId)
+    if (typed.trim().length > 2 && this.here && !this.asked.has(this.here)) {
+      this.asked.add(this.here)
+      this.host.read(this.here)
+    }
+    const a = await this.find.find(typed)
+    return a && this.late ? { ...a, reading: true } : a
+  }
+
+  /** Words were taken out of the chats: what was read from them goes too. */
+  forget(): void {
+    this.close()
+    try { fs.rmSync(path.join(this.host.dataDir, 'cortex', 'made-before.json'), { force: true }) } catch { /* read again anyway */ }
+  }
+
+  close(): void {
+    this.turn++
+    this.find.close()
   }
 }

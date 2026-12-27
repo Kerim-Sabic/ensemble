@@ -252,6 +252,9 @@ export function score(kind: FindKind, met: ArrayLike<number>, weights: readonly 
 /** Settings are found by other words for the same thing too (settings/find.ts, in the window): that counts here as well. `n`: its place there. */
 export const settingScore = (n: number, every: boolean): number => (every ? 0.8 - n * 0.05 : 0.3 - n * 0.05)
 
+/** So many are shown as the best ones. */
+export const BEST = 6
+
 /** Everything in one order: what the engine found and what the window knows itself. */
 export function together(found: readonly FindHit[], settings: readonly { key: string; title: string; all: boolean }[], most = 24): FindHit[] {
   const by = new Map(found.map((h) => [h.key, h]))
@@ -260,13 +263,19 @@ export function together(found: readonly FindHit[], settings: readonly { key: st
     if (!had) by.set(s.key, { key: s.key, kind: 'set', title: s.title, marks: [], score: now })
     else if (had.score < now) by.set(s.key, { ...had, score: now })
   })
-  const list = [...by.values()].sort((a, b) => b.score - a.score || (b.at || 0) - (a.at || 0))
+  const all = [...by.values()].sort((a, b) => b.score - a.score || (b.at || 0) - (a.at || 0))
+  // A chat whose name says nothing of it is there already with what was said or made in it.
+  const told = new Set<string>()
+  const list = all.filter((h) => {
+    if (h.kind === 'chat' && !h.marks.length && told.has(h.chatId!)) return false
+    if (h.kind !== 'chat' && h.chatId) told.add(h.chatId)
+    return true
+  })
   const top = list[0]?.score || 0
-  // Far below the best there is only chance.
-  return list.filter((h) => h.score > top * 0.42).slice(0, most)
+  // Far below the best there is only chance; after the first few it takes more to be worth reading.
+  return list.filter((h, i) => h.score > top * (i < BEST ? 0.42 : 0.64)).slice(0, most)
 }
 
-export const BEST = 6
 const GROUPS: { name: string; kinds: FindKind[] }[] = [{ name: 'Chats', kinds: ['chat', 'said'] }, { name: 'Made, notes and files', kinds: ['made', 'note', 'doc', 'file'] }, { name: 'Settings and commands', kinds: ['set', 'cmd'] }]
 /** The best ones first, whatever they are; what follows under at most three names. */
 export function groups(hits: readonly FindHit[]): { name: string; hits: FindHit[] }[] {

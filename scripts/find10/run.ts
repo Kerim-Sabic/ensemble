@@ -32,7 +32,7 @@ const ask = async (q: string): Promise<ReturnType<typeof together>> => {
 }
 let good = 0, first = 0
 if (process.argv[2] === 'try') {
-  for (const q of process.argv.slice(4)) { console.log(`\n${q}`); for (const h of (await ask(q)).slice(0, 5)) console.log(`   ${h.score.toFixed(3)} ${h.key}  ${h.title}${h.where ? ` [${h.where}]` : ''}${h.text ? `  "${h.text.slice(0, 80)}"` : ''}`) }
+  for (const q of process.argv.slice(4)) { console.log(`\n${q}`); for (const h of (await ask(q)).slice(0, +(process.env.N || 5))) console.log(`   ${h.score.toFixed(3)} ${h.key}  ${h.title}${h.where ? ` [${h.where}]` : ''}${h.text ? `  "${h.text.slice(0, 80)}"` : ''}`) }
   process.exit(0)
 }
 const searches = which === 'final' ? final : build

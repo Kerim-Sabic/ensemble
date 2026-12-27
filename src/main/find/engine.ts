@@ -142,6 +142,8 @@ interface Doc {
   made?: MadeOne
   root?: string
   path?: string
+  /** The words of its title. */
+  says?: string[]
 }
 /** The words of everything but long texts, and which docs have them, how prominently. */
 class Shelf {
@@ -159,6 +161,9 @@ class Shelf {
   }
   of(w: string): Map<number, number> | undefined { return this.posts.get(w) }
 }
+
+/** Something that fits; what is drawn of it is worked out for the few that are shown. */
+interface Found { score: number; at: number; hit?: FindHit; doc?: Doc }
 
 /** The words asked for, by the word they stand as: which ask, how surely. */
 type Meant = Map<string, [ask: number, q: number][]>
@@ -206,8 +211,9 @@ function part(text: string, from: number, most = 190): string {
 
 const RANK = 260
 const PER_ASK = 90
+const KEPT = 3000
 
-interface Row { id: number; text: string; title: string; name?: string; chat?: string; account?: string; item?: string; user?: boolean; at?: number; path?: string; place?: Place }
+interface Row { words: Word[]; id: number; text: string; title: string; name?: string; chat?: string; account?: string; item?: string; user?: boolean; at?: number; path?: string; place?: Place }
 /** One of the app's indexes, opened to read. */
 class Source {
   readonly db: DatabaseSync
@@ -246,11 +252,23 @@ class Source {
     const rows = when && this.within ? this.within.all(expr, when[0], when[1], most) : this.match.all(expr, most)
     return (rows as { id: number }[]).map((r) => r.id)
   }
+  /** The next letter mostly asks for the same rows: they are kept, taken apart into words, until something is written. */
+  private rows = new Map<number, Row>()
   read(id: number): Row | null {
+    let r = this.rows.get(id) || null
+    if (!r && (r = this.fetch(id))) {
+      if (this.rows.size >= KEPT) this.rows.clear()
+      this.rows.set(id, r)
+    }
+    return r
+  }
+  forget(): void { this.rows.clear() }
+  private fetch(id: number): Row | null {
     const r = this.row.get(id) as Record<string, string | number> | undefined
     if (!r) return null
-    if (this.kind === 'said') return { id, text: String(r.text), title: '', chat: String(r.chat_id), account: String(r.account_id), item: String(r.item_id), user: !!r.user, at: Number(r.ts) }
-    return { id, text: String(r.text), title: String(r.title), name: String(r.heading || ''), path: String(r.path), at: Number(r.mtime), ...(r.place ? { place: JSON.parse(String(r.place)) as Place } : {}) }
+    const text = String(r.text).slice(0, 9000), words = wordsAt(text)
+    if (this.kind === 'said') return { words, id, text, title: '', chat: String(r.chat_id), account: String(r.account_id), item: String(r.item_id), user: !!r.user, at: Number(r.ts) }
+    return { words, id, text, title: String(r.title), name: String(r.heading || ''), path: String(r.path), at: Number(r.mtime), ...(r.place ? { place: JSON.parse(String(r.place)) as Place } : {}) }
   }
   /** The last thing the person asked for before a moment, in one chat. */
   askedBefore(chat: string): { ts: number; text: string }[] {
@@ -321,7 +339,7 @@ export class Finder {
 
   private build(made: Map<string, MadeOne[]>): void {
     const words = new Words(), shelf = new Shelf(words)
-    for (const [file, s] of this.sources) try { s.news(); s.words(words) } catch { s.close(); this.sources.delete(file) }
+    for (const [file, s] of this.sources) try { s.news(); s.forget(); s.words(words) } catch { s.close(); this.sources.delete(file) }
     const talk = [...this.sources.values()].find((s) => s.kind === 'said')
     this.byChat = new Map()
     const seen = new Set<string>()
@@ -384,7 +402,7 @@ export class Finder {
     const meant: Meant = new Map()
     like.forEach((m, i) => { for (const [w, q] of m) { const l = meant.get(w); if (l) l.push([i, q]); else meant.set(w, [[i, q]]) } })
 
-    const k = asks.length, met = new Float32Array(docs.length * k), found: (FindHit & { full?: string })[] = []
+    const k = asks.length, met = new Float32Array(docs.length * k), found: Found[] = []
     for (const [w, l] of meant) for (const [d, at] of this.shelf.of(w) || []) for (const [i, q] of l) if (met[d * k + i] < q * at) met[d * k + i] = q * at
 
     /** What the day and the kind asked for say about something. */
@@ -396,22 +414,24 @@ export class Finder {
     }
 
     // ----- what was said, the notes and the documents -----
-    // One letter stands in nearly every message: until the second one only names are looked at.
+    // One letter stands in nearly every message: until the second one only names are looked at. Of a word that is only
+    // beginning, or says next to nothing, a few of the many are enough.
+    const light = asks.every((a) => !a.when && (a.w.length < 3 || SMALL.has(a.w))), rows = light ? 60 : RANK, forms = light ? 24 : PER_ASK
     const worded = asks.every((a) => a.w.length < 2 && !a.when) ? [] : asks.map((_, i) => i).filter((i) => like[i].size)
     if (worded.length) {
-      const says = worded.map((i) => `(${[...like[i]].sort((a, b) => b[1] - a[1] || this.words.has(b[0]) - this.words.has(a[0])).slice(0, PER_ASK).filter(([, q]) => q > 0.45).map(([w]) => said(fold(w))).join(' OR ')})`).filter((s) => s !== '()')
+      const says = worded.map((i) => `(${[...like[i]].sort((a, b) => b[1] - a[1] || this.words.has(b[0]) - this.words.has(a[0])).slice(0, forms).filter(([, q]) => q > 0.45).map(([w]) => said(fold(w))).join(' OR ')})`).filter((s) => s !== '()')
       const firm = worded.flatMap((i, n) => (asks[i].w && !asks[i].sort && says[n] ? [says[n]] : []))
       const when = asks.find((a) => a.when)?.when
       for (const s of this.sources.values()) {
         const ids = new Set<number>()
         try {
-          if (firm.length) for (const id of s.find(firm.join(' AND '), RANK)) ids.add(id)
-          if (ids.size < 80) for (const id of s.find(says.join(' OR '), RANK)) ids.add(id)
+          if (firm.length) for (const id of s.find(firm.join(' AND '), rows)) ids.add(id)
+          if (ids.size < Math.min(80, rows)) for (const id of s.find(says.join(' OR '), rows)) ids.add(id)
           if (when && s.kind === 'said') for (const id of s.find((firm.length ? firm : says).join(' OR '), RANK, [when.from, when.to])) ids.add(id)
           for (const id of ids) {
             const r = s.read(id)
             const h = r && this.passage(s, r, asks, meant, weights, met, besides, now)
-            if (h) found.push(h)
+            if (h) found.push({ score: h.score, at: h.at || 0, hit: h })
           }
         } catch { /* being written at this moment: the next letter asks again */ }
       }
@@ -427,32 +447,34 @@ export class Finder {
       besides(one, doc.kind, doc.made?.kind, doc.times || (doc.at ? [doc.at] : []))
       const rough = score(doc.kind, one, weights, 1, doc.at, now)
       if (!rough) continue
-      found.push({ ...this.hit(doc, meant), score: score(doc.kind, one, weights, named(doc.title, meant), doc.at, now) })
+      found.push({ score: score(doc.kind, one, weights, named((doc.says ??= names(doc.title)), meant), doc.at, now), at: doc.at || 0, doc })
     }
 
-    found.sort((a, b) => b.score - a.score || (b.at || 0) - (a.at || 0))
+    found.sort((a, b) => b.score - a.score || b.at - a.at)
     // One line of each chat: the best one. Two of a document at most.
     const times = new Map<string, number>()
-    const kept = found.filter((h) => {
-      const of = h.kind === 'said' ? `said:${h.chatId}` : h.kind === 'note' ? h.key : h.kind === 'doc' ? `doc:${h.root}/${h.path!.split('#')[0]}` : ''
-      if (!of) return true
+    const kept: Found[] = []
+    for (const f of found) {
+      if (kept.length >= most + 12) break
+      const h = f.hit
+      const of = !h ? '' : h.kind === 'said' ? `said:${h.chatId}` : h.kind === 'note' ? h.key : h.kind === 'doc' ? `doc:${h.root}/${h.path!.split('#')[0]}` : ''
       const n = (times.get(of) || 0) + 1
-      times.set(of, n)
-      return n <= (h.kind === 'doc' ? 2 : 1)
-    }).slice(0, most + 12)
-    const there = await Promise.all(kept.map((h) => (h.full ? exists(h.full) : true)))
-    const hits = kept.filter((_, i) => there[i]).slice(0, most).map(({ full: _full, ...h }) => h)
+      if (of) times.set(of, n)
+      if (!of || n <= (h!.kind === 'doc' ? 2 : 1)) kept.push(f)
+    }
+    const there = await Promise.all(kept.map((f) => (f.doc?.made?.full ? exists(f.doc.made.full) : true)))
+    const hits = kept.filter((_, i) => there[i]).slice(0, most).map((f) => f.hit || { ...this.hit(f.doc!, meant), score: f.score })
     return { hits, ms: performance.now() - t0, ...(this.reading ? { reading: true } : {}) }
   }
 
-  private hit(doc: Doc, meant: Meant): FindHit & { full?: string } {
+  private hit(doc: Doc, meant: Meant): FindHit {
     const { made: m, chat: c } = doc
     const text = m?.note
     return {
       key: doc.key, kind: doc.kind, title: doc.title, marks: marked(doc.title, meant), score: 0,
       ...(doc.at ? { at: doc.at } : {}), ...(c ? { chatId: c.id } : {}),
       ...(text ? { text, textMarks: marked(text, meant) } : {}),
-      ...(m ? { made: m.kind, where: c?.title, ...(m.id ? { shownId: m.id } : {}), ...(m.full ? { path: m.full, full: m.full } : {}), ...(m.look || m.kind === 'picture' ? { pic: m.look || m.full } : {}) } : {}),
+      ...(m ? { made: m.kind, where: c?.title, ...(m.id ? { shownId: m.id } : {}), ...(m.full ? { path: m.full } : {}), ...(m.look || m.kind === 'picture' ? { pic: m.look || m.full } : {}) } : {}),
       ...(doc.kind === 'chat' && c?.cwd ? { where: path.basename(c.cwd) } : {}),
       ...(doc.kind === 'file' ? { path: doc.path, root: doc.root, where: [path.basename(doc.root!), ...folderOf(doc.path!).split('/')].filter(Boolean).join(' / ') } : {}),
     }
@@ -463,8 +485,8 @@ export class Finder {
     const k = asks.length
     const d = r.chat === undefined ? undefined : this.byChat.get(r.chat)
     if (s.kind === 'said' && d === undefined) return null
-    const text = r.text.length > 9000 ? r.text.slice(0, 9000) : r.text
-    const { near, any, from } = closest(wordsAt(text), meant, k, weights)
+    const { text } = r
+    const { near, any, from } = closest(r.words, meant, k, weights)
     const all = new Float32Array(k)
     for (let i = 0; i < k; i++) all[i] = Math.max(near[i] * 0.95, any[i] * 0.7)
     if (d !== undefined) {
@@ -481,7 +503,7 @@ export class Finder {
       over(r.path, 0.6)
     }
     besides(all, s.kind, undefined, r.at ? [r.at] : [])
-    const n = score(s.kind, all, weights, r.title ? named(r.title, meant) : 0, s.kind === 'doc' ? undefined : r.at, now)
+    const n = score(s.kind, all, weights, r.title ? named(names(r.title), meant) : 0, s.kind === 'doc' ? undefined : r.at, now)
     if (!n) return null
     const words = part(text, from)
     const base = { score: n, text: words, textMarks: marked(words, meant), at: r.at }
@@ -503,10 +525,12 @@ export class Finder {
 
 const decoded = (s: string): string => { try { return decodeURIComponent(s) } catch { return s } }
 /** How much of a name was typed. */
-function named(title: string, meant: Meant): number {
-  const all = wordsAt(title).filter((x) => x.w.length > 2)
-  return all.length ? all.reduce((n, x) => n + Math.max(0, ...(meant.get(x.w) || []).map(([, q]) => q)), 0) / all.length : 0
+function named(all: string[], meant: Meant): number {
+  let sum = 0
+  for (const w of all) { let best = 0; for (const [, q] of meant.get(w) || []) if (q > best) best = q; sum += best }
+  return all.length ? sum / all.length : 0
 }
+const names = (title: string): string[] => wordsAt(title).map((x) => x.w).filter((w) => w.length > 2)
 const list = (dir: string): string[] => { try { return fs.readdirSync(dir) } catch { return [] } }
 /** Still there. A drive that takes long to say so is not waited for. */
 const exists = (file: string): Promise<boolean> => Promise.race([fs.promises.access(file).then(() => true, () => false), new Promise<boolean>((r) => { setTimeout(() => r(true), 60).unref?.() })])
