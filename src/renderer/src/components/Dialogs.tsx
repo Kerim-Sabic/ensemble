@@ -702,8 +702,8 @@ export function SettingsDialog() {
             hint="In Auto, small talk and short questions get a quick, light answer.">
             <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
           </SRow>
-          <SRow label="Know my projects" keywords="code index search files map find context faster start"
-            hint="Agents start at the files a request is about. Kept on this computer.">
+          <SRow label="Know my projects" keywords="code index search files map find context faster start documents pdf word excel mail"
+            hint="Agents start at the files a request is about, and find the place in your documents. Kept on this computer.">
             <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
           </SRow>
           <SRow label="Keep a way back" keywords="undo changes restore files time machine copies take back"

@@ -288,7 +288,7 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
           step('read', { key: at.key, docs: true })
           const s = visit(at, { by, at: row.ts, how: 'document', confirmed: true }, p.text)
           const under = /under "(.+?)"$/.exec(p.under || '')?.[1]
-          s.title ??= plain([p.label.replace(/, part \d+$/, ''), under].filter(Boolean).join(' · '), TITLE_MAX) || placeWords(place.place)
+          s.title ??= plain([p.label.replace(/, part \d+$/, ''), under && p.label.includes(under) ? '' : under].filter(Boolean).join(' · '), TITLE_MAX) || placeWords(place.place)
         }
         continue
       }
@@ -378,10 +378,15 @@ const hasDocLink = (s: string): boolean => /\.\w{2,8}#\w+=/.test(s)
 const bare = (s: string): string => s.replace(/!?\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1').replace(/<?https?:\/\/\S+>?/g, '').replace(/[*_`~#>|]+/g, ' ').replace(/\[\d+\]/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** The words a link stands behind. In a table, the other cells: a cell that is only the link says nothing. */
-const claimOf = (part: string): string =>
+const claimOf = (all: string): string => {
+  // The link names a place in a document. Its words back nothing, and its page is no figure of the claim.
+  const less = all.replace(DOC_LINK, ' '), part = /\p{L}{3}/u.test(less) ? less : all
+  return (
   /^\s*\|/.test(part)
     ? part.split(/(?<!\\)\|/).filter((cell) => cell.replace(LINK, '').replace(DOC_LINK, '').replace(/[^\p{L}\p{N}]/gu, '')).map(bare).join(' · ')
     : bare(part.replace(/^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+)/, ''))
+  )
+}
 
 export function citations(text: string): Citation[] {
   const clean = withoutCode(text.slice(0, 60_000))
@@ -427,14 +432,15 @@ const flat = (s: string): string => s
   .replace(/[ \t\r]+/g, ' ')
 export const QUOTE_MAX = 200
 
-/** The stretch of what was read that says what the claim says, word for word, or nothing. */
-export function quoteFor(claim: string, read: string | undefined): string | undefined {
+/** The stretch of what was read that says what the claim says, word for word, or nothing. A document is often in another language than the answer: there one figure they share is enough, as long as it is not a single digit. */
+export function quoteFor(claim: string, read: string | undefined, doc = false): string | undefined {
   if (!read || !claim) return undefined
   const wanted = new Set(tokens(claim))
   if (!wanted.size) return undefined
   const figures = [...wanted].filter(isNumber)
   let best: { score: number; text: string } | undefined
-  for (const piece of flat(read).split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\d$€£"“])/u)) {
+  // "30. April" is no end of a sentence.
+  for (const piece of flat(read).split(doc ? /\n+|(?<=[.!?])(?<!(?:^|\s)\d{1,2}\.)\s+(?=[\p{Lu}\d$€£"“])/u : /\n+|(?<=[.!?])\s+(?=[\p{Lu}\d$€£"“])/u)) {
     const said = piece.trim()
     if (said.length < 12 || /^<\/?page\b/.test(said)) continue
     const shared = new Set(tokens(said).filter((w) => wanted.has(w)))
@@ -442,7 +448,7 @@ export function quoteFor(claim: string, read: string | undefined): string | unde
     for (const w of shared) score += isNumber(w) ? 2 : 1
     // A claim with figures is backed only by words that have one of them.
     if (figures.length && !figures.some((f) => shared.has(f))) continue
-    if (score >= 3 && (!best || score > best.score)) best = { score, text: said }
+    if ((score >= 3 || (doc && [...shared].some((w) => w.replace(/\D/g, '').length > 1))) && (!best || score > best.score)) best = { score, text: said }
   }
   if (!best) return undefined
   let q = best.text
@@ -492,7 +498,7 @@ export function cited(index: ChatSources, text: string, span?: { from: number; t
     }
     const key = source?.key || c.key
     const have = out.get(key)
-    const quote = quoteFor(c.claim, source?.read?.text)
+    const quote = quoteFor(c.claim, source?.read?.text, isDoc(c.key))
     if (!have) out.set(key, { ...c, key, links: [c.key], standing: standing(source), source, quote })
     else {
       if (!have.links.includes(c.key)) have.links.push(c.key)

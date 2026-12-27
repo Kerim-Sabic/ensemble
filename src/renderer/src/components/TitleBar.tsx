@@ -4,6 +4,7 @@ import { Clapperboard, Files, History } from 'lucide-react'
 import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, Maximize2, Minimize2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
 import { agentKey, leadOf, useStore, useTeam, workingIn, type View } from '@/store'
 import { onStage, STAGE_TABS, tabOf } from '@/lib/stage'
+import { useDoc } from './docs/state'
 import { useStage } from './stage/state'
 import { useStagePick } from './stage/pick'
 import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
@@ -53,6 +54,7 @@ export function TitleBar() {
     const team = !!c.agents?.some((a) => !a.spawned?.gone) || !!s.tasks[c.id]?.length
     return [worked && 'live', !!s.results[c.id]?.shown.length && 'result', team && 'flow', !!s.loaded[c.id] && webCount(s, c.id) > 0 && 'sources'].filter(Boolean).join(' ')
   })
+  const paper = useDoc((s) => !!s.open[chat?.id || ''])
   const [renaming, setRenaming] = useState(false)
 
   // Base the layout on the space left after the sidebar and window controls.
@@ -65,7 +67,7 @@ export function TitleBar() {
   const shownView: View = tabOf(view)
   const views = STAGE_TABS.map((t) => ({
     ...t,
-    dim: t.value !== 'chat' && !has.split(' ').includes(t.value) && shownView !== t.value,
+    dim: t.value !== 'chat' && !(paper && t.value === 'result') && !has.split(' ').includes(t.value) && shownView !== t.value,
     tip: { label: t.value === 'flow' && teamSize > 1 ? `${t.what} · ${teamSize} in this chat` : t.what, kbd: `Ctrl ${t.key}` },
   }))
   const currentView = views.find((v) => v.value === shownView)?.label

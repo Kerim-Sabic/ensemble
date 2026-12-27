@@ -67,3 +67,52 @@ export type OpenedDoc =
   | { kind: 'pdf'; path: string; full: string; url: string; page: number; of: number; /** The passage was found on the page and is marked. */ marked: boolean; words: string }
   | { kind: 'text'; path: string; full: string; title: string; from?: string; date?: string; pieces: ShownPiece[]; at: number; words: string; more: boolean }
   | { kind: 'error'; path: string; full?: string; error: string }
+
+/** Letters and figures alone, with where each stood: spaces, hyphens and line ends differ from how the words were joined. */
+function sounds(text: string): { s: string; at: number[] } {
+  let s = ''
+  const at: number[] = []
+  for (let i = 0; i < text.length; i++) if (/[\p{L}\p{N}]/u.test(text[i])) { s += text[i].toLowerCase()[0]; at.push(i) }
+  return { s, at }
+}
+
+/** Where some words stand in a text: all of them in one stretch, or else each of their lines that is there. */
+export function marksIn(text: string, words: string): [number, number][] {
+  const t = sounds(text)
+  const find = (w: string, least: number): [number, number] | null => {
+    const x = sounds(w).s
+    const i = x.length < least ? -1 : t.s.indexOf(x)
+    return i < 0 ? null : [t.at[i], t.at[i + x.length - 1] + 1]
+  }
+  const whole = find(words, 2)
+  if (whole) return [whole]
+  const out = words.split(/\n+/).flatMap((l) => find(l, 6) || []) as number[]
+  const pairs: [number, number][] = []
+  for (let i = 0; i < out.length; i += 2) pairs.push([out[i], out[i + 1]])
+  return pairs.sort((a, b) => a[0] - b[0]).filter((p, i, all) => !i || p[0] >= all[i - 1][1])
+}
+
+export interface TableRow { cells: string[]; head?: boolean; /** The line it was read from, to find words in. */ line: string; n?: number }
+/** The pieces of one sheet as a table again: each cell was read with its column's name before it. */
+export function tableOf(pieces: readonly ShownPiece[]): TableRow[] {
+  let names: string[] = []
+  const out: TableRow[] = []
+  for (const p of pieces) {
+    const lines = p.text.split('\n')
+    const rows = p.place.rows
+    lines.forEach((line, i) => {
+      const cells = line.split(' | ')
+      const n = rows && rows[1] - rows[0] + 1 === lines.length ? rows[0] + i : undefined
+      const under = names.length ? cells.map((c) => names.findIndex((x) => c.startsWith(`${x}: `))) : []
+      if (!names.length || !under.some((k) => k >= 0)) {
+        const head = !names.length && cells.length > 1
+        if (head) names = cells
+        return void out.push({ cells, line, n, ...(head ? { head } : {}) })
+      }
+      const row = names.map(() => '')
+      cells.forEach((c, k) => { if (under[k] >= 0) row[under[k]] = c.slice(names[under[k]].length + 2); else row.push(c) })
+      out.push({ cells: row, line, n })
+    })
+  }
+  return out
+}
