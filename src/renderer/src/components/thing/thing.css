@@ -1,0 +1,140 @@
+/* A thing, wherever it is shown (10.0). One hairline, the app's own paper, nothing in front of the thing itself. */
+.th-pic { position: relative; display: block; overflow: hidden; min-width: 0; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); color: var(--ink-3); text-align: left; }
+.dark .th-pic { background: #12151b; }
+.th-pic[data-size='lead'] { border-radius: 14px; aspect-ratio: 16 / 10; }
+/* Nothing but its name to show (sound, or a picture that was cleared away): a line, not an empty frame. */
+.th-pic[data-size='lead'][data-shows='name'] { aspect-ratio: auto; height: 104px; }
+.th-pic[data-size='small'] { aspect-ratio: 16 / 10; }
+.th-pic[data-size='tiny'] { width: 64px; height: 42px; border-radius: 7px; flex: none; }
+.th-looks { display: grid; width: 100%; height: 100%; gap: 2px; }
+.th-looks[data-n='2'] { grid-template-columns: 1fr 1fr; }
+.th-looks[data-n='3'], .th-looks[data-n='4'] { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.th-looks[data-n='3'] > :first-child { grid-row: span 2; }
+.th-looks img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: top; }
+.th-pic video { display: block; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.th-pic[data-kind='picture'] .th-looks[data-n='1'] img { object-fit: contain; object-position: center; }
+
+/* A paper: what it says, set to be read when large and to be recognised when small. It runs on under the edge. */
+.th-sheet { display: flex; flex-direction: column; gap: 0.62em; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); overflow-wrap: anywhere; }
+.th-pic .th-sheet { height: 100%; overflow: hidden; padding: 8.5% 11% 0; background: var(--surface); mask-image: linear-gradient(#000 74%, transparent); }
+.dark .th-pic .th-sheet { background: #14171e; }
+.th-pic[data-size='small'] .th-sheet { font-size: 7.5px; line-height: 1.5; padding: 9% 11% 0; }
+.th-sheet [data-t='h'] { font-size: 1.32em; line-height: 1.3; font-weight: 620; letter-spacing: -0.015em; color: var(--ink); }
+.th-sheet [data-t='h']:not(:first-child) { margin-top: 0.5em; font-size: 1.1em; }
+.th-sheet [data-t='li'] { position: relative; padding-left: 1.15em; }
+.th-sheet [data-t='li']::before { content: ''; position: absolute; left: 0.25em; top: 0.68em; width: 0.28em; height: 0.28em; border-radius: 50%; background: var(--ink-4); }
+.th-sheet [data-t='li'] + [data-t='li'] { margin-top: -0.3em; }
+.th-sheet [data-t='code'] { font-family: var(--font-mono); font-size: 0.88em; white-space: pre-wrap; color: var(--ink-3); }
+.th-sheet [data-t='code'] + [data-t='code'] { margin-top: -0.62em; }
+
+.th-table { display: flex; flex-direction: column; height: 100%; padding: 5% 6% 0; background: var(--surface); font-size: 12.5px; color: var(--ink-2); }
+.dark .th-table { background: #14171e; }
+.th-pic[data-size='small'] .th-table { font-size: 8px; padding: 6% 7% 0; }
+.th-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1.2em; padding: 0.62em 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.th-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-row[data-head] { font-weight: 600; color: var(--ink); border-bottom-color: var(--line-2); }
+.th-count { margin-top: 0.8em; color: var(--ink-3); }
+.th-pic[data-size='small'] .th-count { display: none; }
+
+.th-name { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 100%; padding: 0 12px; font-size: 12.5px; text-align: center; overflow-wrap: anywhere; }
+.th-name svg { width: 24px; height: 24px; color: var(--ink-4); }
+.th-pic[data-size='small'] .th-name { font-size: 11.5px; }
+.th-pic[data-size='small'] .th-name svg, .th-pic[data-size='tiny'] .th-name svg { width: 17px; height: 17px; }
+.th-lines { display: flex; flex-direction: column; gap: 4px; width: 26px; }
+.th-lines i { height: 2px; border-radius: 1px; background: var(--ink-4); opacity: 0.7; }
+.th-lines i:last-child { width: 60%; }
+
+/* Over the stage: what this is, in one sentence, and one next step. */
+.wb { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.wb > :last-child { flex: 1; min-height: 0; }
+.wb-head { display: flex; flex: none; align-items: center; gap: 16px; padding: 13px 14px 12px 18px; border-bottom: 1px solid var(--line); }
+.wb-words { flex: 1; min-width: 0; }
+.wb-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 24px; font-weight: 620; letter-spacing: -0.022em; color: var(--ink); }
+.wb-head p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 1px; font-size: 13px; line-height: 19px; color: var(--ink-2); text-wrap: pretty; }
+.th-step { display: inline-flex; flex: none; align-items: center; height: 32px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 560; white-space: nowrap; color: var(--inverse); background: var(--ink); transition: opacity 0.15s; }
+.th-step:hover { opacity: 0.9; }
+.th-step:focus-visible, .th-quiet:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.th-quiet { display: inline-flex; flex: none; align-items: center; height: 32px; padding: 0 12px; border-radius: 10px; font-size: 13px; font-weight: 540; white-space: nowrap; color: var(--ink-2); transition: background 0.15s, color 0.15s; }
+.th-quiet:hover { background: var(--hover); color: var(--ink); }
+/* One button for one job: while the head offers it, the bar's own is away. Pointing at something, it is the bar's turn. */
+.wb[data-step='change'] [data-rv-point]:not([aria-pressed='true']), .wb[data-step='change'] [data-rv-ask] { display: none; }
+.wb[data-step='change']:has([data-rv-point][aria-pressed='true']) .wb-head .th-step { display: none; }
+@container panel (max-width: 520px) { .wb-head { padding: 10px 10px 10px 14px; gap: 10px; } .wb-head h2 { font-size: 16px; } }
+@media (max-height: 640px) { .wb-head p { -webkit-line-clamp: 1; } }
+/* It has just come: the words settle in once, after the thing. */
+@media (prefers-reduced-motion: no-preference) {
+  .wb-head[data-fresh] .wb-words { animation: wb-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  @keyframes wb-in { from { opacity: 0; transform: translateY(5px); } }
+}
+
+/* Work with nothing to look at but what it changed, or what it says: that, set to be read. */
+.wb-plain { height: 100%; overflow-y: auto; }
+.wb-plain > div { width: min(100%, 660px); margin: 0 auto; padding: clamp(28px, 9vh, 92px) 32px 40px; }
+.wb-plain h2 { font-size: 27px; line-height: 1.2; font-weight: 620; letter-spacing: -0.03em; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere; }
+.wb-plain .wb-line { margin-top: 10px; font-size: 15px; line-height: 1.55; color: var(--ink-2); }
+.wb-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 20px; }
+.wb-plain .th-sheet { margin-top: 30px; padding-top: 26px; border-top: 1px solid var(--line); font-size: 14.5px; line-height: 1.62; }
+.wb-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 20px; margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.wb-files li { display: flex; align-items: center; gap: 9px; min-width: 0; height: 32px; }
+.wb-files li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-files svg { flex: none; color: var(--ink-4); }
+
+/* Where there is room, the head and the bar under it are one row: the sentence, its one step, then size and more. */
+@container panel (min-width: 600px) {
+  .wb[data-step] { position: relative; }
+  .wb[data-step] .wb-head { min-height: 68px; padding-right: 132px; }
+  /* What else there is stays one press away. */
+  .wb[data-step]:has(button[data-rv-title]) .wb-head { padding-right: 184px; }
+  .wb[data-step] [data-rv-bar] > button[data-rv-title] { display: flex; }
+  .wb[data-step] [data-rv-bar] > button[data-rv-title] > span { display: none; }
+  .wb[data-step]:not(:has([data-rv-size])) .wb-head { padding-right: 52px; }
+  .wb[data-step] [data-rv-bar] { position: absolute; top: 0; right: 8px; z-index: 5; height: 67px; padding: 0; border: 0; }
+  .wb[data-step] [data-rv-bar] > :is(div[data-rv-title], [data-rv-versions], .flex-1) { display: none; }
+  .wb[data-step] [data-rv-bar] > span:not([data-rv-size]) { display: none; }
+  .wb[data-step='change']:has([data-rv-point][aria-pressed='true']) .wb-head { padding-right: 230px; }
+}
+/* With the thing itself beside it, the chat's last card keeps the record and leaves the picture to the stage. */
+.ws[data-both]:has(.wb[data-step]) .fin:not(.fin-old) .made { display: none; }
+/* Beside the chat its words are not said a second time: they stand right there. */
+.ws[data-both] .wb-plain .th-sheet { display: none; }
+
+/* While it grows: one line over it says who is at work on what. No button: the message box is where one says something. */
+.wb-head[data-wb-head='grows'] h2 { font-weight: 600; }
+.wb-crew { display: flex !important; align-items: center; gap: 4px 16px; min-width: 0; white-space: nowrap; }
+.wb-crew > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
+.wb-crew b { flex: none; font-weight: 560; color: var(--ink); }
+.wb-crew i { overflow: hidden; text-overflow: ellipsis; font-style: normal; }
+.wb-crew .wb-left { flex: none; margin-left: auto; color: var(--ink-3); }
+.wb[data-step='grows'] :is([data-rv-point], [data-rv-ask], [data-rv-size], button[data-rv-title]) { display: none !important; }
+.wb[data-step='grows'] .wb-head { padding-right: 52px !important; }
+
+/* Before there is anything to see: what will stand here, and who has begun on it. */
+.wb-start { height: 100%; overflow-y: auto; }
+.wb-start > div { width: min(100%, 560px); margin: 0 auto; padding: clamp(28px, 13vh, 130px) 32px 40px; }
+.wb-start h2 { font-size: 27px; line-height: 1.2; font-weight: 620; letter-spacing: -0.03em; color: var(--ink); text-wrap: balance; }
+.wb-start .wb-line { margin-top: 8px; font-size: 15px; line-height: 1.55; color: var(--ink-2); }
+.wb-start ul { margin: 30px 0 14px; border-top: 1px solid var(--line); }
+.wb-start li { display: flex; align-items: center; gap: 13px; min-height: 58px; border-bottom: 1px solid var(--line); }
+.wb-start li > span:nth-child(2) { flex: 1; min-width: 0; }
+.wb-start li b, .wb-start li small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-start li b { font-size: 14px; font-weight: 550; color: var(--ink); }
+.wb-start li small { margin-top: 1px; font-size: 12.5px; color: var(--ink-3); }
+.wb-start li[data-state='done'] b { color: var(--ink-3); font-weight: 500; }
+.wb-start li[data-state='next'] .orb { opacity: 0.5; }
+.wb-part { display: block; width: 190px; margin: 18px 0 14px; text-align: left; }
+.wb-part .th-pic { transition: box-shadow 0.18s; }
+.wb-part:hover .th-pic { box-shadow: 0 0 0 1px var(--line-2), 0 12px 30px -20px rgba(24, 20, 12, 0.45); }
+.wb-part:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 10px; }
+.wb-part small { display: block; margin-top: 7px; font-size: 12.5px; color: var(--ink-3); }
+.wb-more { margin-bottom: 8px; font-size: 13px; color: var(--ink-3); }
+.wb-foot { display: flex; align-items: center; gap: 8px; margin-left: -12px; font-size: 13px; color: var(--ink-3); }
+
+/* The window steps back while they work: what is not needed is there again as soon as it is pointed at or reached by key. */
+[data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: opacity 0.25s ease; }
+.wb-calm :is([data-sidebar], .agent-strip):not(:hover):not(:focus-within) [data-steps-back],
+.wb-calm .ws-chat .prompt-wrap:has(textarea:placeholder-shown):not(:hover):not(:has(button:focus-visible)) [data-steps-back] { opacity: 0; }
+/* The chat's name stands in the list beside it, marked, and in the request itself. */
+.wb-calm [data-top-names]:not(:hover):not(:focus-within) [data-steps-back] { opacity: 0; }
+/* Who joined, who works on what, what is growing and what was thought: the bench beside the chat says it, so the chat does not say it again until the work ends. */
+.wb-calm .ws-chat [data-on-bench]:not(:focus-within) { display: none; }
+@media (prefers-reduced-motion: reduce) { [data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: none; } }

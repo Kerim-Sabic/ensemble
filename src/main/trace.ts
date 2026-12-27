@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
+import type { RunView } from '@shared/job'
 import { heldStep } from '@shared/command-times'
 import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
@@ -83,6 +84,8 @@ export interface TraceHost {
   /** The rows of one agent in a chat, to find what it said last. */
   items(chatId: string, accountId: string): Item[]
   tasks(chatId: string): Task[]
+  /** The last lines of a command the app runs for an agent. */
+  output?(runId: string): string
 }
 
 export interface TurnStart {
@@ -232,6 +235,8 @@ export class Tracer {
   /** The link of the last record written for each chat: the next one is chained to it. */
   private tips = new Map<string, string>()
   /** Steps under way: what they were called with, until they end. */
+  /** Commands of the app that are over and written down. */
+  private over = new Set<string>()
   private open = new Map<string, { chatId: string; agent: string; name: string; input: unknown; ts: number; wrote?: number }>()
   /** The last status written for each task, so only changes are written. */
   private taskSeen = new Map<string, string>()
@@ -378,10 +383,20 @@ export class Tracer {
       if (ev.type === 'item') this.item(ev.chatId, ev.accountId, ev.item)
       else if (ev.type === 'item-patch') this.patch(ev.chatId, ev.accountId, ev.id, ev.patch)
       else if (ev.type === 'task') this.task(ev.task)
+      else if (ev.type === 'run') this.commandOver(ev.chatId, ev.run)
       else if (ev.type === 'chat-removed') this.forget(ev.chatId)
     } catch {
       this.failures++
     }
+  }
+
+  /** A command the app runs for an agent is over, maybe long after the step that started it: that is when it counts. */
+  private commandOver(chatId: string, run: RunView): void {
+    // One of the app's own (a check before a join) belongs to nobody's work.
+    if (!run.by || run.state !== 'ended' || run.code === undefined || this.over.has(run.id)) return
+    this.over.add(run.id)
+    const from = run.startedAt || run.endedAt || Date.now()
+    this.tool(chatId, run.by, `run-${run.id}`, 'Bash', { command: run.command, description: run.what }, run.code === 0, Math.max(0, (run.endedAt || Date.now()) - from), this.host.output?.(run.id) || '', from)
   }
 
   private item(chatId: string, agent: string, it: Item): void {

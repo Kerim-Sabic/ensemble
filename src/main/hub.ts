@@ -175,6 +175,7 @@ import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktre
 import { Engine } from './engine'
 import { Repairs } from './repair'
 import { Points } from './engine/points'
+import { Runs } from './engine/runs'
 import type { EngineHost } from './engine/part'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
@@ -201,6 +202,7 @@ import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
+import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
 import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
@@ -597,6 +599,7 @@ export class Hub implements SessionHost {
   readonly away: Away
   /** What each chat has to show beside the conversation (src/main/preview). */
   readonly results: Results
+  readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
   /** How long commands take in each project (src/main/command-times.ts). */
@@ -647,6 +650,7 @@ export class Hub implements SessionHost {
       },
     })
     this.engine.use({ proof: this.points })
+    if (host.engine) this.engine.use({ runs: new Runs(this.engine) })
     this.ledger = new UsageLedger(this.dataDir)
     this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
@@ -799,6 +803,7 @@ export class Hub implements SessionHost {
       who: (id) => this.accounts.get(id),
       items: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || [],
       tasks: (chatId) => this.tasks.get(chatId) || [],
+      output: (id) => this.engine.runs?.tail?.(id) || '',
     })
     this.moves = Moves.in(this.dataDir)
     this.results = new Results({
@@ -815,6 +820,18 @@ export class Hub implements SessionHost {
         const chat = this.chats.get(id)
         return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
       },
+    })
+    this.things = new Things({
+      dataDir: this.dataDir,
+      emit: (ev) => this.emit(ev),
+      chats: () => this.chatList(),
+      chat: (id) => this.chats.get(id),
+      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy) || this.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'),
+      lead: (chat) => this.lead(chat) || undefined,
+      rows: (id, accountId) => this.sessions.get(`${id}:${accountId}`)?.items,
+      records: (id, from, budget) => this.tracer.recent(id, from, budget).then((r) => r.recs),
+      writtenAt: (id) => this.tracer.writtenAt(id),
+      made: (id) => this.results.made(id),
     })
     this.away = new Away({
       dataDir: this.dataDir,
@@ -1184,6 +1201,7 @@ export class Hub implements SessionHost {
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     this.results?.observe(ev)
+    this.things?.observe(ev)
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
@@ -1812,6 +1830,7 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
+    this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
@@ -10056,6 +10075,7 @@ ${task.brief}`.slice(0, 3000)
       rights: (chat) => ({ permission: chat.permission, accounts: this.teamOf(chat).filter((a) => !a.spawned).map((a) => a.id), folder: path.resolve(chat.cwd) }),
       cut: (chat) => chat.recovery?.tasks || [],
       atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
+      busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
       wake: (who, text, more = {}) => {
         const w = at(who)
         const job = w && this.engine.jobOf(who.chatId)
@@ -10126,6 +10146,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
+    this.things.dispose()
     await this.results.dispose()
     await this.copies.dispose()
     await this.storage.dispose()

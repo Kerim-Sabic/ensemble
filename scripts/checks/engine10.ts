@@ -536,6 +536,7 @@ async function hooks(c: Ctx): Promise<void> {
   const lead = hub['lead'](chat)!
   const [x, y] = hub.accounts.accounts.filter((a) => a.enabled && a.id !== lead.id && a.provider !== 'gemini' && a.provider !== 'operator')
   let tools: TeamTool[] = []
+  hub.engine.use({ runs: undefined })
   tools = hub.engine.tools(hub['session'](chat, lead))
   const answers = await Promise.all(tools.map((t) => t.run({ command: 'npm test', what: 'Tests', do: 'read' })))
   same('engine: on and without their part, run and runs say that they are not ready',

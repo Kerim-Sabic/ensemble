@@ -77,7 +77,7 @@ export function MadeList({ chatId, things, within, going }: { chatId: string; th
   const cards = things.slice(0, CARDS)
   const more = things.length - cards.length
   return (
-    <div className={cn('made', within && 'made-within')} data-n={cards.length} data-made-row>
+    <div className={cn('made', within && 'made-within')} data-n={cards.length} data-made-row data-on-bench={going || undefined}>
       {cards.map((m) => <Card key={m.shown.id} chatId={chatId} m={m} one={cards.length === 1} going={!!going} onOpen={() => open(m)} onFix={() => void askToFix(chatId, m.shown)} />)}
       {more > 0 && <button type="button" className="made-more" onClick={() => pick('result')}>and {more} more</button>}
     </div>

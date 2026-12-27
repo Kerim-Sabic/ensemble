@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GlobeLock, X } from 'lucide-react'
 import type { OpenPreview, ResultState, Shown } from '@shared/preview'
-import { cn } from '@/lib/util'
+import { api, cn } from '@/lib/util'
 import { focusOf, isBusy, useStore } from '@/store'
 import { Spinner } from '../ui'
 import { Bar, ORDER, pageish } from './Bar'
@@ -18,7 +18,7 @@ import './result.css'
 
 const SIZE_KEY = 'ensemble.result.size'
 
-export function ResultView({ chatId }: { chatId: string }) {
+export function ResultView({ chatId, onShows }: { chatId: string; /** Which thing is on show, when that changes. */ onShows?(id: string): void }) {
   const [result, setResult] = useState<ResultState | null>(null)
   const [wanted, setWanted] = useState<string | null>(null)
   const [size, setSize] = useState<SizeKey>(() => {
@@ -47,6 +47,8 @@ export function ResultView({ chatId }: { chatId: string }) {
   const spot = usePins((s) => s.spot)
   const want = usePins((s) => s.want)
   const current = result ? pick(result.shown, wanted) : null
+  const showing = current?.id || ''
+  useEffect(() => onShows?.(showing), [showing, onShows])
   // The thing as it was: at the moment on show, or while B is held at the last one it was different.
   const then = useThen(chatId, current, moment, peek)
   const old = !!moment
@@ -134,6 +136,12 @@ export function ResultView({ chatId }: { chatId: string }) {
     setAim(want.point ? want.shownId : null)
     setChip(null)
     setNow()
+    // The newest does not open well: the moment before it, where the last good one stands.
+    const since = want.v && result.shown.find((x) => x.id === want.shownId)?.versions?.find((x) => x.v > want.v!)?.at
+    if (since) void api.timeLine(chatId).then((line) => {
+      const m = line.moments.findLast((x) => x.at < since && !x.aside)
+      if (m && m.id !== line.here) showMoment(chatId, m.id)
+    }, () => undefined)
   }, [want, chatId, result, setNow])
 
   // Hold B to see it as it was before.

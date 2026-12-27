@@ -133,6 +133,19 @@ export default async function points100(c: Ctx): Promise<void> {
     same('points100: at the end every point is proven and was checked by somebody else', [states(), job().points.every((p) => !!p.checker && p.checker !== 'nobody')], [['proven', 'proven', 'proven'], true])
     same('points100: the person hears of it once, at the end', told.filter((t) => / finished$/.test(t) && t.startsWith(lead.name)).length, 1)
 
+    // A command the app itself runs for an agent (`run`) ends long after the step that started it.
+    const at = Date.now()
+    const ended = (id: string, code: number, by = lead.id): void => hub.emit({ type: 'run', chatId: other0.id, run: { id, jobId: 'j', by, command: 'npm test', cwd: work, what: 'Tests', state: 'ended', size: 'light', again: true, queuedAt: at, startedAt: at, endedAt: at + 5, code, chatId: other0.id } } as Any)
+    const other0 = hub.createChat({ cwd: work, title: 'Runs' }) as Chat
+    const seen = async (): Promise<string[]> => { await h.tracer.flush(other0.id); return ((await hub.evidence(other0.id, { kind: 'since', from: at - 1 } as Any)).runs || []).map((r) => `${r.command} ${r.state}`) }
+    ended('r0', 1, '')
+    const none = await seen()
+    ended('r1', 1)
+    ended('r1', 1)
+    const red = await seen()
+    ended('r2', 0)
+    same('points100: a command the app runs counts when it ends, and a check of its own before a join does not', [none, red, (await seen()).map((x) => x.split(' ')[2])], [[], ['npm test failed'], ['passed']])
+
     // The person's own points.
     const j = job()
     same('points100: the person adds, changes, says yes and takes away', [

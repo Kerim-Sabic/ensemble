@@ -170,11 +170,14 @@ export class Points implements ProofPart {
 
   private run(ref: string, ev: Evidence): Seen {
     const own = this.engine.runs?.get(ref)
-    if (own) return own.state === 'ended' && own.code === 0 ? { ok: true, ref } : { ok: false, why: own.state === 'running' || own.state === 'queued' ? 'it has not ended yet' : 'it did not end well' }
-    const key = checkKey(checkId(ref.split(/\s+/), ref))
-    const last = (ev.runs || []).findLast((r) => r.command === ref) || (ev.runs || []).findLast((r) => !!r.command && checkKey(checkId(r.command.split(/\s+/), r.command)) === key)
+    if (own && !(own.state === 'ended' && own.code === 0)) return { ok: false, why: own.state === 'running' || own.state === 'queued' ? 'it has not ended yet' : 'it did not end well' }
+    const said = own ? own.command : ref
+    const key = checkKey(checkId(said.split(/\s+/), said))
+    const last = (ev.runs || []).findLast((r) => r.command === said) || (ev.runs || []).findLast((r) => !!r.command && checkKey(checkId(r.command.split(/\s+/), r.command)) === key)
+    // The app ran it and it ended well, though it is no check with a result of its own.
+    if (!last && own) return { ok: true, ref }
     if (!last) return { ok: false, why: ev.ran.some((r) => r.command === ref) ? 'that run is no check: it says nothing about the result' : 'the app has not seen that command run' }
-    if (last.state === 'passed') return { ok: true, ref: last.command || ref }
+    if (last.state === 'passed') return { ok: true, ref: own ? ref : last.command || ref }
     return { ok: false, why: last.state === 'failed' ? 'it failed' : last.state === 'stale' ? 'files changed after it: run it again' : 'it showed no clear result' }
   }
 
