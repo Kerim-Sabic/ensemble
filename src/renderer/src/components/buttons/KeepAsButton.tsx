@@ -12,9 +12,10 @@ import './buttons.css'
 
 const CODE = /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|cs|cpp|c|h|php|vue|svelte|css|scss|sql|sh|ps1|toml|ya?ml|lock)$/i
 
-export function KeepAsButton({ chatId, accountId, turnId, request, made }: { chatId: string; accountId: string; turnId: string; request: string; /** Every file the job left or changed. */ made: string[] }) {
+export function KeepAsButton({ chatId, accountId, turnId, request, since, made }: { chatId: string; accountId: string; turnId: string; request: string; /** When it was asked. */ since: number; /** Every file the job left or changed. */ made: string[] }) {
   startButtons()
-  const mine = useButtons((s) => s.buttons.find((b) => b.chatId === chatId && b.turnId === turnId))
+  // Handing the steps over is a turn of its own, after the job's: what was made since the request is this job's.
+  const mine = useButtons((s) => s.buttons.find((b) => b.chatId === chatId && (b.turnId === turnId || b.madeAt >= since)))
   const toast = useStore((s) => s.toast)
   const [asked, setAsked] = useState(false)
   const fits = useMemo(() => comesBack(request, made.filter((m) => !CODE.test(m)), made.filter((m) => CODE.test(m)).length), [request, made])

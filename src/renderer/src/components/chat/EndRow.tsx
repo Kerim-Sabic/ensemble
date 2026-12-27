@@ -254,7 +254,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
             {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
             {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
-            {isLead && status === 'done' && !bad && asked?.kind === 'user' && <KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} made={made} />}
+            {isLead && status === 'done' && !bad && asked?.kind === 'user' && <KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} since={asked.ts} made={made} />}
             {request && <GoBackUnder request={request} className="fin-act fin-act-quiet" />}
             {item.undone && <span className="fin-note">Changes undone</span>}
           </>

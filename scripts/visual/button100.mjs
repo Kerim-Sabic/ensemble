@@ -59,7 +59,7 @@ const choose = async (shop, file) => {
   return win().textContent.slice(0, 200)
 }
 const run = async () => { btn(/^Run/, win()).click(); const r = await until(() => win().querySelector('[role=status]')); await nap(600); return typeof r === 'string' ? r : r.textContent }
-const home = async (shop) => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await nap(500); st().newChat?.(); st().setDraftCwd?.(shop); await until(() => document.querySelector('[data-button]')); await nap(1500); return document.querySelector('[data-part=buttons]')?.textContent || 'TIMED OUT waiting for Home' }
+const home = async (shop) => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await nap(500); st().newChat?.(); st().setDraftCwd?.(shop); await until(() => document.querySelector('[data-button]')); await nap(1500); return document.querySelector('[data-part=buttons]')?.textContent || 'TIMED OUT waiting for Home' }
 const fromHome = async () => { document.querySelector('[data-button]').click(); await until(() => win()); await nap(600); return win().textContent.slice(0, 120) }
 const steps = [
   { size: [1280, 860], theme: 'light', wait: 1200 },
@@ -75,7 +75,7 @@ const steps = [
 ]
 const file = resolve(dir, 'steps.json')
 writeFileSync(file, JSON.stringify(steps))
-const out = execFileSync('powershell.exe', ['-NoProfile', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', file, '-Speed', '0.1', '-TimeoutSec', '110', ...process.argv.slice(2)], { encoding: 'utf8', windowsHide: true })
+const out = execFileSync('powershell.exe', ['-NoProfile', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', file, '-Speed', '2', '-TimeoutSec', '110', ...process.argv.slice(2)], { encoding: 'utf8', windowsHide: true })
 console.log(out)
 console.log(dir)
 if (/\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled/i.test(out)) process.exitCode = 1
