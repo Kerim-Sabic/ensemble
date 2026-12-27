@@ -179,6 +179,11 @@ import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
+import join10 from './join10'
+import folder10 from './folder10'
+import lead10 from './lead10'
+import night10 from './night10'
+import away10 from './away10'
 import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
@@ -410,6 +415,14 @@ export const CHECKS: [string, Checks][] = [
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['folder10: one waiting line for each project folder', folder10],
+  ['join10: many hands and one result', (c) => join10(c, 'twelve')],
+  ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
+  ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
+  ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
+  ['lead10: the right number of hands for a request', lead10],
+  ['away10: a job handed over and taken back in the morning', away10],
+  ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],
   ['runner10 limits: heavy commands and agents wait for room', runnerLimits],

@@ -384,10 +384,14 @@ export interface Chat {
   /** Whether other people were ever in it; it stays true after sharing stops. Absent: a chat from before this was kept, so nobody knows. */
   everShared?: boolean
   snippet?: string
+  /** "You decide": the app answers questions that can be changed later by itself, and lists what it chose. */
+  youDecide?: true
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
   /** Set when the lead changed mid-chat. The new lead is caught up with its next message. */
-  handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[] } | null
+  handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[]; /** Leads before that one whose successor never got to answer, oldest first. */ also?: string[]; /** Nothing of it reached the new lead yet, so theirs is told too. */ again?: true } | null
+  /** The same, from when the new lead was told until its first reply is done: told again if the app ends in between (10.0). */
+  leadIn?: Chat['handoff']
   /** Set when a teammate took over as lead by itself because the lead ran out of usage. */
   cover?: Cover | null
   /**
@@ -744,6 +748,8 @@ export type Item =
   | (ItemBase & {
       kind: 'peer'
       from: string
+      /** Given to a reply that has not ended: a restart gives it again. */
+      awaitingReply?: boolean
       tag: 'message' | 'task' | 'result' | 'question'
       /** The person's messages its sender was at work on (Hub.causeOf). */
       cause?: string[]
@@ -793,6 +799,8 @@ export type Item =
       /** A one-shot review that can only be answered from the desktop social card. */
       social?: import('./social').SocialReview
       status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       /** Asked by the guard in a run nobody is watching: it covers this one call only, "always" is not offered, and it lapses at `expiresAt`. */
       unattended?: boolean
       expiresAt?: number
@@ -808,6 +816,8 @@ export type Item =
       url: string
       why?: string
       status: 'pending' | 'done' | 'skipped' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       cut?: AskCut
     })
   | (ItemBase & {
@@ -816,6 +826,8 @@ export type Item =
       questions: QuestionSpec[]
       parallel?: ParallelPreview
       status: 'pending' | 'answered' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       answers?: Record<string, string>
       cut?: AskCut
     })
@@ -941,6 +953,8 @@ export interface Task {
   waitingFor?: string
   /** `after` in plain words for the window, the same way. */
   afterFor?: string
+  /** Its end is on disk and its report not yet in the conversation of whoever gave it: told again after a crash (10.0). */
+  unsaid?: true
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean
   /** The user chose Leave it. Later update restarts must not offer this work again. */
@@ -1701,6 +1715,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   usageSpendHistory(action: 'read' | 'cancel'): Promise<import('./spend-types').SpendHistory>
   /** Puts another teammate in charge of a chat and catches them up. `retry` resends your last message to them. */
   setChatLead(id: string, accountId: string, retry?: boolean): Promise<Chat>
+  /** "You decide" for this chat (Chat.youDecide). */
+  setYouDecide(id: string, on: boolean): Promise<Chat>
   /** Takes back a message of yours that is waiting and has not started. False when it already started or is gone. */
   dequeue(chatId: string, accountId: string, itemId: string): Promise<boolean>
   /**

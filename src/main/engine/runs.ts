@@ -425,7 +425,7 @@ export class Runs implements RunsPart {
 
   private make(job: Job, o: Pick<Run, 'by' | 'taskId' | 'command' | 'cwd' | 'what' | 'again'> & { level: string }): Live | string {
     const { level, ...rest } = o
-    const run: Run = { id: uid('r'), jobId: job.id, ...rest, state: 'queued', size: sizeOf(o.command, this.host.times().usual(o.cwd, o.command)?.usual.mid), queuedAt: Date.now() }
+    const run: Run = { id: uid('r'), jobId: job.id, ...rest, state: 'queued', size: sizeOf(o.command, this.host.times()?.usual(o.cwd, o.command)?.usual.mid), queuedAt: Date.now() }
     const x: Live = { v: 1, run, t: 0, cut: 0, never: 0, level, waiters: new Set(), held: 0, pokes: 0 }
     const NOT = 'It could not be written down, so it was not started. Check the free space on this drive.'
     if (!this.save(x)) return NOT
@@ -548,7 +548,7 @@ export class Runs implements RunsPart {
     }
     this.set(x, { state: life.how === 'stopped' ? 'stopped' : 'ended', code: life.code, endedAt: life.at })
     if (x.still?.start && !life.code) x.still.end = trackedPrint(x.run.cwd)
-    if (life.how === 'ended') this.host.times().record(x.run.cwd, x.run.command, life.at - (x.run.startedAt ?? life.at), life.code ? 'fail' : 'ok')
+    if (life.how === 'ended') this.host.times()?.record(x.run.cwd, x.run.command, life.at - (x.run.startedAt ?? life.at), life.code ? 'fail' : 'ok')
     this.close(x)
   }
 
@@ -779,7 +779,7 @@ export class Runs implements RunsPart {
   /** It runs and runs, and somebody may be waiting for nothing: after half an hour, then an hour, then two. */
   private lingers(x: Live): boolean {
     if (x.run.state !== 'running' || (!x.run.taskId && x.pokes)) return false
-    const usual = this.host.times().usual(x.run.cwd, x.run.command)?.usual.hi ?? 0
+    const usual = this.host.times()?.usual(x.run.cwd, x.run.command)?.usual.hi ?? 0
     return Date.now() - (x.run.startedAt ?? Date.now()) > Math.max(this.times.tell, usual * 1.5) * 2 ** x.pokes
   }
 
