@@ -6,6 +6,7 @@ import { citesOf, webCount } from '../sources/cites'
 import { useAsk } from '../live/asks'
 import { freshLook, useLiveUi } from '../live/ui'
 import { useStage } from './state'
+import { useWays } from '../ways/state'
 
 /** Steps after which work is worth watching even when nothing was written or handed out. */
 const MANY = 5
@@ -110,7 +111,11 @@ export function useOpensItself(chatId: string | null, area: number): void {
   const thing = useStore((s) => (chatId ? s.things[chatId] : undefined))
   const made = thing && thing.state !== 'growing' && thing.at >= since && since > 0 ? thing : undefined
   const found = worthShowing(result, since)
-  const shown = useMemo(() => (made && made.kind !== 'answer' ? { at: made.at } : found), [made, found])
+  const ways = useWays(chatId)?.item.ways?.at || 0
+  const shown = useMemo(() => {
+    const last = made && made.kind !== 'answer' ? { at: made.at } : found
+    return ways > (last?.at || 0) ? { at: ways } : last
+  }, [made, found, ways])
   const sourced = useSourced(chatId, on && !working && !shown && (view === 'live' || (view === 'result' && opened)))
 
   // Looking at the result is seeing it.

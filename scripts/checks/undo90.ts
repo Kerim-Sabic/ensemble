@@ -10,7 +10,7 @@ import { patched, Steps, writesTo } from '../../src/main/undo/steps'
 import { sha } from '../../src/main/undo/store'
 import { refused, SLACK_MS } from '../../src/main/undo/take'
 import { fitDemoSite, writeDemoSite } from '../../src/main/providers/demo-site'
-import { unended, type UndoFile } from '../../src/shared/undo'
+import { noWayBack, unended, type UndoFile } from '../../src/shared/undo'
 import type { Account, Chat, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -264,6 +264,26 @@ export default async function (c: Ctx): Promise<void> {
       const home = temp('home')
       const data = temp('data-refused')
       check('no way back: a drive, a home folder and what holds it, the app’s own data', !!refused(path.parse(root).root, data, home) && !!refused(home, data, home) && !!refused(path.dirname(home), data, home) && !!refused(data, data, home) && !refused(root, data, home))
+      const docs = path.join(data, 'Documents')
+      const mine = path.join(docs, 'Ensemble')
+      put(mine, 'letter.html', 'one\n')
+      const real = path.join(home, 'Documents', 'Ensemble')
+      put(real, 'letter.html', 'one\n')
+      same('way back: the first folder in Documents is kept, and in the demo the one within its data, but never the data', [refused(real, data, home), refused(mine, data, home, [docs]), !!refused(mine, data, home), !!refused(data, data, home, [docs]), !!refused(path.join(data, 'chats'), data, home, [docs])], [null, null, true, true, true])
+      // The first thing a new person has made, and one change to it, in a folder the app made itself.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SLACK_MS * 2)
+      const first = new Engine({ dir: path.join(data, 'undo'), data, home, own: [docs] })
+      const one = await request(first, 'first', mine, () => { put(mine, 'letter.html', 'two\n'); return [edit('Ana', 'letter.html')] })
+      const line = first.line('first')
+      same('way back: the first request can be gone back on', [line.moments.map((m) => m.kind), first.list('first')[0]?.why, first.apply('first', one, ['letter.html'], 'undo').done, fs.readFileSync(path.join(mine, 'letter.html'), 'utf8')], [['start', 'asked'], undefined, ['letter.html'], 'one\n'])
+      const none = new Engine({ dir: path.join(data, 'undo2'), data, home })
+      for (const body of ['three\n', 'four\n']) await request(none, 'none', mine, () => { put(mine, 'letter.html', body); return [edit('Ana', 'letter.html')] })
+      same('no way back: the line offers no earlier moment, and the reason is said in half a line', [none.line('none').moments.length, noWayBack(none.list('none')[0]?.why || '')], [1, 'No way back: the folder belongs to the app'])
+      same('no way back: once a request is kept, the line begins there', await (async () => {
+        const later = new Engine({ dir: path.join(data, 'undo2'), data, home, own: [docs] })
+        await request(later, 'none', mine, () => { put(mine, 'letter.html', 'five\n'); return [edit('Ana', 'letter.html')] })
+        return later.line('none').moments.map((m) => [m.kind, !!m.gap])
+      })(), [['asked', true], ['asked', false]])
       const big = temp('big')
       for (let i = 0; i < 5001; i++) fs.writeFileSync(path.join(big, `f${i}`), '')
       const r = await request(engine, 'big', big, () => { put(big, 'f0', 'x'); return [edit('Ana', 'f0')] })
