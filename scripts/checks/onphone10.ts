@@ -73,8 +73,8 @@ export default async ({ check, same, until, pause }: Ctx): Promise<void> => {
     put(lot, { 'a/index.html': '<a href="about">x</a><a href="docs/">y</a><img srcset="s/one.png 1x, s/two.png 2x"><img src="My photo.png"><img src="caf%C3%A9.png"><script>const p=`pics/${n}.jpg`;fetch("d/week.json?x=1")</script>' })
     const b = new Belongs(lot, 'a/index.html', () => [path.join(lot, 'a/seen.csv')])
     await b.read(path.join(lot, 'a/index.html'))
-    same('onphone10: a file belongs when a page names it, names its folder, or was seen to load it', ['a/index.html', 'a/about.html', 'a/docs/index.html', 'a/s/two.png', 'a/my photo.png', 'a/café.png', 'a/pics/7.jpg', 'a/d/week.json', 'a/seen.csv'].filter((f) => !b.has(f)), [])
-    same('onphone10: and otherwise it does not', ['a/other.html', 'a/pics/list.json', 'a/d/year.json', 'a/x.png', 'a/pics/notes.txt', 'a/unseen.csv', 'a/eek.json'].filter((f) => b.has(f)), [])
+    same('onphone10: a file belongs when a page names it, puts its address together, or was seen to load it', ['a/index.html', 'a/about.html', 'a/docs/index.html', 'a/s/two.png', 'a/my photo.png', 'a/café.png', 'a/pics/7.jpg', 'a/d/week.json', 'a/seen.csv'].filter((f) => !b.has(f)), [])
+    same('onphone10: and otherwise it does not', ['a/other.html', 'a/pics/list.json', 'a/d/year.json', 'a/x.png', 'a/pics/notes.txt', 'a/pics/keys.js', 'a/s/three.png', 'a/unseen.csv', 'a/eek.json'].filter((f) => b.has(f)), [])
 
     // ----- the twenty results, file by file, and a change -----
     const bad: string[] = [], slow: string[] = []

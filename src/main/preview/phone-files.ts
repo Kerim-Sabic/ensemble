@@ -6,8 +6,8 @@ import path from 'node:path'
 /** Sources a file can be named in. */
 const TELLS = /\.(x?html?|css|m?js|cjs|json|geojson|webmanifest|svg|xml|md|txt|csv|tsv|vtt|gltf)$/i
 const MOST = 4 * 1024 * 1024
-/** What a page is dressed with. It may be put together from a folder and a number, so naming the folder is enough. */
-const DRESS = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|woff2?|ttf|otf|mp3|wav|og[agv]|m4[av]|aac|flac|opus|weba|mp4|webm|mov|vtt|css|m?js|wasm|glb|gltf|bin|glsl|frag|vert)$/i
+/** What a page is dressed with. A script may put its address together from a folder and a number: then the folder counts. */
+const DRESS = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|woff2?|ttf|otf|mp3|wav|og[agv]|m4[av]|aac|flac|opus|weba|mp4|webm|mov|vtt|glb|gltf|bin)$/i
 const SLICE = 256 * 1024
 
 interface Named { stamp: string; files: Map<string, string[]>; folders: Set<string>; pages: string[] }
@@ -65,7 +65,8 @@ export class Belongs {
         for (const m of part.matchAll(/[^\s"'`()<>{}|^,;=\\]+\.[a-z0-9]{1,11}(?![a-z0-9])/gi)) add(m[0])
         // Names with spaces in them stand in quotes.
         for (const m of part.matchAll(/["'(]([^"'()<>\n]{1,300}\.[a-z0-9]{1,11})(?:[?#][^"'()\n]{0,200})?["')]/gi)) if (m[1].includes(' ')) add(m[1])
-        for (const m of part.matchAll(/([\w.%@-]{1,80})\//g)) n.folders.add(plain(m[1]))
+        // `img/${n}.png`, 'img/' + n, "img/": an address that is put together, or a folder as such. Not one that is whole.
+        for (const m of part.matchAll(/([\w.%@-]{1,80})\/(?:[\w.-]{0,40}(?:\$\{|["'`]\s*\+)|["'`])/g)) n.folders.add(plain(m[1]))
         for (const m of part.matchAll(/\bhref\s*=\s*["']?([^"'\s>?#]{1,300})/gi)) if (!/\.[a-z0-9]{1,11}$/i.test(m[1])) { const p = plain(m[1]); if (p) n.pages.push(p) }
         if (i + SLICE < text.length) await new Promise((r) => setImmediate(r))
       }

@@ -46,11 +46,21 @@ try {
     seen.push(b.ms ?? Infinity)
     console.log(`${String(i + 1).padStart(2)} ${r.name.padEnd(44)} open ${String(a.ms).padStart(5)} ms   change ${String(b.ms).padStart(5)} ms${/\/r\//.test(a.at || '') ? '   the secret stayed in the address' : ''}`)
   }
-  // Stopped while the phone has it open: it says so.
+  // Stopped while the phone has it open: it says so. And when that last word never reached it (it was just reading the
+  // page again, or lost the Wi-Fi), it finds out by itself.
+  const said = async (): Promise<unknown> => (await p.do('seen', { js: "document.documentElement.lastElementChild.tagName==='DIV'", since: Date.now() })).ms
+  const there = async (): Promise<void> => { for (let i = 0; i < 100 && !results.phones.now()?.looking; i++) await new Promise((x) => setTimeout(x, 50)) }
+  await there()
   results.phones.off()
-  const said = await p.do('ask', { js: "new Promise(r=>setTimeout(()=>r(document.documentElement.lastElementChild.tagName==='DIV'),600))" })
-  console.log(`after Stop the phone says so: ${said.v}`)
+  console.log(`after Stop the phone says so in ${await said()} ms`)
   await p.do('shot', { file: path.join(shots, 'phone-stopped.png') })
+  const again = await results.phones.on('chat0', results.store.list('chat0')[0].id)
+  if ('error' in again) throw new Error(again.error)
+  await p.do('open', { url: again.url, ready: "document.body.innerText.includes('Harbour')" })
+  await there()
+  ;(results.phones as unknown as { door: { live: Set<unknown> } }).door.live.clear()
+  results.phones.off()
+  console.log(`without that last word it finds out in ${await said()} ms`)
 } finally { await p.close() }
 
 const { w: rooms, door, made, close } = await world(path.join(dir, 'rooms'), near.address, results, chats)
