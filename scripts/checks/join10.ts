@@ -86,6 +86,7 @@ export default async function join10(c: Ctx, only = ''): Promise<void> {
     if (!only || only === 'killed') await killed(c)
     console.error = was
     if (!only || only === 'stop') await stopAndTurns(c)
+    if (!only || only === 'twice') await twice(c)
   } finally {
     console.error = was
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }) } catch { /* the next run takes it away */ }
@@ -270,6 +271,35 @@ async function killed(c: Ctx): Promise<void> {
     for (let mine = ++at; mine <= total; mine = ++at) if (!(await one(mine)).ended) bad.push(`step ${mine} was never reached`)
   }))
   c.same(`join: the app ended at each of ${total} moments of making and joining two parts: the branch is whole each time, and both are in once afterwards`, [bad, total >= 14], [[], true])
+}
+
+/** The checks fail twice on the same part: it goes on one model up, once, and the one below is marked down for it. */
+async function twice(c: Ctx): Promise<void> {
+  const repo = shop('twice')
+  let hub!: Hub
+  let chat!: Chat
+  const runs: string[] = []
+  hub = await start('twice', (s, text) => {
+    const t = s.currentTaskId ? hub['findTask'](chat.id, s.currentTaskId) : undefined
+    if (!t?.worktree) return 'Understood.'
+    runs.push(t.modelLabel || '')
+    const branch = /run `git merge (ensemble\/\S+)`/.exec(text)?.[1]
+    if (branch) git(t.worktree.path, 'merge', '--no-edit', branch)
+    programs.get(s.key)!.say({ type: 'session', sessionId: 'demo', model: runs.length < 3 ? 'claude-sonnet-5-6' : 'claude-opus-5-6' })
+    fs.writeFileSync(path.join(t.worktree.path, 'tea.price'), runs.length < 3 ? `much ${runs.length}` : '4')
+    return 'Outcome: done.'
+  })
+  chat = hub.createChat({ cwd: repo, title: 'Shop' })
+  const lead = hub['lead'](chat)!
+  const mate = matesOf(hub, chat).find((a) => a.provider === 'claude')!
+  hub['assign'](chat, lead, { to: mate.name, title: 'Build the price of tea', brief: 'Build the price list code.', worktree: true })
+  const task = (): Task => hub.tasksOf(chat.id)[0]
+  task().model ||= 'sonnet'
+  task().modelWhy ||= 'Picked by the app.'
+  await c.until('the third go is in', () => hub.engine.jobs.lastOf(chat.id)?.parts[0]?.state === 'joined', 60_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([runs, task().status, hub.engine.jobs.lastOf(chat.id)?.log])}`) })
+  const row = hub['learning']['data'].recent.find((r: { key: string }) => r.key.endsWith(task().id)) as { attempts: Record<string, { run?: string }> } | undefined
+  c.check('join: checks that fail twice on the same part take it one model up, and the work counts against the model below, not for the one above', runs.length === 3 && runs[1] === runs[0] && runs[2] !== runs[1] && task().escalated === true && row?.attempts.Sonnet?.run === 'fail' && row?.attempts.Opus?.run !== 'pass', JSON.stringify([runs, task().modelWhy, row?.attempts]))
+  await hub.dispose()
 }
 
 async function stopAndTurns(c: Ctx): Promise<void> {
