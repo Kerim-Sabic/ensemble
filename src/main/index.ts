@@ -1227,6 +1227,11 @@ function registerIpc(): void {
   })
 }
 
+/** What a picture is by its first bytes. Not one of these: undefined. */
+function pictureType(b: Uint8Array): string | undefined {
+  const head = String.fromCharCode(...b.subarray(0, 12))
+  return head.startsWith('\xff\xd8') ? 'image/jpeg' : head.startsWith('\x89PNG') ? 'image/png' : head.startsWith('GIF8') ? 'image/gif' : head.startsWith('BM') ? 'image/bmp' : /^RIFF[^]{4}WEBP/.test(head) ? 'image/webp' : undefined
+}
 function mimeOfMedia(p: string): string {
   const ext = path.extname(p).toLowerCase().slice(1)
   const map: Record<string, string> = { mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', opus: 'audio/ogg', weba: 'audio/webm', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/mp4', ogv: 'video/ogg' }
@@ -1439,9 +1444,9 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       try {
         const u = new URL(req.url)
         if (u.host === 'doc') {
-          // A copy of a PDF with a passage marked (src/main/docs/folder.ts). It may do nothing but be looked at.
+          // A copy of a PDF with a passage marked, or a picture with words (src/main/docs/folder.ts). It may do nothing but be looked at.
           const bytes = hub.docs.copy(u.pathname.split('/')[1] || '')
-          return new Response(bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>]) : 'Not found', { status: bytes ? 200 : 404, headers: { 'Content-Type': bytes ? 'application/pdf' : 'text/plain', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+          return new Response(bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>]) : 'Not found', { status: bytes ? 200 : 404, headers: { 'Content-Type': bytes ? pictureType(bytes) || 'application/pdf' : 'text/plain', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
         }
         const p = decodeURIComponent(u.pathname.replace(/^\//, ''))
         if (!MEDIA_EXT.test(p) || !path.isAbsolute(p)) return new Response('Not found', { status: 404 })

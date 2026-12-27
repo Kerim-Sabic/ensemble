@@ -213,6 +213,7 @@ import { papersRead, papersTold } from './papers10'
 import nogit10 from './nogit10'
 import { findFinds, findOpens, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
+import { photosFound, photosHere, photosPace, photosRows } from './photos10'
 import lead10 from './lead10'
 import copies10 from './copies10'
 import records10 from './records10'
@@ -550,6 +551,10 @@ export const CHECKS: [string, Checks][] = [
   ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
   ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
+  ['photos10 rows: words with places become a page, and back', photosRows],
+  ['photos10 finds: pictures and scans answer like any other paper', photosFound],
+  ['photos10 pace: gently, on battery not at all, and without recognition said so', photosPace],
+  ['photos10 here: ten pages read by the recognition of this computer', photosHere],
   ['why10: every line knows which request it is from', why10],
   ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
   ['differ10: what is different between two moments, as it is seen and nothing else', differ10],

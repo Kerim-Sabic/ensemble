@@ -221,12 +221,13 @@ export function pdf(b: Buffer): Doc {
   const usual = median(sizes) || 10
 
   const pieces: Piece[] = []
-  let pictures = 0, garbled = 0, letters = 0, name = '', top = '', biggest = 0
+  const blank: number[] = []
+  let garbled = 0, letters = 0, name = '', top = '', biggest = 0
   sheets.forEach((s, i) => {
     const out = new Set(sheets.length > 2 ? edges(s).filter((l) => (edge.get(alike(l.text)) || 0) >= Math.max(3, sheets.length * 0.6)) : [])
     const lines = s.lines.filter((l) => !out.has(l))
     const all = lines.reduce((n, l) => n + l.text.length, 0)
-    if (all < 12 && s.pictures) { pictures++; return }
+    if (all < 12 && s.pictures) { blank.push(i + 1); return }
     const steps: number[] = []
     for (let k = 1; k < lines.length; k++) { const d = lines[k - 1].at[0].y - lines[k].at[0].y; if (d > 0 && d < usual * 4) steps.push(d) }
     // Within a paragraph the lines stand closest.
@@ -264,8 +265,8 @@ export function pdf(b: Buffer): Doc {
   // A title in a locked file is locked too, and not worth the trouble.
   const given = Buffer.isBuffer(t) && !f.locked ? (t[0] === 0xfe && t[1] === 0xff ? Buffer.from(t.subarray(2, t.length - (t.length % 2))).swap16().toString('utf16le') : t[0] === 0xef && t[1] === 0xbb ? t.toString('utf8', 3) : t.toString('latin1')).trim() : ''
   const title = given && !/^(?:untitled|unbenannt|microsoft word|about:blank|\(?anonymous\)?)/i.test(given) && !/\.\w{2,5}$/.test(given) ? given.slice(0, 200) : top
-  if (letters && garbled / letters > 0.3) return { title, pieces: [], of: list.length, pictures: list.length, not: 'picture' }
-  return { title, pieces, of: list.length, ...(pictures ? { pictures } : {}), ...(pieces.length ? {} : { not: pictures ? ('picture' as const) : b.subarray(-2048).includes('startxref') ? ('empty' as const) : ('broken' as const) }) }
+  if (letters && garbled / letters > 0.3) return { title, pieces: [], of: list.length, pictures: list.length, blank: sheets.map((_, i) => i + 1), not: 'picture' }
+  return { title, pieces, of: list.length, ...(blank.length ? { pictures: blank.length, blank } : {}), ...(pieces.length ? {} : { not: blank.length ? ('picture' as const) : b.subarray(-2048).includes('startxref') ? ('empty' as const) : ('broken' as const) }) }
 }
 
 export interface Mark { x: number; y: number; w: number; h: number }

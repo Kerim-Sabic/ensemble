@@ -17,7 +17,8 @@ const KIND = new Set('quickly quick fast soon long lange schnell teuer expensive
 
 /** The part of a word that stays the same. Rough, the same for both languages, and only ever compared with itself. */
 export function stem(w: string): string {
-  if (/\d/.test(w) || w.length < 4) return w
+  // The "summer" is no "Summe".
+  if (/\d/.test(w) || w.length < 4 || w === 'summer') return w
   let s = w
   // "geprüft" is "prüfen"; a "Gericht" is no "richten".
   if (/^ge(?!richt|wicht|dicht|sicht|rucht|biet|schaft|setz|halt)(?:.{4,}t|.{5,}n)$/.test(s)) s = s.slice(2).replace(/(?<=.{4})t$/, '')
@@ -177,6 +178,8 @@ export function wantedKind(q: string): RegExp | null {
   if (/\b(?:how much|what does .* cost|what do we pay|wie viel (?:euro|geld|kostet|hat|haben)|was kostet|wie hoch|how expensive|wie teuer|was hat .* berechnet|price|preis|budget)\b/.test(p)) return /\d[\d.,]*\s*(?:€|£|\$|%|euro|eur|gbp|pounds?|percent|prozent|cent)|(?:€|£|\$|eur|gbp)[^\n|]{0,8}\d/i
   if (/\b(?:when|until when|by when|wann|bis wann|datum|date|deadline)\b/.test(p)) return /\b\d{1,2}[.\s]\s?(?:\p{L}{3,9}|\d{1,2}\.)|\b(?:19|20)\d\d\b/iu
   if (/\b(?:how long|how quickly|how soon|how fast|wie lange|wie schnell|(?:nach|in) welcher zeit|welcher frist|wie bald)\b/.test(p)) return /\b(?:\d+(?:[.,]\d+)?|zwei|drei|vier|funf|fünf|sechs|sieben|acht|neun|zehn|zwolf|zwölf|two|three|four|five|six|seven|eight|nine|ten|twelve)\s*(?:stunden?|minuten?|tagen?|werktagen?|wochen?|monaten?|jahren?|hours?|minutes?|days?|weeks?|months?|years?)\b/i
+  if (/\b(?:what (?:does|do|is meant)\b.* means?|meaning of|was (?:bedeutet|heisst|heißt)|bedeutung)\b/.test(p)) return /\b(?:means?|stands? for|bedeutet|heißt|steht für)\b|\p{L}{0,3}\d+ = /iu
+  if (/^(?:where|wo|in which (?:room|place|town|street)|an welchem ort|at what address)\b/.test(p)) return /^(?:where\b.*|place|location|address|room|site|wo\b.*|ort|adresse|anschrift|raum|treffpunkt)$|\b(?:where it|place of|ort de[rs])\b/iu
   if (/\b(?:how many|how often|wie viele|wie oft|what percentage|how high|by how much)\b/.test(p)) return /\d/
   return null
 }

@@ -1,7 +1,7 @@
 // What a document is once it is read: its words, piece by piece, each with the place a person would turn to.
 
-/** page: PDF. part: a stretch under a heading (Word, notes, pages of a site). sheet: rows of a table. slide. mail. */
-export type PlaceKind = 'page' | 'part' | 'sheet' | 'slide' | 'mail'
+/** page: PDF. part: a stretch under a heading (Word, notes, pages of a site). sheet: rows of a table. slide. mail. picture: a photo, a scan, a screenshot. */
+export type PlaceKind = 'page' | 'part' | 'sheet' | 'slide' | 'mail' | 'picture'
 
 export interface Piece {
   kind: PlaceKind
@@ -29,6 +29,8 @@ export interface Doc {
   date?: string
   /** Pages that are pictures without words. All of them: a scan. */
   pictures?: number
+  /** Which ones, from 1. */
+  blank?: number[]
   /** Why there is nothing: said to a person. */
   not?: 'picture' | 'locked' | 'broken' | 'kind' | 'large' | 'empty'
 }
@@ -37,5 +39,7 @@ export interface Doc {
 export const PAPER = /\.(?:pdf|docx|docm|xlsx|xlsm|pptx|pptm|eml)$/i
 /** Kinds that are documents in a folder without a program's source, and part of the program in one with it. */
 export const PLAIN = /\.(?:md|markdown|txt|html?|csv|tsv)$/i
+/** Read by the computer's own text recognition (see/). */
+export const PICTURE = /\.(?:jpe?g|png|webp|bmp|tiff?|gif|heic|heif)$/i
 /** Known, and not read: they are named, not passed over. */
 export const UNREAD = /\.(?:doc|xls|ppt|msg|odt|ods|odp|rtf|pages|numbers|key|epub)$/i
