@@ -64,7 +64,7 @@ export interface StorageLine { name: string; free: number; level: Level; win: nu
 export const keptFor = (days: number): string => `Kept for ${days === 1 ? 'one more day' : `${days} more days`}, as promised`
 export function lineWords(v: StorageLine): string {
   const k = v.kept
-  return `${sizeWords(v.free)} left on ${v.name}${v.win ? `, ${sizeWords(v.win)} can be won` : ''}${k ? `. “${k.name}” (${sizeWords(k.bytes)})${k.others ? ` and ${k.others} more are` : ' is'} kept for ${k.days === 1 ? 'one more day' : `${k.days} more days`}` : ''}`
+  return `${sizeWords(v.free)} left on ${v.name}${v.win ? `, ${sizeWords(v.win)} can be won` : ''}${k ? `. “${k.name}” (${sizeWords(k.bytes)})${k.others ? ` and ${k.others} more are` : ' is'} kept for ${k.days === 1 ? 'one more day' : `${k.days} more days`}.` : ''}`
 }
 
 /** What can be won with one press each. */

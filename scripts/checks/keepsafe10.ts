@@ -170,7 +170,7 @@ export async function storage(c: Ctx): Promise<void> {
       put(c1, 'something else', 33 * MB)
       pass(clock, HOUR)
       await s.tick()
-      check('what is kept as promised is named in the one line, with how to let it go', said.some((x) => /wedding-render.*60 MB.*3 more days, as promised.*Settings/.test(x)), JSON.stringify(said))
+      check('what is kept as promised is named in the one line, with how to let it go', said.some((x) => /wedding-render.*60 MB.*3 more days, as promised.*open Settings, Memory and storage\./.test(x)), JSON.stringify(said))
       const bin = path.join(root, 'bin')
       fs.mkdirSync(bin)
       const map = new DiskMap({ dataDir: path.join(c1, 'data'), demo: false, storage: s, home: root, env: { PATH: '' }, folders: () => [], uses: () => [], busy: () => false, changed: () => undefined, toast: () => undefined, roots: [], caches: [], sizes: { big: MB, least: 1024 }, writer: async () => null, trash: async (x) => fs.renameSync(x, path.join(bin, path.basename(x))) })

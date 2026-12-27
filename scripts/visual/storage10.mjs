@@ -78,7 +78,7 @@ const open = async () => {
   await until(() => !page(), 'and something else does not')
   ask('')
   await nap(300)
-  const nav = [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim().startsWith('On this computer'))
+  const nav = [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim().startsWith('Memory and storage'))
   nav.click()
   await until(() => page(), 'back on the page')
   return lead()

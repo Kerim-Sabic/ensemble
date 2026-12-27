@@ -140,7 +140,7 @@ export const movedWords = (from: string, to: string, what: string, free: number)
 export const noRoomWords = (at: string, free: number, bytes: number, what: string): string => `Only ${sizeWords(free)} is free on ${driveName(at)} and ${what} needs about ${sizeWords(bytes)}, so it was not made.`
 /** What only its promised days keep there, and where the person lets it go. */
 function promisedWords([first, ...others]: readonly Promised[]): string {
-  return `“${first.name}” (${sizeWords(first.bytes)})${others.length ? ` and ${others.length === 1 ? 'one more folder' : `${others.length} more folders`} of temporary work are` : ' is temporary work'} kept for ${first.days === 1 ? 'one more day' : `${first.days} more days`}, as promised. To let ${others.length ? 'them' : 'it'} go now, open Settings, On this computer.`
+  return `“${first.name}” (${sizeWords(first.bytes)})${others.length ? ` and ${others.length === 1 ? 'one more folder' : `${others.length} more folders`} of temporary work are` : ' is temporary work'} kept for ${first.days === 1 ? 'one more day' : `${first.days} more days`}, as promised. To let ${others.length ? 'them' : 'it'} go now, open Settings, Memory and storage.`
 }
 export function tightWords(at: string, free: number, perHour: number, size: number, kept: readonly Promised[] = []): string {
   const hours = perHour > 0 ? Math.max(0, free - floorOf(size)) / perHour : Infinity

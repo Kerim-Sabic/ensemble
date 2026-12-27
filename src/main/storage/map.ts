@@ -313,7 +313,7 @@ export class DiskMap {
     const promised = this.promised()
     if (ours > this.least || promised.length) {
       out.push({
-        id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: ours, cost: `Chats, results and temporary work. What is finished with goes by itself${promised.length ? ', these once the days they were promised are over. You can let them go now' : ''}.`,
+        id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: ours, cost: `Chats, results and temporary work. What is finished with goes by itself.${promised.length ? ' What is listed here was promised some more days. You can let it go now.' : ''}`,
         pieces: promised.slice(0, 12).map((k) => ({ id: DESK + k.id, name: k.name, bytes: k.bytes, at: k.dir, offer: true, folder: true, stays: keptFor(k.days) })), more: Math.max(0, promised.length - 12),
       })
     }
@@ -672,7 +672,7 @@ export function demoView(): DiskView {
       { id: 'packages', cls: 'yours', title: 'Installed packages of 9 projects', bytes: 14 * GB, cost: 'Can be made again with one install in each project. For 3 projects that takes about 4 minutes. 9.1 GB of it was not touched for a month.', more: 5, pieces: [p('bakery-website', 3.1, 'C:\\Projects', 64, { offer: false }), p('northwind-shop', 2.7, 'C:\\Projects', 1, { offer: false }), p('tax-calculator', 2.2, 'C:\\Projects', 91, { offer: false }), p('chess-club', 1.6, 'C:\\Projects', 40, { offer: false })] },
       { id: 'big', cls: 'yours', title: '4 large files of yours', bytes: 31 * GB, cost: 'Only you know what they are worth. 1 is there twice.', pieces: [p('wedding-raw.mov', 14.2, 'C:\\Videos', 210), p('screen-recording.mp4', 7.9, 'C:\\Videos', 33), p('trade-fair.mov', 4.6, 'C:\\Videos', 120), p('trade-fair (1).mov', 4.6, 'C:\\Downloads', 118, { twin: 'C:\\Videos\\trade-fair.mov' })] },
       { id: 'installers', cls: 'yours', title: '3 installers from earlier', bytes: 4.4 * GB, cost: 'Programs stay when their installers go. Each can be downloaded again from its maker.', pieces: [p('photo-studio-setup.exe', 2.6, 'C:\\Downloads', 150), p('printer-driver.msi', 1.1, 'C:\\Downloads', 88), p('music-player-setup.exe', 0.7, 'C:\\Downloads', 61)] },
-      { id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: 3.2 * GB, cost: 'Chats, results and temporary work. What is finished with goes by itself, these once the days they were promised are over. You can let them go now.', pieces: [p('trade-fair-render', 2.1, 'C:\\Ensemble\\temporary', 1, { changed: undefined, folder: true, stays: keptFor(2) })] },
+      { id: 'ours', cls: 'ours', title: 'What Ensemble keeps', bytes: 3.2 * GB, cost: 'Chats, results and temporary work. What is finished with goes by itself. What is listed here was promised some more days. You can let it go now.', pieces: [p('trade-fair-render', 2.1, 'C:\\Ensemble\\temporary', 1, { changed: undefined, folder: true, stays: keptFor(2) })] },
       { id: 'programs', cls: 'rest', title: 'Programs, games and their data', bytes: 412 * GB, cost: 'Goes when you remove the program in the system’s own settings.', more: 21, pieces: [] },
       { id: 'folders', cls: 'rest', title: 'Everything else in your folders', bytes: 118 * GB, cost: 'Many smaller files.', more: 6, pieces: [] },
     ],
