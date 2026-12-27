@@ -104,7 +104,7 @@ export async function joinsTexts(c: Ctx): Promise<void> {
   check(`joins: a file of 5,000 lines in under 100 ms (${JSON.stringify(took)})`, Object.values(took).every((ms) => ms < 100), JSON.stringify(took))
 
   same('joins: one sentence', [joinedWords(['src/prices.ts']), joinedWords(['a/x.ts', 'y.css']), joinedWords(['a', 'b', 'c'])], ['Two changes in prices.ts were joined.', 'Two changes each in x.ts and y.css were joined.', 'Two changes each in 3 files were joined.'])
-  const line = { moments: [{ id: 'm1', kind: 'joined', at: 1_000 }, { id: 'm2', kind: 'turn', at: 9_000 }, { id: 'm3', kind: 'joined', at: 60_000 }] } as unknown as Timeline
+  const line = { moments: [{ id: 'm1', kind: 'joined', at: 1_000 }, { id: 'm2', kind: 'asked', at: 9_000 }, { id: 'm3', kind: 'joined', at: 60_000 }] } as unknown as Timeline
   const files = [{ file: 'prices.ts', mine: '', theirs: '' }]
   same('joins: the sentence stands at the moment the work came in', withJoins(line, [{ id: 'b1', at: 58_000, words: '', files }]).moments.map((m) => m.both), [undefined, undefined, { id: 'b1', words: 'Two changes in prices.ts were joined.' }])
 }
@@ -175,7 +175,8 @@ export default async function joins10(c: Ctx, only = ''): Promise<void> {
   const waits = Join.waitMs
   try {
     if (!only || only === 'copies') await copies(c)
-    if (!only || only === 'jobs') { await parts(c, true); await parts(c, false) }
+    if (!only || only === 'job') await parts(c, true)
+    if (!only || only === 'plain') await parts(c, false)
     if (!only || only === 'two') await two(c)
   } finally {
     Join.waitMs = waits

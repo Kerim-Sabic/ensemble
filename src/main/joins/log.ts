@@ -30,10 +30,10 @@ export function keepJoin(dataDir: string, chatId: string, files: JoinedFile[]): 
   }
 }
 
-/** The moments in which something was joined say so. What was joined on the way belongs to the next work that came into the folder. */
+/** The moments in which something was joined say so. What was joined on the way belongs to the moment after it: a piece of a job goes into the job's result first. */
 export function withJoins(line: Timeline, all: JoinedOnce[]): Timeline {
   if (!all.length) return line
-  const came = line.moments.filter((m) => m.kind === 'joined').sort((a, b) => a.at - b.at)
+  const came = line.moments.filter((m) => m.kind !== 'start').sort((a, b) => a.at - b.at)
   const at = new Map<string, JoinedOnce[]>()
   for (const j of all) {
     // Written down on the way to the moment, or right after it.

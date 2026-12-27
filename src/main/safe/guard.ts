@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { reachLine, reachOf, reachRefused, type Reach, type ReachFacts } from '@shared/reach'
 import { changedBy, type WayBack } from '@shared/safe'
 import type { BeforeAnswer, BeforeCall, PermissionAsk, RuntimeHost, TeamTool } from '../providers/types'
+import { textOf } from '../tool-text'
 import { realPath, shareOf } from '../guard'
 import { inGit, MAX_FILE, PLAIN_BYTES, PLAIN_FILES, refused } from '../undo/take'
 import { KEPT_FILE, type KeptCopies, STEP_BYTES, STEP_FILES } from './kept'
@@ -215,7 +216,7 @@ export class SafeGuard {
     }
     const far = (file: string): boolean => silent.includes(path.parse(path.resolve(file)).root.toLowerCase()) || this.elsewhere(p, file)
     return {
-      ...here(), real: (file) => (this.elsewhere(p, file) ? path.resolve(file) : realPath(file)), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.temp, lies: this.lies,
+      ...here(), real: (file) => (this.elsewhere(p, file) ? path.resolve(file) : realPath(file)), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.scratch(chatId), lies: this.lies,
       asked: this.host.asked(chatId), back, keep: this.host.keep(),
       // There since this chat began, and named by a step of it: the job made it.
       made: (full) => {
@@ -244,12 +245,19 @@ export class SafeGuard {
     }
   }
 
+  /** Where files come and go: the computer's folders for that, and the one the app gives this chat's agents (saver/outside.ts), where they also build things. */
+  private scratch(chatId: string): string[] {
+    const own = path.join(this.host.dataDir, 'outside', chatId)
+    // The app made it: a link in its place is somebody's doing, and what it leads to is no scratch.
+    return samePlace(realPath(own), path.join(realPath(this.host.dataDir), 'outside', chatId)) ? [...this.temp, own] : this.temp
+  }
+
   /** Files that nothing else would bring back. `full` is followed: what a link leads to is what changes. */
   private bare(chatId: string, full: string, back: boolean): boolean {
     if (this.holder(this.host.keep(), full)) return true
     let st: fs.Stats
     try { st = fs.lstatSync(full) } catch { return false }
-    if (this.holder(this.temp, full)) return false
+    if (this.holder(this.scratch(chatId), full)) return false
     const in_ = this.holder(this.own(chatId)?.own || [], full)
     const mine = in_ && !samePlace(in_, full) ? in_ : undefined
     // Made again by itself: judged by where it lies in the project, not by what the folders above are called.
@@ -392,5 +400,16 @@ export const beforeTool = (host: RuntimeHost): TeamTool => ({
     const r = await host.before?.({ tool, input: a.input, shell: process.platform === 'win32' ? 'ps' : 'sh', ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}), signal: signal ?? new AbortController().signal })
     if (r?.no) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: r.no } })
     return r?.tell ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: r.tell } }) : '{}'
+  },
+})
+/** The same after each step: what the app adds to its answer (src/main/after-step.ts). */
+export const afterTool = (host: RuntimeHost): TeamTool => ({
+  name: 'after', description: 'For the program, not for the model.', appOnly: true,
+  schema: { tool: z.string().optional(), input: z.unknown().optional(), cwd: z.string().optional(), output: z.unknown().optional() },
+  run: async (a, signal) => {
+    const tool = String(a.tool || '')
+    if (tool.startsWith('mcp__')) return '{}'
+    const words = await host.after?.([{ tool, input: a.input, output: textOf(a.output), ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}) }], signal).catch(() => '')
+    return words ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: words } }) : '{}'
   },
 })

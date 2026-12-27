@@ -7,7 +7,7 @@ import path from 'node:path'
 import { minutesWords, winnable } from '../../src/shared/disk-map'
 import { CACHES, dockerBytes, programAt, runProgram, type Cache, type RunProgram } from '../../src/main/storage/caches'
 import { carryFile, recoverFile, type FileCarry } from '../../src/main/storage/carry'
-import { DiskMap, type MapHost } from '../../src/main/storage/map'
+import { DiskMap, unseenWords, type MapHost } from '../../src/main/storage/map'
 import { windowsLister, type Ent } from '../../src/main/storage/lister'
 import { walk, type Root } from '../../src/main/storage/walk'
 import { folderIn, most, readRows } from '../../src/main/storage/writers'
@@ -287,7 +287,8 @@ export async function presses(c: Ctx): Promise<void> {
       fs.renameSync(path.join(z.home, 'tool-cache/files/a.bin'), path.join(z.home, 'elsewhere.bin'))
       return { ok: true, out: '' }
     }
-    same('nothing is called freed that the drive does not show', await z.map.clean('tool'), { ok: true, words: '60 MB is gone, but the drive does not show more room: something else is filling it.' })
+    same('nothing is called freed that the drive does not show', await z.map.clean('tool'), { ok: true, words: unseenWords(60 * MB) })
+    same('and a Mac, which can keep it in a snapshot for a day, is not told that something else fills the drive', [unseenWords(60 * MB, false), unseenWords(60 * MB, true)], ['60 MB is gone, but the drive does not show more room: something else is filling it.', '60 MB is gone, but the drive does not show more room yet: a Time Machine snapshot can hold it for up to a day, or something else is filling it.'])
     check('nor written down', !z.s.view().did.length)
     z.host.run = async () => ({ ok: false, out: '', why: 'it is locked' })
     same('a program that fails is quoted', await z.map.clean('tool'), { ok: false, words: 'tool could not finish: it is locked' })

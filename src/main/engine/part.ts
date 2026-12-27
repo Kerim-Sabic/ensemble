@@ -91,6 +91,8 @@ export interface EngineHost {
    * (src/shared/reach.ts).
    */
   reach?(who: Who, command: string, cwd: string): Promise<string | null | undefined>
+  /** A command is over: what the app adds for the agent, or '' (src/main/after-step.ts). */
+  after?(who: Who, call: { command: string; cwd: string; output: string; failed: boolean }): Promise<string>
   /** Tries out in a copy which change broke this check, and when the chat's record last saw it pass (src/main/culprit). */
   hunt?(who: Who, what: { command: string; cwd: string }, signal?: AbortSignal): Promise<import('@shared/culprit').Culprit | { no: string }>
   passedBefore?(who: Who, command: string): Promise<number | undefined>
@@ -256,6 +258,8 @@ export interface RunsPart extends EnginePart {
   /** A command ended, and its agent is still to hear so. */
   owed?(jobId: string): boolean
   room(): RoomView
+  /** Why nothing heavy should start beside the work now. */
+  crowded?(): string | undefined
   /** Everything of a chat that is not over, for the window's list. */
   list(chatId: string): { run: RunView; held: boolean; why?: string; usual?: { mid: number; hi: number; atLeast?: boolean } }[]
   /** Its agent goes on without waiting for it. */

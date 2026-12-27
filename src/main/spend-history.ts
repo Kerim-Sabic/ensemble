@@ -363,7 +363,8 @@ export async function scanHistory(
     results.push(s)
     rows.push(...earlier.rows.filter((r) => r.accountId === folderId(s.dir)))
   }
-  for (const [file, state] of Object.entries(earlier.files)) if (!(file in files) && !sources.some((s) => file.startsWith(s.dir))) files[file] = state
+  // So does a file that is not there now: one that was packed (storage/records.ts) comes back and is not counted twice.
+  for (const [file, state] of Object.entries(earlier.files)) if (!(file in files)) files[file] = state
   return { cache: { version: 1, at: Date.now(), ms: Date.now() - began, sources: results, rows, files }, seen }
 }
 

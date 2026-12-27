@@ -165,6 +165,8 @@ export interface SessionHost {
   deferForRestore?(cwd: string, resume: () => void): boolean
   /** Answers once the drives this agent writes to have room (src/main/storage/). `say` gets the sentence while it waits. */
   untilRoom?(session: AgentSession, signal: AbortSignal, say: (words: string) => void): Promise<string | undefined>
+  /** Puts a packed conversation back before its agent goes on (src/main/storage/records.ts). Nothing when it is not packed; else a sentence when it could not be. */
+  unpack?(session: AgentSession): Promise<string | undefined> | undefined
   emit(ev: HubEvent): void
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): false | void
@@ -175,8 +177,8 @@ export interface SessionHost {
   engine?: { shell(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined }
   /** Asked before a step that could leave, reach far or not be put back (src/main/safe/guard.ts). */
   before?(session: AgentSession, call: import('./providers/types').BeforeCall): Promise<import('./providers/types').BeforeAnswer>
-  /** The tests that cover a file it has just changed; said once for each file in a reply (src/main/code/covers.ts). */
-  edited?(session: AgentSession, file: string, turn: object): Promise<string>
+  /** What the app adds to the answer of an edit or a command (src/main/after-step.ts). */
+  after?(session: AgentSession, calls: import('./after-step').AfterCall[], turn: object, signal?: AbortSignal): Promise<string>
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
   waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
@@ -991,12 +993,15 @@ export class AgentSession implements RuntimeHost {
     }
     const project = next.kind === 'user' && !this.jsonOnly && !this.direct ? next.project : undefined
     const places = this.jsonOnly ? undefined : next.places
-    if (project || places) {
+    const packed = this.runtime ? undefined : this.host.unpack?.(this)
+    if (project || places || packed) {
       if (project && project.root !== this.chat.cwd) return this.folderChanged()
       this.preparing = next
-      void Promise.all([project ? readProject(project.root, project.read) : '', places ? places().catch(() => null) : null]).then(([hint, found]) => {
+      if (packed) this.setState({ activity: 'Unpacking the conversation' })
+      void Promise.all([project ? readProject(project.root, project.read) : '', places ? places().catch(() => null) : null, packed]).then(([hint, found, no]) => {
         if (this.ended || this.preparing !== next || this.current !== next) return
         this.preparing = null
+        if (no) return this.stillPacked(no)
         if (project && project.root !== this.chat.cwd) return this.folderChanged()
         this.dispatch(next, hint, found)
       })
@@ -1017,7 +1022,20 @@ export class AgentSession implements RuntimeHost {
     this.setState({ phase: 'starting', activity: 'Starting' })
     // Keep the result separate from the user row, project hint and handover. Retrying the chat must never re-bill.
     next.mediaReport = { accountId: review.accountId, note: result.note }
+    const packed = this.runtime ? undefined : this.host.unpack?.(this)
+    if (packed) {
+      this.preparing = next
+      const no = await packed
+      if (signal.aborted || this.ended || this.preparing !== next || this.current !== next) return
+      this.preparing = null
+      if (no) return this.stillPacked(no)
+    }
     this.dispatch(next)
+  }
+
+  private stillPacked(text: string): void {
+    this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text })
+    this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
   }
 
   private folderChanged(): void {
@@ -1164,6 +1182,8 @@ export class AgentSession implements RuntimeHost {
   prepare(shape: Pick<Pending, 'run' | 'coding' | 'jsonOnly'>): boolean {
     if (this.ended || this.busy || this.queue.length || this.restoring) return false
     if (this.runtime && this.warm === null) return true
+    // Put back while the person still types.
+    if (!this.runtime && this.host.unpack?.(this)) return false
     this.drafting = { kind: 'user', text: '', itemIds: [], origin: { kind: 'human' }, ...shape }
     try {
       const spec = this.shapeKey(shape.run)
@@ -1372,7 +1392,7 @@ export class AgentSession implements RuntimeHost {
       },
       shell: call => this.host.engine?.shell(this, call),
       before: call => lifetime.aborted ? Promise.resolve({ no: 'This work was stopped.' }) : this.host.before?.(this, call) ?? Promise.resolve(null),
-      edited: file => lifetime.aborted ? Promise.resolve('') : this.host.edited?.(this, file, lifetime) ?? Promise.resolve(''),
+      after: (calls, signal) => lifetime.aborted ? Promise.resolve('') : this.host.after?.(this, calls, lifetime, signal ? AbortSignal.any([signal, lifetime]) : lifetime) ?? Promise.resolve(''),
     }
   }
 
@@ -1663,6 +1683,8 @@ export class AgentSession implements RuntimeHost {
     if (turn?.kind !== 'turn' || !turn.checkpoint || turn.undone) return cannotRestore('There is nothing to undo for that reply.')
     if (this.ended || this.busy || this.queue.length || !available()) return cannotRestore('Wait for work in this project to finish first.')
     if (this.stale) this.recycle()
+    const no = this.runtime ? undefined : await this.host.unpack?.(this)
+    if (no) return cannotRestore(no)
     if (!this.runtime) {
       this.runtime = this.host.buildRuntime(this)
       this.spec = specKey()
