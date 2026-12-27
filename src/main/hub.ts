@@ -201,6 +201,7 @@ import { writer } from './storage/writers'
 import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
+import { FolderLine } from './folder-line'
 import { routeOf } from '@shared/shape'
 import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
@@ -533,6 +534,8 @@ export class Hub implements SessionHost {
   private parallelOffers = new Map<string, AbortController>()
   private reviewedTurns = new WeakMap<AgentSession,string>()
   private parallelReviews = new Set<string>()
+  /** One writer at a time in each project's folder. */
+  readonly folderLine = new FolderLine()
   private chatter = new Map<string, number[]>()
   /** Who is waiting on whom for an answer, by session key. */
   private asking = new Map<string, string>()
@@ -8692,6 +8695,7 @@ ${task.brief}`.slice(0, 3000)
       workerFile: undoWorkerFile(),
       enabled: () => this.settings.keepUndo !== false,
       full: () => this.storage.level(this.dataDir) === 'full',
+      turn: (chat, about, work) => this.inTurn(chat, about, work),
       changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
       titleOf: (chatId, row) => this.undoTitle(chatId, row),
       taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || (task.startsWith('space:') ? task.slice(6) : ''),
@@ -10046,9 +10050,27 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
-  /** What a merge holds while it runs: the whole project for parallel work, the task's own copy otherwise. */
+  /** What holds one task from the press on. Every chat counts its tasks from t1, so the chat belongs to it. */
   private reviewKey(task: Task): string {
-    return task.parallel ? task.parallel.repo : `task:${task.id}`
+    return `task:${task.chatId}:${task.id}`
+  }
+
+  /** From the press on, a task that is being merged or discarded; parallel work also while its project is written to. */
+  private reviewing(task: Task): boolean {
+    return this.parallelReviews.has(this.reviewKey(task)) || (!!task.parallel && this.parallelReviews.has(task.parallel.repo))
+  }
+
+  /** Alone in the chat's project (folder-line.ts). Whoever has to wait reads once in the chat who is at it. */
+  private inTurn<T>(chat: { id: string; cwd: string }, about: { task: string; agent: string }, work: () => Promise<T>): Promise<T> {
+    const space = about.task.startsWith('space:')
+    const title = space ? about.task.slice(6) : (this.chats.has(chat.id) && this.tasksOf(chat.id).find((t) => t.id === about.task)?.title) || this.engine.jobs.get(about.task)?.title || ''
+    const what = title ? `“${truncate(title, 60)}”` : 'Other work'
+    const who = `${what}${about.agent && about.agent !== 'Ensemble' ? ` ${space ? 'from' : 'by'} ${about.agent}` : ''}`
+    return this.folderLine.turn(chat.cwd, who, work, (now) => {
+      const at = this.chats.get(chat.id)
+      const lead = at && this.lead(at)
+      if (at && lead) this.session(at, lead).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${what} waits its turn: ${now} is being put into this project right now. It goes on by itself.` })
+    })
   }
 
   /** Brings a task's work in from its copy. It is a moment of the chat's line of time, with a way back. */
@@ -10058,10 +10080,14 @@ ${task.brief}`.slice(0, 3000)
     if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
     // Taken with the press itself, before anything is waited for: sending back, discarding or merging again wait for it.
     const key = this.reviewKey(task)
-    if (this.parallelReviews.has(key)) return { ok: false, error: task.parallel ? 'Another review is changing this project. Check again when it finishes.' : 'It is being merged already.' }
+    const repo = task.parallel?.repo
+    if (this.parallelReviews.has(key)) return { ok: false, error: 'It is being merged already.' }
     this.parallelReviews.add(key)
     try {
-      return await this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+      return await this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => {
+        if (repo) this.parallelReviews.add(repo)
+        return this.mergeCopy(chatId, taskId, stamp).finally(() => repo && this.parallelReviews.delete(repo))
+      }, async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
     } finally {
       this.parallelReviews.delete(key)
     }
@@ -10133,7 +10159,7 @@ ${task.brief}`.slice(0, 3000)
   async worktreeChanges(chatId: string, taskId: string, feedback: string, byApp = false): Promise<{ ok: boolean; error?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && task.worktree.accepting) return {ok:false,error:'Check the earlier merge before starting any more work.'}
-    if (task && this.parallelReviews.has(this.reviewKey(task))) return {ok:false,error:'Wait for the current review to finish.'}
+    if (task && this.reviewing(task)) return {ok:false,error:'Wait for the current review to finish.'}
     const words = String(feedback || '').trim()
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (!words) return { ok: false, error: 'Say what should change.' }
@@ -10166,7 +10192,7 @@ ${task.brief}`.slice(0, 3000)
   /** `stamp`: what the person was shown (worktreeLoss). Anything else, or anything new, and nothing is discarded. */
   async worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: Loss; aside?: string }> {
     const task = this.worktreeTask(chatId, taskId)
-    if (task && this.parallelReviews.has(this.reviewKey(task))) return {ok:false,error:'Wait for the current review to finish.'}
+    if (task && this.reviewing(task)) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
@@ -10192,7 +10218,10 @@ ${task.brief}`.slice(0, 3000)
     // Discarding holds it the same way: a merge pressed meanwhile would bring in a copy that is going.
     const key = this.reviewKey(task)
     this.parallelReviews.add(key)
-    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title }).finally(() => this.parallelReviews.delete(key))
+    const r = await this.inTurn({ id: chatId, cwd: task.worktree.repo }, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, async (): ReturnType<typeof this.copies.discard> => {
+      if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
+      return this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title })
+    }).finally(() => this.parallelReviews.delete(key))
     if (!r.ok) return r
     task.worktree.state = 'discarded'
     task.worktree.closedAt = Date.now()

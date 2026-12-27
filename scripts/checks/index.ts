@@ -179,6 +179,7 @@ import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
 import join10 from './join10'
+import folder10 from './folder10'
 import lead10 from './lead10'
 import night10 from './night10'
 import away10 from './away10'
@@ -410,6 +411,7 @@ export const CHECKS: [string, Checks][] = [
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['folder10: one waiting line for each project folder', folder10],
   ['join10: many hands and one result', (c) => join10(c, 'twelve')],
   ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
   ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
