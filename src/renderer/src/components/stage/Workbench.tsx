@@ -24,6 +24,26 @@ function Head({ thing, working }: { thing: Thing; working: boolean }) {
   // The last good one is only spoken of while it is the one on show.
   const then = !!useTime(thing.chatId).at
   const line = thing.older && !then ? 'The newest version does not open well.' : thing.line
+  // The one step stands at the edge, and what else there is comes in to its left: how wide it is, is told to them.
+  const step = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const el = step.current
+    const wb = el?.closest<HTMLElement>('.wb')
+    if (!el || !wb) return
+    const tell = (): void => {
+      wb.style.setProperty('--wb-step', `${el.offsetWidth}px`)
+      wb.style.setProperty('--wb-tall', `${(el.parentElement?.offsetHeight || 68) - 1}px`)
+    }
+    tell()
+    const o = new ResizeObserver(tell)
+    o.observe(el)
+    if (el.parentElement) o.observe(el.parentElement)
+    return () => {
+      o.disconnect()
+      wb.style.removeProperty('--wb-step')
+      wb.style.removeProperty('--wb-tall')
+    }
+  }, [working])
   if (working)
     return (
       <header className="wb-head" data-wb-head="grows">
@@ -39,7 +59,7 @@ function Head({ thing, working }: { thing: Thing; working: boolean }) {
         <h2 title={thing.headline}>{thing.headline}</h2>
         {line && <p title={line}>{line}</p>}
       </div>
-      <button type="button" className="th-step" onClick={() => void takeStep(thing)}>{thing.step.label}</button>
+      <button ref={step} type="button" className="th-step" onClick={() => void takeStep(thing)}>{thing.step.label}</button>
     </header>
   )
 }
@@ -86,16 +106,19 @@ export function Workbench({ chatId }: { chatId: string }) {
   const onTheWay = kinds.length > 0 && !kinds.includes(thing!.kind as never)
   const both = useStage((s) => s.both)
   const calm = working && both
-  // Everything the work does not need steps back while it goes on, and is there again as soon as it is pointed at.
+  // Everything the work does not need steps back while it goes on, and is there again as soon as it is pointed at. It
+  // stays so once the thing is there, just then or when the chat is opened again: what one looks at is the thing.
+  const rest = !working && both && !!thing && thing.state !== 'growing' && thing.kind !== 'answer'
   useLayoutEffect(() => {
-    if (!calm) return
-    useStage.getState().set({ calm: true })
-    document.documentElement.classList.add('wb-calm')
+    if (!calm && !rest) return
+    const name = calm ? 'wb-calm' : 'wb-rest'
+    if (calm) useStage.getState().set({ calm: true })
+    document.documentElement.classList.add(name)
     return () => {
-      useStage.getState().set({ calm: false })
-      document.documentElement.classList.remove('wb-calm')
+      if (calm) useStage.getState().set({ calm: false })
+      document.documentElement.classList.remove(name)
     }
-  }, [calm])
+  }, [calm, rest])
   // Asked for something else that is on show: that is what they see, until the next job ends.
   const [other, setOther] = useState('')
   const [shows, setShows] = useState('')

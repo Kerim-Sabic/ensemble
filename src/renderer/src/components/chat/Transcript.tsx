@@ -26,17 +26,30 @@ import { LoneLine } from '../live/LoneLine'
 import { Waiting } from '../live/inview'
 import { FoldRow } from './FoldRow'
 import { inOrder, settle, type FoldBlock, type ViewBlock } from './settle'
+import { splitAnswer } from './answer'
+import { waitsSoFar, type StoryBlock } from './story'
+import { StoryRow } from './StoryRow'
 
 const EMPTY: Item[] = []
+const NOBODY: string[] = []
 
 
-const AssistantText = memo(function AssistantText({ item, compact, shown, replyTo }: { item: Extract<Item, { kind: 'assistant' }>; compact?: boolean; shown: Set<string>; replyTo?: string }) {
+/** Nothing is drawn while the reply so far says only that it waits: the line above says that already (story.ts). */
+function useHeld(id: string, base: string, on: boolean, known: readonly string[]): boolean {
+  const text = useStreamed(id, base, on)
+  return on && waitsSoFar(text, known)
+}
+
+const AssistantText = memo(function AssistantText({ item, compact, shown, replyTo, held, calm, known }: { item: Extract<Item, { kind: 'assistant' }>; compact?: boolean; shown: Set<string>; replyTo?: string; /** It may turn out to be nothing but waiting. */ held?: boolean; /** Its technical part stands behind the line under it (answer.ts). */ calm?: boolean; known: readonly string[] }) {
   rendered('AssistantText')
   // While it is being written the words arrive here directly, without the rest of the chat hearing of it.
-  const text = useStreamed(item.id, item.text, item.streaming)
+  const all = useStreamed(item.id, item.text, item.streaming)
+  const waits = !!held && waitsSoFar(all, known)
+  const text = calm && !item.streaming ? splitAnswer(all).first : all
   const msg = useMessage(item, replyTo)
   // Files it mentions are shown with it, once it has finished writing, unless they are already on show.
   const media = useMemo(() => (item.streaming ? [] : mediaPathsIn(item.text).filter((p) => !shown.has(p.toLowerCase()))), [item.streaming, item.text, shown])
+  if (waits) return null
   return (
     <div className="group/a relative py-1">
       <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} msg={msg} />
@@ -62,7 +75,8 @@ const AssistantText = memo(function AssistantText({ item, compact, shown, replyT
 // every row can still be reached by scrolling.
 const OVERSCAN = 1400
 
-const SenderLabel = memo(function SenderLabel({ account, lead }: { account: Account | undefined; lead: boolean }) {
+const SenderLabel = memo(function SenderLabel({ account, lead, held = '', known }: { account: Account | undefined; lead: boolean; /** The reply under it that may turn out to be nothing but waiting. */ held?: string; known: readonly string[] }) {
+  if (useHeld(held, '', !!held, known)) return null
   return (
     <div className="mt-2 mb-1 flex items-center gap-2 text-[12.5px]">
       <Orb account={account} size={16} />
@@ -84,6 +98,10 @@ const Row = memo(function Row({
   interim,
   from,
   due,
+  held,
+  calm,
+  answer,
+  known,
   shown,
   onOpen,
   onToggle,
@@ -99,12 +117,21 @@ const Row = memo(function Row({
   interim: boolean
   from: number
   due: number
+  /** The reply that is held back while it says nothing but that it waits. */
+  held?: string
+  /** The answer of work whose result stands on the stage. */
+  calm?: boolean
+  /** For the end of such work: the replies whose technical part stands behind it, by their ids. */
+  answer?: string
+  /** Names and titles that may stand in a reply that only waits. */
+  known: readonly string[]
   shown: Set<string>
   onOpen(id: string): void
   onToggle(key: string, open: boolean): void
 }) {
   rendered('Row')
-  if (b.type === 'label') return compact ? null : <SenderLabel account={account} lead={isLead} />
+  if (b.type === 'label') return compact ? null : <SenderLabel account={account} lead={isLead} held={held} known={known} />
+  if (b.type === 'story') return <StoryRow b={b} chatId={chatId} accountId={accountId} onToggle={onToggle} />
   if (b.type === 'fold') return <FoldRow b={b} chatId={chatId} onToggle={onToggle} />
   if (b.type === 'screen') return <ScreenCard chatId={chatId} accountId={accountId} surface={b.surface} items={b.items} latest={!!b.latest} compact={compact} />
   if (b.type === 'activity') return <ActivityGroup items={b.items} children={b.kids || NO_KIDS} active={active} chatId={chatId} accountId={accountId} />
@@ -137,7 +164,7 @@ const Row = memo(function Row({
     case 'peer':
       return <PeerCard item={it} onOpen={onOpen} />
     case 'assistant':
-      return <AssistantText item={it} compact={compact} shown={shown} replyTo={accountId} />
+      return <AssistantText item={it} compact={compact} shown={shown} replyTo={accountId} held={!!held} calm={calm} known={known} />
     case 'outgoing':
       return <OutgoingRow item={it} onOpen={onOpen} />
     case 'spawn':
@@ -157,7 +184,7 @@ const Row = memo(function Row({
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':
-      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} by={isLead ? undefined : account?.name} />
+      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} by={isLead ? undefined : account?.name} answer={answer} />
     default:
       return null
   }
@@ -192,9 +219,9 @@ const underWay = (items: Item[]): boolean => {
   return it?.kind === 'thinking' ? !!it.streaming : (it?.kind === 'tool' || it?.kind === 'screen') && it.status === 'running'
 }
 
-const idsOf = (b: ViewBlock): string[] => (b.type === 'item' ? [b.item.id] : b.type === 'label' || b.type === 'fold' ? [] : (b.items as { id: string }[]).map((i) => i.id))
+const idsOf = (b: ViewBlock): string[] => (b.type === 'item' ? [b.item.id] : b.type === 'label' || b.type === 'fold' || b.type === 'story' ? [] : (b.items as { id: string }[]).map((i) => i.id))
 /** How tall a block probably is before it has been drawn. */
-const guessOf = (b: ViewBlock, compact?: boolean): number => (b.type === 'fold' ? 38 : guess(b, compact))
+const guessOf = (b: ViewBlock, compact?: boolean): number => (b.type === 'fold' || b.type === 'story' ? 38 : guess(b, compact))
 
 // Drawn again only when its own props or what it listens to change, not whenever the view around it is.
 export const Transcript = memo(function Transcript({ chatId, accountId, compact, fadeTop }: { chatId: string; accountId: string; compact?: boolean; fadeTop?: boolean }) {
@@ -228,17 +255,26 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   // Tasks still under way, as one string: work that waits for one of them is not over.
   const out = useStore((s) => (s.tasks[chatId] ? s.tasks[chatId].filter((t) => t.status === 'running' || t.status === 'queued').map((t) => t.id).join(' ') : ''))
   // Finished work folds into one line between the question and the answer (settle.ts). Blocks that did not change stay the same objects.
-  const folds = useRef<{ k: string; kept: Map<string, FoldBlock>; may: Set<string>; fresh: boolean }>({ k: '', kept: new Map(), may: new Set(), fresh: true })
+  const folds = useRef<{ k: string; kept: Map<string, FoldBlock>; stories: Map<string, StoryBlock>; may: Set<string>; calm: Set<string>; fresh: boolean }>({ k: '', kept: new Map(), stories: new Map(), may: new Set(), calm: new Set(), fresh: true })
+  // What this work made stands on the stage: the end of it is told calmly, unless the person always wants all of it (answer.ts).
+  const all = useStore((s) => !!s.settings.showDetails)
+  const thing = useStore((s) => (isLead && !compact && !all ? s.things[chatId] : undefined))
+  const made = thing && thing.state !== 'growing' && thing.kind !== 'answer' ? thing.at : 0
+  const pictures = thing?.kind === 'picture' || thing?.kind === 'video'
+  const names = useStore((s) => (isLead ? Object.values(s.members).map((a) => a.name).join('\u0001') : ''))
+  const known = useMemo(() => (names ? names.split('\u0001') : NOBODY), [names])
   const [turned, setTurned] = useState(0)
-  const { blocks: view, ends } = useMemo(() => timed('T.settle', () => {
-    if (folds.current.k !== k) folds.current = { k, kept: new Map(), may: new Set(), fresh: true }
+  const { blocks: view, ends, hold, answers } = useMemo(() => timed('T.settle', () => {
+    if (folds.current.k !== k) folds.current = { k, kept: new Map(), stories: new Map(), may: new Set(), calm: new Set(), fresh: true }
     const f = folds.current
-    const next = settle(built, { busy: busy || resting, going: new Set(out ? out.split(' ') : []), hand: byHand, may: f.may, fresh: f.fresh, free: stick.current, prev: f.kept })
+    const next = settle(built, { busy: busy || resting, going: new Set(out ? out.split(' ') : []), hand: byHand, may: f.may, fresh: f.fresh, free: stick.current, prev: f.kept, made, calm: all ? undefined : f.calm, pictures, known, stories: f.stories })
     f.kept = next.kept
+    f.stories = next.stories
     if (built.length) f.fresh = false
     return next
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [built, busy, resting, k, out, turned])
+  }), [built, busy, resting, k, out, turned, made, all, pictures, known])
+  const calmly = useMemo(() => new Set([...answers.values()].flat()), [answers])
   // Media that already has a row of its own, so a reply mentioning it does not show it twice.
   const mediaSig = useMemo(() => timed('T.media', () => view.flatMap((b) => (b.type === 'item' && b.item.kind === 'image' ? [b.item.path.toLowerCase()] : [])).join('\n')), [view])
   const onShow = useMemo(() => new Set(mediaSig ? mediaSig.split('\n') : []), [mediaSig])
@@ -430,7 +466,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     const at = list.findIndex((b) => idsOf(b).includes(p.id))
     if (at < 0) {
       // Folded away with the rest of its work: opened, and looked for again once it is drawn.
-      const shut = list.find((b): b is FoldBlock => b.type === 'fold' && !b.open && b.ids.includes(p.id))
+      const shut = list.find((b): b is FoldBlock | StoryBlock => (b.type === 'fold' || b.type === 'story') && !b.open && b.ids.includes(p.id))
       if (shut) toggle(shut.key, true)
       return // otherwise its rows have not come in yet
     }
@@ -501,7 +537,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
             const end = b.type === 'item' && b.item.kind === 'turn' ? ends.get(b.item.id) : undefined
             return (
               <div key={b.key} data-b={b.key} data-item={b.key} data-items={idsOf(b).join(' ')} data-seen={seen.has(b.key) ? '' : undefined}>
-                <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} interim={!!end?.interim} from={end?.from || 0} due={end?.due || 0} shown={onShow} onOpen={open} onToggle={toggle} />
+                <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} interim={!!end?.interim} from={end?.from || 0} due={end?.due || 0} held={hold.get(b.key)} calm={b.type === 'item' && calmly.has(b.item.id)} answer={b.type === 'item' ? answers.get(b.item.id)?.join(' ') : undefined} known={known} shown={onShow} onOpen={open} onToggle={toggle} />
               </div>
             )
           })}

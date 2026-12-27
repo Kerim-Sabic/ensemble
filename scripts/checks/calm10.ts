@@ -1,0 +1,188 @@
+import { build, withCounts, type Block } from '../../src/renderer/src/components/chat/blocks'
+import { inOrder, settle, type Settled, type ViewBlock } from '../../src/renderer/src/components/chat/settle'
+import { onlyWaits, storyWords, waitsSoFar, type StoryBlock } from '../../src/renderer/src/components/chat/story'
+import { behindWords, splitAnswer } from '../../src/renderer/src/components/chat/answer'
+import type { Item } from '../../src/shared/types'
+import type { Ctx } from './ctx'
+
+// What stands around the result (10.0) and may be folded away: the lead's waiting, and the technical part of an answer.
+// The rule that matters is the other way round: what a person has to read, decide or be warned of is never folded.
+// Pure: no window, no store. Every name is invented.
+export default async function calm10(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const team = ['Scout', 'Claude 3', 'Hello', 'Claude', 'Ada']
+
+  // ───────────── the lead's waiting ─────────────
+  const waits = [
+    'Got it. Still waiting on Scout, Claude 3 and Hello.',
+    'Got it. Still waiting on **Scout** and **Hello**.',
+    'Still waiting for the other two.',
+    'Two of three reports are in. Waiting for Hello.',
+    'Thanks, Claude 3. I will put everything together once Hello is back.',
+    '2 of 5 parts are back. Next is the review by Ada.',
+    'Work is handed out. Waiting for the results.',
+  ]
+  same('waiting: words that say nothing else go into the line', waits.filter((t) => !onlyWaits(t, team)), [])
+  // One sentence after another that a person must be able to read. None of them may be taken for waiting.
+  const reads = [
+    'Still waiting on Scout. Which of the two colours do you want?',
+    'Got it. Should I go on without Hello?',
+    'Still waiting on Hello, but the build is broken.',
+    'Scout is back: the price on the live page is wrong.',
+    'Got it. Scout found a leak in the checkout.',
+    'I decided to keep 20%. Still waiting on Hello.',
+    'Got it. Still waiting on Hello. The page now costs 40 euro a month.',
+    'Hello failed. Waiting for Ada.',
+    'Still waiting on Hello. Do not close the window.',
+    'Waiting for your approval.',
+    'Got it. Please check the plan.',
+    'Review the plan while you wait.',
+    'Got it. The old files are gone.',
+    'Got it. `npm test` is still running.',
+    'Still waiting on Hello, 14 of the 300 rows are not in the report.',
+    'Noted. Your key is in the report.',
+    'Waiting for Hello. See https://example.com for the plan.',
+    'Hello has no access to the project.',
+    'Scout and Hello do not agree on the plan.',
+    'Ich warte noch auf Scout und Hello.',
+    'En attente de Scout.',
+    'Čekam još na Hello.',
+    'Done.',
+    'All done. Everything is ready.',
+    '',
+  ]
+  same('waiting: a question, a decision, a warning, a finding or another language is never taken for it', reads.filter((t) => onlyWaits(t, team)), [])
+  same('waiting: nor is a long reply, whatever its words', onlyWaits('Still waiting for the others. '.repeat(12), team), false)
+  same('waiting: a name it does not know keeps the reply where it is', [onlyWaits('Still waiting on Zorblax.', team), onlyWaits('Still waiting on Zorblax.', [...team, 'Zorblax'])], [false, true])
+  // While it is being written: held back only as long as every word so far is one of waiting.
+  const grows = (t: string): number => {
+    for (let i = 1; i <= t.length; i++) if (!waitsSoFar(t.slice(0, i), team)) return i
+    return 0
+  }
+  same('waiting: a reply being written is held back to its end when it only waits', waits.filter((t) => grows(t) > 0), [])
+  same('waiting: and it shows by the word that says more', reads.filter((t) => t && !waits.includes(t) && !/^(?:Done\.|All done\. Everything is ready\.|Hello failed.*)$/.test(t) && !grows(t)), [])
+  check('waiting: a warning shows as soon as its first word is written', grows('Got it. Danger: the key is public.') > 0 && grows('Got it. Danger: the key is public.') <= 'Got it. Danger: '.length)
+
+  same('line: it says who is still at it and how many are back, from the tasks', [
+    storyWords({ total: 5, back: 0, out: ['Scout', 'Hello'], over: false }),
+    storyWords({ total: 5, back: 3, out: ['Hello', 'Claude 3'], over: false }),
+    storyWords({ total: 5, back: 5, out: [], over: false, lead: 'Main' }),
+    storyWords({ total: 5, back: 5, out: [], over: true }),
+    storyWords({ total: 5, back: 4, out: [], over: true }),
+    storyWords({ total: 1, back: 0, out: [], over: true }),
+    storyWords({ total: 6, back: 1, out: ['A', 'B', 'C', 'D', 'E'], over: false }),
+  ], ['Waiting for Scout and Hello', '3 of 5 parts are back, waiting for Hello and Claude 3', 'All 5 parts are back, Main is putting them together', 'All 5 parts came back', '4 of 5 parts came back', 'The part that was handed out did not come back', '1 of 6 parts are back, waiting for A, B and 3 more'])
+
+  // ───────────── in the chat ─────────────
+  let n = 0
+  const T = 1_800_000_000_000
+  const row = (rest: object): Item => ({ id: `s${++n}`, ts: T + n * 1000, ...rest }) as Item
+  const user = (text = 'Do it'): Item => row({ kind: 'user', text })
+  const say = (text: string, extra: object = {}): Item => row({ kind: 'assistant', text, ...extra })
+  const tool = (name: string, extra: object = {}): Item => row({ kind: 'tool', name, input: {}, status: 'done', ...extra })
+  const turn = (status = 'done'): Item => row({ kind: 'turn', status, durationMs: 1000, inputIds: [] })
+  const hand = (taskId: string, to: string): Item => row({ kind: 'delegate', taskId, to, title: `Job ${taskId}`, brief: '' })
+  const report = (taskId: string, extra: object = {}): Item => row({ kind: 'peer', from: 'ada', tag: 'result', taskId, title: `Job ${taskId}`, text: 'Outcome: done\nIt is built.', status: 'done', ...extra })
+  const blocksOf = (items: Item[]): Block[] => {
+    const { blocks, children } = build(inOrder(items))
+    withCounts(blocks, children)
+    return blocks
+  }
+  const show = (items: Item[], o: Partial<Parameters<typeof settle>[1]> = {}): Settled => settle(blocksOf(items), { busy: true, going: new Set(), hand: new Map(), may: new Set(), fresh: true, free: true, prev: new Map(), known: team, stories: new Map(), calm: new Set(), ...o })
+  const kinds = (v: ViewBlock[]): string => v.map((b) => (b.type === 'item' ? b.item.kind : b.type)).join(' ')
+  const texts = (v: ViewBlock[]): string[] => v.flatMap((b) => (b.type === 'item' && b.item.kind === 'assistant' ? [b.item.text] : []))
+  const begun = [user(), say('Work is handed out.'), hand('t1', 'scout'), hand('t2', 'hello'), hand('t3', 'ada'), turn()]
+  const quiet = [report('t1'), tool('mcp__team__task_status'), tool('TodoWrite'), say('Got it. Still waiting on Hello and Ada.'), turn()]
+  const more = [report('t2'), tool('mcp__team__task_status'), say('Got it. Still waiting on Ada.'), turn()]
+  const going = new Set(['t3'])
+  const one = show([...begun, ...quiet, ...more], { going })
+  same('chat: a look at the tasks, a tick in the plan and "still waiting" three times over are one line', [kinds(one.blocks), texts(one.blocks)], ['user label assistant delegates turn story', ['Work is handed out.']])
+  const line = one.blocks.find((b): b is StoryBlock => b.type === 'story')!
+  const open = show([...begun, ...quiet, ...more], { going, hand: new Map([[line.key, true]]) })
+  same('chat: pressed, every row of it is there again', [texts(open.blocks), [...quiet, ...more].filter((i) => !open.blocks.some((b) => b.type !== 'story' && b.type !== 'label' && b.type !== 'fold' && (b.type === 'item' ? b.item.id === i.id : (b.items as Item[]).some((x) => x.id === i.id)))).length], [['Work is handed out.', 'Got it. Still waiting on Hello and Ada.', 'Got it. Still waiting on Ada.'], 0])
+  same('chat: it is one line however many reports come in, at the place of the newest', [show([...begun, ...quiet], { going }).blocks.filter((b) => b.type === 'story').map((b) => b.key), one.blocks.filter((b) => b.type === 'story').map((b) => b.key), one.blocks.at(-1)!.type], [[line.key], [line.key], 'story'])
+  // What a person needs to read, each put where the waiting is.
+  const ask = row({ kind: 'question', requestId: 'q', questions: [], status: 'pending' })
+  const allow = row({ kind: 'permission', requestId: 'p', tool: 'Bash', input: { command: 'npm publish' }, status: 'pending' })
+  const signin = row({ kind: 'signin', status: 'pending' })
+  const stay: [string, Item[]][] = [
+    ['a question to the person', [report('t1'), ask, say('Still waiting on Hello.'), turn()]],
+    ['something to allow', [report('t1'), allow, say('Still waiting on Hello.'), turn()]],
+    ['a sign-in', [report('t1'), signin, say('Still waiting on Hello.'), turn()]],
+    ['a notice', [report('t1'), row({ kind: 'notice', level: 'warn', text: 'Out of allowance' }), say('Still waiting on Hello.'), turn()]],
+    ['a report that did not end well', [report('t1', { status: 'failed', text: 'It broke.' }), say('Still waiting on Hello.'), turn()]],
+    ['a report that is only partly done', [report('t1', { text: 'Outcome: partial\nHalf of it.' }), say('Still waiting on Hello.'), turn()]],
+    ['a question from a teammate', [row({ kind: 'peer', from: 'ada', tag: 'question', text: 'Blue or green?' }), say('Still waiting on Hello.'), turn()]],
+    ['a note from a teammate', [row({ kind: 'peer', from: 'ada', tag: 'message', text: 'The key is public.' }), say('Still waiting on Hello.'), turn()]],
+    ['a step that went wrong', [report('t1'), tool('TodoWrite', { status: 'error' }), say('Still waiting on Hello.'), turn()]],
+    ['a step that did something', [report('t1'), tool('Bash', { input: { command: 'git push' } }), say('Still waiting on Hello.'), turn()]],
+    ['a picture', [report('t1'), row({ kind: 'image', path: 'C:\\w\\p.png' }), say('Still waiting on Hello.'), turn()]],
+    ['the person’s own words', [report('t1'), row({ kind: 'user', text: 'Make it blue', steered: true }), say('Still waiting on Hello.'), turn()]],
+    ['a finding', [report('t1'), say('Scout is back: the price on the live page is wrong.'), turn()]],
+  ]
+  for (const [what, rows] of stay) {
+    const it = rows.find((r) => !['turn'].includes(r.kind) && !(r.kind === 'peer' && r.tag === 'result' && r.status === 'done' && !/partial/.test(r.text)) && !(r.kind === 'assistant' && /^Still waiting/.test(r.text)))!
+    const v = show([...begun, ...rows], { going })
+    check(`never folded into the waiting: ${what}`, v.blocks.some((b) => (b.type === 'item' ? b.item.id === it.id : b.type === 'activity' && b.items.some((x) => x.id === it.id))), kinds(v.blocks))
+  }
+  const plain = [user(), tool('TodoWrite'), say('Got it. Still waiting on the build.'), turn()]
+  same('chat: with nothing handed out there is nothing to wait for, and nothing changes', kinds(show(plain).blocks), 'user label activity assistant turn')
+  const last = [...begun, ...quiet, report('t2'), report('t3'), say('Still waiting for the others.'), turn()]
+  check('chat: the last words of finished work stay, whatever they say', texts(show(last, { busy: false, fresh: false }).blocks).includes('Still waiting for the others.'))
+  const writes = show([...begun, ...quiet, report('t2'), say('Got it. Sti', { streaming: true })], { going })
+  same('chat: a reply being written is held back, and so is the name over it', [writes.hold.size > 0, [...writes.hold.values()].every((id) => writes.blocks.some((b) => b.type === 'item' && b.item.id === id))], [true, true])
+
+  // ───────────── the answer at the end of a job ─────────────
+  const fence = '```ts\nexport async function createCheckout(plan: Plan) {\n  return post(plan)\n}\n```'
+  const demo = `The pricing page is built and the tests pass.\n\n**What changed**\n\n- \`src/pages/Pricing.tsx\` has the new layout\n- \`src/api/checkout.ts\` creates the session\n\n${fence}\n\nOne thing to decide: the annual discount is set to 20%. Say the word if you want a different number.`
+  const s = splitAnswer(demo)
+  same('answer: its first part and what the person decides stay, the files and the code go behind the line', [s.first, s.code, s.rest.includes('Pricing.tsx'), s.rest.includes('createCheckout'), s.rest.includes('**What changed**')], ['The pricing page is built and the tests pass.\n\nOne thing to decide: the annual discount is set to 20%. Say the word if you want a different number.', true, true, true, true])
+  const whole = (t: string): boolean => t.split('\n').map((l) => l.trim()).filter(Boolean).every((l) => (splitAnswer(t).first + '\n' + splitAnswer(t).rest).includes(l))
+  // Each of these stands among technical lines and has to stay in view.
+  const files = '- `src/a.ts` has the layout\n- `src/b.ts` creates the session'
+  const says = [
+    'One thing to decide: monthly or yearly first?',
+    'The old checkout is removed.',
+    'Warning: the key in `src/config.ts` is public.',
+    'I did not run the tests on Windows.',
+    'You need to set `STRIPE_KEY` before it works.',
+    'The refund page is still missing.',
+    'All tests pass except the one for refunds.',
+    'I assumed that prices are in euro.',
+    'It costs 40 euro a month to run.',
+    'Tests passed, but the build is 3 MB larger.',
+    'Please restart the app.',
+    'I replaced your logo.',
+    'The checkout is a stub for now.',
+    'Open it at http://localhost:5173.',
+  ]
+  same('answer: a decision, a warning, a gap or something to do is never behind the line', says.filter((t) => !splitAnswer(`It is built.\n\n${files}\n\n${t}\n\n${fence}`).first.includes(t)), [])
+  same('answer: nor inside a list of files: the list stays whole', says.filter((t) => !splitAnswer(`It is built.\n\n${files}\n- ${t}\n\n${fence}`).first.includes(t)), [])
+  same('answer: nothing is lost', [demo, ...says.map((t) => `It is built.\n\n## Files\n\n${files}\n\n## Open\n\n${t}\n\n${fence}`)].filter((t) => !whole(t)), [])
+  same('answer: a heading stays over what stays', splitAnswer(`It is built.\n\n## Files\n\n${files}\n\n## Open\n\nThe refund page is still missing.`).first, 'It is built.\n\n## Open\n\nThe refund page is still missing.')
+  const stays = (t: string): boolean => splitAnswer(t).first === t && !splitAnswer(t).rest
+  check('answer: a command to run, a letter to send, a table and a form stay', stays('Start it like this:\n\n```bash\nnpm run dev -- --port 5173 --host 127.0.0.1 --open --strict\n```') && stays('Here is the letter:\n\n```\nDear Ada,\nthank you for the long talk on Tuesday about the pricing page.\n```') && stays('Two ways:\n\n| Plan | Price |\n| --- | --- |\n| Team | 29 a month for everybody on it |') && stays('Pick one:\n\n```ui\n{"type":"choices","options":[{"label":"Blue"},{"label":"Green"},{"label":"Red"}]}\n```'))
+  check('answer: code that is all of the answer, or that it asks you to use, stays', stays(fence) && stays(`Paste this into your page to see it:\n\n${fence}\n\nIt works in every browser.`))
+  same('answer: in another language only program code goes', [splitAnswer(`Die Seite ist fertig.\n\n- \`src/a.ts\` hat das neue Layout\n- \`src/b.ts\` löscht alte Daten\n\n${fence}`).first], ['Die Seite ist fertig.\n\n- `src/a.ts` hat das neue Layout\n- `src/b.ts` löscht alte Daten'])
+  check('answer: what is too short to fold stays', stays('It is built.\n\n- `src/a.ts` is new'))
+  same('answer: the line says what is behind it', [
+    behindWords(['tests passed', 'reviewed by Ada', '8 files changed'], { rest: 'x', code: true }),
+    behindWords(['tests passed', 'build passed', '8 files changed'], { rest: '', code: false }),
+    behindWords(['1 file changed'], { rest: '', code: false }),
+    behindWords(['3 commands ran'], { rest: '', code: false }),
+    behindWords([], { rest: 'x', code: false }),
+  ], ['8 files, tests passed, reviewed by Ada, the code', '8 files, checks passed', '1 file', '3 commands ran', 'How it was done'])
+
+  // ───────────── when the end is told calmly ─────────────
+  const job = [user(), tool('Read'), tool('Write'), say('On it.'), tool('Bash'), say('The layout stands.'), tool('Edit'), say('Now the tests.'), tool('Bash'), say(demo), turn()]
+  const made = job.at(-1)!.ts
+  const ended = show(job, { busy: false, fresh: false, made })
+  same('end: work that left something to look at folds as soon as it ends, and its answer is told calmly', [kinds(ended.blocks), [...ended.answers.values()]], ['user label fold assistant turn', [[job.at(-2)!.id]]])
+  same('end: a plain question stays exactly as it is', [kinds(show(job, { busy: false, fresh: false }).blocks).includes('fold'), show(job, { busy: false, fresh: false }).answers.size], [false, 0])
+  same('end: so does work under way, a thing from before, and the view of somebody who reads further up', [show(job.slice(0, -1), { made }).answers.size, show(job, { busy: false, fresh: false, made: job[0].ts - 5 }).answers.size, show(job, { busy: false, fresh: false, free: false, made }).answers.size], [0, 0, 0])
+  same('end: never while something waits for the person', show([...job.slice(0, -1), ask, job.at(-1)!], { busy: false, fresh: false, made }).answers.size, 0)
+  const calm = new Set<string>()
+  show(job, { busy: false, fresh: false, made, calm })
+  same('end: it stays so when the next request begins', show([...job, user('And now this'), say('On it.')], { fresh: false, calm }).answers.size, 1)
+  same('end: a person who always wants to see it has nothing folded', show(job, { busy: false, fresh: false, made, calm: undefined }).answers.size, 0)
+}

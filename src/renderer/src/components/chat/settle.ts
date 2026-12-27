@@ -6,6 +6,7 @@
 import type { Item } from '../../../../shared/types'
 import { autoTurn, type Block } from './blocks'
 import { factsIn, type Facts } from './recap'
+import { tellStory, type StoryBlock } from './story'
 
 /** Finished work, folded into one line. */
 export interface FoldBlock {
@@ -18,7 +19,7 @@ export interface FoldBlock {
   /** The rows it stands for, so a jump to one of them can open it. */
   ids: string[]
 }
-export type ViewBlock = Block | FoldBlock
+export type ViewBlock = Block | FoldBlock | StoryBlock
 
 /** A turn that ended, seen from the piece of work it belongs to. */
 export interface TurnEnd {
@@ -155,7 +156,8 @@ function open(blocks: Block[], from: number, to: number, going: ReadonlySet<stri
 }
 
 /** Which of these blocks stay in view, by their index. */
-function staying(blocks: Block[], from: number, to: number): Set<number> {
+/** `shown`: what was asked for stands on the stage, so pictures made on the way there fold too. */
+function staying(blocks: Block[], from: number, to: number, shown = false): Set<number> {
   const keep = new Set<number>()
   // The last words of each turn, and which of them was the last of all.
   let last = -1
@@ -191,7 +193,7 @@ function staying(blocks: Block[], from: number, to: number): Set<number> {
     // The person's own words, what the app did for a goal, a change of lead, and anything that still offers a way on.
     else if (it.kind === 'user' || it.kind === 'auto' || (it.kind === 'notice' && (it.handover || it.review || (it.action && !it.action.done)))) keep.add(i)
   }
-  for (const i of pictures.slice(-PICTURES)) keep.add(i)
+  if (!shown) for (const i of pictures.slice(-PICTURES)) keep.add(i)
   return keep
 }
 
@@ -202,19 +204,29 @@ export interface Settled {
   /** Every turn row, by its id. */
   ends: Map<string, TurnEnd>
   kept: Map<string, FoldBlock>
+  /** The lines that stand for the lead's waiting (story.ts), and the replies held back while they say nothing else. */
+  stories: Map<string, StoryBlock>
+  hold: Map<string, string>
+  /** Work whose result stands on the stage: the replies that are its answer, by the turn that ended it (answer.ts). */
+  answers: Map<string, string[]>
 }
 
 /**
  * The transcript as it is shown. `may` is kept by the caller from one call to the next: the pieces of work that have
  * been folded. A finished one is added when the transcript is `fresh` (just opened), or, once something new has begun
- * after it, when `free` (nobody is reading further up, so nothing moves under their eyes).
+ * after it, when `free` (nobody is reading further up, so nothing moves under their eyes). Work that left something to
+ * look at folds as soon as it ends: `made` is when the thing on the stage came to be, 0 without one. `calm` remembers
+ * which pieces those were.
  */
 export function settle(
   blocks: Block[],
-  o: { busy: boolean; going: ReadonlySet<string>; hand: ReadonlyMap<string, boolean>; may: Set<string>; fresh: boolean; free: boolean; prev: Map<string, FoldBlock> },
+  o: { busy: boolean; going: ReadonlySet<string>; hand: ReadonlyMap<string, boolean>; may: Set<string>; fresh: boolean; free: boolean; prev: Map<string, FoldBlock>; made?: number; calm?: Set<string>; pictures?: boolean; known?: readonly string[]; stories?: Map<string, StoryBlock> },
 ): Settled {
   const ends: Settled['ends'] = new Map()
   const kept: Settled['kept'] = new Map()
+  const stories: Settled['stories'] = new Map()
+  const hold: Settled['hold'] = new Map()
+  const answers: Settled['answers'] = new Map()
   const pieces = piecesOf(blocks)
   const out: ViewBlock[] = []
   let before = 0 // when the work before this one ended: a message that waited for it was taken up then
@@ -235,15 +247,24 @@ export function settle(
     }
     if (end) ends.set(end, { interim: !over, from, ...due })
     if (p.begin) out.push(blocks[p.start - 1])
+    // The lead's waiting is one line while the work goes on, and after it until the work itself is folded.
+    const told = (a: number, b: number): Block[] | ViewBlock[] => {
+      const t = tellStory(blocks, a, b, { key: p.key, over, known: o.known || [], hand: o.hand, prev: o.stories, kept: stories })
+      t.hold.forEach((id, key) => hold.set(key, id))
+      return t.blocks
+    }
+    if (latest && over && end && o.made && p.begin && o.made >= p.begin.ts && (o.fresh || o.free)) o.calm?.add(p.key)
+    const calm = over && !!o.calm?.has(p.key)
+    if (calm) o.may.add(p.key)
     // A message whose first reply has not even ended is not finished work, though nobody is at it for a moment.
     if (over && (o.fresh ? !latest || closed > p.start : o.free && !latest)) o.may.add(p.key)
     if (!o.may.has(p.key)) {
-      for (let i = p.start; i < p.end; i++) out.push(blocks[i])
+      out.push(...told(p.start, p.end))
       return
     }
     // Folded before and at it again (a late report): what was folded stays folded, what is new is shown.
     const to = over ? p.end : closed
-    const keep = staying(blocks, p.start, to)
+    const keep = staying(blocks, p.start, to, calm && !o.pictures)
     let label: Block | null = null
     let run: Block[] = []
     let labelled = false
@@ -285,7 +306,14 @@ export function settle(
       out.push(b)
     }
     flush()
-    for (let i = to; i < p.end; i++) out.push(blocks[i])
+    if (calm && end) {
+      let i = p.end - 1
+      while (i >= p.start && !(kindOf(blocks[i]) === 'turn' && (blocks[i] as { item: Item }).item.id === end)) i--
+      const said: string[] = []
+      for (i--; i >= p.start && ['assistant', 'image', 'notice'].includes(kindOf(blocks[i])); i--) if (kindOf(blocks[i]) === 'assistant') said.unshift((blocks[i] as { item: Item }).item.id)
+      answers.set(end, said)
+    }
+    out.push(...told(to, p.end))
   })
-  return { blocks: out, ends, kept }
+  return { blocks: out, ends, kept, stories, hold, answers }
 }

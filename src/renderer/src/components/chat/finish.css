@@ -16,7 +16,7 @@
 .fin-icon { width: 16px; height: 16px; flex: none; margin-right: 6px; color: var(--ink-3); }
 .fin-icon.text-bad { color: var(--bad); }
 .fin-good { color: var(--ok-ink); }
-.fin-time { flex: none; min-height: 24px; margin-right: 8px; padding: 0 4px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--ink); transition: background 0.15s; }
+.fin-time { flex: 0 1 auto; min-width: 0; min-height: 24px; margin-right: 8px; padding: 0 4px; border-radius: 6px; font-size: 13px; font-weight: 600; line-height: 18px; text-align: left; text-wrap: pretty; color: var(--ink); transition: background 0.15s; }
 .fin-time:hover { background: var(--hover); }
 /* A fact is never cut: what does not fit goes to the next line. */
 .fin-facts { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; column-gap: 14px; row-gap: 1px; line-height: 18px; }
@@ -64,6 +64,28 @@
 .fin-extra { display: inline-flex; flex: none; align-items: center; margin-left: auto; }
 .fin-extra + .fin-more { margin-left: 2px; }
 
+/* The end of a job whose result stands beside the chat: what needs the person, then one line that says what is behind it. */
+.fin-calm { margin: 8px 0 14px; font-size: 13px; line-height: 19px; color: var(--ink-3); }
+.fin-calm .fin-doubt { margin: 0 0 6px; line-height: 19px; }
+.fin-calm .fin-doubt svg { width: 15px; height: 15px; margin: 2px 9px 0 0; }
+.fin-calm .fin-cut { align-items: center; }
+.fin-calm .fin-cut svg { margin-top: 0; color: var(--ink-3); }
+.fin-calm .fin-cut .fin-act { height: 28px; margin-left: 10px; }
+.fin-calm .fin-words { flex: 1 1 auto; -webkit-line-clamp: 4; }
+.fin-calm .fin-act svg { margin: 0; color: inherit; }
+.fin-behind { margin-top: 2px; margin-bottom: 0; padding-top: 5px; padding-bottom: 5px; line-height: 19px; }
+.fin-behind > span:nth-child(2) { flex: 0 1 auto; text-wrap: pretty; }
+.fin-open { padding: 6px 0 4px 22px; }
+.fin-rest-of { font-size: 13px; }
+.fin-open .fin-where { padding: 8px 0 0; }
+.fin-record { margin-top: 10px; overflow: hidden; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.fin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 8px 0 2px -7px; font-size: 12px; color: var(--ink-3); }
+.fin-foot-act { min-height: 26px; padding: 0 7px; border-radius: 7px; color: var(--ink-3); transition: background 0.15s, color 0.15s; }
+.fin-foot-act:hover { background: var(--hover); color: var(--ink); }
+.fin-detail .fin-foot { margin: 0; padding: 0 8px 8px; }
+.fin-calm button:focus-visible { outline: 2px solid color-mix(in oklab, var(--link) 70%, transparent); outline-offset: -1px; }
+.fin-calm[data-fresh] { animation: fin-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
 /* Beside the work there is less room: how it went takes a line of its own, under the time. */
 @container fin (max-width: 460px) {
   .fin-line { flex-wrap: wrap; }
@@ -85,5 +107,5 @@
 @keyframes fin-tick { from { stroke-dashoffset: 10; } to { stroke-dashoffset: 0; } }
 @keyframes fin-fact { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .fin, .fin *, .fin[data-fresh] .fin-body { animation: none !important; transition: none !important; }
+  .fin, .fin *, .fin[data-fresh] .fin-body, .fin-calm, .fin-calm * { animation: none !important; transition: none !important; }
 }

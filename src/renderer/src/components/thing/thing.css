@@ -79,22 +79,23 @@
 .wb-files li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-files svg { flex: none; color: var(--ink-4); }
 
-/* Where there is room, the head and the bar under it are one row: the sentence, its one step, then size and more. */
+/* Where there is room, the head and the bar under it are one row: the sentence, size and more, and at the edge its one step. */
 @container panel (min-width: 600px) {
   .wb[data-step] { position: relative; }
-  .wb[data-step] .wb-head { min-height: 68px; padding-right: 132px; }
+  .wb[data-step] .wb-head { min-height: 68px; }
+  .wb[data-step] .wb-words { margin-right: 104px; }
   /* What else there is stays one press away. */
-  .wb[data-step]:has(button[data-rv-title]) .wb-head { padding-right: 184px; }
+  .wb[data-step]:has(button[data-rv-title]) .wb-words { margin-right: 132px; }
   .wb[data-step] [data-rv-bar] > button[data-rv-title] { display: flex; }
   .wb[data-step] [data-rv-bar] > button[data-rv-title] > span { display: none; }
-  .wb[data-step]:not(:has([data-rv-size])) .wb-head { padding-right: 52px; }
-  .wb[data-step] [data-rv-bar] { position: absolute; top: 0; right: 8px; z-index: 5; height: 67px; padding: 0; border: 0; }
+  .wb[data-step]:not(:has([data-rv-size])) .wb-words { margin-right: 36px; }
+  .wb[data-step] [data-rv-bar] { position: absolute; top: 0; right: calc(var(--wb-step, 0px) + 22px); z-index: 5; height: var(--wb-tall, 67px); padding: 0; border: 0; }
   .wb[data-step] [data-rv-bar] > :is(div[data-rv-title], [data-rv-versions], .flex-1) { display: none; }
   .wb[data-step] [data-rv-bar] > span:not([data-rv-size]) { display: none; }
-  .wb[data-step='change']:has([data-rv-point][aria-pressed='true']) .wb-head { padding-right: 230px; }
+  .wb[data-step='change']:has([data-rv-point][aria-pressed='true']) .wb-words { margin-right: 214px; }
 }
 /* With the thing itself beside it, the chat's last card keeps the record and leaves the picture to the stage. */
-.ws[data-both]:has(.wb[data-step]) .fin:not(.fin-old) .made { display: none; }
+.ws[data-both]:has(.wb[data-step]) :is(.fin:not(.fin-old), .fin-calm:not(.fin-calm-old)) .made { display: none; }
 /* Beside the chat its words are not said a second time: they stand right there. */
 .ws[data-both] .wb-plain .th-sheet { display: none; }
 
@@ -106,7 +107,7 @@
 .wb-crew i { overflow: hidden; text-overflow: ellipsis; font-style: normal; }
 .wb-crew .wb-left { flex: none; margin-left: auto; color: var(--ink-3); }
 .wb[data-step='grows'] :is([data-rv-point], [data-rv-ask], [data-rv-size], button[data-rv-title]) { display: none !important; }
-.wb[data-step='grows'] .wb-head { padding-right: 52px !important; }
+.wb[data-step='grows'] .wb-words { margin-right: 36px !important; }
 
 /* Before there is anything to see: what will stand here, and who has begun on it. */
 .wb-start { height: 100%; overflow-y: auto; }
@@ -131,10 +132,12 @@
 
 /* The window steps back while they work: what is not needed is there again as soon as it is pointed at or reached by key. */
 [data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: opacity 0.25s ease; }
-.wb-calm :is([data-sidebar], .agent-strip):not(:hover):not(:focus-within) [data-steps-back],
-.wb-calm .ws-chat .prompt-wrap:has(textarea:placeholder-shown):not(:hover):not(:has(button:focus-visible)) [data-steps-back] { opacity: 0; }
+:is(.wb-calm, .wb-rest) :is([data-sidebar], .agent-strip):not(:hover):not(:focus-within) [data-steps-back],
+:is(.wb-calm, .wb-rest) .ws-chat .prompt-wrap:has(textarea:placeholder-shown):not(:hover):not(:has(button:focus-visible)) [data-steps-back] { opacity: 0; }
 /* The chat's name stands in the list beside it, marked, and in the request itself. */
-.wb-calm [data-top-names]:not(:hover):not(:focus-within) [data-steps-back] { opacity: 0; }
+:is(.wb-calm, .wb-rest) [data-top-names]:not(:hover):not(:focus-within) [data-steps-back] { opacity: 0; }
+/* Work that is over, with the thing beside the chat: the thing, one sentence and one step. How wide it is drawn and the menu are there as soon as the stage is pointed at. */
+.wb-rest .wb:not(:hover):not(:focus-within):not(:has([data-state='open'])) [data-steps-back] { opacity: 0; }
 /* Who joined, who works on what, what is growing and what was thought: the bench beside the chat says it, so the chat does not say it again until the work ends. */
 .wb-calm .ws-chat [data-on-bench]:not(:focus-within) { display: none; }
 @media (prefers-reduced-motion: reduce) { [data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: none; } }
