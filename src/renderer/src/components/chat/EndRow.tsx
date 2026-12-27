@@ -17,6 +17,7 @@ import { EvidenceDetail, FACT_TONE, rowsIn, useEvidence } from '../evidence/Evid
 import { openWork } from '../live/open'
 import { runAt } from '../live/useWork'
 import { Markdown } from '../Markdown'
+import { fixNow } from '../result/fix'
 import { useMade } from '../result/MadeCards'
 import { behindWords, splitAnswer } from './answer'
 import { CalmEnd, ShowAlways } from './CalmEnd'
@@ -260,9 +261,10 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
     </Tip>
   )
   const doubts = shown && item.status !== 'error' ? doubtsOf(ev) : []
-  const move = !now || asked?.kind !== 'user' ? undefined : (d: (typeof doubts)[number]): { label: string; run(): void } | null => {
+  const move = !now || asked?.kind !== 'user' ? undefined : (d: (typeof doubts)[number]): { label: string; now?: boolean; run(): void } | null => {
     const m = moveFor(d, onlyLooking([asked.text]))
-    return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }
+    const ask = (): void => seedWork(chatId, m!.prompt, asked.id)
+    return m && { label: m.label, now: m.now, run: () => (m.now ? void fixNow(chatId, ask) : ask()) }
   }
   const repaired = mended && { title: mended.title || '', text: mended.text, met: mended.state === 'met', move: go && asked ? { label: go.label, run: () => seedWork(chatId, go.prompt, asked.id) } : undefined }
   const copiesLeft = waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)

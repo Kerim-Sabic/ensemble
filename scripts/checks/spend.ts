@@ -360,11 +360,16 @@ export default async function checks(c: Ctx): Promise<void> {
       { id: 'op', provider: 'operator' },
     ])
     check('demo: invented history is the same every time, ends before yesterday, and has a model with no list price', JSON.stringify(demo) === JSON.stringify(demoSpendHistory([{ id: 'a', provider: 'claude' }, { id: 'b', provider: 'chatgpt' }, { id: 'op', provider: 'operator' }])) && demo.length > 60 && demo.every((r) => r.src === 'history' && r.ts < Date.now() - 86_400_000 && r.accountId !== 'op') && demo.some((r) => !priceFor(r.model)))
+    // A turn of its own: this section also runs alone, with nothing recorded by others before it.
+    const own = c.hub.createChat({ cwd: null, title: 'What it cost' })
+    const turnsBefore = c.hub.usageLedger(7).length
+    c.hub.send({ chatId: own.id, to: c.leadId, text: 'Say hello in one line.' })
+    await until('a turn of the scripted lead to be recorded', () => c.hub.usageLedger(7).length > turnsBefore && c.hub.usageLedger(7).some((x) => x.chatId === own.id), 120_000)
     const r = c.hub.spend.report()
     check('demo: the scripted team’s spend report has recorded turns and earlier history, in dollars at list prices', r.history.state === 'done' && r.allTime.turns > 0 && r.allTime.historyUsd > 0 && r.allTime.usd > r.allTime.historyUsd && r.allTime.unpricedTokens > 0, JSON.stringify([r.history.state, r.allTime.turns, r.allTime.historyUsd, r.allTime.usd]))
     check('demo: every account of the team is there, agents folded into the account they ran on', r.accounts.length >= c.hub.accounts.accounts.filter((a) => a.provider === 'claude' || a.provider === 'chatgpt').length && r.accounts.every((a) => !c.hub.accounts.get(a.id)?.spawned))
     check('demo: the ChatGPT teammate’s turns have a price now', r.accounts.some((a) => a.provider === 'chatgpt' && a.usd > 0))
-    const last = c.hub.usageLedger(7).filter((x) => x.accountId === c.leadId).pop()
+    const last = c.hub.usageLedger(7).filter((x) => x.accountId === c.leadId && x.chatId === own.id).pop()
     check('demo: a recorded turn says which provider it ran on and how many steps it took', !!last && last.provider === 'claude' && last.steps === 4, JSON.stringify(last && [last.provider, last.steps]))
     check('demo: the demo team never reads anyone’s session files', !fs.existsSync(path.join(c.dataDir, 'usage-history.json')) && c.hub.spend.history('read').state === 'done')
     check('demo: seven days and everything are different ranges of the same report', c.hub.spend.report({ days: 7 }).perDay.length === 7 && r.perDay.length > 30 && r.perMonth.length >= 2)

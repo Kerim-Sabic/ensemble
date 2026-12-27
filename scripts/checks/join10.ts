@@ -320,10 +320,21 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   let chat!: Chat
   const running = new Set<string>()
   let most = 0
+  const told: string[] = []
   hub = await start('stop', (s) => {
     const t = s.currentTaskId ? hub['findTask'](s.chat.id, s.currentTaskId) : undefined
     if (t?.worktree) { fs.writeFileSync(path.join(t.worktree.path, 'part.txt'), 'x\n'); return 'Outcome: done.' }
     if (!t) return 'Understood.'
+    const pieces = t.title === 'Build the region' ? ['Build the north', 'Build the south'] : []
+    if (pieces.length) {
+      for (const title of pieces) told.push(hub['spawn'](s.chat, s.account, { name: title.slice(10), role: 'builds a piece', title, brief: 'Build the code of this piece.' }))
+      const wait = setInterval(() => {
+        if (!pieces.every((title) => hub.tasksOf(s.chat.id).some((x) => x.title === title && x.status === 'done'))) return
+        clearInterval(wait)
+        programs.get(s.key)!.finish(`Outcome: done. ${t.id}`)
+      }, 20)
+      return null
+    }
     // Without git: how many write at once.
     running.add(t.id)
     most = Math.max(most, running.size)
@@ -354,6 +365,14 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   hub['assign'](other, hub['lead'](other)!, { to: mates[0].name, title: 'Research prices', brief: 'Research what others charge.' })
   await c.until('all are done', () => hub.tasksOf(other.id).length === 5 && hub.tasksOf(other.id).every((t) => t.status === 'done'), 30_000)
   check('join: without git the ones that write take turns, and one that only reads does not wait for them', most <= 2, `${most} at once`)
+
+  // A part that hands out pieces of its own waits for them, so they must not wait for it: else nobody ever goes on.
+  const deep = hub.createChat({ cwd: plain, title: 'Pieces of a part' })
+  const [north] = matesOf(hub, deep)
+  most = 0
+  hub['assign'](deep, hub['lead'](deep)!, { to: north.name, title: 'Build the region', brief: 'Build the code of the region.' })
+  await c.until('the part and its pieces are done', () => hub.tasksOf(deep.id).length === 3 && hub.tasksOf(deep.id).every((t) => t.status === 'done'), 30_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([hub.tasksOf(deep.id).map((t) => [t.title, t.status]), told])}`) })
+  same('join: the pieces of a part go on while it waits for them, and still one after the other', most, 1)
   await hub.dispose()
   hubs.delete(hub)
 }
