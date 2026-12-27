@@ -59,7 +59,7 @@ function Thing({ item, live, busy, act }: { item: OutItem; live: boolean; busy: 
       )}
       {item.piece && (
         <div className="mt-2">
-          <p className="text-[12px] text-ink-3">{item.piece.files.length === 1 ? 'One file' : `${item.piece.files.length} files`}. Press one to see what changes in it.</p>
+          <p className="text-[12px] text-ink-3">{item.piece.files.length === 1 ? 'One file. Press it to see what changes.' : `${item.piece.files.length} files. Press one to see what changes in it.`}</p>
           <ul aria-label="Files that go" className="mt-1 max-h-[340px] overflow-y-auto rounded-[9px] bg-surface-2">
             <PieceFiles files={item.piece.files} of={item.digest} read={(f) => api.space('held', item.chatId, item.id, f)} />
           </ul>

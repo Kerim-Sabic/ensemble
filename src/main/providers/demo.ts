@@ -252,7 +252,7 @@ const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 const NEWSLETTER = /(?:^|\n)which day is best to send a newsletter\?\s*(?:$|\n)/i
 
 /** Asked in a shared project of the demo: hand these files to the other person under this name. */
-const GIVES = /^Hand over ([^:\n]{1,200}): ([^\n]{1,100})$/
+const GIVES = /(?:^|\n)Hand over ([^:\n]{1,200}): ([^\n<]{1,100})/
 
 export class DemoRuntime implements AgentRuntime {
   /** Folders whose failing test cannot be repaired by the scripted team. */
