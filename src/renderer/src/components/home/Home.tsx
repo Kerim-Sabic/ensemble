@@ -39,7 +39,7 @@ import { Here } from './Here'
 import { WishButton } from '../wishes/WishButton'
 import { WishLine } from '../wishes/Done'
 import { frontOf } from './front'
-import { About, Also, Lead } from './Lead'
+import { About, Also, Lead, isShort } from './Lead'
 import { useThing, useThings } from './things'
 import './home.css'
 import './front.css'
@@ -572,7 +572,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
     const nexts = steps.filter((s) => s.chatId !== top.lead?.chatId)
     const aside = beside.length + working.length + nexts.length > 0
     return (
-      <div className="front-in" data-two={(aside && !!top.lead) || undefined} data-asks={beside.length > 0 || undefined}>
+      <div className="front-in" data-two={(aside && !!top.lead) || undefined} data-asks={beside.length > 0 || undefined} data-first={(beside.length > 0 && !!top.lead && isShort(top.lead)) || undefined}>
         <h1 className="sr-only">{top.lead ? 'What was made, and what needs you' : 'What needs you'}</h1>
         {(top.lead || elsewhere.length > 0 || !aside) && (
           <div className="front-main">

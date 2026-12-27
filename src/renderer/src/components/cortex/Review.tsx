@@ -92,10 +92,10 @@ export function Review() {
   return <div className="flex h-full min-h-0">
     <aside className="flex h-full w-[clamp(280px,24vw,380px)] shrink-0 flex-col border-r border-line">
       <div className="flex items-center justify-between gap-2 px-4 py-3"><h1 className="text-[17px] font-semibold">Review <span className="text-[12px] font-normal text-ink-3">{openItems.length + tumors.length}</span></h1>
-        <select aria-label="Filter findings" value={filter} onChange={e => { setFilter(e.target.value); setBulk(null) }} className="max-w-[155px] rounded-md bg-surface px-2 py-1 text-[12px]"><option value="all">All findings</option>{(tumors.length > 0 || filter === 'tumor') && <option value="tumor">Tumor</option>}{Object.entries(KIND).filter(([k]) => groups.has(k as ReviewKind) || k === filter).map(([k,v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+        <select aria-label="Filter findings" value={filter} onChange={e => { setFilter(e.target.value); setBulk(null) }} className="max-w-[155px] rounded-md bg-surface px-2 py-1 text-[12px]"><option value="all">All findings</option>{(tumors.length > 0 || filter === 'tumor') && <option value="tumor">Harmful notes</option>}{Object.entries(KIND).filter(([k]) => groups.has(k as ReviewKind) || k === filter).map(([k,v]) => <option key={k} value={k}>{v.label}</option>)}</select>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {suspects.length > 0 && <section><h2 className="px-2 py-2 text-[12px] font-semibold text-bad">Tumor · {suspects.length}</h2>{suspects.map(row)}</section>}
+        {suspects.length > 0 && <section><h2 className="px-2 py-2 text-[12px] font-semibold text-bad">Harmful notes · {suspects.length}</h2>{suspects.map(row)}</section>}
         {ordinary.map(([kind, rows]) => <section key={kind} className="mt-2 border-t border-line">
           <div className="flex items-center gap-2 px-2 py-2"><h2 className="flex-1 text-[12px] font-semibold">{KIND[kind].label} <span className="ml-1 text-ink-3">{rows.length}</span></h2>
             {rows.length > 1 && <button disabled={busy} onClick={() => setBulk(kind)} className="text-[11.5px] text-ink-3 hover:text-link">Snooze group</button>}</div>
@@ -106,7 +106,7 @@ export function Review() {
       </div>
     </aside>
     <main className="min-w-0 flex-1 bg-surface">
-      {cur && 'likelihood' in cur ? <div className="mx-auto h-full max-w-[720px] overflow-y-auto px-9 py-7"><p className="text-[12px] text-bad">Tumor · {cur.confidence} · {cur.kind}</p>
+      {cur && 'likelihood' in cur ? <div className="mx-auto h-full max-w-[720px] overflow-y-auto px-9 py-7"><p className="text-[12px] text-bad">Harmful note · {cur.confidence} · {cur.kind}</p>
         <h2 className="mt-2 text-[22px] font-semibold">{cur.title}</h2><p className="mt-3 text-[14px] leading-relaxed">{cur.why}</p>
         {cur.evidence.map((e,i) => <div className="mt-4 border-l-2 border-line pl-3 text-[13px]" key={i}><p>{e.text}</p>{e.quote && <blockquote className="mt-1 text-ink-2">{e.quote}</blockquote>}{e.path && <button className="mt-1 text-link" onClick={() => open(e.path!)}>{e.path}</button>}{e.chatId && <button className="mt-1 text-link" onClick={() => { useStore.getState().setView('chat'); void useStore.getState().openChat(e.chatId!) }}>{e.chatTitle || 'Open chat'}</button>}</div>)}
         <div className="mt-6 flex flex-wrap gap-2"><Button variant="primary" onClick={() => open(cur.path)}>Open note</Button><Button onClick={() => open(cur.path, { edit: true })}>Rewrite <Kbd>E</Kbd></Button><Button onClick={() => showInGraph(cur.path)}>Show on the map</Button><Button disabled={busy} onClick={() => void dismiss(cur)}>Dismiss <Kbd>D</Kbd></Button></div>

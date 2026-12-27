@@ -370,7 +370,8 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: true,
-      offscreen: HIDDEN,
+      // Such a window hands every picture over by copying it on this thread. Where time is measured it stays with the graphics card.
+      offscreen: HIDDEN && (process.env.ENSEMBLE_NO_COPY === '1' ? { useSharedTexture: true } : true),
     },
   })
   if (saved.maximized && !HIDDEN) win.maximize()
@@ -1160,7 +1161,7 @@ function registerIpc(): void {
     openPath: async (p: string) => {
       if (exists(p)) await shell.openPath(p)
     },
-    openLocal: (p: string, how: 'open' | 'copy') => openLocal(String(p || ''), how === 'copy' ? 'copy' : 'open', { openPath: (x) => shell.openPath(x), showItemInFolder: (x) => shell.showItemInFolder(x), writeText: (t) => clipboard.writeText(t) }),
+    openLocal: (p: string, how: 'open' | 'copy') => openLocal(String(p || ''), how === 'copy' ? 'copy' : 'open', { openPath: async (x) => (HIDDEN ? (console.log('[script]', `opened outside: ${x}`), '') : shell.openPath(x)), showItemInFolder: (x) => (HIDDEN ? console.log('[script]', `shown in its folder: ${x}`) : shell.showItemInFolder(x)), writeText: (t) => clipboard.writeText(t) }),
     showInFolder: (p: string) => {
       if (exists(p)) shell.showItemInFolder(p)
     },
@@ -1472,7 +1473,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     hub = new Hub({
       geminiRelay: !TESTING && exists(relay) ? relay : undefined,
       projectSignals: DEMO ? undefined : projectSignals,
-      projectMap: !DEMO,
+      projectMap: !DEMO || process.env.ENSEMBLE_DEMO_DOCS === '1',
       dataDir,
       version: app.getVersion(),
       demo: DEMO,

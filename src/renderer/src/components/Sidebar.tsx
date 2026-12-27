@@ -95,7 +95,7 @@ interface Stands {
 }
 const AT_REST: Stands = {}
 
-const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folders, onNewFolder }: { chat: Chat; active: boolean; live: Account[]; stands: Stands; /** One line, unless something goes on in it. */ short: boolean; folders: Folder[]; onNewFolder(chat: Chat): void }) {
+const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, one, folders, onNewFolder }: { /** All chats are in one folder: its name says nothing here. */ one: boolean; chat: Chat; active: boolean; live: Account[]; stands: Stands; /** One line, unless something goes on in it. */ short: boolean; folders: Folder[]; onNewFolder(chat: Chat): void }) {
   const { need } = stands
   // A reply that came while you were elsewhere: marked until you open the chat.
   const unread = !active && !!stands.unread
@@ -158,7 +158,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
             ref={title}
             data-open-chat
             aria-current={active ? 'page' : undefined}
-            title={line ? `${chat.title}\n${folderLabel(chat.cwd, home)} · ${relative(chat.updatedAt)}` : chat.title}
+            title={line ? `${chat.title}\n${folderLabel(chat.cwd, home)} · ${relative(chat.updatedAt)}` : one ? `${chat.title}\n${folderLabel(chat.cwd, home)}` : chat.title}
             className={cn('rounded text-left text-[13px] leading-[18px] text-ink', line ? 'max-w-full truncate' : short ? 'min-w-0 flex-1 truncate' : 'line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] focus-visible:line-clamp-none', (active || unread) && 'font-medium')}
             onKeyDown={e => {
               if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
@@ -183,10 +183,10 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
             {chat.title}
           </button>
         )}
-        {line && <span aria-hidden className="max-w-[45%] shrink-0 truncate text-[11.5px] leading-[18px] text-ink-4">{folderLabel(chat.cwd, home)}</span>}
+        {line && !one && <span aria-hidden className="max-w-[45%] shrink-0 truncate text-[11.5px] leading-[18px] text-ink-4">{folderLabel(chat.cwd, home)}</span>}
       </div>
       <div className={cn('flex items-center text-[11.5px] text-ink-3', line ? 'absolute top-0 right-3 h-full' : 'min-h-5 gap-2')}>
-        {!line && <span className="min-w-0 flex-1 truncate">{folderLabel(chat.cwd, home)}</span>}
+        {!line && !one && <span className="min-w-0 flex-1 truncate">{folderLabel(chat.cwd, home)}</span>}
         {!renaming && (
           <span className="flex shrink-0 items-center gap-1.5">
             {/* One thing, the one most worth knowing: it needs you, who is working, a new result, what runs by itself, or when. Never two. */}
@@ -292,6 +292,7 @@ function FolderSection({
   live,
   stands,
   short,
+  one,
   folders,
   renaming,
   setRenaming,
@@ -303,6 +304,7 @@ function FolderSection({
   live: Live
   stands: AllStand
   short: boolean
+  one: boolean
   folders: Folder[]
   renaming: boolean
   setRenaming(id: string | null): void
@@ -427,7 +429,7 @@ function FolderSection({
         <div className="space-y-px pb-1 pl-2.5">
           {chats.map((c) => {
             const l = live.get(c.id)
-            return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} stands={stands.get(c.id) || AT_REST} short={short} folders={folders} onNewFolder={onNewFolder} />
+            return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} stands={stands.get(c.id) || AT_REST} short={short} one={one} folders={folders} onNewFolder={onNewFolder} />
           })}
           {!chats.length && <div className="px-2.5 py-1.5 text-[11.5px] text-ink-4">Drop a chat here, or start one with +</div>}
         </div>
@@ -489,6 +491,7 @@ function ChatList() {
   const live: Live = useLiveByChat()
   const stands = useStands()
   const short = chats.length >= ONE_LINE_FROM
+  const one = useMemo(() => new Set(chats.map((c) => c.cwd)).size < 2, [chats])
 
   const { pinned, filed, days } = useMemo(() => {
     const known = new Set(folders.map((f) => f.id))
@@ -524,7 +527,7 @@ function ChatList() {
 
   const row = (c: Chat) => {
     const l = live.get(c.id)
-    return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} stands={stands.get(c.id) || AT_REST} short={short} folders={folders} onNewFolder={onNewFolder} />
+    return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} stands={stands.get(c.id) || AT_REST} short={short} one={one} folders={folders} onNewFolder={onNewFolder} />
   }
 
   return (
@@ -558,7 +561,7 @@ function ChatList() {
         {folders.length > 0 && (
           <div className="mt-0.5 space-y-px">
             {folders.map((f) => (
-              <FolderSection key={f.id} folder={f} chats={filed.get(f.id) || []} chatId={chatId} live={live} stands={stands} short={short} folders={folders} renaming={renaming === f.id} setRenaming={setRenaming} onNewFolder={onNewFolder} />
+              <FolderSection key={f.id} folder={f} chats={filed.get(f.id) || []} chatId={chatId} live={live} stands={stands} short={short} one={one} folders={folders} renaming={renaming === f.id} setRenaming={setRenaming} onNewFolder={onNewFolder} />
             ))}
           </div>
         )}

@@ -671,6 +671,10 @@ export function AccountSheet() {
                     />
                   ))}
                   <AccountResets account={account} usage={usage} />
+                  <div className="flex items-start justify-between gap-4 text-[12px]">
+                    <span className="font-medium text-ink">What it cost</span>
+                    <button type="button" aria-label="Show what it cost" onClick={() => openSettingsAt('What it cost')} className="-mx-1 rounded-[6px] px-1 font-medium text-link hover:underline">Show</button>
+                  </div>
                   {advice && (
                     <div className="flex items-start gap-2 rounded-[9px] bg-surface-2 px-2.5 py-2 text-[12px] leading-snug text-ink-2">
                       <Sparkles className="mt-px size-3.5 shrink-0 text-ink-3" strokeWidth={1.9} />
