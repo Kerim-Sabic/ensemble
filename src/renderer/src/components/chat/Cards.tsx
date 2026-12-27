@@ -2,7 +2,7 @@ import { OWN_CHOICE } from '@shared/decide'
 import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldQuestion, Timer, UserPlus, X } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaKind, mediaPathsIn } from '@shared/tools'
@@ -36,6 +36,8 @@ import { began, Done, rendered } from '@/lib/perf'
 import { lapseLine } from '../watches/words'
 import { friendlyError } from '@/lib/friendlyError'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
+import { KEY_ASK } from '@shared/keys'
+import { keyAskOf, keysMissing } from '@shared/key-words'
 import { OperatorAsk } from '../operator/OperatorParts'
 import { SocialReviewCard } from './SocialReviewCard'
 import { AskThing, AskWords } from './AskWords'
@@ -725,17 +727,28 @@ function ExactCall({ input }: { input: unknown }) {
   )
 }
 
+// A question about a key has a box to type it into, and comes when there is one.
+const loadKeyCard = (): Promise<typeof import('./KeyCard')> => import('./KeyCard')
+const KeyCard = lazy(() => loadKeyCard().catch(loadKeyCard))
+
 /** `chatId`: its chat, for the folder the words are about. `about`: with the thing beside it, where the page around it does not show it. */
 export const PermissionCard = memo(function PermissionCard({ item, chatId, about }: { item: Of<'permission'>; chatId?: string; about?: boolean }) {
   if (item.social) return <SocialReviewCard item={item} data={item.social} />
   if (item.toolName === OPERATOR_TOOL) return <OperatorAsk item={item} className="my-3" />
+  if (item.toolName === KEY_ASK && item.status === 'pending') {
+    return (
+      <Suspense fallback={<div className="my-3 min-h-[142px] rounded-[14px] bg-warn-soft p-4 pl-[44px] text-[14px] leading-[1.4] font-semibold shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_30%,transparent)]">{item.title}</div>}>
+        <KeyCard item={item} />
+      </Suspense>
+    )
+  }
   return <ToolPermissionCard item={item} chatId={chatId} about={about} />
 })
 
 /** Whether a line and its two answers say all of it: the app is sure what it does, or all of the command is in the line. Anything with more to read is answered in its card. */
 export const fitsOneLine = (item: Of<'permission'>, ask: PlainAsk): boolean => {
   const input = item.input && typeof item.input === 'object' ? (item.input as Record<string, unknown>) : {}
-  return !item.social && item.toolName !== OPERATOR_TOOL && !item.unattended && typeof input.plan !== 'string' && (ask.sure || ask.exact === '' || (ask.of === 'command' && ask.exact.length <= 60 && !/[\r\n]/.test(ask.exact)))
+  return !item.social && item.toolName !== OPERATOR_TOOL && !item.unattended && typeof input.plan !== 'string' && !keysMissing(keyAskOf(item.toolName, input)).length && (ask.sure || ask.exact === '' || (ask.of === 'command' && ask.exact.length <= 60 && !/[\r\n]/.test(ask.exact)))
 }
 
 /** The answers to a permission: in its card, and in the status line when no card is on screen. The same words in both. */
@@ -746,15 +759,20 @@ export function PermissionAnswers({ item }: { item: Of<'permission'> }) {
   const personalBrowser = item.toolName === 'mcp__team__your_browser'
   const browserChat = personalBrowser && item.canRemember
   const colab = item.toolName === 'mcp__team__colab_open'
+  const key = item.toolName === KEY_ASK
+  // One that is not in the safe yet is typed in on its card: there is no yes to it without that box.
+  const boxFirst = key && keysMissing(keyAskOf(item.toolName, item.input)).length > 0
   const answer = (d: 'allow' | 'always' | 'deny'): void => {
     setBusy(true)
     void api.respondPermission(item.requestId, d)
   }
   return (
     <>
-      <Button variant="primary" size="sm" disabled={busy} onClick={() => answer('allow')}>
-        {hands || browserChat || colab ? 'Allow in this chat' : personalBrowser ? 'Allow this site' : 'Allow'}
-      </Button>
+      {!boxFirst && (
+        <Button variant="primary" size="sm" disabled={busy} onClick={() => answer('allow')}>
+          {hands || browserChat || colab || key ? 'Allow in this chat' : personalBrowser ? 'Allow this site' : 'Allow'}
+        </Button>
+      )}
       {item.canRemember && (
         <Button size="sm" disabled={busy} onClick={() => answer('always')}>
           {hands || browserChat ? 'Always allow' : 'Always allow this'}

@@ -6,6 +6,7 @@ import { accentVars } from '@/lib/util'
 import { useStore } from '@/store'
 import { askWords } from '@/lib/stage'
 import { plainAsk } from '@shared/plain-ask'
+import { keyAskOf, keysMissing } from '@shared/key-words'
 import { Button } from '../ui'
 import { fitsOneLine, PermissionAnswers, PermissionCard, QuestionCard, SignInCard } from '../chat/Cards'
 import { askLine, goToAsk, useAsk, useAskPlace, type Asked } from './asks'
@@ -35,6 +36,8 @@ export function NeedLine({ chatId }: { chatId: string }) {
   // Sure of it: in words. Otherwise the command itself, and answered here only when all of it is in the line.
   const command = !would && plain && !plain.sure && plain.of === 'command' ? plain.exact : ''
   const says = would || command || (plain?.sure ? plain.says : askLine(item))
+  // A key that is not in the safe yet: there is a box for it on the card, and nowhere else.
+  const typeIn = item.kind === 'permission' && keysMissing(keyAskOf(item.toolName, item.input)).length > 0
   return (
     <div className="ld-need" role="status">
       <Hand aria-hidden className="size-4 shrink-0 text-warn" strokeWidth={2} />
@@ -46,7 +49,7 @@ export function NeedLine({ chatId }: { chatId: string }) {
       <span className="ld-need-acts">
         {direct && <PermissionAnswers key={item.id} item={item} />}
         <Button size="sm" variant={direct ? 'ghost' : 'primary'} onClick={() => goToAsk(chatId, ask)}>
-          {direct ? 'Show' : item.kind === 'question' ? 'Answer' : item.kind === 'signin' ? 'Sign in' : 'Review'}
+          {direct ? 'Show' : item.kind === 'question' ? 'Answer' : item.kind === 'signin' ? 'Sign in' : typeIn ? 'Type it in' : 'Review'}
         </Button>
       </span>
     </div>

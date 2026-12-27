@@ -57,6 +57,8 @@
   "Let the team use your browser": ["allow chrome access", "work in my own tabs", "let agents into my brave", "use my normal chrome", "keep agents out of brave"],
   "Your browser": ["extension status", "is chrome connected", "brave link not working", "is chrome hooked up", "brave lost connection"],
   "Sites the team is signed in to": ["saved website logins", "log agents out of amazon", "which websites can it access", "log out of websites", "where is it logged in"],
+  "Keys and passwords": ["api key", "where do i put my stripe key", "store a password for the team", "secret token", "add environment variable", "which chat may use my key"],
+  "Look for open keys": ["find leaked keys", "scan my code for secrets", "is my password exposed", "keys lying around in files", "plain text password in a file"],
   "Connected apps": ["integrations", "link my github", "add plugins and tools", "add github"],
   "Use Ensemble from your phone": ["mobile access", "pair my iphone", "check on it from couch", "mobile app", "open it on my iphone"],
   "Video and sound": ["who watches my clips", "choose ai for video review", "allow model to hear movies", "which agent watches videos", "watch my clip with audio"],

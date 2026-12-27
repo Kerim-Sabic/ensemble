@@ -110,6 +110,10 @@ export const SETTINGS: readonly Setting[] = [
     ['Your browser', 'brave chrome extension pair pairing code tabs disconnect reload connected link not working connection status'],
     ['Sites the team is signed in to', 'sites signed in browser cookies sign-ins forget logins log out logout sign out sessions passwords websites privacy security clear which can it access', { when: 'It shows while the team has a browser.' }],
   ]),
+  ...at('Permissions', 'Keys', [
+    ['Keys and passwords', 'add a key api keys password secret secrets token tokens safe vault credentials env environment variable variables lock locked away ssh private certificate take back revoke which chat may use'],
+    ['Look for open keys', 'scan find search leaked leak exposed plain text in my code files lying around open env file committed git repository take out', { when: 'It shows when this computer has a lock the app can use.' }],
+  ]),
 
   ...at('Connected apps', 'Connectors', [
     ['Connected apps', 'connectors connector mcp server github gitlab supabase stripe notion slack linear figma google drive cloudflare database databases search integrations integration services plugins tools api key connect buffer meta ads social youtube link my other apps accounts'],

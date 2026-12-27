@@ -14,6 +14,7 @@ import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
 import { StoragePanel } from './settings/Storage'
 import { AccountsList } from './settings/Accounts'
+import { KeysPart } from './settings/Keys'
 import { findSettings } from './settings/find'
 import { tryDemo } from './find/commands'
 import { settingOf } from './settings/list'
@@ -429,6 +430,12 @@ function Found({ name, className, children }: { name: string; className?: string
       {children}
     </div>
   )
+}
+
+/** The safe for keys. It is read only when its page is open, or when a search is after it. */
+function KeyRows() {
+  const { has } = useContext(FindCtx)
+  return has('Keys and passwords') || has('Look for open keys') ? <KeysPart /> : null
 }
 
 /** The page open in Settings, set by the list of pages. */
@@ -931,6 +938,9 @@ export function SettingsDialog() {
                 <SignedInSites />
               </Found>
             )}
+          </Section>
+          <Section title="Keys">
+            <KeyRows />
           </Section>
         </Page>
 

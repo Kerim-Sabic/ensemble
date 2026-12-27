@@ -488,10 +488,13 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
         show.textContent = box.hidden ? 'Show exactly what it does' : 'Hide it'
       })
       card.append(show, box)
-      return true
+      if (!call.card) return true
+      // This page never asks for a key.
+      card.append(el('div', 'done', 'The key has to be typed in at the computer.'))
+      return false
     }
     card.append(el('div', 'detail', 'Ensemble cannot tell for sure what this does. Word for word:'), box)
-    if (!call.cut) return true
+    if (!call.cut) return !call.card
     card.append(el('div', 'done', 'It is longer than fits here. Open it at the computer to allow it.'))
     return false
   }
@@ -519,7 +522,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
     if (ap && !lapsed) {
       const whole = exact(card, ap.call)
       const deny = el('button', '', 'Don’t allow')
-      const allow = el('button', 'go', 'Allow')
+      const allow = el('button', 'go', (ap.call && ap.call.yes) || 'Allow')
       const answer = async (ok) => {
         deny.disabled = allow.disabled = true
         try {
@@ -968,7 +971,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
     if (r.exp) card.append(el('div', 'done', `Waits for your answer until ${until(r.exp)}. Asked while nobody was watching, so it covers this one step only.`))
     const acts = el('div', 'acts')
     const deny = el('button', '', 'Don’t allow')
-    const allow = el('button', 'go', 'Allow')
+    const allow = el('button', 'go', (r.call && r.call.yes) || 'Allow')
     const answer = async (ok) => {
       deny.disabled = allow.disabled = true
       try { await api('POST', `/chat/${current}/answer`, { requestId: r.requestId, allow: ok }) } catch (e) { deny.disabled = allow.disabled = false; fail(e) }
