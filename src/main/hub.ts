@@ -2472,11 +2472,11 @@ export class Hub implements SessionHost {
     if (!session.startsAhead && !passing) this.briefed(session)
     // Long output in short form (Claude) and what matters handed back after a summary (both): an agent at real work.
     const saver = (account.provider === 'claude' || account.provider === 'chatgpt') && !this.host.demo && !group && !textOnly && !process.env.ENSEMBLE_NO_SAVER && !this.guard.unattended(chat) ? this.saver.hostFor(chat.id, account.id, () => this.recordOf(session)) : undefined
-    if (saver && account.provider === 'claude') saver.ownNotes = this.claudeNotes(chat)
     const options = {
       account,
       configDir: account.configDir,
       saver,
+      ownNotes: (!!saver && account.provider === 'claude' && this.claudeNotes(chat)) || undefined,
       cwd: group?.worktree?.path || chat.cwd,
       permission: chat.permission,
       model,
@@ -2613,6 +2613,8 @@ export class Hub implements SessionHost {
       defaultModel: this.accounts.statuses.get(lead.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       resumeId: copy ? chat.sessions[lead.id]?.providerSessionId : undefined,
       forkSession: copy,
+      // As the conversation it copies was started, so what that has read is not read again.
+      ownNotes: (copy && !gated && lead.provider === 'claude' && this.claudeNotes(chat)) || undefined,
       // Listed as the conversation knows them, and refused (providers/claude.ts sideOnly). ChatGPT gets none (codex-live.ts).
       connectors: this.host.demo || lead.provider !== 'claude' || !copy ? {} : this.connectorsFor(base, this.openIn(chat, lead, true)),
       shelved: ((open) => (open && lead.provider === 'claude' ? shelved(this.services(lead), open) : undefined))(this.openIn(chat, lead, true)),

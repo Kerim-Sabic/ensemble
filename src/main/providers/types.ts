@@ -239,6 +239,8 @@ export interface RuntimeOptions {
   guard?: ToolGate
   /** Long output in short form, and what matters handed back after a summary (src/main/saver). Absent: neither. */
   saver?: import('../saver/claude-hooks').SaverHost
+  /** Claude Code's own notes for this folder are in the team's memory, so it need not carry them too. */
+  ownNotes?: boolean
   /**
    * A question on the side (src/main/side.ts): with `resumeId` and `forkSession` it carries on a copy of that conversation.
    * It may only read, whatever the chat's access level, and nothing of it is kept by the provider's program.

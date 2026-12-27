@@ -13,7 +13,7 @@ import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { PartialInput } from '@shared/partial-input'
 import { CommandOutput } from './claude-output'
-import { saverHooks } from '../saver/claude-hooks'
+import { restOwnNotes, saverHooks } from '../saver/claude-hooks'
 import { StepMeter } from '../saver/meter'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
@@ -447,6 +447,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.side) sideOnly(options, o.side)
     if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
     if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
+    if (o.ownNotes) restOwnNotes(options)
     if (o.jsonOnly) {
       options.tools = []
       options.allowedTools = []

@@ -3,10 +3,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { MemoryStore } from '../../src/main/memory'
-import { saverHooks } from '../../src/main/saver/claude-hooks'
+import { restOwnNotes } from '../../src/main/saver/claude-hooks'
 import { FROM, homesOf, ownNotesLine, readOwnNote, takeOver } from '../../src/main/saver/claude-notes'
 import { held, ProjectKnowledge, runnable } from '../../src/main/saver/known'
-import { StepMeter } from '../../src/main/saver/meter'
 import { receiptLine } from '../../src/shared/memory'
 import type { Ctx } from './ctx'
 
@@ -72,12 +71,12 @@ export default async function known100({ check, same, work, freshHub }: Ctx): Pr
   fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${path.join(main, '.git', 'worktrees', 'tree').replace(/\\/g, '/')}\n`)
   same('a worktree finds those of its repository', homesOf(path.join(tree, 'sub')), [path.join(tree, 'sub'), tree, main])
 
-  const env = (own: boolean | undefined, was?: string): string | undefined => {
-    const o = { env: { ...(was === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: was }) } } as Parameters<typeof saverHooks>[0]
-    saverHooks(o, { folder: top, keep: () => null, handBack: () => '', ownNotes: own }, new StepMeter())
+  const env = (was?: string): string | undefined => {
+    const o = { env: { ...(was === undefined ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: was }) } } as Parameters<typeof restOwnNotes>[0]
+    restOwnNotes(o)
     return o.env!.CLAUDE_CODE_DISABLE_AUTO_MEMORY
   }
-  same('only then Claude Code’s own rests, and the person’s own setting stands', [env(true), env(false), env(undefined), env(true, '0')], ['1', undefined, undefined, '0'])
+  same('then Claude Code’s own rests, and the person’s own setting stands', [env(), env('0')], ['1', '0'])
 
   // What is known about a project.
   fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ scripts: { 'check:tides': 'node x' } }))
