@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import { leaveCheck, type LeaveFacts } from '../../src/main/engine/leave-check'
-import { defaultFor, pace } from '../../src/main/engine/resume'
+import { pace } from '../../src/main/engine/resume'
+import { defaultFor } from '../../src/shared/decide'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
 import { handsOver, type Job } from '../../src/shared/job'
@@ -163,7 +164,7 @@ async function deciding(c: Ctx, hub: Hub): Promise<void> {
   const reply = await hub.engine.api.jobAnswer(r.job()!.id, green.itemId, 'Blue')
   await c.until('told', () => r.program(r.lead).heard.length > heard)
   const told = r.program(r.lead).heard.at(-1)!
-  same('away: their answer in the morning goes to the lead, with what was chosen before, and the job goes on', [reply.ok, /Their answer: Blue/.test(told), /chosen for them then: Green/.test(told), r.job()!.state], [true, true, true, 'working'])
+  same('away: their answer in the morning goes to the lead, with what was chosen before, and the job goes on', [reply.ok, /Their answer: Blue/.test(told), /What was chosen then: Green/.test(told), r.job()!.state], [true, true, true, 'working'])
   await hub.engine.api.jobAnswer(r.job()!.id, green.itemId, 'Blue')
   await wait(40)
   same('away: the same answer pressed twice is sent once', r.program(r.lead).heard.length, heard + 1)
@@ -184,7 +185,7 @@ async function deciding(c: Ctx, hub: Hub): Promise<void> {
   void s2.askPermission(publish()).then(() => { answered = true })
   void s2.askQuestion([{ question: 'Delete the old pictures?', options: [{ label: 'Yes' }, { label: 'No' }] }] as never, on).then(() => { answered = true })
   await wait(200)
-  same('away: who is here still gives every permission and every lasting answer themselves', [answered, y.job()!.asides.length], [false, 1])
+  same('away: with "You decide" on not even they are asked: a permission and a lasting answer are set aside at once', [answered, y.job()!.asides.map((a) => a.how)], [true, ['default', 'set-aside', 'set-aside']])
 
   // Rights.
   const e = room(hub, 'Rights', 'edits')

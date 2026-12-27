@@ -64,6 +64,8 @@ export class Away implements AwayPart {
   private still = new Map<string, number>()
   private soon = new Set<string>()
   private going = new Set<string>()
+  /** Answers of the person on their way to the lead, by job. */
+  private answering = new Map<string, number>()
   /** Went on after a restart since the app was opened. */
   private resumed = new Set<string>()
   /** A refusal or a dead end, until the person or a new reply changes it, by job. */
@@ -256,7 +258,7 @@ export class Away implements AwayPart {
   private look(id: string): void {
     const job = this.jobs.get(id)
     const chat = job && this.host.chat(job.chatId)
-    if (!job || !chat || !mayStart(job.state) || job.waiting?.on === 'start' || this.going.has(id)) return
+    if (!job || !chat || !mayStart(job.state) || job.waiting?.on === 'start' || this.going.has(id) || this.answering.has(id)) return
     const f = this.host.now(chat)
     const goal = chat.goal
     const work = (): void => { this.still.delete(id); if (job.state === 'waiting') this.jobs.go(id, 'working', 'engine') }
@@ -492,9 +494,23 @@ export class Away implements AwayPart {
     this.stuck.delete(job.id)
     const state = this.jobs.get(job.id)!.state
     if (state === 'ready' || state === 'paused') this.jobs.go(job.id, 'working', 'person')
-    await this.jobs.sure(job.id)
+    // Until the words are with the lead nothing goes on, and a look in between would call the job ready again.
+    this.answering.set(job.id, (this.answering.get(job.id) || 0) + 1)
+    try {
+      await this.jobs.sure(job.id)
+    } finally {
+      const left = this.answering.get(job.id)! - 1
+      if (left) this.answering.set(job.id, left)
+      else this.answering.delete(job.id)
+    }
     const goal = chat.goal?.id === itemId ? this.host.goalAnswered(chat) : ''
-    this.host.wake({ chatId: chat.id, agentId: lead.id }, `${goal}<answer>\nThe person has now answered something that was ${it.how === 'default' ? 'chosen for them' : 'left for them'} earlier.\nWhat it was: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen then: ${it.answer}\n` : ''}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}\n</answer>`)
+    const told = this.host.wake({ chatId: chat.id, agentId: lead.id }, `${goal}<answer>\nThe person has now answered something that was ${it.how === 'default' ? 'chosen for them' : 'left for them'} earlier.\nWhat it was: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen then: ${it.answer}\n` : ''}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}\n</answer>`)
+    // Never "answered" on the list when nobody heard it.
+    if (!told) {
+      this.jobs.set(job.id, { asides: this.jobs.get(job.id)!.asides.map((a) => (a.itemId === itemId ? it : a)) })
+      this.later(job.id)
+      return { ok: false, why: 'The team cannot take your answer right now. Try again in a moment.' }
+    }
     this.later(job.id)
     return { ok: true, value: undefined }
   }
