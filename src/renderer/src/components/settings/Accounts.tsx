@@ -34,6 +34,8 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
   // The strongest model's own allowance is gone and the others go on: no reason for red.
   const spent = tight && tight.w === budget.top && tight.w.pace === 'out' ? budget.top.label : undefined
   const pct = tight ? Math.round(tight.w.left * 100) : 0
+  // The sidebar shows this session: where another limit is the tight one, both are said, so no figure seems to be wrong.
+  const now = tight && budget.session && tight.w !== budget.session ? Math.round(budget.session.left * 100) : null
   return (
     <button
       type="button"
@@ -41,7 +43,7 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
       onClick={() => setModal({ kind: 'account', id: account.id })}
       style={accentVars(account.accent)}
       title={runs || undefined}
-      aria-label={`${account.name}${lead ? ', lead' : ''}. ${out ? 'Signed out' : tight ? `${pct}% left ${tight.label}` : 'Allowance not known'}. Open its details`}
+      aria-label={`${account.name}${lead ? ', lead' : ''}. ${out ? 'Signed out' : tight ? `${pct}% left ${tight.label}${now !== null ? `, ${now}% of this session` : ''}` : 'Allowance not known'}. Open its details`}
       className="group/acc grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)] sm:grid-cols-[minmax(0,160px)_minmax(0,1fr)_auto]"
     >
       <span className="flex min-w-0 items-center gap-2.5">
@@ -60,6 +62,7 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
             {/* When it refills stands beside it whole, or not at all: with no room it falls onto a line that is not shown. */}
             <span className="flex h-[18px] min-w-0 flex-wrap gap-x-1 overflow-hidden text-[12px] leading-[18px] text-ink-3">
               <span className="max-w-full truncate"><span className="tabular font-medium text-ink-2">{pct}% left</span> {tight.label}</span>
+              {now !== null && <span className="whitespace-nowrap">· <span className="tabular">{now}%</span> of this session</span>}
               {tight.w.hours !== null && <span className="whitespace-nowrap text-ink-4">· refills in {hoursLabel(tight.w.hours)}</span>}
             </span>
           </>

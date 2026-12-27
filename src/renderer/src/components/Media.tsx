@@ -24,6 +24,7 @@ export function releaseMedia(el: HTMLMediaElement): void {
 const clock = (s: number): string => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00')
 
 /** A compact player for a sound: play and pause, where it is, how long it is. */
+/** `label` empty: its name stands right above it already. */
 export const AudioPlayer = memo(function AudioPlayer({ path, label, compact }: { path: string; label?: string; compact?: boolean }) {
   const el = useRef<HTMLAudioElement>(null)
   const [on, setOn] = useState(false)
@@ -65,7 +66,7 @@ export const AudioPlayer = memo(function AudioPlayer({ path, label, compact }: {
       </button>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2 text-[12px]">
-          <span className="min-w-0 flex-1 truncate font-medium">{label || baseName(path)}</span>
+          <span className="min-w-0 flex-1 truncate font-medium">{label ?? baseName(path)}</span>
           <span className="tabular shrink-0 text-[11px] text-ink-3">{on || t ? `${clock(t)} / ` : ''}{clock(len)}</span>
         </span>
         <span onClick={seek} className="mt-1.5 block h-[4px] cursor-pointer overflow-hidden rounded-full bg-line-2">

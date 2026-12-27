@@ -5,14 +5,16 @@ import { folderLabel, relative } from '@/lib/util'
 import { openThing, takeStep } from '../thing/act'
 import { ThingPicture } from '../thing/ThingPicture'
 
+/** A word or two are said, not framed: a sheet with one line on it is an empty picture. */
+export const isShort = (thing: Thing): boolean => thing.kind === 'answer' && !thing.table && (thing.sheet || []).reduce((n, l) => n + l.s.length, 0) < 240
+
 export function Lead({ thing, fresh }: { thing: Thing; fresh: boolean }) {
   const chat = useStore((s) => s.chats.find((c) => c.id === thing.chatId))
   const home = useStore((s) => s.env.home)
   if (!chat) return null
   const open = (): void => void openThing(thing)
   const words = thing.kind === 'answer' || thing.kind === 'change'
-  // A word or two are said, not framed: a sheet with one line on it is an empty picture.
-  const short = thing.kind === 'answer' && !thing.table && (thing.sheet || []).reduce((n, l) => n + l.s.length, 0) < 240
+  const short = isShort(thing)
   return (
     <article className="front-lead" data-lead={thing.kind} data-short={short || undefined} aria-label={thing.headline}>
       {!short && <button type="button" className="front-pic" onClick={open} aria-label={`Open ${thing.name}`}><ThingPicture thing={thing} size="lead" /></button>}
