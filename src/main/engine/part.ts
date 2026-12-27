@@ -62,6 +62,11 @@ export interface EngineHost {
   cut(chat: Chat): string[]
   /** How many agents are at work, over all chats. */
   atWork(): number
+  /**
+   * The open tasks of a chat in which nothing goes on: nobody writes or is about to, nothing is held for allowance, no
+   * question is open, no command of an agent's own runs. null: something does.
+   */
+  idle(chat: Chat): Task[] | null
   /** Whether the agent is in the middle of a reply. */
   busy(who: Who): boolean
 
@@ -206,14 +211,16 @@ type Answer = Promise<string | ToolOutput>
 
 /** Part A, the engine room. */
 export interface RunsPart extends EnginePart {
-  /** Whether this agent gets `run` and `runs` at all. */
-  offered?(session: AgentSession): boolean
   /** The agents' tools. */
   run(session: AgentSession, call: RunCall, signal?: AbortSignal): Answer
   runs(session: AgentSession, call: RunsCall): Answer
   /** For the other parts: a command of the app's own (a check before a join), and its end. */
   check(job: Job, call: { command: string; cwd: string; what: string }, signal?: AbortSignal): Promise<{ run: Run; tail: string }>
   get(runId: string): Run | null
+  /** Whether the agent may be given the tools at all: only where it may use a shell. */
+  offered(session: AgentSession): boolean
+  /** Tasks of the chat wait for a free place on this computer. */
+  lined(chatId: string): boolean
   /** The last lines of what it said. */
   tail?(runId: string): string
   /** How many of a job's commands are not over. */
@@ -221,6 +228,10 @@ export interface RunsPart extends EnginePart {
   /** A command ended, and its agent is still to hear so. */
   owed?(jobId: string): boolean
   room(): RoomView
+  /** Everything of a chat that is not over, for the window's list. */
+  list(chatId: string): { run: RunView; held: boolean; why?: string; usual?: { mid: number; hi: number; atLeast?: boolean } }[]
+  /** Its agent goes on without waiting for it. */
+  pass(runId: string): boolean
   stop(runId: string): JobReply<RunView>
   first(runId: string): JobReply<RunView>
   watch(runId: string, on: boolean): JobReply<{ text: string; at: number }>

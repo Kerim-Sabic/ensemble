@@ -127,6 +127,45 @@ const parts: Record<string, () => Promise<void>> = {
     assert.deepEqual([full.asked.length, full.ran], [0, 2], 'Full access asks nothing')
     console.log('     ' + seen.join(' · '))
   },
+  /** "Go on without waiting" and "Stop" on a command that holds its agent up, in the program itself. */
+  async aside() {
+    const agent = new Agent({ briefing: 'B' })
+    const slow = { tool: 'Bash', input: { command: 'echo begun; sleep 300; echo never', description: 'Waits five minutes', timeout: 600000 } }
+    const held = async (n: number): Promise<string> => {
+      const end = Date.now() + 60_000
+      for (;;) {
+        const all = agent.events.filter((e) => e.type === 'tool-start') as { id: string }[]
+        if (all.length === n) { await new Promise((r) => setTimeout(r, 6000)); return all[n - 1]!.id }
+        assert.ok(Date.now() < end, 'the command never began')
+        await new Promise((r) => setTimeout(r, 20))
+      }
+    }
+    plan = [slow, {}]
+    const first = agent.say('Run it')
+    const step = await held(1)
+    assert.ok(!agent.events.some((e) => e.type === 'tool-end'), 'it is held up')
+    const at = Date.now()
+    assert.equal(await agent.runtime.setAside(step), true)
+    const after = await first
+    const ms = Date.now() - at
+    const jobs = (): { id: string; by?: string }[] => (agent.events.findLast((e) => e.type === 'background') as { jobs?: { id: string; by?: string }[] } | undefined)?.jobs || []
+    assert.deepEqual([after.length, jobs().length, jobs()[0]?.by === step, ms < 10_000], [2, 1, true, true], `it goes on, and the command runs behind it (${ms} ms)`)
+    console.log(`     a 5-minute command set aside: the agent had the word and ended its reply after ${ms} ms, the command ran on`)
+    assert.equal(await agent.runtime.endJob(jobs()[0]!.id), true)
+    for (let i = 0; i < 200 && jobs().length; i++) await new Promise((r) => setTimeout(r, 20))
+    assert.equal(jobs().length, 0, 'and it is ended on request')
+    await new Promise((r) => setTimeout(r, 1500))
+    plan = [slow, {}]
+    const second = agent.say('Run it again')
+    const again = await held(agent.events.filter((e) => e.type === 'tool-start').length + 1)
+    const t = Date.now()
+    assert.equal(await agent.runtime.endJob(again), true)
+    await second
+    for (let i = 0; i < 200 && jobs().length; i++) await new Promise((r) => setTimeout(r, 20))
+    assert.deepEqual([jobs().length, Date.now() - t < 10_000], [0, true])
+    console.log(`     one that held its agent up was ended after ${Date.now() - t} ms`)
+    agent.runtime.dispose()
+  },
   /** Every step is put to the app first, at Full access too; a no holds it, and after a change the agent hears of the tests. */
   async before() {
     const asked: string[] = []

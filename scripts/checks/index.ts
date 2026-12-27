@@ -180,12 +180,13 @@ import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
+import running10 from './running10'
 import join10 from './join10'
 import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
 import away10 from './away10'
-import { closed as runnerClosed, commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -429,6 +430,8 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
+  ['runner10 edges: a lost parent and hours alone and sleepers', runnerEdges],
+  ['running10: everything that runs in one list and it says that it stopped', running10],
   ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],

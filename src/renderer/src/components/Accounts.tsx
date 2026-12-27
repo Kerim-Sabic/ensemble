@@ -3,6 +3,7 @@ import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut
 import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider, type SetupStatus } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { leadOf, useStore } from '@/store'
+import { useWhile } from '@/lib/while'
 import { changeModel } from '@/lib/changeModel'
 import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, effortLabel, tildify, until } from '@/lib/util'
 import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputClass } from './ui'
@@ -317,7 +318,7 @@ export function AddAccountDialog() {
   const [checking, setChecking] = useState(false)
   const [problem, setProblem] = useState('')
   const demo = useStore((s) => s.env.demo)
-  const statuses = useStore((s) => s.statuses)
+  const statuses = useWhile(open, (s) => s.statuses)
 
   const loadSetup = async (): Promise<void> => setSetup(withDemoSetup(await api.setupStatus(), demo))
   useEffect(() => {

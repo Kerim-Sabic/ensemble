@@ -2,6 +2,7 @@ import type { TurnUsage, UsageTotal } from './usage'
 import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { JobApi, JobEvent } from './job'
+import type { RunningApi, RunningEvent } from './running'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
 import type { CortexImportAsk, CortexImportEvent, CortexImportPreview, CortexImportResult, CortexImportStatus, CortexImportVerify, CortexLibraryRecord, DetectedVault } from './cortex-import-types'
@@ -1429,6 +1430,8 @@ export type HubEvent =
   | OperatorHubEvent
   /** A chat's job, its commands and the computer's room for them (src/shared/job.ts). */
   | JobEvent
+  /** What runs for a chat right now (src/shared/running.ts). */
+  | RunningEvent
   | { type: 'capacity'; capacity: Capacity }
   /** The watches changed (made, changed, ran, removed). */
   | { type: 'watches'; watches: import('./watches').Watch[] }
@@ -1588,7 +1591,7 @@ export interface RemoteInfo {
 }
 
 /** The typed bridge exposed on window.ensemble. */
-export interface EnsembleApi extends OperatorBridge, JobApi {
+export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 
