@@ -173,6 +173,7 @@ import light10 from './light10'
 import elsewhere10 from './elsewhere10'
 import clock901 from './clock901'
 import honest10 from './honest10'
+import three10 from './three10'
 import light90 from './light90'
 import disk901 from './disk901'
 import home90 from './home90'
@@ -454,4 +455,5 @@ export const CHECKS: [string, Checks][] = [
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
+  ['three10: three versions to choose from, looked over first, mixed and taken', three10],
 ]
