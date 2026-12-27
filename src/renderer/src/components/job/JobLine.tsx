@@ -9,8 +9,9 @@ import { useStanding } from '@/lib/standing'
 import { api, cn } from '@/lib/util'
 import { useNow } from '../auto/shared'
 import { Button, Modal } from '../ui'
-import { JobMorning, waitsFor } from './JobMorning'
+import { JobMorning } from './JobMorning'
 import { press, settle, useJob } from './state'
+import { waitsFor } from './waits'
 import { MOVE } from '@/lib/motion'
 
 const EASE = [0.22, 1, 0.36, 1] as const
@@ -23,7 +24,7 @@ const seen = new Map<string, number>()
 /** "4 chosen for you, 2 waiting for you." */
 function counted(job: JobView): string {
   const waits = waitsFor(job).length
-  const chose = job.asides.length - waits
+  const chose = job.state === 'taken' ? 0 : job.asides.length - waits
   return `${[chose && `${chose} chosen for you`, waits && `${waits} waiting for you`].filter(Boolean).join(', ')}.`
 }
 
@@ -68,7 +69,9 @@ export function JobLine({ chatId }: { chatId: string }) {
   })
 
   // Not handed over, but things were chosen for them: at any time behind a press, and open by itself when the work ends.
-  const list = job && !job.away && job.asides.length > 0 && job.state !== 'taken' && job.state !== 'stopped' ? job : null
+  // Taking the work is no answer to what still waits for them: that stays in sight.
+  const left = job?.state === 'taken' && waitsFor(job).length > 0
+  const list = job && (left || (!job.away && job.asides.length > 0 && job.state !== 'taken' && job.state !== 'stopped')) ? job : null
   const chosen = !!list
   const news = list?.state === 'ready' && seen.get(list.id) !== list.asides.length
   // In this order: work that is over when it first comes on screen opens its list too.
@@ -124,6 +127,7 @@ function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void;
   const back = job.away && button('Take it back', () => act(press(api.jobHandBack(job.id))), 'ghost')
   const w = job.waiting
   if (job.unsaved && job.state !== 'stopped' && job.state !== 'taken') return { title: 'Not saved.', says: job.unsaved, buttons: button('Stop', () => act(press(api.jobStop(job.id))), 'ghost') }
+  if (job.state === 'paused' && job.rest) return { title: 'Put aside.', says: 'It goes on by itself while you are away.', buttons: <>{button('Stop', () => act(press(api.jobStop(job.id))), 'ghost')}{button('Go on now', () => act(press(api.jobResume(job.id))), 'soft', 'Alt+Enter')}</> }
   if (job.state === 'paused') return { title: 'Paused.', says: job.why, buttons: <>{button('Stop', () => act(press(api.jobStop(job.id))), 'ghost')}{button('Resume', () => act(press(api.jobResume(job.id))), 'soft', 'Alt+Enter')}</> }
   if (job.state === 'waiting' && w?.on === 'start') {
     const left = Math.max(0, Math.ceil(((w.until || 0) - now) / 1000))

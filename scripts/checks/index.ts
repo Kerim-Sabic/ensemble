@@ -201,6 +201,7 @@ import night10 from './night10'
 import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
+import { laterApp, laterFence, laterNights, laterRules } from './later10'
 import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, sweeps as runnerSweeps } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
@@ -456,6 +457,10 @@ export const CHECKS: [string, Checks][] = [
   ['decide10: “You decide” and nobody is asked anything', decide10],
   ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
   ['away10: a job handed over and taken back in the morning', away10],
+  ['later10 rules: when a wish may be worked on and with how much', laterRules],
+  ['later10 fence: what an agent on a wish may do', laterFence],
+  ['later10 nights: a made-up clock and the app ends at every step', laterNights],
+  ['later10 app: a wish from the list to Take it', laterApp],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 sweeps: what a killed keeper left is found and nothing else', runnerSweeps],

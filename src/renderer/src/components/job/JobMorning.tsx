@@ -5,8 +5,8 @@ import type { Aside, JobView } from '@shared/job'
 import { api, cn } from '@/lib/util'
 import { Button, inputClass } from '../ui'
 import { press, useJob } from './state'
+import { waitsFor } from './waits'
 
-export const waitsFor = (job: JobView): Aside[] => job.asides.filter((a) => a.how === 'set-aside' && !a.said)
 const at = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** `bare`: the line over the message box already has "Take it". */
@@ -48,7 +48,8 @@ function Decided({ aside: a, job, asks }: { aside: Aside; job: JobView; asks: bo
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const over = job.state === 'taken' || job.state === 'stopped'
+  // Taken: what was chosen stands, and what still waits can be answered.
+  const over = job.state === 'stopped' || (job.state === 'taken' && !asks)
   const open = !over && (asks || editing)
   const say = (answer: string): void => {
     setBusy(true)

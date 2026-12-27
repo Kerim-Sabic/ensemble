@@ -50,6 +50,8 @@ export interface ReachFacts {
   keep?: string[]
   /** Told every path it would delete, move away or write over, so that a copy can be made first. */
   touches?(path: string): void
+  /** Told every command in it, one by one, also those inside another: its words, and the folder it starts in when that is known. */
+  each?(words: string[], at: string | null): void
 }
 
 // ----- reading a command line -----
@@ -675,6 +677,7 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   const args = words.slice(1)
   const low = args.map((a) => a.toLowerCase())
   const line = words.join(' ')
+  w.each?.([name, ...args], w.at)
   const add = (kind: ReachKind, does: string, what?: string): void => void w.found.push({ kind, does: w.host && !does.includes(w.host) ? `${does} on ${w.host}` : does, what })
 
   if (c.shell === 'ps' && low.includes('-whatif')) return
