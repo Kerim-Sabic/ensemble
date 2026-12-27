@@ -56,7 +56,8 @@ export type RuntimeEvent =
   | { type: 'session'; sessionId: string; model?: string }
   /** What the agent said it takes, when it says (Gemini's ACP agent, at start): kept to show how it can take media. */
   | { type: 'capabilities'; audio?: boolean; image?: boolean; /** Files as they are, a video or a PDF (ACP embedded resources). */ files?: boolean }
-  | { type: 'status'; text: string }
+  /** `waiting`: nothing is being worked on meanwhile (a lost connection, another errand first). */
+  | { type: 'status'; text: string; waiting?: true }
   | { type: 'progress'; kind: 'accepted' | 'thinking' | 'writing' | 'tool' }
   | { type: 'tool-heartbeat'; id: string }
   | { type: 'text-start'; id: string }
@@ -99,6 +100,8 @@ export type RuntimeEvent =
       steps?: number
       /** Top-level tool steps the session counted this turn (set by the session, not the provider). */
       tools?: number
+      /** Time the agent worked since it was last counted to its task (set by the session, not the provider). */
+      workedMs?: number
       /** Tokens the model wrote this turn. */
       tokens?: number
       /**
@@ -109,6 +112,8 @@ export type RuntimeEvent =
       usage?: TurnUsage
       /** `usage` is the conversation's running total, not this turn's own (Codex reports it so): the session takes the difference from the last one kept. */
       usageRunning?: boolean
+      /** What the reply did to the agent's conversation, when the provider says (src/shared/saver.ts). */
+      context?: import('@shared/saver').TurnContext
       /** The provider's running cost total for the whole conversation, in US dollars, when it reports one. */
       costTotal?: number
       /** Set when the turn changed files and the provider can put them back. */
@@ -124,6 +129,8 @@ export type RuntimeEvent =
   /** The provider acknowledged the follow-up. This cannot prove the model followed it. */
   | { type: 'steered'; ref: string }
   | { type: 'steer-unconfirmed'; ref: string }
+  /** The conversation was summarised to make room: tokens before, and after when the program says. */
+  | { type: 'summarised'; trigger: 'auto' | 'manual'; pre: number; post?: number }
   | { type: 'exit'; error?: string }
 
 export interface RuntimeHost {
@@ -230,12 +237,14 @@ export interface RuntimeOptions {
    * strictest settings and asks nobody: every tool call it can see first goes through `check`.
    */
   guard?: ToolGate
+  /** Long output in short form, and what matters handed back after a summary (src/main/saver). Absent: neither. */
+  saver?: import('../saver/claude-hooks').SaverHost
   /**
    * A question on the side (src/main/side.ts): with `resumeId` and `forkSession` it carries on a copy of that conversation.
    * It may only read, whatever the chat's access level, and nothing of it is kept by the provider's program.
-   * `tools`: the team tools it may use. `web`: whether it may look things up.
+   * `tools`: the team tools it may use. `web`: whether it may look things up. `within`: the only folders it may read files in.
    */
-  side?: { tools: ReadonlySet<string>; web: boolean }
+  side?: { tools: ReadonlySet<string>; web: boolean; within?: string[] }
   host: RuntimeHost
 }
 
@@ -274,6 +283,11 @@ export interface AgentRuntime {
    */
   readonly steersAtStep?: boolean
   interrupt(): Promise<void>
+  /**
+   * Whether the program still answers, asked without calling a model, within `ms`. Undefined when it cannot be
+   * asked just now. Runtimes with no such question leave it out; a silent one is then left alone.
+   */
+  answers?(ms: number): Promise<boolean | undefined>
   /**
    * The person asked for offline work while this turn runs: native media (video review, sound) ends for the rest of
    * the turn at once, and nothing steered in later in the same turn can reopen it. Runtimes without native media

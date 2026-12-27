@@ -178,8 +178,8 @@ export default async function intel(c: Ctx): Promise<void> {
     check('loop: a file change that fails three times the same way is a loop, in words a person reads', failedChg[2] === 'the same file edit to Pricing.tsx failed 3 times with the same input', String(failedChg[2]))
     same('loop: tool names are put in plain words', [callWords('Bash'), callWords('Shell'), callWords('Edit', { file_path: 'C:/a/b.ts' }), callWords('FileChange', { changes: [{ path: 'a.ts' }, { path: 'b.ts' }, { path: 'c.ts' }] }), callWords('mcp__team__vault_read')], ['command', 'command', 'file edit to b.ts', 'file edit to a.ts, b.ts and 1 more', 'vault_read call'])
     const L = limitsOf({ steps: 10, minutes: 30, usd: 2 })
-    same('limits: under every limit is fine', overLimits({ steps: 9, startedAt: Date.now() - 60_000, usd: 1.9 }, L), null)
-    check('limits: steps, minutes and cost each stop a task, with the numbers', /10 tool steps/.test(overLimits({ steps: 10, usd: 0 }, L) || '') && /31 minutes/.test(overLimits({ steps: 0, startedAt: Date.now() - 31 * 60_000, usd: 0 }, L) || '') && /\$2\.50/.test(overLimits({ steps: 0, usd: 2.5 }, L) || ''))
+    same('limits: under every limit is fine', overLimits({ steps: 9, workedMs: 60_000, usd: 1.9 }, L), null)
+    check('limits: steps, minutes and cost each stop a task, with the numbers', /10 tool steps/.test(overLimits({ steps: 10, usd: 0 }, L) || '') && /31 minutes/.test(overLimits({ steps: 0, workedMs: 31 * 60_000, usd: 0 }, L) || '') && /\$2\.50/.test(overLimits({ steps: 0, usd: 2.5 }, L) || ''))
     same('limits: nonsense in settings falls back to the defaults; a cost of 0 means no cost limit', [limitsOf({ steps: -3, repeats: 1 as number }).steps === TASK_LIMITS.steps, limitsOf({ repeats: 1 }).repeats, overLimits({ steps: 0, usd: 999 }, limitsOf({ usd: 0 }))], [true, TASK_LIMITS.repeats, null])
 
     // On the scripted team: a task whose turn the app stops ends as failed, and the lead is told why.

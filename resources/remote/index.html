@@ -21,6 +21,8 @@
   --ink: #1b1a17; --ink-2: #5c5a54; --ink-3: #8f8c85; --ink-4: #bab7b0; --inverse: #ffffff;
   --ok: #1c9a55; --warn: #b97509; --bad: #d0382d; --warn-soft: #fbf3e2; --bad-soft: #fceeec;
   --vh: 100dvh;
+  /* The browser draws its own parts (scroll bars, pickers) to match, dark ones in dark mode. */
+  color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {

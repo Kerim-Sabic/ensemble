@@ -6,6 +6,7 @@ import { scrubFiles } from '../../src/main/memory'
 import { logOf, oldLogOf } from '../../src/main/row-log'
 import { OpenParts } from '../../src/main/open-parts'
 import { foldLogs, integrityLog, readAhead, readJson, Saver, saveIo, WHOLE_GAP_MS } from '../../src/main/util'
+import { WholeBudget } from '../../src/main/whole-budget'
 import type { ChatPart, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -32,6 +33,11 @@ export default async function (c: Ctx): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-light90-checks-'))
   const io = { ...saveIo }
   const clean: (() => void)[] = []
+  // All transcripts of a process share what whole files may write (9.0.1): what other checks wrote holds up none here.
+  const shared = Saver as unknown as { wholes: WholeBudget }
+  const theirs = shared.wholes
+  shared.wholes = new WholeBudget()
+  clean.push(() => { shared.wholes = theirs })
   /** One transcript and what a session does with it. */
   const paper = (name: string, rows: R[], gap = 0) => {
     const dir = path.join(root, name)

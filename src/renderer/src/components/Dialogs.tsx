@@ -13,6 +13,7 @@ import { openWork } from './live/open'
 import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
+import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
 import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
 import { CLEAN_DAYS, cleanDays } from '@shared/work-copies'
@@ -256,7 +257,7 @@ const LIMIT_ROWS: { key: keyof TaskLimits; label: string; hint: string; min: num
   { key: 'repeats', label: 'Same step repeated', hint: 'Stops a task that makes the same failing call, or leaves a file with the same contents, this many times in one turn. Raise it if the work really needs the repeats.', min: 2, unit: 'times', words: 'loop looping stuck circles retry retries runaway guard' },
   { key: 'failuresInRow', label: 'Steps failing in a row', hint: 'Stops a task when this many steps in a row fail.', min: 2, unit: 'steps', words: 'errors failures stuck retry retries runaway guard' },
   { key: 'steps', label: 'Steps in one task', hint: 'Tool steps over all of a task’s turns.', min: 1, unit: 'steps', words: 'maximum max tool calls long runaway guard' },
-  { key: 'minutes', label: 'Time for one task', hint: 'Counted while its teammate is working on it.', min: 1, unit: 'minutes', words: 'timeout time limit duration maximum max long runaway guard' },
+  { key: 'minutes', label: 'Time for one task', hint: 'Minutes of real work. Waiting for you, for others or for allowance does not count, and one step counts for 2 minutes at most.', min: 1, unit: 'minutes', words: 'timeout time limit duration maximum max long runaway guard' },
   { key: 'usd', label: 'Cost of one task', hint: 'Counted at API prices, also for work your plan covers. A cap on use, not a bill. 0 means no limit.', min: 0, unit: 'dollars', words: 'budget money price spend spending cap maximum max guard' },
 ]
 
@@ -661,6 +662,9 @@ export function SettingsDialog() {
           </SRow>
           <SRow label="Notifications" keywords="notify alerts desktop ping banner tell me" hint="Tells you when work ends or needs you while you are elsewhere.">
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
+          </SRow>
+          <SRow label="Notice sounds" keywords="sound audio chime mute quiet silent beep notice finished needs you" hint="A soft sound with a notice: one when work is finished, another when it needs you.">
+            <Toggle checked={settings.sounds !== false} onChange={(sounds) => { set({ sounds }); if (sounds) chime('done') }} label="Notice sounds" />
           </SRow>
           {launch && (
             <SRow label="Sound" keywords="audio mute volume noise quiet silent sfx launch sound go crazy" hint="Plays when a Go crazy job starts and fills the screen.">
@@ -1105,17 +1109,18 @@ export function ConfirmDialog() {
   const modal = useStore((s) => (s.modal?.kind === 'confirm' ? s.modal : null))
   const setModal = useStore((s) => s.setModal)
   return (
-    <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.title || ''} description={modal?.body} width={420}>
+    <Modal open={!!modal} onClose={() => setModal(modal?.back ?? null)} title={modal?.title || ''} description={modal?.body} width={420}>
       <div className="flex justify-end gap-2 px-6 pt-4 pb-5">
-        <Button variant="ghost" onClick={() => setModal(null)}>
+        <Button variant="ghost" onClick={() => setModal(modal?.back ?? null)}>
           Cancel
         </Button>
         <Button
           autoFocus
-          className="bg-bad text-white hover:opacity-90"
+          variant={modal?.safe ? 'primary' : undefined}
+          className={modal?.safe ? undefined : 'bg-bad text-white hover:opacity-90'}
           onClick={() => {
             modal?.run()
-            setModal(null)
+            setModal(modal?.back ?? null)
           }}
         >
           {modal?.action}
