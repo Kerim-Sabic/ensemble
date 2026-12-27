@@ -10,11 +10,11 @@ import { below, FOLDS } from '../safe/lies'
 import type { LineRec } from '../undo/line'
 import type { RecFile } from '../undo/record'
 import { sha, Store } from '../undo/store'
-import type { Reason, WhyAnswer, Wish } from '@shared/why'
+import type { Reason, WhyAnswer } from '@shared/why'
 import { type Changed, follow, type Is, type Lost, type Mark, marksOf, settle, type Unit, unitsOf, type Was } from './lines'
 
 /** A request, as the book has it. */
-interface Origin extends Reason { rec?: string; /** A command ran at that time, and names no file: it was most likely that. */ soft?: true; /** Lines it took out of a file on purpose, by their number. */ out?: Record<string, number[]> }
+interface Origin extends Reason { rec?: string; /** A command ran at that time, and names no file: it was most likely that. */ soft?: true; }
 /** One file, and the marks of its lines. They are read out of the book when somebody asks for this file. */
 class FileState {
   private raw?: { bytes: Buffer; runs: number[] }
@@ -57,14 +57,6 @@ const MOST_GONE = 20_000
 const MOST_SEEN = 400
 /** Of one folder: about 15 MB at the very most. Beyond it the files nobody changed for longest are forgotten. */
 const MOST_LINES = 1_500_000
-/** A request that put more lines than this into one file did more than follow a small wish there. */
-const MOST_WISH = 30
-/** A line shorter than this many letters stands in many places: that it is there again says nothing. */
-const SAYS = 8
-/** Asked for in the same chat a moment ago: the agent has it before its eyes. */
-const FRESH_MS = 6 * 3600e3
-/** For looking only: a request that is in no book. */
-const NOBODY = 1e9
 /** Folders held in memory at a time. */
 const HELD = 4
 const low = (p: string): string => (FOLDS ? p.toLowerCase() : p)
@@ -403,7 +395,6 @@ export class Book {
     const by = rec.back ? 0 : this.origin(r, { ...base, by: [...new Set(clean.filter((f) => !f.doubt).flatMap((f) => f.by))] })
     const ch: Changed = follow({ was, is, by, gone: (k) => r.gone.get(k) })
     r.took.set(whose(base), [...(r.took.get(whose(base)) || []), ...ch.lost])
-    if (by) this.takenOut(r, r.origins[by - 1], ch, was)
     for (const f of clean) {
       const file = key(f)
       texts.set(file, is.find((x) => x.path === file)!.text)
@@ -420,26 +411,11 @@ export class Book {
     this.queue = this.queue.filter((s) => s.root !== r || s.chat !== rec.chatId || !clean.some((f) => key(f) === s.file))
   }
 
-  /** Leaving something out is a wish as well: a few lines that went and became nothing else. What stands there again is nobody's omission any more. */
-  private takenOut(r: Root, by: Origin, ch: Changed, was: Was[]): void {
-    for (const [file, marks] of ch.files) {
-      const here = new Set(marks.map((m) => m.k))
-      for (const o of r.origins) if (o.out?.[file]) { o.out[file] = o.out[file].filter((k) => !here.has(k)); if (!o.out[file].length) delete o.out[file] }
-      const text = was.find((w) => w.path === file)?.text
-      if (typeof text !== 'string') continue
-      const words = new Map(unitsOf(file, text).map((u) => [u.k, u.text]))
-      const out = ch.lost.filter((l) => l.path === file && l.became === undefined && l.mark.k && !here.has(l.mark.k)).map((l) => l.mark.k)
-      if (!out.length || out.length > MOST_WISH) continue
-      const kept = out.filter((k) => (words.get(k)?.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= SAYS)
-      if (kept.length) by.out = { ...by.out, [file]: [...new Set([...(by.out?.[file] || []), ...kept])].slice(-MOST_WISH) }
-    }
-  }
-
   // ───────────── what is asked ─────────────
 
-  /** A file as it is this moment: the edits under way, and whatever was done to it by hand since. Nothing is written. `text`: as it is in a copy of the project. */
-  private now(r: Root, file: string, before?: string | null): { units: Unit[]; marks: Mark[] } | null {
-    const text = before === undefined ? this.disk(r, file) : before
+  /** A file as it is this moment: the edits under way, and whatever was done to it by hand since. Nothing is written. */
+  private now(r: Root, file: string): { units: Unit[]; marks: Mark[] } | null {
+    const text = this.disk(r, file)
     if (text === null) return null
     const id = sha(Buffer.from(text))
     const view = new Map(r.files)
@@ -475,112 +451,11 @@ export class Book {
     return hit ? this.answer(at.r, n.marks[hit.i]) : null
   }
 
-  /** The same for every line of a file: one answer for each stretch that has the same. */
-  all(full: string): { from: number; to: number; why: WhyAnswer }[] {
-    const at = this.find(full)
-    const n = at && this.now(at.r, at.file)
-    if (!n) return []
-    const out: { from: number; to: number; why: WhyAnswer; key: string }[] = []
-    n.units.forEach((u, i) => {
-      const m = n.marks[i]
-      const last = out.at(-1)
-      if (!m.o) return
-      const key = `${m.o},${m.p},${m.c}`
-      if (last && last.key === key && last.to >= u.line - 1) { last.to = u.line; return }
-      const why = this.answer(at.r, m)
-      if (why) out.push({ from: u.line, to: u.line, why, key })
-    })
-    return out.map(({ key: _k, ...x }) => x)
-  }
-
-  /**
-   * Whether these lines were a wish: a request of the person's put them, a few among many others, into a file that was
-   * there. What came with the whole file says no more than that it was made.
-   */
-  private wish(r: Root, file: string): (m: Mark) => Origin | null {
-    const marks = r.files.get(file)?.marks || []
-    const count = new Map<number, number>()
-    let all = 0
-    for (const m of marks) if (m.k) { all++; if (m.o) count.set(m.o, (count.get(m.o) || 0) + 1) }
-    return (m) => {
-      const o = m.o ? r.origins[m.o - 1] : undefined
-      const n = count.get(m.o) || 0
-      return o?.row && o.title && n <= MOST_WISH && n * 2 <= all ? o : null
-    }
-  }
-
-  /**
-   * What a step has just taken away or changed that an earlier request had put there. `root`: the chat's folder, `at`:
-   * where the files are, which is a copy of it on some tasks. Nothing of the request under way, and nothing the same
-   * chat has asked for a moment ago.
-   */
-  undid(chatId: string, row: string | undefined, root: string, at: string, files: string[]): Wish[] {
-    const out: (Wish & { key: string; n: number })[] = []
-    for (const f of files) {
-      const rel = below(realPath(at), realPath(path.resolve(at, f)))
-      const got = rel && this.find(path.join(root, rel))
-      if (!got) continue
-      const { r, file } = got
-      const s = r.files.get(file)
-      if (!s) continue
-      const text = this.disk({ ...r, root: realPath(at) }, slashed(rel))
-      const view = new Map(r.files)
-      const steps = this.queue.filter((q) => q.root === r && q.file === file && !(q.chat === chatId && q.by.row === row))
-      if (steps.length) this.replay(r, file, steps, view)
-      const now = view.get(file)
-      if (!now) continue
-      const was = steps.find((q) => q.to === now.id)?.text ?? this.text(now.id, file)
-      // Words that stand in another file now were moved, not lost.
-      const ch = follow({ was: [{ path: file, marks: now.marks, text: was }], is: [{ path: file, text }], by: NOBODY })
-      const wish = this.wish(r, file)
-      const others = files.length > 1 ? new Set(files.filter((o) => o !== f).flatMap((o) => { const t = this.disk({ ...r, root: realPath(at) }, slashed(below(realPath(at), realPath(path.resolve(at, o))) || '')); return t === null ? [] : unitsOf(o, t).map((u) => u.k) })) : undefined
-      for (const l of ch.lost) {
-        const o = wish(l.mark)
-        if (!o || (o.chatId === chatId && (o.row === row || Date.now() - o.at < FRESH_MS)) || others?.has(l.mark.k)) continue
-        const key = `${o.chatId}|${o.row}`
-        const had = out.find((x) => x.key === key)
-        if (had) had.n++
-        else out.push({ key, n: 1, file, line: l.line, title: o.title, at: o.at })
-      }
-      const had = new Set(now.marks.map((m) => m.k))
-      const come = new Set(ch.files.get(file)?.map((m) => m.k).filter((k) => k && !had.has(k)))
-      for (const o of come.size ? r.origins : []) {
-        const n = o.out?.[file]?.filter((k) => come.has(k)).length
-        const key = `${o.chatId}|${o.row}`
-        if (!n || !o.row || !o.title || (o.chatId === chatId && (o.row === row || Date.now() - o.at < FRESH_MS)) || out.some((x) => x.key === key)) continue
-        out.push({ key, n, file, line: 1, title: o.title, at: o.at, back: true })
-      }
-    }
-    return out.sort((a, b) => b.n - a.n)
-  }
-
-  /** The wishes in these passages, the ones with the fewest lines first: they are the easiest to overlook. */
-  within(root: string, at: string, passages: { file: string; from: number; to: number }[]): Wish[] {
-    const out: (Wish & { key: string; n: number })[] = []
-    for (const p of passages.slice(0, 12)) {
-      const got = this.find(path.join(root, p.file))
-      const n = got && this.now(got.r, got.file, this.disk({ ...got.r, root: realPath(at) }, p.file))
-      if (!n) continue
-      const wish = this.wish(got.r, got.file)
-      n.units.forEach((u, i) => {
-        if (u.line < p.from || u.line > p.to || !u.k) return
-        const o = wish(n.marks[i])
-        if (!o) return
-        const key = `${o.chatId}|${o.row}`
-        const had = out.find((x) => x.key === key)
-        if (had) had.n++
-        else out.push({ key, n: 1, file: p.file, line: u.line, title: o.title, at: o.at })
-      })
-    }
-    return out.sort((a, b) => a.n - b.n)
-  }
-
   forget(chatId: string): void {
     for (const e of [...this.list()]) {
       const r = this.load(e.root, e.name)
       const its = new Set(r.origins.flatMap((o, i) => (o.chatId === chatId ? [i + 1] : [])))
       if (!its.size) continue
-      for (const i of its) delete r.origins[i - 1].out
       const clear = (m: Mark): void => { if (its.has(m.o)) { m.o = 0; m.p = 0; m.c = 0 } else if (its.has(m.p)) m.p = 0 }
       for (const s of r.files.values()) s.marks.forEach(clear)
       for (const m of r.gone.values()) clear(m)
@@ -656,7 +531,6 @@ function pack(r: Root): Buffer {
     return renumbered(runs)
   }
   const renumbered = (runs: number[]): number[] => runs.map((x, i) => (i % 4 === 1 || i % 4 === 2 ? num(x) : x))
-  r.origins.forEach((o, i) => { if (o.out && Object.keys(o.out).length) num(i + 1) })
   const files = [...r.files].map(([f, s]) => {
     if (s.packed) { parts.push(s.packed.bytes); return [f, s.id, s.by || '', renumbered(s.packed.runs)] }
     return [f, s.id, s.by || '', write(s.marks)]

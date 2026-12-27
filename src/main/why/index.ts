@@ -1,12 +1,12 @@
 // Why each line is there, as the app uses it: told of every edit and of every request that closed, asked by the person who
-// points at a line and by what the agents read. Nothing waits for it that is not an answer; the work is in a thread of its
-// own (worker.ts), which is there only while somebody works or asks.
+// points at a line. Nothing waits for it that is not an answer; the work is in a thread of its own (worker.ts), which is
+// there only while somebody works or asks.
 import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { redact } from '@shared/trace'
 import { GONE, type UndoRequest } from '@shared/undo'
-import { madeForNote, undoneWishNote, type WhyAnswer, type WhyCommit, type WhyPlace, type Wish } from '@shared/why'
+import type { WhyAnswer, WhyCommit, WhyPlace } from '@shared/why'
 import { builtBeside } from '../beside'
 import type { Evidence } from '../undo/steps'
 import type { Asked, StepIn } from './book'
@@ -17,9 +17,7 @@ const IDLE_MS = 60_000
 
 export interface WhyHost {
   dataDir: string
-  /** Null in the checks: no thread, `inline` does the work. */
   workerFile: string | null
-  inline?: { run(op: string, args: unknown[]): unknown }
   /** What this row of the chat asked for; '' once it is gone. */
   titleOf(chatId: string, row: string): string
   taskOf?(chatId: string, task: string): string
@@ -35,8 +33,6 @@ export class Why {
   private falls = 0
   private idle?: NodeJS.Timeout
   private asked = new Map<string, Asked>()
-  /** What was said in a reply already. */
-  private told = new WeakMap<object, Set<string>>()
 
   constructor(private host: WhyHost) {}
 
@@ -44,7 +40,6 @@ export class Why {
   private get empty(): boolean { return !fs.existsSync(this.dir) }
 
   private call<T>(op: string, ...args: unknown[]): Promise<T> {
-    if (this.host.inline) return Promise.resolve().then(() => this.host.inline!.run(op, args) as T)
     const w = (this.worker ??= this.start())
     if (!w) return Promise.reject(new Error('The thread for reasons is not there.'))
     clearTimeout(this.idle)
@@ -107,26 +102,6 @@ export class Why {
     let full = path.resolve(cwd, file)
     for (let dir = path.resolve(cwd), n = 0; n < 8 && !fs.existsSync(full); n++) { dir = path.dirname(dir); full = path.resolve(dir, file) }
     return this.call<WhyAnswer | WhyCommit | null>('point', full, at).catch(() => null)
-  }
-
-  /** For an agent that has just changed these files: what of it the person once asked for. '' nearly always. */
-  async edited(s: { chatId: string; project: string; root: string; turn: object; edits: string[] }): Promise<string> {
-    if (this.empty || !s.edits.length) return ''
-    const list = await this.call<Wish[]>('undid', s.chatId, this.asked.get(s.chatId)?.row, s.project, s.root, s.edits)
-    const told = this.told.get(s.turn) || new Set<string>()
-    this.told.set(s.turn, told)
-    const news = list.filter((w) => !told.has(`${w.title}|${w.at}`)).slice(0, 2)
-    for (const w of news) told.add(`${w.title}|${w.at}`)
-    return undoneWishNote(news)
-  }
-
-  /** The same below what find_code found, out of its own words: `src/a.ts:10-32`. */
-  async found(project: string, root: string, answer: string): Promise<string> {
-    if (this.empty) return answer
-    const passages = [...answer.matchAll(/^(\S[^\n:]*):(\d+)-(\d+)(?: \([^\n]*\))?$/gm)].map((m) => ({ file: m[1], from: Number(m[2]), to: Number(m[3]) }))
-    if (!passages.length) return answer
-    const note = madeForNote(await this.call<Wish[]>('within', project, root, passages).catch(() => []))
-    return note ? `${answer}\n\n${note}` : answer
   }
 
   /** Words of the chat changed or went. */

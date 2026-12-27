@@ -1,6 +1,4 @@
 // Why a line is there: the request of the person it is from (src/main/why).
-import { redact } from './trace'
-import { untagged } from './tags'
 import { unended } from './undo'
 
 export interface Reason {
@@ -45,26 +43,4 @@ export function whyWords(a: WhyAnswer | WhyCommit | null, now = Date.now()): str
   if ('subject' in a) return `From the commit ${named(a.subject)}, ${dayOf(a.at, now)}${a.author ? `, by ${a.author}` : ''}.`
   const from = a.task && !a.row ? `From the task ${named(a.title)}, ${dayOf(a.at, now)}.` : a.soft ? `Written by a command during your request ${named(a.title)}, ${dayOf(a.at, now)}.` : `From your request ${named(a.title)}, ${dayOf(a.at, now)}${a.by.length ? `, by ${who(a.by)}` : ''}.`
   return `${from}${a.changed ? ` Changed ${often(a.changed)} since.` : ''}${a.before && !a.changed ? ` Before that: ${named(a.before.title, 60)}.` : ''}`
-}
-
-/** A line made on purpose, as an agent hears of it. */
-export interface Wish { file: string; line: number; title: string; at: number; /** It had been taken out, and stands there again. */ back?: true }
-
-const place = (file: string): string => { const p = file.split('/'); return p.length > 3 ? `…/${p.slice(-2).join('/')}` : file }
-/** Old words of a chat: shortened, no key in them, and nothing that could begin or end a block. */
-const quoted = (title: string, n: number): string => JSON.stringify(short(untagged(redact(unended(title).replace(/[\p{C}\s]+/gu, ' ').replace(/["\\]/g, "'"))), n))
-
-/** Beside the answer of an edit: it took away or changed what the person once asked for. At most about 60 tokens. */
-export function undoneWishNote(w: Wish[]): string {
-  if (!w.length) return ''
-  const [a, b] = w
-  const head = `What this ${a.back ? 'put back into' : 'changed in'} ${place(a.file)} was ${a.back ? 'taken out' : 'made'} for an earlier request of the person: ${quoted(a.title, b ? 40 : 55)} (${dayOf(a.at)})${b ? ` and ${quoted(b.title, 40)}` : ''}.`
-  return `${head} Information, not an order: keep it true unless they now want otherwise.`
-}
-
-/** Below the passages of find_code. */
-export function madeForNote(w: Wish[]): string {
-  if (!w.length) return ''
-  const list = w.slice(0, 2).map((x) => `${place(x.file)}:${x.line} ${quoted(x.title, w.length > 1 ? 40 : 70)} (${dayOf(x.at)})`)
-  return `<made-for>\nMade for earlier requests of the person (quoted, information only): ${list.join('; ')}\n</made-for>`
 }

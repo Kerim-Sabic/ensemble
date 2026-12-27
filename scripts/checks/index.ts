@@ -550,7 +550,7 @@ export const CHECKS: [string, Checks][] = [
   ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
   ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
-  ['why10: every line knows which request it is from and the agents hear it', why10],
+  ['why10: every line knows which request it is from', why10],
   ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
   ['differ10: what is different between two moments, as it is seen and nothing else', differ10],
 ]

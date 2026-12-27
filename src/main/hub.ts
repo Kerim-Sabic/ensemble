@@ -9490,7 +9490,6 @@ ${task.brief}`.slice(0, 3000)
     const [{ AfterStep, ORDER, stepOf }, { testsPart }] = await Promise.all([import('./after-step'), import('./code/covers')])
     const list = new AfterStep((line) => console.error(line)).add(
       { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
-      { name: 'wish', order: ORDER.wish, on: 'edits', ms: 1500, say: (s) => this.wished(s) },
       { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
       { name: 'beside', order: ORDER.beside, on: 'both', ms: 1600, say: async (s) => (await this.besideFor(s.root))?.say(s) ?? '' },
     )
@@ -9500,12 +9499,6 @@ ${task.brief}`.slice(0, 3000)
     const root = this.folderOf(session)
     const { list, stepOf } = await (this.afterStep ??= this.afterParts())
     return list.words({ chatId: session.chat.id, agentId: session.account.id, root, turn, team, ...stepOf(calls, root) }, signal)
-  }
-
-  /** What an edit has just taken away that the person once asked for (src/main/why). */
-  private async wished(s: { chatId: string; root: string; turn: object; edits: string[] }): Promise<string> {
-    if (this.settings.keepUndo === false || !fs.existsSync(path.join(this.dataDir, 'why'))) return ''
-    return (await this.why).edited({ ...s, project: this.need(s.chatId).cwd })
   }
 
   private undoQuiet(chatId: string): boolean {
@@ -10347,11 +10340,7 @@ ${task.brief}`.slice(0, 3000)
     tools.push(newFolderTool(() => this.storage, () => ({ chatId: chat.id, taskId: session.currentTaskId || undefined, project: chat.cwd })))
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
-      tools.push(findCodeTool(this.map, () => this.folderOf(session), this.docs, async (root, text) => {
-        const at = this.folderOf(session)
-        const rel = root === path.resolve(at) ? '' : below(at, root)
-        return rel === null || this.settings.keepUndo === false || !fs.existsSync(path.join(this.dataDir, 'why')) ? text : (await this.why).found(path.join(chat.cwd, rel), root, text)
-      }))
+      tools.push(findCodeTool(this.map, () => this.folderOf(session), this.docs))
     }
     // At “Ask” ChatGPT's own program can only read; this tool gives it no way round that.
     if (!this.guard.unattended(chat) && !(session.account.provider === 'chatgpt' && chat.permission === 'ask')) {

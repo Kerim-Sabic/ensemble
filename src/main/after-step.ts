@@ -51,8 +51,6 @@ export interface AfterPart {
 export const ORDER = {
   /** Somebody else is at this file. */
   others: 10,
-  /** It took away what the person once asked for (G29). */
-  wish: 15,
   /** What an error in a command means: what helped the last time (G7). */
   seenBefore: 32,
   /** What is wrong with a page or a document just made (G1, G2). */

@@ -165,7 +165,7 @@ export interface Change {
   /** Something else may have changed the file as well: only lines with these numbers are surely this request's. */
   only?: ReadonlySet<number>
 }
-export interface Lost { path: string; line: number; mark: Mark; /** What it became, when it was not taken out. */ became?: string }
+export interface Lost { path: string; line: number; mark: Mark }
 export interface Changed { files: Map<string, Mark[]>; lost: Lost[]; /** The new name of a file that was renamed. */ renamed: Map<string, string> }
 
 interface Old { f: number; i: number; mark: Mark; text?: string; line: number; used: boolean }
@@ -215,7 +215,7 @@ export function follow(ch: Change): Changed {
 
   const files = new Map<string, Mark[]>()
   const lost: Lost[] = []
-  const say = (o: Old, became?: string): void => { lost.push({ path: was[o.f].path, line: o.line, mark: o.mark, ...(became ? { became } : {}) }) }
+  const say = (o: Old): void => { lost.push({ path: was[o.f].path, line: o.line, mark: o.mark }) }
   const swaps = swapsOf(news, match, olds, from, was)
   news.forEach((units, n) => {
     if (!units) return
@@ -243,7 +243,7 @@ export function follow(ch: Change): Changed {
         else if (p.old && p.old.mark.o !== by && swaps(p.old, units[q].text)) marks[q] = markOf(units[q], p.old.mark.o, p.old.mark.p, p.old.mark.o ? Math.min(255, p.old.mark.c + 1) : 0)
         else {
           fresh(q, p.old, p.sim)
-          if (p.old) say(p.old, units[q].text)
+          if (p.old) say(p.old)
         }
       }
       j = end
