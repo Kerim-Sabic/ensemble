@@ -34,9 +34,12 @@ export function ThingPicture({ thing, size = 'small', className }: { thing: Thin
   const looks = thing.looks.filter((l) => l !== bad).slice(0, size === 'tiny' ? 1 : 4)
   const film = thing.kind === 'video' && thing.full && thing.full !== bad ? thing.full : ''
   const Icon = thing.kind === 'change' || thing.kind === 'answer' ? null : KIND_ICON[thing.kind]
+  // What Space shows large: the picture itself where it is one, otherwise how the thing looked.
+  const own = thing.kind === 'picture' && looks.length === 1 && thing.full && thing.full !== bad ? thing.full : film
+  const large = own || looks[0]
   const what = looks.length ? 'look' : film ? 'film' : thing.table ? 'table' : thing.sheet?.length && size !== 'tiny' ? 'sheet' : 'name'
   return (
-    <span className={cn('th-pic', className)} data-size={size} data-shows={what} data-kind={thing.kind} role="img" aria-label={thingWords(thing)}>
+    <span className={cn('th-pic', className)} data-size={size} data-shows={what} data-kind={thing.kind} data-look-thing={large} data-look-name={large && !own ? (thing.shownId ? thing.name : thing.headline) : undefined} role="img" aria-label={thingWords(thing)}>
       {what === 'look' ? (
         <span className="th-looks" data-n={looks.length}>
           {looks.map((l) => <img key={l} src={api.fileUrl(l)} alt="" draggable={false} decoding="async" onError={() => setBad(l)} />)}

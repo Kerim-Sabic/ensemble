@@ -84,3 +84,6 @@
   .rv *, .rv-bubble, .rv-pin, .rv-tray, .rv-line, .rv-arrive, .rv-older, .rv-dock, .rv-note { animation: none !important; transition: none !important; }
   .rv-progress::after { width: 100%; opacity: 0.4; }
 }
+
+/* How many things there are, said where their name is not drawn (thing.css). */
+.rv-count { display: none; font-size: 12.5px; font-style: normal; font-weight: 500; color: var(--ink-2); }

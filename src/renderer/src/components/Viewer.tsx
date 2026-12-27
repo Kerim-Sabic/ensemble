@@ -14,6 +14,24 @@ import { Tip } from './ui'
 /** Where the picture on screen was opened from, so that it can grow out of there. */
 let origin: { path: string; rect: DOMRect } | null = null
 
+/** Still pictures the app took of things, by what they show: nobody's files, so there is no folder to lead to. */
+const names = new Map<string, string>()
+const nameOf = (path: string): string => names.get(path) || baseName(path)
+
+/** The thing somebody points at, large. The other things in sight are an arrow key away. */
+export function viewLooks(target: HTMLElement, path: string): void {
+  const paths = new Set<string>()
+  for (const el of document.querySelectorAll<HTMLElement>('[data-look-thing]')) {
+    const p = el.dataset.lookThing
+    if (!p) continue
+    paths.add(p)
+    if (el.dataset.lookName) names.set(p, el.dataset.lookName)
+  }
+  const all = [...paths]
+  origin = { path, rect: target.getBoundingClientRect() }
+  useStore.getState().openViewer(all, Math.max(0, all.indexOf(path)))
+}
+
 /** Opens the viewer on `path`, with every picture and video in the same part of the window around it. */
 export function viewFrom(target: Element | null, path: string): void {
   const scope = target?.closest('[data-view-scope]') || document.querySelector('[data-view-scope]') || document.body
@@ -38,8 +56,8 @@ const still = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)
 
 /** The picture as the page behind the viewer shows it, when it is in view there. */
 function behind(path: string): DOMRect | null {
-  for (const el of document.querySelectorAll<HTMLElement>('[data-view-path]')) {
-    if (el.dataset.viewPath !== path) continue
+  for (const el of document.querySelectorAll<HTMLElement>('[data-view-path], [data-look-thing]')) {
+    if (el.dataset.viewPath !== path && el.dataset.lookThing !== path) continue
     const r = el.getBoundingClientRect()
     if (r.width > 8 && r.height > 8 && r.bottom > 60 && r.top < window.innerHeight - 60) return r
   }
@@ -197,6 +215,11 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
         handled()
         if (zoomed) reset()
         else shut()
+      } else if (e.key === ' ' && !mod) {
+        // Space put it here and puts it back. A button or a film that is in focus keeps the key.
+        if (document.activeElement instanceof HTMLButtonElement || document.activeElement instanceof HTMLVideoElement) return
+        handled()
+        if (!e.repeat) shut()
       } else if (e.key === 'Tab') {
         // Tab goes round inside the viewer.
         const all = [...(root.current?.querySelectorAll<HTMLElement>('button:not(:disabled), video') || [])]
@@ -280,7 +303,7 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`Viewing ${baseName(path)}`}
+      aria-label={`Viewing ${nameOf(path)}`}
       className={cn('no-drag fixed inset-0 z-[80] overflow-hidden bg-[rgba(11,11,13,0.96)] text-white outline-none backdrop-blur-xl', closing ? 'animate-[viewer-out_170ms_ease-in_forwards]' : 'animate-[viewer-in_180ms_ease-out]')}
     >
       {/* the picture or video */}
@@ -320,7 +343,7 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
             ref={img}
             data-picture
             src={api.fileUrl(path)}
-            alt={baseName(path)}
+            alt={nameOf(path)}
             draggable={false}
             onLoad={(e) => {
               setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
@@ -346,7 +369,9 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
       {/* what it is, and what can be done with it: in the window's own title bar */}
       <div className="drag absolute inset-x-0 top-0 grid h-[44px] grid-cols-[minmax(146px,1fr)_auto_minmax(146px,1fr)] items-center gap-3 bg-gradient-to-b from-black/45 to-transparent">
         <div className="flex min-w-0 items-baseline gap-2 pl-4">
-          <span draggable data-drag-path={path} className="no-drag min-w-0 cursor-grab truncate text-[13px] font-medium" title={`${path}\nDrag to take a copy`}>{baseName(path)}</span>
+          {names.has(path)
+            ? <span className="min-w-0 truncate text-[13px] font-medium">{nameOf(path)}</span>
+            : <span draggable data-drag-path={path} className="no-drag min-w-0 cursor-grab truncate text-[13px] font-medium" title={`${path}\nDrag to take a copy`}>{baseName(path)}</span>}
           <span className="tabular shrink-0 text-[12px] text-white/55">
             {many ? `${index + 1} of ${paths.length}` : ''}
             {nat.w ? `${many ? ' · ' : ''}${nat.w} × ${nat.h}` : ''}
@@ -372,10 +397,12 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
               </Bar>
             </>
           )}
-          <Bar label="Show in folder" onClick={() => void api.showInFolder(path)}>
-            <FolderOpen className="size-[15px]" />
-          </Bar>
-          {!failed && (
+          {!names.has(path) && (
+            <Bar label="Show in folder" onClick={() => void api.showInFolder(path)}>
+              <FolderOpen className="size-[15px]" />
+            </Bar>
+          )}
+          {!failed && !names.has(path) && (
             <Bar label="Open in another app" onClick={() => void api.openPath(path)}>
               <ExternalLink className="size-[15px]" />
             </Bar>
@@ -439,7 +466,7 @@ function Strip({ paths, index, onPick }: { paths: string[]; index: number; onPic
           <button
             key={p}
             onClick={() => onPick(i)}
-            aria-label={baseName(p)}
+            aria-label={nameOf(p)}
             aria-current={i === index || undefined}
             className={cn(
               'relative size-[52px] shrink-0 overflow-hidden rounded-[9px] bg-white/10 transition-[opacity,box-shadow] duration-150 outline-none focus-visible:opacity-100',

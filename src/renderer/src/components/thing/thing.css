@@ -85,9 +85,10 @@
   .wb[data-step] .wb-head { min-height: 68px; }
   .wb[data-step] .wb-words { margin-right: 104px; }
   /* What else there is stays one press away. */
-  .wb[data-step]:has(button[data-rv-title]) .wb-words { margin-right: 132px; }
+  .wb[data-step]:has(button[data-rv-title]) .wb-words { margin-right: 188px; }
   .wb[data-step] [data-rv-bar] > button[data-rv-title] { display: flex; }
   .wb[data-step] [data-rv-bar] > button[data-rv-title] > span { display: none; }
+  .wb[data-step] [data-rv-bar] > button[data-rv-title] > .rv-count { display: inline; }
   .wb[data-step]:not(:has([data-rv-size])) .wb-words { margin-right: 36px; }
   .wb[data-step] [data-rv-bar] { position: absolute; top: 0; right: calc(var(--wb-step, 0px) + 22px); z-index: 5; height: var(--wb-tall, 67px); padding: 0; border: 0; }
   .wb[data-step] [data-rv-bar] > :is(div[data-rv-title], [data-rv-versions], .flex-1) { display: none; }

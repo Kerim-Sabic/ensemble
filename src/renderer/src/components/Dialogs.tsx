@@ -1010,6 +1010,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
       { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
       { keys: ['Ctrl', 'N'], what: 'New chat' },
       { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
+      { keys: ['Space'], what: 'See the thing you point at large, and back' },
       { keys: ['Alt', '↓'], what: 'Next chat' },
       { keys: ['Alt', '↑'], what: 'Previous chat' },
       { keys: ['Ctrl', '0'], what: 'Mission control' },

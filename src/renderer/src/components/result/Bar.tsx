@@ -145,6 +145,8 @@ function Title({ result, current, old, tiny, onPick }: { result: ResultState; cu
     <List trigger={
       <button data-steps-back className="rv-focus no-drag flex h-7 min-w-0 items-center gap-2 rounded-[8px] pr-1.5 pl-2 hover:bg-hover data-[state=open]:bg-hover" data-rv-title title={current.title} aria-label={`${current.title}. ${shown.length} things on show`}>
         {inner}
+        {/* Under a headline of its own the name is not said twice: then this is what the arrow opens. */}
+        <em className="rv-count tabular">{shown.length} things</em>
         <ChevronDown className="size-3.5 shrink-0 text-ink-3" />
       </button>
     }>

@@ -19,8 +19,9 @@ function Look({ m }: { m: MadeThing }) {
   const Icon = KIND_ICON[m.shown.kind]
   const file = m.at.look || (m.shown.kind === 'picture' && m.newest ? m.shown.full : '')
   const [bad, setBad] = useState('')
+  const own = m.shown.kind === 'picture' && m.newest ? m.shown.full : undefined
   return (
-    <span className="made-look" data-look={file && bad !== file ? '' : undefined}>
+    <span className="made-look" data-look={file && bad !== file ? '' : undefined} data-look-thing={file && bad !== file ? own || file : undefined} data-look-name={own ? undefined : m.shown.title}>
       {file && bad !== file
         ? <img key={file} src={`${api.fileUrl(file)}${m.at.look ? '' : `?v=${m.at.at}`}`} alt="" draggable={false} onError={() => setBad(file)} />
         : <Icon className="size-5" strokeWidth={1.6} aria-hidden />}
@@ -47,7 +48,7 @@ function Checked({ chatId, m, going, onFix }: { chatId: string; m: MadeThing; go
 
 function Card({ chatId, m, one, going, onOpen, onFix }: { chatId: string; m: MadeThing; one: boolean; going: boolean; onOpen(): void; onFix(): void }) {
   return (
-    <div className={cn('made-card', one && 'made-one')}>
+    <div className={cn('made-card', one && 'made-one')} data-look-card>
       <button type="button" className="made-open" onClick={onOpen} data-made={m.shown.kind} aria-label={`Open ${m.shown.title}`} title={m.newest ? 'Open it beside the chat' : `Version ${m.shown.version} is the newest, and opens beside the chat`} />
       <Look m={m} />
       <span className="made-text">

@@ -572,7 +572,7 @@ function createWindow(): void {
  * the page, wait, save a screenshot) so the interface can be checked unattended.
  */
 async function runScript(w: BrowserWindow, file: string): Promise<void> {
-  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; focus?: boolean; gap?: number; js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
+  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; focus?: boolean; gap?: number; js?: string; hover?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
   const outDir = path.dirname(file)
   // A step script can check that a key press did not close the window (Ctrl+W in the default menu).
@@ -594,6 +594,13 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
         const frames = w.webContents.mainFrame.frames.filter(f => f.url.startsWith('ensemble-app://'))
         if (frames.length !== 1) throw new Error('Expected one preview frame')
         await frames[0].executeJavaScript(`document.querySelector(${JSON.stringify(s.appClick)}).click()`)
+      }
+      // The mouse over something, without a press: what a key is about can depend on it.
+      if (s.hover) {
+        const at = await w.webContents.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(s.hover)})?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null })()`) as [number, number] | null
+        if (!at) throw new Error(`Nothing to point at: ${s.hover}`)
+        w.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(at[0]), y: Math.round(at[1]) })
+        await new Promise((r) => setTimeout(r, 120))
       }
       if (s.keys) {
         // Real key presses, the way the keyboard sends them ("Ctrl+W", "Ctrl+Shift+Tab", "Escape"): they go

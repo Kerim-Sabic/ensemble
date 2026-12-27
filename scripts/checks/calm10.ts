@@ -18,6 +18,9 @@ import type { OutboxView } from '../../src/shared/outbox'
 import type { Chat, Item, Repair } from '../../src/shared/types'
 import { endedWords, stillOpen } from '../../src/renderer/src/lib/stage'
 import { besideRepair } from '../../src/renderer/src/components/chat/finish'
+import { lookDo, type LookNow } from '../../src/renderer/src/lib/look-key'
+import { betterOf, withWay } from '../../src/renderer/src/components/chat/better'
+import { stylesNamed } from '../../src/main/preview/shown'
 import type { Ctx } from './ctx'
 
 // What stands around the result (10.0) and may be folded away: the lead's waiting, and the technical part of an answer.
@@ -294,4 +297,25 @@ export default async function calm10(c: Ctx): Promise<void> {
   show(job, { busy: false, fresh: false, made, calm })
   same('end: it stays so when the next request begins', show([...job, user('And now this'), say('On it.')], { fresh: false, calm }).answers.size, 1)
   same('end: a person who always wants to see it has nothing folded', show(job, { busy: false, fresh: false, made, calm: undefined }).answers.size, 0)
+
+  // ───────────── the space bar ─────────────
+  const pointed: LookNow = { key: ' ', held: false, writing: false, busy: false, live: false, control: false, thing: true, stage: false, both: false, full: false, mine: false }
+  const space = (more: Partial<LookNow>): string | null => lookDo({ ...pointed, ...more })
+  same('space: what one points at stands large; the result takes the window and gives it back', [space({}), space({ thing: false, stage: true, both: true }), space({ thing: false, stage: true, full: true }), space({ thing: false, full: true, mine: true })], ['thing', 'stage', 'back', 'back'])
+  same('space: never while somebody writes, whatever is under the mouse', [space({ writing: true }), space({ writing: true, thing: false, stage: true, both: true }), space({ writing: true, thing: false, full: true, mine: true })], [null, null, null])
+  same('space: nor under a dialog, in Live, on a button in focus, held down, or with another key', [space({ busy: true }), space({ live: true }), space({ control: true }), space({ held: true }), space({ key: 'Enter' })], Array(5).fill(null))
+  same('space: with nothing pointed at it does what it always did', [space({ thing: false }), space({ thing: false, stage: true, both: false }), space({ thing: false, full: true })], [null, null, null])
+
+  // ───────────── "make it better" ─────────────
+  const vague = ['make it better', 'Make it better.', 'please make it much better', 'make this page better please', 'ok now make it even better', 'can you make it better', 'improve it', 'improve this more', 'better', 'make my shop better', 'make it 100x better', 'polish it', 'make the pricing page nicer', 'do better']
+  same('better: a message that says no more than that is asked in what', vague.filter((t) => !betterOf(t)), [])
+  const longer = ['', 'make it look better', 'improve the design', 'improve the speed', 'make the text better', 'make it better and add a dark mode', 'make the headline shorter', 'improve the speed of the build', 'why is this better?', 'Is it better now', 'make it better: the prices are wrong', 'make it good for phones', 'better call Saul about it', 'delete it', 'make it better\n\n- the prices\n- the picture', `make it better ${'x'.repeat(200)}`]
+  same('better: one that says more is left alone', longer.filter((t) => betterOf(t)), [])
+  const looks = withWay('make it better.', 'looks')
+  const both = withWay(looks, 'speed')
+  same('better: a press says it in the message, in their own words before it', [looks, both, withWay(both, 'words')], ['make it better: its looks', 'make it better: its looks and its speed', 'make it better: its looks, its words and its speed'])
+  same('better: a second press takes it back, and the line knows what is in', [withWay(both, 'looks'), withWay(withWay(both, 'looks'), 'speed'), betterOf(both)?.ways, withWay('add a page', 'looks')], ['make it better: its speed', 'make it better', ['looks', 'speed'], 'add a page'])
+
+  // ───────────── the first version is never bare text ─────────────
+  same('page: the style files of its own are known by name', stylesNamed('<link rel="stylesheet" href="pricing.css?v=2"><link href=\'css/a%20b.css\' rel=stylesheet><link rel="icon" href="x.png"><link rel="preload stylesheet" href="p.css"><link rel="stylesheet" href="https://a.example/x.css"><link rel="stylesheet" href="//a.example/y.css"><link rel="stylesheet" href="/top.css"><link rel="stylesheet">'), ['pricing.css', 'css/a b.css', 'p.css'])
 }

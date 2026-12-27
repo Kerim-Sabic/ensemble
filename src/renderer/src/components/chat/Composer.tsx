@@ -26,6 +26,7 @@ import { outWords } from './composer/out'
 import { offersSide, workGoesOn } from './composer/side'
 import { WhereLine } from './composer/Where'
 import { TightLine, UsualTime, useUsual } from './composer/Usual'
+import { BetterLine } from './BetterLine'
 import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, LIST_ID, optionId, type Popup } from './composer/Popup'
@@ -1570,6 +1571,7 @@ export function Composer() {
             </span>
           )}
         </div>
+        {!!chatId && !command && <BetterLine text={text} onText={(t) => { setText(t); focusEnd() }} />}
         <TightLine guess={usual} readyIn={extras.readyIn} />
         <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
           <AddMenu
