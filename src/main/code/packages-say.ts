@@ -152,8 +152,9 @@ export function wanted(root: string, output: string, at?: string): Want[] {
     for (const p of [...new Set([...importsOf(file).values()].map((i) => i.from))].slice(0, 6)) { const s = splitName(p); if (s && !p.startsWith('.') && !p.startsWith('node:')) add({ lang: 'js', pkg: s.name, part: s.rest.replace(/^\//, ''), way: [name], cls }) }
   }
   // While it runs: the line it stands on says what was called.
-  for (const m of text.matchAll(/TypeError: (?:\(0 , )?([\w$.()[\] ]*?)\)? is not a (?:function|constructor)([\s\S]{0,1500})/g)) {
-    const place = /(?:at |\()(?:file:\/\/\/?)?((?:[A-Za-z]:)?[^\s():]+\.[cm]?[jt]sx?):(\d+):\d+/.exec(m[2]!.split('\n').filter((l) => /^\s+at /.test(l) && !/node_modules|node:/.test(l))[0] || '')
+  // Node's test runner writes `error: 'x is not a function'` and the places without "at".
+  for (const m of text.matchAll(/(?:TypeError(?: \[Error\])?: |^\s*error: ')(?:\(0 , )?([\w$.()[\] ]*?)\)? is not a (?:function|constructor)([\s\S]{0,1500})/gm)) {
+    const place = /(?:at |\()(?:file:\/\/\/?)?((?:[A-Za-z]:)?[^\s():]+\.[cm]?[jt]sx?):(\d+):\d+/.exec(m[2]!.split('\n').filter((l) => (/^\W*at /.test(l) || /\(file:\/\/|^\s+file:\/\//.test(l)) && !/node_modules|node:|_test_runner/.test(l))[0] || '')
     const name = /([\w$]+)$/.exec(m[1]!.trim())?.[1]
     if (!place || !name) continue
     const file = path.resolve(root, place[1]!)

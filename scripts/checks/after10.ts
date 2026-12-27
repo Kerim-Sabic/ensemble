@@ -42,7 +42,8 @@ export default async function checks(c: Ctx): Promise<void> {
   same('after: every program’s edits and commands as one step; a failed edit changed nothing', stepOf([
     { tool: 'Edit', input: { file_path: path.join(root, 'a.ts') }, failed: false }, { tool: 'Write', input: { file_path: 'a.ts' } }, { tool: 'Edit', input: { file_path: 'no.ts' }, failed: true },
     { tool: 'apply_patch', input: { command: patch } }, { tool: 'Bash', input: { command: 'npm test' }, output: 'x', failed: true, cwd: path.join(root, 'web') }, { tool: 'Read', input: { file_path: 'c.ts' } },
-  ], root), { edits: [path.join(root, 'a.ts'), path.join(root, 'src', 'b.ts')], commands: [{ command: 'npm test', cwd: path.join(root, 'web'), output: 'x', failed: true }] } satisfies Pick<Step, 'edits' | 'commands'>)
+    { tool: 'Bash', input: { command: 'npm test 2>&1 | tail -5' }, output: 'y', failed: false },
+  ], root), { edits: [path.join(root, 'a.ts'), path.join(root, 'src', 'b.ts')], commands: [{ command: 'npm test', cwd: path.join(root, 'web'), output: 'x', failed: true }, { command: 'npm test 2>&1 | tail -5', cwd: root, output: 'y', failed: undefined }] } satisfies Pick<Step, 'edits' | 'commands'>)
   same('after: what a command said, in whatever shape it comes', [textOf('a'), textOf({ stdout: 'a', stderr: 'b', interrupted: false }), textOf([{ type: 'text', text: 'a' }]), textOf({ content: [{ type: 'text', text: 'c' }] }), textOf(null)], ['a', 'a\nb', 'a', 'c', ''])
 
   // ───────────── Claude ─────────────

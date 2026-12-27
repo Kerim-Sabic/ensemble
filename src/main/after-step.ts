@@ -124,6 +124,8 @@ export class AfterStep {
 const SHELL = /^(?:Bash|PowerShell|Shell|exec_command|shell|local_shell)$/i
 
 /** What the program reports, as one step. An edit that failed changed nothing. */
+/** `npm test | tail` ends well whatever the tests said. */
+const HIDES = /(?<!\|)\|(?!\|)|\|\|\s*(?:true|echo|:)|;\s*\S/
 export function stepOf(calls: AfterCall[], root: string): Pick<Step, 'edits' | 'commands'> {
   const edits = new Set<string>()
   const commands: AfterCommand[] = []
@@ -134,7 +136,7 @@ export function stepOf(calls: AfterCall[], root: string): Pick<Step, 'edits' | '
     else if (SHELL.test(c.tool)) {
       const raw = (c.input as { command?: unknown; cmd?: unknown } | null) || {}
       const command = Array.isArray(raw.command) ? raw.command.join(' ') : raw.command ?? raw.cmd
-      if (typeof command === 'string') commands.push({ command, cwd, output: (c.output || '').slice(-OUTPUT), failed: c.failed })
+      if (typeof command === 'string') commands.push({ command, cwd, output: (c.output || '').slice(-OUTPUT), failed: c.failed === false && HIDES.test(command) ? undefined : c.failed })
     }
   }
   return { edits: [...edits], commands }

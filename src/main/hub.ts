@@ -9042,8 +9042,8 @@ ${task.brief}`.slice(0, 3000)
     if (!chat || !a || this.guard.unattended(chat)) return null
     const far = chat.wish && wishFence(this.wishOf(chat), { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: new AbortController().signal })
     if (far) return far
-    this.beside.before(cwd, command)
     const session = this.sessions.get(`${chatId}:${agentId}`)
+    this.beside.before(session ? this.folderOf(session) : cwd, command, cwd)
     if (session) this.faults.command(chatId, agentId, this.folderOf(session), command, cwd)
     const r = await this.safe.before({ chatId, agentId, accountId: this.accounts.baseId(a.id), name: a.name }, { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: this.sessions.get(`${chatId}:${agentId}`)?.turnSignal ?? new AbortController().signal })
     return r?.no ?? null
@@ -9060,7 +9060,7 @@ ${task.brief}`.slice(0, 3000)
     if (no) return Promise.resolve({ no })
     const files = changedBy(call.tool, call.input)
     if (files.length) this.faults.before(chat.id, account.id, this.folderOf(session), files.map((f) => path.resolve(call.cwd || chat.cwd, f)))
-    else { const { command } = (call.input || {}) as { command?: unknown }; if (typeof command === 'string') { this.beside.before(this.folderOf(session), command); this.faults.command(chat.id, account.id, this.folderOf(session), command, call.cwd || chat.cwd) } }
+    else { const { command } = (call.input || {}) as { command?: unknown }; if (typeof command === 'string') { this.beside.before(this.folderOf(session), command, call.cwd || chat.cwd); this.faults.command(chat.id, account.id, this.folderOf(session), command, call.cwd || chat.cwd) } }
     return this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
   }
 

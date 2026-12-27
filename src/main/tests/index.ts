@@ -5,8 +5,9 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { AfterPart, Step } from '../after-step'
+import type { AfterPart } from '../after-step'
 import { program } from '../buttons/programs'
+import { filesNamed } from '../faults'
 import { TestBook } from './book'
 import { alone, argsFor, failedIn, readReport, testFiles, toolOf, type Told, type Tool } from './kinds'
 
@@ -72,6 +73,8 @@ interface Place {
 export class BesideTests {
   private readonly places = new Map<string, Place | null>()
   private readonly running = new Set<ChildProcess>()
+  /** Files a command may write, as they were before it. */
+  private readonly written = new Map<string, Map<string, string>>()
   private closed = false
   constructor(private readonly o: BesideOptions) {}
 
@@ -88,7 +91,9 @@ export class BesideTests {
   }
 
   /** Before a command of an agent: two test runs at once would get in each other's way. */
-  before(root: string, command: string): void {
+  before(root: string, command: string, cwd = root): void {
+    const named = filesNamed(command, cwd)
+    if (named.length) this.written.set(path.resolve(root), new Map([...(this.written.get(path.resolve(root)) || []), ...named.map((f) => [f, stamp(f)] as const)]))
     if (!TESTING.test(command)) return
     const p = this.places.get(path.resolve(root))
     if (!p) return
@@ -102,9 +107,13 @@ export class BesideTests {
   say: AfterPart['say'] = async (step) => {
     if (this.closed) return ''
     const root = step.root
-    if (step.edits.length) {
+    // Changed by a command: the same as an edit.
+    const was = step.commands.length ? this.written.get(path.resolve(root)) : undefined
+    if (was) this.written.delete(path.resolve(root))
+    const edits = [...step.edits, ...[...(was || [])].filter(([f, s]) => stamp(f) !== s).map(([f]) => f)]
+    if (edits.length) {
       // A project that was never tested here is left alone; whether it has tests is then not even looked at.
-      if (this.o.may(step.chatId, root)) void this.edited(step).catch((e) => this.o.log?.(`[tests] ${(e as Error).message}`))
+      if (this.o.may(step.chatId, root)) void this.edited(root, edits).catch((e) => this.o.log?.(`[tests] ${(e as Error).message}`))
     }
     let words: string[] = []
     const ran = step.commands.filter((c) => TESTING.test(c.command))
@@ -133,11 +142,11 @@ export class BesideTests {
     for (const f of p.files) if (!bad?.has(f)) p.last.set(f, '')
   }
 
-  private async edited(step: Step): Promise<void> {
-    const p = await this.place(step.root)
+  private async edited(root: string, edits: string[]): Promise<void> {
+    const p = await this.place(root)
     if (!p || this.closed) return
     p.edits++
-    for (const f of step.edits) {
+    for (const f of edits) {
       const rel = path.relative(p.root, f).split(path.sep).join('/')
       if (rel.startsWith('..')) continue
       p.changed.add(rel)
@@ -342,6 +351,7 @@ function redWords(t: Told, wasGreen: boolean): string {
   const more = t.failed.length > 1 ? ` and ${t.failed.length - 1} more in it` : ''
   return `${t.file} fails${wasGreen ? ' since this change' : ''}${f.name ? `: "${f.name.slice(0, 100)}"` : ''}${more}${f.why ? `: ${f.why}` : ''} (run beside your work, tried twice${wasGreen ? '' : '; not known whether it failed before'}).`
 }
+const stamp = (f: string): string => { try { const s = fs.statSync(f); return `${s.mtimeMs}:${s.size}` } catch { return '' } }
 /** The app's own settings are none of the project's. */
 function clean(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}

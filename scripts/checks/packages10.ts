@@ -67,6 +67,8 @@ export default async function checks(c: Ctx): Promise<void> {
   check('names: a method, through what the variable was made of', /its Brush has no "strokeLines"\. Nearest there: strokeLine/.test(r[0] || ''), r)
   r = await js('d2.mjs', "import { Brush } from 'paint'\nconst brush = new Brush()\nbrush.ellipse(1, 2)\n", (at) => `TypeError: brush.ellipse is not a function\n    at file:///${at.replace(/\\/g, '/')}:3:7`)
   check('names: nothing near in a small type: what it has', /has no "ellipse"\. It has: .*strokeLine.*clearAll/.test(r[0] || ''), r)
+  r = await js('d3.mjs', "import * as P from 'paint'\nconst brush = new P.Brush({ width: 2 })\nbrush.strokeLines(1, 2)\n", (at) => `not ok 1 - draws\n  ---\n  error: 'brush.strokeLines is not a function'\n  code: 'ERR_TEST_FAILURE'\n  name: 'TypeError'\n  stack: |-\n    draw (file:///${at.replace(/\\/g, '/')}:3:7)\n    Test.run (node:internal/test_runner/test:1047:25)`)
+  check('names: the same out of Node’s test report', /strokeLine/.test(r[0] || ''), r)
   r = await js('e.mjs', "import { shapes } from 'paint'\nshapes.circel(2)\n", (at) => `TypeError: shapes.circel is not a function\n    at file:///${at.replace(/\\/g, '/')}:2:8`)
   check('names: a name in a group', /circle\(radius: number\)|circle/.test(r[0] || ''), r)
   r = await js('src/f.ts', "import { Brush } from 'paint'\nnew Brush().strokeLin(1, 2)\n", () => `src/f.ts(2,13): error TS2339: Property 'strokeLin' does not exist on type 'Brush'.`)
