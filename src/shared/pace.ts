@@ -1,9 +1,10 @@
-// How long work like this usually takes, and about how much of it is left. Worked out from what earlier work took
+// How long work like this usually took, to tell a person who gives much less time than that. How much is left, or when it
+// will be done, is not said anywhere: it cannot be known (src/shared/standing.ts). Worked out from what earlier work took
 // (src/main/pace-log.ts): numbers and a few fixed words, never anything a person wrote. Pure, and imports nothing that
 // runs, so scripts/checks/pace90.ts and scripts/bench/pace.mjs can put it to the test.
 //
 // It would rather say nothing than something wrong: under five comparable finished jobs, or when they differ too much,
-// there is no answer, and work that has outlived everything known gets words instead of a number.
+// there is no answer.
 
 import type { TaskKind, TaskSize } from './taskfit'
 import type { Provider, WorkMode } from './types'
@@ -213,10 +214,6 @@ export function spreadOf(samples: Sample[]): Spread | null {
 export interface Guess extends Spread {
   /** Whether it rests on work like this in the same project, or on this kind of work anywhere. */
   from: 'project' | 'kind'
-  /** Those of them in which tasks were handed out: they take longer, and once a task is out it is known to be one. */
-  shared?: Spread
-  /** What one handed-out task usually takes. */
-  task?: number
 }
 
 const sound = (s: Spread | null): s is Spread => !!s && s.n >= LEAST && s.hi / s.lo <= WIDEST
@@ -243,16 +240,10 @@ export function guessFor(q: PaceFeatures, lines: PaceLine[], now: number): Guess
     if (!s || s.n < LEAST) continue
     // These jobs are alike and still took anything from minutes to hours: other ones would not make that any clearer.
     if (!sound(s)) return null
-    const out = spreadOf(nearest(q, list.filter((l) => l.out > 0), now))
-    const tasks = lines.filter((l) => l.of === 'task').slice(-120)
-    const near1 = tasks.filter((l) => l.place === q.place)
-    const task = spreadOf((near1.filter((l) => !l.cut).length >= LEAST ? near1 : tasks).map((l) => ({ ms: worked(l), cut: l.cut, w: l.place === q.place ? 1 : 0.5 })))
-    return { from, ...s, ...(sound(out) ? { shared: out } : {}), ...(task && task.n >= LEAST ? { task: task.mid } : {}) }
+    return { from, ...s }
   }
   return null
 }
-
-// ───────────── about how much is left ─────────────
 
 /** A request under way (Chat.expect), kept until it ends. */
 export interface Expect {
@@ -265,141 +256,6 @@ export interface Expect {
   hold?: number
   like: PaceFeatures
   guess?: Guess
-}
-
-export interface Progress {
-  /** The lead's plan. */
-  steps?: { done: number; total: number }
-  /** Tasks handed out since it began: what the finished ones took, how long the running ones are at it, how many have not begun. */
-  tasks?: { done: number[]; running: number[]; queued: number }
-}
-
-/** The normal distribution, both ways round. */
-const phi = (x: number): number => {
-  const t = 1 / (1 + 0.2316419 * Math.abs(x))
-  const d = 0.3989422804 * Math.exp((-x * x) / 2) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
-  return x > 0 ? 1 - d : d
-}
-const phiInv = (p: number): number => {
-  let lo = -6
-  let hi = 6
-  for (let i = 0; i < 40; i++) {
-    const m = (lo + hi) / 2
-    if (phi(m) < p) lo = m
-    else hi = m
-  }
-  return (lo + hi) / 2
-}
-
-/**
- * How much is left once a job has taken `at` so far: what jobs like it that lasted longer than this went on to need,
- * moved by how far its plan and its tasks have come. 'long': it has outlived everything known.
- */
-export function remaining(g: Guess, at: number, p: Progress = {}): number | 'long' {
-  const t = p.tasks
-  const handed = t ? t.done.length + t.running.length + t.queued : 0
-  const known: Spread = handed && g.shared ? g.shared : g
-  // Tasks are out and no earlier job like it had any: how long those took does not bound this one.
-  if (at > Math.max(known.top, g.top, g.shared?.top || 0)) return 'long'
-  const seen: { mu: number; s: number }[] = [{ mu: Math.log(known.mid), s: Math.max(0.35, Math.log(known.hi / known.lo) / 1.51) }]
-  const steps = p.steps && p.steps.total >= 3 ? p.steps : undefined
-  const open = t ? t.running.length + t.queued : 0
-  if (steps && steps.done > 0 && at > 0) {
-    // The step under way counts as half done.
-    const f = Math.min(0.95, (steps.done + (steps.done < steps.total ? 0.5 : 0)) / steps.total)
-    seen.push({ mu: Math.log(at / f), s: 0.3 + 0.9 * (1 - f) })
-  }
-  if (t && open) {
-    const own = t.done.length ? t.done.reduce((a, b) => a + b, 0) / t.done.length : 0
-    const each = own && g.task ? Math.sqrt(own * g.task) : own || g.task || 0
-    if (each) {
-      const running = Math.max(0, ...t.running.map((ms) => (ms < each * 0.7 ? each - ms : each * 0.3)))
-      const later = t.queued ? each * Math.ceil(t.queued / Math.max(1, t.running.length)) : 0
-      // Someone still has to bring it together.
-      seen.push({ mu: Math.log(at + running + later + Math.max(MIN, at * 0.08)), s: t.done.length ? 0.45 : 0.7 })
-    }
-  }
-  const sure = seen.reduce((a, e) => a + 1 / e.s ** 2, 0)
-  const mu = seen.reduce((a, e) => a + e.mu / e.s ** 2, 0) / sure
-  const s = Math.max(0.18, Math.sqrt(1 / sure))
-  const past = at > 0 ? Math.min(0.998, phi((Math.log(at) - mu) / s)) : 0
-  let left = Math.max(0, Math.exp(mu + s * phiInv(past + (1 - past) * 0.5)) - at)
-  // The last step is running and nobody else is out: no more than such a step takes.
-  if (steps && !open && steps.done >= steps.total - 1) left = Math.min(left, Math.max(MIN, (at / steps.total) * (steps.done >= steps.total ? 0.5 : 1)))
-  return left
-}
-
-/** The amounts it is said in, in minutes. */
-const NOTCH = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 45, 50, 60, 90, 120, 150, 180, 240, 300, 360, 480, 600, 720, 960, 1440]
-/** The amount a notch stands for, in milliseconds. */
-export const NOTCH_MS = (notch: number): number => (NOTCH[notch] || 0) * MIN
-const notchOf = (ms: number): number => {
-  const m = ms / MIN
-  let best = 0
-  for (let i = 1; i < NOTCH.length; i++) if (Math.abs(Math.log(NOTCH[i] / Math.max(0.5, m))) < Math.abs(Math.log(NOTCH[best] / Math.max(0.5, m)))) best = i
-  return best
-}
-
-/** What is on show for one request, so that it moves in small steps however the numbers behind it jump. */
-export interface Shown {
-  itemId: string
-  /** Index in NOTCH, or -1 for "longer than usual". */
-  notch: number
-  /** When it last moved, on a clock nobody can set. */
-  moved: number
-  mono: number
-  wall: number
-  skew: number
-  waited: number
-  /** What was left at the last look, and how many plan steps and tasks were finished then. */
-  left?: number
-  done?: number
-}
-
-/** No time left is named before something of the work is finished: a step of the plan, or a task where there is no plan. */
-export const mayShowLeft = (p: Progress): boolean => (p.steps ? p.steps.done > 0 : !!p.tasks?.done.length)
-
-/** "Estimated 10 min, took 6 min": what was said beside what it came to, once the work has ended. */
-export function estimateLine(estimate: number, took: number): string {
-  const say = (ms: number): string => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 100 * MIN ? `${Math.round(ms / MIN)} min` : `${hours(ms / MIN)} h`)
-  return `Estimated ${say(estimate)}, took ${say(took)}`
-}
-
-const DOWN_MS = 4000
-const UP_MS = 20_000
-const JUMP_MS = 30_000
-
-/** The next thing to show. `now` is the clock on the wall, `mono` one that only runs forward. */
-export function look(was: Shown | undefined, e: Expect, p: Progress, now: number, mono: number): Shown | null {
-  if (!e.guess) return null
-  const old = was?.itemId === e.itemId ? was : undefined
-  let skew = old?.skew ?? 0
-  if (old) {
-    // The computer's clock was set, or it slept: that is not time spent working.
-    const jump = now - old.wall - (mono - old.mono)
-    if (Math.abs(jump) > JUMP_MS) skew += jump
-    // The app has taken the same sleep off by itself.
-    if (skew > 0 && e.waited > old.waited) skew = Math.max(0, skew - (e.waited - old.waited))
-  }
-  const held = e.hold ? Math.max(0, now - e.hold - Math.max(0, skew)) : 0
-  const at = Math.max(0, now - e.from - e.waited - skew - held)
-  const done = (p.steps?.done || 0) + (p.tasks?.done.length || 0)
-  let left = remaining(e.guess, at, p)
-  // It falls no faster than time passes, unless something was finished since: that is what explains a jump down.
-  if (left !== 'long' && old?.left !== undefined && done <= (old.done || 0)) left = Math.max(left, old.left - Math.max(0, mono - old.mono))
-  const base = { itemId: e.itemId, mono, wall: now, skew, waited: e.waited, left: left === 'long' ? undefined : left, done }
-  const want = left === 'long' ? -1 : notchOf(left)
-  if (!old) return { ...base, notch: want, moved: mono }
-  const stay = { ...base, notch: old.notch, moved: old.moved }
-  if (want === old.notch) return stay
-  if (want < 0) return { ...base, notch: -1, moved: mono }
-  // Once it takes longer than anything known, a number would be made up.
-  if (old.notch < 0) return stay
-  const next = old.notch + Math.sign(want - old.notch)
-  if (mono - old.moved < (next < old.notch ? DOWN_MS : UP_MS)) return stay
-  // Between two amounts it stays with the one it has: only what is clearly nearer to the next one moves it up.
-  if (next > old.notch && (left as number) < NOTCH[next] * MIN * 0.97) return stay
-  return { ...base, notch: next, moved: mono }
 }
 
 // ───────────── in words ─────────────
@@ -436,8 +292,6 @@ export const readsAsWork = (kind: TaskKind, text: string): boolean =>
 /** What takes no time worth naming is not named. */
 export const worthSaying = (g: Guess): boolean => g.hi >= 2 * MIN
 
-export const usualWords = (g: Guess): string => `Usually ${rangeWords(g.lo, g.hi)}`
-
 export const usualTip = (g: Guess): string =>
   `Half of ${g.n} similar jobs ${g.from === 'project' ? 'in this project' : 'in your projects'} took this long. The others were quicker or slower. Time spent waiting for you is not counted.`
 
@@ -445,17 +299,6 @@ export const usualTip = (g: Guess): string =>
 export const isTight = (g: Guess, readyIn: number | null | undefined): boolean => !!readyIn && readyIn * MIN < Math.max(g.lo * 0.75, g.mid * 0.55)
 
 export const tightWords = (g: Guess): string => `Usually takes ${rangeWords(g.lo, g.hi)}: the team will do the most important part first`
-
-export function leftWords(s: Shown): string {
-  if (s.notch < 0) return 'longer than usual'
-  const m = NOTCH[s.notch]
-  return m <= 2 ? 'a minute or two left' : m < 60 ? `about ${m} min left` : `about ${hours(m)} h left`
-}
-
-export const leftTip = (g: Guess, s: Shown): string =>
-  s.notch < 0
-    ? `This has taken longer than all ${g.n} similar jobs so far. It is still at work.`
-    : `An estimate, from ${g.n} similar jobs and how far this one is. Those usually took ${rangeWords(g.lo, g.hi)}.`
 
 /**
  * For the lead, with the time the person gave, when that is much shorter than this usually takes. Only then: told how

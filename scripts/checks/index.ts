@@ -23,6 +23,8 @@ import routing from './routing'
 import trace from './trace'
 import remote from './remote'
 import rooms from './rooms'
+import { duoApart, duoBeside, duoClashes, duoCutGiving, duoCutHalf, duoCutTaking, duoJoinCut, duoLine, duoPieces, duoTogether } from './duo10'
+import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
 import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
@@ -166,6 +168,7 @@ import keep82 from './keep82'
 import light10 from './light10'
 import elsewhere10 from './elsewhere10'
 import clock901 from './clock901'
+import honest10 from './honest10'
 import light90 from './light90'
 import disk901 from './disk901'
 import home90 from './home90'
@@ -201,6 +204,24 @@ export const CHECKS: [string, Checks][] = [
   ['execution trace and evidence', trace],
   ['phone and remote access', remote],
   ['shared projects', rooms],
+  ['duo10 one code', duoTogether],
+  ['duo10 finished pieces', duoPieces],
+  ['duo10 beside ordinary Git', duoBeside],
+  ['duo10 apart and clashing', duoApart],
+  ['duo10 other clashes', duoClashes],
+  ['duo10 line cut', duoLine],
+  ['duo10 cut off giving', duoCutGiving],
+  ['duo10 cut off taking', duoCutTaking],
+  ['duo10 cut off half written', duoCutHalf],
+  ['duo10 joining cut off', duoJoinCut],
+  ['duo10 wrong codes', duoCodes],
+  ['duo10 hostile pieces', duoAttack],
+  ['duo10 hostile words', duoWords],
+  ['duo10 linked folders', duoLinks],
+  ['duo10 lying remote', duoNames],
+  ['duo10 somebody removed', duoRemoved],
+  ['duo10 leaving and ending', duoEnds],
+  ['duo10 without a remote', duoWithout],
   ['platforms and distribution', platform],
   ['voice', voice],
   ['model and account orchestration', orchestration703],
@@ -362,7 +383,7 @@ export const CHECKS: [string, Checks][] = [
   ['Cleaning up old work copies, back again: staged work, a cut-off return, the same answer twice, a renamed project', backAgain],
   ['away85: while you were away, and a message moved to another chat', away85],
   ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
-  ['pace90: how long it usually takes and about how much is left: what is kept, the estimate, the words', pace90],
+  ['pace90: how long such work usually took and when too little time was given', pace90],
   ['speed90: large libraries are read when they are needed, not before the window opens', speed90],
   ['side90: a question on the side knows the chat and leaves the work alone', side90],
   ['ask901: a question to a teammate is answered while they work and never holds anyone up', ask901],
@@ -414,4 +435,5 @@ export const CHECKS: [string, Checks][] = [
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
+  ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
 ]

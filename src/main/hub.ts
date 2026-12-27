@@ -125,6 +125,8 @@ import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
+import { Standings } from './standing'
+import { roomLine } from '@shared/standing'
 import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
 import { boxLine } from '@shared/timebox'
 import { jobWords } from '@shared/own-work'
@@ -179,6 +181,7 @@ import { GrokBot } from './grok-bot'
 import { BEFORE, ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
+import { Duo } from './duo'
 import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { Engine } from './engine'
 import type { AskNow, ChatNow, EngineHost } from './engine/part'
@@ -628,6 +631,24 @@ export class Hub implements SessionHost {
       // Words from another person's team reach the lead between turns, as a teammate's note would. They are only ever text.
       if (text) session.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: from || 'Shared project' }, itemIds: [item.id] })
     },
+    space: (id) => this.duo.shared(id),
+  })
+  /** Two people on one project, carried by its own Git remote (src/main/duo). */
+  readonly duo: Duo = new Duo({
+    dataDir: () => this.dataDir,
+    chat: (id) => this.chats.get(id) || null,
+    newChat: (name, cwd) => {
+      const chat = this.createChat({ cwd, title: name })
+      chat.titleLocked = true
+      return chat.id
+    },
+    markShared: (id, shared) => (this.rooms as unknown as { host: { markShared(id: string, s: typeof shared): void } }).host.markShared(id, shared),
+    deliver: (id, row, text, from) => (this.rooms as unknown as { host: { deliver(...a: unknown[]): void } }).host.deliver(id, row, text, from),
+    projects: () => path.join(this.host.demo ? this.dataDir : os.homedir(), 'Documents'),
+    bring: (id, about, work, files) => {
+      const chat = this.chats.get(id)
+      return chat ? this.undo.join(chat, { task: `space:${about.title}`, agent: about.from }, work, async (r) => files(r)) : work()
+    },
   })
   /** Goals and loops: what keeps a chat working without the user typing again. */
   readonly auto: Autopilot
@@ -825,6 +846,27 @@ export class Hub implements SessionHost {
       },
     })
     this.learning = new Learning(this.dataDir, Date.now, host.engine ? PROVEN_POLICY : undefined)
+    this.standings = new Standings({
+      chat: (id) => this.chats.get(id),
+      agents: (id) => this.sessionsOf(id).map((s) => ({ id: s.account.id, name: s.account.name, state: s.state, items: s.items })),
+      tasks: (id) => this.tasksOf(id),
+      leadId: (chat) => this.lead(chat)?.id,
+      job: (id) => {
+        const job = this.engine.jobs.of(id)
+        return job?.state === 'waiting' ? job.waiting : undefined
+      },
+      held: (id) => {
+        for (const s of this.sessionsOf(id)) {
+          const supply = this.accounts.supply(this.accounts.baseId(s.account.id))
+          // Only what is brought to them by itself: after Stop, notes stay for the next message and nothing goes on.
+          if (supply.state === 'out' && this.waiting.get(s.key)?.length && this.waitTimers.has(s.key)) return { who: s.account.name, until: supply.until ?? undefined }
+        }
+        return null
+      },
+      changed: (chat) => {
+        if (this.chats.has(chat.id)) this.emit({ type: 'chat', chat })
+      },
+    })
     this.pace = new PaceWatch(new PaceLog(this.dataDir, host.demo ? demoPace : undefined), {
       tasks: (id) => this.tasksOf(id),
       states: (id) => this.sessionsOf(id).map((s) => s.state),
@@ -1029,6 +1071,7 @@ export class Hub implements SessionHost {
       keep: () => this.settings.keepFolders || [],
       undoOn: () => this.settings.keepUndo !== false,
       ask: async (who, ask) => this.sessions.get(`${who.chatId}:${who.agentId}`)?.askPermission(ask) ?? { decision: 'deny' },
+      about: (chatId, file) => this.duo.about(chatId, file),
     })
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and
     // notifications wait while the window is in front (the person is at the computer).
@@ -1201,11 +1244,13 @@ export class Hub implements SessionHost {
     this.finishMoves()
     this.clockwork.resume(this.chats.values())
     this.pace.resume(this.chats.values())
+    for (const chat of this.chats.values()) delete chat.standing
     this.auto.start()
     this.repairs.start()
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
     this.rooms.start()
+    this.duo.start()
     this.guard.start()
     this.watches.start()
     this.operator.start()
@@ -1312,6 +1357,7 @@ export class Hub implements SessionHost {
     if (ev.type === 'item' && ev.item.kind === 'tool' && ev.item.status === 'running') this.guard?.observe(ev.chatId, ev.accountId, ev.item.name, ev.item.input)
     this.host.emit(ev)
     if (ev.type === 'agent') this.pace?.state(ev.state)
+    this.standings?.heard(ev)
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     this.results?.observe(ev)
@@ -1906,6 +1952,7 @@ export class Hub implements SessionHost {
     this.dropAsks(id)
     this.history.forget(id)
     this.rooms.forget(id)
+    this.duo.forget(id)
     this.guard.forget(id)
     this.fullAccess.forget(id)
     for (const s of this.sessionsOf(id)) {
@@ -2502,7 +2549,7 @@ export class Hub implements SessionHost {
       social: hasTools && !this.guard.unattended(chat) ? this.connectors.socialLinks(this.accounts.baseId(account.id)) : [],
       economy: this.settings.smartModels ? this.settings.economy : 'quality',
       project: this.projectOf(chat),
-      shared: this.rooms.shared(chat.id),
+      shared: this.duo.isSpace(chat.id) ? { ...this.duo.shared(chat.id)!, space: true } : this.rooms.shared(chat.id),
       unattended: this.guard.unattended(chat),
       // The skills that fit what this chat is about (its title, the user's last words and its folder), within the fixed budget.
       skills: this.skills.count() ? this.skills.index(`${this.aboutOf(chat)}\n${chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' ')}`) : null,
@@ -6540,6 +6587,8 @@ ${task.brief}`.slice(0, 3000)
 
   /** How long requests and tasks take, and what that says of the next one (src/main/pace-log.ts). */
   readonly pace: PaceWatch
+  /** What is done and left, and what a chat waits for (src/main/standing.ts). */
+  readonly standings: Standings
 
   private paceFeatures(chat: Chat | null, account: Account, a: { text: string; fit?: TaskProfile; way?: PaceAsk['way']; files?: Attachment[]; model?: string | null; effort?: string | null; box: boolean; cwd?: string }): PaceFeatures {
     const session = chat ? this.sessions.get(`${chat.id}:${account.id}`) : undefined
@@ -6560,6 +6609,21 @@ ${task.brief}`.slice(0, 3000)
     const like = { ...this.paceFeatures(chat, account, { text: '', fit: { kind: ask.kind, size: ask.size, parts: ask.parts } as TaskProfile, way, box: !!ask.box, cwd: ask.cwd ? String(ask.cwd) : undefined }), words: ask.words, files: ask.files, pictures: ask.pictures }
     const clean = cleanFeatures(like)
     return clean && this.pace.guess(clean)
+  }
+
+  /** Before a big job starts: who has room, and what happens when it runs out. */
+  roomFor(chatId: string | null, leadId?: string | null): string | null {
+    const chat = chatId ? this.chats.get(String(chatId)) : undefined
+    const lead = (leadId && this.accounts.get(String(leadId))) || this.lead(chat)
+    if (!lead) return null
+    const seats = this.accounts.accounts
+      .filter((a) => a.enabled && a.provider !== 'operator' && this.accounts.isReady(a.id))
+      // The same accounts a takeover may go to (successor).
+      .map((a) => ({
+        name: a.name, usage: this.accounts.usage.get(a.id), lead: a.id === this.accounts.baseId(lead.id),
+        can: (!chat || (this.engine.mayUse(chat, a) && !(attendedOnly(a.provider) && this.guard.unattended(chat)))) && !(a.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)),
+      }))
+    return roomLine(seats, this.settings.handover !== false, Date.now())
   }
 
   /** "Start over" in Settings: what it learned of models, and of how long work takes. */
@@ -8630,7 +8694,7 @@ ${task.brief}`.slice(0, 3000)
       full: () => this.storage.level(this.dataDir) === 'full',
       changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
       titleOf: (chatId, row) => this.undoTitle(chatId, row),
-      taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || '',
+      taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || (task.startsWith('space:') ? task.slice(6) : ''),
       outside: (chatId, since) => outsideOf(this.chats.get(chatId)?.cwd || '', this.sessionsOf(chatId).flatMap((s) => s.items.filter((i) => i.kind === 'tool')) as Parameters<typeof outsideOf>[1], since),
     }))
   }
@@ -9709,7 +9773,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const service = this.serviceTool(session)
     if (service) tools.push(service)
-    tools.push(...this.rooms.tools(session.chat, session.account))
+    tools.push(...this.rooms.tools(session.chat, session.account), ...this.duo.tools(session.chat, session.account))
     tools.push(this.results.tool(chat.id, me.name))
     if (isLead && !this.guard.unattended(chat)) tools.push(this.forks.tool(session))
     if (isLead && !session.direct && !me.spawned && this.settings.parallelWork === true &&
@@ -10817,6 +10881,7 @@ ${task.brief}`.slice(0, 3000)
     await this.diskOf?.dispose()
     await this.storage.dispose()
     await this.pace.log.settled()
+    this.standings.dispose()
     await this.operator.dispose()
     this.auto.dispose()
     this.repairs.dispose()
@@ -10866,6 +10931,7 @@ ${task.brief}`.slice(0, 3000)
     this.accounts.dispose()
     this.toolServer.stop()
     this.rooms.dispose()
+    await this.duo.dispose()
     this.remote.dispose()
   }
 }
