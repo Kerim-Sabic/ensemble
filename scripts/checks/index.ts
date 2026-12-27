@@ -176,6 +176,7 @@ import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
 import night10 from './night10'
+import decide10 from './decide10'
 import away10 from './away10'
 import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
@@ -387,6 +388,7 @@ export const CHECKS: [string, Checks][] = [
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['decide10: “You decide” and nobody is asked anything', decide10],
   ['away10: a job handed over and taken back in the morning', away10],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],

@@ -1,5 +1,6 @@
 // The engine room (10.0): commands that belong to the app. Real commands in throwaway folders: they outlive the app,
 // end with Stop, and their record says what is certain. Agents are scripted.
+import { pace } from '../../src/main/engine/resume'
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -408,9 +409,12 @@ export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, unti
   fs.writeFileSync(path.join(mark, 'go2'), '')
   await until('it ends without the app', () => !there(pid), 15_000)
   const heard = program(lead).heard.length
+  // After a restart a job waits a minute for the person to say "not now" (engine/resume.ts): here that is a second.
+  const paced = pace.wait
+  pace.wait = (ms) => ms / 60
   const again = await open()
   await again.accounts.refresh()
-  await until('the lead is woken', () => program(lead).heard.length > heard, 20_000)
+  await until('the lead is woken', () => program(lead).heard.length > heard, 20_000).finally(() => { pace.wait = paced })
   check('runner: the next start brings the result to the agent', /Built/.test(program(lead).heard.at(-1)!) && again.engine.runs!.get(second)!.code === 0)
 
   // Stop ends what runs, and wakes nobody.

@@ -985,7 +985,7 @@ export class RemoteServer {
     if (!lead) throw new Refused(409, 'This chat has no lead.')
     // Typed commands (/ultra, /goal, /loop) change how the team works: those stay on the computer.
     // A message that starts with a slash is passed on as plain words.
-    return this.hub.steer({ chatId: chat.id, to: lead.id, text, ...(text.startsWith('/') ? { fromControl: true } : {}) })
+    return this.hub.steer({ chatId: chat.id, to: lead.id, text, ...(text.startsWith('/') ? { fromControl: true } : { typed: text }) })
   }
 
   /** Folders that already have chats: the only places a new chat can be started from a phone. */
