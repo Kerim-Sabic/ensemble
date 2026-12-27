@@ -969,7 +969,7 @@ export function ofSettings<T>(file: string, what: string, work: () => T): T {
   let at: string
   try {
     const s = fs.statSync(file)
-    at = `${s.mtimeMs} ${s.size}`
+    at = `${s.mtimeMs} ${s.size} ${s.ino}`
   } catch {
     return work()
   }

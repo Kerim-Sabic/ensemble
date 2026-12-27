@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
-import { claim, findShell, lifeOf, prepare } from '../../src/main/engine/keeper'
+import { claim, findShell, launch, lifeOf, prepare } from '../../src/main/engine/keeper'
 import { limitsFor, Room } from '../../src/main/engine/room'
 import type { Runs } from '../../src/main/engine/runs'
 import { mayUseShell, shellRules } from '../../src/main/engine/shell-rights'
@@ -54,7 +54,8 @@ async function clean(work: (c: Ctx) => Promise<void>, c: Ctx): Promise<void> {
       break
     } catch (e) {
       if (i > 60) {
-        first ??= { error: e }
+        // Windows can hold a file for a while after its program is gone: that is no answer to what was checked.
+        console.log(`     left behind: ${(e as Error).message.slice(0, 200)}`)
         break
       }
       await wait(250)
@@ -213,6 +214,13 @@ export const limits = (c: Ctx): Promise<void> => clean(async ({ same, check, unt
   s.begun.length = 0
   await until('one may begin', () => s.begun.length > 0)
   same('runner: and begin in their order when one is done', s.begun[0], 'x1')
+  // Tasks are numbered in each chat, so two chats have the same numbers: the one that waits here must not push out the one there.
+  s.atWork = 3
+  s.begun.length = 0
+  const there = { ...task('x2'), chatId: 'c2' }
+  s.runs.holdTask(task('x2'), null)
+  s.runs.holdTask(there, null)
+  same('runner: a task of the same number in another chat waits beside it', [s.runs.lined('c1'), s.runs.lined('c2')], [true, true])
   s.engine.dispose()
 }, c)
 
@@ -252,6 +260,76 @@ export const kills = (c: Ctx): Promise<void> => clean(async ({ same, check }) =>
   })
   same(`runner: the app killed before each of ${steps} steps of a start: the command ran once and whole, or never`, wrong, [])
   check('runner: both kinds were seen', steps > 15 && got.some((g) => g.end === '[]') && got.some((g) => g.end !== '[]'), `${steps} steps`)
+}, c)
+
+/** The edges of the second round: a program whose parent is gone, the hours without the app, sleepers, going on without waiting. */
+export const edges = (c: Ctx): Promise<void> => clean(async ({ same, check, until }) => {
+  const [data, work] = [fresh('data'), fresh('work')]
+  const s = small(data, work)
+  // Node starts another node and ends: Windows keeps no way back from the second to the command.
+  fs.writeFileSync(path.join(work, 'on.js'), `require('fs').writeFileSync('on.pid', String(process.pid)); setInterval(() => {}, 1000)`)
+  fs.writeFileSync(path.join(work, 'away.js'), `require('child_process').spawn(process.execPath, ['on.js'], { detached: true, stdio: 'ignore' }).unref(); setTimeout(() => {}, 1500)`)
+  const parent = put(s, `${node} away.js; touch gone; sleep 60`)
+  // One of somebody else's, begun in the same moment, is not touched.
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true })
+  await until('its parent is gone', () => fs.existsSync(path.join(work, 'gone')) && Number(read(path.join(work, 'on.pid'))) > 0, 30_000)
+  const lost = Number(read(path.join(work, 'on.pid')))
+  check('runner: a program whose own parent has ended still runs', there(lost))
+  s.runs.stop(parent)
+  await until('it is ended', () => !there(lost) && over(s, parent), 40_000)
+  same('runner: Stop finds it all the same, and nobody else’s', [there(lost), there(other.pid!)], [false, true])
+  other.kill()
+
+  // Six hours with the app closed, in seconds: the keeper counts only while the app is not there.
+  const alive = path.join(data, 'alive-test')
+  const alone = async (name: string, old: boolean): Promise<string> => {
+    const dir = path.join(fresh(name), 't1')
+    fs.writeFileSync(alive + name, '')
+    if (old) fs.utimesSync(alive + name, new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000))
+    await prepare(dir, { command: 'echo $$; sleep 12; echo end', cwd: work, alive: alive + name, shell: findShell()!, hours: 3 / 3600 })
+    await launch(dir, data, findShell()!)
+    await until(`${name} is over`, () => fs.existsSync(path.join(dir, 'exit')), 40_000)
+    return read(path.join(dir, 'exit')).trim().split(' ').filter((_, i) => i !== 1).join(' ')
+  }
+  same('runner: without the app a command ends after its hours, with the app there it does not', await Promise.all([alone('closed', true), alone('open', false)]), ['130 left', '0 ended'])
+
+  // "Go on without waiting" for one the agent rests for: it is woken, the task is not held by it, and it still hears the end.
+  const slow = put(s, 'while [ ! -e go ]; do sleep 0.1; done; echo "All right"')
+  await until('it runs', () => s.runs.get(slow)!.state === 'running')
+  same('runner: the window’s list has it', s.runs.list('c1').map((r) => [r.run.id, r.held]), [[slow, false]])
+  const before = s.woken.length
+  check('runner: the agent goes on at once', s.runs.pass(slow) && s.woken.length === before + 1 && /go on without waiting/.test(s.woken.at(-1)!.text), s.woken.at(-1)?.text)
+  fs.writeFileSync(path.join(work, 'go'), '')
+  await until('it hears', () => s.woken.some((w) => w.text.includes('All right')), 15_000)
+  // Someone held up in a call of `run` gets the call back.
+  const held = put(s, 'while [ ! -e go2 ]; do sleep 0.1; done')
+  const gate = new AbortController()
+  let back = 0
+  const x = s.runs['all'].get(held)!
+  const call = s.runs['until'](x, 60_000, gate.signal, () => !!x.passed).then(() => { back = Date.now() })
+  await until('it is held', () => s.runs.list('c1').some((r) => r.run.id === held && r.held && r.run.state === 'running'), 15_000)
+  const at = Date.now()
+  s.runs.pass(held)
+  await call
+  same('runner: a call that waits comes back at once, and the command runs on', [back - at < 1000, s.runs.get(held)!.state], [true, 'running'])
+  s.runs.stop(held)
+  await until('it is over', () => over(s, held), 20_000)
+
+  // Who sleeps to wait is told once.
+  const told: string[] = []
+  let takes = false
+  const session = { key: 'c1:a', chat: s.engine.host.chat('c1'), account: { id: 'a', provider: 'claude', configDir: data }, nudge: (t: string) => { if (takes) told.push(t); return takes } } as unknown as AgentSession
+  s.runs.offered = () => true
+  const step = (command: string): void => { s.runs.step(session, { type: 'tool-start', id: 'x', name: 'Bash', input: { command } }); s.runs.step(session, { type: 'tool-end', id: 'x', output: '', isError: false }) }
+  for (const fine of ['npm test', 'sleep 2; curl localhost', 'grep -rn "sleep 60" src']) step(fine)
+  step('sleep 60; tail -5 out.log')
+  same('runner: a note that could not be given now is not lost', told.length, 0)
+  takes = true
+  step('ls')
+  step('until grep -q done out.log; do sleep 5; done')
+  step('Start-Sleep -Seconds 90')
+  same('runner: who sleeps to wait is told once that there is no need', [told.length, /need not sleep/.test(told[0] || '')], [1, true])
+  s.engine.dispose()
 }, c)
 
 export const restarts = (c: Ctx): Promise<void> => clean(async ({ same, check, until }) => {

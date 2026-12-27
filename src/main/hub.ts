@@ -118,8 +118,11 @@ import { libraryFor } from './cortex/ipc'
 import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
-import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
+import { noteText, quoteIn, receiptLine, rankNotes, scopeKey, type NoteKind } from '@shared/memory'
+import { NOT_OWN, notedLine, notTyped, takeAtWord, type TypedRow } from '@shared/own-words'
 import { OwnWork } from './own-work'
+import { RunningNow } from './running'
+import { Stopped } from './engine/stopped'
 import { Side, SIDE_NO, SIDE_TOOLS } from './side'
 import { asideMessage, lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
 import { Asides } from './aside'
@@ -219,6 +222,7 @@ import { betterFresh, HubSaver } from './saver'
 import { Buttons } from './buttons'
 import { buttonsHost, pressByClock } from './buttons/hub'
 import { noteSections, type NotesInput } from './saver/notes'
+import { askCopy, keptSince, KeepWarm, LARGE as LARGE_REST } from './saver/warm'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
 import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
@@ -728,7 +732,7 @@ export class Hub implements SessionHost {
       },
     })
     this.engine.use({ proof: this.points })
-    if (this.engine.on) this.engine.use({ runs: new Runs(this.engine) })
+    if (this.engine.on) this.engine.use({ runs: new Runs(this.engine), stopped: new Stopped(this.engine) })
     this.ledger = new UsageLedger(this.dataDir)
     this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
@@ -833,6 +837,8 @@ export class Hub implements SessionHost {
     })
     // Read the transcripts into the index now, in the background, so the first search does not wait.
     if (!host.demo) this.history.warm()
+    // Notes that waited for a yes before their own words were enough: gone through once, when the start is over.
+    if (!host.demo) setTimeout(() => void this.reviewer.earlier().catch((e) => console.error('[memory review]', (e as Error).message)), 20_000).unref?.()
     this.reviewer = new MemoryReview({
       dataDir: this.dataDir,
       demo: !!this.host.demo,
@@ -851,9 +857,10 @@ export class Hub implements SessionHost {
       account: (id) => this.accounts.get(id),
       wait: (ms) => this.wait(ms),
       memory: this.memory,
-      told: (chat, line) => {
-        const lead = this.lead(chat)
-        if (lead) this.session(chat, lead).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${line} See What I learned.` })
+      row: async (chatId, accountId, itemId) => {
+        const live = [...this.sessions.values()].filter((s) => s.chat.id === chatId).flatMap((s) => s.items).find((i) => i.id === itemId)
+        if (live || !accountId || !/^[\w-]+$/.test(accountId)) return live || null
+        return (await this.readTranscript(path.join(this.dataDir, 'chats', chatId, `${accountId}.json`))).find((i) => i.id === itemId) || null
       },
     })
     this.learning = new Learning(this.dataDir, Date.now, host.engine ? PROVEN_POLICY : undefined)
@@ -1275,6 +1282,7 @@ export class Hub implements SessionHost {
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
+    if (!this.host.demo && !process.env.ENSEMBLE_NO_SAVER) this.warm.start()
     if (!this.host.demo) this.resources.start(() => [...this.sessions.values()].some((x) => x.busy))
     if (this.host.trial && this.host.demo) await this.setUpTrial()
     // The demo team's memory has receipts to show (the trial, or a screenshot run that asks for it).
@@ -2531,7 +2539,7 @@ export class Hub implements SessionHost {
     if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return undefined
     const picked = this.memory.core({ scope: chat.cwd, about: this.aboutOf(chat) }).picked.filter((n) => n.kind === 'preference' || (!n.kind && !n.scope))
     if (!picked.length) return undefined
-    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => untagged(`- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`)), '</memory>'].join('\n')
+    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => untagged(`- ${noteText(n)}`)), '</memory>'].join('\n')
   }
 
   private briefingContext(chat: Chat, account: Account, hasTools: boolean): BriefingContext {
@@ -4370,13 +4378,13 @@ ${task.brief}`.slice(0, 3000)
     if (req.typed) {
       this.decide.heard(chat, req.typed)
       // Heard once, also when it could not reach the reply under way and is sent like any other.
-      req = { ...req, typed: undefined }
+      req = { ...req, typed: undefined, ...notTyped(text, req.typed) }
     }
     const spots = this.results.noteOf(req.marks)
     const along = readAlong(req.along)
     const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`) + alongNote(along)
     const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? markPictures(req.marks!) : [])]
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), ...(along.length ? { along } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), ...(req.foreign ? { foreign: req.foreign } : {}), ...(along.length ? { along } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : this.memberNotes(session, text, true)
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
@@ -4570,6 +4578,7 @@ ${task.brief}`.slice(0, 3000)
   prepareNew(input: { cwd?: string | null; folderId?: string | null }, to: string, draft = ''): boolean {
     const account = this.accounts.get(to)
     const text = draft.trim()
+    if (text) this.reviewer.hurry()
     if (!text || !account || !this.spare.room) return false
     const at = this.draftChat(input)
     this.knowProject(at, account, text)
@@ -4870,6 +4879,7 @@ ${task.brief}`.slice(0, 3000)
       ...(req.moves?.length ? { movedIn: req.moves } : {}),
       queued: session.busy,
       control: control || undefined,
+      ...(control ? {} : req.foreign ? { foreign: req.foreign } : notTyped(text, req.typed)),
     }
     const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
     const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
@@ -4906,6 +4916,7 @@ ${task.brief}`.slice(0, 3000)
       if (req.work) item.work = true
     } else if (!scope && !brief && !control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
     session.add(item)
+    if (!control) this.sayNoted(chat, session)
     if (access) session.add(access)
     // What the app's own record holds for each approved full timeline clip, found now by the file's fingerprint.
     const nativeClips = reviewModel ? this.timelineClips(session, attachments, text, account.id, item.id) : undefined
@@ -6553,6 +6564,7 @@ ${task.brief}`.slice(0, 3000)
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.engine.step(session, ev)
+    this.nowRunning.step(session, ev)
     this.studies.step(session.key, ev)
     if (session.account.provider !== 'claude') void this.fullNotes.step({ key: session.key, chatId: session.chat.id, nudge: (text) => session.nudge(text) }, ev)
     if (ev.type === 'tool-start' || ev.type === 'tool-input') {
@@ -6564,7 +6576,7 @@ ${task.brief}`.slice(0, 3000)
     } else if (ev.type === 'tool-end') this.undoKept?.stepEnds(session.chat.id, ev.id)
     // Stopped by the person: nothing is waited for any more. Otherwise what still runs decides.
     if (ev.type === 'background' && ev.stopped) this.own.forget(session.key)
-    else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session)
+    else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session, ev.type === 'background' ? ev.over : undefined)
   }
 
   waits(session: AgentSession): boolean {
@@ -6583,6 +6595,16 @@ ${task.brief}`.slice(0, 3000)
       const task = taskId ? this.findTask(s.chat.id, taskId) : undefined
       s.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: task?.cause ?? s.lastCause, taskId, run: task ? this.runOfTask(s.account, task) : undefined })
     },
+  })
+
+  /** Everything that runs, in one list for the window. */
+  readonly nowRunning: RunningNow = new RunningNow({
+    sessions: (chatId) => this.sessionsOf(chatId),
+    runs: (chatId) => (this.engine.on ? this.engine.runs?.list(chatId) : undefined) || [],
+    passRun: (id) => !!this.engine.runs?.pass(id),
+    stopRun: (id) => this.engine.runs?.stop(id) ?? { ok: false, why: 'There is no such command.' },
+    own: this.own,
+    emit: (ev) => this.emit(ev),
   })
 
   /** Keeps work to the time the person gave it (Chat.timeBox). */
@@ -6994,7 +7016,7 @@ ${task.brief}`.slice(0, 3000)
     // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
     const own = this.own.turnEnded(session, pending, ev)
     const goesOn = [this.engine.turnEnd(session, pending, ev), own, this.decide.goesOn(session, pending, ev)].some(Boolean)
-    if (own) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
+    if (own) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends. Keep Ensemble open until then.` })
     if (pending.taskId) {
       const task = this.findTask(chat.id, pending.taskId)
       if (task && session.state.model) task.ranOn = session.state.model
@@ -9142,6 +9164,25 @@ ${task.brief}`.slice(0, 3000)
     return !!chat.sessions[a.id]?.providerSessionId
   }
 
+  /** Large Claude conversations at rest are kept at hand, so that the next message need not write them anew (src/main/saver/warm.ts). */
+  private readonly warm = new KeepWarm({
+    resting: () => [...this.sessions.values()].flatMap((s) => (this.mayRest(s) ? [{ key: s.key, last: keptSince(s.items), tokens: s.state.context?.used || 0 }] : [])).filter((r) => r.last),
+    ask: async (key) => {
+      const s = this.sessions.get(key)
+      return s ? askCopy(s.chat, s.account, (chat, of, host) => this.sideRuntime(chat, of, host, true, `warm:${key}`), (ev, model) => this.sideUsed(s.chat, s.account, ev, model, true)) : null
+    },
+  })
+
+  private mayRest(s: AgentSession): boolean {
+    const a = s.account
+    if (a.provider !== 'claude' || s.busy || s.state.queued || (s.state.context?.used || 0) < LARGE_REST || !this.chats.has(s.chat.id) || a.spawned?.gone || !this.mayCopy(s.chat, a)) return false
+    // Another model was chosen since: it knows nothing of what is kept, and would write it all anew.
+    if (a.model && this.convChosen.get(s.key) !== a.model) return false
+    const base = this.accounts.baseId(a.id)
+    // Running low, the allowance is for the work.
+    return this.accounts.isReady(base) && !this.accounts.limitedUntil(base) && this.accounts.supply(base).state === 'ok'
+  }
+
   private readonly asides = new Asides({
     runtime: (chat, of, host, key) => this.sideRuntime(chat, of, host, true, key),
     closed: (key) => this.toolServer.unregister(key),
@@ -10402,13 +10443,18 @@ ${task.brief}`.slice(0, 3000)
     const said = input.quote ? rows.find((r) => r.kind === 'user' && quoteIn(r.text, input.quote!)) : undefined
     const mine = this.sessions.get(`${chat.id}:${me.id}`)?.items || []
     const lastUser = [...mine].reverse().find((r) => r.kind === 'user')
-    // A real quote is not enough: the note must say what the quote says, and give no standing order of its own.
-    const faithful = !!said && faithfulTo(input.body, input.quote!)
+    // A real quote is not enough. Their own sentence is used at once; an agent's rewording only when it says just that.
+    const at = said ? takeAtWord(said as TypedRow, input.quote!, input) : null
+    if (at?.said && this.memory.tookAway(said!.id, at.said)) return 'Not saved: the user took this note away.'
+    const known = at?.own ? this.memory.says(at.body, scopeKey(chat.cwd)) : undefined
+    if (known) return `Known already as "${known.title}" (${known.id}), in the user's own words.`
+    const faithful = !!at?.confirmed
     const n = this.memory.save(
       {
-        title: input.title,
-        body: input.body,
+        title: at?.own ? at.title : input.title,
+        body: at?.own ? at.body : input.body,
         kind: input.kind,
+        untold: faithful ? 'new' : undefined,
         scope: input.scope === 'everywhere' && faithful ? null : chat.cwd,
         trust: said ? 'user' : 'inferred',
         waiting: !faithful,
@@ -10417,8 +10463,20 @@ ${task.brief}`.slice(0, 3000)
       me.id,
     )
     return n.status === 'waiting'
-      ? `Saved as "${n.title}" (${n.id}). It waits for the user's yes before it is used in every chat${input.quote ? (said ? ': the note says more than the quote, or gives a standing order' : ': the quote was not found in a message of theirs here') : ''}.`
-      : `Saved as "${n.title}" (${n.id}), resting on the user's own words.`
+      ? `Saved as "${n.title}" (${n.id}). It waits for the user's yes before it is used in every chat${input.quote ? (said ? `: ${NOT_OWN[at?.why || 'acts']}, and the note says more than the quote or gives a standing order` : ': the quote was not found in a message of theirs here') : ''}.`
+      : at?.own
+        ? `Saved in the user's own words as "${n.title}" (${n.id}): ${n.body}`
+        : `Saved as "${n.title}" (${n.id}), resting on the user's own words.`
+  }
+
+  /** What was noted in the person's own words since they last wrote: one line under the message they just sent, once. */
+  private sayNoted(chat: Chat, session: AgentSession): void {
+    if (!this.settings.memoryEnabled || chat.watchId || this.rooms?.shared(chat.id) || this.guard.unattended(chat)) return
+    const notes = this.memory.untold()
+    if (!notes.length) return
+    const earlier = notes.every((n) => n.untold === 'earlier')
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: notedLine(notes.map((n) => n.title), earlier), noted: { ids: notes.map((n) => n.id), ...(earlier ? { earlier: true as const } : {}) } })
+    this.memory.told(notes.map((n) => n.id))
   }
 
   /** Forgets a note: its words leave the memory file, its versions, every chat file and the vault's copy of the notebook. */
@@ -10629,7 +10687,10 @@ ${task.brief}`.slice(0, 3000)
     return {
       dataDir: this.dataDir,
       demo: this.host.demo,
-      emit: (ev) => this.emit(ev),
+      emit: (ev) => {
+        this.emit(ev)
+        if (ev.type === 'run') this.nowRunning.changed(ev.chatId)
+      },
       chat: (id) => this.chats.get(id),
       chats: () => this.chats.values(),
       lead: (chat) => this.lead(chat),
@@ -10640,6 +10701,14 @@ ${task.brief}`.slice(0, 3000)
       cut: (chat) => chat.recovery?.tasks || [],
       atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
       busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
+      idle: (chat) => {
+        const open = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
+        if (!open.length || open.some((t) => t.parkedUntil) || chat.recovery || this.quiet.has(chat.id) || chat.goal?.status === 'paused') return null
+        if ([...this.asks.values()].some((a) => a.session.chat.id === chat.id)) return null
+        // Not even read yet, or held for allowance: it is on its way.
+        const going = this.sessionsOf(chat.id).some((s) => s.busy || s.state.queued > 0 || this.waits(s) || (this.waiting.get(s.key) || []).length > 0 || !!s.state.waitsFor?.length)
+        return going || open.some((t) => this.accounts.limitedUntil(t.to)) ? null : open
+      },
       wake: (who, text, more = {}) => {
         const w = at(who)
         const job = w && this.engine.jobOf(who.chatId)
@@ -10923,6 +10992,7 @@ ${task.brief}`.slice(0, 3000)
     this.side.dispose()
     this.dropAsks()
     this.asides.dispose()
+    this.warm.stop()
     this.away.dispose()
     this.spare.drop()
     for (const s of this.sessions.values()) {
@@ -10951,6 +11021,7 @@ ${task.brief}`.slice(0, 3000)
     this.watches.dispose()
     this.buttons.dispose()
     this.own.dispose()
+    this.nowRunning.dispose()
     this.clockwork.dispose()
     this.resources.dispose()
     this.failover.dispose()

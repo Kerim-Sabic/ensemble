@@ -21,6 +21,9 @@ export function limitsFor(threads: number, memoryGb: number): Limits {
   }
 }
 
+/** How many agents a chat may have at all. One that waits for its turn costs memory and no processor, so only memory counts. */
+export const liveFor = (memoryGb: number): number => Math.max(2, Math.floor((memoryGb - 4) / 0.5))
+
 export const CPU_FULL = 0.85
 export const MEMORY_LOW = 0.15
 const WINDOW_MS = 10_000
@@ -69,6 +72,12 @@ export class Room {
     if (cpu !== null && cpu > CPU_FULL && heavy >= Math.ceil(this.limits.heavy / 2)) return 'the processor is busy'
     if (free < MEMORY_LOW) return 'memory is short'
     return undefined
+  }
+
+  /** How many agents a chat may have, at work or not. */
+  live(): number {
+    const most = liveFor(os.totalmem() / 1024 ** 3)
+    return this.memory() < MEMORY_LOW ? Math.max(2, Math.floor(most / 2)) : most
   }
 
   /** How many agents may be at work: fewer when memory is short, never less than two. */

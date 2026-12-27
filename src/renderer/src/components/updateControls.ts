@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api } from '@/lib/util'
-import { useStore, useWorkSummary } from '@/store'
+import { useStore, workSummary } from '@/store'
 import { ACTION_LABEL, updateView, type UpdateAction, type UpdateView } from './updateView'
 
 export function openReleases(): void {
@@ -41,7 +41,8 @@ export function useUpdate(): { view: UpdateView; run(a: UpdateAction): void; lab
   const demo = useStore((s) => s.env?.demo)
   const toast = useStore((s) => s.toast)
   const setModal = useStore((s) => s.setModal)
-  const { working } = useWorkSummary()
+  // How many are at work only matters once an update is ready to install; until then nothing here redraws for it.
+  const working = useStore((s) => (s.update?.state === 'ready' ? workSummary(s).working : 0))
   const later = useSyncExternalStore(subscribe, readLater, () => null)
   const view = demo && !update ? updateView({ state: 'unavailable' }) : updateView(update, { later, working })
   const version = update && 'version' in update ? update.version : undefined
@@ -51,6 +52,7 @@ export function useUpdate(): { view: UpdateView; run(a: UpdateAction): void; lab
     const operator = await api.operatorView().catch(() => null)
     const errand = operator?.errand
     const busy = !operator || operator.queue.length > 0 || (errand && !['done', 'failed', 'stopped'].includes(errand.status))
+    const working = workSummary(useStore.getState()).working
     if (!working && !busy) return void api.installUpdate()
     setModal({
       kind: 'confirm',

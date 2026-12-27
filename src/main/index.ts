@@ -219,15 +219,33 @@ function showActivity(): void {
   tray?.setToolTip(working.size ? `Ensemble · ${working.size} working` : 'Ensemble')
 }
 
-/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work. */
+/** What the bar shows now: Windows takes several milliseconds for every call, also for one that changes nothing. */
+let bar = ''
+let barDue: NodeJS.Timeout | null = null
+function setBar(share: number, mode: 'none' | 'indeterminate' | 'normal'): void {
+  const want = `${mode} ${Math.round(share * 100)}`
+  if (!win || win.isDestroyed() || want === bar) return
+  bar = want
+  win.setProgressBar(share, { mode })
+}
+
+/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work.
+ * With a full team tasks change many times a second: it is drawn at most twice a second, and only when it is different. */
 function showProgress(): void {
+  barDue ??= setTimeout(() => {
+    barDue = null
+    drawProgress()
+  }, 500)
+}
+
+function drawProgress(): void {
   if (!win || win.isDestroyed()) return
-  if (!working.size) return win.setProgressBar(-1, { mode: 'none' })
+  if (!working.size) return setBar(-1, 'none')
   const chats = [...new Set([...working].map((k) => k.slice(0, k.indexOf(':'))))]
   const share = taskbarProgress(chats.flatMap((id) => hub?.tasksOf(id) || []), workingSince)
   if (process.env.ENSEMBLE_SCRIPT) console.log('[script]', `taskbar ${share === null ? 'working' : Math.round(share * 100) + '%'}`)
-  if (share === null) win.setProgressBar(2, { mode: 'indeterminate' })
-  else win.setProgressBar(share, { mode: 'normal' })
+  if (share === null) setBar(2, 'indeterminate')
+  else setBar(share, 'normal')
 }
 
 function reveal(): void {
@@ -507,6 +525,7 @@ function createWindow(): void {
     filmJobs.stopAll()
     estimates.cancel()
     win = null
+    bar = ''
     void hub?.dispose().finally(() => app.quit())
   })
 
@@ -698,6 +717,7 @@ const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, f
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...hub.engine.api,
+    ...hub.nowRunning.api,
     ...cortexApi({
       skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,
@@ -1092,6 +1112,7 @@ function registerIpc(): void {
     forgetMemory: (id: string) => hub.forgetMemory(String(id)),
     undoMemory: (id: string) => hub.undoMemory(String(id)),
     decideMemory: (id: string, yes: boolean) => hub.decideMemory(String(id), !!yes),
+    toldMemory: (ids: string[]) => hub.memory.told((Array.isArray(ids) ? ids : []).map(String)),
     memoryCore: (chatId?: string | null) => hub.memoryCore(chatId ? String(chatId) : null),
     reviewMemory: (chatId: string) => hub.reviewMemory(String(chatId)),
     skillText: async (name: string, which?: 'use' | 'proposed') => hub.skills.text(String(name), which === 'proposed' ? 'proposed' : 'use'),
