@@ -8,17 +8,12 @@ import os from 'node:os'
 import path from 'node:path'
 import type { JoinedFile } from '@shared/joins'
 import { redact } from '@shared/trace'
+import { builtBeside } from '../beside'
 import { isLock, kindOf } from './rows'
 import type { Joined, JoinIn } from './join'
 
 export interface GitSaid { code: number; out: Buffer; err: string }
 export type Git = (args: string[], o?: { input?: string | Buffer; env?: Record<string, string> }) => Promise<GitSaid>
-
-/** The built worker, when this program was built with one. This file may lie one folder below it. */
-export function joinsWorker(): string | undefined {
-  const here = import.meta.dirname
-  return (here ? [here, path.dirname(here)] : []).flatMap((d) => ['joins-worker.js', 'joins-worker.mjs'].map((n) => path.join(d, n))).find((f) => fs.existsSync(f))
-}
 
 /** Git in a folder, or on a store of its own. */
 export function gitAt(cwd: string): Git {
@@ -94,7 +89,7 @@ export async function meet(git: Git, ours: string, theirs: string, o: { not?: (f
     if (base === null || mine === null || theirs_ === null) { why[file] = 'it is no plain text to join'; return apart() }
     jobs.push({ base, mine, theirs: theirs_, file })
   }
-  const made = await joinAll(jobs, joinsWorker())
+  const made = await joinAll(jobs, builtBeside('joins-worker'))
   made.forEach((m, i) => { if (!m.ok) why[jobs[i].file] = m.why })
   if (Object.keys(why).length || made.length !== jobs.length) return apart()
   const out: JoinedFile[] = []
@@ -142,7 +137,7 @@ export async function asOne(cwd: string, who: string[], tree: string, ours: stri
 }
 
 /** Off the app's own thread where the program has the file for it. */
-async function joinAll(jobs: JoinIn[], worker?: string): Promise<Joined[]> {
+async function joinAll(jobs: JoinIn[], worker: string | null): Promise<Joined[]> {
   if (worker) {
     const { Worker } = await import('node:worker_threads')
     return new Promise((done) => {
