@@ -2,6 +2,7 @@
 // before a big job starts. One record that every screen shows, and no time of arrival anywhere. Made-up work only.
 import fs from 'node:fs'
 import path from 'node:path'
+import { RemoteServer } from '../../src/main/remote'
 import type { AgentSession } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import { wants } from '../../src/renderer/src/lib/travel'
@@ -16,6 +17,7 @@ export default async function honest10(c: Ctx): Promise<void> {
   doneAndLeft(c)
   waits(c)
   room(c)
+  onThePhone(c)
   nowhere(c)
   await inTheApp(c)
 }
@@ -80,6 +82,20 @@ function room({ same, check }: Ctx): void {
   check('honest10: a plan that counts by the month refills with the month', grok.startsWith('Grok has little allowance left.') && grok.includes(whenWords(NOW + 200 * HOUR, NOW)), grok)
   same('honest10: nobody, no line', line([]), null)
   check('honest10: many names stay one line', line(['A', 'B', 'C', 'D', 'E'].map((n) => seat(n, use(0.1, 0.1), { lead: n === 'A' })))!.startsWith('A, B and 3 more have plenty.'))
+}
+
+/** The phone gets the same words, also from a chat at rest that goes on by itself. */
+function onThePhone({ same }: Ctx): void {
+  const summary = (standing: object | undefined, phase: string) => {
+    const server = Object.create(RemoteServer.prototype) as unknown as { summary(chat: object): { line: string; waits: boolean }; hub: object; open: Map<string, unknown>; stateOf(): Map<string, object> }
+    server.hub = { lead: () => ({ id: 'l', name: 'Claude' }) }
+    server.open = new Map()
+    server.stateOf = () => new Map([['l', { accountId: 'l', phase, activity: 'Writing' }]])
+    const r = server.summary({ id: 'c', title: 'Ferry report', updatedAt: NOW, cwd: 'C:/ferry', standing })
+    return [r.line, r.waits]
+  }
+  same('honest10: the phone says the same: how far, or what it waits for', [summary({ far: { done: 2, total: 6, of: 'steps' } }, 'tool'), summary({ wait: { on: 'refill', says: 'Claude is out of allowance.' } }, 'idle'), summary(undefined, 'idle')],
+    [['2 of 6 steps · Claude: Writing', false], ['Claude is out of allowance.', true], ['', false]])
 }
 
 /** No screen names an end that cannot be known. */
