@@ -4,8 +4,9 @@
 // - Several hands: what everybody was busy with together is what one agent would have needed, and what the others had to
 //   read first is what they cost more. Held against ten real jobs of 27 December 2026 in scripts/checks/tune10.ts.
 // - A checker: something was changed after its report, or nothing was.
-// - Nobody checks: the work was proven right, or it fell short (a failed check, a repair, sent back).
-// Effort is not in here: it leaves nothing to measure inside a job (scripts/bench/tune.ts shows it).
+// - A checker that was taken away comes back when the work falls short again (a failed check, a repair, sent back).
+// Not in here, because the proof failed (scripts/bench/tune.ts): effort, which leaves nothing to measure inside a job, and
+// adding a checker where nobody checks, which takes longer than thirty jobs to know.
 // Pure, and only kinds and numbers.
 
 export type Way = 'alone' | 'split' | 'checked'
@@ -41,7 +42,6 @@ export const TRY = 10
 /** How sure the fitted rows have to be: of several hands, and of a checker, where a wrong move costs little either way. */
 const SURE_HANDS = 1.28
 const SURE_CHECK = 0.8
-const SURE_ADD = 0.7
 /** Evidence loses half its weight in this time. */
 const HALF_LIFE = 45 * 86_400_000
 /** A checker sees about this share of what is wrong. Until it was measured, it adds about this much to a job. */
@@ -102,13 +102,14 @@ export function settle(rows: readonly TuneRow[], key: string, was: Way, now: num
     const z = steps(fit), h = mean(held)
     return was === 'split' ? (z > SURE_HANDS && h > 0 ? 'alone' : was) : z < -SURE_HANDS && h < 0 ? 'split' : was
   }
+  if (usual !== 'checked') return usual
   const cost = pick((r) => r.share), line = (cost.length ? mean(cost) : ADDS) / REDO
   // How often a checker finds something: seen where one was, and where none was, what it would have seen of what fell short.
   const [fit, held] = two(since(pick((r) => (r.way === 'checked' ? r.found === undefined ? undefined : +r.found : r.bad === undefined ? undefined : +r.bad * SEES)), true))
   if (fit.length < 5 || held.length < 2) return was
   if (mean(held) < line !== (was === 'checked')) return was
   const over = above(sum(fit, (s) => s.w * s.x), sum(fit, (s) => s.w * (1 - s.x)), line)
-  return was === 'checked' ? (over <= 1 - SURE_CHECK ? 'alone' : was) : over >= SURE_ADD ? 'checked' : was
+  return was === 'checked' ? (over <= 1 - SURE_CHECK ? 'alone' : was) : over >= SURE_CHECK ? 'checked' : was
 }
 
 /**

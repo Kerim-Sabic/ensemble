@@ -1,4 +1,5 @@
 // Proof of G14 (src/shared/tune.ts) on the made-up histories of tune-worlds.ts. Prints a table and ends with 1 when a bar is missed.
+// Where nobody checks it changes nothing (see the head of tune.ts), so those worlds are not run.
 // Arguments: the first seed, and which part (0 to 5; all when left out), so that parts can run side by side.
 import { settle, wayFor, type TuneRow, type TuneState, type Way } from '../../src/shared/tune'
 import { drawn, BETWEEN, EFFORT, HISTORIES, KINDS, REDO, WORLDS, normal, rng, type World } from './tune-worlds'
@@ -8,10 +9,10 @@ const PART = process.argv[3] === undefined ? -1 : Number(process.argv[3])
 const DAY = 86_400_000
 const bads: string[] = []
 /** What a job really uses that way, against the standard way for the same job. */
-const uses = (w: World, way: Way): number => (way === 'split' ? Math.exp(w.split ?? 0) : 1) * (way === 'checked' ? 1 + w.share : 1) * (1 + REDO * w.bad * (way === 'checked' ? 1 - w.catches : 1))
+const uses = (w: World, way: Way, redo = REDO): number => (way === 'split' ? Math.exp(w.split ?? 0) : 1) * (way === 'checked' ? 1 + w.share : 1) * (1 + redo * w.bad * (way === 'checked' ? 1 - w.catches : 1))
 const pct = (x: number): string => `${(x * 100).toFixed(1)} %`
 
-export function run(w0: World, k: (typeof KINDS)[number], seed: number): { ways: Way[]; ratio: number[]; trials: number } {
+export function run(w0: World, k: (typeof KINDS)[number], seed: number, redo = REDO): { ways: Way[]; ratio: number[]; trials: number } {
   const r = rng(seed * 7919 + 13), rows: TuneRow[] = [], state: TuneState = {}, ways: Way[] = [], ratio: number[] = []
   let trials = 0, mine = 0, usual = 0
   for (let n = 1; n <= k.jobs; n++) {
@@ -25,14 +26,14 @@ export function run(w0: World, k: (typeof KINDS)[number], seed: number): { ways:
     if (t.way === 'checked') { row.share = Math.max(0.02, w.share * Math.exp(normal(r) * k.off)); if (!blind) row.found = seen }
     if (!blind) row.bad = short && !(t.way === 'checked' && seen)
     rows.push(row)
-    mine += size * uses(w, t.way); usual += size * uses(w, w.standard)
-    ways.push(settle(rows, `code|opus|${w.standard}`, state[`code|opus|${w.standard}`] || w.standard, now)); ratio.push(uses(w, t.way) / uses(w, w.standard))
+    mine += size * uses(w, t.way, redo); usual += size * uses(w, w.standard, redo)
+    ways.push(settle(rows, `code|opus|${w.standard}`, state[`code|opus|${w.standard}`] || w.standard, now)); ratio.push(uses(w, t.way, redo) / uses(w, w.standard, redo))
   }
   return { ways, ratio, trials }
 }
 
 console.log('history              work                               best      there at 31   at the end   most over the standard   used in all   tried')
-for (const k of KINDS) for (const w of WORLDS) {
+for (const k of KINDS) for (const w of WORLDS.filter((x) => x.standard !== 'alone')) {
   if (PART >= 0 && KINDS.indexOf(k) !== PART) continue
   const all = Array.from({ length: HISTORIES }, (_, i) => run(w, k, FIRST + i))
   const best = (n: number): Way => ('turn' in k && n > k.turn ? WORLDS.find((x) => x.name === w.then)! : w).best
@@ -48,14 +49,14 @@ for (const k of KINDS) for (const w of WORLDS) {
 }
 
 console.log('\nworlds drawn at random, close calls among them                              most over the standard   used at 30   at the end   right at the end')
-for (const standard of ['split', 'alone', 'checked'] as const) for (const k of KINDS.slice(0, 2)) {
+for (const [standard, redo] of [['split', REDO], ['checked', REDO], ['checked', 0.75], ['checked', 3]] as const) for (const k of KINDS.slice(0, 2)) {
   if (PART >= 0 && KINDS.indexOf(k) !== PART - 4) continue
-  const all = Array.from({ length: HISTORIES * 2 }, (_, i) => { const w = drawn(rng((FIRST + i) * 31337), standard); return { w, h: run(w, k, FIRST + i) } })
+  const all = Array.from({ length: HISTORIES * 2 }, (_, i) => { const w = drawn(rng((FIRST + i) * 31337), standard); return { w, h: run(w, k, FIRST + i, redo) } })
   let sum = 0, most = 0, at30 = 0
   for (let n = 0; n < k.jobs; n++) { sum += all.reduce((a, x) => a + x.h.ratio[n], 0) / all.length; most = Math.max(most, sum / (n + 1) - 1); if (n === 29) at30 = sum / 30 }
   const right = all.filter((x) => x.h.ways[k.jobs - 1] === x.w.best).length / all.length, usual = all.filter((x) => x.w.best === standard).length / all.length
-  if (most > 0.03 || sum / k.jobs >= 1) bads.push(`drawn, ${standard}, ${k.name}`)
-  console.log(`  ${standard.padEnd(10)} ${k.name.padEnd(62)} ${pct(most).padStart(14)}  ${pct(at30).padStart(17)}  ${pct(sum / k.jobs).padStart(10)}  ${pct(right).padStart(10)} (the standard ${pct(usual)})`)
+  if (most > 0.03 || sum / k.jobs >= 1) bads.push(`drawn, ${standard}, ${k.name}, done again costs ${redo}`)
+  console.log(`  ${standard.padEnd(10)} ${k.name.padEnd(10)} ${(standard === 'checked' ? `done again costs ${redo} times itself` : '').padEnd(51)} ${pct(most).padStart(14)}  ${pct(at30).padStart(17)}  ${pct(sum / k.jobs).padStart(10)}  ${pct(right).padStart(10)} (the standard ${pct(usual)})`)
 }
 
 // Effort: one job in ten on the other one, the best that can be done with results, and with the clock of unlike jobs.
