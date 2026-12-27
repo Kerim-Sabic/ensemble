@@ -1895,6 +1895,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: import('./work-copies').Loss; /** Where the files git does not have are. */ aside?: string }>
   /** Worktrees waiting for review, stale ones, and free space, for Settings. */
   worktreeSummary(): Promise<{ waiting: number; freeGb: number | null }>
+  /** The folder for a new project out of the first words about it: beside the others, or the one it has. `make`: false only names it. */
+  newProject(words: string, make: boolean): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }>
   /** What fills the drives. Answers from what is known; looking goes on in the background ('storage' events). */
   storageView(again?: boolean): Promise<import('./disk-map').DiskView>
   /** The line for the sidebar while a drive is short, else null. Starts nothing. */

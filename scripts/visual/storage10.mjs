@@ -31,6 +31,38 @@ const start = async () => {
   await until(() => document.querySelector('[data-storage-notice]'), 'the line is there')
   return document.querySelector('[data-storage-notice]').textContent
 }
+/** The message is written first, then the folder is chosen: named after it, beside the others. */
+const project = async (press) => {
+  const menu = async () => {
+    const t = [...document.querySelectorAll('button')].find((b) => /^Working in /.test(b.getAttribute('aria-label') || ''))
+    t.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+    await until(() => document.querySelector('[role=menu]'), 'the menu')
+    await nap(500)
+    return [...document.querySelectorAll('[role=menuitem]')]
+  }
+  if (!press) {
+    const none = (await menu()).find((x) => /^New project/.test(x.textContent))
+    need(none?.hasAttribute('data-disabled') && /Write what it is first/.test(none.textContent), 'without words it says what it needs')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await until(() => !document.querySelector('[role=menu]'), 'closed')
+    const box = document.querySelector('textarea')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Make a one-page website for a small flower shop: what it sells, three prices, the opening hours.')
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    await nap(900)
+    return (await menu()).map((x) => x.textContent).join(' | ')
+  }
+  const it = [...document.querySelectorAll('[role=menuitem]')].find((x) => /^New project/.test(x.textContent))
+  need(/flower-shop-website/.test(it.textContent), 'the folder is named before it is made')
+  it.click()
+  await until(() => /flower-shop-website/.test([...document.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') || '').join()), 'the chat works in the new folder')
+  need(/flower shop/.test(document.querySelector('textarea').value), 'the message came along')
+  const again = (await menu()).find((x) => /^The folder it has/.test(x.textContent))
+  need(again, 'asked again it is the folder it has')
+  const said = again.textContent
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await nap(400)
+  return said
+}
 const open = async () => {
   button(/Make room/, document.querySelector('[data-storage-notice]')).click()
   await until(() => page()?.querySelector('ul'), 'the page opens from the line')
@@ -39,6 +71,16 @@ const open = async () => {
   need(!nameless.length, 'everything that can be used has a name')
   const names = [...page().querySelectorAll('button[aria-label],[role=switch]')].map((b) => b.getAttribute('aria-label'))
   need(new Set(names).size === names.length, 'and no two have the same one')
+  const box = document.querySelector('input[aria-label="Search settings"]')
+  const ask = (q) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, q); box.dispatchEvent(new Event('input', { bubbles: true })) }
+  for (const q of ['disk', 'cache', 'free space', 'recycle bin']) { ask(q); await until(() => page(), `searching for ${q} finds the page`) }
+  ask('bluebird')
+  await until(() => !page(), 'and something else does not')
+  ask('')
+  await nap(300)
+  const nav = [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim().startsWith('On this computer'))
+  nav.click()
+  await until(() => page(), 'back on the page')
   return lead()
 }
 /** Every press, and what the page says after it. */
@@ -80,6 +122,8 @@ const steps = [
   { size: [1440, 960], theme: 'light', wait: 1500 },
   { js: js(start), wait: 300, shot: 'line-light-1440.png' },
   { theme: 'dark', wait: 400, shot: 'line-dark-1440.png' },
+  { theme: 'light', wait: 300, js: js(project, false), shot: 'project-light-1440.png' },
+  { js: js(project, true) },
   { theme: 'light', js: js(open), shot: 'page-light-1440.png' },
   { size: [1040, 760], theme: 'dark', wait: 400, js: js(press), shot: 'after-dark-1040.png' },
   { js: js(wide) },

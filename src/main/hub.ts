@@ -176,6 +176,7 @@ import type { EngineHost } from './engine/part'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { FullNotes } from './storage/hold'
+import { projectNameOf } from '@shared/storage'
 import { Storage, type StorageHost } from './storage/storage'
 import { DiskMap, type MapHost } from './storage/map'
 import { newFolderTool } from './storage/tool'
@@ -9919,6 +9920,8 @@ ${task.brief}`.slice(0, 3000)
     return (this.storageOf ??= new Storage({
       dataDir: this.host.dataDir,
       demo: this.host.demo,
+      // The demo makes its projects in a home of its own.
+      ...(this.host.demo ? { home: homeToList(true, this.dataDir, os.homedir()) } : {}),
       owner: ({ chatId, taskId }) => {
         const chat = chatId ? this.chats.get(chatId) : undefined
         if (!chat) return 'ended'
@@ -9936,6 +9939,11 @@ ${task.brief}`.slice(0, 3000)
       changed: () => this.emit({ type: 'storage' }),
       ...this.storageWith,
     }))
+  }
+  /** A new project gets its folder from the first words about it. */
+  async newProject(words: string, make: boolean): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }> {
+    const name = projectNameOf(words.slice(0, 4000))
+    return name ? this.storage.project({ name, look: !make, draft: true }) : { ok: false, why: 'Write what it is about first.' }
   }
   /** What fills the drives, and the presses that make room (src/main/storage/map.ts). */
   get disk(): DiskMap {

@@ -161,6 +161,21 @@ export function tidyName(text: string, otherwise = 'work'): string {
   return !name || RESERVED.test(name) ? otherwise : name
 }
 
+/** What people begin a wish with, and what says nothing about the thing itself. */
+const WISH = new Set(['i', 'me', 'we', 'us', 'it', 'is', 'this', 'that', 'can', 'could', 'would', 'should', 'you', 'want', 'need', 'like', 'let', 'lets', 'help', 'now', 'just', 'make', 'build', 'create', 'write', 'design', 'develop', 'program', 'code', 'start', 'set', 'up', 'add', 'give', 'some', 'small', 'simple', 'little', 'quick', 'nice', 'good', 'great', 'beautiful', 'modern', 'complete', 'full', 'project', 'one', 'page', 'from', 'scratch', 'opening', 'local', 'what', 'how', 'who', 'where', 'when', 'adds', 'shows', 'does', 'has', 'mach', 'mir', 'eine', 'einen', 'ein', 'erstelle', 'bitte', 'kleine', 'kleinen', 'napravi', 'mi', 'jednu', 'jedan', 'malu', 'mali', 'molim'])
+
+/** A name for a project out of the first thing somebody says about it: "Make a one-page website for a small flower shop: …" → flower-shop-website. '' when it says nothing. */
+export function projectNameOf(text: string): string {
+  const first = text.replace(/\b(?:https?|file):\S+/gi, ' ').trim().split(/[\n:;!?]|[.,](?:\s|$)/).find((x) => /[\p{L}]{3}/u.test(x)) || ''
+  const said = (x = ''): string[] => x.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !WISH.has(w.toLowerCase()) && !FILLER.has(w.toLowerCase()) && tidyName(w, ''))
+  const [what, ...whom] = first.split(/\s(?:for|für|fur|za|about|that|which|with)\s/i)
+  const thing = said(what)
+  const of = said(whom[0])
+  // "a website for a flower shop" is called flower shop website.
+  const words = of.length && thing.length ? [...of.slice(0, 3), thing[thing.length - 1]] : (thing.length ? thing : of).slice(0, 4)
+  return words.length ? tidyName(words.join(' '), '') : ''
+}
+
 /** The folder a project of this name has already, out of the known ones (the most recent first). */
 export function homeIn(name: string, folders: readonly string[]): string | null {
   const key = (x: string): string => tidyName(x, '').split('-').filter(Boolean).sort().join('-')

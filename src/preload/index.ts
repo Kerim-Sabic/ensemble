@@ -219,6 +219,7 @@ const METHODS = [
   'worktreeLoss',
   'worktreeDiscard',
   'worktreeSummary',
+  'newProject',
   'storageView',
   'storageLine',
   'storageClean',

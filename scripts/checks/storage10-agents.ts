@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { CodexWire } from '../../src/main/providers/codex-wire'
 import { tempRoots } from '../../src/main/providers/claude-output'
+import { projectNameOf } from '../../src/shared/storage'
 import { FullNotes, holdBack, writesMuch } from '../../src/main/storage/hold'
 import { seePart, withTemp } from '../../src/main/storage/temp'
 import { newFolderTool } from '../../src/main/storage/tool'
@@ -280,6 +281,16 @@ export async function holding(c: Ctx): Promise<void> {
 
 export async function folders(c: Ctx): Promise<void> {
   const { check, same } = c
+  same('a wish becomes a name a person would give', [
+    'Make a one-page website for a small flower shop: what it sells, three prices, the opening hours.',
+    'Write a one-page plan for opening a weekend market stall: what to do first',
+    'Make a spreadsheet that adds up what a household spends in a month',
+    'can you build me a chess clock app',
+    'Napravi mi web stranicu za cvjećaru',
+    'Fix the login',
+    'https://example.com/a?b=c',
+    '???', '', 'please make it',
+  ].map(projectNameOf), ['flower-shop-website', 'weekend-market-stall-plan', 'household-spends-month-spreadsheet', 'chess-clock-app', 'cvjecaru-stranicu', 'fix-login', '', '', '', ''])
   const root = yard('folders')
   const home = path.join(root, 'home')
   const clock = start()
@@ -299,6 +310,19 @@ export async function folders(c: Ctx): Promise<void> {
     const both = await Promise.all([s.project({ name: 'chess club' }), s.project({ name: 'Chess Club' }), s.project({ name: 'club chess' })])
     same('three agents at once get one folder', [new Set(both.map((x) => x.ok && x.dir)).size, both.filter((x) => x.ok && !x.existed).length], [1, 1])
     same('names that say nothing, or that Windows keeps for itself, get a plain one', [path.basename((await s.project({ name: 'new folder (2)' }) as { dir: string }).dir), path.basename((await s.project({ name: '..\\..\\con' }) as { dir: string }).dir)], ['2', 'project'])
+    // From the menu on a new chat: named first, made on the press, and gone again when nobody ever used it.
+    const seen = await s.project({ name: 'paper planes', look: true, draft: true })
+    same('looking makes nothing', [seen, fs.existsSync(at('work', 'paper-planes'))], [{ ok: true, dir: at('work', 'paper-planes'), existed: false }, false])
+    for (const name of ['paper planes', 'kite plans', 'boat plans']) await s.project({ name, draft: true })
+    put(at('work', 'kite-plans'), 'notes.txt', 'x')
+    known.push(at('work', 'boat-plans'))
+    await s.tick()
+    check('it stays the first day', fs.existsSync(at('work', 'paper-planes')))
+    const today = s.now
+    s.now = () => today() + 25 * HOUR
+    await s.tick()
+    s.now = today
+    same('after a day only the empty one that no chat works in is gone', ['paper-planes', 'kite-plans', 'boat-plans'].map((x) => fs.existsSync(at('work', x))), [false, true, true])
     const tool = newFolderTool(() => s, () => ({ chatId: 'chat' }))
     check('the tool says what is there already', /^This project has a folder already: .*shop\nWork there\./.test(String(await tool.run({ kind: 'project', name: 'shop' }))))
     check('and gives a place for big things that ends by itself', /^Made: .*film-export\nIt is deleted by itself about 3 days after/m.test(String(await tool.run({ kind: 'big', name: 'film export', mb: 100 }))))

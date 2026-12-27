@@ -89,7 +89,7 @@ interface Entry { id: string; dir: string; name: string; kind: 'temporary' | 'bi
 interface Left { dir: string; mark: string; aged?: number; trusted?: number }
 /** What a clean-up of its own came to. */
 export interface Did { at: number; bytes: number; words: string }
-interface Saved { did?: Did[]; v: 1; clock?: Counted; date?: Believed; desk: Entry[]; left: Left[]; moves: Carry[]; files?: FileCarry[]; areas: string[] }
+interface Saved { did?: Did[]; v: 1; clock?: Counted; date?: Believed; desk: Entry[]; left: Left[]; moves: Carry[]; files?: FileCarry[]; begun?: { dir: string; at: number }[]; areas: string[] }
 
 const list = <T>(x: unknown, ok: (v: T) => boolean): T[] => (Array.isArray(x) ? (x as T[]).filter((v) => !!v && ok(v)) : [])
 /** The answer, or null once it is late: what goes on by itself is not waited for. */
@@ -137,6 +137,7 @@ export class Storage {
       moves: list<Carry>(raw.moves, (m) => [m.key, m.from, m.to].every((x) => typeof x === 'string')),
       areas: list<string>(raw.areas, (a) => typeof a === 'string'),
       did: list<Did>(raw.did, (d) => [d.at, d.bytes].every(Number.isFinite) && typeof d.words === 'string'),
+      begun: list<{ dir: string; at: number }>(raw.begun, (b) => typeof b.dir === 'string' && Number.isFinite(b.at)),
       files: list<FileCarry>(raw.files, (m) => [m.key, m.from, m.to].every((x) => typeof x === 'string')),
     }
   }
@@ -754,7 +755,8 @@ export class Storage {
   }
 
   /** The folder of a project: the one it has, or a new one beside the person's others. Never a second. */
-  project(ask: { name: string; bytes?: number }): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }> {
+  /** `look`: only say which folder it would be. `draft`: nothing is in it yet; should nobody ever use it, it goes again. */
+  project(ask: { name: string; bytes?: number; look?: boolean; draft?: boolean }): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }> {
     // One at a time: two that ask for the same project get the same folder.
     const mine = this.making.then(async () => {
       try {
@@ -762,12 +764,17 @@ export class Storage {
         const home = await projectsHome(known, this.host.home)
         const have = await existing(ask.name, known, home)
         if (have) return { ok: true as const, dir: have, existed: true }
+        const dir = path.join(home, await inStyle(ask.name, home))
+        if (ask.look) return { ok: true as const, dir, existed: false }
         const room = await this.room({ at: home, bytes: ask.bytes || 0, what: `the project “${ask.name.slice(0, 60)}”` })
         if (!room.ok) return room
         room.done()
-        const dir = path.join(home, await inStyle(ask.name, home))
         await fsp.mkdir(home, { recursive: true })
         await fsp.mkdir(dir)
+        if (ask.draft) {
+          this.saved.begun = [...(this.saved.begun || []), { dir, at: this.now() }].slice(-50)
+          this.save()
+        }
         return { ok: true as const, dir, existed: false }
       } catch (e) {
         return { ok: false as const, why: `No folder could be made for it: ${(e as Error).message}` }
@@ -777,6 +784,27 @@ export class Storage {
     return mine
   }
   private making: Promise<unknown> = Promise.resolve()
+  /** Project folders that were made for a message nobody sent: gone after a day, and only when nothing is in them. */
+  private async unused(): Promise<void> {
+    const begun = this.saved.begun || []
+    if (!begun.length) return
+    const used = new Set(this.host.folders().map((f) => finish(path.resolve(f))))
+    const left = []
+    for (const b of begun) {
+      if (used.has(finish(b.dir))) continue
+      if (this.now() - b.at < DAY) {
+        left.push(b)
+        continue
+      }
+      // Removes an empty folder and nothing else.
+      const st = await fsp.lstat(b.dir).catch(() => null)
+      if (st?.isDirectory() && !st.isSymbolicLink()) await fsp.rmdir(b.dir).catch(() => undefined)
+    }
+    if (left.length !== begun.length) {
+      this.saved.begun = left
+      this.save()
+    }
+  }
 
   async place(ask: PlaceAsk): Promise<Placed> {
     const bytes = Math.max(0, ask.bytes || 0)
@@ -985,6 +1013,7 @@ export class Storage {
       if (after && ['tight', 'full'].includes(this.level(at)) && was !== is && !(was === 'full' && is === 'tight')) this.host.toast('warn', tightWords(at, after.free, rate, after.size) + (await this.writerWords()))
     }
     await this.alone(() => this.temporary())
+    await this.unused()
     if (!busy) await this.alone(() => this.look())
     if (this.level(this.host.dataDir) === 'ok' && !this.host.demo) await this.reserve.make()
     await this.host.after?.([...this.levels.values()].some((l) => l === 'tight' || l === 'full'))

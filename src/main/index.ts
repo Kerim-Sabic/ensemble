@@ -966,6 +966,7 @@ function registerIpc(): void {
     worktreeLoss: (chatId: string, taskId: string) => hub.worktreeLoss(String(chatId), String(taskId)),
     worktreeDiscard: (chatId: string, taskId: string, stamp?: string) => hub.worktreeDiscard(String(chatId), String(taskId), typeof stamp === 'string' ? stamp : undefined),
     worktreeSummary: () => hub.worktreeSummary(),
+    newProject: (words: string, make: boolean) => hub.newProject(String(words), make === true),
     storageView: (again?: boolean) => hub.disk.view(again === true),
     storageLine: async () => hub.disk.line(),
     storageClean: (id: string) => hub.disk.clean(String(id)),
