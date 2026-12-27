@@ -12,7 +12,7 @@ const DAMAGED = 'A part of this job’s record could not be read. Look at what i
 
 export type Moved = { ok: true; job: Job } | { ok: false; why: string }
 /** Fields anyone may write. State, rights and what a job belongs to have calls of their own. */
-export type JobPatch = Partial<Pick<Job, 'title' | 'cause' | 'away' | 'limits' | 'points' | 'parts' | 'asides' | 'result' | 'starts' | 'did' | 'log'>>
+export type JobPatch = Partial<Pick<Job, 'title' | 'cause' | 'away' | 'limits' | 'points' | 'parts' | 'asides' | 'result' | 'starts' | 'did' | 'log' | 'spare'>>
 
 const logged = (job: Job, text: string): NonNullable<Job['log']> => [...(job.log || []).slice(-59), { at: Date.now(), text }]
 
@@ -144,10 +144,14 @@ export class Jobs {
     }
   }
 
-  /** Writes fields that are nobody's decision. A job that is over does not change any more. */
+  /**
+   * Writes fields that are nobody's decision. A job that is over does not change any more, but for one thing: what
+   * still waited for the person when they took it stays theirs to answer.
+   */
   set(id: string, patch: JobPatch): Moved {
     const job = this.get(id)
-    if (job && isOver(job.state)) return { ok: false, why: refusal(job.state, 'working', 'engine')! }
+    const answers = job?.state === 'taken' && Object.keys(patch).every((k) => k === 'asides' || k === 'log')
+    if (job && isOver(job.state) && !answers) return { ok: false, why: refusal(job.state, 'working', 'engine')! }
     return this.write(id, patch)
   }
 
@@ -160,11 +164,11 @@ export class Jobs {
   }
 
   /** Every change of state but Stop goes through here. `open`: what is still under way, needed for 'ready'. */
-  go(id: string, to: Exclude<JobState, 'stopped'>, who: Mover, more: { why?: string; waiting?: Waits; open?: { tasks: number; runs: number; repairs?: boolean } } = {}): Moved {
+  go(id: string, to: Exclude<JobState, 'stopped'>, who: Mover, more: { why?: string; rest?: true; waiting?: Waits; open?: { tasks: number; runs: number; repairs?: boolean } } = {}): Moved {
     const job = this.get(id)
     if (!job) return { ok: false, why: 'There is no such job.' }
     if (job.state === to && to !== 'waiting') return { ok: true, job }
-    const no = refusal(job.state, to, who)
+    const no = refusal(job.state, to, who, job.rest)
     if (no) return { ok: false, why: no }
     if (to === 'waiting' && !more.waiting) return { ok: false, why: 'Say what it waits for.' }
     if (to === 'ready') {
@@ -175,6 +179,7 @@ export class Jobs {
       state: to,
       waiting: to === 'waiting' ? more.waiting : undefined,
       why: to === 'paused' ? more.why : undefined,
+      rest: to === 'paused' ? more.rest : undefined,
       ...(isOver(to) ? { endedAt: Date.now() } : {}),
     })
   }

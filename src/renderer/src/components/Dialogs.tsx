@@ -11,6 +11,7 @@ import { isBusy, leadOf, useStore } from '@/store'
 import { useWhile } from '@/lib/while'
 import { prettyModel, api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
+import { WishSwitch } from './wishes/WishSwitch'
 import { openWork } from './live/open'
 import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
@@ -99,7 +100,9 @@ function LearnedRow() {
   const run = useStore((s) => s.run)
   const [list, setList] = useState<ModelRecord[]>([])
   const [timed, setTimed] = useState(0)
+  const [ways, setWays] = useState<{ id: string; text: string }[]>([])
   useEffect(() => {
+    if (open) void api.tuned().then(setWays, () => undefined)
     if (open) void api.learning().then(setList, () => undefined)
     if (open) void api.paceKnown().then(setTimed, () => undefined)
   }, [open])
@@ -109,18 +112,30 @@ function LearnedRow() {
       <div className="flex items-baseline gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium">What it has learned</div>
-          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one. How long work takes is kept too, as numbers and never its words, so a new request can say how long it will take{timed ? ` (${timed} ${timed === 1 ? 'job' : 'jobs'} so far)` : ''}.</div>
+          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one. Whether several agents or a checker pay is measured in each job, kind by kind. How long work takes is kept too, as numbers and never its words, so a new request can say how long it will take{timed ? ` (${timed} ${timed === 1 ? 'job' : 'jobs'} so far)` : ''}.</div>
         </div>
-        {(rows.length > 0 || timed > 0) && (
+        {(rows.length > 0 || timed > 0 || ways.length > 0) && (
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void run(api.resetLearning()).then(() => { setList([]); setTimed(0) })}
+            onClick={() => void run(api.resetLearning()).then(() => { setList([]); setTimed(0); setWays([]) })}
           >
             Start over
           </Button>
         )}
       </div>
+      {ways.length > 0 && (
+        <ul data-tuned aria-label="How it works for you now" className="mt-2.5 divide-y divide-line rounded-[11px] px-3 shadow-[inset_0_0_0_1px_var(--line)]">
+          {ways.map((w) => (
+            <li key={w.id} className="flex items-center gap-3 py-2 text-[12.5px] leading-snug">
+              <span className="min-w-0 flex-1 text-ink-2">{w.text}</span>
+              <Button size="sm" variant="ghost" aria-label={`Forget this: ${w.text}`} onClick={() => void run(api.forgetTuned(w.id)).then(() => setWays((l) => l.filter((x) => x.id !== w.id)))}>
+                Forget this
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {rows.length ? (
         <div className="mt-2.5 divide-y divide-line rounded-[11px] px-3 shadow-[inset_0_0_0_1px_var(--line)]">
           {rows.map((r) => {
@@ -150,7 +165,7 @@ function LearnedRow() {
             )
           })}
         </div>
-      ) : (
+      ) : ways.length ? null : (
         <div className="mt-2 text-[12px] text-ink-4">Nothing yet. It fills in as the team finishes tasks.</div>
       )}
     </div>
@@ -796,6 +811,9 @@ export function SettingsDialog() {
               >
                 <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
               </SRow>
+              <SRow label="When there is room" hint="Your list of what can wait, done with allowance that would run out unused.">
+                <WishSwitch />
+              </SRow>
               <SRow
                 label="Saving allowance"
                 hint={
@@ -1366,6 +1384,9 @@ export function Palette() {
               </Command.Item>
               <Command.Item className={itemClass} value="while you were away what happened overnight finished night summary" onSelect={go(openAway)}>
                 <MoonStar /> While you were away
+              </Command.Item>
+              <Command.Item className={itemClass} value="when there is room later list wishes can wait unused allowance expires runs out overnight" onSelect={() => setModal({ kind: 'wishes' })}>
+                <Moon /> When there is room
               </Command.Item>
               <Command.Item className={itemClass} value="going out tray outbox send mail post publish waiting approve" onSelect={() => setModal({ kind: 'outbox' })}>
                 <ArrowUpFromLine /> Going out

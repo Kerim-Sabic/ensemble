@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { reachLine, reachOf, reachRefused, type Reach, type ReachFacts } from '@shared/reach'
 import { changedBy, type WayBack } from '@shared/safe'
 import type { BeforeAnswer, BeforeCall, PermissionAsk, RuntimeHost, TeamTool } from '../providers/types'
-import { realPath } from '../guard'
+import { realPath, shareOf } from '../guard'
 import { inGit, MAX_FILE, PLAIN_BYTES, PLAIN_FILES, refused } from '../undo/take'
 import type { KeptCopies } from './kept'
 import { here, holds, lies, samePlace, tempFolders } from './lies'
@@ -157,6 +157,12 @@ export class SafeGuard {
     return out.filter(Boolean)
   }
 
+  /** On another computer, and not where the person has this chat work: nothing there is looked at before they said yes (shareOf). */
+  private elsewhere(p: { cwd: string; own: string[] }, file: string): boolean {
+    const share = shareOf(file)
+    return !!share && ![p.cwd, ...p.own].some((d) => shareOf(d) === share)
+  }
+
   private facts(chatId: string, cwd: string, back: boolean, touched: string[], silent: string[] = []): ReachFacts {
     const p = this.own(chatId)!
     let steps: string[] | undefined
@@ -166,13 +172,9 @@ export class SafeGuard {
       if (name.length < 3 || !said(name)) return false
       try { return fs.lstatSync(full).birthtimeMs >= p.since } catch { return false }
     }
-    // Another computer is not even looked at: that alone would show it who is signed in here.
-    const far = (file: string): boolean => {
-      const root = path.parse(path.resolve(file)).root.toLowerCase()
-      return silent.includes(root) || (/^[\\/]{2}/.test(root) && root !== path.parse(path.resolve(p.cwd)).root.toLowerCase())
-    }
+    const far = (file: string): boolean => silent.includes(path.parse(path.resolve(file)).root.toLowerCase()) || this.elsewhere(p, file)
     return {
-      ...here(), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.temp, lies: this.lies,
+      ...here(), real: (file) => (this.elsewhere(p, file) ? path.resolve(file) : realPath(file)), cwd, own: p.own, home: this.host.home || os.homedir(), temp: this.temp, lies: this.lies,
       asked: this.host.asked(chatId), back, keep: this.host.keep(),
       // There since this chat began, and named by a step of it: the job made it.
       made: (full) => {
@@ -255,13 +257,26 @@ export class SafeGuard {
     if (!edits.length && !command) return null
     const cwd = path.resolve(place.cwd, call.cwd || '.')
     const { back } = await this.wayBack(place.cwd)
-    const touched: string[] = edits.map((f) => realPath(path.resolve(cwd, f)))
+    const touched: string[] = edits.map((f) => path.resolve(cwd, f)).map((f) => (this.elsewhere(place, f) ? f : realPath(f)))
     const facts = this.facts(who.chatId, cwd, back, touched, command ? await this.silent(command) : [])
     const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
     let asked: true | undefined
     if (list.length) {
       const no = await this.person(who, call, command, cwd, list)
       if (no) return { no }
+      asked = true
+    }
+    // What is written on another computer has left this one. A place the person named themselves needs no question.
+    const strange = asked ? [] : [...new Set(touched.filter((f) => this.elsewhere(place, f)).map((f) => path.resolve(f)))]
+    const said = strange.length ? this.host.asked(who.chatId).toLowerCase().replace(/\\/g, '/') : ''
+    const unsaid = strange.filter((f) => !said.split(shareOf(f).slice(0, -1)).slice(1).some((rest) => !/^[\w$.-]/.test(rest)))
+    if (unsaid.length) {
+      const what = unsaid.length === 1 ? unsaid[0] : `${unsaid.length} files, such as ${unsaid[0]}`
+      const r = await this.host.ask(who, {
+        toolName: call.tool, title: `${who.name} wants to write ${what}, on another computer`, detail: 'What is written there leaves this computer.',
+        input: call.input, canRemember: false, personOnly: true, signal: call.signal,
+      })
+      if (r.decision === 'deny') return { no: `Not done. ${unsaid[0]} is on another computer${r.left ? `. ${r.note || ''}`.trimEnd() : `, and the person did not want it written there${r.note ? `. They said: ${r.note}` : ''}.`} Work in this chat’s folder, or say in your report what should go there.` }
       asked = true
     }
     const { left } = this.host.kept.take(who.chatId, touched.filter((f) => !f.includes('\u0001') && !(command && facts.made!(f)) && this.bare(who.chatId, f, back)))

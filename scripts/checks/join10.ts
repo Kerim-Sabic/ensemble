@@ -371,6 +371,8 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   const plain = path.join(root, 'no-git')
   fs.mkdirSync(plain, { recursive: true })
   const other = hub.createChat({ cwd: plain, title: 'Without git' })
+  // Taking turns is what is left where a folder gives no copies (nogit10 has the rest): switched off here.
+  hub.setChatWorktrees(other.id, false)
   for (let n = 0; n < 4; n++) hub['assign'](other, hub['lead'](other)!, { to: matesOf(hub, other)[n % mates.length].name, title: `Build page ${n}`, brief: 'Build the code of the page.' })
   hub['assign'](other, hub['lead'](other)!, { to: mates[0].name, title: 'Research prices', brief: 'Research what others charge.' })
   await c.until('all are done', () => hub.tasksOf(other.id).length === 5 && hub.tasksOf(other.id).every((t) => t.status === 'done'), 30_000)
@@ -378,6 +380,7 @@ async function stopAndTurns(c: Ctx): Promise<void> {
 
   // A part that hands out pieces of its own waits for them, so they must not wait for it: else nobody ever goes on.
   const deep = hub.createChat({ cwd: plain, title: 'Pieces of a part' })
+  hub.setChatWorktrees(deep.id, false)
   const [north] = matesOf(hub, deep)
   most = 0
   hub['assign'](deep, hub['lead'](deep)!, { to: north.name, title: 'Build the region', brief: 'Build the code of the region.' })
@@ -386,6 +389,7 @@ async function stopAndTurns(c: Ctx): Promise<void> {
 
   // Briefs that name files of their own go side by side in the one folder; who shares a file with somebody waits, and holds up nobody behind.
   const side = hub.createChat({ cwd: plain, title: 'Files of their own' })
+  hub.setChatWorktrees(side.id, false)
   const [m1, m2, m3] = matesOf(hub, side)
   const give = (to: Account, title: string, brief: string): unknown => hub['assign'](side, hub['lead'](side)!, { to: to.name, title, brief })
   beside.length = 0

@@ -222,6 +222,7 @@ export class Engine {
     try {
       if (o.full) throw new NoWayBack(NO_ROOM)
       open.picture = await this.picture(o.root, o.at)
+      this.ours(o, open.picture)
     } catch (e) {
       if (!(e instanceof NoWayBack)) throw e
       open.why = this.warming.has(o.root) ? READING : e.message
@@ -230,6 +231,17 @@ export class Engine {
     this.store.write(openName(o.chatId), open)
     // Read once in the background, so the next request has its way back; not again after it has been read whole.
     if (warm) this.warm(o.root)
+  }
+
+  /** What the app itself brought in right before is no riddle, however short ago that was: it is as that record left it. */
+  private ours(o: Opening, picture: Picture): void {
+    const last = this.recs(o.chatId).at(-1)
+    if (!last?.task || last.root !== o.root) return
+    for (const f of last.files) {
+      const is = picture.files[f.path]
+      if (is?.unsure && f.a?.id === is.id) is.unsure = undefined
+      if (!is && !f.a) picture.gone = picture.gone.filter((g) => g !== f.path)
+    }
   }
 
   async close(c: Closing): Promise<UndoRequest[]> {
