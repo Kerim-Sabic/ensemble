@@ -6,6 +6,7 @@ import { videoFailure, videoReceipt, videoToolInput, videoToolKind } from '@shar
 import { isLimitText } from '@shared/limits'
 import { LIVE_CHARS, lineCount, liveTail } from '@shared/live'
 import { IMAGE_EXT } from '@shared/tools'
+import { HAND_BACK_WORDS, summaryPoint } from '../saver/codex'
 import { clip, uid } from '../util'
 import {
   allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions,
@@ -125,6 +126,10 @@ export class CodexLiveRuntime implements AgentRuntime {
   private threadId: string | null
   /** The conversation the running program has open. */
   private openId: string | null = null
+  /** The conversation at the last look of the model, in tokens. */
+  private size = 0
+  /** The same when a summary began. */
+  private before = 0
   /** The conversation has been spoken in, so a briefing given now replaces an earlier one. */
   private spoken: boolean
   private wire: CodexWire | null = null
@@ -280,6 +285,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       : { type: 'workspaceWrite', writableRoots: writable, networkAccess: t.networkAccessEnabled === true, excludeTmpdirEnvVar: !!set?.exclude_tmpdir_env_var, excludeSlashTmp: !!set?.exclude_slash_tmp }
     const config = {
       ...codexConfig({ ...codexSocialBlocks(o), ...codexServers(o) }),
+      ...(o.saver ? summaryPoint(codexHome(o.configDir)) : {}),
       web_search: o.side && !o.side.web ? 'disabled' : t.webSearchMode,
       // This program runs a tool of an outside service without asking, and cannot tell reading from writing: a question on
       // the side gets none of them.
@@ -579,6 +585,7 @@ export class CodexLiveRuntime implements AgentRuntime {
         work.total = u.total
         if (this.o.side) work.base ??= less(u.total, u.last)
         for (const s of work.steers) if (s.written) s.read = true
+        if (u.last?.totalTokens) this.size = u.last.totalTokens
         if (u.last?.totalTokens && u.modelContextWindow) this.emit({ type: 'context', used: u.last.totalTokens, max: u.modelContextWindow })
         return
       }
@@ -719,8 +726,25 @@ export class CodexLiveRuntime implements AgentRuntime {
         return
       }
       case 'contextCompaction':
+        // Its size is counted anew before the summary is reported as done.
+        if (!done) this.before = this.size
         if (!done) this.emit({ type: 'status', text: 'Tidying up the conversation' })
+        else this.shortened(work)
         return
+    }
+  }
+
+  /** The conversation was summarised: what must not be lost goes back in at once, from the app's own record. */
+  private shortened(work: Work): void {
+    const { wire, openId: threadId, o } = this
+    if (!o.saver) return
+    if (this.before) this.emit({ type: 'summarised', trigger: 'auto', pre: this.before, ...(this.size && this.size < this.before ? { post: this.size } : {}) })
+    try {
+      const notes = o.saver.handBack()
+      // It is not the person's message and needs no answer of its own: when the reply is just ending, it is let go.
+      if (notes && wire && work.turnId && !this.interrupted) void wire.call('turn/steer', { threadId, expectedTurnId: work.turnId, clientUserMessageId: uid('n'), input: this.inputs(`${HAND_BACK_WORDS}\n\n${notes}`, undefined) }, CodexLiveRuntime.openMs).catch(() => undefined)
+    } catch {
+      /* The summary alone, as before. */
     }
   }
 

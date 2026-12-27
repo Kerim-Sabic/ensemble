@@ -2470,8 +2470,8 @@ export class Hub implements SessionHost {
     const briefed = kept?.providerSessionId ? kept.brief === brief : undefined
     // One started while the person types has been told nothing yet: that counts once a message goes (session.dispatch).
     if (!session.startsAhead && !passing) this.briefed(session)
-    // Long output in short form and what matters handed back after a summary: a Claude agent at real work.
-    const saver = account.provider === 'claude' && !this.host.demo && !group && !textOnly && !process.env.ENSEMBLE_NO_SAVER && !this.guard.unattended(chat) ? this.saver.hostFor(chat.id, account.id, () => this.recordOf(session)) : undefined
+    // Long output in short form (Claude) and what matters handed back after a summary (both): an agent at real work.
+    const saver = (account.provider === 'claude' || account.provider === 'chatgpt') && !this.host.demo && !group && !textOnly && !process.env.ENSEMBLE_NO_SAVER && !this.guard.unattended(chat) ? this.saver.hostFor(chat.id, account.id, () => this.recordOf(session)) : undefined
     const options = {
       account,
       configDir: account.configDir,
@@ -2483,7 +2483,7 @@ export class Hub implements SessionHost {
       speed,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
-      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account), ...(saver ? [saver.folder] : [])],
+      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account), ...(saver && account.provider === 'claude' ? [saver.folder] : [])],
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,

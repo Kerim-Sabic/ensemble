@@ -81,7 +81,7 @@ export function notesFrom(i: NotesInput): Notes {
     if (it.kind === 'assistant' && it.text.trim()) last = it.text.trim()
     if (it.kind !== 'tool' || it.parentId || it.status === 'running') continue
     const bad = it.status === 'error'
-    if (it.name === 'TodoWrite') {
+    if (it.name === 'TodoWrite' || it.name === 'Todo') {
       const todos = (it.input as { todos?: { content?: string; status?: string }[] } | undefined)?.todos
       if (Array.isArray(todos)) open = todos.filter((t) => t?.content && t.status !== 'completed').map((t) => one(t.content!, 160))
       continue
