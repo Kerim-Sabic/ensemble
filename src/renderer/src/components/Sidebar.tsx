@@ -186,7 +186,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, one, 
         {line && !one && <span aria-hidden className="max-w-[45%] shrink-0 truncate text-[11.5px] leading-[18px] text-ink-4">{folderLabel(chat.cwd, home)}</span>}
       </div>
       <div className={cn('flex items-center text-[11.5px] text-ink-3', line ? 'absolute top-0 right-3 h-full' : 'min-h-5 gap-2')}>
-        {!line && <span className="min-w-0 flex-1 truncate">{one ? '' : folderLabel(chat.cwd, home)}</span>}
+        {!line && !one && <span className="min-w-0 flex-1 truncate">{folderLabel(chat.cwd, home)}</span>}
         {!renaming && (
           <span className="flex shrink-0 items-center gap-1.5">
             {/* One thing, the one most worth knowing: it needs you, who is working, a new result, what runs by itself, or when. Never two. */}

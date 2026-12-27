@@ -24,8 +24,8 @@ export function releaseMedia(el: HTMLMediaElement): void {
 const clock = (s: number): string => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00')
 
 /** A compact player for a sound: play and pause, where it is, how long it is. */
-/** `label` empty: its name stands right above it already. */
-export const AudioPlayer = memo(function AudioPlayer({ path, label, compact }: { path: string; label?: string; compact?: boolean }) {
+/** `bare`: its name stands right beside it already, so it is one line. */
+export const AudioPlayer = memo(function AudioPlayer({ path, label, compact, bare }: { path: string; label?: string; compact?: boolean; bare?: boolean }) {
   const el = useRef<HTMLAudioElement>(null)
   const [on, setOn] = useState(false)
   const [t, setT] = useState(0)
@@ -61,15 +61,15 @@ export const AudioPlayer = memo(function AudioPlayer({ path, label, compact }: {
         onLoadedMetadata={(e) => setLen(e.currentTarget.duration)}
         onError={() => setFailed(true)}
       />
-      <button onClick={toggle} aria-label={on ? 'Pause' : 'Play'} className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--a2,var(--ink))] text-white shadow-[0_1px_3px_rgba(0,0,0,0.2)] transition-transform hover:scale-105 active:scale-95">
+      <button onClick={toggle} aria-label={`${on ? 'Pause' : 'Play'} ${label || baseName(path)}`} className={cn('flex shrink-0', bare ? 'size-7' : 'size-8', ' items-center justify-center rounded-full bg-[var(--a2,var(--ink))] text-white shadow-[0_1px_3px_rgba(0,0,0,0.2)] transition-transform hover:scale-105 active:scale-95')}>
         {on ? <Pause className="size-3.5 fill-current" strokeWidth={0} /> : <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={0} />}
       </button>
-      <span className="min-w-0 flex-1">
+      <span className={cn('min-w-0 flex-1', bare && 'flex flex-row-reverse items-center gap-3')}>
         <span className="flex items-baseline gap-2 text-[12px]">
-          <span className="min-w-0 flex-1 truncate font-medium">{label ?? baseName(path)}</span>
+          {!bare && <span className="min-w-0 flex-1 truncate font-medium">{label || baseName(path)}</span>}
           <span className="tabular shrink-0 text-[11px] text-ink-3">{on || t ? `${clock(t)} / ` : ''}{clock(len)}</span>
         </span>
-        <span onClick={seek} className="mt-1.5 block h-[4px] cursor-pointer overflow-hidden rounded-full bg-line-2">
+        <span onClick={seek} className={cn('block h-[4px] cursor-pointer overflow-hidden rounded-full bg-line-2', bare ? 'min-w-0 flex-1' : 'mt-1.5')}>
           <span className="block h-full rounded-full bg-[var(--a2,var(--ink-2))] transition-[width] duration-200 ease-linear" style={{ width: `${len ? (t / len) * 100 : 0}%` }} />
         </span>
       </span>
@@ -118,9 +118,9 @@ export function Picture({ path, compact }: { path: string; compact?: boolean }) 
 }
 
 /** Whatever kind of media a file is, shown the right way. */
-export function MediaView({ path, compact, label }: { path: string; compact?: boolean; label?: string }) {
+export function MediaView({ path, compact, label, bare }: { path: string; compact?: boolean; label?: string; bare?: boolean }) {
   const k = mediaKind(path)
-  if (k === 'audio') return <AudioPlayer path={path} compact={compact} label={label} />
+  if (k === 'audio') return <AudioPlayer path={path} compact={compact} label={label} bare={bare} />
   if (k === 'video') return <VideoPlayer path={path} compact={compact} />
   if (k === 'image') return <Picture path={path} compact={compact} />
   return null
