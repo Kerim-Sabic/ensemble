@@ -200,6 +200,7 @@ const TEAM: Record<string, ToolClass> = {
   loop_start: 'persist',
   shared_memory_save: 'outward',
   shared_project_message: 'outward',
+  shared_work: 'outward',
   computer: 'never',
   // The person's own browser, with their sign-ins: not for a run nobody is watching.
   your_browser: 'never',
@@ -279,6 +280,11 @@ function sortTeam(name: string, i: Record<string, unknown>): Sorted {
   switch (name) {
     case 'shared_project_message':
       return { cls, summary: `Send the other person's team a message: "${short(i.text, 70)}"`, dest: "the other person's team" }
+    case 'shared_work':
+      // Reading brings another person's words; every other use is seen or received by them.
+      if (i.do === 'look' || i.do === 'clash') return { cls: 'untrusted', summary: i.do === 'look' ? 'See who does what in the shared project' : `See what the other person changed in ${short(i.file, 70)}`, untrusted: "another person's team", web: SHARED_GRANT }
+      if (i.do === 'solve') return { cls: 'store', summary: `Propose a version of ${short(i.file, 70)} that holds both sides`, dest: 'the shared project, on this computer' }
+      return { cls, summary: i.do === 'offer' ? `Hand files to the other person: "${short(i.title, 60)}"` : `Change the list of work the other person sees: "${short(i.part, 60)}"`, dest: "the other person's team" }
     case 'shared_memory_save':
       return { cls, summary: `Save a note the other person's team can read: "${short(i.title, 60)}"`, dest: "the other person's team" }
     case 'shared_memory_search':

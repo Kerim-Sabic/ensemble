@@ -96,6 +96,11 @@ export interface ChatShared {
   name: string
   people: string[]
   connected: boolean
+  /** A space on the project's own Git remote (src/shared/duo.ts), not a direct line. */
+  space?: true
+  /** In a space: who is here now, and how many finished pieces wait to be looked at. */
+  online?: string[]
+  arrived?: number
 }
 
 /** What the join code carries: everything the other computer needs to find this one and prove it was invited. */
@@ -138,32 +143,46 @@ function tag(text: string): string {
   return h.toString(36).padStart(7, '0')
 }
 
-/** One string that survives copy and paste: `ensemble-join:<base64url>.<check>`. */
-export function makeJoinCode(c: JoinCode): string {
-  const body = b64u.enc(JSON.stringify({ v: 1, p: c.p, n: c.n, a: c.a, s: c.s }))
-  return `${JOIN_PREFIX}${body}.${tag(body)}`
+/** One string that survives copy and paste: `ensemble-join:<base64url>.<check>`, and back. What it holds is read by whoever made it. */
+export const codeParts = {
+  make(value: Record<string, unknown>): string {
+    const body = b64u.enc(JSON.stringify(value))
+    return `${JOIN_PREFIX}${body}.${tag(body)}`
+  },
+  /** However it was pasted: spaces, line breaks, quotes around it. */
+  read(text: string): { ok: true; value: Record<string, unknown> } | { ok: false; reason: string } {
+    const clean = String(text || '')
+      .replace(/[\s"'`<>]+/g, '')
+      .trim()
+    const at = clean.toLowerCase().indexOf(JOIN_PREFIX)
+    if (at < 0) return { ok: false, reason: 'That is not a join code. It starts with "ensemble-join:".' }
+    const rest = clean.slice(at + JOIN_PREFIX.length)
+    const m = /^([A-Za-z0-9_-]{20,4000})\.([a-z0-9]{7})$/.exec(rest)
+    if (!m) return { ok: false, reason: 'The code is incomplete. Copy all of it, from "ensemble-join:" to the end.' }
+    if (tag(m[1]) !== m[2]) return { ok: false, reason: 'The code was changed on the way (a character is missing or different). Copy it again.' }
+    try {
+      const v: unknown = JSON.parse(b64u.dec(m[1]))
+      if (v && typeof v === 'object') return { ok: true, value: v as Record<string, unknown> }
+    } catch {
+      /* said below */
+    }
+    return { ok: false, reason: 'The code cannot be read. Copy it again.' }
+  },
 }
 
-/** Reads a join code however it was pasted (spaces, line breaks, quotes around it). Null with a reason when it is not one. */
+export function makeJoinCode(c: JoinCode): string {
+  return codeParts.make({ v: 1, p: c.p, n: c.n, a: c.a, s: c.s })
+}
+
+/** Reads a join code. Null with a reason when it is not one. */
 export function readJoinCode(text: string): { ok: true; code: JoinCode } | { ok: false; reason: string } {
-  const clean = String(text || '')
-    .replace(/[\s"'`<>]+/g, '')
-    .trim()
-  const at = clean.toLowerCase().indexOf(JOIN_PREFIX)
-  if (at < 0) return { ok: false, reason: 'That is not a join code. It starts with "ensemble-join:".' }
-  const rest = clean.slice(at + JOIN_PREFIX.length)
-  const m = /^([A-Za-z0-9_-]{20,4000})\.([a-z0-9]{7})$/.exec(rest)
-  if (!m) return { ok: false, reason: 'The code is incomplete. Copy all of it, from "ensemble-join:" to the end.' }
-  if (tag(m[1]) !== m[2]) return { ok: false, reason: 'The code was changed on the way (a character is missing or different). Copy it again.' }
-  try {
-    const v = JSON.parse(b64u.dec(m[1])) as Partial<JoinCode> & { v?: number }
-    if (v.v !== 1) return { ok: false, reason: 'This code was made by a newer Ensemble. Update, then try again.' }
-    const a = Array.isArray(v.a) ? v.a.filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9.\-[\]:]{3,80}:\d{2,5}$/.test(x)).slice(0, 8) : []
-    if (typeof v.p !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(v.p) || typeof v.s !== 'string' || !/^[A-Za-z0-9_-]{30,80}$/.test(v.s) || !a.length) return { ok: false, reason: 'The code is not complete. Ask for a new one.' }
-    return { ok: true, code: { p: v.p, n: cleanName(String(v.n || ''), 80) || 'Shared project', a, s: v.s } }
-  } catch {
-    return { ok: false, reason: 'The code cannot be read. Copy it again.' }
-  }
+  const read = codeParts.read(text)
+  if (!read.ok) return read
+  const v = read.value as Partial<JoinCode> & { v?: number }
+  if (v.v !== 1) return { ok: false, reason: 'This code was made by a newer Ensemble. Update, then try again.' }
+  const a = Array.isArray(v.a) ? v.a.filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9.\-[\]:]{3,80}:\d{2,5}$/.test(x)).slice(0, 8) : []
+  if (typeof v.p !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(v.p) || typeof v.s !== 'string' || !/^[A-Za-z0-9_-]{30,80}$/.test(v.s) || !a.length) return { ok: false, reason: 'The code is not complete. Ask for a new one.' }
+  return { ok: true, code: { p: v.p, n: cleanName(String(v.n || ''), 80) || 'Shared project', a, s: v.s } }
 }
 
 /** A name or title as it may be shown and stored: one line, no control characters, no angle brackets. */
