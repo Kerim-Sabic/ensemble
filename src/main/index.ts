@@ -988,6 +988,7 @@ function registerIpc(): void {
     undoDiff: (chatId: string, reqId: string, file: string) => hub.undo.diff(String(chatId), String(reqId), String(file)),
     undoApply: (chatId: string, reqId: string, paths: string[]) => hub.undoApply(String(chatId), String(reqId), Array.isArray(paths) ? paths.map(String) : [], 'undo'),
     undoRedo: (chatId: string, reqId: string) => hub.undoApply(String(chatId), String(reqId), null, 'redo'),
+    whyLine: (chatId: string, file: string, at: Parameters<typeof hub.whyLine>[2]) => hub.whyLine(String(chatId), String(file), 'text' in at ? { text: String(at.text).slice(0, 2000) } : { line: Number(at.line) || 1, col: Number(at.col) || 0 }),
     timeLine: (chatId: string) => hub.undo.line(String(chatId)),
     timePlan: (chatId: string, moment: string) => hub.undo.plan(String(chatId), String(moment)),
     timeGo: (chatId: string, moment: string, maybe: boolean) => hub.timeGo(String(chatId), String(moment), maybe === true),

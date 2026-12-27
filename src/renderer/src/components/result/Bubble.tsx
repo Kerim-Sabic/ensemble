@@ -9,15 +9,18 @@ import { Kbd, Spinner, Tip } from '../ui'
 import { cropped, empty, isLight, kindOf, offers, parseColor, placeBubble, resized, said, shortValue, step, toHex, wordsOf, type Area, type Pin, type Quick } from './logic'
 import { VoiceLevel, type Speaking } from './Speak'
 import { SwapPanel, type Swap } from './SwapPanel'
+import { useWhyKnown } from '../why/Why'
 
 const WIDTH = 304
 /** Always there beside the page's own colours: a grey page would else offer only greys. */
 const BASIC = ['#dc2626', '#16a34a', '#2563eb', '#f59e0b', '#ffffff', '#111111']
 
 export function Bubble({
-  chatId, pins, cropping, anchor, stage, keepBottom, colors, speaking, onChange, onCrop, onKeep, onSend, onRemove, onClose,
+  chatId, file, pins, cropping, anchor, stage, keepBottom, colors, speaking, onChange, onCrop, onKeep, onSend, onRemove, onClose,
 }: {
   chatId: string
+  /** The page's own file, when it is one. */
+  file?: string
   /** The pins it is about: one, or several picked with Shift. */
   pins: Pin[]
   /** The part of the picture that stays is being drawn. */
@@ -55,6 +58,8 @@ export function Bubble({
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+  const text = pins.length === 1 && !first.area ? at?.text : undefined
+  const from = useWhyKnown(chatId, file, text)
   const spot = placeBubble(anchor, { w, h }, stage, { top: 8, bottom: keepBottom })
   const many = pins.length > 1
   const element = !!at && !first.area
@@ -124,6 +129,8 @@ export function Bubble({
           </button>
         </Tip>
       </div>
+
+      {from && <p data-why title={from} className="-mt-1 truncate px-3 pb-1.5 text-[11.5px] text-ink-3">{from}</p>}
 
       <div className="px-2.5">
         <textarea

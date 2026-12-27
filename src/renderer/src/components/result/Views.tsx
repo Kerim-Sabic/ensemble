@@ -11,6 +11,7 @@ import { viewFrom } from '../Viewer'
 import { seedComposer } from '../chat/Composer'
 import { Button, Spinner } from '../ui'
 import { engine } from './engine'
+import { sentenceAt, useWhy, WhyBar } from '../why/Why'
 import { fixRequest, parseTable, whyFailed } from './logic'
 
 export const KIND_ICON: Record<ShownKind, typeof PanelTop> = { page: PanelTop, app: AppWindow, picture: ImageIcon, video: Film, audio: AudioLines, document: FileText, table: Table2 }
@@ -207,6 +208,7 @@ function Picture({ shown }: { shown: Shown }) {
 function Reading({ chatId, shown }: { chatId: string; shown: Shown }) {
   const [data, setData] = useState<{ text: string; format: string } | { error: string } | null>(null)
   const table = shown.kind === 'table'
+  const reason = useWhy(chatId, shown.path)
   useEffect(() => {
     let live = true
     setData(null)
@@ -219,27 +221,40 @@ function Reading({ chatId, shown }: { chatId: string; shown: Shown }) {
   if (table) {
     const { rows, more } = parseTable(data.text)
     const [head, ...body] = rows
+    // The line each row stands on in the file, as long as no cell holds a line break.
+    const lines = data.text.split('\n').flatMap((l, i) => (l.trim() ? [i + 1] : []))
+    const plain = lines.length >= rows.length && !rows.some((r) => r.some((c) => c.includes('\n')))
     return (
-      <div className="h-full overflow-auto">
-        <table className="selectable w-max min-w-full border-separate border-spacing-0 text-left text-[12.5px]">
+      <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className="selectable w-max min-w-full border-separate border-spacing-0 text-left text-[12.5px]" onMouseLeave={reason.away}>
           <thead>
             <tr>{(head || []).map((c, i) => <th key={i} className="sticky top-0 border-b border-line bg-surface-2 px-3 py-2 font-semibold whitespace-nowrap text-ink">{c}</th>)}</tr>
           </thead>
           <tbody>
             {body.map((r, i) => (
-              <tr key={i} className="hover:bg-hover">{r.map((c, j) => <td key={j} className={cn('max-w-[320px] truncate border-b border-line px-3 py-1.5 text-ink-2', /^-?[\d.,\s%€$£]+$/.test(c) && 'tabular text-right')}>{c}</td>)}</tr>
+              <tr key={i} className="hover:bg-hover" onMouseEnter={() => reason.at(`r${i}`, plain ? { line: lines[i + 1] } : { text: r.join(' ') })}>{r.map((c, j) => <td key={j} className={cn('max-w-[320px] truncate border-b border-line px-3 py-1.5 text-ink-2', /^-?[\d.,\s%€$£]+$/.test(c) && 'tabular text-right')}>{c}</td>)}</tr>
             ))}
           </tbody>
         </table>
         {more && <p className="px-3 py-2 text-[12px] text-ink-3">The first {rows.length - 1} rows. Open the file for the rest.</p>}
       </div>
+      <WhyBar said={reason.said} hint="Point at a row to see which request it is from." />
+      </div>
     )
   }
   return (
-    <div className="h-full overflow-y-auto">
-      <article className="selectable mx-auto max-w-[720px] px-7 py-7 [overflow-wrap:anywhere]">
-        {data.format === 'markdown' ? <Markdown text={data.text} /> : <pre className="text-[13px] leading-relaxed whitespace-pre-wrap">{data.text}</pre>}
-      </article>
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <article
+          className="selectable mx-auto max-w-[720px] px-7 py-7 [overflow-wrap:anywhere]"
+          onMouseMove={(e) => { const s = e.buttons ? null : sentenceAt(e.currentTarget, e); if (s && s.text.length > 2) reason.at(s.text, { text: s.text }) }}
+          onMouseLeave={reason.away}
+        >
+          {data.format === 'markdown' ? <Markdown text={data.text} /> : <pre className="text-[13px] leading-relaxed whitespace-pre-wrap">{data.text}</pre>}
+        </article>
+      </div>
+      <WhyBar said={reason.said} hint="Point at a sentence to see which request it is from." />
     </div>
   )
 }

@@ -148,6 +148,8 @@ import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHos
 import { cannotRestore, foldersOverlap } from './restore'
 import { Undo, undoWorkerFile, type Work } from './undo'
 import { outsideOf } from './undo/outside'
+import type { Why } from './why'
+import type { WhyAnswer, WhyCommit, WhyPlace } from '@shared/why'
 import type { UndoResult } from '@shared/undo'
 import type { TimeResult } from '@shared/time'
 import { previewFile } from './deliverable-preview'
@@ -1594,7 +1596,7 @@ export class Hub implements SessionHost {
       this.copies.show(true)
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
-    if (before.keepUndo !== false && this.settings.keepUndo === false) void this.undo.off()
+    if (before.keepUndo !== false && this.settings.keepUndo === false) { void this.undo.off(); this.reasons((w) => w.off()) }
     if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.docs.forget(); this.times.forget(); void this.forgetTests() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
@@ -2142,6 +2144,7 @@ export class Hub implements SessionHost {
     this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
+    this.reasons((w) => w.forget(id))
     this.byHand.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
     this.emit({ type: 'chat-removed', chatId: id })
@@ -6835,7 +6838,14 @@ ${task.brief}`.slice(0, 3000)
       this.undoKept?.stepBegins(session.chat.id, ev.id, own || session.chat.cwd, ev.type === 'tool-start' ? ev.name : undefined, ev.input)
       // Only for that look: a whole patch is not kept with the step.
       if (ev.input && typeof ev.input === 'object' && 'changes' in ev.input && 'diffs' in ev.input) delete ev.input.diffs
-    } else if (ev.type === 'tool-end') this.undoKept?.stepEnds(session.chat.id, ev.id)
+    } else if (ev.type === 'tool-end') {
+      this.undoKept?.stepEnds(session.chat.id, ev.id)
+      const did = this.whyKept && session.items.findLast((i) => i.id === ev.id)
+      if (did?.kind === 'tool') {
+        const saw = this.undo.seen(session.chat.id, ev.id)
+        void this.why.then((w) => w.step(session.chat.id, session.chat.cwd, session.account.name, did, saw))
+      }
+    }
     // Stopped by the person: nothing is waited for any more. Otherwise what still runs decides.
     if (ev.type === 'background' && ev.stopped) this.own.forget(session.key)
     else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session, ev.type === 'background' ? ev.over : undefined)
@@ -9282,11 +9292,34 @@ ${task.brief}`.slice(0, 3000)
       enabled: () => this.settings.keepUndo !== false,
       full: () => this.storage.level(this.dataDir) === 'full',
       turn: (chat, about, work) => this.inTurn(chat, about, work),
-      changed: (chatId, requests) => { this.emit({ type: 'undo', chatId, requests }); if (!this.closing && !this.restores.size) this.byHand.closed(chatId) },
+      changed: (chatId, requests) => {
+        this.emit({ type: 'undo', chatId, requests })
+        if (requests.length) void this.why.then((w) => w.closed(chatId, requests))
+        if (!this.closing && !this.restores.size) this.byHand.closed(chatId)
+      },
       titleOf: (chatId, row) => this.undoTitle(chatId, row),
       taskOf: (chatId, task) => (this.chats.has(chatId) && this.tasksOf(chatId).find((t) => t.id === task)?.title) || (task.startsWith('space:') ? task.slice(6) : ''),
       outside: (chatId, since) => outsideOf(this.chats.get(chatId)?.cwd || '', this.sessionsOf(chatId).flatMap((s) => s.items.filter((i) => i.kind === 'tool')) as Parameters<typeof outsideOf>[1], since),
     }))
+  }
+
+  private whyKept?: Promise<Why>
+  /** Which request each line is from (src/main/why). Read in when first needed. */
+  private get why(): Promise<Why> {
+    return (this.whyKept ??= import('./why').then((m) => new m.Why({
+      dataDir: this.dataDir, workerFile: m.whyWorkerFile(), titleOf: (chatId, row) => this.undoTitle(chatId, row),
+      taskOf: (chatId, task) => this.tasksOf(chatId).find((t) => t.id === task)?.title || '', log: (line) => console.error(line),
+    })))
+  }
+  /** Only where a book of reasons is kept already. */
+  private reasons(then: (w: Why) => unknown): void {
+    if (this.whyKept || fs.existsSync(path.join(this.dataDir, 'why'))) void this.why.then(then)
+  }
+
+  /** Why a line is there, for the person who points at it. */
+  async whyLine(chatId: string, file: string, place: WhyPlace): Promise<WhyAnswer | WhyCommit | null> {
+    const chat = this.need(chatId)
+    return this.settings.keepUndo === false ? null : (await this.why).point(chat.cwd, file, place)
   }
 
   /** What a request is called: the first line of the row that asked for it, as the chat has it now. */
@@ -9308,7 +9341,9 @@ ${task.brief}`.slice(0, 3000)
     // A person's message and a loop's run start a request; a goal's next round, a report coming in and the app's
     // own nudges carry on the one there is.
     const fresh = !others && (pending.kind === 'user' || pending.auto?.of === 'loop')
-    this.undo.starting(chat, { fresh, row: session.items.find((i) => pending.itemIds.includes(i.id))?.id, gather: (since) => this.undoRecord(chat.id, since) })
+    const row = session.items.find((i) => pending.itemIds.includes(i.id))?.id
+    this.undo.starting(chat, { fresh, row, gather: (since) => this.undoRecord(chat.id, since) })
+    if (fresh && this.settings.keepUndo !== false) void this.why.then((w) => w.begins(chat.id, row))
     if (!this.host.demo) void this.saySafe(session)
     const news = this.outNews.get(session.key)
     if (news && !pending.text.startsWith('/') && !pending.jsonOnly) {
@@ -11177,7 +11212,7 @@ ${task.brief}`.slice(0, 3000)
       this.saveChats.flush()
     }
     scrubFiles(this.dataDir, gone)
-    for (const id of said) this.undo.renamed(id)
+    for (const id of said) { this.undo.renamed(id); this.reasons((w) => w.renamed(id)) }
     this.writeTeamMemory()
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.
@@ -11914,6 +11949,7 @@ ${task.brief}`.slice(0, 3000)
     await this.tracer.flush().catch(() => undefined)
     for (const s of this.sessions.values()) s.dispose()
     this.undoKept?.dispose()
+    void this.whyKept?.then((w) => w.close())
     this.hands.dispose()
     await this.vault?.close()
     this.vault = null

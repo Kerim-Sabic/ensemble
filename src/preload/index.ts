@@ -160,6 +160,7 @@ const METHODS = [
   'undoDiff',
   'undoApply',
   'undoRedo',
+  'whyLine',
   'timeLine',
   'timePlan',
   'timeGo',
