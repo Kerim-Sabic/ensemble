@@ -67,7 +67,7 @@ export function Bar({
       <Title result={result} current={current} old={old} tiny={tiny} onPick={onPick} />
       {said ? <span key={said} role="status" className="rv-line min-w-0 truncate px-1 text-[12.5px] font-medium text-ink" title={said} data-rv-line>{said}</span> : !old && stay ? <AsOf card={stay} short={tiny} className="rv-focus no-drag flex h-7 max-w-[164px] min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] text-ink-2 hover:bg-hover" /> : !narrow && !old && <span className="min-w-0 shrink-[4] truncate px-1 text-[12.5px] text-ink-3" title={current.note}>{whoWhen(current, Date.now())}</span>}
       <span className="min-w-0 flex-1" />
-      {site && !old && <LookChip key={current.id} chatId={current.chatId} shown={current} short={narrow} onPhone={() => onSize('phone')} />}
+      {!old && <LookChip key={current.id} chatId={current.chatId} shown={current} short={narrow} onPhone={() => onSize('phone')} />}
       {site && <Size size={size} scale={scale} narrow={narrow} onSize={onSize} />}
       {!old && !tiny && !current.url && (
         <Tip label={onPhone ? 'It is open for your phone' : 'On my phone'}>
@@ -223,7 +223,7 @@ function More({ result, current, page, onReload, onOnline, onStop }: {
       {looked && (
         <>
           <MenuSeparator />
-          <p className="flex items-center gap-2 px-2.5 py-1.5 text-[11.5px] text-ink-3"><Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.4} />{lookLine([])}{looked.looked ? `, ${ago(looked.looked, Date.now())}` : ''}</p>
+          <p className="flex items-center gap-2 px-2.5 py-1.5 text-[11.5px] text-ink-3"><Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.4} />{lookLine([], !pageish(current))}{looked.looked ? `, ${ago(looked.looked, Date.now())}` : ''}</p>
         </>
       )}
     </Menu>

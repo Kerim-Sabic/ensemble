@@ -40,7 +40,7 @@ function Checked({ chatId, m, going, onFix }: { chatId: string; m: MadeThing; go
   const repair = useStore((s) => s.chats.find((c) => c.id === chatId)?.repair)
   const found = lookOf(m)
   if (!found) return null
-  const line = lookLine(found)
+  const line = lookLine(found, m.shown.kind === 'document' || m.shown.kind === 'table')
   if (!found.length) return <span className="made-check" data-made-look="0"><Check aria-hidden strokeWidth={2.4} /><span>{line}</span></span>
   return (
     <span className="made-check made-bad" data-made-look={found.length}>

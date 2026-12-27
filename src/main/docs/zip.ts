@@ -23,6 +23,8 @@ export class Zip {
   }
 
   names(): string[] { return [...this.entries.keys()] }
+  /** There, and not empty. */
+  has(name: string): boolean { return (this.entries.get(name)?.size || 0) > 0 }
 
   text(name: string): string | null {
     const e = this.entries.get(name)

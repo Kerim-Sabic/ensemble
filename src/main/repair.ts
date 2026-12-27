@@ -32,7 +32,7 @@ export interface RepairHost {
   preface(chat: Chat, account: Account): { text: string; itemIds: string[] }
   records(chatId: string, from: number): Promise<TraceRecord[]>
   evidence(chatId: string, from: number): Promise<Evidence>
-  pages(chatId: string, from: number): Promise<{ id: string; title: string; found: Finding[] }[]>
+  pages(chatId: string, from: number): Promise<{ id: string; title: string; found: Finding[]; paper?: boolean }[]>
   /** Starts a fresh agent under the lead with this brief, in the folder itself. Its name, or null when there is no room for one. */
   fresh(chat: Chat, lead: Account, brief: string): string | null
   /** The next stronger model the lead's account has and the person allows. */

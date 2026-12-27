@@ -1,4 +1,4 @@
-// In the bar over what is on show: what is wrong with the page, as the app found it when it opened it itself. Nothing
+// In the bar over what is on show: what is wrong with the page or document, as the app found it when it opened it itself. Nothing
 // is wrong: nothing is said here, and the menu at the end of the bar says that it was looked at.
 import { useState } from 'react'
 import { Popover } from 'radix-ui'
@@ -21,7 +21,8 @@ export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; sh
   const now = shown.versions?.at(-1)
   const found = now?.found
   if (!found?.length) return null
-  const line = lookLine(found)
+  const paper = shown.kind === 'document' || shown.kind === 'table'
+  const line = lookLine(found, paper)
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -39,7 +40,7 @@ export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; sh
         <Popover.Content align="end" sideOffset={6} collisionPadding={10} data-rv-look-list className="no-drag z-[70] w-[340px] max-w-[calc(100vw-20px)] animate-pop rounded-[12px] bg-raised p-3.5 text-[13px] text-ink shadow-pop outline-none">
           <p className="font-semibold">Not right yet</p>
           <p className="mt-0.5 text-[12px] leading-[1.45] text-ink-3">
-            Opened at desktop and phone size{now?.looked ? `, ${ago(now.looked, Date.now())}` : ''}.
+            {paper ? 'Read through by the app' : `Opened at desktop and phone size${now?.pressed ? ', its buttons tried' : ''}`}{now?.looked ? `, ${ago(now.looked, Date.now())}` : ''}.
           </p>
           <ul className="mt-2.5 flex flex-col border-t border-line">
             {found.map((f, i) => {
@@ -58,7 +59,7 @@ export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; sh
             })}
           </ul>
           <div className="mt-3 flex items-center gap-3">
-            <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-ink-3">The lead is sent to put it right, and the app opens it again.</span>
+            <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-ink-3">The lead is sent to put it right, and the app {paper ? 'reads' : 'opens'} it again.</span>
             <Button size="sm" variant="primary" data-rv-fix disabled={mending} title={mending ? 'It is being repaired already' : undefined} onClick={() => { setOpen(false); void fixNow(chatId, () => void askToFix(chatId, shown)) }}>Fix it</Button>
           </div>
         </Popover.Content>
