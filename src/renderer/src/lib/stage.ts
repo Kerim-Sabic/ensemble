@@ -115,6 +115,15 @@ export function nextStage(f: StageFacts): View | null {
  */
 export const offersResult = (view: View, result: Shown | undefined, seen: number, chatShown: boolean): boolean => !chatShown && !!result && result.at > seen && view !== 'result'
 
+/** As long as the app may take to say what was just made: it opens a page and looks at it before it calls it ready. */
+export const PATIENCE = 6_000
+
+/** Something came out a moment ago, and the app has not said yet what it is. `newest`: when it came, 0 for nothing. */
+export const unnamed = (newest: number, thing: Pick<Thing, 'at'> | null | undefined, now: number): boolean => newest > 0 && now - newest < PATIENCE && (!thing || thing.at < newest - 2_000)
+
+/** The work since `from` is over, but not yet told: what it made has no name, or is still being looked at. */
+export const untold = (thing: Pick<Thing, 'at' | 'state'> | null | undefined, from: number): boolean => !thing || thing.state === 'growing' || thing.at < from - 2_000
+
 // ───────────── how a piece of work ended ─────────────
 
 /** Work that was stopped is never called done. */

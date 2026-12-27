@@ -112,7 +112,9 @@
 @media (prefers-reduced-motion: reduce) {
   .fin, .fin *, .fin[data-fresh] .fin-body, .fin-calm, .fin-calm * { animation: none !important; transition: none !important; }
 }
-/* With the thing on the stage there is no card: the offer stands alone, and takes no room where there is none. */
-.fin-keep { display: flex; margin: 2px 0 2px -8px; }
+/* With the thing on the stage there is no card: the offer stands alone, its picture in line with the words above, and
+   takes no room where there is none. */
+.fin-keep { display: flex; margin: 4px 0; }
+.fin-keep:has(> .fin-act-quiet) { margin: 2px 0 2px -8px; }
 .fin-keep:empty { display: none; }
 .fin-told .fin-saved { padding: 6px 0 0; }

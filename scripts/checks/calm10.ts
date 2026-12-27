@@ -19,7 +19,7 @@ import { headline } from '../../src/shared/away'
 import { hereWords } from '../../src/renderer/src/components/home/here-words'
 import type { OutboxView } from '../../src/shared/outbox'
 import type { Chat, Item, Repair } from '../../src/shared/types'
-import { endedWords, stillOpen } from '../../src/renderer/src/lib/stage'
+import { endedWords, PATIENCE, stillOpen, unnamed, untold } from '../../src/renderer/src/lib/stage'
 import { besideRepair } from '../../src/renderer/src/components/chat/finish'
 import { lookDo, type LookNow } from '../../src/renderer/src/lib/look-key'
 import { betterOf, withWay } from '../../src/renderer/src/components/chat/better'
@@ -221,6 +221,11 @@ export default async function calm10(c: Ctx): Promise<void> {
   const wrong = yes.flatMap((working) => yes.flatMap((asks) => yes.flatMap((needs) => yes.flatMap((stuck) => yes.flatMap((told) => (['ask', 'edits', 'auto', 'full'] as const).flatMap((level) => [0, 1e5, 1e7].map((elapsed) => ({ working, asks, needs, stuck, told, level, elapsed }))))))))
     .filter((f) => (f.asks || f.needs || f.stuck || !f.working) && safeToLeave(f))
   same('leave: in no mix of the facts while something waits', wrong.length, 0)
+
+  // ───────────── the end is told once ─────────────
+  const at0 = 1_000_000
+  same('end: not told while the app still looks at what was made, or knows only what was there before', [untold(null, at0), untold({ at: at0 + 5, state: 'growing' }, at0), untold({ at: at0 - 60_000, state: 'ready' }, at0), untold({ at: at0 + 5, state: 'ready' }, at0), untold({ at: at0 + 5, state: 'stopped' }, at0)], [true, true, true, false, false])
+  same('end: the stage stays as it was until what just came has a name, and never for long', [unnamed(at0, null, at0 + 500), unnamed(at0, { at: at0 - 60_000 }, at0 + 500), unnamed(at0, { at: at0 }, at0 + 500), unnamed(at0, null, at0 + PATIENCE), unnamed(0, null, at0)], [true, true, false, false, false])
 
   // ───────────── the notice that work has ended ─────────────
   const page = { headline: 'Your pricing page is ready', line: 'Now with yearly prices', at: 5000, state: 'ready', looks: ['C:\\w\\look.png'] } as unknown as Thing

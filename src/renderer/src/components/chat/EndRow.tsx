@@ -27,6 +27,7 @@ import { WorkMoves } from './WorkBar'
 import { repairMove } from '@shared/repair'
 import { GoBackUnder } from '../time/GoBackUnder'
 import { MOVE } from '@/lib/motion'
+import { PATIENCE, untold } from '@/lib/stage'
 import { KeepAsButton } from '../buttons/KeepAsButton'
 import { LONG_JOB, SavedOnJob } from '../usage/Saved'
 import './rows.css'
@@ -188,11 +189,20 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const cwd = useStore((s) => (waiting > 0 ? s.chats.find((c) => c.id === chatId)?.cwd || '' : ''))
   const [fresh] = useState(() => latest && Date.now() - item.ts < JUST_NOW)
   const [late, setLate] = useState(!fresh)
+  const [patient, setPatient] = useState(fresh)
   useEffect(() => {
     if (late) return
     const t = setTimeout(() => setLate(true), WAIT)
     return () => clearTimeout(t)
   }, [late])
+  useEffect(() => {
+    if (!patient) return
+    const t = setTimeout(() => setPatient(false), PATIENCE)
+    return () => clearTimeout(t)
+  }, [patient])
+  // The app looks once more at what was made before it says that it is ready. Until then the end is not told: not as a
+  // card now and calmly a second later.
+  const unsaid = useStore((s) => patient && isLead && latest && !s.settings.showDetails && untold(s.things[chatId], from || item.ts - item.durationMs))
 
   const now = latest && !newer
   // Stopped while others were still at it: the lead's own last reply had ended well, the work had not.
@@ -225,6 +235,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   // The end of what another app was asked (Hub.importRun): nobody worked here, so there is no time to say.
   if (status === 'done' && !item.durationMs && !item.steps && !things.length && !undoable) return <div className="h-2" />
   const calm = answer !== undefined && !quiet && !compact
+  if (!quiet && !compact && status === 'done' && unsaid && (things.length > 0 || (!late && wanted))) return <div className="end-wait" />
   if (!late && wanted && !ev && !quiet && (calm || !things.length)) return <div className="end-wait" />
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')

@@ -12,7 +12,7 @@ import { ResultView } from '../result/ResultView'
 import { takeStep } from '../thing/act'
 import { Sheet } from '../thing/ThingPicture'
 import { Crew, SafeToLeave, Start, useRequest, useSince } from './Growing'
-import { useWorking } from './opens'
+import { useUnnamed, useWorking } from './opens'
 import { useStage } from './state'
 import '../thing/thing.css'
 
@@ -100,7 +100,9 @@ export function Workbench({ chatId }: { chatId: string }) {
   const want = usePins((s) => (s.want?.chatId === chatId ? s.want : null))
   const plain = !!thing && !thing.shownId
   // Over as soon as the engine says so; the window itself waits a moment longer, for the gap between two agents.
-  const working = useWorking(chatId) && (!thing || thing.state === 'growing')
+  const busy = useWorking(chatId)
+  const nameless = useUnnamed(chatId)
+  const working = (busy || nameless) && (!thing || thing.state === 'growing')
   const request = useRequest(chatId)
   // A picture made on the way to the page that was asked for is a part of the work, not yet the thing.
   const kinds = working && thing?.shownId ? askedKinds(request) : []
@@ -109,7 +111,7 @@ export function Workbench({ chatId }: { chatId: string }) {
   const calm = working && both
   // Everything the work does not need steps back while it goes on, and is there again as soon as it is pointed at. It
   // stays so once the thing is there, just then or when the chat is opened again: what one looks at is the thing.
-  const rest = !working && both && !!thing && thing.state !== 'growing' && thing.kind !== 'answer'
+  const rest = !working && both && !!thing && thing.kind !== 'answer'
   useLayoutEffect(() => {
     if (!calm && !rest) return
     const name = calm ? 'wb-calm' : 'wb-rest'
