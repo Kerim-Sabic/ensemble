@@ -11,6 +11,10 @@ const MOST = 6
 export const testsIn = (text: string): string[] =>
   (/^Tests that cover it \(\d+\): (.+)$/m.exec(text)?.[1] || '').split(', ').map((s) => s.trim()).filter((s) => s && s !== '…')
 
+/** The files that use it, out of the same answer. */
+export const usersIn = (text: string): string[] =>
+  (/^Used by \(\d+\): (.+)$/m.exec(text)?.[1] || '').split(', ').map((s) => s.trim()).filter((s) => s && s !== '…')
+
 /** One sentence, or nothing: no test is known, or the map does not say in time. Never holds a step up for long. */
 export async function coveredBy(map: Pick<ProjectMap, 'usable' | 'find'>, root: string, files: string[], wait = WAIT_MS): Promise<string> {
   if (!map.usable(root)) return ''

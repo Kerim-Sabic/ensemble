@@ -127,6 +127,7 @@ import fullaccess from './fullaccess'
 import safe10 from './safe10'
 import swift100 from './swift100'
 import after10 from './after10'
+import faults10 from './faults10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import noted100 from './noted100'
@@ -316,6 +317,7 @@ export const CHECKS: [string, Checks][] = [
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
   ['after10: one list of what is added to the answer of an edit or a command', after10],
+  ['faults10: what an edit has just broken comes back with it', faults10],
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],

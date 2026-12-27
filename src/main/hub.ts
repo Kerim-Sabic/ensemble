@@ -94,11 +94,12 @@ import { FIRST_NOTE } from '@shared/first'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { KeptCopies } from './safe/kept'
 import { afterTool, beforeTool, SafeGuard } from './safe/guard'
+import { below } from './safe/lies'
 import { changeFilesTool, finishEdits, type Change } from './safe/edits'
 import { editRules } from './engine/shell-rights'
 import { Outbox } from './safe/outbox'
 import { goesOut, outLine, type OutItem } from '@shared/outbox'
-import { noWayBackWords, type WayBack } from '@shared/safe'
+import { changedBy, noWayBackWords, type WayBack } from '@shared/safe'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { fewer } from './fewer-tools'
 import { accountServices, asked, named, shelved, toolPrefix, type Service } from './shelf'
@@ -214,7 +215,8 @@ import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
 import { CommandTimes, DemoTimes } from './command-times'
 import { AfterStep, ORDER, stepOf, type AfterCall } from './after-step'
-import { testsPart } from './code/covers'
+import { testsPart, usersIn } from './code/covers'
+import { Faults, FAULTS_MS } from './faults'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { costOf } from '@shared/prices'
@@ -8909,6 +8911,8 @@ ${task.brief}`.slice(0, 3000)
   before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
     const { chat, account } = session
     if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return Promise.resolve(null)
+    const files = changedBy(call.tool, call.input)
+    if (files.length) this.faults.before(chat.id, account.id, this.folderOf(session), files.map((f) => path.resolve(call.cwd || chat.cwd, f)))
     return this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
   }
 
@@ -8927,6 +8931,7 @@ ${task.brief}`.slice(0, 3000)
     const files = [...new Set(list.map((c) => path.resolve(root, c.path)))]
     const names = `${files.slice(0, 3).map((f) => path.basename(f)).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`
     const stop = signal ?? new AbortController().signal
+    this.faults.before(chat.id, account.id, root, files)
     if (chat.permission === 'ask') {
       const r = await session.askPermission({ toolName: 'mcp__team__change_files', title: `${account.name} wants to change ${names}`, detail: `${list.length} ${list.length === 1 ? 'change' : 'changes'}, all of them or none`, input: { changes: list }, canRemember: false, signal: stop })
       if (r.decision === 'deny') return r.note ? `Not done. The person said: ${r.note}` : 'The person said no to this change.'
@@ -8939,9 +8944,20 @@ ${task.brief}`.slice(0, 3000)
     return stop.aborted ? 'This work was stopped.' : null
   }
 
+  /** What an edit has just broken (src/main/faults). Programs of the project start only where agents may run them unasked, or a check of it ran before. */
+  private readonly faults = new Faults({
+    trusted: (chatId, root) => { const p = this.chats.get(chatId)?.permission; return !this.host.demo && (p === 'auto' || p === 'full' || this.times.known(root).some((k) => k.check)) },
+    users: async (root, file) => {
+      const rel = below(root, file)
+      const text = rel && this.map.usable(root) ? await this.map.find(root, '', rel).catch(() => '') : ''
+      return usersIn(text).map((f) => path.join(root, f))
+    },
+    log: (line) => console.error(line),
+  })
   /** What the app adds to the answer of an edit or a command. Each part has its own file and its place in ORDER. */
   private readonly afterStep = new AfterStep((line) => console.error(line)).add(
     { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
+    { name: 'faults', order: ORDER.faults, on: 'both', ms: FAULTS_MS, say: (s) => this.faults.say(s) },
     { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
   )
   after(session: AgentSession, calls: AfterCall[], turn: object, signal?: AbortSignal, team = false): Promise<string> {
@@ -11135,6 +11151,7 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
+    this.faults.close()
     this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()
