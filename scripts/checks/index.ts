@@ -491,6 +491,7 @@ export const CHECKS: [string, Checks][] = [
   ['folder10: one waiting line for each project folder', folder10],
   ['join10: many hands and one result', (c) => join10(c, 'twelve')],
   ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
+  ['join10: what the lead saves in the joined copy', (c) => join10(c, 'lead')],
   ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
   ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
   ['nogit10: four at once in a folder without Git', (c) => nogit10(c, 'hands')],

@@ -174,8 +174,10 @@ export class Join implements JoinPart {
       // The app ended in the middle of a join: what lies there is half of that, not the lead's work. Kept, not joined.
       if (cut && (await this.dirty(at))) {
         await this.commit(at, 'What lay in the joined copy when the app ended')
-        await runGit(at, ['branch', '-f', `${job.result!.branch}-aside`, 'HEAD'])
-        this.engine.jobs.note(job.id, `The app ended while a part was being put in. What lay there is kept on ${job.result!.branch}-aside, and the part is put in anew.`)
+        const kept = await this.aside(job, at, 'HEAD')
+        this.engine.jobs.note(job.id, `The app ended while a part was being put in. What lay there is kept on ${kept}, and the part is put in anew.`)
+        await this.set(at, tip)
+        return tip
       }
       await this.backTo(job, at, tip)
       return tip
@@ -207,15 +209,42 @@ export class Join implements JoinPart {
     return (await runGit(at, ['rev-parse', 'HEAD'])).out.trim()
   }
 
-  /** The joined copy shows the job's branch again. What the lead changed there meanwhile stays. */
+  private async set(at: string, tip: string): Promise<void> {
+    if (!(await runGit(at, ['checkout', '--detach', '--force', tip])).ok) throw new Error('The joined copy could not be set back.')
+  }
+
+  /** Keeps it under a name nothing is kept under yet. */
+  private async aside(job: Job, at: string, sha: string): Promise<string> {
+    for (let n = 1; n < 100; n++) {
+      const name = `${job.result!.branch}-aside${n > 1 ? `-${n}` : ''}`
+      if ((await runGit(at, ['branch', name, sha])).ok) return name
+    }
+    throw new Error('Changes in the joined copy could not be kept.')
+  }
+
+  /** The lead's own commits in the copy, oldest first: what stands on the branch, or on the app's last join there. */
+  private async own(job: Job, at: string, tip: string, head: string): Promise<string[]> {
+    const log = await runGit(at, ['log', '--first-parent', '--format=%H%x09%P%x09%s', `${tip}..${head}`])
+    if (!log.ok) throw new Error('Changes in the joined copy could not be looked at.')
+    const joins = new Set(job.parts.map((p) => this.about(job, p.taskId)))
+    const all = log.out.split('\n').filter(Boolean).map((l) => l.split('\t'))
+    const last = all.findIndex(([, parents, about]) => parents.includes(' ') && joins.has(about))
+    return (last < 0 ? all : all.slice(0, last)).map(([sha]) => sha).reverse()
+  }
+
+  /** The joined copy shows the job's branch again. What the lead changed or saved there meanwhile stays. */
   private async backTo(job: Job, at: string, tip: string): Promise<void> {
-    const mine = await this.commit(at, `Changes made in the joined result (${job.title.replace(/\s+/g, ' ').slice(0, 60)})`)
-    const r = await runGit(at, ['checkout', '--detach', '--force', tip])
-    if (!r.ok) throw new Error('The joined copy could not be set back.')
-    if (!mine || (await runGit(at, [...(await this.who(at)), 'cherry-pick', mine])).ok) return
+    await this.commit(at, `Changes made in the joined result (${job.title.replace(/\s+/g, ' ').slice(0, 60)})`)
+    const seen = (await runGit(at, ['rev-parse', 'HEAD'])).out.trim()
+    await this.set(at, tip)
+    // Where it stood when it was set back: something may have been saved in between.
+    const last = (await runGit(at, ['rev-parse', '--verify', '--quiet', 'HEAD@{1}'])).out.trim()
+    const head = last && last !== seen && (await runGit(at, ['merge-base', '--is-ancestor', seen, last])).ok ? last : seen
+    const mine = await this.own(job, at, tip, head)
+    if (!mine.length || (await runGit(at, [...(await this.who(at)), 'cherry-pick', ...mine])).ok) return
     await runGit(at, ['cherry-pick', '--abort'])
-    await runGit(at, ['branch', '-f', `${job.result!.branch}-aside`, mine])
-    this.engine.jobs.note(job.id, `Changes made in the joined copy did not fit without the part that was sent back. They are kept on ${job.result!.branch}-aside.`)
+    const kept = await this.aside(job, at, head)
+    this.engine.jobs.note(job.id, `Changes made in the joined copy did not fit without the part that was sent back. They are kept on ${kept}.`)
   }
 
   /** A join that was made in the copy and never let in, because the app ended or its checks were red. */
@@ -978,7 +1007,7 @@ export class Join implements JoinPart {
     }
     const { copy } = job.result!
     const repo = this.task_(job, job.parts[0]?.taskId || '')?.worktree?.repo
-    if (repo) await removeCopy(repo, copy)
+    if (repo) await removeCopy(repo, copy, job.result!.branch)
   }
 
   // ───────────── ends ─────────────
@@ -1015,7 +1044,7 @@ export class Join implements JoinPart {
 }
 
 /** Takes a copy away that holds nothing of its own. The link to what is installed goes first, as a link. */
-async function removeCopy(repo: string, at: string): Promise<void> {
+async function removeCopy(repo: string, at: string, branch: string): Promise<void> {
   try {
     const mods = path.join(at, 'node_modules')
     if (fs.existsSync(mods)) {
@@ -1023,8 +1052,10 @@ async function removeCopy(repo: string, at: string): Promise<void> {
       fs.unlinkSync(mods)
     }
     const left = await runGit(at, ['status', '--porcelain'])
+    // Saved there after the branch was taken: git would let it go, since the copy stands on no branch.
+    const more = await runGit(at, ['rev-list', '--count', `${branch}..HEAD`])
     // git itself refuses where something would be lost.
-    if (left.ok && !left.out.trim()) await runGit(repo, ['worktree', 'remove', at])
+    if (left.ok && !left.out.trim() && more.ok && more.out.trim() === '0') await runGit(repo, ['worktree', 'remove', at])
   } catch (e) {
     console.error('[join]', (e as Error).message)
   }

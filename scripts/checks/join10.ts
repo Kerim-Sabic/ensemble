@@ -92,6 +92,7 @@ export default async function join10(c: Ctx, only = ''): Promise<void> {
     if (!only || only === 'twelve') await twelve(c)
     console.error = () => undefined
     if (!only || only === 'killed') await killed(c)
+    if (!only || only === 'lead') await leads(c)
     console.error = was
     if (!only || only === 'stop') await stopAndTurns(c)
     if (!only || only === 'twice') await twice(c)
@@ -284,6 +285,89 @@ async function killed(c: Ctx): Promise<void> {
   c.same(`join: the app ended at each of ${total} moments of making and joining two parts: the branch is whole each time, and both are in once afterwards`, [bad, total >= 14], [[], true])
 }
 
+/** What the lead saves in the joined copy while a part is held against the checks there: it is in the result, or kept under a name of its own. */
+async function leads(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const mine = (at: string, about: string): void => { git(at, 'add', '.', ':!node_modules'); git(at, 'commit', '-qm', about) }
+  const one = async (name: string, prices: string[], at: (n: number, copy: string) => void) => {
+    const repo = shop(name)
+    // Its own prices have a first line only; what the lead writes comes below it.
+    fs.writeFileSync(path.join(repo, 'check.mjs'), read(repo, 'check.mjs').replace("readFileSync(f, 'utf8')", "readFileSync(f, 'utf8').split('\\n')[0]"))
+    git(repo, 'commit', '-qam', 'Only the first line counts')
+    const chat = { id: 'chat', cwd: repo, title: 'Shop', permission: 'auto', agents: [], sessions: {} } as unknown as Chat
+    const acc = { id: 'a', name: 'Ada', enabled: true, provider: 'claude' } as Account
+    const tasks: Task[] = []
+    const host = engineHost({ dataDir: path.join(root, `${name}-data`), chat: () => chat, chats: () => [chat], lead: () => acc, account: () => acc, tasks: () => tasks, rights: () => ({ permission: 'auto', accounts: ['a'], folder: repo }), wake: () => true } as unknown as Partial<EngineHost> & Pick<EngineHost, 'dataDir'>)
+    let engine!: Engine
+    let join!: Join
+    let n = 0
+    const job = () => engine.jobOf('chat')!
+    const io = { step: (s: string): void => { if (s === 'merged') at(++n, job().result!.copy) } }
+    const boot = (): void => {
+      engine = new Engine(true, host)
+      join = new Join(engine, () => ['node check.mjs'], io)
+      engine.use({ join })
+      engine.parts = [join]
+      engine.jobs.load()
+      join.start()
+    }
+    boot()
+    for (const [i, price] of prices.entries()) {
+      const t = { id: `t${i + 1}`, chatId: 'chat', title: `Part ${i + 1}`, brief: '', from: 'a', to: 'a', status: 'running', createdAt: i, cause: ['u'] } as unknown as Task
+      t.worktree = await createWorktree({ cwd: repo, taskId: t.id, title: t.title, root: path.join(root, `${name}-copies`), ...join.copyFrom(chat, t) })
+      fs.writeFileSync(path.join(t.worktree.path, `p${i + 1}.price`), `${price}\n`)
+      tasks.push(t)
+      engine.task(t)
+    }
+    const quiet = async (): Promise<void> => { do await c.pause(5); while (join['busy'].size) }
+    const run = async (): Promise<void> => { for (const t of tasks) { t.status = 'done'; engine.task(t); await quiet() } }
+    return {
+      repo, job, run, quiet, copy: () => job().result!.copy, branch: () => job().result!.branch, tidy: () => join['tidy'](job()),
+      end: () => { join['closed'] = true },
+      again: async (): Promise<void> => { engine.jobs.flush(); engine.jobs.dispose(); boot(); join.jobChanged(job()); await quiet() },
+      holds: (ref: string, file: string): string => { try { return git(repo, 'show', `${ref}:${file}`) } catch { return '' } },
+      states: () => job().parts.map((p) => p.state === 'joined'), dispose: () => engine.dispose(),
+    }
+  }
+
+  // Red with the lead's commit on top: the part goes, the commit stays, and the next part takes it into the result.
+  const a = await one('lead-saved', ['4', 'much', '5'], (n, copy) => { if (n === 2) { fs.writeFileSync(path.join(copy, 'lead.txt'), 'an hour of work\n'); mine(copy, 'The lead put the pieces together') } })
+  await a.run()
+  same('join: what the lead committed in the joined copy while a part failed its checks there is in the result, and the part is not', [a.states(), a.holds(a.branch(), 'lead.txt'), a.holds(a.branch(), 'p2.price'), a.holds(a.branch(), 'p3.price'), has(a.copy(), 'lead.txt')], [[true, false, true], 'an hour of work', '', '5', true])
+  // Taken, and then saved there once more: the copy stands on no branch, so git would let it go with the folder.
+  fs.writeFileSync(path.join(a.copy(), 'late.txt'), 'after Take it\n')
+  mine(a.copy(), 'Later')
+  await a.tidy()
+  check('join: a joined copy with something saved in it after the result was taken stays', has(a.copy(), 'late.txt'))
+  git(a.copy(), 'checkout', '-q', '--detach', a.branch())
+  await a.tidy()
+  check('join: one with nothing of its own goes', !has(a.copy()))
+  a.dispose()
+
+  // What only makes sense with the part that goes back is kept, each time under a name of its own.
+  const b = await one('lead-aside', ['4', 'much', 'more'], (n, copy) => { if (n > 1) fs.appendFileSync(path.join(copy, `p${n}.price`), `the lead's work on part ${n}\n`) })
+  await b.run()
+  const said = b.job().log?.map((l) => l.text).filter((t) => /are kept on/.test(t)) ?? []
+  same('join: what the lead wrote into two parts that went back is kept, both', [b.states(), b.holds(`${b.branch()}-aside`, 'p2.price'), b.holds(`${b.branch()}-aside-2`, 'p3.price'), said.length, git(b.copy(), 'status', '--porcelain', '--', '.', ':!node_modules')], [[true, false, false], "much\nthe lead's work on part 2", "more\nthe lead's work on part 3", 2, ''])
+  b.dispose()
+
+  // The app ends while the checks run, with the lead's commit on top of a part that is not in yet.
+  const d = await one('lead-ended', ['4', '5'], (n, copy) => {
+    if (n !== 2) return
+    fs.writeFileSync(path.join(copy, 'lead.txt'), 'an hour of work\n')
+    mine(copy, 'The lead put the pieces together')
+    d.end()
+    throw new Killed()
+  })
+  const was = console.error
+  console.error = () => undefined
+  await d.run()
+  await d.again()
+  console.error = was
+  same('join: and it is in the result when the app ended in that moment', [d.states(), d.holds(d.branch(), 'lead.txt'), d.holds(d.branch(), 'p2.price')], [[true, true], 'an hour of work', '5'])
+  d.dispose()
+}
+
 /** The checks fail twice on the same part: it goes on one model up, once, and the one below is marked down for it. */
 async function twice(c: Ctx): Promise<void> {
   const repo = shop('twice')
@@ -406,17 +490,22 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   // Without "You decide": one notice when it is over, none after each part. What the person asks in between is answered with one.
   const news = hub.createChat({ cwd: plain, title: 'One notice' })
   const notices: string[] = []
-  hub['host'].notify = ((t: string, b: string, to?: { chatId: string }) => void (to?.chatId === news.id && notices.push(`${t} | ${b}`))) as never
+  /** Whether others were still at it when each one came. */
+  const early: boolean[] = []
+  hub['host'].notify = ((t: string, b: string, to?: { chatId: string }) => {
+    if (to?.chatId !== news.id) return
+    notices.push(`${t} | ${b}`)
+    early.push(hub.tasksOf(news.id).some((x) => x.status !== 'done'))
+  }) as never
   hub.updateSettings({ notifications: true })
   const boss = hub['lead'](news)!
   hub.send({ chatId: news.id, to: boss.id, text: 'Split the pages up between several of you, at the same time.' })
   await c.until('the first part is done', () => hub.tasksOf(news.id).length === 2 && hub.tasksOf(news.id)[0].status === 'done' && !hub['session'](news, boss).busy, 30_000)
   hub.send({ chatId: news.id, to: boss.id, text: 'How far are you?' })
   await c.until('the question is answered', () => notices.length > 0, 10_000)
-  const early = notices.slice()
   await c.until('it is over', () => hub.tasksOf(news.id).every((t) => t.status === 'done') && notices.length > 1, 30_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([notices, hub.tasksOf(news.id).map((t) => [t.title, t.status])])}`) })
   await new Promise((r) => setTimeout(r, 300))
-  same('join: with others still at it only an answer to the person is news, and the end is said once', [early, notices.length, notices[1]], [[`${boss.name} finished | Half of it is there.`], 2, `${boss.name} finished | Understood.`])
+  same('join: with others still at it only an answer to the person is news, and the end is said once', [notices, early], [[`${boss.name} finished | Half of it is there.`, `${boss.name} finished | Understood.`], [true, false]])
   await hub.dispose()
   hubs.delete(hub)
 }
