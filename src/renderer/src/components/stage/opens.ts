@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { atWork, leadOf, agentKey, useChatAgents, useStore } from '@/store'
-import { nextStage, ROOM_FOR_BOTH, worthShowing } from '@/lib/stage'
+import { atWork, leadOf, agentKey, useStore } from '@/store'
+import { nextStage, PATIENCE, ROOM_FOR_BOTH, unnamed, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
 import { citesOf, webCount } from '../sources/cites'
 import { useAsk } from '../live/asks'
@@ -57,10 +57,10 @@ const SETTLE = 1200
 
 /** Whether anything is under way in this chat, and stays so through the short gaps between one agent and the next. */
 export function useWorking(chatId: string | null): boolean {
-  const states = useChatAgents(chatId)
+  const busy = useStore((s) => !!chatId && Object.values(s.agents).some((st) => st.chatId === chatId && atWork(st)))
   const out = useStore((s) => !!(chatId && s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued')))
   const ask = useAsk(chatId)
-  const now = out || !!ask || Object.values(states).some(atWork)
+  const now = out || !!ask || busy
   const [was, setWas] = useState<string | null>(null)
   useEffect(() => {
     if (now) return setWas(chatId)
@@ -68,6 +68,20 @@ export function useWorking(chatId: string | null): boolean {
     return () => clearTimeout(t)
   }, [now, chatId])
   return now || (!!chatId && was === chatId)
+}
+
+/** What was just made has no name yet: for a moment the stage stays as it was. */
+export function useUnnamed(chatId: string): boolean {
+  const newest = useStore((s) => worthShowing(s.results[chatId])?.at || 0)
+  const thing = useStore((s) => s.things[chatId])
+  const [, look] = useState(0)
+  const on = unnamed(newest, thing, Date.now())
+  useEffect(() => {
+    if (!on) return
+    const t = setTimeout(() => look((n) => n + 1), Math.max(0, newest + PATIENCE - Date.now()) + 20)
+    return () => clearTimeout(t)
+  }, [on, newest])
+  return on
 }
 
 /**

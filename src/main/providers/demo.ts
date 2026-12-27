@@ -264,6 +264,8 @@ export class DemoRuntime implements AgentRuntime {
   private steerIn: TurnInput[] = []
   private disposed = false
   private turn = 0
+  /** The reply in which the lead put the work together, and what it said then. */
+  private together?: { turn: number; text: string }
   private plan: Step[] = PLAN.map((s) => ({ ...s }))
   private used = 18000
   /** Whether the turn in progress wrote files, which is what gives it an undo point. */
@@ -733,6 +735,50 @@ export class DemoRuntime implements AgentRuntime {
     const text = pick ? `Going with the ${pick} voice for the narration.` : 'No voice chosen yet. Say which one when you are ready.'
     await this.say(text)
     return text
+  }
+
+  /** A command of a few minutes that holds the agent up, unless the person has it go on without waiting. */
+  private slow: { id: string; job?: string; free(how: 'aside' | 'over' | 'ended'): void } | null = null
+  private async longTests(): Promise<string> {
+    await this.say('I am running the whole test suite before I change anything.')
+    const id = uid('t')
+    this.emit({ type: 'tool-start', id, name: 'Bash', input: { command: 'npm run test:all', description: 'The whole test suite', timeout: 600_000 } })
+    const how = await new Promise<'aside' | 'over' | 'ended'>((free) => {
+      this.slow = { id, free }
+      const t = setTimeout(() => free('over'), 300_000 / SPEED)
+      t.unref?.()
+      this.wakers.add(() => free('ended'))
+    })
+    if (this.stopped) throw new Stopped()
+    const out = how === 'aside' ? 'Running in the background. You hear when it ends.' : how === 'over' ? '412 passed' : 'Ended by the person.'
+    this.emit({ type: 'tool-end', id, output: out, isError: how === 'ended' })
+    if (how !== 'aside') {
+      this.slow = null
+      await this.say(how === 'over' ? 'All 412 tests pass.' : 'The tests were stopped, so I go on without them.')
+      return 'Done with the tests.'
+    }
+    const job = (this.slow!.job = uid('b'))
+    this.emit({ type: 'background', helpers: [], jobs: [{ id: job, by: id, type: 'local_bash', what: 'The whole test suite' }] })
+    await this.say('Going on without waiting. While the tests run, I look at how the prices are put together.')
+    await this.tool('Read', { file_path: path.join(this.o.cwd, 'src/pricing/total.ts') }, 'export const total = …', 2500)
+    const text = 'The price code is read, and the tests are still running. I finish when they are over.'
+    await this.say(text)
+    return text
+  }
+  async setAside(step: string): Promise<boolean> {
+    if (this.slow?.id !== step || this.slow.job) return false
+    this.slow.free('aside')
+    return true
+  }
+  async endJob(id: string): Promise<boolean> {
+    const s = this.slow
+    if (!s || (s.id !== id && s.job !== id)) return false
+    if (!s.job) s.free('ended')
+    else {
+      this.slow = null
+      this.emit({ type: 'background', helpers: [], jobs: [], over: { by: s.id, id, how: 'cut', said: '' } })
+    }
+    return true
   }
 
   /**
@@ -1435,6 +1481,7 @@ export class DemoRuntime implements AgentRuntime {
     }
     if (input.text.startsWith('Note from the app: your program stopped answering')) return this.said('I am back, and carrying on where I was.')
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
+    if (input.origin.kind === 'human' && /whole test suite/i.test(input.text)) return this.longTests()
     if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
     // "Add the yearly discount, with a test": its own test fails first, and the app has it repaired. "… from the old price list": it stays failed.
     if (/<repair round=/.test(input.text) || (input.origin.kind === 'human' && /yearly discount\b[^\n]*\btest/i.test(input.text))) return this.leftFailed(input)
@@ -1477,6 +1524,9 @@ export class DemoRuntime implements AgentRuntime {
         await this.say(text)
         return text
       }
+      // Once in a reply: a report read after that changes nothing. Doing it all again would write the same files again,
+      // and the app stops a reply that gives one file the same edit a third time.
+      if (this.together?.turn === this.turn) return this.together.text
       await this.mark(finished, [5])
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
       // The page gets better first, so the tests cover what is handed over.
@@ -1521,6 +1571,7 @@ export class DemoRuntime implements AgentRuntime {
         "```ts\nexport async function createCheckout(plan: Plan) {\n  return post<Session>('/api/checkout', { plan })\n}\n```\n\n" +
         'One thing to decide: the annual discount is set to 20%. Say the word if you want a different number.'
       await this.say(text)
+      this.together = { turn: this.turn, text }
       return text
     }
     // "On my computer, ..." shows an agent working an app on the (pretend) desktop.

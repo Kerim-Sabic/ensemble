@@ -80,8 +80,11 @@ export type RuntimeEvent =
   | { type: 'background'; helpers: string[]; waking?: string | null; gone?: boolean; stopped?: boolean
       /** Everything the agent itself left running in its program, the whole list each time: `by` is the step that started it. */
       jobs?: { id: string; by?: string; type?: string; what?: string }[]
-      /** A job that just ended: the step that started it, and how it went. */
-      over?: { by: string; how: 'ok' | 'fail' | 'cut' } }
+      /**
+       * A job that just ended: the step that started it, and how it went. With `said` (the end of its output) the
+       * program tells the agent nothing by itself: the app does.
+       */
+      over?: { by: string; how: 'ok' | 'fail' | 'cut'; id?: string; said?: string; code?: number | null } }
   /** The program set the agent going again by itself, because something of its own (`job`) ended. It ends with a turn-end like any turn. */
   | { type: 'woke'; job?: string }
   | { type: 'usage'; usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> }
@@ -318,6 +321,10 @@ export interface AgentRuntime {
    */
   revokeMedia?(why: string): void
   setPermission(level: PermissionLevel): Promise<void>
+  /** Lets the agent go on at once while this step of it (a command, a helper) runs on in the background. False: not possible, or it is over. */
+  setAside?(step: string): Promise<boolean>
+  /** Ends one thing the agent started: `job` of the background list, or a step still under way. */
+  endJob?(id: string): Promise<boolean>
   /** Puts files back to how they were before the turn a checkpoint belongs to. */
   rewind?(checkpoint: string, apply: boolean): Promise<RewindPreview>
   dispose(): void

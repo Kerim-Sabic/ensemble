@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpFromLine, Check, CircleHelp, Paperclip, TriangleAlert, X } from 'lucide-react'
+import { Check, CircleHelp, Paperclip, TriangleAlert, X } from 'lucide-react'
 import { COVERED, NOT_COVERED, outLine, outName, outShown, takenBack, waitingIn, type OutItem } from '@shared/outbox'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
@@ -8,21 +8,6 @@ import { PieceFiles } from '../duo/Files'
 
 const NO_ITEMS: OutItem[] = []
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
-
-/** One line in the sidebar while something waits. It opens the tray and sends nothing. */
-export function OutNotice() {
-  const view = useStore((s) => s.outbox)
-  const setModal = useStore((s) => s.setModal)
-  const n = waitingIn(view).length
-  if (!n) return null
-  return (
-    <button type="button" data-out-notice onClick={() => setModal({ kind: 'outbox' })} className="mt-1.5 flex w-full items-center gap-2 rounded-[12px] bg-surface px-3 py-2.5 text-left text-[12.5px] font-medium text-ink shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover">
-      <ArrowUpFromLine aria-hidden className="size-3.5 shrink-0 text-ink-3" />
-      <span role="status" className="min-w-0 flex-1 leading-snug">{n === 1 ? 'One thing waits to go out' : `${n} things wait to go out`}</span>
-      <span className="shrink-0 text-ink-3">Look</span>
-    </button>
-  )
-}
 
 const DONE: Partial<Record<OutItem['state'], string>> = { sending: 'Sending…', sent: 'Sent', failed: 'Not sent', unsure: 'Perhaps sent', dropped: 'Not sent', granted: 'The agent may send this once' }
 

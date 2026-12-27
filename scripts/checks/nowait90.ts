@@ -586,6 +586,8 @@ async function ownWork(c: Ctx): Promise<void> {
     b.run(lead).runs()
     b.run(lead).wakes('b1')
     b.run(lead).finish('It is ready.')
+    // The notice says what came of it, so it waits a moment for the record of the reply (10.0).
+    await c.until('the notice that it has ended', () => told.length > 0, 5000)
     same('nowait: it has once that has ended and it has said so', [told.length, b.s(lead).state.waitsFor], [1, undefined])
   } finally {
     Object.assign(host, was)

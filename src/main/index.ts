@@ -20,6 +20,7 @@ import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from '
 import { drawLook } from './preview/look'
 import { draggable } from './drag-out'
 import { chimeFor, taskbarProgress } from '@shared/details'
+import { toastXml } from '@shared/notice'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -218,15 +219,33 @@ function showActivity(): void {
   tray?.setToolTip(working.size ? `Ensemble · ${working.size} working` : 'Ensemble')
 }
 
-/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work. */
+/** What the bar shows now: Windows takes several milliseconds for every call, also for one that changes nothing. */
+let bar = ''
+let barDue: NodeJS.Timeout | null = null
+function setBar(share: number, mode: 'none' | 'indeterminate' | 'normal'): void {
+  const want = `${mode} ${Math.round(share * 100)}`
+  if (!win || win.isDestroyed() || want === bar) return
+  bar = want
+  win.setProgressBar(share, { mode })
+}
+
+/** The bar on the taskbar button: how many of the handed-out tasks are over, or just that someone is at work.
+ * With a full team tasks change many times a second: it is drawn at most twice a second, and only when it is different. */
 function showProgress(): void {
+  barDue ??= setTimeout(() => {
+    barDue = null
+    drawProgress()
+  }, 500)
+}
+
+function drawProgress(): void {
   if (!win || win.isDestroyed()) return
-  if (!working.size) return win.setProgressBar(-1, { mode: 'none' })
+  if (!working.size) return setBar(-1, 'none')
   const chats = [...new Set([...working].map((k) => k.slice(0, k.indexOf(':'))))]
   const share = taskbarProgress(chats.flatMap((id) => hub?.tasksOf(id) || []), workingSince)
   if (process.env.ENSEMBLE_SCRIPT) console.log('[script]', `taskbar ${share === null ? 'working' : Math.round(share * 100) + '%'}`)
-  if (share === null) win.setProgressBar(2, { mode: 'indeterminate' })
-  else win.setProgressBar(share, { mode: 'normal' })
+  if (share === null) setBar(2, 'indeterminate')
+  else setBar(share, 'normal')
 }
 
 function reveal(): void {
@@ -506,6 +525,7 @@ function createWindow(): void {
     filmJobs.stopAll()
     estimates.cancel()
     win = null
+    bar = ''
     void hub?.dispose().finally(() => app.quit())
   })
 
@@ -572,7 +592,7 @@ function createWindow(): void {
  * the page, wait, save a screenshot) so the interface can be checked unattended.
  */
 async function runScript(w: BrowserWindow, file: string): Promise<void> {
-  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; focus?: boolean; gap?: number; js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
+  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; focus?: boolean; gap?: number; js?: string; hover?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
   const outDir = path.dirname(file)
   // A step script can check that a key press did not close the window (Ctrl+W in the default menu).
@@ -594,6 +614,13 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
         const frames = w.webContents.mainFrame.frames.filter(f => f.url.startsWith('ensemble-app://'))
         if (frames.length !== 1) throw new Error('Expected one preview frame')
         await frames[0].executeJavaScript(`document.querySelector(${JSON.stringify(s.appClick)}).click()`)
+      }
+      // The mouse over something, without a press: what a key is about can depend on it.
+      if (s.hover) {
+        const at = await w.webContents.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(s.hover)})?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : null })()`) as [number, number] | null
+        if (!at) throw new Error(`Nothing to point at: ${s.hover}`)
+        w.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(at[0]), y: Math.round(at[1]) })
+        await new Promise((r) => setTimeout(r, 120))
       }
       if (s.keys) {
         // Real key presses, the way the keyboard sends them ("Ctrl+W", "Ctrl+Shift+Tab", "Escape"): they go
@@ -690,6 +717,7 @@ const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, f
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...hub.engine.api,
+    ...hub.nowRunning.api,
     ...cortexApi({
       skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,
@@ -1084,6 +1112,7 @@ function registerIpc(): void {
     forgetMemory: (id: string) => hub.forgetMemory(String(id)),
     undoMemory: (id: string) => hub.undoMemory(String(id)),
     decideMemory: (id: string, yes: boolean) => hub.decideMemory(String(id), !!yes),
+    toldMemory: (ids: string[]) => hub.memory.told((Array.isArray(ids) ? ids : []).map(String)),
     memoryCore: (chatId?: string | null) => hub.memoryCore(chatId ? String(chatId) : null),
     reviewMemory: (chatId: string) => hub.reviewMemory(String(chatId)),
     skillText: async (name: string, which?: 'use' | 'proposed') => hub.skills.text(String(name), which === 'proposed' ? 'proposed' : 'use'),
@@ -1272,19 +1301,39 @@ function startUpdates(): void {
   setTimeout(() => { if (!quitting) beginUpdates?.() }, 1500)
 }
 
-function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {
+/** The top of a picture, in the shape Windows gives to the picture of a notice, as a file of its own. '' where that cannot be made. */
+function noticePicture(look: string): string {
+  try {
+    const whole = nativeImage.createFromPath(look)
+    if (whole.isEmpty()) return ''
+    const { width, height } = whole.getSize()
+    const tall = Math.min(height, Math.round(width * (180 / 364)))
+    const file = path.join(app.getPath('temp'), `ensemble-notice-${process.pid}.png`)
+    fs.writeFileSync(file, whole.crop({ x: 0, y: 0, width, height: tall }).resize({ width: Math.min(width, 728), quality: 'good' }).toPNG())
+    return pathToFileURL(file).href
+  } catch {
+    return ''
+  }
+}
+
+function notify(title: string, body: string, target: { chatId: string; accountId?: string }, more: { look?: string; done?: boolean } = {}): void {
   if (quick.told(target.chatId)) return
   if (!Notification.isSupported() || HIDDEN) return
   // Our own soft sound, played by the window, in place of the system's; with sounds off the notice is silent.
   const soft = !!win && !win.isDestroyed()
-  const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false })
-  if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', chimeFor(title))
-  n.on('click', () => {
-    if (!win) return
-    reveal()
-    send({ type: 'focus-chat', chatId: target.chatId, accountId: target.accountId })
-  })
-  n.show()
+  if (soft && hub.settings.sounds !== false) win!.webContents.send('chime', more.done ? 'done' : chimeFor(title))
+  const show = (picture: string): void => {
+    const n = new Notification({ title, body, silent: soft || hub.settings.sounds === false, ...(picture ? { toastXml: toastXml({ title, body }, picture, soft || hub.settings.sounds === false) } : {}) })
+    n.on('click', () => {
+      if (!win) return
+      reveal()
+      send({ type: 'focus-chat', chatId: target.chatId, accountId: target.accountId })
+    })
+    // Windows would not draw it with the picture: then the words alone, never no notice at all.
+    if (picture) n.on('failed', () => show(''))
+    n.show()
+  }
+  show(process.platform === 'win32' && more.look ? noticePicture(more.look) : '')
   if (win && !win.isFocused()) win.flashFrame(true)
 }
 

@@ -1,8 +1,7 @@
-// The inbox: everything that needs the person first, whichever chat or watch it comes from (the same list and the same
-// number as the start page, the sidebar and Mission control's headline: home/needs.ts), then replies nobody has read,
-// then what the watches found, then watches that keep failing. A question is answered right here where it can be; a
-// row that cannot be leads to its place. Each says what it is in a line or two; nothing about machinery.
-import { memo, useMemo, useState } from 'react'
+// The inbox: the way to the one list of what needs the person (it stands on the start page, home/Home.tsx NeedsPart; the
+// number is the same everywhere: home/needs.ts), then replies nobody has read, then what the watches found, then watches
+// that keep failing. Each says what it is in a line or two; nothing about machinery.
+import { memo, useEffect, useState } from 'react'
 import { AlertTriangle, ArrowUpRight, CheckCheck, ChevronRight, Inbox as InboxIcon } from 'lucide-react'
 import type { InboxItem, Watch } from '@shared/watches'
 import { useStore } from '@/store'
@@ -10,10 +9,10 @@ import { api, cn, relative } from '@/lib/util'
 import { goWant } from '@/lib/goto'
 import { needCount } from '@/lib/travel'
 import { useNeeds, useReady } from '../home/needs'
-import { NeedsYouRow, wantKey } from '../NeedsYou'
+import { NeedsLine, NeedsYouRow, wantKey } from '../NeedsYou'
 import { Button } from '../ui'
 import { AskRow, DoneButton, Meta, type AskActs } from './AskRow'
-import { groupInbox, needRows, tooLate } from './words'
+import { groupInbox, tooLate } from './words'
 import { confirmWatch, openWatchEditor, useWatches, watchApi } from './state'
 import { plain } from '../auto/plain'
 
@@ -103,20 +102,33 @@ const Failed = memo(function Failed({ item, watch }: { item: InboxItem; watch?: 
   )
 })
 
+/** One question of the Inbox, answered wherever the one list stands. Its time to answer runs on by itself. */
+export function InboxAsk({ item }: { item: InboxItem }) {
+  const watch = useWatches((s) => (item.watchId ? s.watches?.find((w) => w.id === item.watchId) : undefined))
+  const chat = useStore((s) => s.chats.find((c) => c.id === (item.approval?.chatId || item.chatId))?.title)
+  const [now, setNow] = useState(() => Date.now())
+  const runs = !!item.approval?.expiresAt
+  useEffect(() => {
+    if (!runs) return
+    const t = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(t)
+  }, [runs])
+  return <AskRow item={item} chat={chat} watch={watch} now={now} acts={ACTS} />
+}
+
 export function InboxList({ now }: { now: number }) {
   const items = useWatches((s) => s.inbox)
   const watches = useWatches((s) => s.watches)
   const needs = useNeeds()
   const ready = useReady()
   const chats = useStore((s) => s.chats)
-  const known = useMemo(() => new Set(chats.map((c) => c.id)), [chats])
   const nameOf = (i: InboxItem): string | undefined => chats.find((c) => c.id === (i.approval?.chatId || i.chatId))?.title
   const [showDone, setShowDone] = useState(false)
   const byId = new Map((watches || []).map((w) => [w.id, w]))
   const g = groupInbox(items || [])
-  const rows = needRows(needs, items, known)
   const late = tooLate(items || [])
-  const open = rows.length + ready.length + late.length + g.found.length + g.failed.length
+  const count = needCount(needs)
+  const open = count + ready.length + late.length + g.found.length + g.failed.length
   if (!open) {
     // The list of what the watches found is still on its way: nothing is said before it is known.
     if (!items) return null
@@ -127,7 +139,7 @@ export function InboxList({ now }: { now: number }) {
         </span>
         <div className="text-[15px] font-semibold text-ink">Nothing needs you</div>
         <p className="m-0 mt-1.5 text-[13px] leading-relaxed text-ink-2">
-          Whatever needs your OK, an answer or a look shows up here, from every chat, and so does what your watches find.
+          What your watches find and replies you have not read show up here. What needs you stands on the start page.
         </p>
         {g.done.length > 0 && <p className="m-0 mt-3 text-[12px] text-ink-3">{g.done.length} done</p>}
       </div>
@@ -135,16 +147,7 @@ export function InboxList({ now }: { now: number }) {
   }
   return (
     <div>
-      <Group title="Needs you" name="needs" count={needCount(needs)}>
-        {rows.map((r) => (
-          <li key={r.key} data-need={r.key}>
-            {r.want && <div className="px-1.5 py-1"><NeedsYouRow want={r.want} dense /></div>}
-            {r.items.map((i) => (
-              <AskRow key={i.id} item={i} chat={nameOf(i)} watch={i.watchId ? byId.get(i.watchId) : undefined} now={now} acts={ACTS} />
-            ))}
-          </li>
-        ))}
-      </Group>
+      {count > 0 && <div className="mb-7"><NeedsLine count={count} /></div>}
       <Group title="Ready to read" name="ready" count={ready.length}>
         {ready.map((w) => (
           <li key={wantKey(w)} className="px-1.5 py-1"><NeedsYouRow want={w} dense /></li>

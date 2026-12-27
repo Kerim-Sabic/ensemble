@@ -661,6 +661,23 @@ export async function killed(c: Ctx): Promise<void> {
     await Promise.all([0, 1, 2, 3].map(lane))
     same('real kills', done, kills.length)
 
+    // What was ended may still be at home there for a moment, or a scanner is: the next start waits for it instead of giving up.
+    {
+      const lane = path.join(root, 'lane-held')
+      const p = project(lane, 'shop')
+      const a = await copy(p, 'held')
+      const said = await child({ dataDir: path.join(root, 'kill-held'), project: p, tasks: [note(a)], act: 'clean', step: 'moved' }, 'kill-held')
+      const aside = path.join(lane, '.ensemble-set-aside')
+      const held = path.join(aside, fs.readdirSync(aside).find((x) => fs.existsSync(path.join(aside, x, path.basename(a.at))))!, path.basename(a.at))
+      // A program that works in a folder holds it on Windows.
+      const guest = spawn(process.execPath, ['-e', "console.log('in'); setTimeout(() => {}, 900)"], { cwd: held, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+      await new Promise((r) => guest.stdout.once('data', r))
+      const w = app('kill-held', p, () => [note(a)])
+      await w.recover()
+      check('a folder that is held for a moment at the next start is put back all the same', said === 'killed' && !w.view().trouble && fs.existsSync(path.join(a.at, '.git')) && !w['saved'].journals.length, JSON.stringify([said, w.view().trouble]))
+      await w.dispose()
+    }
+
     // The app is gone, and the git it had started is still taking the copy off its list while the next start looks.
     for (const [ends, what] of [[true, 'is through a moment later: finished, without a word'], [false, 'never gets through: said, and nothing is lost']] as const) {
       const p = project(path.join(root, `lane-git-${ends}`), 'shop')

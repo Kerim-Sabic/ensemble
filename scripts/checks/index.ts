@@ -6,6 +6,7 @@ import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from '
 import details10 from './details10'
 import codexsave100 from './codexsave100'
 import known100 from './known100'
+import warm100 from './warm100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -73,6 +74,7 @@ import made90 from './made90'
 import scene90 from './scene90'
 import outcome90 from './outcome90'
 import settle90 from './settle90'
+import calm10 from './calm10'
 import box90 from './box90'
 import calmbox90 from './calmbox90'
 import review90 from './review90'
@@ -125,6 +127,7 @@ import fullaccess from './fullaccess'
 import safe10 from './safe10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
+import noted100 from './noted100'
 import recall from './recall'
 import inboxui from './inboxui'
 import links from './links'
@@ -180,13 +183,14 @@ import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
+import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
 import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
 import away10 from './away10'
-import { closed as runnerClosed, commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -309,6 +313,7 @@ export const CHECKS: [string, Checks][] = [
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
+  ['noted100: what was corrected once is known next time', noted100],
   ['watches and inbox in the window', inboxui],
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
@@ -324,6 +329,7 @@ export const CHECKS: [string, Checks][] = [
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
   ['watch it work: finished work folds, and where it ended (settle90)', settle90],
+  ['calm10: waiting and technical detail fold and what a person has to read never does', calm10],
   ['watch it work: the message box, the time you give, and an agent that waits (box90)', box90],
   ['a quiet message box: its lists, what was pasted, and files by name (calmbox90)', calmbox90],
   ['watch it work: finished changes that wait for a review (review90)', review90],
@@ -415,6 +421,7 @@ export const CHECKS: [string, Checks][] = [
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
+  ['warm100: a large conversation at rest is kept at hand, and a new chat is briefed alike in every folder of one kind', warm100],
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
@@ -433,6 +440,8 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
+  ['runner10 edges: a lost parent and hours alone and sleepers', runnerEdges],
+  ['running10: everything that runs in one list and it says that it stopped', running10],
   ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],

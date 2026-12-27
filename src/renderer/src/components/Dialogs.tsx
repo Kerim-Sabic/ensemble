@@ -8,6 +8,7 @@ import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, Vaul
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
 import { isBusy, leadOf, useStore } from '@/store'
+import { useWhile } from '@/lib/while'
 import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
 import { openWork } from './live/open'
@@ -659,6 +660,9 @@ export function SettingsDialog() {
           <SRow label="Open the work beside the chat" keywords="live result preview split side by side panel stage automatic open by itself" hint="Live opens when work starts, the Result when it ends.">
             <Toggle checked={settings.autoStage !== false} onChange={(autoStage) => set({ autoStage })} label="Open the work beside the chat" />
           </SRow>
+          <SRow label="Show files, code and checks" keywords="details technical answer end of a job fold open always record programmer" hint="At the end of a job they stand open in the answer. Off, one line says what there is and opens them.">
+            <Toggle checked={!!settings.showDetails} onChange={(showDetails) => set({ showDetails })} label="Show files, code and checks" />
+          </SRow>
           <SRow label="Suggest my next message" keywords="suggestions autocomplete follow-up predict prompt completion" hint="After a reply, the lead offers a next message. Tab takes it.">
             <Toggle checked={settings.suggestions} onChange={(suggestions) => set({ suggestions })} label="Suggest my next message" />
           </SRow>
@@ -1007,6 +1011,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
       { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
       { keys: ['Ctrl', 'N'], what: 'New chat' },
       { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
+      { keys: ['Space'], what: 'See the thing you point at large, and back' },
       { keys: ['Alt', '↓'], what: 'Next chat' },
       { keys: ['Alt', '↑'], what: 'Previous chat' },
       { keys: ['Ctrl', '0'], what: 'Mission control' },
@@ -1175,9 +1180,10 @@ function oneEach(hits: SearchHit[]): SearchHit[] {
 export function Palette() {
   const open = useStore((s) => s.modal?.kind === 'palette')
   const setModal = useStore((s) => s.setModal)
-  const chats = useStore((s) => s.chats)
+  // Closed, it follows none of what the team does.
+  const chats = useWhile(open, (s) => s.chats)
   const accounts = useStore((s) => s.accounts)
-  const members = useStore((s) => s.members)
+  const members = useWhile(open, (s) => s.members)
   const dark = useStore((s) => s.dark)
   const home = useStore((s) => s.env.home)
   const openChat = useStore((s) => s.openChat)
@@ -1188,10 +1194,10 @@ export function Palette() {
   const toast = useStore((s) => s.toast)
   const run = useStore((s) => s.run)
   const env = useStore((s) => s.env)
-  const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
+  const chat = useWhile(open, (s) => s.chats.find((c) => c.id === s.chatId))
   const worktreesOn = useStore((s) => s.settings.worktrees !== false)
   const hasResult = useStore((s) => !!s.chatId && !!s.results[s.chatId]?.shown.length)
-  const busyHere = useStore((s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
+  const busyHere = useWhile(open, (s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const seq = useRef(0)

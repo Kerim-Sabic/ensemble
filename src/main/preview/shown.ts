@@ -392,3 +392,17 @@ function withVersion(old: Shown | undefined, next: ShownVersion): ShownVersion[]
   if (was && next.at > was.at) next = { ...next, found: undefined, looked: undefined }
   return [...had.filter((x) => x.v !== next.v), { ...was, ...next }].sort((a, b) => a.v - b.v).slice(-PAST)
 }
+
+/** The style files of its own that a page names, as it names them. One from the web is not its own. */
+export function stylesNamed(html: string): string[] {
+  const out: string[] = []
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+    if (!/\brel\s*=\s*["']?[^"'>]*\bstylesheet\b/i.test(tag)) continue
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag)
+    const file = (href?.[1] ?? href?.[2] ?? href?.[3] ?? '').replace(/[?#].*$/, '').trim()
+    // An address, or one from the top of a server nobody has started: whether that is there cannot be known here.
+    if (!file || /^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(file)) continue
+    try { out.push(decodeURIComponent(file)) } catch { /* not a name of a file */ }
+  }
+  return [...new Set(out)].slice(0, 12)
+}

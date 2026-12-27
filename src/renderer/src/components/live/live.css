@@ -64,7 +64,7 @@
 .lv-stage {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: 14px; background: var(--lv-card); overflow: hidden;
   box-shadow: 0 0 0 1px var(--line-2), 0 16px 36px -28px rgba(0, 0, 0, 0.35);
-  animation: fade-in 0.16s var(--ease-out) both;
+  animation: fade-in var(--quick) var(--ease-out) both;
 }
 .lv-head {
   display: flex; align-items: center; gap: 9px; height: 48px; flex-shrink: 0; padding: 0 8px 0 13px;
@@ -74,7 +74,7 @@
 .lv-stop { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-2); flex-shrink: 0; }
 .lv-stop:hover { background: var(--hover); color: var(--ink); }
 /* One Stop on show, in the title bar: an agent's own appears under the pointer or the keys. */
-.lv-stage .lv-stop { opacity: 0; transition: opacity 0.12s; }
+.lv-stage .lv-stop { opacity: 0; transition: opacity var(--quick); }
 .lv-stage:hover .lv-stop, .lv-stage .lv-stop:focus-visible { opacity: 1; }
 .lv-window { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 12px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line-2); background: var(--lv-pane); }
 /* Nothing under it yet, no thought and no steps: it keeps the same distance to the frame as at its sides. */
@@ -105,12 +105,12 @@
 
 /* The latest step stays in sight: laid out from the right, and moved to the left for as long as there is room. What does not fit whole goes to a second line, out of sight. */
 .lv-trail { display: flex; flex-flow: row-reverse wrap; align-content: flex-start; gap: 20px 2px; height: 44px; flex-shrink: 0; padding: 9px 10px 0; overflow: hidden; }
-.lv-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; max-width: 270px; flex-shrink: 0; padding: 0 8px; border-radius: 8px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; animation: fade-in 0.2s var(--ease-out) both; }
+.lv-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; max-width: 270px; flex-shrink: 0; padding: 0 8px; border-radius: 8px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; animation: fade-in var(--move) var(--ease-out) both; }
 .lv-chip[data-last] { margin-right: auto; color: var(--ink-2); font-weight: 500; }
 .lv-chip:hover { background: var(--hover); color: var(--ink); }
 .lv-chip[data-state='failed'] svg { color: var(--bad); }
 
-.lv-tile { display: flex; flex-direction: column; flex: 1 1 0; min-height: 128px; min-width: 0; text-align: left; border-radius: 12px; background: var(--lv-card); overflow: hidden; box-shadow: 0 0 0 1px var(--line); transition: box-shadow 0.15s var(--ease-out), transform 0.15s var(--ease-out); }
+.lv-tile { display: flex; flex-direction: column; flex: 1 1 0; min-height: 128px; min-width: 0; text-align: left; border-radius: 12px; background: var(--lv-card); overflow: hidden; box-shadow: 0 0 0 1px var(--line); transition: box-shadow var(--quick) var(--ease-out), transform var(--quick) var(--ease-out); }
 .lv-tile:hover { box-shadow: 0 0 0 1px var(--line-2), 0 10px 24px -18px rgba(0, 0, 0, 0.4); }
 .lv-tile:active { transform: scale(0.992); }
 .lv-tile[data-need] { box-shadow: 0 0 0 1.5px var(--warn); }
@@ -142,14 +142,14 @@
 .ls-plan h3 > button { display: flex; align-items: center; gap: 7px; width: 100%; height: 34px; font-weight: 600; }
 .ls-plan h3 > button > .tabular { margin-left: auto; font-weight: 400; color: var(--ink-3); }
 .ls-bar { display: block; width: 64px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
-.ls-bar i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width 0.4s var(--ease-out); }
+.ls-bar i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width var(--arrive) var(--ease-out); }
 .ls-plan li { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; font-size: 12px; line-height: 17px; color: var(--ink-3); }
 .ls-plan li > svg { margin-top: 2.5px; flex-shrink: 0; }
 .ls-plan li[data-status='in_progress'] { color: var(--ink); font-weight: 500; }
 .ls-plan li.ls-more { padding-left: 20px; color: var(--ink-4); }
 .ls-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .ls-scroll > .lc-body { width: 100%; }
-.ls-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12px; text-align: left; color: var(--ink-2); animation: fade-in 0.2s var(--ease-out) both; }
+.ls-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12px; text-align: left; color: var(--ink-2); animation: fade-in var(--move) var(--ease-out) both; }
 .ls-row > svg { color: var(--ink-3); }
 .ls-row:hover { background: var(--hover); color: var(--ink); }
 .ls-row > .tabular { font-size: 11.5px; }
@@ -202,7 +202,7 @@
 .lw-ask[data-open] > .lw-bar { height: 38px; margin: 4px 0 6px; font-size: 13.5px; color: var(--ink); background: var(--lv-card); box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(0, 0, 0, 0.04); }
 .lw-ask[data-open] + .lw-ask[data-open] { margin-top: 14px; }
 .lw-bar[data-running] { box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--link) 50%, var(--line)) !important; }
-.lw-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 34px; padding: 6px 12px; border-radius: 9px; text-align: left; font-size: 13px; line-height: 18px; animation: rise 0.24s var(--ease-out) both; }
+.lw-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 34px; padding: 6px 12px; border-radius: 9px; text-align: left; font-size: 13px; line-height: 18px; animation: rise var(--move) var(--ease-out) both; }
 .lw-link:hover { background: var(--hover); }
 .lw-go { opacity: 0; }
 .lw-link:hover .lw-go { opacity: 1; }
@@ -292,7 +292,7 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .lr-line { position: absolute; top: -3px; bottom: -4px; left: -0.75px; width: 1.5px; border-radius: 1px; background: var(--ink); }
 .lr-line::before { content: ''; position: absolute; top: -3px; left: -2.75px; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
 .lr-line[data-live], .lr-line[data-live]::before { background: var(--link); }
-.lr-tip { position: absolute; z-index: 20; margin: 38px 0 0 16px; transform: translate(-50%, -100%); max-width: 340px; padding: 7px 10px 8px; border-radius: 9px; background: var(--raised); box-shadow: var(--shadow-pop); pointer-events: none; font-size: 12.5px; line-height: 17px; animation: fade-in 0.1s var(--ease-out) both; }
+.lr-tip { position: absolute; z-index: 20; margin: 38px 0 0 16px; transform: translate(-50%, -100%); max-width: 340px; padding: 7px 10px 8px; border-radius: 9px; background: var(--raised); box-shadow: var(--shadow-pop); pointer-events: none; font-size: 12.5px; line-height: 17px; animation: fade-in var(--quick) var(--ease-out) both; }
 .lr-tip-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lr-tip-text b { font-variant-numeric: tabular-nums; margin-right: 3px; }
 .lr-tip-sub { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
@@ -317,7 +317,7 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .la-still:hover { background: none; }
 .la-pics { display: flex; gap: 8px; margin-bottom: 8px; }
 .la-pics button { flex: 1 1 0; min-width: 0; max-width: 260px; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); cursor: zoom-in; }
-.la-pics img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.3s var(--ease-out); }
+.la-pics img { width: 100%; height: 100%; object-fit: cover; transition: transform var(--arrive) var(--ease-out); }
 .la-pics button:hover img { transform: scale(1.02); }
 .la-answer { display: block; position: relative; width: 100%; max-height: 190px; margin-top: 10px; padding: 12px 2px 4px; border-top: 1px solid var(--line); overflow: hidden; text-align: left; font-size: 13px; mask-image: linear-gradient(#000 calc(100% - 54px), transparent); }
 .la-answer * { pointer-events: none; }
@@ -372,14 +372,14 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .ld-now { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 20px; flex: 1; min-width: 0; height: 18px; overflow: hidden; line-height: 18px; }
 /* The last line of a lone agent's reply under way. As tall as a row, so nothing shifts when it says more or less. */
 .ld-lone { display: flex; align-items: center; gap: 8px; height: 28px; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
-.ld-lone > svg, .ld-lone-time { animation: fade-in 0.3s var(--ease-out) both; }
+.ld-lone > svg, .ld-lone-time { animation: fade-in var(--arrive) var(--ease-out) both; }
 .ld-lone-time { display: inline-flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
 .ld-lone .ld-clock { min-width: 0; margin-inline: -6px; color: var(--ink-3); text-align: left; }
 .ld-lone .ld-clock:hover, .ld-lone .ld-clock[data-state='open'] { color: var(--ink); }
 .ld-quiet { flex-shrink: 0; color: var(--ink-3); }
 .ld-progress { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--ink-3); }
 .ld-track { display: block; width: 58px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
-.ld-track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width 0.5s var(--ease-out); }
+.ld-track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width var(--arrive) var(--ease-out); }
 .ld-clock { flex-shrink: 0; min-width: 34px; height: 24px; padding: 0 6px; border-radius: 7px; color: var(--ink-2); text-align: right; }
 .ld-clock:hover, .ld-clock[data-state='open'] { background: var(--hover); color: var(--ink); }
 .ld-since { flex-shrink: 0; padding: 0 6px; color: var(--ink-2); }
@@ -388,13 +388,15 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .ld-left[data-tone='near'], .ld-left[data-tone='over'] { color: var(--warn-ink); background: var(--warn-soft); }
 .ld-act { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .ld-act:hover { background: var(--hover); color: var(--ink); }
+.ld-waits { text-align: left; }
+.ld-waits:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .ld-ready { color: var(--ink); }
 .ld-ready b { font-weight: 600; color: var(--link); }
 .ld-time { flex-shrink: 0; white-space: nowrap; }
 .ld-windows { display: flex; gap: 8px; padding: 0 8px 8px; }
 .ld-windows:empty { display: none; }
 /* A window that is new comes up from half: it is never an empty box, however slow the first picture is. */
-.ld-windows .lv-tile { flex: 1 1 0; height: 122px; min-height: 0; border-radius: 10px; background: var(--lv-pane); animation: ld-in 0.24s var(--ease-out); }
+.ld-windows .lv-tile { flex: 1 1 0; height: 122px; min-height: 0; border-radius: 10px; background: var(--lv-pane); animation: ld-in var(--move) var(--ease-out); }
 .ld-windows .lv-tile[data-alone] { height: 96px; }
 .ld-windows .lv-tile-head { height: 27px; padding: 0 8px; gap: 6px; font-size: 11.5px; }
 .ld-windows .lv-tile-bar { height: 22px; padding: 0 8px; font-size: 11px; }

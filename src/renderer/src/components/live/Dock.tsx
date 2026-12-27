@@ -24,6 +24,7 @@ import { Alone, Together } from './Status'
 import { Clock, useQuiet } from './LoneLine'
 import { useAlone } from './lone'
 import { openWork } from './open'
+import { MOVE } from '@/lib/motion'
 import './live.css'
 
 // The one status line of a chat while several are at work, or someone waits for the person, and the stage beside it shows
@@ -142,7 +143,7 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
           ) : rest ? (
             <>
               <span className="ld-who">{members[rest.accountId]?.name || 'A teammate'}</span>
-              <span className="ld-what">is waiting for {jobWords(rest.waitsFor || [])}</span>
+              <button type="button" className="ld-what ld-waits" title="Show what runs" onClick={() => openWork({ who: rest.accountId })}>is waiting for {jobWords(rest.waitsFor || [])}</button>
             </>
           ) : !first ? (
             <span className="ld-what">{waiting ? taskLabel(waiting) : 'Nothing under way'}</span>
@@ -215,7 +216,8 @@ function OnlyTheCard({ chatId }: { chatId: string }) {
 
 /** `slim`: the line alone, while something else on the page already draws the agents. `seen`: the stage beside the chat shows the work, so its heading is the line. */
 export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId: string; slim?: boolean; seen?: boolean }) {
-  const states = useChatAgents(chatId)
+  // Beside Live only a card can stand here: then nothing the agents do is followed.
+  const states = useChatAgents(seen ? null : chatId)
   const focus = useStore(focusOf)
   const ask = useAsk(chatId)
   const place = useAskPlace(ask?.accountId)
@@ -238,8 +240,8 @@ export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId:
           key={seen ? 'card' : 'dock'}
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0, transition: { duration: seen ? 0 : 0.22 } }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          exit={{ height: 0, opacity: 0, transition: { duration: seen ? 0 : MOVE } }}
+          transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }}
           className="ws-side mx-auto w-full max-w-[820px] shrink-0 overflow-hidden px-7"
         >
           {seen ? <OnlyTheCard chatId={chatId} /> : <Dock chatId={chatId} runs={now.length || rests.length || out ? now : last.current} rests={rests} slim={slim} asked={inView} />}
