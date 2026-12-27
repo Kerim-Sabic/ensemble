@@ -10,6 +10,7 @@ import { api, cn } from '@/lib/util'
 import { Segmented } from './ui'
 import { Card } from './iui/kit'
 import { ResetsCard } from './Resets'
+import { SavedInUse } from './usage/Saved'
 import { Spend, readRange, saveRange, type Range } from './usage/Spend'
 
 /** The ledger, read when the page opens and again while it is open. */
@@ -82,6 +83,7 @@ export function UsageView() {
       </div>
 
       <Spend range={range} recordedFrom={firstRecorded(rows)} />
+      <SavedInUse rows={rows} days={days} />
 
       <ResetsCard />
 
