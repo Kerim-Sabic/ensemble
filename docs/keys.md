@@ -27,7 +27,8 @@ It is for accidents: a key that is printed, logged, committed, or stands in an e
 - Files packed as 7z or RAR, files with a password and Git bundles are not opened. The answer names them. A file larger than 1 GB is not looked through, and after 600 MB the rest is counted, not read.
 - A login that a program keeps in the home folder (`npm login`, `docker login`) is blanked there as well. Do the login and what needs it in one command.
 - On Linux the system does not say which files changed. The project and the home folder are walked instead, for four seconds each at most.
-- A short password of plain words is blanked only where it stands whole.
+- A password of plain words is blanked only where it stands whole, or word by word with the same thing between the words. Cut in two it is not found.
+- The public half of a private key is no secret. It is blanked only where it stands beside the secret half.
 - A command with a key ends with the app. Other commands go on.
 - A file that had the key before the command is the person's own. It stays as it is, and the answer says so. Outside the project the app cannot know what was there before: an older settings file, text or table there is taken for the person's own.
 - The clipboard, the password store of the system and the registry of Windows are not looked through.
