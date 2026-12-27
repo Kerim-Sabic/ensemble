@@ -49,6 +49,9 @@ function Sign({ hit, command }: { hit: FindHit; command?: ShownCommand }) {
 /** Lately, how long ago; before that the day, and the year when it is another one. */
 const when = (at: number): string => (new Date(at).getFullYear() === new Date().getFullYear() ? relative(at) : new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))
 
+/** Every answer brings new hits; a line that would look the same is not drawn again. */
+const drawnOf = (h: FindHit): string => JSON.stringify([h.key, h.title, h.marks, h.text, h.textMarks, h.where, h.at, h.pic, h.itemId])
+
 const Row = memo(function Row({ hit, command, page, onPick }: { hit: FindHit; command?: ShownCommand; page?: string; onPick(h: FindHit): void }) {
   const text = command ? command.more : hit.text
   const aside = [hit.kind === 'said' ? '' : KIND_WORD[hit.kind], hit.kind === 'set' ? page : '', hit.kind === 'chat' ? hit.where : '', hit.at && hit.kind !== 'file' ? when(hit.at) : ''].filter(Boolean).join(' · ')
@@ -69,7 +72,7 @@ const Row = memo(function Row({ hit, command, page, onPick }: { hit: FindHit; co
       {command?.keys ? <Hint keys={command.keys} /> : aside && <span className="shrink-0 text-[12px] text-ink-3">{aside}</span>}
     </Command.Item>
   )
-})
+}, (a, b) => a.command === b.command && a.page === b.page && a.onPick === b.onPick && drawnOf(a.hit) === drawnOf(b.hit))
 
 /** Until the first answer is there: what the window knows by itself. */
 function nearby(typed: string, own: readonly OwnDoc[]): FindHit[] {
@@ -110,6 +113,7 @@ function Box({ first }: { first: string }) {
   // Enter came before the answer to the last letter: it is for the answer.
   const enter = useRef(false)
   const typedNow = useRef(first)
+  const answered = useRef('')
   const commands = useMemo(commandsNow, [])
   const byId = useMemo(() => new Map(commands.map((c) => [`cmd:${c.id}`, c])), [commands])
   const pages = useMemo(() => new Map(SETTINGS.map((x) => [`set:${x.label}`, x.page as string])), [])
@@ -135,7 +139,9 @@ function Box({ first }: { first: string }) {
     const hits = together(a?.hits || nearby(typed, own), findSettings(typed).slice(0, 5).map((x) => ({ key: `set:${x.setting.label}`, title: x.setting.label, all: x.all })))
     const drawn = groups(hits).flatMap((g) => g.hits)
     // The same words answered again, with more read: the line stays the one it was.
-    setFound((was) => { if (was?.of !== typed || !a) setPicked(drawn[0]?.key || ''); return { of: typed, hits, reading: a?.reading } })
+    if (answered.current !== typed) setPicked(drawn[0]?.key || '')
+    if (a) answered.current = typed
+    setFound({ of: typed, hits, reading: a?.reading })
     if (a && enter.current) { enter.current = false; if (drawn[0]) pick(drawn[0]) }
   }).current
 
@@ -149,6 +155,7 @@ function Box({ first }: { first: string }) {
     const typed = query.trim()
     typedNow.current = typed
     enter.current = false
+    answered.current = ''
     if (!typed) { setFound(null); setPicked(''); return }
     let live = true, isIn = false, again: ReturnType<typeof setTimeout> | undefined
     const ask = async (): Promise<void> => {

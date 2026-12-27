@@ -280,5 +280,5 @@ const GROUPS: { name: string; kinds: FindKind[] }[] = [{ name: 'Chats', kinds: [
 /** The best ones first, whatever they are; what follows under at most three names. */
 export function groups(hits: readonly FindHit[]): { name: string; hits: FindHit[] }[] {
   const rest = hits.slice(BEST)
-  return [{ name: 'Best matches', hits: hits.slice(0, BEST) }, ...GROUPS.map((g) => ({ name: g.name, hits: rest.filter((h) => g.kinds.includes(h.kind)).slice(0, 6) }))].filter((g) => g.hits.length)
+  return [{ name: 'Best matches', hits: hits.slice(0, BEST) }, ...GROUPS.map((g) => ({ name: g.name, hits: rest.filter((h) => g.kinds.includes(h.kind)).slice(0, 4) }))].filter((g) => g.hits.length)
 }

@@ -92,6 +92,7 @@ export async function findFinds({ check, same, pause }: Ctx): Promise<void> {
     // What is gone is not found.
     const thing = flyer.find((h) => h.kind === 'made')!
     fs.rmSync(thing.path!)
+    await desk.open(own, chat.id)
     check('find10: a thing whose file was deleted is not offered', !(await keys('blue flyer harvest market')).includes(thing.key))
     chats = chats.filter((c) => c.id !== word!.chatId)
     index.drop(word!.chatId!)

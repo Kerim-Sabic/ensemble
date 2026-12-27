@@ -181,7 +181,7 @@ export function CortexSearch() {
             <span className="flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
             <span className="flex items-center gap-1.5"><Kbd>Enter</Kbd> open</span>
             <span className="flex items-center gap-1.5"><Kbd>Tab</Kbd> controls</span>
-            <span className="min-w-0 flex-1 truncate text-right" title="Searches by words; adds meaning when vectors are available">By words, and by meaning when it can</span>
+            <span className="min-w-0 flex-1 truncate text-right" title="Searches by words; adds meaning when vectors are available">By words and meaning</span>
             <button type="button" data-everything onClick={() => everywhere()} className="flex shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 py-1 whitespace-nowrap text-ink-2 hover:bg-hover">Search everything <Kbd className="whitespace-nowrap">Ctrl K</Kbd></button>
           </div>
         </Dialog.Content>

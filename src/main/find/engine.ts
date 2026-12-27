@@ -305,6 +305,7 @@ export class Finder {
   async know(world: FindWorld): Promise<void> {
     const turn = ++this.turn
     this.world = world
+    this.seen.clear()
     this.open()
     const { all, left } = await this.made.of(world.chats)
     if (turn !== this.turn) return
@@ -462,9 +463,17 @@ export class Finder {
       if (of) times.set(of, n)
       if (!of || n <= (h!.kind === 'doc' ? 2 : 1)) kept.push(f)
     }
-    const there = await Promise.all(kept.map((f) => (f.doc?.made?.full ? exists(f.doc.made.full) : true)))
+    const there = await Promise.all(kept.map((f) => (f.doc?.made?.full ? this.there(f.doc.made.full) : true)))
     const hits = kept.filter((_, i) => there[i]).slice(0, most).map((f) => f.hit || { ...this.hit(f.doc!, meant), score: f.score })
     return { hits, ms: performance.now() - t0, ...(this.reading ? { reading: true } : {}) }
+  }
+
+  /** Looked up once each time the search is opened, not with every letter. */
+  private seen = new Map<string, boolean | Promise<boolean>>()
+  private there(file: string): boolean | Promise<boolean> {
+    let is = this.seen.get(file)
+    if (is === undefined) this.seen.set(file, (is = exists(file).then((yes) => { this.seen.set(file, yes); return yes })))
+    return is
   }
 
   private hit(doc: Doc, meant: Meant): FindHit {
