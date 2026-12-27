@@ -9369,7 +9369,7 @@ ${task.brief}`.slice(0, 3000)
       tools.push(changeFilesTool({
         root: () => this.folderOf(session), dataDir: this.dataDir,
         may: (root, list, signal) => this.mayChange(session, root, list, signal),
-        after: (root, files) => coveredBy(this.map, root, files),
+        after: async (root, files) => [this.safe.others({ chatId: chat.id, agentId: session.account.id }, files.map((f) => path.resolve(root, f))), await coveredBy(this.map, root, files)].filter(Boolean).join(' '),
       }))
     }
     const vault = this.vault?.exists ? this.vault : null

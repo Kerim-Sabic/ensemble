@@ -31,6 +31,8 @@ export interface SafeHost {
   /** The system's temporary folders, unless a check says otherwise. */
   temp?: string[]
   ask(who: SafeWho, ask: PermissionAsk): Promise<{ decision: string; note?: string }>
+  /** Where people share a project: one sentence when somebody else is at this file. Only from memory, it is asked before each edit. */
+  about?(chatId: string, file: string): string | null
 }
 
 const isCommand = /^(?:Bash|PowerShell|Shell|exec_command|shell|local_shell|run_shell_command|run_terminal_cmd|run_terminal_command)$/i
@@ -84,6 +86,7 @@ export class SafeGuard {
   private readonly copies = new Map<string, { at: number; list: string[] }>()
   /** What the person said no to a moment ago: asked again by the agent, the answer is still no. */
   private readonly refusals = new Map<string, number>()
+  private readonly told = new Map<string, number>()
   private readonly temp: string[]
   constructor(private readonly host: SafeHost) {
     this.temp = host.temp ?? [...new Set([os.tmpdir(), real(os.tmpdir())])]
@@ -185,6 +188,26 @@ export class SafeGuard {
     return this.host.kept.take(chatId, files.filter((f) => this.bare(chatId, f, back))).left
   }
 
+  /**
+   * In a shared space: somebody else is at one of these files. Information beside the step, once for each file, and
+   * never a reason to hold it up. What the other side wrote itself (the name of its part) is left out: these are the
+   * app's words, and an agent takes them for that.
+   */
+  others(who: Pick<SafeWho, 'chatId' | 'agentId'>, files: string[]): string {
+    const out = new Set<string>()
+    for (const f of files.slice(0, 20)) {
+      let line: string | null | undefined
+      try { line = this.host.about?.(who.chatId, f) } catch { /* it is only information */ }
+      const plain = line?.replace(/["“][\s\S]*["”]/, 'a part of the project').replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 240)
+      const key = `${who.chatId}\n${who.agentId}\n${f}\n${plain}`
+      if (!plain || Date.now() - (this.told.get(key) ?? -Infinity) < 30 * 60_000) continue
+      this.told.set(key, Date.now())
+      if (this.told.size > 500) this.told.delete(this.told.keys().next().value!)
+      if (out.size < 3) out.add(plain)
+    }
+    return out.size ? `From Ensemble, for information and no reason to stop: ${[...out].join(' ')}` : ''
+  }
+
   /** Null: the step may go on as it always did. */
   async before(who: SafeWho, call: BeforeCall): Promise<BeforeAnswer> {
     const mcp = /^mcp__(.+?)__(.+)$/.exec(call.tool)
@@ -205,7 +228,7 @@ export class SafeGuard {
     const touched: string[] = edits.map((f) => path.resolve(cwd, f))
     const facts = this.facts(who.chatId, cwd, back, touched)
     const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
-    let asked = false
+    let asked: true | undefined
     if (list.length) {
       const no = await this.person(who, call, command, cwd, list)
       if (no) return { no }
@@ -220,7 +243,8 @@ export class SafeGuard {
       if (r.decision === 'deny') return { no: `Not done. No copy of ${left[0]} could be kept, and the person did not want it changed without one${r.note ? `. They said: ${r.note}` : ''}.` }
       asked = true
     }
-    return asked ? { asked: true } : null
+    const tell = this.others(who, touched)
+    return asked || tell ? { ...(asked ? { asked } : {}), ...(tell ? { tell } : {}) } : null
   }
 
   private async person(who: SafeWho, call: BeforeCall, command: string, cwd: string, list: Reach[]): Promise<string | null> {
@@ -245,6 +269,7 @@ export const beforeTool = (host: RuntimeHost): TeamTool => ({
     const tool = String(a.tool || '')
     // Its commands run in PowerShell on Windows.
     const r = await host.before?.({ tool, input: a.input, shell: process.platform === 'win32' ? 'ps' : 'sh', ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}), signal: signal ?? new AbortController().signal })
-    return r?.no ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: r.no } }) : '{}'
+    if (r?.no) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: r.no } })
+    return r?.tell ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: r.tell } }) : '{}'
   },
 })

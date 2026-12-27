@@ -255,7 +255,8 @@ export function askFirst(options: Options, before: NonNullable<RuntimeHost['befo
             const r = await before({ tool: input.tool_name, input: input.tool_input, cwd: input.cwd || cwd, ...(input.tool_name === 'Bash' ? { shell: 'sh' } : input.tool_name === 'PowerShell' ? { shell: 'ps' } : {}), signal })
             if (!r) return {}
             // The person has just said yes to exactly this step: the program does not ask them a second time.
-            return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: r.asked ? 'allow' : 'deny', permissionDecisionReason: r.asked ? 'The person allowed this step.' : r.no } }
+            const say = r.no !== undefined ? { permissionDecision: 'deny' as const, permissionDecisionReason: r.no } : r.asked ? { permissionDecision: 'allow' as const, permissionDecisionReason: 'The person allowed this step.' } : {}
+            return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...say, ...(r.tell ? { additionalContext: r.tell } : {}) } }
           },
         ],
       },

@@ -135,8 +135,11 @@ export type RuntimeEvent =
 
 /** A step an agent's program is about to take, as that program names it. */
 export interface BeforeCall { tool: string; input: unknown; cwd?: string; shell?: 'sh' | 'ps'; signal: AbortSignal }
-/** Null: it goes on as always. `no`: it is not taken, and the agent hears why. `asked`: the person has just said yes to exactly this. */
-export type BeforeAnswer = { no: string; asked?: undefined } | { asked: true; no?: undefined } | null
+/**
+ * Null: it goes on as always. `no`: it is not taken, and the agent hears why. `asked`: the person has just said yes to
+ * exactly this. `tell`: words for the agent beside the step, which goes on.
+ */
+export type BeforeAnswer = { no: string; asked?: undefined; tell?: undefined } | { asked?: true; tell?: string; no?: undefined } | null
 
 export interface RuntimeHost {
   /** Sample once per turn. A cached runtime may serve multiple turns. */
