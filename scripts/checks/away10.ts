@@ -10,7 +10,9 @@ import { pace } from '../../src/main/engine/resume'
 import { defaultFor } from '../../src/shared/decide'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
-import { handsOver, type Job } from '../../src/shared/job'
+import { handsOver, jobView, type Job } from '../../src/shared/job'
+import { leftBy } from '../../src/renderer/src/components/away/words'
+import { waitsFor } from '../../src/renderer/src/components/job/waits'
 import type { Account, Chat } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -218,6 +220,15 @@ async function deciding(c: Ctx, hub: Hub): Promise<void> {
   await over(c, r, 'The buttons are blue now.')
   const taken = await hub.engine.api.jobTake(r.job()!.id)
   same('away: one press takes it, and it is over', [taken.ok, r.last()!.state, r.job()], [true, 'taken', null])
+  // Taking the work is no answer to what was left for them.
+  const left = (): string[] => waitsFor(jobView(r.last()!)).map((a) => a.kind).sort()
+  same('away: what still waits for them stays in sight after that, in the chat and on the page for coming back', [left(), leftBy(jobView(r.last()!)), leftBy({ ...jobView(r.last()!), state: 'stopped' })], [['permission', 'question', 'signin'], true, false])
+  const asked = r.program(r.lead).heard.length
+  const old = r.last()!
+  const late = await hub.engine.api.jobAnswer(old.id, old.asides.find((a) => a.kind === 'question' && a.how === 'set-aside')!.itemId, 'No')
+  await c.until('the lead hears it', () => r.program(r.lead).heard.length > asked)
+  same('away: answered then, it is said to the lead once and is no longer waited for', [late.ok, /Their answer: No/.test(r.program(r.lead).heard.at(-1)!), /taken the finished work since/.test(r.program(r.lead).heard.at(-1)!), waitsFor(jobView(hub.engine.jobs.get(old.id)!)).map((a) => a.kind).sort()], [true, true, true, ['permission', 'signin']])
+  await over(c, r, 'They stay.')
 
   // Here, with "You decide" on.
   const y = room(hub, 'You decide')

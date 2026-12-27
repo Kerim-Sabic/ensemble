@@ -4,6 +4,7 @@
 //
 // Everything is written down before it is done, so whatever ends the app in the middle, the next look finds where it was.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   LONGEST_WISH, MOST_WISHES, NO_ROOM, doneLine, nextOf, notNow, roomOf, wishTitle, type Room, type Seat, type Wish, type WishApi, type WishesView, type World,
@@ -43,6 +44,9 @@ export interface WishHost {
   throwAway(w: Wish): Promise<string | null>
   changed(): void
 }
+
+/** The home folder or a whole drive is where a chat stands when no project was chosen. Nothing can be copied from there. */
+const noProject = (at: string): boolean => [path.resolve(os.homedir()), path.parse(at).root].some((x) => path.relative(x, at) === '')
 
 interface Saved { v: 1; on: boolean; wishes: Wish[] }
 
@@ -92,7 +96,6 @@ export class Wishes implements WishApi {
     const shown = this.saved.wishes.filter((w) => w.state !== 'taken' && w.state !== 'thrown')
     return {
       on: this.saved.on,
-      can: this.host.seats().some((s) => s.plan),
       wishes: shown.map(({ id, text, cwd, at, state, why, chatId, files, says, endedAt }) => ({ id, text, title: wishTitle(text), cwd, at, state, why, chatId, files, says, endedAt })),
       line: doneLine(shown, now),
     }
@@ -103,7 +106,10 @@ export class Wishes implements WishApi {
     if (!text) return { ok: false, why: 'Write what you wish for first.' }
     if (text.length > LONGEST_WISH) return { ok: false, why: 'This is too long for the list. Put the long part in a file.' }
     if (this.saved.wishes.filter((w) => w.state === 'waiting').length >= MOST_WISHES) return { ok: false, why: `There are ${MOST_WISHES} wishes on the list. Take one off first.` }
-    const cwd = typeof input.cwd === 'string' && input.cwd ? path.resolve(input.cwd) : null
+    // Said in the chat of another wish: that one's project, not its copy.
+    const inside = input.chatId ? this.saved.wishes.find((x) => x.chatId === input.chatId && x.state !== 'taken' && x.state !== 'thrown') : undefined
+    const at = inside ? inside.cwd : typeof input.cwd === 'string' && input.cwd ? path.resolve(input.cwd) : null
+    const cwd = at && !noProject(at) ? at : null
     const from = typeof input.chatId === 'string' ? this.host.lastSaid(input.chatId) : undefined
     const w: Wish = { id: uid('w'), text, cwd, at: this.host.now(), state: 'waiting', ...(from ? { from } : {}) }
     this.saved.wishes.push(w)

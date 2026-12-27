@@ -69,8 +69,6 @@ export type WishCard = Pick<Wish, 'id' | 'text' | 'cwd' | 'at' | 'state' | 'why'
 
 export interface WishesView {
   on: boolean
-  /** Whether an account here has a plan, so that something can run out at all. */
-  can: boolean
   wishes: WishCard[]
   /** "3 wishes done with allowance that would have run out on Thursday". */
   line?: string
@@ -103,7 +101,7 @@ export interface Seat {
   usage?: AccountUsage
   /** Signed in, on the team, and not turned away right now. */
   ready: boolean
-  /** Pays by use, or nobody knows how it pays: never used for a wish. */
+  /** Has a plan. Pays by use, or nobody knows yet how it pays: never used for a wish. */
   plan: boolean
   /** At work in another chat. */
   busy: boolean

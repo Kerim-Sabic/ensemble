@@ -11,6 +11,7 @@ import { isBusy, leadOf, useStore } from '@/store'
 import { useWhile } from '@/lib/while'
 import { prettyModel, api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
+import { WishSwitch } from './wishes/WishSwitch'
 import { openWork } from './live/open'
 import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
@@ -796,6 +797,9 @@ export function SettingsDialog() {
               >
                 <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
               </SRow>
+              <SRow label="When there is room" hint="Your list of what can wait, done with allowance that would run out unused.">
+                <WishSwitch />
+              </SRow>
               <SRow
                 label="Saving allowance"
                 hint={
@@ -1366,6 +1370,9 @@ export function Palette() {
               </Command.Item>
               <Command.Item className={itemClass} value="while you were away what happened overnight finished night summary" onSelect={go(openAway)}>
                 <MoonStar /> While you were away
+              </Command.Item>
+              <Command.Item className={itemClass} value="when there is room later list wishes can wait unused allowance expires runs out overnight" onSelect={() => setModal({ kind: 'wishes' })}>
+                <Moon /> When there is room
               </Command.Item>
               <Command.Item className={itemClass} value="going out tray outbox send mail post publish waiting approve" onSelect={() => setModal({ kind: 'outbox' })}>
                 <ArrowUpFromLine /> Going out

@@ -528,9 +528,14 @@ export async function laterApp(c: Ctx): Promise<void> {
     check('later: a next step knows what was said before it, and what its copy lacks', next.chatId !== talk.id && /<said in="The menu">[\s\S]*The menu has four entries now\. ‹away>[\s\S]*<\/said>/.test(words) && /<wish-copy>[\s\S]*web\/menu\.html/.test(words) && words.trim().endsWith('Test it on a phone.'), words)
     check('later: and the words themselves are kept in one place only', !fs.readFileSync(path.join(dir, 'wishes.json'), 'utf8').includes('four entries'))
     fs.rmSync(path.join(shop, 'web', 'menu.html'))
+    const inIt = await hub.wishes.addWish({ text: 'And on a tablet.', cwd: next.copy!.path, chatId: next.chatId })
+    same('later: said in the chat of a wish, the project is meant and not its copy', path.resolve(wishOf((inIt as { id: string }).id).cwd!), path.resolve(shop))
+    await hub.wishes.removeWish((inIt as { id: string }).id)
     same('later: at work, it can be thrown away all the same', await hub.wishes.throwWish(next.id), { ok: true })
 
-    const loose = await add('Write a poem about bread.', null)
+    // Said on the start page, where nothing but the home folder is chosen.
+    const loose = await add('Write a poem about bread.', os.homedir())
+    same('later: the home folder is no project', loose.cwd, null)
     leave()
     await look()
     await until('the one without a project began', () => !!loose.chatId && !!prog(loose)?.heard.length)
