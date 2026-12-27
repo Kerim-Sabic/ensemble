@@ -3,6 +3,8 @@
 import os from 'node:os'
 import path from 'node:path'
 import type { UndoDoubt } from '@shared/undo'
+import { realPath } from '../guard'
+import { holds } from '../safe/lies'
 import { Store } from './store'
 import { type Evidence, takesAway } from './steps'
 import { type Picture, SLACK_MS } from './take'
@@ -98,12 +100,15 @@ export interface Record_ {
  * before it was deleted. It may well be the person's, and taking it away here would leave it nowhere.
  */
 function fetched(root: string, work: readonly Work[]): (key: string, ids: ReadonlySet<string>) => boolean {
-  const base = path.resolve(root)
-  const out = (p: string): boolean => inFolder(root, p) === null && path.resolve(root, p) !== base && !base.startsWith(path.resolve(root, p) + path.sep)
-  const temp = (at: string): boolean => at.startsWith(path.resolve(os.tmpdir()).toLowerCase() + path.sep) || /^(?:[a-z]:)?[\\/](?:(?:private|var)[\\/])?tmp[\\/]/.test(at)
+  const base = realPath(root)
+  // Where it lies counts, whatever way it was named by.
+  const lies = (p: string): string => realPath(path.resolve(root, p))
+  const out = (at: string): boolean => !holds(base, at) && !holds(at, base)
+  const tmp = realPath(os.tmpdir())
+  const temp = (at: string): boolean => holds(tmp, at) || /^(?:[a-z]:)?[\\/](?:(?:private|var)[\\/])?tmp[\\/]/i.test(at)
   // What a program put into the temp folder, and what the team wrote itself before, is not the person's.
-  const own = new Set(work.flatMap((w) => (w.saw?.seen || []).filter((s) => s.from === null).map((s) => path.resolve(root, s.path).toLowerCase())))
-  const persons = (p: string): boolean => { const at = path.resolve(root, p).toLowerCase(); return out(p) && !own.has(at) && !(temp(at) && !temp(base.toLowerCase())) }
+  const own = new Set(work.flatMap((w) => (w.saw?.seen || []).filter((s) => s.from === null).map((s) => lies(s.path).toLowerCase())))
+  const persons = (p: string): boolean => { const at = lies(p); return out(at) && !own.has(at.toLowerCase()) && !(temp(at) && !temp(base)) }
   const bytes = new Set<string>()
   const taken: { name: string; moved: boolean; by: Work }[] = []
   for (const w of work) {

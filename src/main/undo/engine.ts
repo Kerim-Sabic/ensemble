@@ -61,7 +61,7 @@ export interface Joined { chatId: string; task: string; agent: string; files: st
 export interface Marking { chatId: string; reqId: string; at: number; task?: string }
 export interface Closing { chatId: string; /** Only this one: another may have begun since. */ reqId?: string; /** The app itself wrote these, so they are nobody's doubt. */ own?: string[]; work: Work[]; others: string[]; shared: boolean; turnId?: string; turnIds: string[] }
 
-export interface EngineOptions { dir: string; data: string; home?: string; budget?: number; cap?: number; hook?: Hook }
+export interface EngineOptions { dir: string; data: string; home?: string; /** See refused() in take.ts. */ own?: string[]; budget?: number; cap?: number; hook?: Hook }
 
 const safe = (id: string): string => id.replace(/[^\w.-]/g, '_')
 const recName = (chatId: string): string => `chats/${safe(chatId)}.json`
@@ -156,7 +156,7 @@ export class Engine {
   private warm(root: string): void {
     if (this.warming.has(root)) return
     const epoch = this.wiped
-    const reading = take(this.store, root, { data: this.opts.data, home: this.opts.home, budget: WARM_MS, breathe: () => this.breathe(epoch) }).then(() => {}, () => {}).then(() => {
+    const reading = take(this.store, root, { data: this.opts.data, home: this.opts.home, own: this.opts.own, budget: WARM_MS, breathe: () => this.breathe(epoch) }).then(() => {}, () => {}).then(() => {
       this.warming.delete(root)
       // Nobody wants it any more (its chat is gone, or this was switched off): what was read by then goes too.
       if ((this.sweepLater || this.wiped !== epoch) && !this.warming.size) this.sweep()
@@ -183,7 +183,7 @@ export class Engine {
   }
 
   private picture(root: string, since?: number, also?: string[], budget = this.opts.budget): Promise<Picture> {
-    return take(this.store, root, { since, also, data: this.opts.data, home: this.opts.home, budget })
+    return take(this.store, root, { since, also, data: this.opts.data, home: this.opts.home, own: this.opts.own, budget })
   }
 
   /** How the folder is after a request. One that removed the folder itself left nothing in it. */

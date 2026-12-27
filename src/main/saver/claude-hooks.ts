@@ -3,6 +3,7 @@
 import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk'
 import { outsideOf, type KeepText } from './outside'
 import type { StepMeter } from './meter'
+import { Pictures } from './pictures'
 
 export interface SaverHost {
   /** Where whole texts of this agent go. It may read there. */
@@ -20,7 +21,7 @@ export interface SaverHost {
  */
 export const WINDOW = 243_000
 
-const add = (options: Options, event: 'PostToolUse' | 'SessionStart', hook: HookCallback, matcher?: string): void => {
+const add = (options: Options, event: 'PreToolUse' | 'PostToolUse' | 'SessionStart', hook: HookCallback, matcher?: string): void => {
   options.hooks = { ...options.hooks, [event]: [...(options.hooks?.[event] || []), { ...(matcher ? { matcher } : {}), hooks: [hook] }] }
 }
 
@@ -33,6 +34,17 @@ export function restOwnNotes(options: Options): void {
 }
 
 export function saverHooks(options: Options, saver: SaverHost, meter: StepMeter): void {
+  const pictures = new Pictures(saver.folder)
+  add(options, 'PreToolUse', async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {}
+    try {
+      const asked = input.tool_input as { file_path?: unknown }
+      const r = typeof asked?.file_path === 'string' ? await pictures.instead(asked.file_path) : null
+      return r ? { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...asked, file_path: r.file }, additionalContext: r.note } } : {}
+    } catch {
+      return {}
+    }
+  }, 'Read')
   add(options, 'PostToolUse', async (input) => {
     if (input.hook_event_name !== 'PostToolUse') return {}
     try {

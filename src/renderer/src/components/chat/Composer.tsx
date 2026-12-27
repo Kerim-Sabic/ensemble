@@ -28,6 +28,8 @@ import { outWords } from './composer/out'
 import { offersSide, workGoesOn } from './composer/side'
 import { WhereLine } from './composer/Where'
 import { RoomLine } from './composer/Room'
+import { WaysLine } from './composer/WaysLine'
+import { asksWays } from '@shared/ways'
 import { TightLine, useUsual } from './composer/Usual'
 import { BetterLine } from './BetterLine'
 import { GoalOptions, LoopOptions } from './composer/Options'
@@ -743,12 +745,14 @@ export function Composer() {
     setRecalled(false)
     if (!chatId && extras.ultra) opts.ultra = true
     // The speed belongs to the chat this message starts, and the time to the message itself.
-    const more: SendOptions = { ...(!chatId && extras.pace ? { pace: extras.pace } : {}), ...(extras.readyIn ? { readyIn: extras.readyIn } : {}), ...(!chatId && extras.youDecide ? { youDecide: true } : {}), typed: typed.current.words(undo ?? sentBody) }
+    const more: SendOptions = { ...(!chatId && extras.pace ? { pace: extras.pace } : {}), ...(extras.readyIn ? { readyIn: extras.readyIn } : {}), ...(!chatId && extras.youDecide ? { youDecide: true } : {}), ...(extras.ways !== null ? { ways: extras.ways } : {}), typed: typed.current.words(undo ?? sentBody) }
     // The agent is at work: plain words reach the work under way, unless they were asked to wait.
     if (steerable && !soundWaits && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
       opts.steer = true
       if (target?.provider === 'gemini') opts.liveGemini = true
     }
+    // Three versions are a piece of work of their own, never something the reply under way is told on the side.
+    if (extras.ways || (extras.ways === null && asksWays(body))) delete opts.steer
     setTiming(null)
     const outgoing = sent.attachments.map(plainFile).map((a): Attachment => offerReview && approved.includes(a.path) && nativeClip(a.path)
       ? { ...a, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline }
@@ -779,7 +783,7 @@ export function Composer() {
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
       const home = moves?.[0].cwd ?? draftCwd
       const target = failedTarget(sentFrom, created, { chats: useStore.getState().chats.map((c) => c.id), slot: newSlot(home, windows) })
-      // Navigation to Mission control unmounts this composer. Its last slot still has a name,
+      // Going to another place unmounts this composer. Its last slot still has a name,
       // but updating local React state there would lose the message.
       const showing = ref.current ? slotRef.current : null
       const box = showing ? drafts.get(showing) : undefined
@@ -1119,7 +1123,7 @@ export function Composer() {
       ? `${target.name} was sent home and takes no more messages`
       : signedOut
         ? target.provider === 'operator'
-          ? 'The Operator is off. Turn it on in Settings › Operator.'
+          ? 'The Operator is off. Turn it on in Settings › Team and usage.'
           : `${target.name} is signed out`
         : extras.kind === 'goal'
           ? 'Describe what done looks like. The team keeps going until it is.'
@@ -1187,9 +1191,11 @@ export function Composer() {
     />
   ) : null
 
-  // The model has a place of its own only where one model is the choice; everywhere else it is in the + menu.
+  // The model has a place of its own only where one model is the choice; everywhere else it is in the menus.
   const ownModel = !!target && !signedOut && extras.mode === 'direct'
   const strongest = (highEffort || (ultra && extras.mode === 'direct')) && !!target && target.id === leadId
+  /** Whose model can be chosen in the menus for this message: Direct has a button of its own for it. */
+  const model = target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined
   const crazy = !kind && !command && extras.mode === 'gocrazy' && gocrazyAllowed(ultra)
   // Approved clips that cannot join the reply under way wait for it, and the button says so rather than "Steer".
   // Gemini review never joins the reply under way: it waits for a new turn, like a review on another model.
@@ -1276,7 +1282,7 @@ export function Composer() {
             <span className="cu-spin" />
           </span>
         )}
-        {popup && !sideOpen && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} who={target?.name} box={card} />}
+        {popup && !sideOpen && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} box={card} />}
         <AnimatePresence initial={false}>
           {extras.kind && (
             <motion.div
@@ -1596,6 +1602,7 @@ export function Composer() {
             </span>
           )}
         </div>
+        <WaysLine text={text} value={extras.ways} onChange={(ways) => { patch({ ways }); ref.current?.focus() }} chatId={chatId} cwd={draftCwd} off={working > 0 || enhancing || !!extras.kind || hasGoal || attachments.length > 0 || extras.mode !== 'chat' || (!!focusId && focusId !== leadId)} />
         {!!chatId && !command && <BetterLine text={text} onText={(t) => { setText(t); focusEnd() }} />}
         <TightLine guess={usual} readyIn={extras.readyIn} />
         <RoomLine text={text} way={ultra && extras.mode === 'chat' ? 'ultra' : extras.mode} chatId={chatId} to={focusId ?? leadId} off={working > 0 || enhancing} />
@@ -1612,7 +1619,7 @@ export function Composer() {
               focusEnd()
             }}
             people={{ team, focusId, leadId, statuses, onPick: setFocus, fresh: !chatId, to: target?.name }}
-            model={target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined}
+            model={model}
           />
 
           {/* Only when it is not the usual lead: that is who a message goes to unless you say otherwise. */}
@@ -1655,6 +1662,7 @@ export function Composer() {
             fresh={!chatId}
             readyIn={extras.readyIn}
             onReadyIn={(readyIn) => patch({ readyIn })}
+            model={model}
           />
           </span>
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}

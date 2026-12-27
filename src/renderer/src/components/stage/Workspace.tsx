@@ -1,20 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { isGlobalView, useStore, type View } from '@/store'
 import { chatWidth, onStage } from '@/lib/stage'
+import { homePage, workPage } from '@/lib/places'
 import { rendered } from '@/lib/perf'
 import { useMeasured } from '../ultra/fit'
 import { ChatView } from '../chat/ChatView'
 import { LiveHub } from '../live/LiveHub'
-import { TeamFlow } from '../TeamFlow'
 import { Workbench } from './Workbench'
 import { SourcesView } from '../sources/SourcesView'
-import { CortexView } from '../cortex/CortexView'
-import { LibraryView } from '../LibraryView'
-import { NowView } from '../NowView'
-import { InboxView } from '../watches/InboxView'
-import { AwayView } from '../away/AwayView'
 import { useStage } from './state'
 import { useOpensItself } from './opens'
+import { WholeView } from './whole'
 import { NeedLine } from '../live/Answer'
 import './stage.css'
 
@@ -25,9 +21,8 @@ function StageView({ view, chatId, beside }: { view: View; chatId: string; besid
   switch (view) {
     case 'live':
     case 'team':
-      return <LiveHub beside={beside} />
     case 'flow':
-      return <TeamFlow />
+      return <LiveHub beside={beside} />
     case 'result':
       return <Workbench chatId={chatId} />
     case 'sources':
@@ -90,7 +85,7 @@ export function Workspace() {
   const view = useStore((s) => s.view)
   const chatId = useStore((s) => s.chatId)
   const [measure, area] = useMeasured<HTMLElement>()
-  const picked = useStage((s) => s.width)
+  const picked = useStage((s) => s.width ?? (s.wide ? 0 : null))
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
 
@@ -111,27 +106,23 @@ export function Workspace() {
   return (
     <main ref={measure} className="ws" data-both={both || undefined}>
       {(now === 'chat' || both) && (
-        <section key="chat" className="ws-panel ws-chat" aria-label="Chat" style={both ? { flex: `0 0 ${width}px` } : undefined}>
+        <section key="chat" className="ws-panel ws-chat" aria-label={chatId ? 'Chat' : 'Home'} data-page={homePage(now, chatId) || undefined} style={both ? { flex: `0 0 ${width}px` } : undefined}>
           <ChatView beside={both ? stage : null} />
         </section>
       )}
       {both && <Edge key="edge" width={width} area={area} />}
       {stage && chatId && (
-        <section key="stage" className="ws-panel ws-stage" aria-label="Stage" data-view={stage}>
-          <div key={stage === 'team' ? 'live' : stage} className="ws-view h-full animate-fade-in">
-            {/* Live says who waits in its own heading; the other views would not say it at all. */}
-            {stage !== 'live' && stage !== 'team' && <NeedLine chatId={chatId} />}
+        <section key="stage" className="ws-panel ws-stage" aria-label="Stage" data-view={workPage(stage) || stage}>
+          <div key={workPage(stage) || stage} className="ws-view h-full animate-fade-in">
+            {/* Live says who waits in its own heading; the other pages would not say it at all. */}
+            {workPage(stage) !== 'live' && <NeedLine chatId={chatId} />}
             <StageView view={stage} chatId={chatId} beside={both} />
           </div>
         </section>
       )}
       {isGlobalView(now) && (
-        <section key={now} className="ws-panel animate-fade-in">
-          {now === 'memory' && <CortexView />}
-          {now === 'library' && <LibraryView />}
-          {now === 'now' && <NowView />}
-          {now === 'inbox' && <InboxView />}
-          {now === 'away' && <AwayView />}
+        <section key={now === 'inbox' ? 'now' : now} className="ws-panel animate-fade-in" data-page={homePage(now, chatId) || undefined}>
+          <WholeView view={now} />
         </section>
       )}
     </main>

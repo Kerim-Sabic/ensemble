@@ -253,7 +253,7 @@ export default async function calm10(c: Ctx): Promise<void> {
   const sign = (outbox: OutboxView | null): string => wantSignature({ agents: {}, unread: {}, chats: [], outbox }, () => undefined)
   check('needs: the list is made again when something new waits to go out, and when it is gone', new Set([sign(null), sign(tray(['a'])), sign(tray(['a', 'b'])), sign(tray(['b']))]).size === 4 && sign(null) === sign(tray([])))
   const source = (p: string): string => fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components', p), 'utf8')
-  same('needs: the list stands on the start page, everywhere else is its number and the way there', ['NowView.tsx', 'watches/InboxList.tsx', 'away/Calm.tsx', 'Sidebar.tsx', 'home/Home.tsx'].map((p) => [/<NeedsLine|openNeeds/.test(source(p)), /needRows\(/.test(source(p))]), [[true, false], [true, false], [true, false], [true, false], [false, true]])
+  same('needs: the list stands on the start page, everywhere else is its number and the way there', ['NowView.tsx', 'away/Calm.tsx', 'Sidebar.tsx', 'home/Home.tsx'].map((p) => [/<NeedsLine|openNeeds/.test(source(p)), /needRows\(/.test(source(p))]), [[true, false], [true, false], [true, false], [false, true]])
   const away = { done: 2, part: 0, waiting: 1, broke: 1, running: 0 }
   same('away: the sentence says the same number as every other place, and what did not finish when that is all there is', [calmTitle(away, 4, true), calmTitle({ ...away, done: 0 }, 0, true)], ['Two chats finished and four need you.', headline({ ...away, done: 0 }, true)])
 

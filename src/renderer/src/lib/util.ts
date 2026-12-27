@@ -89,6 +89,10 @@ export const PERMISSIONS: { value: PermissionLevel; label: string; hint: string 
   { value: 'full', label: 'Full access', hint: 'Only the Operator’s payments and messages wait for you. Steps beyond your request are checked by a second model and logged.' },
 ]
 
+/** The line under a level. Somebody who has no Operator is not told what it still asks. */
+export const permissionHint = (p: (typeof PERMISSIONS)[number], operator: boolean): string =>
+  p.value === 'full' && !operator ? 'The team goes ahead without asking. Steps beyond your request are checked by a second model and logged.' : p.hint
+
 export const permissionLabel = (p: PermissionLevel): string => PERMISSIONS.find((x) => x.value === p)?.label || p
 
 export function errorText(e: unknown): string {

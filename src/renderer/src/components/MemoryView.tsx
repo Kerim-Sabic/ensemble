@@ -51,7 +51,7 @@ function Editor({ note, onDone }: { note?: MemoryNote; onDone(): void }) {
   )
 }
 
-/** What I learned: what the team keeps between chats, each note with where it came from. */
+/** Remembered: what the team keeps between chats, each note with where it came from, first; then its skills, and how it remembers. */
 export function MemoryView() {
   const notes = useStore((s) => s.memory)
   const enabled = useStore((s) => s.settings.memoryEnabled)
@@ -65,7 +65,7 @@ export function MemoryView() {
       <div className="mx-auto max-w-[680px] px-7 py-8">
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">
-            <h1 className="text-[22px] font-semibold tracking-[-0.02em]">What I learned</h1>
+            <h1 className="text-[22px] font-semibold tracking-[-0.02em]">Remembered</h1>
             <p className="mt-1.5 max-w-[500px] text-[13.5px] leading-relaxed text-ink-2">
               What the team keeps from one chat to the next, each with where it came from. Only what you said or confirmed, or what a check proved, is used in every chat. Undo any change, or forget a note for good.
             </p>
@@ -75,7 +75,17 @@ export function MemoryView() {
           </Button>
         </div>
 
-        <div className="mt-5 divide-y divide-line rounded-[14px] bg-surface shadow-card">
+        <div className={cn('mt-5 space-y-2.5 transition-opacity', !enabled && 'opacity-55')}>
+          {adding && <Editor onDone={() => setAdding(false)} />}
+          <LearnedFeed notes={notes} />
+        </div>
+
+        <div className="mt-7">
+          <SkillsSection />
+        </div>
+
+        <h2 className="mt-8 px-1 text-[15px] font-semibold tracking-[-0.01em]">How it remembers</h2>
+        <div className="mt-3 divide-y divide-line rounded-[14px] bg-surface shadow-card">
           <div className="flex items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium">Use memory</div>
@@ -92,16 +102,6 @@ export function MemoryView() {
             </div>
             <Toggle checked={review} onChange={(v) => void run(api.updateSettings({ memoryReview: v }))} label="Look back at chats" />
           </div>
-        </div>
-
-        <div className="mt-7">
-          <SkillsSection />
-        </div>
-
-        <h2 className="mt-8 px-1 text-[15px] font-semibold tracking-[-0.01em]">Notes</h2>
-        <div className={cn('mt-3 space-y-2.5 transition-opacity', !enabled && 'opacity-55')}>
-          {adding && <Editor onDone={() => setAdding(false)} />}
-          <LearnedFeed notes={notes} />
         </div>
       </div>
     </div>

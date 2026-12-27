@@ -6,41 +6,13 @@ import { Check, ChevronRight, Copy, CornerDownLeft, MoreHorizontal, Plus, Sparkl
 import { DUO_LIMITS, clashWords, duoStateWords, namesOf, type DuoInfo, type DuoPart, type PieceView } from '@shared/duo'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
-import { DiffTable, parseDiff } from '../Inspector'
 import { Button, IconButton, Menu, MenuItem, Segmented, Spinner, Tip } from '../ui'
+import { PieceFiles } from './Files'
 import { count, errorOf, field } from './parts'
 
 type Tab = 'pieces' | 'work' | 'messages' | 'notes'
 const over = (i: DuoInfo): boolean => i.state === 'removed' || i.state === 'ended' || i.state === 'left'
 const ago = (at: number): string => (relative(at) === 'now' ? 'just now' : /^\d+[mhd]$/.test(relative(at)) ? `${relative(at)} ago` : relative(at))
-
-/** One file of a piece, before and after. Read when it is opened. */
-function FileDiff({ info, piece, file }: { info: DuoInfo; piece: PieceView; file: string }) {
-  const [raw, setRaw] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    void api.space('diff', info.chatId, piece.id, file).then(
-      (d) => live && setRaw(d),
-      () => live && setRaw(''),
-    )
-    return () => {
-      live = false
-    }
-  }, [info.chatId, piece.id, file])
-  const lines = useMemo(() => (raw ? parseDiff(raw) : []), [raw])
-  if (raw === null)
-    return (
-      <div className="flex items-center gap-2 px-3 py-2 text-[12px] text-ink-3">
-        <Spinner className="size-3" /> Reading…
-      </div>
-    )
-  if (!lines.length) return <p className="px-3 py-2 text-[12px] text-ink-3">Nothing to show here: it is empty, a picture or another file that is not text.</p>
-  return (
-    <div className="max-h-[260px] overflow-auto bg-[var(--code-bg)]">
-      <DiffTable lines={lines} />
-    </div>
-  )
-}
 
 /** Where a piece stands, in one sentence. */
 function pieceWords(p: PieceView): string {
@@ -70,7 +42,6 @@ function pieceWords(p: PieceView): string {
 function Piece({ info, p, act, busy }: { info: DuoInfo; p: PieceView; act(id: string, run: () => Promise<unknown>): void; busy: boolean }) {
   const fresh = !p.mine && (p.state === 'fits' || p.state === 'clash')
   const [open, setOpen] = useState(fresh)
-  const [file, setFile] = useState<string | null>(null)
   const toast = useStore((s) => s.toast)
   const stuck = p.clashes?.filter((c) => !c.solved) || []
   const solvable = stuck.filter((c) => c.why !== 'hidden')
@@ -100,15 +71,7 @@ function Piece({ info, p, act, busy }: { info: DuoInfo; p: PieceView; act(id: st
             </ul>
           )}
           <ul className="overflow-hidden rounded-[9px] shadow-[inset_0_0_0_1px_var(--line)]">
-            {p.files.slice(0, 60).map((f) => (
-              <li key={f.path} className="border-t border-line first:border-t-0">
-                <button className="flex h-7 w-full items-center gap-2 px-2.5 text-left hover:bg-hover" aria-expanded={file === f.path} onClick={() => setFile(file === f.path ? null : f.path)}>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink-2">{f.path}</span>
-                  <span className={cn('text-[11.5px]', f.how === 'gone' ? 'text-bad' : f.how === 'new' ? 'text-ok' : 'text-ink-3')}>{f.how === 'gone' ? 'deleted' : f.how}</span>
-                </button>
-                {file === f.path && <FileDiff info={info} piece={p} file={f.path} />}
-              </li>
-            ))}
+            <PieceFiles files={p.files} most={60} of={p.id} read={(f) => api.space('diff', info.chatId, p.id, f)} />
             {p.files.length > 60 && <li className="px-2.5 py-1.5 text-[11.5px] text-ink-3">and {p.files.length - 60} more files</li>}
           </ul>
           {!!p.with?.length && fresh && <p className="text-[12px] text-ink-3">It stands on {namesOf(p.with.map((t) => `"${t}"`))}, which comes with it.</p>}
@@ -429,8 +392,7 @@ export function SpaceBody({ first, onAgain }: { first: DuoInfo; /** This one is 
           <span className={cn('flex min-w-0 flex-1 items-center gap-1.5', quiet ? 'text-warn' : 'text-ink-3')}>
             {quiet && <WifiOff className="size-3.5 shrink-0" />}
             <span className="truncate">
-              {duoStateWords(info)}
-              {info.detail ? `: ${info.detail}` : info.waiting && !over(info) ? ', something of yours is still on its way' : ''}
+              {info.waiting && info.state === 'connected' && !info.detail ? 'Something of yours is on its way' : `${duoStateWords(info)}${info.detail ? `: ${info.detail}` : ''}`}
               {!quiet && ` · ${info.remote}`}
             </span>
           </span>

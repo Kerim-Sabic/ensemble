@@ -7,6 +7,9 @@ export interface ForkOption {
   detail?: string
   /** A picture or a page of its own, by its full path: shown on the card. */
   look?: string
+  /** Of a version (shared/ways.ts): the still picture of its page, and what is not right on it after all. */
+  picture?: string
+  flaw?: string
 }
 export interface Fork {
   question: string
@@ -18,6 +21,9 @@ export interface Fork {
   pickedAt?: number
   /** Chosen without a card, because the person said "You decide". */
   own?: true
+  /** Versions to choose from by looking (shared/ways.ts). The work waits for no pick and goes on with none: `favourite` is -1.
+   *  `at`: when the last one came. `name`: the file name the taken one gets. `file`: where it went. */
+  ways?: { at: number; name: string; file?: string }
 }
 
 export const FORK_LIMITS = { options: 4, least: 2, open: 3, label: 60, detail: 160, question: 200 }
@@ -52,4 +58,4 @@ export function forkNews(f: Fork, was: number, now: number, esc: (s: string) => 
 }
 
 /** One line for lists and the phone: which way it went. */
-export const forkLine = (f: Fork): string => (f.picked == null ? `Going on with “${forkNow(f).label}” for: ${f.question}` : `You picked “${forkNow(f).label}” for: ${f.question}`)
+export const forkLine = (f: Fork): string => (f.ways && f.picked == null ? `${f.options.length} versions to choose from: ${f.question}` : f.picked == null ? `Going on with “${forkNow(f).label}” for: ${f.question}` : `You picked “${forkNow(f).label}” for: ${f.question}`)

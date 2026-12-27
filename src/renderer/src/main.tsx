@@ -6,12 +6,14 @@ import { MotionGlobalConfig } from 'motion/react'
 import './styles/index.css'
 import { App } from './App'
 import { keepBeat } from './lib/beat'
+import { coloursFrom } from './lib/highlight'
 import { useStore } from './store'
 
 // Handy from the developer console, and used by the screenshot harness.
 ;(window as unknown as { __ensemble: typeof useStore }).__ensemble = useStore
 
 keepBeat()
+coloursFrom(() => import('./lib/highlight-late'))
 
 // Less motion, asked for on this computer: the styles hold still by themselves (index.css), and so does what components move.
 const less = window.matchMedia('(prefers-reduced-motion: reduce)')

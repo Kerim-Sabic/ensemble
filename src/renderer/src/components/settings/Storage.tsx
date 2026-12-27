@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Check, ChevronDown, FolderOpen, HardDrive, RefreshCw, Trash2 } from 'lucide-react'
-import { lineWords, winnable, type DiskView, type DriveView, type Piece, type Pile, type StorageLine } from '@shared/disk-map'
+import { ArrowRight, Check, ChevronDown, FolderOpen, RefreshCw, Trash2 } from 'lucide-react'
+import { winnable, type DiskView, type DriveView, type Piece, type Pile } from '@shared/disk-map'
 import { sizeWords } from '@shared/work-copies'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { Button, Spinner, Toggle } from '../ui'
-import { openSettingsAt } from '../Dialogs'
 
-export const STORAGE_WORDS = 'storage disk space free space full drive hard disk ssd room clean up cleanup cache caches npm docker downloads large files temporary installers recycle bin move what fills'
 
 const MONTH = 30 * 86_400_000
 const when = (t: number): string => relative(t).replace(/^now$/, 'just now').replace(/^(\d+[mhd])$/, '$1 ago').replace(/^(?!just now$|\d+[mhd] ago$)/, 'on ')
@@ -228,35 +226,5 @@ export function StoragePanel() {
         </div>
       )}
     </div>
-  )
-}
-
-/** The one line, only while a drive is short. Asking for it starts no look through the folders. */
-export function StorageNotice() {
-  const tick = useStore((s) => s.storageTick)
-  const [gone, setGone] = useState<string | null>(null)
-  const [v, setV] = useState<StorageLine | null>(null)
-  useEffect(() => {
-    let live = true
-    // For the screenshot run.
-    const shown = useStore.getState().env.demo && (window as unknown as { __storageLine?: StorageLine }).__storageLine
-    if (shown) return setV(shown)
-    void api.storageLine().then((x) => live && setV(x), () => {})
-    return () => {
-      live = false
-    }
-  }, [tick])
-  if (!v || gone === v.name + v.level) return null
-  return (
-    <section aria-label="Room on your drives" data-storage-notice className="mt-1.5 rounded-[12px] bg-surface px-3 py-2.5 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
-      <div className="flex items-start gap-2">
-        <HardDrive aria-hidden className="mt-px size-3.5 shrink-0 text-warn" />
-        <p role="status" className="min-w-0 flex-1 leading-snug font-medium text-ink">{lineWords(v)}</p>
-      </div>
-      <div className="mt-2 grid grid-cols-2 gap-1">
-        <Button size="sm" variant="secondary" className="justify-center" onClick={() => openSettingsAt('On this computer')}>Make room</Button>
-        <Button size="sm" variant="ghost" className="justify-center" onClick={() => setGone(v.name + v.level)}>Not now</Button>
-      </div>
-    </section>
   )
 }

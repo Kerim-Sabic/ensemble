@@ -17,6 +17,9 @@
 /* On a narrow page what needs the person comes first. */
 @container front (max-width: 859px) { .front-in[data-asks] .front-aside { order: -1; } }
 
+.front-in .front-lead[data-short] { display: block; }
+.front-lead[data-short] .front-words { padding-top: 4px; }
+.front-words .front-of { margin: 0 0 8px; font-size: 13px; color: var(--ink-3); }
 .front-pic { display: block; width: 100%; border-radius: 14px; }
 .front-pic .th-pic { width: 100%; max-height: max(220px, calc(100vh - 520px)); transition: box-shadow var(--move); }
 .front-pic:hover .th-pic { box-shadow: 0 0 0 1px var(--line-2), 0 18px 44px -26px rgba(24, 20, 12, 0.45); }
@@ -32,13 +35,14 @@
 .front-when b { margin-right: 7px; font-weight: 560; color: var(--link); }
 
 .front-also { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
-/* Low enough that every name stands above the message box. */
+/* Low enough that every name stands above the message box, with the large picture giving way before they do. */
+.front-in[data-two]:has(.front-also) .front-pic .th-pic { max-height: max(200px, calc(100vh - 600px)); }
 .front-also .th-pic { width: 100%; max-height: clamp(104px, 21vh, 270px); }
 .front-also { align-items: start; }
 .front-also > button { display: block; min-width: 0; text-align: left; }
 .front-also > button:hover .front-name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .front-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 9px; font-size: 13px; line-height: 18px; font-weight: 540; color: var(--ink); }
-.front-also .front-when { display: block; margin-top: 1px; }
+.front-also .front-when { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; }
 
 /* What an OK is about stands beside it, large enough to be judged; on a narrow page above it. */
 .front-aside { container: ask / inline-size; }
@@ -58,8 +62,21 @@ button.front-about:hover b { text-decoration: underline; text-decoration-thickne
 .launchpad.front .shortcuts { position: relative; flex: none; padding-top: 4px; padding-bottom: 8px; }
 .launchpad.front .home-ways { position: absolute; right: 22px; bottom: 100%; left: 22px; z-index: 30; max-height: 60vh; overflow-y: auto; margin-bottom: 8px; padding: 10px; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-pop); }
 .launchpad.front .home-ways .lp-starters { margin-top: 0; box-shadow: none; }
-@media (prefers-reduced-motion: no-preference) { .front-in { animation: home-in var(--move) ease-out both; } }
+/* The words fade in, the large picture is simply there: fading it with them takes 12 MB of graphics memory, and keeps it. */
+@media (prefers-reduced-motion: no-preference) { .front-in :is(.front-words, .front-aside) { animation: home-in var(--move) ease-out both; } }
 /* Alone on the page there is room to show it larger. */
 .front-in:not([data-two]):not(:has(.front-also)) .front-pic .th-pic { max-height: max(230px, calc(100vh - 330px)); }
 /* On the page after being away the picture leaves its own name in sight. */
 [data-away-page] .front-pic .th-pic[data-size='lead'] { max-height: clamp(200px, 38vh, 360px); }
+
+/* Made: what came of every chat, by when. */
+.made-when { padding-top: 14px; }
+.made-when h2 { margin-bottom: 10px; font-size: 12px; font-weight: 550; color: var(--ink-3); }
+.made-when + .made-when { margin-top: 18px; }
+.made-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); align-items: start; gap: 22px 18px; }
+.made-one { display: block; min-width: 0; text-align: left; }
+.made-one .th-pic { width: 100%; }
+.made-one:focus-visible { outline: none; }
+.made-one:focus-visible .th-pic { outline: 2px solid var(--link); outline-offset: 3px; }
+.made-one:hover .front-name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.made-one .front-when { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; }

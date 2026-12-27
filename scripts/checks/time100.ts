@@ -522,6 +522,13 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const cmd = (command: string, ts = 10) => ({ name: 'Bash', input: { command }, ts, status: 'done' })
       const at = path.join(os.tmpdir(), 'x')
       same('what left the folder: pushed, published, sent, written elsewhere', outsideOf(at, [cmd('cd a && git push origin main'), cmd('npx vercel --prod'), cmd('npm publish', 1), { name: 'mcp__gmail__send_message', ts: 11 }, { name: 'mcp__team__message', ts: 11 }, { name: 'Write', input: { file_path: path.join(os.tmpdir(), 'y', 'z.txt') }, ts: 12 }, { name: 'Write', input: { file_path: 'in.txt' }, ts: 12 }], 5), ['what was sent to the project’s server (git push)', 'a page or program put on the internet', 'what a connected app sent or changed', 'z.txt outside the folder'])
+      const place = fs.mkdtempSync(path.join(os.tmpdir(), 'ens-time-out-'))
+      made.push(place)
+      for (const d of ['project', 'other']) fs.mkdirSync(path.join(place, d))
+      fs.symlinkSync(path.join(place, 'project'), path.join(place, 'link'), 'junction')
+      fs.symlinkSync(path.join(place, 'other'), path.join(place, 'project', 'shared'), 'junction')
+      const wrote = (file: string) => ({ name: 'Write', input: { file_path: file }, ts: 1 })
+      same('what left the folder: told by where a file lies, not by how it is named', [outsideOf(path.join(place, 'link'), [wrote(path.join(place, 'project', 'a.txt')), wrote('b.txt')], 0), outsideOf(path.join(place, 'project'), [wrote(path.join('shared', 'c.txt'))], 0)], [[], ['c.txt outside the folder']])
       same('what left the folder: nothing when nothing did, or when it failed', [outsideOf(at, [cmd('git status && npm test'), { ...cmd('git push'), status: 'error' }], 0)], [[]])
     }
   } finally {

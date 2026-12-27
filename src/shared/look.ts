@@ -4,7 +4,7 @@
 // Names, numbers and messages come from the page, which is not trusted: they are cut, cleaned and stand in quotes, so
 // a page has no way to put a sentence of its own into what an agent is told.
 
-export type FindingKind = 'error' | 'missing' | 'blank' | 'viewport' | 'wide'
+export type FindingKind = 'error' | 'missing' | 'blank' | 'viewport' | 'wide' | 'overlap'
 
 /** One thing that is certainly wrong. */
 export interface Finding {
@@ -18,12 +18,16 @@ export interface Finding {
   over?: number
   /** The outermost element that makes it so. */
   selector?: string
+  /** The first words of the text that lies under `text`. */
+  on?: string
+  /** Too wide at the size of a desk; or text on text that is only there on a phone. */
+  at?: 'desk' | 'phone'
 }
 
 /** The two sizes a page is opened at. */
 export const LOOK_SIZES = { desktop: { width: 1280, height: 800 }, phone: { width: 390, height: 844 } } as const
 export const FINDINGS = 5
-const ORDER: FindingKind[] = ['error', 'missing', 'blank', 'viewport', 'wide']
+const ORDER: FindingKind[] = ['error', 'missing', 'blank', 'overlap', 'viewport', 'wide']
 
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {})
 const cut = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
@@ -73,12 +77,18 @@ export function cleanFindings(raw: unknown): Finding[] {
       const selector = pageSelector(o.selector)
       if (selector) f.selector = selector
     }
+    if (kind === 'overlap') {
+      f.text = pageWords(o.text, 40)
+      f.on = pageWords(o.on, 40)
+      if (!f.text || !f.on) continue
+    }
+    if ((kind === 'overlap' && o.at === 'phone') || (kind === 'wide' && o.at === 'desk')) f.at = o.at as 'desk' | 'phone'
     if (kind === 'error' || (kind === 'wide' && f.selector)) {
       const text = pageWords(o.text, kind === 'error' ? 90 : 40)
       if (text) f.text = text
     }
     // The same message from the same place, or one page that is blank twice, is one finding.
-    const key = kind === 'error' ? `${kind}|${f.file || ''}|${f.line || ''}|${f.text || ''}` : kind === 'missing' ? `${kind}|${f.file}` : kind
+    const key = kind === 'error' ? `${kind}|${f.file || ''}|${f.line || ''}|${f.text || ''}` : kind === 'missing' ? `${kind}|${f.file}` : kind === 'overlap' ? `${kind}|${f.text}|${f.on}` : `${kind}|${f.at || ''}`
     if (!out.has(key)) out.set(key, f)
   }
   return [...out.values()].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind)).slice(0, FINDINGS)
@@ -90,7 +100,8 @@ export function findingWords(f: Finding): string {
   if (f.kind === 'missing') return `it asks for ${f.file}, which is not there`
   if (f.kind === 'blank') return 'there is nothing to see on it'
   if (f.kind === 'viewport') return 'it has no viewport line (meta name="viewport" content="width=device-width, initial-scale=1"), so a phone shows it tiny'
-  return `on a phone it is ${f.over} px too wide${f.selector ? ` because of ${f.selector}${f.text ? ` ("${f.text}")` : ''}` : ''}`
+  if (f.kind === 'overlap') return `text lies on other text${f.at === 'phone' ? ' on a phone' : ''}: "${f.text}" on "${f.on}"`
+  return `${f.at === 'desk' ? 'at 1280 px' : 'on a phone'} it is ${f.over} px too wide${f.selector ? ` because of ${f.selector}${f.text ? ` ("${f.text}")` : ''}` : ''}`
 }
 
 const same = (a: Finding[], b: Finding[] | undefined): boolean => !!b && a.length === b.length && a.every((f, i) => f.kind === b[i].kind && f.file === b[i].file && f.text === b[i].text && f.selector === b[i].selector && f.over === b[i].over)
@@ -121,6 +132,7 @@ export function lookLine(found: Finding[]): string {
     errors ? `${errors} script ${errors > 1 ? 'errors' : 'error'}` : '',
     missing ? `${missing} missing ${missing > 1 ? 'files' : 'file'}` : '',
     n('blank') ? 'nothing to see' : '',
+    n('overlap') ? 'text on text' : '',
     n('viewport') ? 'tiny on a phone' : '',
     n('wide') ? 'too wide on a phone' : '',
   ].filter(Boolean)
@@ -135,7 +147,8 @@ export function findingRow(f: Finding): { what: string; where: string; said?: st
   if (f.kind === 'missing') return { what: 'A file is missing', where: f.file || '' }
   if (f.kind === 'blank') return { what: 'Nothing to see', where: 'The page stays empty' }
   if (f.kind === 'viewport') return { what: 'Shows tiny on a phone', where: 'The page does not say that it fits small screens' }
-  return { what: `${f.over} px too wide on a phone`, where: f.selector || 'Somewhere on the page', ...(f.text ? { said: f.text } : {}) }
+  if (f.kind === 'overlap') return { what: 'Text lies on other text', where: f.at === 'phone' ? 'On a phone' : 'On the page', said: `${f.text} / ${f.on}` }
+  return { what: `${f.over} px too wide${f.at === 'desk' ? '' : ' on a phone'}`, where: f.selector || 'Somewhere on the page', ...(f.text ? { said: f.text } : {}) }
 }
 
 /** The request the person can send. It is only put in the message box. */

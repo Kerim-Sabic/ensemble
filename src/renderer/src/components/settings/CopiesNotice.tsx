@@ -4,7 +4,7 @@ import { CLEAN_DAYS_DEFAULT, sizeWords, type CopiesOffer } from '@shared/work-co
 import { useStore } from '@/store'
 import { api } from '@/lib/util'
 import { Button } from '../ui'
-import { openSettingsAt } from '../Dialogs'
+import { openSettingsAt } from './at'
 
 /**
  * Asked once, and never in the way: old work copies are there, and may they go by themselves from now on? Nothing is
@@ -47,7 +47,7 @@ export function CopiesNotice() {
             Clean up automatically
           </Button>
         )}
-        <Button size="sm" variant={known ? 'ghost' : 'secondary'} className="justify-center" onClick={() => openSettingsAt('On this computer', 'Storage')}>Look first</Button>
+        <Button size="sm" variant={known ? 'ghost' : 'secondary'} className="justify-center" onClick={() => openSettingsAt('Work copies')}>Look first</Button>
         <Button size="sm" variant="ghost" className="justify-center" onClick={done}>Not now</Button>
       </div>
     </section>

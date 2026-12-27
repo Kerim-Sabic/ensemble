@@ -179,11 +179,12 @@ export async function kept({ check, same }: Ctx): Promise<void> {
   const hub = new HubSaver(dir)
   const host = hub.hostFor('c', 'a', () => ({ items, person }))!
   const meter = new StepMeter()
-  const options: Options = { env: { A: '1' }, hooks: { PreToolUse: [{ hooks: [] }] } }
+  const before = { hooks: [] }
+  const options: Options = { env: { A: '1' }, hooks: { PreToolUse: [before] } }
   saverHooks(options, host, meter)
   const signal = { signal: new AbortController().signal }
   const fire = (event: 'SessionStart' | 'PostToolUse', input: object) => options.hooks![event]![0].hooks[0]({ hook_event_name: event, ...input } as never, 'x', signal) as Promise<{ hookSpecificOutput?: { additionalContext?: string; updatedToolOutput?: { stdout: string } } }>
-  same('the hooks that were there stay', options.hooks!.PreToolUse!.length, 1)
+  same('the hooks that were there stay, ahead of the one for pictures', [options.hooks!.PreToolUse![0] === before, options.hooks!.PreToolUse!.map((x) => x.matcher)], [true, [undefined, 'Read']])
   same('the point of a summary is set', options.env!.CLAUDE_CODE_AUTO_COMPACT_WINDOW, String(WINDOW))
   const own: Options = { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '150000' } }
   saverHooks(own, host, meter)

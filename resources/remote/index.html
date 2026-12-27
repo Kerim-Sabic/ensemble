@@ -173,6 +173,12 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .opt { display: block; width: 100%; min-height: 46px; margin-top: 6px; padding: 9px 12px; border-radius: 12px; text-align: left; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 .opt small { display: block; color: var(--ink-3); font-size: 12.5px; }
 .opt.on { box-shadow: inset 0 0 0 2px var(--ink); }
+.way { display: block; width: 100%; min-height: 120px; margin-top: 14px; overflow: hidden; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.way img { display: block; width: 100%; }
+.way span { font-size: 24px; color: var(--ink-3); }
+.way-says { margin-top: 8px; font-size: 14.5px; }
+.way-take { min-height: 46px; width: 100%; margin-top: 8px; border-radius: 12px; font-weight: 600; background: var(--ink); color: var(--inverse); }
+.way-take:disabled { background: var(--surface-3); color: var(--ink-2); }
 
 /* message box */
 .compose { display: flex; align-items: flex-end; gap: 8px; padding: 8px calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 10px); background: var(--window); border-top: 1px solid var(--line); }
@@ -718,8 +724,49 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
     return box
   }
 
+  // Versions to choose from: pictures and words below each other. The pictures are asked for one by one, and kept.
+  const wayPictures = new Map()
+  function ways(r) {
+    const card = el('div', 'card ways')
+    card.append(el('div', 'what', r.text))
+    for (const [i, o] of (r.options || []).entries()) {
+      const key = `${current}|${r.id}|${i}`
+      const name = `Version ${i + 1}`
+      const shot = el('button', 'way')
+      shot.setAttribute('aria-label', `See version ${i + 1} large`)
+      const draw = () => {
+        const src = wayPictures.get(key)
+        if (!src) { shot.replaceChildren(el('span', '', String(i + 1))); shot.disabled = true; return }
+        const img = el('img')
+        img.src = src
+        img.alt = ''
+        shot.replaceChildren(img)
+        shot.disabled = false
+      }
+      draw()
+      if (!wayPictures.has(key)) {
+        wayPictures.set(key, '')
+        api('GET', `/chat/${current}/way?id=${encodeURIComponent(r.id)}&n=${i}`).then((a) => { wayPictures.set(key, a.picture || ''); drawRows() }, () => wayPictures.delete(key))
+      }
+      shot.addEventListener('click', () => large(wayPictures.get(key), name))
+      const words = el('p', 'way-says')
+      words.append(el('b', '', String(i + 1)), document.createTextNode(` ${o.detail || ''}`))
+      const taken = r.st === 'picked' && r.now === i
+      const take = el('button', 'way-take', taken ? 'Taken' : 'Take this one')
+      take.disabled = taken
+      take.addEventListener('click', async () => {
+        take.disabled = true
+        try { await api('POST', `/chat/${current}/pick`, { id: r.id, option: i }); r.now = i; r.st = 'picked'; drawRows() } catch (e) { take.disabled = false; fail(e) }
+      })
+      card.append(shot, words, take)
+    }
+    card.append(el('div', 'done', r.st === 'picked' ? `Version ${r.now + 1} is in the project${r.detail ? ` as ${r.detail}` : ''}. The others stay here.` : 'Or say what to mix: “the first, with the colours of the third”. A mix is about the work of one version.'))
+    return card
+  }
+
   // A choice while the work goes on: nothing waits for it, and a late pick still counts.
   function fork(r) {
+    if (r.ways) return ways(r)
     const card = el('div', 'card')
     card.append(el('div', 'what', r.text))
     for (const [i, o] of (r.options || []).entries()) {

@@ -295,7 +295,7 @@ function Quiet({ absence, before, names }: { absence: boolean; before: AwayBefor
       </p>
       <div className="mt-5 flex justify-center gap-2">
         <Button variant="primary" onClick={() => newChat()}><SquarePen className="size-3.5" /> New chat</Button>
-        <Button onClick={() => setView('now')}><LayoutGrid className="size-3.5" /> Mission control</Button>
+        <Button onClick={() => setView('now')}><LayoutGrid className="size-3.5" /> What is running</Button>
       </div>
       {before.length > 0 && (
         <div className="mx-auto mt-12 max-w-[640px] text-left" data-away-before>

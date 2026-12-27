@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { Ctx } from './ctx'
 import type { Hub } from '../../src/main/hub'
 import type { DuoInfo, PieceView } from '../../src/shared/duo'
+import { waitingIn, type OutItem } from '../../src/shared/outbox'
 import type { Chat, Item } from '../../src/shared/types'
 
 export const KEY = `sk-ant-${'api03-abcdefghijklmnopqrstuvwx'}`
@@ -25,6 +26,10 @@ export interface Side {
   heard: string[]
   piece(title: string): PieceView
   tool(name: string, args?: Record<string, unknown>): Promise<string>
+  /** What waits in the tray "Going out" here. */
+  tray(): OutItem[]
+  /** The person presses Send for all of it. */
+  press(): Promise<{ sent: number; not: number }>
 }
 
 export function sh(cwd: string, ...args: string[]): string {
@@ -111,6 +116,8 @@ export async function world(c: Ctx, name: string): Promise<World> {
           const r = await t.run(args)
           return typeof r === 'string' ? r : r.text
         },
+        tray: () => waitingIn(box.hub.outbox.view()),
+        press: () => box.hub.outbox.send(side.tray().map(({ id, digest }) => ({ id, digest }))),
       }
       return side
     },

@@ -53,7 +53,10 @@ export function lineOf(all: LineRec[]): { moments: RawMoment[]; here: string | n
       here = r.back.to
       continue
     }
-    if (!moments.length) add({ id: startOf(r.id), kind: 'start', at: r.startedAt })
+    // Nothing was kept of this one, so nobody can go back past it: what leads up to it is no moment to offer, unless
+    // something before it was kept.
+    if (r.why && moments.every((m) => m.gap)) { moments.length = 0; parent.clear(); here = null }
+    else if (!moments.length) add({ id: startOf(r.id), kind: 'start', at: r.startedAt })
     for (const m of r.marks || []) add({ id: markOf(r.id, m.n), kind: 'part', at: m.at, ...(m.task ? { task: m.task } : {}) })
     if (r.files.length && !touched(r).length) continue
     add({ id: r.id, kind: r.task ? 'joined' : 'asked', at: r.endedAt, ...(r.row ? { row: r.row } : {}), ...(r.task ? { task: r.task } : {}), ...(r.why ? { gap: r.why } : {}), ...(r.turnIds.length ? { turnIds: r.turnIds } : {}) })

@@ -120,7 +120,7 @@ function Empty() {
     <div className="flex h-full flex-col items-center justify-center px-10 text-center">
       <CircleCheck className="size-7 text-ok" strokeWidth={1.5} />
       <div className="mt-3 text-[14px] font-medium">Nothing needs a person</div>
-      <p className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed text-ink-3">Cortex checks for conflicting facts, missing sources, stale notes and notes nothing links to. New findings land here.</p>
+      <p className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed text-ink-3">Ensemble checks for conflicting facts, missing sources, stale notes and notes nothing links to. New findings land here.</p>
     </div>
   )
 }
@@ -188,7 +188,7 @@ function Detail({ item, index, total, onDecide, onGraph }: { item: ReviewItem; i
           </div>
         </div>
       )}
-      <div className="mt-5 text-[11px] font-medium text-ink-3">What Cortex suggests</div>
+      <div className="mt-5 text-[11px] font-medium text-ink-3">What Ensemble suggests</div>
       <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{item.suggest}</p>
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-6">
         {item.path ? (

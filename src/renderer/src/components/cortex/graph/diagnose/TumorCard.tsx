@@ -219,7 +219,7 @@ export function TumorCard({ tumor: t, selected, onSelect, act, titleOf }: Props)
                     {text !== proposal.after && <button className="cp-btn ghost" onClick={() => setText(proposal.after)}>Back to the proposal</button>}
                     <button className="cp-btn ghost" onClick={() => { setMode('view'); setProposal(null) }}>Cancel</button>
                   </div>
-                  <p className="cp-hint" style={{ margin: 0 }}>Saving replaces the note's text with the version above. If the note changed since this was written, Cortex refuses and nothing is lost.</p>
+                  <p className="cp-hint" style={{ margin: 0 }}>Saving replaces the note's text with the version above. If the note changed since this was written, Ensemble refuses and nothing is lost.</p>
                 </>
               )}
               {!proposal && !busy && <div className="cp-btns"><button className="cp-btn ghost" onClick={() => setMode('view')}>Close</button></div>}
@@ -231,7 +231,7 @@ export function TumorCard({ tumor: t, selected, onSelect, act, titleOf }: Props)
               <h4>Change the links around this note</h4>
               {!hasRewire(t) ? (
                 <>
-                  <p className="cp-small" style={{ margin: 0 }}>Cortex found no links to cut or add for this note. Rewrite it or remove it instead.</p>
+                  <p className="cp-small" style={{ margin: 0 }}>Ensemble found no links to cut or add for this note. Rewrite it or remove it instead.</p>
                   <div className="cp-btns"><button className="cp-btn ghost" onClick={() => setMode('view')}>Close</button></div>
                 </>
               ) : (
@@ -270,7 +270,7 @@ export function TumorCard({ tumor: t, selected, onSelect, act, titleOf }: Props)
 
           {open && selected && mode === 'remove' && (
             <div className="cp-confirm red" role="alertdialog" aria-label="Confirm removing this note">
-              <p>This moves “{t.title || titleOfPath(t.path)}” out of your library into Cortex's removed folder. Nothing is deleted: you can restore it, and the links to it will show as missing until you do.</p>
+              <p>This moves “{t.title || titleOfPath(t.path)}” out of your library into a folder for removed notes. Nothing is deleted: you can restore it, and the links to it will show as missing until you do.</p>
               {outcome && <div className="cp-note bad" role="status" style={{ marginBottom: 10 }}><AlertTriangle aria-hidden="true" /><span>{outcome.text}</span></div>}
               <div className="cp-btns">
                 <button className="cp-btn danger solid" autoFocus disabled={busy} onClick={() => void simple('remove')}>Move it to the removed folder</button>

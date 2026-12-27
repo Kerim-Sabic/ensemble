@@ -156,7 +156,7 @@ export class ConnectorStore {
   colabMs = 240_000
   /** The one Colab notebook the whole team works in. */
   readonly colab = new ColabBridge(async () => {
-    if (!this.colabEntry()) throw new Error('Google Colab is switched off in Connectors.')
+    if (!this.colabEntry()) throw new Error('Google Colab is switched off in Settings › Connected apps.')
     const c = await this.connect(COLAB_SPEC, {}, this.colabMs)
     return {
       tools: async () => (await c.listTools()).tools,
@@ -449,7 +449,7 @@ export class ConnectorStore {
       signal.throwIfAborted()
       const c = this.current(link.id, link.revision)
       if (!c || !this.socialLinks(accountId).some(l => l.id === link.id && l.ready && l.access === link.access && l.service === link.service))
-        throw new Error('The social connection changed. Check it in Connectors.')
+        throw new Error('The social connection changed. Check it in Settings › Connected apps.')
       return c
     }
     const c = current()
@@ -518,7 +518,7 @@ export class ConnectorStore {
       client = await this.connect(spec, headers)
     } catch (e) {
       if (e instanceof NotSent) throw e
-      throw new NotSent(e instanceof NeedsSignIn ? 'Sign in to this service again in Connectors. Nothing was sent.' : `The service could not be reached. Nothing was sent. ${safeError((e as Error)?.message || String(e), secrets)}`)
+      throw new NotSent(e instanceof NeedsSignIn ? 'Sign in to this service again in Settings › Connected apps. Nothing was sent.' : `The service could not be reached. Nothing was sent. ${safeError((e as Error)?.message || String(e), secrets)}`)
     }
     try {
       now()
@@ -530,7 +530,7 @@ export class ConnectorStore {
   }
 
   /** The connectors one account's agents get, by slug, in the shape Claude Code takes. `skip` are names the account already has. */
-  forClaude(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
+  forClaude(account: Account, skip: ReadonlySet<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
       if (teamServed(c.catalogId) || socialService(c.spec)) continue // Social credentials stay in Ensemble and never reach a model CLI.
@@ -637,7 +637,7 @@ export class ConnectorStore {
       }
       if (!allowed()) return []
       return this.builtInTools(c, service, async () => {
-        if (!allowed()) throw new Error('The connection changed. Ask the user to check Connectors.')
+        if (!allowed()) throw new Error('The connection changed. Ask the user to check Settings › Connected apps.')
         const credentials = await this.credentials(this.current(c.id, rev)!, service)
         if (!allowed()) throw new Error('Access changed while the connection was refreshing.')
         return credentials
@@ -651,7 +651,7 @@ export class ConnectorStore {
           } catch (error) {
             if (allowed()) throw error
           }
-          return { isError: true, text: 'The connection changed. Results withheld. Check Connectors.' }
+          return { isError: true, text: 'The connection changed. Results withheld. Check Settings › Connected apps.' }
         },
       }))
     })
@@ -960,20 +960,30 @@ export function nativeSocial(account: Pick<Account, 'provider' | 'configDir'>, c
   return [...names]
 }
 
-/** The connector names an account already has in its own Claude Code settings, so they are not given twice. */
-export function ownConnectors(account: Account): Set<string> {
-  if (account.provider !== 'claude') return new Set()
-  const file = account.configDir ? path.join(account.configDir, '.claude.json') : path.join(os.homedir(), '.claude.json')
-  // Asked for at every start of every agent, and this file can be megabytes: read again only when it is a different one.
-  let stamp = ''
+const lastRead = new Map<string, { at: string; value: unknown }>()
+/**
+ * What something says about a program's own settings file, worked out again only when the file has changed: it can hold
+ * megabytes, and every reply asks about it several times. The value is shared, so it is never changed by who asked.
+ */
+export function ofSettings<T>(file: string, what: string, work: () => T): T {
+  let at: string
   try {
-    const st = fs.statSync(file)
-    stamp = `${st.mtimeMs} ${st.size} ${st.ino}`
-  } catch { /* No file: nothing of its own. */ }
-  const held = ownNames.get(file)
-  if (stamp && held?.stamp === stamp) return new Set(held.names)
-  const names = Object.keys(readJson<{ mcpServers?: Record<string, unknown> }>(file, {}).mcpServers || {}).map(toSlug)
-  if (stamp) ownNames.set(file, { stamp, names })
-  return new Set(names)
+    const s = fs.statSync(file)
+    at = `${s.mtimeMs} ${s.size} ${s.ino}`
+  } catch {
+    return work()
+  }
+  const key = `${what} ${file}`
+  const was = lastRead.get(key)
+  if (was?.at === at) return was.value as T
+  const value = work()
+  lastRead.set(key, { at, value })
+  return value
 }
-const ownNames = new Map<string, { stamp: string; names: string[] }>()
+
+/** The connector names an account already has in its own Claude Code settings, so they are not given twice. */
+export function ownConnectors(account: Account): ReadonlySet<string> {
+  if (account.provider !== 'claude') return new Set()
+  const file = path.join(account.configDir || os.homedir(), '.claude.json')
+  return ofSettings(file, 'connectors', () => new Set(Object.keys(readJson<{ mcpServers?: Record<string, unknown> }>(file, {}).mcpServers || {}).map(toSlug)))
+}

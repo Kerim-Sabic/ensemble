@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { Check, JobReply, JobView } from '@shared/job'
+import { openSettingsAt } from '../settings/at'
 import { useStore } from '@/store'
 import { api } from '@/lib/util'
 
@@ -39,7 +40,6 @@ export async function settle(chatId: string, fix: NonNullable<Check['fix']>['doe
   if (fix === 'start') { await s.run(api.updateSettings({ launchAtLogin: true })); return true }
   if (fix === 'stay') { await s.run(api.updateSettings({ keepRunning: true })); return true }
   if (fix === 'asks') document.querySelector('[data-ask]')?.scrollIntoView({ block: 'center' })
-  else if (fix === 'accounts') s.setView('team')
-  else s.setModal({ kind: 'settings' })
+  else openSettingsAt(fix === 'accounts' ? 'Accounts' : 'Permissions')
   return false
 }

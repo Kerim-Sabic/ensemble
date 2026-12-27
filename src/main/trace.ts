@@ -10,8 +10,9 @@ import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
 import type { RunView } from '@shared/job'
 import { heldStep } from '@shared/command-times'
 import { Disk, parted } from './disk'
+import { below, holds } from './safe/lies'
 import { goesTo } from '@shared/check-id'
-import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, runsAfterCheck, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, changesBeforeCheck, runsAfterCheck, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -475,9 +476,16 @@ export class Tracer {
   }
   private libraries = new Map<string, string>()
 
+  /** A file has one name in the record: below the chat's folder as it was opened, also when the agent names it by where it lies. */
+  private named(chatId: string, agent: string, p: string): string {
+    const dir = path.isAbsolute(p) ? this.host.folder?.(chatId, agent) : null
+    const rel = dir && !holds(dir, p) ? below(dir, p) : null
+    return rel ? path.join(dir!, rel) : p
+  }
+
   private tool(chatId: string, agent: string, id: string, name: string, input: unknown, ok: boolean, ms: number | undefined, output: string | undefined, ts: number, wrote?: number): void {
     const command = commandOf(name, input)
-    const paths = pathsOf(name, input)
+    const paths = pathsOf(name, input).map((p) => this.named(chatId, agent, p))
     const what = command ? runOf(command) : null
     const rec: Extract<TraceRecord, { t: 'tool' }> = { t: 'tool', ts: ts + (ms || 0), agent, id, name, input: inputLine(name, input), ok, ms: ran(ms, wrote) }
     if (wrote && wrote >= 1000) rec.wrote = wrote
@@ -528,13 +536,13 @@ export class Tracer {
     if (to && !/[~$%]/.test(to) && fs.existsSync(path.resolve(at.dir, to))) at.dir = path.resolve(at.dir, to)
     if (!check) return
     const after = writesAfterCheck(command)
-    const script = after ? null : runsAfterCheck(command)
+    const script = after ? { ahead: changesBeforeCheck(command) } : runsAfterCheck(command)
     void this.disk.look(chatId, at.dir, {
       since: at.since,
       // What a check that writes nothing by its own words left behind (a report, a bundle) is its own.
       notFrom: script || mayWrite(command) ? undefined : from,
       found: (root, files, time) => {
-        const two = script?.ahead ? parted(files, time) : null
+        const two = script?.ahead ? parted(files, time, ts) : null
         const behind = two ? two.behind : after || (script && !script.ahead) ? files : []
         const ahead = files.filter((f) => !behind.includes(f))
         if (ahead.length) this.files(chatId, agent, root, ahead, ts, { step, before: true })

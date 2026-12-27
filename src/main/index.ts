@@ -833,6 +833,7 @@ function registerIpc(): void {
     resetLearning: () => hub.resetLearning(),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
     roomFor: (chatId: string | null, leadId?: string | null) => hub.roomFor(chatId, leadId),
+    waysFor: (chatId: string | null, cwd: string | null) => hub.waysFor(chatId, cwd),
     paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string, first?: string) => {
@@ -1174,7 +1175,7 @@ function registerIpc(): void {
       send: (channel, payload) => toWindow(channel, payload),
       pickFolder: async () => {
         if (!win) return null
-        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your Cortex library' })
+        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your notes' })
         return r.canceled ? null : r.filePaths[0]
       },
       // Build the words-only index of the new library now, so it opens fast later. Never fails the transfer.
