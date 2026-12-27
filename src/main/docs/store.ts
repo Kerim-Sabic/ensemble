@@ -1,0 +1,215 @@
+// The documents of one folder, known: a store of its own beside Cortex's notes and never mixed with them, on the same
+// tables (src/cortex/store.ts). It can always be made again from the documents, so it may be dropped at any time.
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { openDb, type Db } from '../../cortex/store'
+import { fold, hashText, words } from '../../cortex/text'
+import { hush } from '../code/hush'
+import { Inside } from '../code/disk'
+import { documents, secret, type Found } from './list'
+import { BYTES_MAX, read } from './read'
+import type { Doc, Piece } from './types'
+import { Vocabulary } from './words'
+
+/** Raise it when what is read or kept changes: older stores are then made again. */
+const MADE = 1
+export const DOCS_MAX = 6000
+/** Words kept of one document. A longer one is known by its beginning. */
+const WORDS_MAX = 3_000_000
+const PIECE = 900
+const FRESH_MS = 1500
+
+export interface Place { kind: Piece['kind']; n: number; name?: string; page?: number; row?: number; row2?: number; file?: string }
+export interface Passage extends Place { id: number; doc: number; text: string }
+export interface Known { id: number; path: string; title: string; of?: number; from?: string; date?: string; pictures?: number; not?: Doc['not'] }
+export interface State { docs: number; read: number; todo: number; unread: number; pictures: number; cut: boolean; source: number; at: number; ms: number }
+
+/** Words that open something, in the languages the app knows best: `hush` knows the English ones. */
+const OPENS = /((?:passwort|kennwort|zugangscode|zugangsdaten|pin|puk|tan|losung)[ \t]{0,4}(?::|=|lautet|ist)[ \t]{0,4})([^\s,;]{3,80})/giu
+export const quiet = (s: string): string => hush(s, true).replace(OPENS, (all, a: string, b: string) => a + ' '.repeat(b.length))
+
+/** A text in stretches short enough to quote, cut where a paragraph or a sentence ends. */
+export function cut(p: Piece): string[] {
+  if (p.kind === 'sheet' || p.text.length <= PIECE * 1.3) return [p.text]
+  const out: string[] = []
+  let now = ''
+  const add = (s: string, by: string): void => { if (now && now.length + s.length > PIECE) { out.push(now); now = s } else now = now ? now + by + s : s }
+  for (const para of p.text.split(/\n{2,}/)) {
+    if (para.length <= PIECE * 1.3) { add(para, '\n\n'); continue }
+    for (const s of para.split(/(?<=[.!?;:])\s+|\n/)) for (let i = 0; i < s.length; i += 1500) add(s.slice(i, i + 1500), ' ')
+  }
+  if (now) out.push(now)
+  // A last scrap says more together with what stands before it.
+  if (out.length > 1 && out[out.length - 1].length < 120) out.push(out.splice(-2).join('\n\n'))
+  return out
+}
+
+export const idOf = (root: string): string => createHash('sha256').update(process.platform === 'linux' ? root : root.toLowerCase()).digest('hex').slice(0, 24)
+
+const wait = (ms: number): Promise<void> => new Promise((done) => (ms ? setTimeout(done, ms) : setImmediate(done)))
+
+export class Store {
+  readonly db: Db
+  readonly file: string
+  private looked = 0
+  private looking: Promise<void> | null = null
+  private vocab: Vocabulary | null = null
+  private closed = false
+  /** Somebody waits for an answer: then it goes on at full pace. */
+  hurry = 0
+  used = Date.now()
+  state: State = { docs: 0, read: 0, todo: 0, unread: 0, pictures: 0, cut: false, source: 0, at: 0, ms: 0 }
+  found: Found | null = null
+
+  constructor(readonly root: string, dir: string, private opts: { busy?(): number; tell?(): void } = {}) {
+    this.file = `${idOf(root)}.sqlite`
+    this.db = this.open(dir)
+  }
+
+  private open(dir: string): Db {
+    try { return this.ready(openDb(dir, undefined, false, this.file)) } catch {
+      // Broken, or from another time: the documents are still there.
+      for (const end of ['', '-wal', '-shm']) fs.rmSync(path.join(dir, this.file + end), { force: true })
+      return this.ready(openDb(dir, undefined, false, this.file))
+    }
+  }
+  private ready(db: Db): Db {
+    db.exec("create table if not exists places(id integer primary key, place text not null); create virtual table if not exists vocab using fts5vocab('fts', 'row')")
+    const get = db.prepare<[string], string>('select value from meta where key = ?').pluck(), set = db.prepare('insert into meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value')
+    if (get.get('made') !== String(MADE)) {
+      db.exec('delete from fts; delete from chunks; delete from notes; delete from places')
+      set.run('made', String(MADE))
+    }
+    set.run('root', this.root)
+    return db
+  }
+
+  /** Brings the store up to the folder: new and changed files only. Several askers share one look. */
+  look(force = false): Promise<void> {
+    if (!force && !this.looking && Date.now() - this.looked < FRESH_MS) return Promise.resolve()
+    return (this.looking ??= this.lookNow().finally(() => { this.looking = null }))
+  }
+
+  private async lookNow(): Promise<void> {
+    const start = performance.now()
+    const found = await documents(this.root)
+    if (this.closed) return
+    this.found = found
+    this.looked = Date.now()
+    if (!found) return
+    const inside = new Inside(this.root)
+    // With a program in it, a folder's notes and pages belong to the program, and are found with the code.
+    const names = [...found.papers, ...(found.source ? [] : found.plain)]
+    let files = names.flatMap((p) => { const st = inside.look(p); return st ? [{ p, ...st }] : [] })
+    const over = files.length > DOCS_MAX
+    if (over) files = files.sort((a, b) => b.time - a.time).slice(0, DOCS_MAX)
+    const have = new Map(this.db.prepare<[], { id: number; path: string; size: number; mtime: number }>('select id, path, size, mtime from notes').all().map((r) => [r.path, r]))
+    const listed = new Set(files.map((f) => f.p))
+    const gone = [...have.values()].filter((r) => !listed.has(r.path))
+    if (gone.length) this.db.transaction(() => { for (const r of gone) this.drop(r.id) })()
+    const todo = files.filter((f) => { const r = have.get(f.p); return !r || r.size !== f.size || r.mtime !== f.time })
+    this.state = { ...this.state, docs: files.length, read: files.length - todo.length, todo: todo.length, unread: found.unread.length, cut: found.cut || over, source: found.source }
+    this.opts.tell?.()
+    let since = performance.now(), told = since
+    for (const f of todo) {
+      if (this.closed) return
+      this.take(f.p, f.size, f.time)
+      this.state = { ...this.state, read: this.state.read + 1, todo: this.state.todo - 1 }
+      const now = performance.now()
+      if (now - since > 25) {
+        // The computer has other things to do: this waits, unless somebody waits for it.
+        for (let n = 0; !this.hurry && !this.closed && n < 240 && (this.opts.busy?.() ?? 0) > 0.85; n++) await wait(500)
+        await wait(0)
+        since = performance.now()
+      }
+      if (now - told > 500) { told = now; this.opts.tell?.() }
+    }
+    if (gone.length || todo.length) this.vocab = null
+    if (todo.length > 50) this.db.exec("insert into fts(fts) values ('optimize'); pragma wal_checkpoint(truncate)")
+    const n = this.db.prepare<[], { p: number }>("select count(*) as p from notes where json_extract(props, '$.not') = 'picture'").get()
+    this.looked = Date.now()
+    this.state = { ...this.state, pictures: n?.p || 0, at: Date.now(), ms: Math.round(performance.now() - start) }
+    this.opts.tell?.()
+  }
+
+  private drop(id: number): void {
+    for (const c of this.db.prepare<[number], number>('select id from chunks where note_id = ?').pluck().all(id)) { this.db.prepare('delete from fts where rowid = ?').run(c); this.db.prepare('delete from places where id = ?').run(c) }
+    this.db.prepare('delete from chunks where note_id = ?').run(id)
+    this.db.prepare('delete from notes where id = ?').run(id)
+  }
+
+  /** The bytes of a document, when it still is a plain file of this folder and may be read. */
+  bytes(rel: string): Buffer | null {
+    if (secret(rel)) return null
+    const st = new Inside(this.root).look(rel)
+    if (!st || st.size > BYTES_MAX) return null
+    try { return fs.readFileSync(path.join(this.root, rel)) } catch { return null }
+  }
+
+  private take(rel: string, size: number, time: number): void {
+    const b = size > BYTES_MAX ? null : this.bytes(rel)
+    const d: Doc = size > BYTES_MAX ? { title: '', pieces: [], not: 'large' } : b ? read(rel, b) : { title: '', pieces: [], not: 'broken' }
+    const base = rel.slice(rel.lastIndexOf('/') + 1), stemOf = base.replace(/\.\w+$/, '')
+    const title = quiet(d.title).replace(/\s+/g, ' ').trim().slice(0, 300)
+    const about = [d.from, d.date].filter(Boolean).join(' ')
+    const named = fold(rel.replace(/\.\w+$/, '').replace(/[\\/_\-.]+/g, ' ').replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2'))
+    const { db } = this
+    db.transaction(() => {
+      const old = db.prepare<[string], number>('select id from notes where path = ?').pluck().get(rel)
+      if (old !== undefined) this.drop(old)
+      const props = { of: d.of, from: d.from, date: d.date, pictures: d.pictures, not: d.not }
+      const id = Number(db.prepare('insert into notes(path, lpath, base, title, folder, props, mtime, size, hash) values (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(rel, rel.toLowerCase(), stemOf.toLowerCase(), title, rel.slice(0, Math.max(0, rel.lastIndexOf('/'))), JSON.stringify(props), time, size, '').lastInsertRowid)
+      let left = WORDS_MAX, ord = 0
+      // A document that cannot be read is still found by its name.
+      const pieces: Piece[] = d.pieces.length ? d.pieces : [{ kind: 'part', n: 0, text: '' }]
+      for (const p of pieces) {
+        if (left <= 0) break
+        const { text: all, ...place } = p
+        for (const part of cut({ ...p, text: quiet(all) })) {
+          left -= part.length
+          const c = Number(db.prepare('insert into chunks(note_id, ord, heading, line, text, thash) values (?, ?, ?, ?, ?, ?)').run(id, ord++, p.name || '', p.n, part, hashText(part)).lastInsertRowid)
+          db.prepare('insert into places(id, place) values (?, ?)').run(c, JSON.stringify(place))
+          db.prepare('insert into fts(rowid, title, aliases, headings, path, body) values (?, ?, ?, ?, ?, ?)').run(c, fold(title), fold(about), fold([p.name, p.file].filter(Boolean).join(' ')), named, fold(part))
+        }
+      }
+    })()
+  }
+
+  words(): Vocabulary {
+    return (this.vocab ??= new Vocabulary(this.db.prepare<[], { term: string; doc: number }>('select term, doc from vocab').iterate()))
+  }
+
+  known(id: number): Known {
+    const r = this.db.prepare<[number], { id: number; path: string; title: string; props: string }>('select id, path, title, props from notes where id = ?').get(id)!
+    return { id: r.id, path: r.path, title: r.title, ...(JSON.parse(r.props) as object) }
+  }
+
+  passage(id: number): Passage {
+    const r = this.db.prepare<[number], { note_id: number; text: string; place: string }>('select c.note_id, c.text, p.place from chunks c join places p on p.id = c.id where c.id = ?').get(id)!
+    return { ...(JSON.parse(r.place) as Place), id, doc: r.note_id, text: r.text }
+  }
+
+  /** Documents that are there and cannot be read, with why. */
+  silent(most = 40): { path: string; not: string }[] {
+    return this.db.prepare<[number], { path: string; not: string }>("select path, json_extract(props, '$.not') as \"not\" from notes where json_extract(props, '$.not') is not null order by path limit ?").all(most)
+  }
+
+  close(): void {
+    this.closed = true
+    try { this.db.close() } catch { /* closed */ }
+  }
+}
+
+/** Stores of folders nobody has asked about for two months, and the oldest beyond a limit. */
+export function prune(dir: string, days = 60, most = 1_500_000_000): void {
+  let files: { f: string; at: number; size: number }[] = []
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.sqlite')).map((f) => { const st = fs.statSync(path.join(dir, f)); return { f, at: st.mtimeMs, size: st.size } }) } catch { return }
+  let sum = 0
+  for (const x of files.sort((a, b) => b.at - a.at)) {
+    sum += x.size
+    if (sum <= most && Date.now() - x.at < days * 86_400_000) continue
+    for (const end of ['', '-wal', '-shm']) try { fs.rmSync(path.join(dir, x.f + end), { force: true }) } catch { /* in use */ }
+  }
+}
+export { words }
