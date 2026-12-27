@@ -8,6 +8,9 @@ import { askFirst } from '../../src/main/providers/claude'
 import type { BeforeAnswer, PermissionAsk } from '../../src/main/providers/types'
 import { beforeTool, copiesOf, SafeGuard } from '../../src/main/safe/guard'
 import { KeptCopies } from '../../src/main/safe/kept'
+import { changeFiles } from '../../src/main/safe/edits'
+import { below } from '../../src/main/safe/lies'
+import { outsideOf as awayFrom, type Step } from '../../src/main/undo/outside'
 import { NotSent, Outbox, type OutHost } from '../../src/main/safe/outbox'
 import { goesOut, outShown, waitingIn, type OutItem } from '../../src/shared/outbox'
 import { reachOf, type ReachFacts } from '../../src/shared/reach'
@@ -324,6 +327,13 @@ export default async function checks(c: Ctx): Promise<void> {
     same('step: in a project opened through a link its own files go without a question, by either name', [await sh('rm -rf src/old dist'), await sh(`rm "${inShell(path.join(place_, 'src', 'a.ts'))}"`), await go('Edit', { file_path: path.join(near, 'src', 'a.ts') }), await go('Edit', { file_path: path.join(place_, 'src', 'a.ts') })], ['goes', 'goes', 'goes', 'goes'])
     same('step: its history, the folder itself, a folder always kept and the neighbour are asked about, by either name', [await sh('rm -rf .git'), await sh(`rm -rf "${inShell(place_)}"`), await sh('rm papers/terms.md'), await sh(`rm -rf "${inShell(papers)}"`), await sh('rm -rf ../next')], Array(5).fill('asks'))
     same('step: what is always kept is copied before a change, by either name; what a link in a temporary folder leads to as well', [await go('Write', { file_path: path.join(papers, 'terms.md'), content: 'v2' }), (fs.writeFileSync(path.join(papers, 'terms.md'), 'v2'), await go('Write', { file_path: path.join(near, 'papers', 'terms.md'), content: 'v3' })), await go('Write', { file_path: path.join(scratch, 'c.txt'), content: 'x' }), await go('Write', { file_path: path.join(home, 'tmp', 'away', 'b.txt'), content: 'x' })], ['goes, copied first', 'goes, copied first', 'goes', 'goes, copied first'])
+    // The same file by the project's other name: what covers it, what lies outside, several changes in one step.
+    const [a, b] = [path.join(place_, 'src', 'b.ts'), path.join(near, 'src', 'b.ts')]
+    fs.writeFileSync(a, 'one')
+    same('step: a file is the project’s own by either name of the project', [below(near, a), below(place_, b), below(near, 'src/b.ts'), below(near, near), below(near, '..'), below(near, path.join(home, 'far', 'next', 'b.txt'))], ['src/b.ts', 'src/b.ts', 'src/b.ts', null, null, null])
+    const wrote = (f: string): Step => ({ name: 'Write', input: { file_path: f }, ts: 1 })
+    same('step: and only what lies outside is said to', [awayFrom(near, [wrote(a), wrote(b), wrote('src/b.ts')], 0), awayFrom(near, [wrote(path.join(home, 'far', 'next', 'b.txt'))], 0)], [[], ['b.txt outside the folder']])
+    same('step: several changes at once find it too', [changeFiles(near, data, [{ path: a, old: 'one', new: 'two' }]).ok, fs.readFileSync(a, 'utf8')], [true, 'two'])
     // An agent that puts a link to another folder in the place of its own gains nothing by it.
     fs.rmSync(path.join(home, 'near'), { recursive: true })
     fs.mkdirSync(path.join(home, 'away', 'shop', 'letters'), { recursive: true })

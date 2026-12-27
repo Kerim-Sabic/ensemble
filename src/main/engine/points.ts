@@ -9,6 +9,7 @@ import { addPoints, checkerBrief, isOpen, LARGER, pointLines, pointsNote, readCh
 import { checkKey, checkId } from '@shared/check-id'
 import { codeFile, type Evidence } from '@shared/trace'
 import type { Chat, Task } from '@shared/types'
+import { below } from '../safe/lies'
 import type { AgentSession } from '../session'
 import type { Engine } from './index'
 import type { ProofPart } from './part'
@@ -209,8 +210,8 @@ export class Points implements ProofPart {
 
   private async file(folder: string, ref: string): Promise<Seen> {
     const full = path.resolve(folder, ref)
-    const rel = path.relative(path.resolve(folder), full)
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return { ok: false, why: 'it is not in the folder of this chat' }
+    const rel = below(folder, ref)
+    if (!rel) return { ok: false, why: 'it is not in the folder of this chat' }
     try {
       const fh = await fs.promises.open(full, 'r')
       try {
