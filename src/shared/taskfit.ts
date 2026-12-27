@@ -42,6 +42,10 @@ export interface TaskProfile {
   check: TaskCheck
   /** Work whose result is seen on a screen (shared/verify-fit.ts): a fault to fix where it shows, a given design to match, or a look to make. */
   visual?: VisualWork
+  /** Something new that stands on its own and is opened in a browser (newPage). */
+  fresh?: boolean
+  /** More than one page: what they share is written once, so none is simply written straight down. */
+  several?: boolean
   /** A second check the result needs where the main one misses part of it: the rendered screen for visual work whose main check is its tests, the tests for code named beside a screen. */
   also?: 'render' | 'tests'
   /** Film work, when the words ask for a film to be made or edited (shared/film-direction.ts): its proof is the export watched, not tests. Never set for software whose subject is video. */
@@ -284,6 +288,18 @@ function looksOf(said: string): string[] {
 }
 /** A change to one named property of something that exists ("change the logo colour to blue"), as against designing it. */
 const TWEAK = new RegExp(`^${LEAD_IN}(?:(?:can|could|would|will) you\\s+(?:please\\s+)?)?(?:change|set|update|tweak|adjust|swap|replace|move|align|cent(?:er|re)|resize|increase|decrease|reduce|enlarge|shrink|bump|hide|show|remove|rename|recolou?r|nudge|tighten|loosen|use)\\b`, 'i')
+const ASKS_FOR = /\b(?:make|build|create|write|design|need|want|would like|set up|put together|give me|napravi\w*|izradi\w*|treba\w*|erstell\w*|bau\w*|mach\w*|brauch\w*)\b/i
+const A_PAGE = /\b(?:an?|one|another|new|simple|small|little|single|eine[nr]?|jedn[ua]|novu?)\s+(?:(?!the\b|our\b|existing\b)[\p{L}\p{N}-]+[,\s]+){0,4}?(?:web ?sites?|web ?pages?|home ?pages?|landing ?pages?|one-?pagers?|html[ -](?:file|page)s?|web ?tools?|stranic\p{L}*|web ?seiten?)(?![\p{L}-])/iu
+/** Work inside a program that is there already, or on a server. */
+const IN_A_PROGRAM = /\b(?:react|vue|svelte|angular|next\.?js|component|endpoint|api|backend|server|database|repo(?:sitory)?|codebase|refactor|migrat\w+|add (?:an?|the|another)\b[^.\n]{0,30}\bpage|(?:our|the|this|my) (?:existing|current|old) (?:web ?)?(?:site|page))\b/i
+/** Something new that people open in a browser and that stands on its own: a site of a few pages, a tool in one file. */
+export const newPage = (text: string): boolean => ASKS_FOR.test(text) && A_PAGE.test(text) && !IN_A_PROGRAM.test(text)
+const SEVERAL = /\b(?:two|three|four|five|six|seven|eight|nine|ten|twelve|[2-9]|1\d|several|some|a few|multiple|many|zwei|drei|vier|fünf|sechs|mehrere\w*|dvije|tri|četiri|pet|nekoliko)\s+(?:[\p{L}-]+\s+){0,2}?(?:(?:web|sub|html)[ -]?)?(?:pages|seiten|stranic\p{L}*)(?!\p{L})|\bmulti-?page\b/iu
+/** A site of more than one page. */
+export const severalPages = (text: string): boolean => SEVERAL.test(text)
+/** What is costly in such a page too. "As few payments as possible" is a sum for friends, "pay by card" is not. */
+const COSTLY_PAGE = /\b(?:pay(?:ments?)? (?:by|with|online)|card|checkout|stripe|paypal|billing|invoices?|production|live site|security|auth(?:entication|orization)?|sign-?in|log-?in|passwords?|credentials?|secrets?|migrat\w+|data loss|irreversible|deploy(?:ment)?|legal|compliance|medical|medicine|patients?|privacy)\b/i
+export const harmless = (text: string): boolean => newPage(text) && !COSTLY_PAGE.test(text)
 const MAKES_NEW = /\b(?:design|redesign|create|build|mock-?ups?|wireframes?|landing page|from scratch|new|concepts?|directions?|brand(?:ing)?|identity|illustrations?)\b/i
 /** Words that ask for a look to be made, as against a fault to be fixed in one that exists. */
 const MAKES_LOOK = /\b(?:design|redesign|mock-?ups?|wireframes?|landing page|from scratch|concepts?|directions?|brand(?:ing)?|identity|illustrations?|restyl(?:e|ing)|polish(?:ed)?|beautify|look (?:good|great|better|nicer|premium|modern))\b/i
@@ -419,12 +435,15 @@ export function taskProfile(text: string): TaskProfile {
     /* settled above */
   } else if (asks && kind !== 'bug' && kind !== 'research' && kind !== 'technical' && words <= 30 && !/\b(please|can you|could you|make|build|create|add|fix|write|design|implement)\b/i.test(said.replace(QUESTION, ''))) kind = kind === 'design' || kind === 'build' || kind === 'writing' || kind === 'review' ? 'question' : kind
 
+  // A site for a choir, a calculator in one file: it is looked at, whatever words asked for it.
+  const fresh = (kind === 'other' || kind === 'build' || kind === 'writing') && newPage(said)
+  if (fresh && kind !== 'build') kind = 'design'
   // What the result is judged by on screen. A given design is matched, a fault is fixed where it shows, anything else is a look to make.
   const given = kind === 'bug' || kind === 'build' || kind === 'design' ? givenDesign(said) : null
   // A film is watched, not rendered as a screen: its direction comes from film-direction.ts.
   const filmed = film !== undefined && film !== 'review' && (kind === 'bug' || kind === 'build' || kind === 'design')
   const visual: VisualWork | undefined = filmed || (kind !== 'bug' && kind !== 'build' && kind !== 'design') ? undefined
-    : given ? 'match' : fault ? 'fault' : kind === 'design' || looks.length ? 'make' : undefined
+    : given ? 'match' : fault ? 'fault' : kind === 'design' || looks.length || fresh ? 'make' : undefined
 
   // What the request lists. A clause that states a requirement ("; the suite must stay green") is not a part,
   // and parts that use each other, share their subject or are layers of one change are one piece of work.
@@ -461,7 +480,7 @@ export function taskProfile(text: string): TaskProfile {
   const skipRun = intent.skipRun || /(?<!\b(?:not|never|don['’]?t|dont|cannot|can['’]?t|shouldn['’]?t|mustn['’]?t)\s)\bskip (?:the |any |all )?(?:tests?|test suite|test run|checks)\b/i.test(said) || /(?:^|[.!?,:\n]\s*)(?:please\s+)?(?:do not|don['’]t|never)\s+(?:use (?:any )?external (?:services|tools)\s+(?:or|and)\s+)?(?:run|execute)\s+(?:(?:any|the|this|your)\s+)?(?:code|commands?|scripts?|tests?|test suite|anything)\b/i.test(said)
   const objective = trace || objectiveWords.length > 0
   const hard = hardWords.length > 0
-  const risky = riskyWords.length > 0
+  const risky = riskyWords.length > 0 && !harmless(said)
   const check: TaskCheck =
     kind === 'analysis' ? 'recalculate' : kind === 'question' ? 'none' : filmed ? 'render' :
     // A fault or a change that is seen, with no test named: the proof is the rendered screen.
@@ -493,7 +512,7 @@ export function taskProfile(text: string): TaskProfile {
     !/\.(?:tsx|jsx|html|css|svg|png|jpe?g|webp)\b/i.test(said)
   return {
     kind, size, parts, objective, hard, risky, check, signals,
-    ...(skipRun ? { skipRun } : {}), ...(coding ? { coding } : {}), ...(visual ? { visual } : {}), ...(also ? { also } : {}), ...(advice ? { advice } : {}), ...(intent.noEdit ? { noEdit: true } : {}), ...(about ? { about } : {}),
+    ...(skipRun ? { skipRun } : {}), ...(coding ? { coding } : {}), ...(visual ? { visual } : {}), ...(newPage(said) && visual === 'make' ? { fresh: true, ...(severalPages(said) ? { several: true } : {}) } : {}), ...(also ? { also } : {}), ...(advice ? { advice } : {}), ...(intent.noEdit ? { noEdit: true } : {}), ...(about ? { about } : {}),
     ...(tied ? { coupled: true } : {}), ...(filmed ? { film } : {}), ...(steps.length ? { accept: steps, ...(steps.includes('flow') ? { surface: surfaceOf(said) } : {}) } : {}), ...(offline ? { offline } : {}),
   }
 }

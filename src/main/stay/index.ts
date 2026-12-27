@@ -9,7 +9,7 @@ import type { ButtonPlan } from '../../shared/button'
 import { baseOf, sourceWords, type StayCard, type StaySource } from '../../shared/stay'
 import { filesUnder } from '../buttons/same'
 import { SENDS, FILES, FILE_CHARS } from '../buttons'
-import { inside } from '../../shared/button'
+import { inside, powershellOdd, stepLine } from '../../shared/button'
 import type { RunHost } from '../buttons/runner'
 import { readJson, uid, writeJson } from '../util'
 import { carry, lookAt, odd, type Look } from './look'
@@ -23,7 +23,7 @@ export interface StayHost {
   changed(cards: StayCard[]): void
   /** Puts the wish to the agent that did the job, as a turn of its own; false when it cannot take one. */
   tell(chatId: string, agentId: string, text: string): boolean
-  allowed(chatId: string, agentId: string, commands: { command: string; text: string }[], signal: AbortSignal): Promise<string | null>
+  allowed(chatId: string, agentId: string, o: { steps: string[]; commands: { command: string; text: string }[]; reaches: string[] }, signal: AbortSignal): Promise<string | null>
   reach?(command: string, text: string, cwd: string): string | null
   room?(folder: string): Promise<string | undefined>
   get(url: string, signal: AbortSignal): Promise<{ status: number; type: string; body: Buffer }>
@@ -180,9 +180,11 @@ export class Stay {
     const scripts = names.map((f) => ({ f, text: fs.readFileSync(path.join(trial, f), 'utf8') }))
     const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere.` : this.host.reach?.(`${/\.ps1$/i.test(s.f) ? 'powershell -File' : /\.py$/i.test(s.f) ? 'python' : 'node'} ${s.f}`, s.text, k.cwd))).find(Boolean)
     if (far) return again([far])
+    const shell = scripts.map((s) => (/\.psm?1$/i.test(s.f) ? powershellOdd(s.text, []) : null) && `${s.f} ${powershellOdd(s.text, [])}`).find(Boolean)
+    if (shell) return again([shell])
     const steps = readSteps(button, names, k.reads, k.made)
     if ('wrong' in steps) return again(steps.wrong)
-    const no = await this.host.allowed(m.chatId, m.agentId, scripts.map((s) => ({ command: s.f, text: s.text })), m.abort.signal)
+    const no = await this.host.allowed(m.chatId, m.agentId, { steps: steps.plan.steps.map(stepLine), commands: scripts.map((s) => ({ command: s.f, text: s.text })), reaches: [] }, m.abort.signal)
     if (no) {
       this.fail(k.id, no)
       return { text: `${no} Answer only: Not kept.`, isError: true }
@@ -252,8 +254,14 @@ export class Stay {
       if (hashOf(src) !== hashOf(to)) {
         fs.mkdirSync(path.dirname(to), { recursive: true })
         const beside = `${to}.${process.pid}.new`
-        fs.copyFileSync(src, beside)
-        fs.renameSync(beside, to)
+        try {
+          fs.copyFileSync(src, beside)
+          fs.renameSync(beside, to)
+        } catch (e) {
+          fs.rmSync(beside, { force: true })
+          if (['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code || '')) throw new Error(`${baseOf(rel)} is open in another program, so it could not be written. It is tried again every minute.`)
+          throw e
+        }
       }
       k.left[rel] = hashOf(to)
     }
@@ -330,6 +338,7 @@ export class Stay {
     const abort = new AbortController()
     this.busy.set(id, abort)
     const tmp = this.tmp(id)
+    let held = false
     const stop = (why: string, hand = false): void => {
       if (!this.all.has(id) || abort.signal.aborted) return
       const news = k.why !== why
@@ -378,11 +387,15 @@ export class Stay {
       this.set(k, { state: 'current' }, true)
       this.host.remade?.(this.card(k))
     } catch (e) {
-      stop(`It could not be made anew: ${(e as Error).message.split('\n')[0].slice(0, 200)}`)
+      const why = (e as Error).message.split('\n')[0].slice(0, 200)
+      stop(/is open in another program/.test(why) ? why : `It could not be made anew: ${why}`)
+      // Nobody will touch the source for it: the next look goes by itself.
+      for (const p of this.places(k)) this.stamps.delete(`${id}/${p}`)
+      held = true
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
       this.busy.delete(id)
-      if (this.again.delete(id) || (this.all.has(id) && this.moved(k))) this.soon(id)
+      if (this.again.delete(id) || (!held && this.all.has(id) && this.moved(k))) this.soon(id)
     }
   }
 

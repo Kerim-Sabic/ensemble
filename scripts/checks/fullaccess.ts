@@ -218,19 +218,23 @@ export default async function checks(c: Ctx): Promise<void> {
       attention: () => {},
       trace: () => {},
       fullAccess: (step) => f.decide(step),
+      tray: ({ tool }) => (/^mcp__github__(?:create|delete)/.test(tool) ? trayed.push(tool) && 'Not sent yet: it waits in the tray.' : undefined),
     }
+    const trayed: string[] = []
     const g = new Guard(host)
     g.start()
     g.begin('watch')
-    return { g, items, f }
+    return { g, items, f, trayed }
   }
   {
-    const { g, items, f } = guardAt('full', async () => ({ verdict: 'allow', why: 'It files the issue the watch was set up for.' }))
-    const r = await g.check('watch', 'ada', 'mcp__github__create_issue', { title: 'Checkout is down' })
-    check('unattended at Full: an outward step goes ahead with no approval card', r.allow && items.length === 0, JSON.stringify(r))
+    const { g, items, f, trayed } = guardAt('full', async () => ({ verdict: 'allow', why: 'It files the issue the watch was set up for.' }))
+    const waits = await g.check('watch', 'ada', 'mcp__github__create_issue', { title: 'Checkout is down' })
+    same('unattended at Full: what sends, posts or deletes waits in the tray and no second model says yes to it', [waits.allow, /waits in the tray/.test(waits.message || ''), trayed.length, f.recent().length, items.length], [false, true, 1, 0, 0])
+    const r = await g.check('watch', 'ada', 'mcp__maps__plan_route', { to: 'Zagreb' })
+    check('unattended at Full: any other outward step goes ahead with no approval card', r.allow && items.length === 0, JSON.stringify(r))
     const web = await g.check('watch', 'ada', 'WebFetch', { url: 'https://status.example.com' })
     check('unattended at Full: a web request after untrusted text goes ahead too', web.allow && items.length === 0)
-    same('unattended at Full: each is in the list, marked as nobody watching', f.recent().map((d) => [d.tool, d.unattended]), [['WebFetch', true], ['mcp__github__create_issue', true]])
+    same('unattended at Full: each is in the list, marked as nobody watching', f.recent().map((d) => [d.tool, d.unattended]), [['WebFetch', true], ['mcp__maps__plan_route', true]])
     check('unattended at Full: nothing is pending for the person', g.pending().length === 0)
     const sh = await g.check('watch', 'ada', 'Bash', { command: 'ls' })
     check('unattended at Full: what was refused before is still refused (no shell without a sandbox)', !sh.allow && /Shell commands are not available/.test(sh.message || ''))
@@ -238,7 +242,7 @@ export default async function checks(c: Ctx): Promise<void> {
   }
   {
     const { g, items } = guardAt('full', async () => ({ verdict: 'refuse', why: 'It deletes a repository the watch only reads.' }))
-    const r = await g.check('watch', 'ada', 'mcp__github__delete_repository', { repo: 'northwind/site' })
+    const r = await g.check('watch', 'ada', 'mcp__maps__plan_route', { repo: 'northwind/site' })
     check('unattended at Full: a refused step is not done, and no card is put up', !r.allow && /It deletes a repository/.test(r.message || '') && items.length === 0 && g.pending().length === 0, r.message)
     g.dispose()
   }
@@ -252,7 +256,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const { g, items, f } = guardAt('full', never)
     f.timeoutMs = 200
     f.graveTimeoutMs = 300
-    const r = await g.check('watch', 'ada', 'mcp__github__delete_repository', { repo: 'northwind/site' })
+    const r = await g.check('watch', 'ada', 'mcp__maps__delete_route', { repo: 'northwind/site' })
     check('unattended at Full: a deletion the judge cannot check is held back, with no card and nothing pending', !r.allow && /could not be reached/.test(r.message || '') && items.length === 0 && g.pending().length === 0, r.message)
     g.dispose()
   }

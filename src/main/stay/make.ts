@@ -16,7 +16,7 @@ export function stayPrompt(reads: StaySource[], made: string[], why?: string): s
 
 How a run works. The steps run in order in an empty work folder (their current directory). The app puts in.json there: {${reads.map((r) => `"${r.id}": ${where(r)} (${r.at})`).join(', ')}, "out": a folder for results}, all full paths. These are copies; nothing else of the project is there, and a step does not go online. The result goes to out/ under the same path as in the project (${made.map((m) => `out/${m.replace(/\\/g, '/')}`).join(', ')}).
 
-1. Steps are scripts (${PROGRAMS.join(', ')}, with what is installed here already). Take the look, the wording, the rounding and the order over exactly from what is there now; put a template beside the script. The result has to be the same as now, as long as the source is.
+1. Steps are scripts (${PROGRAMS.filter((p) => p !== 'git').join(', ')}, with what is installed here already), which start no other program and write only in the work folder. Take the look, the wording, the rounding and the order over exactly from what is there now; put a template beside the script. The result has to be the same as now, as long as the source is.
 2. Everything the result says follows from the source: every number, name, date, period and title, and every sentence. "Graz leads" is worked out: the script finds who leads. If the result holds a judgement no script can work out, hand nothing over and say so in one sentence.
 3. The source will have more or fewer rows, new names, other dates, another order. Columns are found by their names. When a value you need is missing or cannot be read, end the script with exit code 3 and one line on stderr: HAND OVER: <what is wrong, in one sentence for the person>. Never guess, never leave a row out silently, never count what cannot be read as zero.
 4. No date or time of the run on the page; the app says as of when it is.
@@ -44,6 +44,8 @@ export function readSteps(button: string, files: string[], reads: StaySource[], 
   }
   const r = readPlan({ ...(raw as object), made, uses: [], asks: reads.map((s) => ({ id: s.id, label: s.at, kind: s.kind === 'folder' ? 'folder' : 'file', first: `source/${s.id}` })) }, files)
   if ('wrong' in r) return r
+  if (r.plan.reaches) return { wrong: ['A step does not go online here. The app fetches the source and hands it over as a file.'] }
+  if (r.plan.steps.some((s) => s.kind === 'script' && s.run[0] === 'git')) return { wrong: ['No Git here: the steps see only the copied source.'] }
   return r.plan.steps.some((s) => s.kind === 'ask') ? { wrong: ['Every step is a script: nothing asks a model here.'] } : { ...r, unused: ((raw as { unused?: unknown }).unused as unknown[] | undefined || []).map(String).filter((u) => reads.some((s) => s.id === u)) }
 }
 

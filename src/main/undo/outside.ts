@@ -1,8 +1,10 @@
 // What a chat did that no copy of its files can take back: something published, sent, or changed outside the folder.
 // Read from the record of its steps. It says only what it is sure of, and never claims there was nothing.
+import os from 'node:os'
 import path from 'node:path'
 import { realPath } from '../guard'
 import { holds } from '../safe/lies'
+import { takesAway } from './steps'
 
 export interface Step { name: string; input?: unknown; status?: string; ts: number }
 
@@ -23,6 +25,7 @@ export function outsideOf(root: string, steps: Step[], since: number): string[] 
   // Where it lies counts: a link in the folder may lead out of it, and the folder itself may lie behind one. A long chat
   // names the same files again and again: each is looked up once.
   const lies = realPath(root)
+  const temp = realPath(os.tmpdir())
   const known = new Map<string, boolean>()
   const isOut = (file: string): boolean => {
     let is = known.get(file)
@@ -35,6 +38,7 @@ export function outsideOf(root: string, steps: Step[], since: number): string[] 
     if (/^(Bash|PowerShell|Shell)$/.test(s.name)) {
       const cmd = String(input.command || '')
       for (const [is, what] of COMMANDS) if (is.test(cmd)) said.add(what)
+      for (const { path: at } of takesAway(cmd, root)) if (isOut(at) && !holds(temp, realPath(at)) && !away.includes(path.basename(at))) away.push(path.basename(at))
     } else if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(s.name)) {
       const file = String(input.file_path || input.notebook_path || '')
       if (file && isOut(file) && !away.includes(path.basename(file))) away.push(path.basename(file))

@@ -34,6 +34,8 @@ export interface ButtonPlan {
   steps: ButtonStep[]
   /** Where the first job left its results, as paths from the project's folder. */
   made: string[]
+  /** Addresses its scripts may fetch from, each allowed by the person by name. Without them they reach none. */
+  reaches?: string[]
 }
 
 export interface ButtonRun {
@@ -54,7 +56,7 @@ export interface ButtonRun {
   bySchedule?: boolean
 }
 
-export const BUTTON_LIMITS = { asks: 5, steps: 8, uses: 12, name: 40, prompt: 4000, material: 40_000, answer: 6000, scriptMs: 5 * 60_000 }
+export const BUTTON_LIMITS = { asks: 5, steps: 8, uses: 12, reaches: 4, name: 40, prompt: 4000, material: 40_000, answer: 6000, scriptMs: 5 * 60_000 }
 /** The programs a step may start. Anything else a job needed makes it no button. */
 export const PROGRAMS = ['node', 'python', 'git', 'ffmpeg', 'powershell'] as const
 
@@ -62,6 +64,43 @@ const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const ID = /^[a-z][a-z0-9_-]{0,30}$/i
 /** A path from a folder that stays in it, with nothing a program would read as something else. */
 export const inside = (p: string): boolean => !!p && !/^([a-z]:|[\\/~-])/i.test(p) && !p.split(/[\\/]/).includes('..') && !/[\0-\x1f<>"|?*]/.test(p) // eslint-disable-line no-control-regex
+
+/** What Git may be asked in a button: nothing that writes, and nothing that leaves this computer. */
+const GIT_READS = /^(?:log|show|diff|diff-tree|shortlog|status|rev-list|rev-parse|ls-files|ls-tree|cat-file|blame|annotate|describe|for-each-ref|name-rev|merge-base|grep|count-objects|whatchanged|show-ref|cherry)$/
+/** Ways for a reading command to write a file or to start a program after all. */
+const GIT_NOT = /^(?:-O.*|--output(?:=.*)?|--open-files-in-pager.*|--ext-diff|--textconv|--filters|--contents(?:=.*)?|--show-signature|--remerge-diff)$/
+const GIT_NOT_IN: Record<string, RegExp> = { grep: /^-[a-zA-Z]*O/, 'cat-file': /^--batch/ }
+/** Ways for ffmpeg to reach past the work folder: an address, a shared folder, another place on this computer. */
+const FAR_WORD = /\b(?:https?|httpproxy|ftp|sftp|tcp|udp|udplite|tls|dtls|rtmp\w*|rtsps?|rtp|srtp?|sctp|smb|gophers?|icecast|ipfs|ipns|unix|amqp|zmq|mmsh?|mmst|rist|ffrtmp\w*|prompeg|libssh)\s*:|\/\/|\\\\|^[a-z]:|^[\\/~]|(?:^|[=\\/])\.\.(?:[\\/]|$)|=\s*(?:[a-z]:|[\\/])/i
+const NET_PS = /\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm|curl|wget|Start-BitsTransfer|Send-MailMessage|Test-(?:Net)?Connection|Resolve-DnsName|New-PSSession|Enter-PSSession|Invoke-Command)\b|\bNet\.(?:Web|Http|Sockets|Mail|Dns|WebSockets|Ftp)|\b(?:WinHttp|MSXML2|InternetExplorer|Microsoft\.XMLHTTP|Outlook)\b/i
+const STARTS_PS = /\b(?:Start-Process|saps|Invoke-Expression|iex|Add-Type|Start-Job|Register-ScheduledTask|Invoke-WmiMethod|Invoke-CimMethod|EncodedCommand|FromBase64String|ScriptBlock\]?::Create|WScript\.Shell|Shell\.Application|Diagnostics\.Process)\b|(?:^|[\n;|&({])\s*(?:node|python3?|py|cmd|powershell|pwsh|bash|sh|wsl|git|gh|npm|npx|pnpm|yarn|curl|wget|ssh|scp|sftp|ftp|rclone|aws|certutil|bitsadmin|mshta|rundll32|regsvr32|schtasks|net|robocopy|xcopy)(?:\.exe)?\s|&\s*(?:\(|\$|['"])/i
+
+/** What a PowerShell script of a button may not hold: it cannot be held while it runs, so it is read before. */
+export function powershellOdd(text: string, reaches: string[]): string | null {
+  if (STARTS_PS.test(text)) return 'starts another program or hides what it does. Give a program a step of its own.'
+  if (!NET_PS.test(text)) return /\\\\[a-z0-9_.-]+\\/i.test(text) ? 'opens a folder of another computer.' : null
+  const to = [...text.matchAll(/\bhttps?:\/\/([^/\s'"$:?#]*)/gi)].map((m) => m[1].toLowerCase())
+  return to.length && to.every((h) => reaches.includes(h)) ? null : 'goes to the network. A script reaches only addresses that stand in "reaches" and in the script, whole.'
+}
+
+/** What is wrong with the words of one step, as it would run; null when nothing is. */
+export function stepOdd(run: string[], files: string[]): string | null {
+  const [name, ...rest] = run
+  if (!(PROGRAMS as readonly string[]).includes(name)) return `the first word of "run" is one of ${PROGRAMS.join(', ')}.`
+  if (rest.some((w) => /[\0\r\n]/.test(w))) return 'a word of "run" holds a line break.'
+  if (name === 'git') {
+    if (!GIT_READS.test(rest[0] || '')) return `Git only reads in a button (log, show, diff, status and the like), and it runs in the project's folder by itself, so "run" goes on with that word. "${rest[0] || ''}" is not one of them.`
+    const not = rest.slice(1).find((w) => GIT_NOT.test(w) || GIT_NOT_IN[rest[0]]?.test(w))
+    return not ? `Git only reads in a button, so not with ${not}.` : null
+  }
+  if (name === 'ffmpeg') {
+    const far = rest.find((w) => FAR_WORD.test(w))
+    return far ? `ffmpeg works in the work folder only, with paths from there: not "${far.slice(0, 80)}". A script can copy a file there first.` : null
+  }
+  return files.includes(rest[0]) ? null : `the second word of "run" is a script beside button.json; "${rest[0] || ''}" is not there.`
+}
+/** A step as it runs, in one line to read. */
+export const stepLine = (s: ButtonStep): string => (s.kind === 'ask' ? `ask a model about ${s.about.join(', ')}: ${s.prompt}` : s.run.map((w) => (/^[\w@%+=:,./\\-]+$/.test(w) ? w : JSON.stringify(w))).join(' '))
 
 /** Reads what the agent wrote. Everything that is wrong with it comes back at once, in words it can act on. */
 export function readPlan(raw: unknown, files: string[]): { plan: ButtonPlan } | { wrong: string[] } {
@@ -110,8 +149,10 @@ export function readPlan(raw: unknown, files: string[]): { plan: ButtonPlan } | 
     }
     const run = (Array.isArray(x.run) ? x.run : []).map((w) => String(w))
     if (x.kind !== 'script') wrong.push(`steps[${i}]: "kind" is script or ask.`)
-    else if (!(PROGRAMS as readonly string[]).includes(run[0])) wrong.push(`steps[${i}]: the first word of "run" is one of ${PROGRAMS.join(', ')}.`)
-    else if (!['git', 'ffmpeg'].includes(run[0]) && !files.includes(run[1])) wrong.push(`steps[${i}]: the second word of "run" is a script beside button.json; "${run[1] || ''}" is not there.`)
+    else {
+      const odd = stepOdd(run, files)
+      if (odd) wrong.push(`steps[${i}]: ${odd}`)
+    }
     return { ...base, kind: 'script', run }
   })
   if (!steps.length) wrong.push('"steps" is empty.')
@@ -120,7 +161,9 @@ export function readPlan(raw: unknown, files: string[]): { plan: ButtonPlan } | 
   const made = list('made').map(str).filter(Boolean)
   if (uses.length > BUTTON_LIMITS.uses || !uses.every(inside)) wrong.push(`"uses" has at most ${BUTTON_LIMITS.uses} paths from the project's folder.`)
   if (!made.length || !made.every(inside)) wrong.push('"made" names the results of the job you just did, as paths from the project\'s folder.')
-  return wrong.length ? { wrong } : { plan: { name, does, asks, uses, steps, made } }
+  const reaches = [...new Set(list('reaches').map((x) => str(x).toLowerCase()).filter(Boolean))]
+  if (reaches.length > BUTTON_LIMITS.reaches || !reaches.every((h) => /^(?=.{4,253}$)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(h))) wrong.push(`"reaches" has at most ${BUTTON_LIMITS.reaches} plain addresses like api.example.com, without https:// and without a star.`)
+  return wrong.length ? { wrong } : { plan: { name, does, asks, uses, steps, made, ...(reaches.length ? { reaches } : {}) } }
 }
 
 // ───────────── numbers: what a model may not make up, and what a repeated job must have again ─────────────
@@ -179,6 +222,8 @@ export interface ButtonCard {
   asks: ButtonAsk[]
   steps: { says: string; who: 'script' | 'model' }[]
   uses: string[]
+  /** Addresses the person allowed its scripts to fetch from. */
+  reaches?: string[]
   /** What each box starts with: what it was last time. */
   last: Record<string, string>
   madeAt: number

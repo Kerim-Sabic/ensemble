@@ -1,5 +1,6 @@
 // "Keep it up to date" (src/main/stay): what a page was made from, what is unlike the last good time, the engine with
 // real scripts, and the whole way in the app from a finished job to a source that changed and its repair.
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -135,6 +136,17 @@ export async function engine({ check, same, until }: Ctx): Promise<void> {
     fs.rmSync(page)
     await until('gone, it is made again', () => fs.existsSync(page) && now()!.state === 'current' && total(), 20_000)
 
+    // ── the page is open in a program that holds it ──
+    if (process.platform === 'win32') {
+      const hold = spawn('powershell.exe', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${page}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep 60`], { windowsHide: true })
+      await new Promise<void>((r) => hold.stdout.once('data', () => r()))
+      await change(orders(106), 'stopped', 'held by another program: it cannot be written, and it does not say current')
+      check('it says why', /orders\.html is open in another program/.test(now()!.why || ''), now()!.why)
+      hold.kill()
+      await until('let go: made anew without anybody', () => now()!.state === 'current' && total(), 20_000)
+      same('nothing is left beside it', fs.readdirSync(cwd).sort(), ['orders.csv', 'orders.html'])
+    }
+
     // ── while the app was closed ──
     stay.dispose()
     fs.writeFileSync(src, orders(110))
@@ -183,6 +195,8 @@ export async function engine({ check, same, until }: Ctx): Promise<void> {
     press()
     const out = await stay.take('c', 'a', good.button, [{ name: 'page.mjs', text: "fetch('https://x.example', { method: 'POST' })" }])!
     check('steps that send something are refused', !!out.isError && /sends or changes/.test(out.text))
+    const online = await stay.take('c', 'a', JSON.stringify({ ...JSON.parse(good.button), reaches: ['api.example.com'] }), good.files)!
+    check('steps that want to go online too', !!online.isError && /does not go online/.test(online.text), online.text)
     stay.turnEnded('c', 'a', 'The page holds an opinion no script can work out.')
     same('the agent’s own reason is shown', now()!.why, 'The page holds an opinion no script can work out.')
     stay.remove(now()!.id)

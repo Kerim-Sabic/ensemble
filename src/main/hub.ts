@@ -121,7 +121,7 @@ import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { noteText, quoteIn, receiptLine, rankNotes, scopeKey, type NoteKind } from '@shared/memory'
-import { NOT_OWN, notedLine, notTyped, takeAtWord, type TypedRow } from '@shared/own-words'
+import { NOT_OWN, askedIn, notedLine, notTyped, saidIn, takeAtWord, type TypedRow } from '@shared/own-words'
 import { OwnWork } from './own-work'
 import { RunningNow } from './running'
 import { Stopped } from './engine/stopped'
@@ -202,7 +202,9 @@ import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { FullNotes } from './storage/hold'
 import { projectNameOf } from '@shared/storage'
-import { Storage, type StorageHost } from './storage/storage'
+import { Storage, type Keeping, type StorageHost } from './storage/storage'
+import { below } from './safe/lies'
+import { docAt, docHref, type OpenedDoc } from '@shared/docs'
 import { DiskMap, type MapHost } from './storage/map'
 import { newFolderTool } from './storage/tool'
 import { writer } from './storage/writers'
@@ -213,7 +215,9 @@ import { FolderLine } from './folder-line'
 import { routeOf } from '@shared/shape'
 import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
-import { ProjectMap } from './code/map'
+import { PACK_WAIT_MS, ProjectMap } from './code/map'
+import { carry } from './code/carry'
+import { FolderDocs } from './docs/folder'
 import { CommandTimes, DemoTimes } from './command-times'
 import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
@@ -695,6 +699,9 @@ export class Hub implements SessionHost {
   readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
+  /** The documents in the chats' folders (src/main/docs). */
+  readonly docs: FolderDocs
+  private docsRoom?: Keeping
   /** How long commands take in each project (src/main/command-times.ts). */
   private times: CommandTimes
   /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
@@ -1025,6 +1032,12 @@ export class Hub implements SessionHost {
     this.guard = new Guard({
       dataDir: this.dataDir,
       fullAccess: (step) => this.fullAccess.decide(step),
+      tray: ({ chatId, agentId, tool, input }) => {
+        const m = /^mcp__(.+?)__(.+)$/.exec(tool)
+        const chat = this.chats.get(chatId)
+        if (!m || m[1] === 'team' || !chat || !goesOut(m[1], m[2], input)) return undefined
+        return this.outbox.hold({ chatId, agentId, accountId: this.accounts.baseId(agentId), service: m[1], tool: m[2], input, cwd: chat.cwd })
+      },
       caps: () => this.settings.unattended,
       accounts: () => this.guardAccounts(),
       chat: (id) => this.chats.get(id),
@@ -1125,7 +1138,7 @@ export class Hub implements SessionHost {
         const root = this.vault?.root
         return chat ? { cwd: chat.cwd, since: chat.createdAt, own: [chat.cwd, ...this.tasksOf(chatId).flatMap((t) => (t.worktree?.path ? [t.worktree.path] : [])), ...(root ? [root] : []), ...this.storage.temporary, this.saver.outside.folder(chatId, '')] } : null
       },
-      asked: (chatId) => this.sessionsOf(chatId).flatMap((s) => s.items).filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent).sort((a, b) => a.ts - b.ts).slice(-12).map((i) => (i as { text: string }).text).join('\n'),
+      asked: (chatId) => this.sessionsOf(chatId).flatMap((s) => s.items).filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent).sort((a, b) => a.ts - b.ts).slice(-12).map((i) => saidIn(i as TypedRow)).join('\n'),
       steps: (chatId) => [
         ...this.sessionsOf(chatId).flatMap((s) => s.items).flatMap((i) => (i.kind === 'tool' && i.status !== 'running' ? [JSON.stringify(i.input || '').toLowerCase()] : [])),
         ...Object.values(this.engine.jobOf(chatId)?.runs || {}).map((r) => String((r as { command?: unknown }).command || '').toLowerCase()),
@@ -1153,6 +1166,16 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       enabled: () => !!this.host.projectMap && this.settings.projectMap !== false,
       state: (map) => this.emit({ type: 'project-map', map }),
+      log: (line) => console.error(line),
+    })
+    this.docs = new FolderDocs({
+      dataDir: this.dataDir,
+      enabled: () => !!this.host.projectMap && this.settings.projectMap !== false,
+      room: async (at) => {
+        const r = await this.docsRoom?.ask(20_000_000, { at, again: 'yes' })
+        if (r?.ok) r.done()
+        return !r || r.ok
+      },
       log: (line) => console.error(line),
     })
     this.times = host.demo ? new DemoTimes(this.dataDir) : new CommandTimes(this.dataDir)
@@ -1323,6 +1346,7 @@ export class Hub implements SessionHost {
     this.copies.start()
     this.storage.keeper(this.undo.keeper())
     this.storage.keeper(this.kept.keeper())
+    this.docsRoom = this.storage.keeper(this.docs.keeper())
     setTimeout(() => this.kept.tidy(), 60_000).unref?.()
     this.saver.outside.attach(this.storage)
     this.storage.start()
@@ -1518,7 +1542,7 @@ export class Hub implements SessionHost {
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
     if (before.keepUndo !== false && this.settings.keepUndo === false) void this.undo.off()
-    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.times.forget() }
+    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.docs.forget(); this.times.forget() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
     }
@@ -3707,8 +3731,10 @@ export class Hub implements SessionHost {
   }
 
   /** Only a person's explicit direction changes this. A pasted link or tool output cannot reopen access. */
-  private videoAccess(chat: Chat, text: string): Item | undefined {
-    const direction = offlineDirection(text)
+  private videoAccess(chat: Chat, text: string, from: { typed?: string; foreign?: [number, number][] }): Item | undefined {
+    // Anything may close the network. Only the person's own words open it again.
+    const closes = offlineDirection(text) === 'offline'
+    const direction = closes ? 'offline' : offlineDirection(saidIn({ text, ...(from.foreign ? from : notTyped(text, from.typed)) }))
     if (direction === 'offline') {
       this.reviewAccess.get(chat)?.abort()
       this.reviewAccess.delete(chat)
@@ -4313,7 +4339,7 @@ export class Hub implements SessionHost {
     const task = this.tasksOf(chatId).find((t) => t.to === agentId && t.status === 'running')
     if (task) return `${task.title}
 ${task.brief}`.slice(0, 3000)
-    return this.aboutOf(chat)
+    return this.aboutOf(chat, askedIn)
   }
 
   /** The last few lines of an agent's work, for the judge. */
@@ -4322,7 +4348,7 @@ ${task.brief}`.slice(0, 3000)
     const out: string[] = []
     for (const i of items.slice(-12)) {
       if (i.kind === 'user' && i.withdrawn) continue
-      if (i.kind === 'user' || i.kind === 'assistant') out.push(`${i.kind === 'user' ? 'Asked' : 'Said'}: ${i.text}`)
+      if (i.kind === 'user' || i.kind === 'assistant') out.push(`${i.kind === 'user' ? 'Asked' : 'Said'}: ${i.kind === 'user' ? askedIn(i) : i.text}`)
       else if (i.kind === 'peer') out.push(`From a teammate: ${i.text}`)
       else if (i.kind === 'tool') out.push(`Used ${i.name}${i.input ? ` ${JSON.stringify(i.input).slice(0, 160)}` : ''}`)
     }
@@ -4454,7 +4480,7 @@ ${task.brief}`.slice(0, 3000)
     // model they were approved for, on this account. Otherwise they wait for a fresh turn on that model
     // (the message box says so), and an approval that no longer holds is told, never used quietly.
     // A direction to work offline counts before any media in the same message is weighed.
-    const access = this.videoAccess(chat, text)
+    const access = this.videoAccess(chat, text, req)
     if (localVideoOnly(text)) this.offlineSteer(session)
     // Mid-reply delivery on Gemini is an explicit, one-message choice.
     if (account.provider === 'gemini' && (req.liveGemini !== true || attachments.length || req.work)) {
@@ -4644,7 +4670,10 @@ ${task.brief}`.slice(0, 3000)
   private placesFor(chat: Chat, to: Account, ref: string, text: string, task = false): Pending['places'] {
     if (!this.host.projectMap || this.settings.projectMap === false || chat.shared || chat.imported || to.provider === 'operator') return
     return async () => {
-      const found = await this.map.pack(chat.cwd, text, { checks: task, coding: !task || !!taskProfile(text).coding })
+      const coding = !task || !!taskProfile(text).coding
+      const [small, places] = await Promise.all([coding ? carry(chat.cwd, PACK_WAIT_MS) : null, this.map.pack(chat.cwd, text, { checks: task, coding })])
+      if (small) return small
+      const found = places
       if (found) this.emit({ type: 'project-map', given: { chatId: chat.id, accountId: to.id, ref, places: found.files.length, ms: found.ms, files: found.files } })
       return found
     }
@@ -4983,7 +5012,7 @@ ${task.brief}`.slice(0, 3000)
       control: control || undefined,
       ...(control ? {} : req.foreign ? { foreign: req.foreign } : notTyped(text, req.typed)),
     }
-    const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
+    const access = !control && !chat.watchId ? this.videoAccess(chat, text, item as TypedRow) : undefined
     const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
     const chatFiles = media.review ? attachments.filter(f => !media.review!.sources.some(s => s.path === f.path)) : attachments
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
@@ -6683,6 +6712,7 @@ ${task.brief}`.slice(0, 3000)
   // ----- studies as they happen (src/main/live-study.ts) -----
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
+    if (ev.type === 'tool-page') return this.results.drafts.hear(session.chat.id, session.account.id, ev.id, session.chat.cwd, ev.piece)
     this.engine.step(session, ev)
     this.nowRunning.step(session, ev)
     this.studies.step(session.key, ev)
@@ -9846,7 +9876,7 @@ ${task.brief}`.slice(0, 3000)
     tools.push(newFolderTool(() => this.storage, () => ({ chatId: chat.id, taskId: session.currentTaskId || undefined, project: chat.cwd })))
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
-      tools.push(findCodeTool(this.map, () => this.folderOf(session)))
+      tools.push(findCodeTool(this.map, () => this.folderOf(session), this.docs))
     }
     // At “Ask” ChatGPT's own program can only read; this tool gives it no way round that.
     if (!this.guard.unattended(chat) && !(session.account.provider === 'chatgpt' && chat.permission === 'ask')) {
@@ -10096,6 +10126,15 @@ ${task.brief}`.slice(0, 3000)
   async previewRoot(chatId: string) {
     const { cwd } = this.need(chatId)
     return this.host.demo ? cwd : (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim() || cwd
+  }
+
+  /** A document of the chat's folder for the window, at the place a link names, with some words in it marked. */
+  async openDoc(chatId: string, href: string, words: string): Promise<OpenedDoc> {
+    const root = this.need(chatId).cwd, at = docAt(href)
+    // An agent may have written the whole path.
+    const inside = at && (path.isAbsolute(at.path) ? below(root, at.path) : at.path)
+    if (!at || !inside) return { kind: 'error', path: at?.path || '', error: 'This document is not in the folder of this chat.' }
+    return this.docs.show(root, docHref(inside, at.place), words)
   }
 
   async previewDeliverable(chatId: string, rel: string) {
@@ -10581,10 +10620,10 @@ ${task.brief}`.slice(0, 3000)
   // ----- memory with receipts -----
 
   /** What a chat is about, for choosing which notes its prompts carry: its title and the person's latest words. */
-  private aboutOf(chat: Chat): string {
+  private aboutOf(chat: Chat, of: (row: TypedRow) => string = (row) => row.text): string {
     const lead = this.lead(chat)
     const items = lead ? this.sessions.get(`${chat.id}:${lead.id}`)?.items || [] : []
-    const said = items.filter((i) => i.kind === 'user' && !i.withdrawn).slice(-3).map((i) => (i as { text: string }).text)
+    const said = items.filter((i) => i.kind === 'user' && !i.withdrawn).slice(-3).map((i) => of(i as TypedRow))
     return [chat.title, ...said].join('\n').slice(0, 4000)
   }
 
@@ -11201,6 +11240,7 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
+    this.docs.close()
     this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()

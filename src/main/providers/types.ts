@@ -70,6 +70,8 @@ export type RuntimeEvent =
   | { type: 'tool-input'; id: string; input: unknown }
   /** What a running step is writing or printing right now (src/shared/live.ts). The session passes it on at a calm pace and keeps nothing. */
   | { type: 'tool-live'; id: string; live: import('@shared/live').StepLive }
+  /** More of a page the step is writing (shared/page-writing.ts). */
+  | { type: 'tool-page'; id: string; piece: import('@shared/page-writing').PageText }
   | { type: 'tool-end'; id: string; output: string; isError: boolean }
   | { type: 'image'; path: string }
   /**

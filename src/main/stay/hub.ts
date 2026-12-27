@@ -45,7 +45,7 @@ export function stayHost(n: Needs): StayHost {
       s.enqueue({ kind: 'auto', text, origin: { kind: 'human' }, itemIds: [], onDone: (ev) => n.ended(chatId, agentId, ev.status === 'done' ? ev.resultText : 'It was stopped before it could be tried.') })
       return true
     },
-    allowed: (chatId, agentId, commands, signal) => kept.allowed(chatId, agentId, commands, signal),
+    allowed: kept.allowed,
     reach: kept.reach,
     room: kept.room,
     get,

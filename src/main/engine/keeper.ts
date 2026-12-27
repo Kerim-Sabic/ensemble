@@ -172,13 +172,31 @@ export function askStop(dir: string): boolean {
   }
 }
 
+/**
+ * Out of the system's list ("pid parent group beginning"): what the keeper `pid` started, all of each group one of
+ * those leads, and what the keeper noted while it could be followed. Never the group of anybody else.
+ */
+export function startedBy(list: string, pid: number, near = ''): number[] {
+  const rows = list.split('\n').flatMap((l) => { const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*(.*?)\s*$/.exec(l); return m ? [{ p: Number(m[1]), of: Number(m[2]), g: Number(m[3]), at: m[4]!.replace(/\s+/g, ' ') }] : [] })
+  const noted = new Map(near.split('\n').map((l) => { const at = l.indexOf(' '); return [Number(l.slice(0, at)), l.slice(at + 1).trim()] as const }))
+  const all = new Set([pid, ...rows.filter((r) => r.at && noted.get(r.p) === r.at).map((r) => r.p)])
+  for (let had = 0; had !== all.size;) {
+    had = all.size
+    for (const r of rows) if (r.p > 1 && r.p !== process.pid && ((r.of > 1 && all.has(r.of)) || (r.g > 1 && r.g !== pid && all.has(r.g) && rows.some((x) => x.p === r.g && x.g === r.g)))) all.add(r.p)
+  }
+  all.delete(pid)
+  return [...all]
+}
+
 /** Without the keeper's help, when it does not answer. */
-export async function endHard(pid: number, born: number): Promise<void> {
-  if (!(await isOurs(pid, born))) return
+export async function endHard(pid: number, born: number, dir?: string): Promise<void> {
+  if (pid <= 1 || !(await isOurs(pid, born))) return
   await new Promise<void>((resolve) => {
     if (WIN) execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 20_000 }, () => resolve())
-    else execFile('pkill', ['-KILL', '-P', String(pid)], () => {
-      try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+    else execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid=,lstart='], { timeout: 10_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }, (_e, list) => {
+      let near = ''
+      try { near = dir ? fs.readFileSync(path.join(dir, 'near'), 'utf8') : '' } catch { /* nothing was noted */ }
+      for (const p of [...startedBy(String(list || ''), pid, near), pid]) try { process.kill(p, 'SIGKILL') } catch { /* gone */ }
       resolve()
     })
   })

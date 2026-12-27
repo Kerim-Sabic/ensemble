@@ -99,6 +99,9 @@ export interface Kept {
   chatId?: string
 }
 
+/** A folder of the desk that stays only because it was promised for so long. `days`: how many are left. */
+export interface Promised { id: string; dir: string; name: string; bytes: number; days: number }
+
 /** One budget for all that is kept: it shrinks by itself as the drive fills. */
 export const budgetOf = (free: number, kept: number): number => Math.min(20 * GB, Math.max(0, free + kept) / 4)
 
@@ -110,6 +113,12 @@ export function goesFirst<T extends Kept>(items: readonly T[], now: number): T[]
 }
 
 export const DESK_DAYS = 3
+
+/** A date that was taken for right for a while and was behind: what was used by then carries it. */
+export interface Jump { from: number; to: number }
+/** Until when something really has to stay: one dated by a clock that was behind has its whole time still before it. */
+export const trueUntil = (x: Pick<Kept, 'used' | 'until'>, jumps: readonly Jump[]): number | undefined =>
+  jumps.reduce<number | undefined>((until, j) => (until !== undefined && x.used <= j.from && until > j.from ? until + (j.to - j.from) : until), x.until)
 
 /** "C:", or on a Mac the name of the disk. */
 export function driveName(at: string): string {
@@ -129,10 +138,15 @@ export const thingsWords = (f: Pick<Freed, 'folders' | 'copies' | 'kept'>): stri
 export const cleanedWords = (at: string, f: Freed): string => `${driveName(at)} was getting full, so Ensemble cleaned up ${thingsWords(f)} of its own and freed ${sizeWords(f.bytes)}.`
 export const movedWords = (from: string, to: string, what: string, free: number): string => `${driveName(from)} is nearly full, so ${what} is on ${driveName(to)}, which has ${sizeWords(free)} free.`
 export const noRoomWords = (at: string, free: number, bytes: number, what: string): string => `Only ${sizeWords(free)} is free on ${driveName(at)} and ${what} needs about ${sizeWords(bytes)}, so it was not made.`
-export function tightWords(at: string, free: number, perHour: number, size: number): string {
+/** What only its promised days keep there, and where the person lets it go. */
+function promisedWords([first, ...others]: readonly Promised[]): string {
+  return `“${first.name}” (${sizeWords(first.bytes)})${others.length ? ` and ${others.length === 1 ? 'one more folder' : `${others.length} more folders`} of temporary work are` : ' is temporary work'} kept for ${first.days === 1 ? 'one more day' : `${first.days} more days`}, as promised. To let ${others.length ? 'them' : 'it'} go now, open Settings, Memory and storage.`
+}
+export function tightWords(at: string, free: number, perHour: number, size: number, kept: readonly Promised[] = []): string {
   const hours = perHour > 0 ? Math.max(0, free - floorOf(size)) / perHour : Infinity
   const left = hours < 0.75 ? ' At this speed it is full in less than an hour.' : hours < 24 ? ` At this speed it is full in about ${Math.round(hours) === 1 ? 'an hour' : `${Math.round(hours)} hours`}.` : ''
-  return `${driveName(at)} has only ${sizeWords(free)} left.${left} Ensemble has nothing more of its own to clean up there.`
+  const own = kept.length ? promisedWords(kept) : 'Ensemble has nothing more of its own to clean up there.'
+  return `${driveName(at)} has only ${sizeWords(free)} left.${left} ${own}`
 }
 
 /** For an agent whose program cannot be made to wait. */
@@ -140,7 +154,7 @@ export const fullNoteWords = (at: string, free: number, enough: number): string 
 
 /** While a command waits. */
 export const waitsWords = (at: string, free: number): string => `Waiting for room: ${driveName(at)} has ${sizeWords(free)} left. It goes on by itself.`
-export const heldWords = (at: string, free: number): string => `${driveName(at)} is full (${sizeWords(free)} left), so commands that write a lot are waiting. They go on by themselves once there is room.`
+export const heldWords = (at: string, free: number, kept: readonly Promised[] = []): string => `${driveName(at)} is full (${sizeWords(free)} left), so commands that write a lot are waiting. They go on by themselves once there is room.${kept.length ? ` ${promisedWords(kept)}` : ''}`
 export const stillFullWords = (at: string, free: number): string => `Not run: ${driveName(at)} has only ${sizeWords(free)} left and nobody made room for hours. Do what needs no room, and tell the person in one sentence that ${driveName(at)} is full.`
 
 // ───────────── names ─────────────

@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
-import { inside, planWords, type ButtonAnswer, type ButtonAsk, type ButtonCard, type ButtonPlan, type ButtonRun } from '../../shared/button'
+import { inside, planWords, powershellOdd, readPlan, stepLine, type ButtonAnswer, type ButtonAsk, type ButtonCard, type ButtonPlan, type ButtonRun } from '../../shared/button'
 import type { TeamTool } from '../providers/types'
 import { readJson, uid, writeJson } from '../util'
 import { keepPrompt, prove, repairPrompt } from './make'
@@ -19,7 +19,7 @@ export interface ButtonsHost {
   /** Puts the wish to the agent that did the job, as a turn of its own; false when it cannot take one. */
   tell(chatId: string, agentId: string, text: string): boolean
   /** The person's OK for running these commands in that chat, by the rules the chat has. One sentence: not allowed. */
-  allowed(chatId: string, agentId: string, commands: { command: string; text: string }[], signal: AbortSignal): Promise<string | null>
+  allowed(chatId: string, agentId: string, o: { steps: string[]; commands: { command: string; text: string }[]; reaches: string[] }, signal: AbortSignal): Promise<string | null>
   /** One sentence when a command would reach further than a button may, or nothing. */
   reach?(command: string, text: string, cwd: string): string | null
   /** Waits for room on the drive; one sentence when there is none. */
@@ -62,13 +62,14 @@ export class Buttons {
     for (const id of fs.existsSync(this.root) ? fs.readdirSync(this.root) : []) {
       const k = readJson<Kept | null>(path.join(this.root, id, 'button.json'), null)
       // One that was still being made when the app closed never became one.
-      if (k?.id === id && k.state === 'ready' && k.plan) this.all.set(id, k)
+      if (k?.id === id && k.state === 'ready' && k.plan && 'plan' in readPlan(k.plan, this.scripts(id))) this.all.set(id, k)
       else if (/^b[a-z0-9]+$/.test(id)) fs.rmSync(path.join(this.root, id), { recursive: true, force: true })
     }
   }
 
   private get root(): string { return path.join(this.host.dataDir, 'buttons') }
   private dir(id: string): string { return path.join(this.root, id, 'steps') }
+  private scripts(id: string): string[] { return fs.existsSync(this.dir(id)) ? filesUnder(this.dir(id)).map((f) => f.replace(/\\/g, '/')) : [] }
   private save(k: Kept): void {
     writeJson(path.join(this.root, k.id, 'button.json'), k)
     this.host.changed(this.list())
@@ -77,7 +78,7 @@ export class Buttons {
   private card(k: Kept): ButtonCard {
     const { plan, seen: _seen, prints: _prints, agentId: _agent, replaces: _old, ...rest } = k
     const r = this.running.get(k.id)
-    return { ...rest, asks: plan?.asks || [], uses: plan?.uses || [], steps: plan ? planWords(plan) : [], ...(r ? { running: { id: r.id, step: r.step, says: r.says, at: r.at } } : {}) }
+    return { ...rest, asks: plan?.asks || [], uses: plan?.uses || [], ...(plan?.reaches ? { reaches: plan.reaches } : {}), steps: plan ? planWords(plan) : [], ...(r ? { running: { id: r.id, step: r.step, says: r.says, at: r.at } } : {}) }
   }
 
   list(): ButtonCard[] {
@@ -155,9 +156,16 @@ export class Buttons {
     for (const f of files) fs.writeFileSync(path.join(dir, f.name), String(f.text))
     fs.writeFileSync(path.join(dir, 'button.json'), button)
     const scripts = filesUnder(dir).filter((f) => f !== 'button.json').map((f) => ({ f, text: fs.readFileSync(path.join(dir, f), 'utf8') }))
+    let raw: unknown
+    try { raw = JSON.parse(button.replace(/^\ufeff/, '')) } catch (e) { return again([`button.json is not readable: ${(e as Error).message}`]) }
+    const read = readPlan(raw, this.scripts(id))
+    if ('wrong' in read) return again(read.wrong)
+    const plan = read.plan
+    const shell = scripts.map((s) => { const odd = /\.psm?1$/i.test(s.f) || plan.steps.some((x) => x.kind === 'script' && x.run[0] === 'powershell' && x.run[1] === s.f) ? powershellOdd(s.text, plan.reaches || []) : null; return odd && `${s.f} ${odd}` }).find(Boolean)
+    if (shell) return again([shell])
     const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere. A button only makes things here.` : this.host.reach?.(`${/\.ps1$/i.test(s.f) ? 'powershell -File' : /\.py$/i.test(s.f) ? 'python' : 'node'} ${s.f}`, s.text, k.cwd))).find(Boolean)
     if (far) return again([far])
-    const no = await this.host.allowed(m.chatId, m.agentId, scripts.map((s) => ({ command: s.f, text: s.text })), m.abort.signal)
+    const no = await this.host.allowed(m.chatId, m.agentId, { steps: plan.steps.map(stepLine), commands: scripts.map((s) => ({ command: s.f, text: s.text })), reaches: plan.reaches || [] }, m.abort.signal)
     if (no) {
       this.fail(id, no)
       return { text: `${no} No button was made. Answer only: Not kept.`, isError: true }
@@ -273,7 +281,10 @@ export class Buttons {
 
   /** The scripts, for whoever wants to read them. */
   steps(id: string): { name: string; text: string }[] {
-    return this.all.has(id) ? filesUnder(this.dir(id)).filter((f) => f !== 'button.json').map((name) => ({ name, text: fs.readFileSync(path.join(this.dir(id), name), 'utf8') })) : []
+    const k = this.all.get(id)
+    if (!k) return []
+    const runs = k.plan ? [{ name: 'What runs, in this order', text: k.plan.steps.map((s, i) => `${i + 1}. ${stepLine(s)}`).join('\n') }] : []
+    return [...runs, ...filesUnder(this.dir(id)).filter((f) => f !== 'button.json').map((name) => ({ name, text: fs.readFileSync(path.join(this.dir(id), name), 'utf8') }))]
   }
 
   rename(id: string, name: string): void {

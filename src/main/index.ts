@@ -920,6 +920,7 @@ function registerIpc(): void {
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
     previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),
+    openDoc: (id: string, href: string, words: string) => hub.openDoc(String(id), String(href), String(words || '')),
     saveDeliverableCopy: async (id: string, folder: string, name: string, text: string) => {
       const file = await savePreviewCopy(name, text, async (filename, ext) => {
         if (!win) return null
@@ -968,7 +969,7 @@ function registerIpc(): void {
     outboxSend: (presses: Parameters<typeof hub.outbox.send>[0]) => hub.outbox.send(presses),
     outboxDrop: (ids: string[]) => hub.outbox.drop(Array.isArray(ids) ? ids.map(String) : []),
     outboxAllow: (press: Parameters<typeof hub.outbox.allow>[0]) => hub.outbox.allow(press),
-    outboxForbid: (service: string, tool: string) => hub.outbox.forbid(String(service), String(tool)),
+    outboxForbid: (service: string, tool: string, accountId?: string, what?: string) => hub.outbox.forbid(String(service), String(tool), typeof accountId === 'string' ? accountId : undefined, typeof what === 'string' ? what : undefined),
     outboxClear: () => hub.outbox.clear(),
     keptList: (chatId?: string) => hub.kept.view(chatId ? String(chatId) : undefined),
     keptBack: (id: string) => hub.kept.putBack(String(id)),
@@ -1201,7 +1202,7 @@ function registerIpc(): void {
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
     if (PREVIEW_CALLS.has(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
-    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
+    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'openDoc', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
     // A press that sends counts only in the app's own window: never from a page shown inside it.
@@ -1422,6 +1423,11 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     protocol.handle('media', async (req) => {
       try {
         const u = new URL(req.url)
+        if (u.host === 'doc') {
+          // A copy of a PDF with a passage marked (src/main/docs/folder.ts). It may do nothing but be looked at.
+          const bytes = hub.docs.copy(u.pathname.split('/')[1] || '')
+          return new Response(bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>]) : 'Not found', { status: bytes ? 200 : 404, headers: { 'Content-Type': bytes ? 'application/pdf' : 'text/plain', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+        }
         const p = decodeURIComponent(u.pathname.replace(/^\//, ''))
         if (!MEDIA_EXT.test(p) || !path.isAbsolute(p)) return new Response('Not found', { status: 404 })
         if (IMAGE_EXT.test(p)) return net.fetch(pathToFileURL(p).toString())

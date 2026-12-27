@@ -15,6 +15,7 @@ import { DEMO_WAYS, DEMO_WAYS_FIX, DEMO_WAYS_MIX } from './demo-ways'
 import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
+import { PageWriting } from '@shared/page-writing'
 import { PartialInput } from '@shared/partial-input'
 import { liveTail } from '@shared/live'
 import { ACCOUNT, CHECKOUT, CHECKOUT_TEST, design, found, numbered, PRICING, PRICING_PAGES, testRun } from './demo-files'
@@ -467,13 +468,17 @@ export class DemoRuntime implements AgentRuntime {
       this.emit({ type: 'tool-start', id, name, input })
       await this.pause(file ? writes : ms)
     } else {
-      const reader = new PartialInput(name)
+      const page = new PageWriting()
+      const reader = new PartialInput(name, (key, text) => page.hear(key, text))
       this.emit({ type: 'tool-start', id, name })
       await this.inPieces(words, writes, (part) => {
         reader.push(part)
+        for (const piece of page.take()) this.emit({ type: 'tool-page', id, piece })
         const live = reader.live()
         if (live) this.emit({ type: 'tool-live', id, live })
       })
+      page.done()
+      for (const piece of page.take()) this.emit({ type: 'tool-page', id, piece })
       this.emit({ type: 'tool-input', id, input })
       let printed = ''
       if (file) await this.pause(120)
