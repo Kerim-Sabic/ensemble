@@ -31,6 +31,7 @@ export default async function lead10(c: Ctx): Promise<void> {
   }
 }
 
+const SHAPE = /at work|side by side/
 function reading(c: Ctx): void {
   const { check, same } = c
   for (const [name, list] of [['thirty requests written down before the reader', REQUESTS], ['sixteen more', FRESH]] as const) {
@@ -41,8 +42,8 @@ function reading(c: Ctx): void {
   same('shape: the reason is one plain line that names the parts', [
     say(REQUESTS[20].text), say(REQUESTS[27].text), say(REQUESTS[14].text), say(REQUESTS[8].text),
   ], [
-    'Two at work: the product gallery page and the import do not touch each other.',
-    'Three at work: the search, the export and the calendar sync do not touch each other.',
+    'Two can work side by side: the product gallery page and the import do not touch each other.',
+    'Three can work side by side: the search, the export and the calendar sync do not touch each other.',
     'One at work, and one who checks it afterwards: a mistake here is hard to take back.',
     'One at work: one step builds on the other.',
   ])
@@ -118,8 +119,8 @@ async function through(c: Ctx): Promise<void> {
     helpers += out
     without += tries.length
     const want = r.want === 'split' ? r.parts! - 1 : 0
-    const said = r.want === 'alone' ? !lines.some((l) => /at work/.test(l)) : lines.some((l) => /at work/.test(l))
-    const told = r.want === 'split' ? /independent|separate|one angle each/.test(note) : r.want === 'checked' ? /who did(?: not| none)/.test(note) : !/hand (?:out|the independent)|one angle each/i.test(note)
+    const said = r.want === 'alone' ? !lines.some((l) => SHAPE.test(l)) : lines.some((l) => SHAPE.test(l))
+    const told = r.want === 'split' ? /independent|separate|one angle each|at the same time, and the person was told so/.test(note) : r.want === 'checked' ? /who did(?: not| none)/.test(note) : !/hand (?:out|the independent)|one angle each/i.test(note)
     if (out !== want || !said || !told) wrong.push(`${r.text.slice(0, 50)}: ${out} for ${want}${said ? '' : ', the line'}${told ? '' : `, the note: ${note.slice(0, 700)}`}`)
     await hub.deleteChat(chat.id)
   }
@@ -128,7 +129,7 @@ async function through(c: Ctx): Promise<void> {
 
   // The person asks for several at once, though the parts build on each other: they decide, and no line says "One at work".
   const asks = await open('Please split it up: let the others work on it at the same time as you. 1. Vouchers for the basket. 2. Shipping, and nothing once the goods are 50 euros after the voucher. 3. The orders page shows both.')
-  same('lead: asked for several at once, it says so, and hands go out at the first try', [asks.lines.filter((l) => /at work/.test(l)), /^Task t1 is with/.test(asks.give({ title: 'Orders page', brief: 'Build the orders page in public/orders.html.' }))], [['Several at work, because you ask for it.'], true])
+  same('lead: asked for several at once, it says so, and hands go out at the first try', [asks.lines.filter((l) => SHAPE.test(l)), /^Task t1 is with/.test(asks.give({ title: 'Orders page', brief: 'Build the orders page in public/orders.html.' }))], [['Several side by side, because you ask for it.'], true])
   same('shape: "at the same time as you" is no fault that hides, "at the same second" is', [shapeOf('Work on it at the same time as you like, build a page about our cats.').kind, shapeOf('Orders are sometimes wrong when two people buy at the same second, find it and fix it.').kind], ['alone', 'checked'])
 
   // Turned away once, never twice: the lead has seen the work, the app only the words.

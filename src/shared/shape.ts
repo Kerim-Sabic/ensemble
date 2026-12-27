@@ -176,7 +176,7 @@ export function shapeOf(text: string, facts: ShapeFacts = { room: 6 }, read?: Ta
       const order = [...big].sort((a, b) => Number(b.unknown) - Number(a.unknown))
       const n = Math.min(order.length, facts.room + 1)
       const how = order.length <= 3 ? `${words(order.map((x) => x.name))} do not touch each other` : `the ${order.length} parts do not touch each other`
-      return { kind: 'split', atOnce: n, parts: order, why: `${COUNT[n] ?? n} at work: ${how}.` }
+      return { kind: 'split', atOnce: n, parts: order, why: `${COUNT[n] ?? n} can work side by side: ${how}.` }
     }
   }
   const costly = COSTLY.find((c) => c.re.test(said))

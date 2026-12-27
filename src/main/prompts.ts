@@ -695,6 +695,26 @@ export interface FitContext {
   told?: ReadonlySet<string>
   /** How it is to be gone about, when that is settled already (shared/shape.ts). */
   route?: TaskRoute
+  /** The parts that stand on their own, by name, and who is there to take one. No parts: the person asked for several at once. */
+  split?: { parts: string[]; mates: string[] }
+}
+
+/**
+ * What a part has to be before a second one is sooner. Measured with real models on 27 Dec 2026: a brief, a start from
+ * nothing and a report take about a minute, in which a lead writes some 10,000 tokens itself. Allowance is never saved:
+ * each helper costs about as much as writing 15,000 tokens. "More than ten minutes", as it was said here before, is true
+ * of nothing a model writes in one part, so nothing was ever handed out.
+ */
+const PAYS = 'about 400 lines of code or 4,000 words'
+
+/** Several at once, as steps to take and not as a thought: a lead that was only told that it may, wrote it all alone. */
+function sideBySide(s: { parts: string[]; mates: string[] }): string {
+  const to = (i: number): string => s.mates[i] || (s.mates.length ? `${s.mates[i % s.mates.length]} as well` : 'an agent you start')
+  const [first, ...rest] = s.parts
+  const who = rest.length
+    ? `It has ${s.parts.length} parts that can be made at the same time, and the person was told so: ${s.parts.join('; ')}. Look at the project once, then hand out in your next step, before you write any of it: ${rest.map((p, i) => `${p} to ${to(i)}`).join(', ')}. You make ${first} meanwhile.`
+    : `The person asks for several to work at once. Look at the project once, cut the work by files so that no two change the same one, and hand the parts out in your next step, before you write any of it${s.mates.length ? `: ${s.mates.slice(0, 3).join(', ')} ${s.mates.length > 1 ? 'are' : 'is'} there` : ''}. Take a part yourself meanwhile.`
+  return `${who} A brief is short: the person's own words for that part, the files that are only theirs, what is shared and who makes it, how to check it. Everybody waits while you write it. What all of them touch (a menu, a shared style, the build, the README) is yours. At the end put it together, run the whole and its tests once, and look at it as the person will.${rest.length ? ` Keep a part yourself only when it is less than ${PAYS}, or when it turns out to change the same files as another.` : ''}`
 }
 
 /**
@@ -807,7 +827,7 @@ Evidence that counts: ${evidenceFor(p, route)}.
   } else if (p.kind === 'bug') {
     how =
       route === 'split'
-        ? 'These read as separate failures. Look at each once to see that they do not share a cause. Short ones are done sooner by you. Hand out at once only those that need more than ten minutes each, with the failing case and the files that are theirs. Run everything together at the end.'
+        ? 'These read as separate failures. Look at each once to see that they do not share a cause. Short ones are done sooner by you. Hand out at once only those whose cause has to be searched for, with the failing case and the files that are theirs. Run everything together at the end.'
         : p.coupled
           ? `The failures it lists look related, so keep them in one head and look for one shared cause before fixing each. Reproduce them, fix the cause rather than the symptom, then run the failing cases again and the tests around them.${route === 'solo-review' ? ` Because it is ${why}, line up one check by ${who} who did not write the fix.` : ''}`
         : route === 'solo-review'
@@ -816,7 +836,7 @@ Evidence that counts: ${evidenceFor(p, route)}.
   } else if (p.kind === 'build') {
     how =
       route === 'split'
-        ? "The request lists parts that look independent. Check that they are. Short ones are done sooner by you; where parts need over ten minutes each, settle what they share on the board and hand the independent parts out at once with full briefs that keep the user's own words. Keep the integration yourself and run the whole and its tests at the end. Parts that turn out coupled stay in one head."
+        ? `The request lists parts that look independent. Check that. Short ones are done sooner by you; where one is ${PAYS} or more, settle what they share on the board and hand the independent parts out at once with full briefs that keep the user's own words. Keep the integration yourself and run the whole and its tests at the end. Parts that turn out coupled stay in one head.`
         : p.coupled
           ? `The parts it lists depend on each other, so keep them in one head: get one path working through all of them first, then fill in the rest.${route === 'solo-review' ? ` Because it is ${why}, have ${who} who did not build it review the finished whole, once, told which failures matter.` : ' Hand off only a part that is clearly separate.'}`
         : route === 'solo-review'
@@ -847,18 +867,20 @@ Evidence that counts: ${evidenceFor(p, route)}.
   } else {
     how =
       route === 'split'
-        ? 'It lists parts that look independent: do the short ones yourself, hand out at once, with full briefs, those that need more than ten minutes each, and check the whole yourself.'
+        ? `It lists parts that look independent: do the short ones yourself, hand out at once, with full briefs, those of ${PAYS} or more, and check the whole yourself.`
         : `Do it yourself and, because it is ${why}, have ${who} who did not do it check the result against what was asked.`
   }
+  const cut = route === 'split' && ctx.split && p.kind !== 'bug' && p.kind !== 'research' ? ctx.split : undefined
+  if (cut) how = sideBySide(cut)
   // Research kept offline already says so in its own method.
   if (p.kind !== 'research') how += offlineLine(p)
   const evidence = evidenceFor(p, route)
   // The method in full, the first time this conversation meets that kind of work. The research method is the web's: not for work kept offline.
-  const method = p.kind === 'build' && (p.size === 'large' || route === 'split') ? 'build' : p.kind === 'research' && !p.offline && (route === 'split' || p.size !== 'small') ? 'research' : undefined
+  const method = cut ? undefined : p.kind === 'build' && (p.size === 'large' || route === 'split') ? 'build' : p.kind === 'research' && !p.offline && (route === 'split' || p.size !== 'small') ? 'research' : undefined
   const full = method && !ctx.told?.has(method) ? `\n\n${method === 'build' ? BUILD_METHOD(ctx) : RESEARCH_METHOD(hands, ctx.spawn)}` : ''
   return {
     note: `<way-of-working mode="auto">
-The app read this message as ${taskWords(p)}. That is a reading of its words, not something the user said: where it does not fit, go by what they wrote. An explanation or diagnosis alone does not authorize edits.
+The app read this message as ${taskWords(cut ? { ...p, parts: 0, coupled: false } : p)}. That is a reading of its words, not something the user said: where it does not fit, go by what they wrote. An explanation or diagnosis alone does not authorize edits.
 ${how}${evidence ? `\nEvidence that counts: ${evidence}.` : ''}${full}
 </way-of-working>
 

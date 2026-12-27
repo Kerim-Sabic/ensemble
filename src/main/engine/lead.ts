@@ -74,7 +74,7 @@ export class Lead implements LeadPart {
     const mates = [...new Set(this.engine.jobOf(chat.id)?.rights.accounts || [])].map((id) => this.engine.host.account(id)?.name).filter((n): n is string => !!n && n.length > 2)
     const hands = HANDS.test(text) || mates.some((n) => new RegExp(`(?:^|\\W)@?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\W|$)`, 'i').test(text))
     // The person decides: what the app would have done stays unsaid.
-    if (hands && shape.kind !== 'split' && room > 0 && AT_ONCE.test(text) && shape.why !== ANSWER) shape = { kind: 'split', atOnce: Math.min(room, Math.max(1, mates.length - 1)) + 1, parts: [], why: 'Several at work, because you ask for it.' }
+    if (hands && shape.kind !== 'split' && room > 0 && AT_ONCE.test(text) && shape.why !== ANSWER) shape = { kind: 'split', atOnce: Math.min(room, Math.max(1, mates.length - 1)) + 1, parts: [], why: 'Several side by side, because you ask for it.' }
     this.now.set(chat.id, { shape, text, hands, turned: false })
     const lead = this.engine.host.lead(chat)
     // Said only where it is more than the usual one.
@@ -100,8 +100,8 @@ export class Lead implements LeadPart {
       asked.turned = true
       return {
         no: asked.shape.kind === 'checked'
-          ? 'Not handed out. This reads as one piece of work with a check at the end: do the work yourself, then hand its review to somebody who did none of it. If you have found a part with files of its own that is worth more than ten minutes, hand it out again and it goes through.'
-          : 'Not handed out. This reads as one piece of work: you have it done sooner than a brief, a start from nothing and a report take. If you have found a part with files of its own that is worth more than ten minutes, hand it out again and it goes through.',
+          ? 'Not handed out. This reads as one piece of work with a check at the end: do the work yourself, then hand its review to somebody who did none of it. If you have found a large part with files of its own (some 400 lines or 4,000 words), hand it out again and it goes through.'
+          : 'Not handed out. This reads as one piece of work: you have it done sooner than a brief, a start from nothing and a report take. If you have found a large part with files of its own (some 400 lines or 4,000 words), hand it out again and it goes through.',
       }
     }
     if (kind !== 'code') return {}
