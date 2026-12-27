@@ -6218,6 +6218,11 @@ ${task.brief}`.slice(0, 3000)
       })
       if (isLead) leadTold = true
     }
+    // A part that cannot go on is missing from now on. Who was not told so just now is, before the job can be over.
+    if (this.engine.on) for (const t of stopped.keys()) if (!t.handoff && !(leadTold && t.from === lead?.id)) {
+      t.unsaid = true
+      this.commitTask(t)
+    }
     // The lead was idle when it closed, but you asked it to continue: it still gets your message.
     if (opts.said && lead && !leadTold && lead.id !== opts.skip) {
       const x = this.session(chat, lead)

@@ -244,6 +244,22 @@ export default async function owed10(c: Ctx): Promise<void> {
         await until(() => d.job() === 'ready' || d.turns.slice(before).some((t) => t.task))
         same('owed: a part that was cut short goes on, also when the list of those does not name it', [d.job(), d.turns.slice(before).filter((t) => t.task).map((t) => t.who)], ['working', [worker.id]])
       },
+      // The account that was at a part is gone after the restart: the part is missing, and the lead was not at work to hear it.
+      async () => {
+        const { d, main } = await desk()
+        const worker = d.others()[0]
+        d.give('Page', worker.id)
+        ;(await d.at(main.id)).say('The team is on it.')
+        await d.at(worker.id)
+        await sleep(30)
+        const before = d.turns.length
+        await d.crash(true, (dir) => {
+          const file = path.join(dir, 'chats', d.chat.id, 'tasks.json')
+          writeJson(file, readJson<Task[]>(file, []).map((t) => ({ ...t, to: 'somebody-gone' })))
+        })
+        await until(() => d.job() === 'ready' || d.turns.length > before)
+        same('owed: a part whose account is gone after a restart is not quietly left out', [d.job(), d.task('Page')?.status, d.turns[before]?.who, /Could not resume/.test(d.turns[before]?.text || '')], ['working', 'cancelled', main.id, true])
+      },
       // A part that cannot come because the one before it failed is news too.
       async () => {
         const { d, main } = await desk()
