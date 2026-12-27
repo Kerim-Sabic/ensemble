@@ -33,10 +33,12 @@ export function versionPicture(s: Shown, v: ShownVersion, kept: string | undefin
 }
 
 export function Bar({
-  result, current, old, size, scale, page, pointing, narrow, tiny, onPick, onSize, onPoint, onReload, onOnline, onStop,
+  result, current, said, old, size, scale, page, pointing, narrow, tiny, onPick, onSize, onPoint, onReload, onOnline, onStop,
 }: {
   result: ResultState
   current: Shown
+  /** What has just happened to it. Said here and not over the page, whose own words it would cover. */
+  said: string
   /** An earlier moment is on show. */
   old: boolean
   size: SizeKey
@@ -57,7 +59,7 @@ export function Bar({
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-1.5" data-rv-bar>
       <Title result={result} current={current} old={old} tiny={tiny} onPick={onPick} />
-      {!narrow && !old && <span className="min-w-0 shrink-[4] truncate px-1 text-[12.5px] text-ink-3" title={current.note}>{whoWhen(current, Date.now())}</span>}
+      {said ? <span key={said} role="status" className="rv-line min-w-0 truncate px-1 text-[12.5px] font-medium text-ink" title={said} data-rv-line>{said}</span> : !narrow && !old && <span className="min-w-0 shrink-[4] truncate px-1 text-[12.5px] text-ink-3" title={current.note}>{whoWhen(current, Date.now())}</span>}
       <span className="min-w-0 flex-1" />
       {site && !old && <LookChip key={current.id} chatId={current.chatId} shown={current} short={narrow} onPhone={() => onSize('phone')} />}
       {site && <Size size={size} scale={scale} narrow={narrow} onSize={onSize} />}

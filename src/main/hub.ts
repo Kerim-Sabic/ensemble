@@ -234,7 +234,7 @@ import { hasLook } from './ways'
 import { alongNote, readAlong } from '@shared/along'
 import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
-import { demoSiteDir } from './providers/demo-site'
+import { demoProjects, demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
@@ -712,6 +712,7 @@ export class Hub implements SessionHost {
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     // ENSEMBLE_ENGINE=all: the older checks with the engine on, to see that it stays out of their way.
+    if (host.demo) demoProjects(this.demoFolders())
     this.engine = new Engine(!!host.engine || (!!host.demo && process.env.ENSEMBLE_ENGINE === 'all'), this.engineHost())
     this.points = new Points(this.engine, {
       checker: (chat, brief) => {
@@ -8731,9 +8732,14 @@ ${task.brief}`.slice(0, 3000)
   // ----- taking back what a whole request changed (src/main/undo) -----
 
   private undoKept?: Undo
+  /** Where the demo keeps projects: inside its data, so that it never touches the person's own Documents. */
+  private demoFolders(): string[] {
+    return [path.join(this.dataDir, 'Documents'), homeToList(true, this.dataDir, '')]
+  }
   get undo(): Undo {
     return (this.undoKept ??= new Undo({
       dataDir: this.dataDir,
+      own: this.host.demo ? this.demoFolders() : undefined,
       workerFile: undoWorkerFile(),
       enabled: () => this.settings.keepUndo !== false,
       full: () => this.storage.level(this.dataDir) === 'full',
