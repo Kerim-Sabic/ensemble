@@ -14,7 +14,11 @@ import type { createWorktree } from '../worktrees'
 export interface Who { chatId: string; agentId: string }
 
 /** Something an agent asks the person, still open. */
-export interface AskNow { requestId: string; itemId: string; agentId: string; taskId?: string; kind: 'question' | 'permission' | 'signin'; what: string; questions?: QuestionSpec[]; at: number }
+export interface AskNow {
+  requestId: string; itemId: string; agentId: string; taskId?: string; kind: 'question' | 'permission' | 'signin'; what: string; questions?: QuestionSpec[]; at: number
+  /** 'plan': a plan to approve. 'post': what goes out in the person's name. 'parallel': how many work side by side. */
+  about?: 'plan' | 'post' | 'parallel'
+}
 
 /** What is going on in a chat at this moment, read from what is there. */
 export interface ChatNow {
@@ -139,9 +143,11 @@ export interface EngineHost {
   leaving(chat: Chat): Promise<Check[]>
   /** The work is to be finished with nobody here: the lead is told, and sent back until it is. */
   finish(chat: Chat, until: number | null, job: Job): void
-  /** Ends an open question with an answer of the app's own, marked as such. */
+  /** Ends an open question with an answer of the app's own, marked as such. A plan is the only OK it may give. */
   answer(ask: AskNow, answers: Record<string, string> | null, how: Aside['how'], note?: string): void
   tell(chatId: string, title: string, body: string): void
+  /** The person answered what a goal had stopped for: it goes on, and these words go ahead of the answer. */
+  goalAnswered(chat: Chat): string
 }
 
 /** The hooks. Each is optional. Where something comes back, the first part with an answer decides. */
@@ -263,6 +269,8 @@ export interface AwayPart extends EnginePart {
   goal(chat: Chat): void
   /** An agent asks the person something. */
   asked(chatId: string): void
+  /** The person allowed something from the list: the next request is shown to them, whatever the chat is set to. */
+  lets(chatId: string): boolean
   check(chatId: string): Promise<Check[]>
   pause(job: Job): Promise<JobReply>
   askOther(job: Job): Promise<JobReply>

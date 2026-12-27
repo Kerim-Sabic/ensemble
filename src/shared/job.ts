@@ -114,11 +114,13 @@ export interface Aside {
   at: number
   question: string
   answer?: string
+  /** Why it was that, or why it waits, in a few words. */
+  why?: string
   how: 'default' | 'set-aside'
   taskId?: string
   itemId: string
   /** 'fork': a choice the team made while it worked, which nobody had to answer. */
-  kind?: 'question' | 'permission' | 'signin' | 'fork'
+  kind?: 'question' | 'permission' | 'signin' | 'fork' | 'plan'
   /** What there was to choose from. */
   options?: string[]
   /** The person has answered it since. */

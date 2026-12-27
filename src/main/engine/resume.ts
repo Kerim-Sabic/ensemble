@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { NOT_YOURS, OWN_CHOICE, REFUSED_WORDS, defaultFor, whyFor } from '@shared/decide'
 import { mayStart, type Aside, type Check, type Job, type JobReply, type Waits } from '@shared/job'
 import type { Chat, Item, Task } from '@shared/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
@@ -23,6 +24,8 @@ const TRIES = [1, 2, 5, 10]
 const TRY = 15
 /** How long a question of a job that was handed over waits for the person, who may still be at the door. */
 const DOOR = 2 * MIN
+/** An OK given afterwards counts for the next request within this time. */
+const ALLOWED = 10 * MIN
 /** Nothing has to be going on for this long before a job is called ready. */
 const STILL = 1500
 const LOOK = 5000
@@ -34,11 +37,7 @@ const DOWN = /ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRES
 const DIED = /stopped unexpectedly|process exited|exited with code|terminated|spawn /i
 /** The provider will not do it, or not for this account. The work is not sent to anybody else for that. */
 const REFUSED = /usage polic|content (?:policy|filter)|violat|safety (?:system|filter|polic)|flagged|(?:account|organi[sz]ation|access)[^.]{0,40}(?:suspended|disabled|blocked|banned|terminated)|not (?:available|supported) in your (?:country|region)/i
-/** What a default never decides: it cannot be taken back, costs money, goes out, or opens something. In the languages the app is used in. */
-const LASTING = /(?<!\p{L})(delet|remov|eras|wip|drop|overwrit|discard|reset|force|publish|deploy|releas|push|merge|send|sent|e-?mail|post|tweet|share|upload|invit|pay|paid|buy|purchas|order|subscri|price|cost|charg|billing|money|dollar|euro|sign ?in|log ?in|password|credential|secret|api key|token|permission|access|licen[sc]e|production|live site|migrat|lösch|entfern|überschreib|veröffentlich|send|verschick|bezahl|kauf|bestell|kosten|anmeld|passwort|zugriff|obri[sš]|izbri[sš]|ukloni|objavi|po[sš]alji|plati|kupi|naru[cč]i|lozink|prijav|pristup)|[$€£]\s?\d/iu
-
 const SET_ASIDE = 'Nobody is here to decide this, and it is not something to decide for them. Leave it exactly as it is, go on with everything else, and say at the end what waits for their answer.'
-const OWN_CHOICE = 'Nobody is here to answer. Choose what is safest and easiest to change later, and say at the end what you chose.'
 
 export const clock = (at: number): string => new Date(at).toLocaleString([], Math.abs(at - Date.now()) > 20 * 3600e3 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
 const oneLine = (s: string, max = 160): string => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t }
@@ -54,14 +53,6 @@ const ENDED: Record<Ended, string> = {
 
 interface Outage { tries: number; since: number; until: number; name: string; provider: string }
 
-/** The question's answer when nobody gives one, or null: it is set aside. */
-export function defaultFor(q: { question: string; options: { label: string; description?: string }[] }): string | null {
-  const words = [q.question, ...q.options.flatMap((o) => [o.label, o.description || ''])].join('\n')
-  if (LASTING.test(words)) return null
-  if (!q.options.length) return OWN_CHOICE
-  return (q.options.find((o) => /recommend|empfohlen|preporu[cč]/i.test(`${o.label} ${o.description || ''}`)) || q.options[0]).label
-}
-
 export class Away implements AwayPart {
   private host: EngineHost
   private timer: NodeJS.Timeout | null = null
@@ -73,10 +64,14 @@ export class Away implements AwayPart {
   private still = new Map<string, number>()
   private soon = new Set<string>()
   private going = new Set<string>()
+  /** Answers of the person on their way to the lead, by job. */
+  private answering = new Map<string, number>()
   /** Went on after a restart since the app was opened. */
   private resumed = new Set<string>()
   /** A refusal or a dead end, until the person or a new reply changes it, by job. */
   private stuck = new Map<string, Waits>()
+  /** When the person allowed something that had been left for them, by chat. */
+  private allowed = new Map<string, number>()
   /** Finished steps since they were last noted, by chat. */
   private steps = new Map<string, { n: number; at: number }>()
   private settling = new Set<string>()
@@ -263,7 +258,7 @@ export class Away implements AwayPart {
   private look(id: string): void {
     const job = this.jobs.get(id)
     const chat = job && this.host.chat(job.chatId)
-    if (!job || !chat || !mayStart(job.state) || job.waiting?.on === 'start' || this.going.has(id)) return
+    if (!job || !chat || !mayStart(job.state) || job.waiting?.on === 'start' || this.going.has(id) || this.answering.has(id)) return
     const f = this.host.now(chat)
     const goal = chat.goal
     const work = (): void => { this.still.delete(id); if (job.state === 'waiting') this.jobs.go(id, 'working', 'engine') }
@@ -433,6 +428,10 @@ export class Away implements AwayPart {
 
   // ───────────── questions nobody answers ─────────────
 
+  lets(chatId: string): boolean {
+    return Date.now() - (this.allowed.get(chatId) || 0) < ALLOWED
+  }
+
   asked(chatId: string): void {
     setImmediate(() => { if (this.timer) this.answers(chatId) })
   }
@@ -448,25 +447,36 @@ export class Away implements AwayPart {
 
   private answerFor(chat: Chat, ask: AskNow, since: number, away: boolean): void {
     if (this.settling.has(ask.requestId)) return
-    const choices = ask.kind === 'question' ? (ask.questions || []).map((q) => ({ q, a: defaultFor(q) })) : []
-    const safe = ask.kind === 'question' && choices.length > 0 && choices.every((c) => c.a !== null)
-    // Somebody who is here answers what only they can. "You decide" is for the rest, and that at once.
-    if (!safe && !away) return
-    if (!(safe && chat.youDecide) && Date.now() - since < pace.wait(DOOR)) return
+    // They pressed Allow in the list a moment ago: that step is asked again, and this once it is theirs to answer.
+    if (ask.kind === 'permission' && !ask.about && this.lets(chat.id)) {
+      this.allowed.delete(chat.id)
+      this.settling.add(ask.requestId)
+    }
+    if (this.settling.has(ask.requestId)) return
+    const decides = !!chat.youDecide
+    const choices = ask.kind === 'question' && !ask.about ? (ask.questions || []).map((q) => ({ q, a: defaultFor(q) })) : []
+    // Handed over without "You decide", a plan waits like any other OK. With it, a plan is a choice like the others:
+    // it can be changed later, and gives nobody more access. Side by side or together: together.
+    const plan = ask.about === 'plan' && decides
+    const safe = plan || ask.about === 'parallel' || (choices.length > 0 && choices.every((c) => c.a !== null))
+    // With "You decide" nothing waits, also when they are here. Otherwise somebody may still be at the door.
+    if (!decides && (!away || Date.now() - since < pace.wait(DOOR))) return
     const job = this.engine.jobFor(chat.id)
     if (!job) return
-    const answer = safe ? choices.map((c) => (c.a === OWN_CHOICE ? 'Left to the team' : c.a!)).join(' · ') : undefined
+    const by = this.host.account(ask.agentId)?.name || 'A teammate'
+    const answer = plan ? 'Carried out as written' : ask.about === 'parallel' ? 'Kept with one teammate' : safe ? choices.map((c) => (c.a === OWN_CHOICE ? 'Left to the team' : c.a!)).join(' · ') : undefined
+    const why = plan ? 'can be changed later' : !safe || ask.about ? undefined : choices.length === 1 ? whyFor(choices[0].q, choices[0].a!, by) : 'can be changed later'
     const aside: Aside = {
-      at: Date.now(), question: ask.what, how: safe ? 'default' : 'set-aside', itemId: ask.itemId, kind: ask.kind,
-      ...(answer ? { answer } : {}), ...(ask.taskId ? { taskId: ask.taskId } : {}),
+      at: Date.now(), question: plan ? `${by}'s plan` : ask.about === 'parallel' ? 'Work side by side' : ask.what, how: safe ? 'default' : 'set-aside', itemId: ask.itemId, kind: ask.about === 'plan' ? 'plan' : ask.kind,
+      ...(answer ? { answer } : {}), ...(why ? { why } : {}), ...(ask.taskId ? { taskId: ask.taskId } : {}),
       ...(choices.length === 1 && choices[0].q.options.length ? { options: choices[0].q.options.map((o) => o.label) } : {}),
     }
     // Written down first: an answer nobody can find in the morning is worse than none.
     const r = this.jobs.set(job.id, { asides: [...job.asides.filter((x) => x.itemId !== ask.itemId), aside] })
     if (!r.ok) return
     this.settling.add(ask.requestId)
-    if (ask.kind === 'question') this.host.answer(ask, Object.fromEntries(choices.map((c) => [c.q.question, safe ? c.a! : SET_ASIDE])), aside.how)
-    else this.host.answer(ask, null, 'set-aside', SET_ASIDE)
+    if (ask.kind === 'question') this.host.answer(ask, Object.fromEntries(choices.map((c) => [c.q.question, safe ? c.a! : decides ? NOT_YOURS : SET_ASIDE])), aside.how)
+    else this.host.answer(ask, null, aside.how, decides ? REFUSED_WORDS : SET_ASIDE)
   }
 
   async answer(job: Job, itemId: string, answer: string): Promise<JobReply> {
@@ -480,11 +490,27 @@ export class Away implements AwayPart {
     if (!chat || !lead) return { ok: false, why: 'Nobody leads this chat.' }
     const r = this.jobs.set(job.id, { asides: job.asides.map((a) => (a === it ? { ...a, answer: text, said: true as const } : a)) })
     if (!r.ok) return r
+    if (it.kind === 'permission' && text === 'Allow') this.allowed.set(chat.id, Date.now())
     this.stuck.delete(job.id)
     const state = this.jobs.get(job.id)!.state
     if (state === 'ready' || state === 'paused') this.jobs.go(job.id, 'working', 'person')
-    await this.jobs.sure(job.id)
-    this.host.wake({ chatId: chat.id, agentId: lead.id }, `<answer>\nThe person has now answered a question that came up while they were away.\nQuestion: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen for them then: ${it.answer}\n` : 'It was set aside then.\n'}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}\n</answer>`)
+    // Until the words are with the lead nothing goes on, and a look in between would call the job ready again.
+    this.answering.set(job.id, (this.answering.get(job.id) || 0) + 1)
+    try {
+      await this.jobs.sure(job.id)
+    } finally {
+      const left = this.answering.get(job.id)! - 1
+      if (left) this.answering.set(job.id, left)
+      else this.answering.delete(job.id)
+    }
+    const goal = chat.goal?.id === itemId ? this.host.goalAnswered(chat) : ''
+    const told = this.host.wake({ chatId: chat.id, agentId: lead.id }, `${goal}<answer>\nThe person has now answered something that was ${it.how === 'default' ? 'chosen for them' : 'left for them'} earlier.\nWhat it was: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen then: ${it.answer}\n` : ''}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}\n</answer>`)
+    // Never "answered" on the list when nobody heard it.
+    if (!told) {
+      this.jobs.set(job.id, { asides: this.jobs.get(job.id)!.asides.map((a) => (a.itemId === itemId ? it : a)) })
+      this.later(job.id)
+      return { ok: false, why: 'The team cannot take your answer right now. Try again in a moment.' }
+    }
     this.later(job.id)
     return { ok: true, value: undefined }
   }

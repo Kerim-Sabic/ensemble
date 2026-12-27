@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { decideIntent } from '@shared/decide'
 import type { ChangedFile, FolderChanges, PermissionLevel, RewindPreview } from '@shared/types'
 import { DONE_WHEN } from '@shared/github'
 import { JOIN_NOTE } from '@shared/join'
@@ -805,6 +806,18 @@ export class DemoRuntime implements AgentRuntime {
     return this.said('All 60 pages have the right headings. `npm test` passes.')
   }
 
+  /** "You decide": it asks as it would any other day, the app answers, and the reply ends with what was chosen. */
+  private async choosing(): Promise<string> {
+    const ask = (question: string, options: { label: string; description?: string }[]): Promise<unknown> => this.o.host.askQuestion([{ question, options }], new AbortController().signal)
+    await this.think('An opening page for the Northwind café. The look comes first, then the words, then a check.', 700)
+    await ask('Which look should the page have?', [{ label: 'Warm paper', description: 'Recommended. Fits the photos in the folder.' }, { label: 'Dark roast', description: 'Black with one amber line.' }])
+    await this.tool('Write', { file_path: 'opening.html', content: '<h1>Fresh from eight</h1>' }, 'Wrote opening.html', 900)
+    await ask('What comes first on the page?', [{ label: 'Opening hours' }, { label: 'The menu' }])
+    await this.tool('Bash', { command: 'npm run build', description: 'Build the site' }, 'dist/ built in 2.1s', 700)
+    await this.o.host.askPermission({ toolName: 'Bash', title: '', input: { command: 'npm run deploy -- --prod', description: 'Deploy to production' }, canRemember: false, signal: new AbortController().signal })
+    return this.said('The opening page is built and checked at desktop and phone size. It is in `opening.html`. It is not on the live site yet.\n\n```chosen\nHeadline | “Fresh from eight” | says when you open\nPhotos | The three from the folder | no others were there\n```\n```left\nThe phone number on the page | the folder has two different ones\n```')
+  }
+
   /** Everything is ready, and the last step reaches outside: asks for an OK and waits. */
   private async deploy(): Promise<string> {
     await this.think('The build is ready. Deploying changes the live site, so that needs a yes first.', 500)
@@ -1418,6 +1431,7 @@ export class DemoRuntime implements AgentRuntime {
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
+    if (input.origin.kind === 'human' && /opening page/i.test(input.text) && decideIntent(input.text) === 'on') return this.choosing()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.
     const asked = input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'assign_task') ? /(?:^|\n)ask a teammate to ([^\n]+?)\.?(?:\n|$)/i.exec(input.text)?.[1] : undefined
     if (asked) {

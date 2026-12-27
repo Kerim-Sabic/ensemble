@@ -17,6 +17,16 @@ const SHORT = 2 * 60_000
 
 const time = (at: number): string => new Date(at).toLocaleString([], Math.abs(at - Date.now()) > 20 * 3600e3 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
 
+/** How many choices of a job were on screen when the list was closed: it opens by itself only for new ones. */
+const seen = new Map<string, number>()
+
+/** "4 chosen for you, 2 waiting for you." */
+function counted(job: JobView): string {
+  const waits = waitsFor(job).length
+  const chose = job.asides.length - waits
+  return `${[chose && `${chose} chosen for you`, waits && `${waits} waiting for you`].filter(Boolean).join(', ')}.`
+}
+
 export function JobLine({ chatId }: { chatId: string }) {
   const job = useJob(chatId)
   const [checks, setChecks] = useState<Check[] | null>(null)
@@ -53,12 +63,25 @@ export function JobLine({ chatId }: { chatId: string }) {
     return () => window.removeEventListener('keydown', key)
   })
 
-  const row = job && line(job, now, { act, leave, take, busy })
-  const morning = !!job?.away && (job.asides.length > 0 || job.log.length > 1)
+  // Not handed over, but things were chosen for them: at any time behind a press, and open by itself when the work ends.
+  const list = job && !job.away && job.asides.length > 0 && job.state !== 'taken' && job.state !== 'stopped' ? job : null
+  const chosen = !!list
+  const news = list?.state === 'ready' && seen.get(list.id) !== list.asides.length
+  // In this order: work that is over when it first comes on screen opens its list too.
+  useEffect(() => setOpen(false), [job?.id])
+  useEffect(() => { if (news) setOpen(true) }, [news, job?.id])
+  const flip = (): void => {
+    if (open && job) seen.set(job.id, job.asides.length)
+    setOpen((o) => !o)
+  }
+
+  const plain = job && line(job, now, { act, leave, take, busy })
+  const row: Row | null = list && (!plain || plain.quiet) ? { says: counted(list), buttons: plain?.buttons } : plain || null
+  const morning = chosen || (!!job?.away && (job.asides.length > 0 || job.log.length > 1))
   return (
     <div className="ws-side mx-auto w-full max-w-[780px] px-7">
       <AnimatePresence initial={false}>
-        {row && (
+        {job && row && (
           <motion.div key="job" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: EASE }} className="-mx-1.5 -mt-1.5 overflow-hidden px-1.5 pt-1.5">
             <section aria-label="This work" data-job={job.state} className={cn('mb-2 rounded-[12px]', row.quiet ? 'text-ink-3' : 'bg-surface shadow-card')}>
               <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5', row.quiet ? 'justify-end px-1' : 'py-2 pr-2 pl-3')}>
@@ -70,14 +93,14 @@ export function JobLine({ chatId }: { chatId: string }) {
                 </p>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {morning && (
-                    <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-                      {waitsFor(job).length ? `${waitsFor(job).length} for you` : 'What happened'} <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-200', open && 'rotate-180')} />
+                    <Button size="sm" variant="ghost" aria-expanded={open} onClick={flip}>
+                      {chosen ? (open ? 'Close' : 'Show') : waitsFor(job).length ? `${waitsFor(job).length} for you` : 'What happened'} <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-200', open && 'rotate-180')} />
                     </Button>
                   )}
                   {row.buttons}
                 </div>
               </div>
-              {morning && open && <div className="max-h-[38vh] overflow-y-auto border-t border-line px-3 py-3 [scrollbar-width:thin]"><JobMorning chatId={chatId} bare /></div>}
+              {morning && open && <div className="max-h-[38vh] overflow-y-auto border-t border-line px-3 py-3"><JobMorning chatId={chatId} bare brief={chosen} /></div>}
             </section>
           </motion.div>
         )}
