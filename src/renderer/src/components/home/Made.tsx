@@ -42,12 +42,15 @@ function useMade(ids: string[]): { things: Thing[]; reading: boolean } {
   return { things: useMemo(() => ids.flatMap((id) => (all[id] ? [all[id]!] : [])), [all, ids]), reading: !!missing }
 }
 
+/** A chat named after the one thing it made: its name is not said a second time under the thing. */
+const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().replace(/[.…]+$/, '').toLowerCase()
+
 function Card({ thing, fresh, where }: { thing: Thing; fresh: boolean; where: string }) {
   return (
     <button type="button" className="made-one" data-made={thing.kind} title={thing.chat} onClick={() => void openThing(thing)}>
       <ThingPicture thing={thing} />
       <span className="front-name">{thing.shownId ? thing.name : thing.headline}</span>
-      <span className="front-when">{fresh && <b>New</b>}{relative(thing.at)} · {thing.shownId ? thing.chat : where}</span>
+      <span className="front-when">{fresh && <b>New</b>}{relative(thing.at)} · {thing.shownId && !same(thing.name, thing.chat) ? thing.chat : where}</span>
     </button>
   )
 }
@@ -115,10 +118,11 @@ export function Made() {
   const [query, setQuery] = useState('')
   return (
     <div className="page-ground flex h-full flex-col bg-surface-2">
-      <header className="mx-auto flex w-full max-w-[1100px] shrink-0 flex-wrap items-end gap-x-4 gap-y-3 px-7 pt-6 pb-1">
+      <div className="home-frame" data-head="">
+      <header className="home-col flex flex-wrap items-start gap-x-4 gap-y-3 pt-6 pb-1">
         <div className="min-w-0 flex-1">
           <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">Made for you</h1>
-          <p className="mt-1 truncate text-[13px] text-ink-2">{half === 'all' ? 'What came of each chat, the newest first.' : 'Every picture the team has made.'}</p>
+          <p className="mt-1 truncate text-[13px] text-ink-2">{half === 'all' ? 'What each chat made, newest first.' : 'Every picture the team has made.'}</p>
         </div>
         {half === 'all' && (
           <label className="relative flex h-8 w-[min(260px,100%)] items-center">
@@ -142,11 +146,12 @@ export function Made() {
         )}
         <Segmented<Half> value={half} onChange={setHalf} options={[{ value: 'all', label: 'Everything' }, { value: 'pictures', label: 'Pictures' }]} />
       </header>
+      </div>
       {half === 'pictures' ? (
         <div className="min-h-0 flex-1"><LibraryView /></div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1100px] px-7 pt-3 pb-8"><Everything query={query.trim()} /></div>
+        <div className="home-frame min-h-0 flex-1">
+          <div className="home-col pt-3 pb-8"><Everything query={query.trim()} /></div>
         </div>
       )}
     </div>

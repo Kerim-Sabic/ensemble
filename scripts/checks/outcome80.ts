@@ -1,5 +1,5 @@
 import type { Ctx } from './ctx'
-import { autoNote, modeNote, spareNote } from '../../src/main/prompts'
+import { autoNote, modeNote, oneNewPage, spareNote } from '../../src/main/prompts'
 import { taskProfile, taskRoute, taskWords, type TaskProfile } from '../../src/shared/taskfit'
 import { acceptSteps, coupling, listedParts, requirements, surfaceOf } from '../../src/shared/outcome-fit'
 
@@ -51,7 +51,7 @@ const SEPARATE: Row[] = [
   ['Build a dashboard app for Harbor Audio with:\n- a sales chart\n- a returns table\n- CSV export\n- sign-in', 'build/large 4 parts split tests | note', 'build/large 4 parts split tests accept:flow@screen | note'],
   ['Implement the new pricing page and also add the yearly toggle; plus update the docs', 'build/large 3 parts split tests | note', 'build/large 3 parts split tests | note'],
   ['Build a pricing app with:\n- a pricing page\n- a checkout flow\n- an illustration', 'build/large 3 parts split tests | note', 'build/large 3 parts split tests accept:flow@screen | note'],
-  ['Build a site with:\n- a home page\n- an about page\n- a contact page', 'build/large 3 parts split tests | note', 'build/large 3 parts split tests accept:flow@screen | note'],
+  ['Build a site with:\n- a home page\n- an about page\n- a contact page', 'build/large 3 parts split tests | note', 'build/large 3 parts split tests visual:make accept:flow@screen | note'],
   ['Fix these:\n- the export button crashes on empty lists\n- dates show in UTC on the report page\n- the search box loses focus after each key', 'bug/large 3 parts split tests | note', 'bug/large 3 parts split tests accept:refuse+interact | note'],
   ['Write docs for the API and also a changelog; plus a migration guide', 'other/large 3 parts split none | note', 'other/large 3 parts split none | note'],
   ['Research pricing of Vercel and also Netlify; plus Cloudflare Pages', 'research/large 3 parts split sources | note', 'research/large 3 parts split sources | note'],
@@ -80,7 +80,7 @@ const APPS: Row[] = [
   ['Build a full-stack notes app with sign-in, a notes list, an editor and sync across devices', 'build/large solo-review tests | note', 'build/large solo-review tests accept:flow+persist@screen | note'],
   ['Build a notes app that works offline', 'build/large solo-review tests | note', 'build/large solo tests accept:flow+recover@screen | note'],
   ['Build a quiz game for kids with 10 questions and a score at the end', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@screen | note'],
-  ['Build me a simple website for my bakery with a menu and contact form', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@screen | note'],
+  ['Build me a simple website for my bakery with a menu and contact form', 'build/large solo-review tests | note', 'build/large solo tests visual:make accept:flow@screen | note'],
   ['Build a CLI tool that converts CSV to JSON', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@cli | note'],
   ['Build a REST API for a library: books, members, loans, with tests', 'build/large solo-review tests coding | note', 'build/large solo tests accept:flow@api coding | note'],
   ['Build an app that analyzes films and scores pacing', 'build/large solo-review tests | note', 'build/large solo tests accept:flow@screen | note'],
@@ -206,7 +206,7 @@ export default async function checks(c: Ctx): Promise<void> {
   same('apps: the flow is done where the thing is used', [p(APPS[0][0]).surface, p(APPS[7][0]).surface, p(APPS[8][0]).surface], ['screen', 'cli', 'api'])
   check('apps: on a screen, in the running app; from a terminal, the real command; over HTTP, each endpoint', /Evidence that counts: the main flow done in the running app as its user would/.test(note(APPS[0][0])) && /Evidence that counts: the real command run on a good input and on a bad one/.test(note(APPS[7][0])) && /Evidence that counts: each endpoint called over HTTP with a valid and an invalid request/.test(note(APPS[8][0])))
   check('apps: then only the states the request names: a reload, a phone, a dropped network', /a reload or restart that still shows what was entered/.test(note(APPS[0][0])) && /the same at phone width with touch/.test(note(APPS[1][0])) && /the failure it names forced, then recovery with nothing lost or doubled/.test(note(APPS[4][0])) && !/reload|phone|failure it names/.test(note(APPS[5][0])))
-  check('apps: the tests still run, and nothing unrun is claimed', APPS.every(([t]) => /then the tests that could break, with what each showed; never claim an unrun check passed\./.test(note(t))))
+  check('apps: the tests still run, and nothing unrun is claimed', APPS.every(([t]) => /then the tests that could break, with what each showed(?:, and the rendered screen you looked at[^;]*)?; never claim an unrun check passed\./.test(note(t))), APPS.map(([t]) => note(t)).filter((n) => !/then the tests that could break/.test(n)).map((n) => n.slice(-330)).join(' | '))
   const first = autoNote(p(APPS[0][0]), { ...team, browser: true })
   check('apps: the method that comes with the first one says finished is what the person will do with it', first.method === 'build' && /Say what finished looks like as the steps the person will take with the result/.test(first.note) && /start it fresh and walk those steps \(for anything with a screen, open it in the browser and do them there\), then run its tests/.test(first.note) && /Done means the person can use it, not that it was written or that it compiles/.test(first.note))
   same('the states a request names, in the order they are proved', [
@@ -263,7 +263,8 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ───────────── the shape, the size of a note, determinism and odd input ─────────────
   const notes = all.map(([t]) => note(t))
-  check('every note is one closed block, under 900 characters, with nothing in capitals', notes.every((n) => n === '' || (/^<way-of-working mode="auto">\n[\s\S]+\n<\/way-of-working>\n\n$/.test(n) && n.length < 900 && !/\b[A-Z]{5,}\b/.test(n))), `longest ${Math.max(...notes.map((n) => n.length))}`)
+  // One new page brings its own way of writing it (brief56).
+  check('every note is one closed block, under 900 characters (1,900 for one new page), with nothing in capitals', notes.every((n, i) => n === '' || (/^<way-of-working mode="auto">\n[\s\S]+\n<\/way-of-working>\n\n$/.test(n) && n.length < (oneNewPage(p(all[i]![0])) ? 1900 : 900) && !/\b[A-Z]{5,}\b/.test(n))), `longest ${Math.max(...notes.map((n) => n.length))}`)
   check('the note quotes none of the request', all.every(([t]) => !note(t).includes(t.split('\n')[0].slice(0, 24))))
   check('the profile gained optional fields and lost none', ['kind', 'size', 'parts', 'objective', 'hard', 'risky', 'check', 'signals'].every((k) => k in p('Fix the login bug')) && Object.keys(p('Thanks!')).every((k) => !['coupled', 'film', 'accept', 'surface', 'offline'].includes(k)))
   check('the same words always read the same', all.every(([t]) => JSON.stringify(p(t)) === JSON.stringify(p(t)) && note(t) === note(t)))

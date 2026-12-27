@@ -1534,7 +1534,7 @@ export function BrainView(props: BrainViewProps) {
       </div>
 
       <div className="cb-bar cb-bar-left">
-        <input ref={searchRef} className="cg-search" type="search" placeholder="Search notes" aria-label="Search notes" value={ui.query} onChange={(e) => patch({ query: e.target.value, status: '' })}
+        <input ref={searchRef} className="cg-search" type="search" placeholder="Find a note" aria-label="Find a note on the map" value={ui.query} onChange={(e) => patch({ query: e.target.value, status: '' })}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && bestRef.current >= 0) pickOrSelect(bestRef.current)
             // Down from the field steps into the list of results.

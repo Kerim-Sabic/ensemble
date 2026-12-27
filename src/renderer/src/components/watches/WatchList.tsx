@@ -20,9 +20,9 @@ function Dot({ outcome, paused }: { outcome?: WatchOutcome; paused?: boolean }) 
 
 const History = memo(function History({ watch }: { watch: Watch }) {
   const runs = watch.runs.slice(0, 8)
-  if (!runs.length) return <div className="px-4 pb-3 pl-[37px] text-[12px] text-ink-3">It has not looked yet.</div>
+  if (!runs.length) return <div className="px-3.5 pb-3 pl-[35px] text-[12px] text-ink-3">It has not looked yet.</div>
   return (
-    <ol className="m-0 list-none space-y-1 px-4 pb-3.5 pl-[37px]">
+    <ol className="m-0 list-none space-y-1 px-3.5 pb-3.5 pl-[35px]">
       {runs.map((r) => (
         <li key={r.id} className="flex items-baseline gap-2.5 text-[12px]">
           <span className="tabular w-[92px] shrink-0 text-ink-4">{new Date(r.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span>
@@ -47,7 +47,7 @@ const Row = memo(function Row({ watch, now }: { watch: Watch; now: number }) {
   const tone = last ? OUTCOME[last.outcome].tone : 'muted'
   return (
     <li>
-      <div className="group/w flex items-start gap-3 px-4 py-3">
+      <div className="group/w flex items-start gap-3 px-3.5 py-3">
         <Dot outcome={last?.outcome} paused={paused} />
         <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="min-w-0 flex-1 text-left">
           <div className="flex items-baseline gap-2">
@@ -123,11 +123,11 @@ function Limits() {
     </label>
   )
   return (
-    <div className="mt-2 px-4" data-watch-limits>
+    <div className="mt-2 px-3.5" data-watch-limits>
       <div className="flex min-h-7 items-center gap-3 text-[12px] leading-snug text-ink-3">
         {/* The engine's own count when it gives one; otherwise the looks that needed a model, from the watches' runs. */}
         <div className="min-w-0 flex-1">
-          <span className="text-ink-2">Daily limits:</span> {capsLine(caps)}. <span className="tabular whitespace-nowrap">{used} of {caps.runsPerDay} looks used today.</span>
+          {capsLine(caps)}. <span className="tabular whitespace-nowrap text-ink-2">{used ? `${used} so far today.` : 'None yet today.'}</span>
         </div>
         {!edit && (
           <Button size="sm" variant="ghost" onClick={() => setEdit(caps)}>
@@ -175,7 +175,7 @@ export function WatchList({ now, repo, cwd }: { now: number; repo?: string | nul
           ))}
         </ul>
       ) : (
-        <div className="rounded-[14px] bg-surface px-4 py-3.5 shadow-card" data-no-watches>
+        <div className="rounded-[14px] bg-surface px-3.5 py-3.5 shadow-card" data-no-watches>
           <p className="m-0 text-[13px] leading-relaxed text-ink-2">
             Nothing is being watched. A watch looks at something by itself, and stays silent until it finds something worth telling you.
             {!available && ' This build does not run watches yet.'}
@@ -192,7 +192,8 @@ export function WatchList({ now, repo, cwd }: { now: number; repo?: string | nul
           </div>
         </div>
       )}
-      <Limits />
+      {/* With nothing watched there is nothing to limit. */}
+      {sorted.length > 0 && <Limits />}
     </div>
   )
 }

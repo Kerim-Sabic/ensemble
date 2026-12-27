@@ -1,4 +1,4 @@
-import { BookOpen, CircleStop, FileText, Repeat, Target, Undo2, WandSparkles, Wrench, X } from 'lucide-react'
+import { BookOpen, CircleStop, FileText, Moon, Repeat, Target, Undo2, WandSparkles, Wrench, X } from 'lucide-react'
 import { cn } from '@/lib/util'
 import { Tip } from '../../ui'
 import { MODE_ICON } from './bits'
@@ -9,7 +9,7 @@ const chip = 'flex h-6 min-w-0 animate-fade-in items-center gap-1.5 rounded-full
 
 /** What a typed command will do, shown before it is sent. */
 export function PreviewChip({ preview }: { preview: Preview }) {
-  const Icon = preview.tone === 'goal' ? Target : preview.tone === 'loop' ? Repeat : preview.tone === 'stop' ? CircleStop : MODE_ICON[preview.mode || 'chat']
+  const Icon = preview.tone === 'goal' ? Target : preview.tone === 'loop' ? Repeat : preview.tone === 'stop' ? CircleStop : preview.tone === 'later' ? Moon : MODE_ICON[preview.mode || 'chat']
   return (
     <Tip label={preview.hint} side="top">
       <span className={cn(chip, preview.tone === 'stop' ? 'bg-hover text-ink-2' : 'bg-accent-soft text-accent')}>

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ArrowRight, ArrowUpFromLine, ArrowUpRight, Check, ChevronDown, Clapperboard, FileDiff, FolderInput, GitMerge, History, LayoutGrid, ListChecks, MessageCircleQuestion, MessageSquareText, PenLine, RotateCcw, StickyNote, TriangleAlert, X } from 'lucide-react'
+import { ArrowRight, ArrowUpFromLine, ArrowUpRight, Check, ChevronDown, Clapperboard, FileDiff, FolderInput, GitMerge, History, LayoutGrid, ListChecks, MessageCircleQuestion, MessageSquareText, PenLine, RotateCcw, Square, StickyNote, TriangleAlert, X } from 'lucide-react'
 import type { Account, Chat, Item } from '@shared/types'
 import { finishedLine, type Finished, type NextKind, type NextStep } from '@shared/next-steps'
 import { agentKey, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
@@ -36,6 +36,8 @@ import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
 import { HomeButtons } from '../buttons/HomeButtons'
 import { Here } from './Here'
+import { WishButton } from '../wishes/WishButton'
+import { WishLine } from '../wishes/Done'
 import { frontOf } from './front'
 import { About, Also, Lead } from './Lead'
 import { useThing, useThings } from './things'
@@ -152,7 +154,7 @@ function NeedHere({ want, front }: { want: Want; /** With the thing it is about 
     <>
       <NeedsYouRow want={want} dense named={(waits || !!card) && !(want.kind === 'chat' && want.more)} />
       <div className={front && chatId ? 'front-ask' : 'contents'}>
-        {front && !!chatId && <About thing={thing} onOpen={() => goWant(want)} />}
+        {front && !!chatId && (thing !== null || item?.kind === 'permission') && <About thing={thing} onOpen={() => goWant(want)} />}
         {waits ? <div className="home-answer home-answer-wait" aria-hidden /> : card && <div className="home-answer">{card}</div>}
       </div>
     </>
@@ -279,7 +281,7 @@ function WorkPart({ chats, live, show }: { chats: Chat[]; live: Map<string, { li
     <section className="home-part" data-part="work" aria-label="At work now">
       <div className="home-head">
         <h2 className="home-label">At work now {chats.length > 1 && <span className="tabular font-normal text-ink-4">{chats.length}</span>}</h2>
-        <button type="button" className="home-more" data-stop-everything onClick={stopEverything}>{chats.length > 1 ? 'Stop everything' : 'Stop'}</button>
+        <button type="button" className="home-more" data-stop-everything onClick={stopEverything}><Square aria-hidden className="mr-1.5 size-2.5 fill-current" strokeWidth={0} />{chats.length > 1 ? 'Stop everything' : 'Stop'}</button>
       </div>
       <div className="home-works" data-n={Math.min(show, chats.length)}>
         {chats.slice(0, show).map((c) => <WorkCard key={c.id} chat={c} live={live.get(c.id)!.live} />)}
@@ -347,6 +349,7 @@ function NextPart({ steps, show, where, onDismiss }: { steps: NextStep[]; show: 
                   {s.action.do !== 'write' ? <ArrowUpRight aria-hidden className="size-3.5" /> : <PenLine aria-hidden className="size-3" />}
                 </span>
               </button>
+              {s.action.do === 'write' && <WishButton text={s.action.text} chatId={s.action.chatId} className="home-step-x home-step-room" onDone={() => onDismiss(s)} />}
               <Tip label="Not now" side="left">
                 <button type="button" className="home-step-x" aria-label={`Not now: ${s.title}`} onClick={() => onDismiss(s)}>
                   <X className="size-3.5" />
@@ -508,6 +511,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
           <>
             <FirstPart empty={!cwd || (facts ? facts.empty : settled || undefined)} />
             <button type="button" className="home-more home-elsewhere" onClick={() => useStore.getState().setModal({ kind: 'import' })}>Started something in another app? Go on with it here</button>
+            <WishLine />
             {begun.length > 0 && <NextPart steps={begun} show={MOST.next} where={cwd ? folderLabel(cwd, env.home) : ''} onDismiss={dismiss} />}
           </>
         )}
@@ -573,6 +577,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
         {(top.lead || elsewhere.length > 0 || !aside) && (
           <div className="front-main">
             {top.lead && <Lead key={top.lead.chatId} thing={top.lead} fresh={unread.has(top.lead.chatId)} />}
+            <WishLine only="done" />
             {top.also.length > 0 && <Also things={top.also} unread={unread} />}
             {top.also.length > 0 && chats.length > 4 && <button type="button" className="home-more front-all" onClick={() => useStore.getState().setView('library')}>See everything that was made</button>}
             {!top.lead && !elsewhere.length && part.done}
@@ -587,6 +592,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
             ))}</div>}
             <HomeButtons cwd={cwd} />
             <Here />
+            <WishLine only="waiting" />
           </div>
         )}
         {aside && (
@@ -603,14 +609,14 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
   if (two) {
     return (
       <>
-        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}<Here /><HomeButtons cwd={cwd} />{part.next}</>}</div>
+        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}<Here /><WishLine /><HomeButtons cwd={cwd} />{part.next}</>}</div>
         <div className="home-parts home-side" role="complementary" aria-label="At work and finished">{part.work}{part.done}</div>
       </>
     )
   }
   if (ways) return <div className="home-parts">{ways}</div>
-  if (!page.length && !elsewhere.length) return <><Here /><HomeButtons cwd={cwd} /></>
-  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}<Here /><HomeButtons cwd={cwd} />{part.next}{part.done}</div>
+  if (!page.length && !elsewhere.length) return <><Here /><WishLine /><HomeButtons cwd={cwd} /></>
+  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}<Here /><WishLine /><HomeButtons cwd={cwd} />{part.next}{part.done}</div>
 }
 
 /** Whether the start page opens on what was made: from the first chat on. Before that it shows the ways to start. */

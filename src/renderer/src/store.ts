@@ -83,7 +83,8 @@ export type Modal =
   | { kind: 'browser-setup' }
   | { kind: 'add-account' }
   | { kind: 'account'; id: string }
-  | { kind: 'palette' }
+  /** The search for everything, with words already in it when it was asked for from another search. */
+  | { kind: 'palette'; words?: string }
   | { kind: 'history'; chatId: string }
   | { kind: 'deliverables'; chatId: string }
   | { kind: 'studio'; chatId: string; path?: string }
@@ -102,6 +103,8 @@ export type Modal =
   | { kind: 'connectors' }
   /** What waits to go out. */
   | { kind: 'outbox' }
+  /** What can wait until there is room. */
+  | { kind: 'wishes' }
   /** Work for the person's Grok Bot, with words to start from. */
   | { kind: 'grok-bot'; text?: string }
   | { kind: 'confirm'; title: string; body: string; action: string; safe?: boolean; /** The dialog this was asked from, which comes back after either answer. */ back?: Modal; run(): void }
@@ -150,6 +153,8 @@ export interface State {
   undos: Record<string, import('@shared/undo').UndoRequest[]>
   /** What the team wants to send, and what went (src/shared/outbox.ts). */
   outbox: import('@shared/outbox').OutboxView | null
+  /** The list of what can wait (src/shared/wishes.ts). null: nothing here has asked for it yet. */
+  wishes: import('@shared/wishes').WishesView | null
   results: Record<string, ResultState>
   /** What each chat's job made, the one thing to put in front of the person (src/shared/thing.ts). Null: asked, and there is none. */
   things: Record<string, import('@shared/thing').Thing | null>
@@ -518,6 +523,10 @@ export const useStore = create<State>((set, get) => {
             window.dispatchEvent(new CustomEvent('ensemble-launch', { detail: ev.chatId }))
         })
         return null
+      case 'wishes':
+        // Read again only where something shows it.
+        later.push(() => get().wishes && void api.wishes().then((wishes) => set({ wishes }), () => undefined))
+        return null
       case 'toast':
         later.push(() => get().toast(ev.text, ev.level))
         return null
@@ -686,6 +695,7 @@ export const useStore = create<State>((set, get) => {
     changes: {},
     undos: {},
     outbox: null,
+    wishes: null,
     results: {},
     things: {},
     screens: {},

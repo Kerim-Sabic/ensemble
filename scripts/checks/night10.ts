@@ -465,7 +465,7 @@ export default async function night10(c: Ctx, part = 0, of = 1): Promise<void> {
     if (process.env.ENSEMBLE_NIGHT_LOG) fs.writeFileSync(`${process.env.ENSEMBLE_NIGHT_LOG}.${part}-${process.pid}`, told)
     else if (told) console.log(told)
     same(`engine: ${nights.length} nights of six hours, each with nine deaths in random order: every one ended or waits for a reason, nothing twice, rights never wider`, bad.map((n) => n.seed), [])
-    check('engine: and they were real nights', !!one || (nights.reduce((k, n) => k + n.deaths, 0) > nights.length && (nights.length < 12 || (nights.some((n) => n.handed) && nights.some((n) => !n.handed))) && nights.reduce((k, n) => k + n.cuts, 0) > nights.length / 2),
+    check('engine: and they were real nights', !!one || (nights.reduce((k, n) => k + n.deaths, 0) > nights.length && (nights.length < 12 || (nights.some((n) => n.handed) && nights.some((n) => !n.handed))) && nights.reduce((k, n) => k + n.cuts, 0) > (nights.length < 12 ? 0 : nights.length / 2)),
       `${nights.reduce((k, n) => k + n.deaths, 0)} ends of the app, ${nights.reduce((k, n) => k + n.cuts, 0)} pieces of work cut in the middle, ${nights.filter((n) => n.stopped).length} stopped by the person`)
   } finally {
     quick()

@@ -17,8 +17,8 @@ const SURE = 14 * DAY
 const LONG = 60 * DAY
 export const KEPT_FILE = 25 * 1024 * 1024
 /** Of one step: a command that names a folder of thousands of files is asked about, not copied. */
-const STEP_FILES = 300
-const STEP_BYTES = 60 * 1024 * 1024
+export const STEP_FILES = 300
+export const STEP_BYTES = 60 * 1024 * 1024
 
 export class KeptCopies {
   private readonly dir: string

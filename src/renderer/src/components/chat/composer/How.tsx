@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Ellipsis, ListChecks, ListTodo, Pin, Timer, X } from 'lucide-react'
+import { Ellipsis, ListChecks, ListTodo, Moon, Pin, Timer, X } from 'lucide-react'
 import type { Account, Pace, WorkMode } from '@shared/types'
 import { selectedModel } from '@shared/astra'
 import { useStore } from '@/store'
@@ -59,7 +59,7 @@ function StripRow({ label, says, ...strip }: { label: string; says?: string; val
  * ways" the particular ones, with what belongs to the whole chat (Max pinned, which is its Ultra switch, Alt+U; its
  * speed). The way and the time go back to usual once the message is sent; speed and pin stay.
  */
-export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, pace, onPace, decides, onDecides, fresh, readyIn, onReadyIn, model }: {
+export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, pace, onPace, decides, onDecides, fresh, readyIn, onReadyIn, onRoom, model }: {
   mode: WorkMode
   onChange(m: WorkMode): void
   ultra: boolean
@@ -75,6 +75,8 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
   fresh: boolean
   readyIn: number | null
   onReadyIn(minutes: number | null): void
+  /** Puts what is in the box on the list of what can wait. Absent where no account has a plan; `empty`: nothing is written yet. */
+  onRoom?: { put(): void; empty: boolean }
   /** Whose model it is, where it can be chosen for this message. */
   model?: { account: Account; strongest: boolean }
 }) {
@@ -153,6 +155,11 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
         You decide
       </MenuItem>
       <MenuSeparator />
+      {onRoom && (
+        <MenuItem icon={<Moon className="size-[15px]" strokeWidth={1.75} />} disabled={onRoom.empty} hint={onRoom.empty ? 'Write first what can wait' : 'Goes on your list, for allowance that would run out unused'} onSelect={onRoom.put}>
+          When there is room
+        </MenuItem>
+      )}
       <StripRow
         label="Ready in"
         value={String(readyIn ?? '')}

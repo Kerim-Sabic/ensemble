@@ -20,20 +20,20 @@ export function PlacementPreview({ enabled, change }: { enabled: boolean; change
     return () => { ignore = true }
   }, [chat, open, attempt])
   const next = accounts.find(a => a.id === preview?.next)
+  const toggle = <Toggle checked={enabled} onChange={change} label="Use idle accounts" />
+  // Without a chat there is nothing to preview: a switch at the end of its row, like every other.
+  if (!chat) return <div data-placement>{toggle}</div>
   return (
     <div className="min-w-0 w-full" data-placement>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {chat && <button type="button" className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-[12px] font-medium text-ink-2 hover:text-ink"
+        <button type="button" className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-[12px] font-medium text-ink-2 hover:text-ink"
           aria-expanded={open} onClick={() => setOpen(v => !v)}>
           {open ? 'Hide preview' : 'Preview this chat'}
           <ChevronDown aria-hidden className={cn('size-3.5', open && 'rotate-180')} />
-        </button>}
-        <div className="ml-auto inline-flex items-center gap-2 text-[12px] text-ink-2">
-          <span aria-hidden>{enabled ? 'On' : 'Off'}</span>
-          <Toggle checked={enabled} onChange={change} label="Use idle accounts" />
-        </div>
+        </button>
+        {toggle}
       </div>
-      {open && chat && <div className="mt-2 rounded-lg border border-line px-3 py-2.5">
+      {open && <div className="mt-2 rounded-lg border border-line px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <div role="status" className="min-w-0 break-words text-[12px] font-medium text-ink">
             {preview === undefined ? <Spinner /> : !preview ? 'Preview unavailable'

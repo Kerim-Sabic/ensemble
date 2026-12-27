@@ -30,6 +30,7 @@ import { GoBackUnder } from '../time/GoBackUnder'
 import { MOVE } from '@/lib/motion'
 import { PATIENCE, untold } from '@/lib/stage'
 import { KeepAsButton } from '../buttons/KeepAsButton'
+import { StayUnder } from '../stay/StayUnder'
 import { LONG_JOB, SavedOnJob } from '../usage/Saved'
 import './rows.css'
 
@@ -270,7 +271,9 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const copiesLeft = waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)
   const review = now && offers.first === 'review' && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>
   // Offered only under a job that is likely to come back; then the same place holds the button itself (Saver's).
-  const keep = now && isLead && status === 'done' && !bad && asked?.kind === 'user' && <KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} since={asked.ts} made={made} />
+  const keep = now && isLead && status === 'done' && !bad && asked?.kind === 'user' && (
+    <StayUnder chatId={chatId} accountId={accountId} turnId={item.id} since={asked.ts} made={made} otherwise={<KeepAsButton chatId={chatId} accountId={accountId} turnId={item.id} request={asked.text} since={asked.ts} made={made} />} />
+  )
   const saved = now && isLead && took >= LONG_JOB && asked && <SavedOnJob chatId={chatId} since={asked.ts} until={item.ts} />
   const undo = (className: string): React.ReactNode => (
     <>

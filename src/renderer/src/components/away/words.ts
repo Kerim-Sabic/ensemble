@@ -1,5 +1,6 @@
 import { headline, type AwayCounts } from '@shared/away'
 import type { JobView } from '@shared/job'
+import { waitsFor } from '../job/waits'
 
 /**
  * The sentence over the calm page: what got done, and THE number of what needs the person, the one every other place
@@ -10,4 +11,4 @@ export function calmTitle(c: AwayCounts, needs: number, back: boolean): string {
 }
 
 /** Whether a job left something for the person or chose something for them: that stands on the calm page itself, never behind its line. */
-export const leftBy = (job: Pick<JobView, 'asides' | 'state'> | null | undefined): boolean => !!job && job.asides.length > 0 && job.state !== 'taken' && job.state !== 'stopped'
+export const leftBy = (job: Pick<JobView, 'asides' | 'state'> | null | undefined): boolean => !!job && job.asides.length > 0 && job.state !== 'stopped' && (job.state !== 'taken' || waitsFor(job).length > 0)

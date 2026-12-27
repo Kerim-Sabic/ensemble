@@ -3,6 +3,8 @@
 import { useState } from 'react'
 import { ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/util'
+import { useStore } from '@/store'
+import { WishButton } from '../wishes/WishButton'
 import { Spinner } from '../ui'
 import { SentTo, useAnswer, useKeepKey, useKept } from './kit'
 
@@ -10,6 +12,7 @@ export function Next({ say, source }: { say: string[]; source: string }) {
   const { send, to, name } = useAnswer()
   const [sent, setSent] = useKept<string[]>(useKeepKey('next', source), [])
   const [busy, setBusy] = useState<string | null>(null)
+  const chatId = useStore((s) => s.chatId)
   const go = async (t: string): Promise<void> => {
     if (busy) return
     setBusy(t)
@@ -21,8 +24,8 @@ export function Next({ say, source }: { say: string[]; source: string }) {
       {say.map((t) => {
         const done = sent.includes(t)
         return (
+          <span key={t} className="next-one inline-flex max-w-full items-center">
           <button
-            key={t}
             type="button"
             disabled={!!busy || done}
             onClick={() => void go(t)}
@@ -32,6 +35,8 @@ export function Next({ say, source }: { say: string[]; source: string }) {
             <span className="min-w-0 [overflow-wrap:anywhere]">{t}</span>
             {busy === t ? <Spinner /> : !done && <ArrowUp className="size-3.5 shrink-0 text-ink-3" aria-hidden />}
           </button>
+          {!done && <WishButton text={t} chatId={chatId} className="next-room size-7" />}
+          </span>
         )
       })}
       {sent.length > 0 && <span className="text-[12.5px]"><SentTo to={to} name={name} /></span>}

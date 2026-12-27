@@ -87,7 +87,7 @@ function SkillCard({ skill }: { skill: SkillInfo }) {
           )}
         </div>
       )}
-      <div className="mt-2.5 flex flex-wrap items-center gap-1">
+      <div className="mt-2.5 -mx-2 flex flex-wrap items-center gap-1">
         <Button size="sm" variant="ghost" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />} {open ? 'Close' : 'Read it'}
         </Button>
@@ -165,13 +165,13 @@ export function SkillsSection() {
 
   return (
     <section aria-label="Skills">
-      <div className="flex items-baseline gap-2 px-1">
+      <div className="flex items-baseline gap-2">
         <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Skills</h2>
         <span className="text-[12px] text-ink-3">
           {skills.length ? `${inUse} in use${waiting ? `, ${waiting} waiting for the check` : ''}` : 'None yet'}
         </span>
       </div>
-      <p className="mt-1 max-w-[520px] px-1 text-[12.5px] leading-relaxed text-ink-3">
+      <p className="mt-1 max-w-[520px] text-[12.5px] leading-relaxed text-ink-3">
         A skill is a method the team studied for one kind of work. A model that did none of the study checks it before it is used, and the team reads it before it starts that kind of work. Type <span className="font-medium text-ink-2">/learn</span> and what to learn to make one.
       </p>
       <div className="mt-3 space-y-2.5">
