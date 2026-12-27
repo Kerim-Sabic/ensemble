@@ -213,7 +213,8 @@ function OnlyTheCard({ chatId }: { chatId: string }) {
 
 /** `slim`: the line alone, while something else on the page already draws the agents. `seen`: the stage beside the chat shows the work, so its heading is the line. */
 export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId: string; slim?: boolean; seen?: boolean }) {
-  const states = useChatAgents(chatId)
+  // Beside Live only a card can stand here: then nothing the agents do is followed.
+  const states = useChatAgents(seen ? null : chatId)
   const focus = useStore(focusOf)
   const ask = useAsk(chatId)
   const place = useAskPlace(ask?.accountId)

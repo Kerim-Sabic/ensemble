@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { atWork, leadOf, agentKey, useChatAgents, useStore } from '@/store'
+import { atWork, leadOf, agentKey, useStore } from '@/store'
 import { nextStage, ROOM_FOR_BOTH, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
 import { citesOf, webCount } from '../sources/cites'
@@ -57,10 +57,10 @@ const SETTLE = 1200
 
 /** Whether anything is under way in this chat, and stays so through the short gaps between one agent and the next. */
 export function useWorking(chatId: string | null): boolean {
-  const states = useChatAgents(chatId)
+  const busy = useStore((s) => !!chatId && Object.values(s.agents).some((st) => st.chatId === chatId && atWork(st)))
   const out = useStore((s) => !!(chatId && s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued')))
   const ask = useAsk(chatId)
-  const now = out || !!ask || Object.values(states).some(atWork)
+  const now = out || !!ask || busy
   const [was, setWas] = useState<string | null>(null)
   useEffect(() => {
     if (now) return setWas(chatId)

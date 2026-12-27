@@ -12,6 +12,7 @@ import { goalOpen, parseEvery } from '@shared/auto'
 import { startsMessage } from '@shared/details'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { shareable, soundFile, wholeFile, type SoundReach } from '@shared/media'
+import { useShallow } from 'zustand/react/shallow'
 import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { localStatusQuestion } from '@shared/conversation'
 import { api, baseName, cn, errorText, until } from '@/lib/util'
@@ -149,7 +150,17 @@ export function Composer() {
   // Everyone who can be written to here: the accounts, and the agents that were started in this chat.
   const team = useTeam()
   const statuses = useStore((s) => s.statuses)
-  const usage = useStore((s) => s.usage)
+  // Of everyone's use only who is out: the numbers themselves change all the time, and nothing here shows them.
+  const limits = useStore(
+    useShallow((s) => {
+      const out: Record<string, ReturnType<typeof limitedWindow>> = {}
+      for (const id in s.usage) {
+        const w = limitedWindow(s.usage[id])
+        if (w) out[id] = w
+      }
+      return out
+    }),
+  )
   const focusId = useStore(focusOf)
   const leadId = useStore((s) => leadOf(s)?.id)
   // Another lead picked for this new chat only: whose place it takes.
@@ -250,7 +261,7 @@ export function Composer() {
   const lead = team.find((a) => a.id === leadId)
   const gone = !!target?.spawned?.gone
   const signedOut = target ? statuses[target.id]?.state === 'signed-out' : false
-  const limited = target ? limitedWindow(usage[target.id]) : undefined
+  const limited = target ? limits[target.id] : undefined
   const hasClips = attachments.some(a => videoFile(a.path))
   const supportsClips = attachments.some(a => nativeClip(a.path))
   const currentModel = selectedModel(target && statuses[target.id]?.models, target?.model)
@@ -374,9 +385,9 @@ export function Composer() {
   const standIn = useMemo(() => {
     if (!limited || !target) return undefined
     // Anyone signed in with allowance left can take over; a Claude account first when there is one.
-    const able = accounts.filter((a) => a.enabled && a.id !== target.id && statuses[a.id]?.state === 'ready' && !limitedWindow(usage[a.id]))
+    const able = accounts.filter((a) => a.enabled && a.id !== target.id && statuses[a.id]?.state === 'ready' && !limits[a.id])
     return able.find((a) => a.provider === 'claude') || able[0]
-  }, [limited, target, accounts, statuses, usage])
+  }, [limited, target, accounts, statuses, limits])
 
   // Messages kept beside the box in this slot: one that did not send, or a folder's earlier draft.
   const draftSig = useSyncExternalStore(drafts.subscribe, drafts.signature)
