@@ -18,7 +18,7 @@ export function useOpenTumors(active = true) {
 }
 
 export function TumorMark() {
-  return <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-bad"><span className="size-1.5 rounded-full bg-bad" />Tumor</span>
+  return <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-bad"><span className="size-1.5 rounded-full bg-bad" />Harmful note</span>
 }
 
 export function TumorBanner({ tumor }: { tumor: CortexTumor }) {

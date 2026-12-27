@@ -61,7 +61,7 @@ export default async function settle90(c: Ctx): Promise<void> {
 
   const review = source('ReviewDialog.tsx')
   check('review page: files are files, and what adds it says so', ["label: 'Files'", "label: 'Checks'", "label: 'Saved steps'", 'Fits your project, nothing clashes', "'Add to my project'", 'Add all {all.length}'].every((x) => review.includes(x)), '')
-  check('review page: branch names stand only in the tooltip of its title', review.split('wt.branch').length === 2 && /title=\{`\$\{task\.title\}\\n\$\{wt\.branch\} → \$\{wt\.base\}`\}/.test(review))
+  check('review page: branch names stand only in the tooltip of its title', review.split('wt.branch').length === 2 && /title=\{wt\.plain \? task\.title : `\$\{task\.title\}\\n\$\{wt\.branch\} → \$\{wt\.base\}`\}/.test(review))
 
   // ───────────── what folds, and what stays ─────────────
   const u1 = user()

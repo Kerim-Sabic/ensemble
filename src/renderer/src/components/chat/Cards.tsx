@@ -1014,6 +1014,9 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
   const media = (o: { label: string; description?: string }): string[] => mediaPathsIn(`${o.label}\n${o.description || ''}`)
   // The path itself need not be read out once its file is on show.
   const quiet = (text: string, paths: string[]): string => paths.reduce((t, p) => t.replace(p, baseName(p)), text)
+  // "Warm", "Warm take: voice-warm.wav" and a player called "Warm": what is said beside the name must say more than the name and the file.
+  const adds = (o: { label: string; description?: string }, paths: string[]): boolean =>
+    !paths.length || !!paths.reduce((t, p) => t.split(p).join(' ').split(baseName(p)).join(' '), o.description || '').toLowerCase().split(o.label.toLowerCase()).join(' ').replace(/\b(take|sample|version|option|variant|file|audio|voice|sound|picture|image|video)s?\b|[^\p{L}\p{N}]+/gu, '').trim()
 
   return (
     <div ref={card} data-one-press={quick || held ? '' : undefined} className="my-3 animate-rise rounded-[14px] bg-surface p-4 shadow-float" style={accentVars(account?.accent)}>
@@ -1050,11 +1053,11 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-medium">{o.label}</span>
-                      {o.description && <span className="block text-[12px] leading-snug [overflow-wrap:anywhere] text-ink-3">{quiet(o.description, media(o))}</span>}
+                      {o.description && adds(o, media(o)) && <span className="block text-[12px] leading-snug [overflow-wrap:anywhere] text-ink-3">{quiet(o.description, media(o))}</span>}
                       {media(o).length > 0 && (
                         <span className="mt-2 flex flex-wrap gap-2">
                           {media(o).map((p) => (
-                            <MediaView key={p} path={p} compact label={o.label} />
+                            <MediaView key={p} path={p} compact label={media(o).length > 1 ? undefined : ''} />
                           ))}
                         </span>
                       )}

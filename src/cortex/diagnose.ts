@@ -1034,7 +1034,7 @@ export async function act(host: ActHost, id: string, action: CortexTumorAction):
   const { store } = host
   const s = store.load()
   const t = s.tumors[id]
-  if (!t) throw new Error('There is no such tumor (diagnose again).')
+  if (!t) throw new Error('That note is no longer in the list. Diagnose again to see where things stand.')
   const now = host.now ? host.now() : Date.now()
   const save = host.save || lockedWrite(store.root)
   const abs = safeAbs(store.root, t.path)

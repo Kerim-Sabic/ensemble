@@ -40,6 +40,8 @@ export class Jobs {
   private retry: NodeJS.Timeout | null = null
   /** Folders whose record could not be read at all. They are left as they are. */
   readonly lost: string[] = []
+  /** When the last line of all was written, from before anything was read: reading makes every log one line again, and new. */
+  lastSign = 0
 
   constructor(readonly dir: string, private changed: (job: Job) => void = () => {}) {}
 
@@ -52,6 +54,7 @@ export class Jobs {
       return
     }
     for (const id of names) {
+      this.lastSign = Math.max(this.lastSign, fs.statSync(path.join(this.dir, id, 'steps.log'), { throwIfNoEntry: false })?.mtimeMs || 0)
       const found = Journal.open<Job>(path.join(this.dir, id))
       if (found.what === 'none') continue
       if (found.what === 'lost' || found.journal.value.id !== id) {
