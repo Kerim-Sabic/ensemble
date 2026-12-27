@@ -211,6 +211,7 @@ import { findFinds, findOpens, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import copies10 from './copies10'
+import records10 from './records10'
 import night10 from './night10'
 import owed10 from './owed10'
 import decide10 from './decide10'
@@ -492,6 +493,7 @@ export const CHECKS: [string, Checks][] = [
   ['nogit10: the app ends at every moment and the person goes on working', (c) => nogit10(c, 'at work')],
   ['lead10: the right number of hands for a request', lead10],
   ['copies10: a copy of the lead instead of a fresh helper, where several are wanted anyway', copies10],
+  ['records10: the agents’ own conversation records are named, packed on a press and back by themselves', records10],
   ['tune10: it tunes itself to this person’s work', tune10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
   ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
