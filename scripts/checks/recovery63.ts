@@ -18,20 +18,30 @@ import type { Ctx } from './ctx'
 const DISK_MS = 120
 
 type Commit = { file: string; text: string; syncs: number }
-/** The disk as the saver sees it: slow syncs, and a record of every write that was swapped in. */
-function disk(): { commits: Commit[]; syncs: () => number; hold: (yes: boolean) => void; held: () => boolean; release: () => void; restore: () => void } {
+/**
+ * The disk as the savers of this check see it: slow syncs, and a record of every write that was swapped in. The chats
+ * of the checks before this one still save through the same `saveIo` (the main hub is open all the time): theirs pass
+ * by. Counted as well, one of them stood for the first save here, and a goal's row was missed that was not lost.
+ */
+function disk(root: string): { commits: Commit[]; syncs: () => number; hold: (yes: boolean) => void; held: () => boolean; release: () => void; restore: () => void } {
   const realSync = saveIo.syncData
   const realSwap = saveIo.renameAsync
   const commits: Commit[] = []
   let syncs = 0
   let holding = false
   let waiting: (() => void) | null = null
+  const ours = async (fh: fs.promises.FileHandle): Promise<boolean> => {
+    const { ino } = await fh.stat()
+    return (fs.readdirSync(root, { recursive: true }) as string[]).some((f) => { try { return fs.statSync(path.join(root, f)).ino === ino } catch { return false } })
+  }
   saveIo.syncData = async (fh) => {
+    if (!(await ours(fh))) return realSync(fh)
     await new Promise((r) => setTimeout(r, DISK_MS))
     await realSync(fh)
     syncs++
   }
   saveIo.renameAsync = async (from, to, current) => {
+    if (!to.startsWith(root + path.sep)) return realSwap(from, to, current)
     if (holding) await new Promise<void>((r) => (waiting = r))
     if (!current()) return realSwap(from, to, current)
     const text = fs.readFileSync(from, 'utf8')
@@ -68,10 +78,13 @@ export default async function checks(c: Ctx): Promise<void> {
   fs.rmSync(tmp, { recursive: true, force: true })
   fs.mkdirSync(tmp, { recursive: true })
   check('the person\'s row and a goal\'s row are both kinds saved at once', SAVE_NOW_KINDS.has('user') && SAVE_NOW_KINDS.has('auto'))
+  // Another chat with a goal, which saves all the time meanwhile.
+  const other = new Saver(path.join(c.dataDir || os.tmpdir(), 'recovery63-other', 'lead.json'), () => [{ id: 'u9', kind: 'user', text: 'Something else' }, { id: 'o9', kind: 'auto', of: 'goal', event: 'set', title: `Goal set ${Date.now()}` }], 10)
+  const busy = setInterval(() => other.now(), 15)
 
   // ── two rows added in one call reach the disk in one write ──
   {
-    const d = disk()
+    const d = disk(tmp)
     try {
       const file = path.join(tmp, 'one-step', 'lead.json')
       const items: object[] = [{ id: 'a0', kind: 'notice', text: 'Chat started' }]
@@ -104,7 +117,7 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ── a close between the checksum and the swap: the goal's row is already safe ──
   {
-    const d = disk()
+    const d = disk(tmp)
     try {
       const file = path.join(tmp, 'mid-swap', 'lead.json')
       const items: object[] = [{ id: 'a0', kind: 'notice', text: 'Chat started' }]
@@ -132,7 +145,7 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ── what does not change: a write on its way, streaming, and closing ──
   {
-    const d = disk()
+    const d = disk(tmp)
     try {
       const file = path.join(tmp, 'steady', 'lead.json')
       let items: object[] = [{ id: 'a0', kind: 'notice' }]
@@ -177,6 +190,9 @@ export default async function checks(c: Ctx): Promise<void> {
     }
   }
 
+  clearInterval(busy)
+  other.flushSync()
+
   // ── the same through the app: a goal sent to the demo team, on a slow disk ──
   {
     const dir = path.join(tmp, 'hub')
@@ -189,7 +205,7 @@ export default async function checks(c: Ctx): Promise<void> {
     }
     const A = await open(dir)
     let B: Hub | null = null
-    const d = disk()
+    const d = disk(tmp)
     try {
       const lead = A.lead()!
       const chat = A.createChat({ cwd: c.work })

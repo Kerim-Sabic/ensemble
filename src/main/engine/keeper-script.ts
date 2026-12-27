@@ -11,6 +11,7 @@
 //             it lives. Made by the app: "0", and the command never starts. So a start that was cut short is certain.
 //   out.log   what it said. Past the first part: out.1, out.2 …, of which the last are kept and added at the end
 //   stop      the app wants it ended, with everything it started
+//   group     written by the command's side before it begins, except on Windows: the number of the group all of it is in
 //   sweeping  another keeper clears up after one that was killed: touched as long as it is at it
 //   swept     it is done with that
 //   exit      written last, by a rename: "<code> <ended, ms> <ended|stopped|left>"
@@ -51,10 +52,23 @@ sub tree {
     return keys %in;
   }
   my %kids; my @todo;
-  for (split /\n/, ${"`"}ps -A -o pid=,ppid=,pgid=${"`"}) { my ($p, $pp, $g) = split ' '; push @{$kids{$pp}}, $p; $in{$p} = 1 if $g == $child }
+  # Without a number of ours nothing is looked for by group: 0 is the system's own, and the whole computer is below it.
+  for (split /\n/, ${"`"}ps -A -o pid=,ppid=,pgid=${"`"}) { my ($p, $pp, $g) = split ' '; push @{$kids{$pp}}, $p; $in{$p} = 1 if $child > 1 && $g == $child }
   if (opendir(my $d, '/proc')) { for my $p (grep { /^\d+$/ && $_ != $$ } readdir $d) { my $e = slurp("/proc/$p/environ"); $in{$p} = 1 if defined $e && index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 } closedir $d }
-  @todo = keys %in; push @todo, $child if $child; while (defined(my $p = shift @todo)) { for (@{$kids{$p} || []}) { push @todo, $_ unless $in{$_}++ } }
+  @todo = keys %in; push @todo, $child if $child > 1; while (defined(my $p = shift @todo)) { for (@{$kids{$p} || []}) { push @todo, $_ unless $in{$_}++ } }
+  delete @in{0, 1, $$};
   return keys %in;
+}
+# For a keeper that clears up after another: the group of its command. The number may be somebody else's by now (a restart
+# of the computer): then nothing in that group was there yet when the first keeper last gave a sign.
+sub group_left {
+  my ($g) = (slurp("$dir/group") // '') =~ /^(\d+)\n/; return 0 unless $g && $g > 1;
+  my $sign = (stat "$dir/pid")[9] or return 0;
+  for (split /\n/, ${"`"}ps -A -o pgid=,etime=${"`"}) {
+    my ($of, $age) = split ' '; next unless $of == $g && $age =~ /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)/;
+    return $g if time() - ((($1 || 0) * 24 + ($2 || 0)) * 3600 + $3 * 60 + $4) <= $sign + 3;
+  }
+  return 0;
 }
 # On Windows a program of its own (node, an exe) that ends leaves what it started without a way back to it. So its number
 # is noted while it is there, with when that was: what was started by that number in that time, and has no parent any
@@ -121,7 +135,7 @@ sub end_near {
 if (delete $ENV{ENSEMBLE_RUN_SWEEP}) {
   # A clock may have been set a little meanwhile.
   $sweep = 1; $since = int($1 / 1000) - 10 if (slurp("$dir/pid") || '') =~ /^1 \d+ (\d+)/;
-  end_all(); open(my $h, '>', "$dir/swept"); exit 0;
+  $child = group_left() unless $win; end_all(); open(my $h, '>', "$dir/swept"); exit 0;
 }
 my $me = $win ? slurp("/proc/$$/winpid") : $$; chomp $me;
 sysopen(my $claim, "$dir/pid", O_CREAT | O_EXCL | O_WRONLY) or exit 3;
@@ -133,6 +147,7 @@ pipe(my $r, my $w) or exit 4;
 $child = fork(); defined $child or finish(126, 'ended');
 if (!$child) {
   close $r; setsid(); $ENV{ENSEMBLE_RUN} = $mark;
+  if (!$win && open(my $h, '>', "$dir/group")) { print $h "$$\n"; close $h }
   open(STDIN, '<', '/dev/null'); open(STDOUT, '>&', $w); open(STDERR, '>&', $w); close $w;
   $SIG{$_} = 'DEFAULT' for qw(HUP INT TERM PIPE);
   if (!chdir $cwd) { syswrite STDERR, "The folder $cwd cannot be opened: $!\n"; POSIX::_exit(126) }

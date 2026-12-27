@@ -8,7 +8,9 @@ import { z } from 'zod'
 import type { Account, Chat } from '@shared/types'
 import { DUO_LIMITS, cleanPath, namesOf, plainRemote, readDuoCode, remoteLabel, safeRemote, solveAsk, type DuoCalls, type DuoCode, type DuoInfo, type DuoLook, type PartState } from '@shared/duo'
 import { cleanName, cleanText, searchNotes, wrapIncoming, wrapNotes, type ChatShared } from '@shared/rooms'
+import { realPath } from '../guard'
 import type { TeamTool } from '../providers/types'
+import { holds, samePlace } from '../safe/lies'
 import { readJson, uid, writeJson } from '../util'
 import { randomBytes } from 'node:crypto'
 import { Box, clear, git, projectAt, remoteTrouble } from './git'
@@ -112,8 +114,8 @@ export class Duo {
   about(chatId: string, file: string): string | null {
     const s = this.of(chatId)
     if (!s?.live) return null
-    const top = s.box.project?.top || s.s.folder
-    const rel = path.isAbsolute(file) ? path.relative(top, file) : file
+    // Git names the project by where it lies; the agent may name the file through a link or a short name (RUNNER~1).
+    const rel = path.isAbsolute(file) ? path.relative(realPath(s.box.project?.top || s.s.folder), realPath(file)) : file
     return rel.startsWith('..') ? null : s.about(rel)
   }
   private mark(s: Space): void {
@@ -146,7 +148,7 @@ export class Duo {
     const [no, p] = await Promise.all([this.gitTrouble(), projectAt(chat.cwd)])
     if (no) return { ok: false, why: no }
     if (!p) return { ok: false, why: 'This folder has no history yet (it is not a Git repository), so there is nothing two people could work on without overwriting each other. Ask your team to "put this project under Git", then come back.' }
-    if (path.resolve(p.top) === path.resolve(os.homedir())) return { ok: false, why: 'This chat works in your whole home folder. Open a chat in the project itself.' }
+    if (samePlace(realPath(p.top), realPath(os.homedir()))) return { ok: false, why: 'This chat works in your whole home folder. Open a chat in the project itself.' }
     const r = p.remote
     const name = path.basename(p.prefix || p.top)
     const probe = path.join(this.host.dataDir(), 'spaces', `look-${uid('x')}`)
@@ -183,8 +185,8 @@ export class Duo {
     if (had?.live) return had.info()
     const p = await projectAt(chat.cwd)
     if (!p) throw new Error((await this.look(chatId)).why || 'This folder is not under Git.')
-    if (path.resolve(p.top) === path.resolve(os.homedir())) throw new Error('This chat works in your whole home folder. Open a chat in the project itself.')
-    if ([...this.spaces.values()].some((s) => s.live && path.resolve(s.s.folder) === path.resolve(chat.cwd))) throw new Error('This folder is shared from another chat already. Go on there.')
+    if (samePlace(realPath(p.top), realPath(os.homedir()))) throw new Error('This chat works in your whole home folder. Open a chat in the project itself.')
+    if ([...this.spaces.values()].some((s) => s.live && samePlace(realPath(s.s.folder), realPath(chat.cwd)))) throw new Error('This folder is shared from another chat already. Go on there.')
     // Nothing goes to a remote before the person said yes to it for this project.
     if (!o.agreed) throw new Error('Say yes first to what Ensemble puts on the remote.')
     const name = cleanName(o.name || '', 80) || cleanName(path.basename(p.prefix || p.top), 80) || 'Shared project'
@@ -192,8 +194,7 @@ export class Duo {
     const own = !!o.folder
     if (o.folder) {
       if (!path.isAbsolute(o.folder) || !fs.existsSync(o.folder)) throw new Error('That folder cannot be opened.')
-      const inside = path.relative(p.top, path.resolve(o.folder))
-      if (!inside.startsWith('..') && !path.isAbsolute(inside)) throw new Error('Choose a folder outside the project, one you both can open.')
+      if (holds(realPath(p.top), realPath(o.folder))) throw new Error('Choose a folder outside the project, one you both can open.')
       url = path.join(o.folder, `${name.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+/, '') || 'project'}.ensemble.git`)
       if (!fs.existsSync(url) && !(await git(o.folder, ['init', '-q', '--bare', '--template=', `--object-format=${p.format}`, url])).ok) throw new Error('Nothing could be written in that folder.')
     } else {
