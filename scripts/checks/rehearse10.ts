@@ -58,10 +58,10 @@ export const really = (shell: 'sh' | 'ps', command: string, cwd: string): Promis
 })
 
 interface World { files: Map<string, string>; commits: Map<string, Map<string, string>>; rows: Map<string, Set<number>> }
-/** Where a project's history lies: `.git` in it, or a folder that is one. */
-const stores = (files: string[], at: string): string[] => {
+/** Where a project's history lies: `.git` in it, or a folder that is one. Not in the app's own folder: the rehearsal's copy is still being cleared away there. */
+const stores = (at: string): string[] => {
   const out: string[] = []
-  const go = (rel: string): void => { for (const e of fs.readdirSync(path.join(at, rel), { withFileTypes: true })) if (e.isDirectory()) { const r = rel ? `${rel}/${e.name}` : e.name; if (isGit(r)) out.push(r); else go(r) } }
+  const go = (rel: string): void => { for (const e of fs.readdirSync(path.join(at, rel), { withFileTypes: true })) if (e.isDirectory()) { const r = rel ? `${rel}/${e.name}` : e.name; if (r === 'app') continue; if (isGit(r)) out.push(r); else go(r) } }
   go('')
   return out
 }
@@ -69,7 +69,7 @@ async function look(at: string): Promise<World> {
   const own = (r: string): boolean => r === 'app'
   const files = picture(at, (r) => own(r) || isGit(r))
   const commits = new Map<string, Map<string, string>>()
-  for (const s of stores([], at)) {
+  for (const s of stores(at)) {
     const dir = path.join(at, s)
     // On the server only what a branch leads to counts; here everything that is still in the store.
     const list = s.endsWith('/.git')
