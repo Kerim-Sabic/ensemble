@@ -341,6 +341,10 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   await hub.stop(chat.id)
   await c.until('the join ends', () => !(hub.engine.join as Join)['busy'].size, 20_000)
   same('join: Stop in the middle of a check: the branch has not moved, and nothing goes on', [job().state, git(repo, 'rev-parse', job().result!.branch) === tip, Date.now() - t0 < 15_000], ['stopped', true, true])
+  // What was finished stays the person's to take, one by one, and it goes to their branch, not into the stopped job's.
+  const seen = await hub.worktreeReview(chat.id, 't1')
+  const merged = await hub.worktreeMerge(chat.id, 't1')
+  same('join: after Stop a finished part is merged into the person’s branch, where they see it', [seen?.base, seen?.files.map((f) => f.path), merged.ok, has(repo, 'part.txt'), git(repo, 'rev-parse', job().result!.branch) === tip], ['main', ['part.txt'], true, true, true])
 
   const plain = path.join(root, 'no-git')
   fs.mkdirSync(plain, { recursive: true })
