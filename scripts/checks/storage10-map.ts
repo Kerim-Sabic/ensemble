@@ -11,7 +11,7 @@ import { DiskMap, type MapHost } from '../../src/main/storage/map'
 import { windowsLister, type Ent } from '../../src/main/storage/lister'
 import { walk, type Root } from '../../src/main/storage/walk'
 import { folderIn, most, readRows } from '../../src/main/storage/writers'
-import { DAY, engine, link, MB, put, type Clocked } from './storage10-kit'
+import { DAY, engine, link, MB, put, unlink as unlinkOnly, type Clocked } from './storage10-kit'
 import type { Ctx } from './ctx'
 
 const win = process.platform === 'win32'
@@ -335,7 +335,7 @@ export async function own(c: Ctx): Promise<void> {
     fs.renameSync(path.join(y.home, 'Videos'), path.join(y.root, 'moved'))
     link(path.join(y.root, 'moved'), path.join(y.home, 'Videos'))
     check('one that now lies behind a link stays', /behind a link/.test((await y.map.trash(thirdId)).words) && /behind a link/.test((await y.map.moveTo(thirdId, y.d)).words) && !y.binned.length)
-    fs.rmdirSync(path.join(y.home, 'Videos'))
+    unlinkOnly(path.join(y.home, 'Videos'))
     fs.renameSync(path.join(y.root, 'moved'), path.join(y.home, 'Videos'))
     const trash = y.host.trash
     y.host.trash = async () => { throw new Error('too large') }
