@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Moon } from 'lucide-react'
-import type { Check, JobView } from '@shared/job'
+import type { Check, JobView, Waits } from '@shared/job'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { useNow } from '../auto/shared'
@@ -112,6 +112,16 @@ export function JobLine({ chatId }: { chatId: string }) {
 
 interface Row { title?: string; says?: string; buttons?: ReactNode; /** No frame: an offer, not news. */ quiet?: boolean }
 
+/**
+ * What it waits for and what ends that: the only place that words it. The chat's own sentence for this
+ * (chat.standing.wait.says, src/shared/standing.ts) goes in here as { says }.
+ */
+function waitWords(w: Waits, now: number): Pick<Row, 'title' | 'says'> {
+  if (w.on !== 'refill' && w.on !== 'outage') return { says: w.what }
+  const at = w.until && w.until > now ? `${w.on === 'refill' ? 'Goes on' : 'Next try'} at ${time(w.until)}.` : ''
+  return { title: w.on === 'refill' ? 'Waits for allowance.' : w.what, says: at }
+}
+
 function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void; leave(): void; take(): void; busy: boolean }): Row | null {
   const { act, busy } = o
   const button = (label: string, run: () => void, variant: 'soft' | 'ghost' | 'primary' = 'soft', kbd?: string): ReactNode => (
@@ -125,14 +135,11 @@ function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void;
     return { says: w.what, title: left ? `Going on in ${left} s.` : 'Going on.', buttons: <>{button('Not now', () => act(press(api.jobPause(job.id))), 'ghost')}{button('Go on now', () => act(press(api.jobResume(job.id))))}</> }
   }
   const other = w?.other && button(`Ask ${w.other.name} instead`, () => act(press(api.jobAskOther(job.id))))
-  if (job.state === 'waiting' && (w?.on === 'refill' || w?.on === 'outage')) {
-    const at = w.until && w.until > now ? ` ${w.on === 'refill' ? 'Goes on' : 'Next try'} at ${time(w.until)}.` : ''
-    return { title: w.on === 'refill' ? 'Waits for allowance.' : w.what, says: at.trim(), buttons: <>{back}{other}</> }
-  }
+  if (job.state === 'waiting' && (w?.on === 'refill' || w?.on === 'outage')) return { ...waitWords(w, now), buttons: <>{back}{other}</> }
   // A question or an OK stands in the chat itself; a line that says so again is one too many, unless they come back to it.
-  if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { title: 'Needs you.', says: w.what, buttons: <>{back}{other}</> }
+  if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { ...waitWords(w, now), title: 'Needs you.', buttons: <>{back}{other}</> }
   if (job.away && job.state === 'ready') return { title: 'Finished.', says: waitsFor(job).length ? 'A few things were left for you.' : undefined, buttons: button('Take it', o.take, 'primary', 'Alt+Enter') }
-  if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? w.what : 'You can leave. It goes on by itself.', buttons: back }
+  if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? waitWords(w, now).says : 'You can leave. It goes on by itself.', buttons: back }
   if (job.state === 'working' && now - job.createdAt > SHORT) return { quiet: true, buttons: button('Hand it over', o.leave, 'ghost') }
   return null
 }
