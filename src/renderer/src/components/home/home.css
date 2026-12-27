@@ -109,3 +109,12 @@
   .home-work .lv-tile, .home-works[data-n='1'] .lv-tile { height: 104px; }
   .home-step-main { min-height: 42px; }
 }
+
+/* Somebody else in a shared project: one quiet line. The dot says they are here now. */
+.home-here { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 18px; }
+.home-here button { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 28px; padding: 0 10px 0 8px; margin-left: -8px; border-radius: 8px; font-size: 13px; color: var(--ink-2); transition: background var(--quick), color var(--quick); }
+.home-here button:hover { background: var(--hover); color: var(--ink); }
+.home-here button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.home-here i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-4); }
+.home-here i[data-on] { background: var(--ok); }
+.home-here span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }

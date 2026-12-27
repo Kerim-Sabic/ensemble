@@ -35,6 +35,7 @@ import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
 import { HomeButtons } from '../buttons/HomeButtons'
+import { Here } from './Here'
 import { frontOf } from './front'
 import { About, Also, Lead } from './Lead'
 import { useThing, useThings } from './things'
@@ -594,6 +595,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
               </button>
             ))}</div>}
             <HomeButtons cwd={cwd} />
+            <Here />
           </div>
         )}
         {aside && (
@@ -610,14 +612,14 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
   if (two) {
     return (
       <>
-        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}<HomeButtons cwd={cwd} />{part.next}</>}</div>
+        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}<Here /><HomeButtons cwd={cwd} />{part.next}</>}</div>
         <div className="home-parts home-side" role="complementary" aria-label="At work and finished">{part.work}{part.done}</div>
       </>
     )
   }
   if (ways) return <div className="home-parts">{ways}</div>
-  if (!page.length && !elsewhere.length) return <HomeButtons cwd={cwd} />
-  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}<HomeButtons cwd={cwd} />{part.next}{part.done}</div>
+  if (!page.length && !elsewhere.length) return <><Here /><HomeButtons cwd={cwd} /></>
+  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}<Here /><HomeButtons cwd={cwd} />{part.next}{part.done}</div>
 }
 
 /** Whether the start page opens on what was made: from the first chat on. Before that it shows the ways to start. */

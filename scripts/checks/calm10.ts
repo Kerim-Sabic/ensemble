@@ -16,6 +16,7 @@ import { calmTitle } from '../../src/renderer/src/components/away/words'
 import { needRows } from '../../src/renderer/src/components/watches/words'
 import { needCount, needsPerson, wantDetail, wants, wantSignature, wantWords } from '../../src/renderer/src/lib/travel'
 import { headline } from '../../src/shared/away'
+import { hereWords } from '../../src/renderer/src/components/home/here-words'
 import type { OutboxView } from '../../src/shared/outbox'
 import type { Chat, Item, Repair } from '../../src/shared/types'
 import { endedWords, stillOpen } from '../../src/renderer/src/lib/stage'
@@ -320,6 +321,10 @@ export default async function calm10(c: Ctx): Promise<void> {
 
   // ───────────── the first version is never bare text ─────────────
   same('page: the style files of its own are known by name', stylesNamed('<link rel="stylesheet" href="pricing.css?v=2"><link href=\'css/a%20b.css\' rel=stylesheet><link rel="icon" href="x.png"><link rel="preload stylesheet" href="p.css"><link rel="stylesheet" href="https://a.example/x.css"><link rel="stylesheet" href="//a.example/y.css"><link rel="stylesheet" href="/top.css"><link rel="stylesheet">'), ['pricing.css', 'css/a b.css', 'p.css'])
+
+  // ───────────── the other person ─────────────
+  const shop = { projectId: 'p', role: 'member' as const, name: 'Shop', people: ['Ana', 'Ben', 'Cleo'], connected: true, space: true as const }
+  same('home: who is here and what they finished, in one line, and nothing where there is nothing', [hereWords({ ...shop, online: ['Ana'], arrived: 1 }), hereWords({ ...shop, online: ['Ana', 'Ben', 'Cleo'] }), hereWords({ ...shop, arrived: 3 }), hereWords(shop), hereWords({ ...shop, space: undefined, online: ['Ana'] })], ['Ana is here · 1 finished piece for you', 'Ana, Ben and 1 more are here', '3 finished pieces for you', null, null])
 
   // ───────────── three speeds of motion ─────────────
   const speeds = (await import(pathToFileURL(path.resolve('scripts/motion-speeds.mjs')).href)) as { SPEEDS: Record<string, number>; css(t: string): string; tsx(t: string): string; left(root: string): string[] }
