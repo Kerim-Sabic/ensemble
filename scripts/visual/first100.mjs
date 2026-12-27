@@ -1,5 +1,5 @@
 // The first start in the demo, walked as a person would, timed and counted: presses, words, seconds.
-//   node scripts/visual/first100.mjs [found] [new] [wrong] [looks] [trouble] [folder] [--nobuild]
+//   node scripts/visual/first100.mjs [found] [new] [wrong] [looks] [trouble] [folder] [keys] [--nobuild]
 // Pictures go to .shots/first100/. Nothing is signed in to and nothing is sent.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -59,6 +59,11 @@ walks.trouble = { env: {}, steps: [...start(1440, 900),
 walks.folder = { env: {}, blocked: true, steps: [...start(1440, 900),
   { js: "__type('Plan seven dinners for two people'); await __sl(150); __b(/^Make it/).click(); await __until(() => document.querySelector('.first-alert'), 15000); return 'no folder: ' + document.querySelector('.first-alert')?.innerText + " + kept, wait: 100 }, shot('trouble-folder'),
   { js: "window.__pickFolder(__S().env.home + '/ensemble-first100-none'); await __sl(300); return 'chosen: ' + document.querySelector('.first-go').innerText + ' | alert ' + !!document.querySelector('.first-alert')", wait: 100 }] }
+
+// The sentence outlives a window that is closed in the middle, and Enter is enough.
+walks.keys = { env: {}, steps: [...start(1040, 700),
+  { js: "__type('Make an invitation to my party'); await __sl(200); location.reload(); return 'loaded again'", wait: 3500 }, { js: PRE, wait: 100 },
+  { js: "const e = document.querySelector('.first textarea'); const behind = !document.querySelector('[inert]'); const had = e.value + ' | focus ' + (document.activeElement === e); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })); await __sl(200); const stays = !!__on() && !__b(/^Starting/); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); const gone = await __until(() => !__on(), 20000); return 'after closing: ' + had + ' | Shift+Enter stays ' + stays + ' | Enter starts ' + gone + ' | behind it could be reached: ' + behind", wait: 200 }] }
 
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'))
 const go = (name) => new Promise((done) => {
