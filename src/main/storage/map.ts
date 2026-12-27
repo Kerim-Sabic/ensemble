@@ -22,6 +22,11 @@ import { writer } from './writers'
 
 /** What this system calls it. */
 const BIN = process.platform === 'darwin' ? 'Trash' : 'recycle bin'
+/**
+ * Deleted, and the drive does not show it. A Mac takes a Time Machine snapshot every hour and keeps it for a day
+ * (support.apple.com/en-us/102154): what was deleted can still be in one, so nothing else has to be filling the drive.
+ */
+export const unseenWords = (bytes: number, mac = process.platform === 'darwin'): string => `${sizeWords(bytes)} is gone, but the drive does not show more room${mac ? ' yet: a Time Machine snapshot can hold it for up to a day, or something else is filling it.' : ': something else is filling it.'}`
 const MB = 1024 ** 2
 const GB = 1024 ** 3
 const DAY = 86_400_000
@@ -538,7 +543,7 @@ export class DiskMap {
     this.host.changed()
     if (!r.ok) return { ok: false, words: `${c.command[0]} could not finish: ${r.why}${shown > MB ? ` ${sizeWords(shown)} was freed.` : ''}` }
     if (gone > MB && shown < gone / 2 && c.inside) return { ok: true, words: `Docker gave up ${sizeWords(gone)}. It keeps that room for itself inside its own file, so the drive shows ${shown > MB ? `only ${sizeWords(shown)} more` : 'no more'} for now.` }
-    return { ok: true, words: shown > MB ? `Freed ${sizeWords(shown)}.` : gone > MB ? `${sizeWords(gone)} is gone, but the drive does not show more room: something else is filling it.` : 'There was nothing it could let go.' }
+    return { ok: true, words: shown > MB ? `Freed ${sizeWords(shown)}.` : gone > MB ? unseenWords(gone) : 'There was nothing it could let go.' }
   }
 
   /** What the person allowed for good, and what waited for a quiet moment. */
