@@ -206,7 +206,7 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   await until('both run', () => !!get(cut).pid && !!get(twice).pid && lines(path.join(work, 'twice.txt')) === 1, 15_000)
   // Windows ends what it knows to be below the keeper, and the shell's programs are not. Elsewhere only the keeper goes, so that something is left as well.
   for (const id of [cut, twice]) if (WIN) endTree(get(id).pid!); else process.kill(get(id).pid!, 'SIGKILL')
-  await until('both are noticed', () => over(s, cut) && over(s, twice), 20_000)
+  await until('both are noticed', () => over(s, cut) && over(s, twice), 90_000)
   same('runner: cut off means lost, and only what does no harm twice is started again by itself', [get(cut).state, s.runs['all'].get(cut)!.t, get(twice).state, get(twice).code, lines(path.join(work, 'twice.txt'))], ['lost', 1, 'ended', 0, 2])
   const on = lines(path.join(work, 'on.txt'))
   await wait(600)

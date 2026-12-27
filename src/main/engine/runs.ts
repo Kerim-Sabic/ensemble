@@ -633,7 +633,8 @@ export class Runs implements RunsPart {
         launch(dir, this.dir, shell, true).catch(() => { x.sweepAt = -Infinity })
       }
       const took = now() - x.sweepAt!
-      if (shell && (took < this.times.stop * 2 || (took < SWEEP_MS && sweeping(dir, this.times.stop * 2)))) return
+      // On a full computer it can take long to come at all: that is waited for. One that came and shows no sign is not.
+      if (shell && (took < this.times.stop * 2 || (took < SWEEP_MS && sweeping(dir, this.times.stop * 2) !== false))) return
       // Not certain that it is over: then never twice.
       x.run.again = false
     }

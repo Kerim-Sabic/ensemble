@@ -157,9 +157,9 @@ export async function isOurs(pid: number, born: number): Promise<boolean> {
 
 /** Whether what a killed keeper left running has been ended (launch with `sweep`). */
 export const swept = (dir: string): boolean => exists(path.join(dir, 'swept'))
-/** Whether somebody is still at that: on a computer where programs hang it can take long. */
-export const sweeping = (dir: string, within: number): boolean => {
-  try { return Date.now() - fs.statSync(path.join(dir, 'sweeping')).mtimeMs < within } catch { return false }
+/** Whether somebody is still at that: on a computer where programs hang it can take long. Undefined: nobody has come yet. */
+export const sweeping = (dir: string, within: number): boolean | undefined => {
+  try { return Date.now() - fs.statSync(path.join(dir, 'sweeping')).mtimeMs < within } catch { return undefined }
 }
 
 /** Asks the keeper to end it with everything it started. False: that could not even be written. */
