@@ -813,9 +813,11 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
     if (to) writing(to, w)
     return
   }
-  if (name === 'rsync' || name === 'robocopy') {
+  if (name === 'rsync' || name === 'robocopy' || name === 'xcopy') {
     const of = plain(args)
-    const to = name === 'rsync' ? of.at(-1) : of.filter((a) => !a.startsWith('/'))[1]
+    const to = name === 'rsync' ? of.at(-1) : of.filter((a) => !/^\/(?!\/)/.test(a))[1]
+    // Straight into a folder of another computer (\\\\name\\share).
+    if (to && !w.host && /^[\\/]{2}[^\\/?.]/.test(to)) w.touches?.(slash(to))
     const away = name === 'rsync' && to ? (/^rsync:\/\/(?:[^/@]+@)?([\w.-]+)/.exec(to) ?? /^(?:[^/\\@]+@)?([\w.-]{2,}):/.exec(to))?.[1] : null
     if (away && !LOCAL.test(away) && !(w.asked || '').toLowerCase().includes(away.toLowerCase())) for (const x of of.slice(0, -1)) sent(x, away, w, add)
     if (to && (low.some((a) => a.startsWith('--delete')) || low.includes('/mir') || low.includes('/purge'))) {

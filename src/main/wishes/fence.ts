@@ -7,15 +7,12 @@ import { changedBy } from '@shared/safe'
 import { beyond, fenceWords } from '@shared/wish-fence'
 import { onlyLooks } from '@shared/outbox'
 import type { BeforeCall } from '../providers/types'
-import { realPath } from '../guard'
+import { realPath, shareOf } from '../guard'
 import { here, holds, lies, tempFolders } from '../safe/lies'
 
 const isCommand = /^(?:Bash|PowerShell|Shell|exec_command|shell|local_shell|run_shell_command|run_terminal_cmd|run_terminal_command)$/i
 /** Commands that only look: they may look anywhere, also at the project itself. */
 const LOOKS = /^(?:cat|bat|type|get-content|gc|ls|dir|get-childitem|gci|head|tail|less|more|rg|grep|egrep|fgrep|select-string|sls|diff|fc|cmp|stat|file|wc|test|\[|test-path|resolve-path|realpath|basename|dirname|du|tree|find|fd|echo|printf|write-output|measure-object|sort|uniq|cut|jq)$/
-
-/** The name of another computer in front of a path ("//name/share/"); empty for a place on this one. Not even looked at: that alone would show it who is signed in here. */
-const away = (p: string): string => { const root = path.parse(path.resolve(p)).root.toLowerCase(); return /^[\\/]{2}/.test(root) ? root : '' }
 
 export interface Fence { copy: string; /** The project's own folder. */ project?: string; temp?: string[] }
 
@@ -27,7 +24,7 @@ export function fenced(call: BeforeCall, f: Fence): string | null {
   // The app made the copy as a folder. A link in its place leads somewhere else, and that is not the copy.
   try { if (fs.lstatSync(f.copy).isSymbolicLink()) return fenceWords('work in another folder that was put in the place of its copy') } catch { /* it is gone: the step fails by itself */ }
   const homes = [f.copy, ...(f.temp ?? tempFolders())].flatMap((d) => lies(d))
-  const near = (file: string): boolean => { const at = away(file); return !at || [f.copy, ...(f.project ? [f.project] : [])].some((d) => away(d) === at) }
+  const near = (file: string): boolean => { const at = shareOf(file); return !at || [f.copy, ...(f.project ? [f.project] : [])].some((d) => shareOf(d) === at) }
   const inside = (file: string): boolean => near(file) && homes.some((h) => holds(h, realPath(file)))
   const cwd = path.resolve(f.copy, call.cwd || '.')
   const edits = changedBy(call.tool, input)
