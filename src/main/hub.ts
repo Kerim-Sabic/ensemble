@@ -1078,6 +1078,7 @@ export class Hub implements SessionHost {
         return chat && a && !a.spawned?.gone && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) ? this.session(chat, a) : undefined
       },
       wants: (session) => this.wants(session, 'keep_button'),
+      remade: (chatId, file) => void this.results.remade(chatId, file).then(() => this.things.again(chatId)).catch(() => undefined),
       say: (title, body, chatId) => {
         if (this.host.isFocused()) this.emit({ type: 'toast', level: 'info', text: `${title}. ${body}` })
         else if (this.settings.notifications) this.host.notify(title, body, { chatId })
@@ -1231,6 +1232,7 @@ export class Hub implements SessionHost {
       },
       held: (chat) => this.points.open(chat.id),
       points: (chat) => this.points.next(chat),
+      rested: (chatId) => this.things.again(chatId),
       over: (session, title, body) => {
         this.clockwork.turnEnd(session, true)
         this.pace.turnEnd(session.chat, session.account.id, 'done', false)

@@ -195,7 +195,7 @@ export interface ButtonCard {
 export type ButtonAnswer = { ok: true; run: ButtonRun } | { ok: false; why: string }
 
 /** What the agent says once it has handed the steps over. It is about the button, never the result of the job. */
-export const HANDED_IN = /^\s*(?:Kept|Not kept|Stopped|It could not be kept as a button)\.?\s*$/i
+export const HANDED_IN = /^\s*(?:Kept|Not kept|Repaired|Not repaired|Stopped|It could not be kept as a button)\.?\s*$/i
 
 /** Words that say a job comes back: by the calendar, or as a kind of paper that is made again and again. */
 const AGAIN = /\b(?:week(?:ly|'s|s)?|month(?:ly|'s)?|daily|quarter(?:ly)?|year(?:ly)?|every|each time|again|last (?:week|month|quarter)|invoices?|reports?|release notes?|newsletter|minutes|time ?sheets?|statements?|export|january|february|march|april|june|july|august|september|october|november|december|w(?:oche|öchentlich)|monat(?:lich)?|rechnung|bericht|jede[nrs]?)\b/i

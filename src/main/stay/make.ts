@@ -69,6 +69,18 @@ export function read(f: string): string {
 /** Every file of the sources, for looking inside. */
 export const filesOf = (inputs: Record<string, string>): string[] => Object.values(inputs).flatMap((p) => (fs.statSync(p).isDirectory() ? filesUnder(p).map((f) => path.join(p, f)) : [p]))
 
+/** The same words in other clothes: a page has to look as it does now, too. */
+function unlikeLook(now: Taken, next: Taken): string | null {
+  if (!/\.html?$/i.test(now.rel)) return null
+  const bare = (f: string): string[] => {
+    const t = fs.readFileSync(f, 'utf8')
+    return [...t.matchAll(/<(style|script)\b[^>]*>([\s\S]*?)<\/\1>|<[a-z][^>]*>/gi)].map((m) => m[0].replace(/\s+/g, ' ').trim())
+  }
+  const [a, b] = [bare(now.at), bare(next.at)]
+  const i = a.findIndex((x, n) => x !== b[n])
+  return i < 0 && a.length === b.length ? null : `${now.rel} does not look as it does now. There: ${(a[i] || 'nothing more').slice(0, 300)} · with your steps: ${(b[i < 0 ? a.length : i] || 'nothing').slice(0, 300)}`
+}
+
 export async function prove(o: { plan: ButtonPlan; dir: string; inputs: Record<string, string>; now: Taken[]; tmp: string; signal: AbortSignal; reads: StaySource[]; unused: string[]; /** A repair: the source is another than the one the page was made from. */ mended: boolean; cwd: string }, host: RunHost): Promise<Tried> {
   const scripts = filesUnder(o.dir).filter((f) => f !== 'button.json').map((name) => ({ name, text: fs.readFileSync(path.join(o.dir, name), 'utf8') }))
   const all = scripts.map((s) => s.text).join('\n')
@@ -81,6 +93,8 @@ export async function prove(o: { plan: ButtonPlan; dir: string; inputs: Record<s
   if (!first.ok) return { ok: false, wrong: [first.broken ? `${first.why}\n${first.broken}` : `It handed over: ${first.why}`] }
   const unlike = differences(o.now, first.out, o.mended)
   if (o.mended ? unlike.some((x) => /text is missing|not there now/.test(x)) : unlike.length) return { ok: false, wrong: unlike }
+  const drawn = o.mended ? null : o.now.map((n) => unlikeLook(n, first.out.find((x) => x.rel.replace(/\\/g, '/').toLowerCase() === n.rel.replace(/\\/g, '/').toLowerCase())!)).find(Boolean)
+  if (drawn) return { ok: false, wrong: [drawn] }
   // The page the steps make, not the one the agent wrote: from now on this is the first one.
   const page = first.out.map((x) => read(x.at)).join('\n')
   let last: string[] = []

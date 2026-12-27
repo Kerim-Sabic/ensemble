@@ -11,7 +11,7 @@ import { carry, kindOf, lookAt, odd } from '../../src/main/stay/look'
 import { copy } from '../../src/main/stay/source'
 import { follows, writtenIn, zip } from '../../src/main/stay/trial'
 import { readXlsx } from '../../src/main/stay/xlsx'
-import { sourcesOf, stayDetail, stayLine, type StayCard } from '../../src/shared/stay'
+import { ofOneTime, sourcesOf, stayDetail, stayLine, type StayCard } from '../../src/shared/stay'
 import { numbersIn, visible } from '../../src/shared/button'
 import type { Ctx } from './ctx'
 
@@ -27,6 +27,7 @@ export async function rules({ check, same }: Ctx): Promise<void> {
   same('nothing outside, nothing hidden, no notes on how to work, not the page itself', from([['Read', { file_path: 'C:\\other\\orders.csv' }], ['Read', { file_path: '.env' }], ['Read', { file_path: 'README.md' }], ['Read', { file_path: 'page.html' }]]), [])
   same('without a source there is no offer', from([['Write', { file_path: 'page.html', content: 'Hello' }]], 'Make a page that says hello'), [])
 
+  same('the file of one week is a job for a button, one that goes on is not', ['sales/2026-w48.csv', 'hours-march.xlsx', 'KW 12.csv', 'orders.csv', 'days2.json', 'marketing.csv'].map((at) => ofOneTime({ id: 's1', kind: 'file', at })), [true, true, true, false, false, false])
   same('how a cell is written', ['12', '1,234.50', '1.234,50', '€ 3.20', '2026-12-27', '27.12.2026', 'Graz', '', 4].map(kindOf), ['whole', '1,234.50', '1.234,50', '1,234.50', 'date 2026-12-31', 'date 31.12.2026', 'words', 'blank', 'number'])
   const root = temp()
   let n = 0
@@ -130,7 +131,7 @@ export async function engine({ check, same, until }: Ctx): Promise<void> {
     await until('a page somebody worked on is no longer called current', () => now()!.state === 'stopped', 20_000)
     await change(orders(104), 'stopped', 'and stays so when the source changes')
     await until('told apart', () => /changed, but orders\.html was changed by hand/.test(now()!.why || ''), 20_000)
-    same('it is not written over', fs.readFileSync(page, 'utf8'), own)
+    same('it is not written over', [fs.readFileSync(page, 'utf8') === own, now()!.hand], [true, true])
     fs.rmSync(page)
     await until('gone, it is made again', () => fs.existsSync(page) && now()!.state === 'current' && total(), 20_000)
 
@@ -160,6 +161,16 @@ export async function engine({ check, same, until }: Ctx): Promise<void> {
     const mend = ordersSteps(true)
     const mended = await stay.take('c', 'a', mend.button, mend.files)!
     check('repaired steps make it current', !mended.isError && now()?.state === 'current' && total(), mended.text)
+    // The team gave the page another heading: kept again as it is now, by steps that know the heading.
+    const headed = fs.readFileSync(page, 'utf8').replace('cafés</h1>', 'week</h1>').replace('#6c8f4e', '#a04040')
+    fs.writeFileSync(page, headed)
+    await until('changed by the team: it says so', () => now()!.state === 'stopped' && !!now()!.hand, 20_000)
+    stay.repair(id)
+    const half = { ...mend, files: mend.files.map((f) => ({ ...f, text: f.text.replace('cafés</h1>', 'week</h1>') })) }
+    const pale = await stay.take('c', 'a', half.button, half.files)!
+    check('the same words in another colour are not the page as it is now', !!pale.isError && /does not look as it does now/.test(pale.text), pale.text)
+    const right = await stay.take('c', 'a', half.button, half.files.map((f) => ({ ...f, text: f.text.replace('#6c8f4e', '#a04040') })))!
+    same('with it, it is kept again and the change stays', [!!right.isError, now()!.state, now()!.hand, fs.readFileSync(page, 'utf8') === headed], [false, 'current', undefined, true])
     stay.remove(id)
     same('no longer kept: its steps are gone, the page stays', [fs.existsSync(path.join(data, 'stay', id)), fs.existsSync(page), stay.list()], [false, true, []])
 
@@ -215,8 +226,13 @@ export async function whole(c: Ctx): Promise<void> {
     chat.permission = 'auto'
     const items = () => hub.openChat(chat.id).items[lead.id] || []
     const ended = () => items().filter((i) => i.kind === 'turn')
+    // Looking the page over takes long on a loaded computer. Once it is over, the chat must not go on "taking shape".
+    const looks = hub.results.broken.bind(hub.results)
+    hub.results.broken = async (...a) => { await new Promise((r) => setTimeout(r, 2500)); return looks(...a) }
     hub.send({ chatId: chat.id, to: lead.id, text: ORDERS_REQUEST })
     await until('the page is made', () => ended().length === 1 && fs.existsSync(path.join(cwd, 'orders.html')), 60_000)
+    const state = () => (hub.things as unknown as { told: Map<string, string> }).told.get(chat.id)?.match(/"state":"(\w+)"/)?.[1]
+    await until('after the look the page is called ready, though nothing was wrong with it', () => state() === 'ready', 8_000)
     check('the demo knows the job', isOrders(ORDERS_REQUEST))
     const turn = ended()[0]
     const o = { chatId: chat.id, accountId: lead.id, turnId: turn.id, made: [path.join(cwd, 'orders.html')] }

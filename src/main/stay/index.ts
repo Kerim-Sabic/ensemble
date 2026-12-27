@@ -27,6 +27,8 @@ export interface StayHost {
   reach?(command: string, text: string, cwd: string): string | null
   room?(folder: string): Promise<string | undefined>
   get(url: string, signal: AbortSignal): Promise<{ status: number; type: string; body: Buffer }>
+  /** The results were made anew. */
+  remade?(card: StayCard): void
   /** Something that was true is not any more: one quiet word, where the person is not looking. */
   say?(card: StayCard): void
   /** How long after a change it waits for the next one, and how often it looks at files and addresses. For the checks. */
@@ -163,7 +165,7 @@ export class Stay {
 
   private async taken(m: Making, button: string, files: { name: string; text: string }[]): Promise<{ text: string; isError?: boolean }> {
     const k = this.all.get(m.id)!
-    const mended = !!k.plan
+    let mended = !!k.plan
     const trial = path.join(this.root, k.id, 'new')
     const again = (wrong: string[]): { text: string; isError: boolean } => {
       if (++m.tries < TRIES) return { text: `The app tried the steps. This does not hold yet:\n${wrong.slice(0, 12).map((w) => `- ${w}`).join('\n')}\n\nRepair it and call keep_button again (files: only those that change; the others are kept). Do not try them out; the app does.`, isError: true }
@@ -193,6 +195,8 @@ export class Stay {
         this.fail(k.id, got.why)
         return { text: `${got.why} Answer only: Not kept.`, isError: true }
       }
+      // Somebody worked on the page and the source is the same: the steps have to come to the page as it is now.
+      if (k.hand && k.reads.every((r) => got.from[r.id].print === k.from[r.id]?.print)) mended = false
       const now = k.made.map((rel) => ({ rel, at: path.join(k.cwd, rel) }))
       const lost = now.find((n) => !fs.existsSync(n.at))
       if (lost) return again([`${lost.rel} is not in the project any more.`])
@@ -210,7 +214,7 @@ export class Stay {
       this.begin()
       // Something may have changed while the steps were being written.
       this.soon(k.id)
-      return { text: `It repeats the result and follows a changed copy of the source, so it is kept up to date from now on. The app shows that to the user. Answer only: ${mended ? 'Repaired.' : 'Kept up to date.'}` }
+      return { text: `It repeats the result and follows a changed copy of the source, so it is kept up to date from now on. The app shows that to the user. Answer only: ${mended ? 'Repaired.' : 'Kept.'}` }
     } catch (e) {
       return again([(e as Error).message.split('\n')[0].slice(0, 300)])
     } finally {
@@ -255,6 +259,7 @@ export class Stay {
     }
     Object.assign(k, { from, asOf: at })
     delete k.why
+    delete k.hand
   }
 
   // ───────────── staying true ─────────────
@@ -325,10 +330,12 @@ export class Stay {
     const abort = new AbortController()
     this.busy.set(id, abort)
     const tmp = this.tmp(id)
-    const stop = (why: string): void => {
+    const stop = (why: string, hand = false): void => {
       if (!this.all.has(id) || abort.signal.aborted) return
       const news = k.why !== why
       k.why = why
+      if (hand) k.hand = true
+      else delete k.hand
       this.set(k, { state: 'stopped' }, news)
       if (news) this.host.say?.(this.card(k))
     }
@@ -343,8 +350,9 @@ export class Stay {
       const whole = k.made.every((m) => fs.existsSync(path.join(k.cwd, m)))
       const hand = whole && k.made.find((m) => hashOf(path.join(k.cwd, m)) !== k.left[m])
       const same = k.reads.every((r) => got.from[r.id].print === k.from[r.id]?.print)
-      if (hand) return stop(same ? `${baseOf(hand)} was changed by hand or by the team since, so it is left as it is.` : `${k.reads.map(sourceWords).join(' or ')} changed, but ${baseOf(hand)} was changed by hand or by the team too, so it is left as it is.`)
+      if (hand) return stop(same ? `${baseOf(hand)} was changed by hand or by the team since, so it is left as it is.` : `${k.reads.map(sourceWords).join(' or ')} changed, but ${baseOf(hand)} was changed by hand or by the team too, so it is left as it is.`, true)
       if (same && whole) {
+        delete k.hand
         delete k.why
         return this.set(k, { state: 'current' }, true)
       }
@@ -363,11 +371,12 @@ export class Stay {
       const lacks = unheld(k.anchors, filesOf(got.inputs), page)
       if (lacks) return stop(lacks)
       // Someone may have opened and saved it in the meantime.
-      if (whole && k.made.some((m) => hashOf(path.join(k.cwd, m)) !== k.left[m])) return stop(`${baseOf(k.made[0])} was changed by hand or by the team since, so it is left as it is.`)
+      if (whole && k.made.some((m) => hashOf(path.join(k.cwd, m)) !== k.left[m])) return stop(`${baseOf(k.made[0])} was changed by hand or by the team since, so it is left as it is.`, true)
       this.put(k, r.out, Object.fromEntries(Object.entries(got.from).map(([s, f]) => [s, { ...f, look: carry(k.from[s]?.look, f.look) }])), at)
       for (const m of k.made) this.stamps.set(`${id}/${path.join(k.cwd, m)}`, stamp(path.join(k.cwd, m)))
       k.times++
       this.set(k, { state: 'current' }, true)
+      this.host.remade?.(this.card(k))
     } catch (e) {
       stop(`It could not be made anew: ${(e as Error).message.split('\n')[0].slice(0, 200)}`)
     } finally {

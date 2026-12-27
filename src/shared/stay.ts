@@ -31,6 +31,8 @@ export interface StayCard {
   lookedAt?: number
   /** Why the last good one stays, in one sentence. */
   why?: string
+  /** It is not the source: somebody has worked on the result itself since. */
+  hand?: boolean
   /** Its agent is at the repair. */
   repairing?: boolean
   /** Made anew so many times by itself. */
@@ -75,6 +77,10 @@ export function stayDetail(c: StayCard, now: number): string {
   const away = c.reads.some((r) => r.kind === 'address')
   return `Made from ${from}. When that changes, it is made anew by itself${c.times ? ` (${c.times} ${c.times === 1 ? 'time' : 'times'} so far)` : ''}.${away && c.lookedAt ? ` Last looked at ${timeWords(c.lookedAt, now)}, every half hour while Ensemble is open.` : ''}`
 }
+
+/** "sales/2026-w48.csv", "hours-march.xlsx": the file of one time, not one that goes on growing. */
+export const ofOneTime = (s: StaySource): boolean =>
+  s.kind === 'file' && /(?<!\d)(?:19|20)\d\d(?!\d)|(?<![\p{L}\d])(?:kw|w|q|week|woche)[-_ ]?\d{1,2}(?![\p{L}\d])|(?<!\p{L})(?:jan(?:uary|uar)?|feb(?:ruary|ruar)?|mar(?:ch)?|märz|apr(?:il)?|may|mai|june?|juni|july?|juli|aug(?:ust)?|sep(?:t|tember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?)(?!\p{L})/iu.test(baseOf(s.at))
 
 const DATA = /\.(?:csv|tsv|json|xlsx|txt|md|log|xml|ya?ml)$/i
 /** What can be made again and stays the same kind of thing. */

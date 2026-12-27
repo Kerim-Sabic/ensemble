@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { HubEvent, Item } from '@shared/types'
-import { baseOf, PAGE, sourcesOf, type StaySource } from '../../shared/stay'
+import { baseOf, ofOneTime, PAGE, sourcesOf, type StaySource } from '../../shared/stay'
 import type { ButtonsHost } from '../buttons'
 import type { AgentSession } from '../session'
 import type { StayHost } from './index'
@@ -14,6 +14,8 @@ interface Needs {
   session(chatId: string, agentId: string): AgentSession | undefined
   wants(session: AgentSession): void
   ended(chatId: string, agentId: string, said: string): void
+  /** A result stands there anew: its picture and its rows are the old ones. */
+  remade(chatId: string, file: string): void
   say(title: string, body: string, chatId: string): void
 }
 
@@ -47,6 +49,7 @@ export function stayHost(n: Needs): StayHost {
     reach: kept.reach,
     room: kept.room,
     get,
+    remade: (c) => { for (const m of c.made) n.remade(c.chatId, path.join(c.cwd, m)) },
     say: (c) => n.say(`${baseOf(c.made[0])} is not up to date any more`, `${c.why} The last good one stays.`, c.chatId),
   }
 }
@@ -77,5 +80,6 @@ export function stayFrom(items: Item[], turnId: string, cwd: string, made: strin
   if (!pages.length || pages.length > 4) return null
   const steps = items.filter((i) => i.kind === 'tool' && i.ts >= (asked?.ts || 0) && i.ts <= end.ts + 5000).map((i) => (i.kind === 'tool' ? { name: i.name, input: i.input } : { name: '', input: null }))
   const reads = sourcesOf(steps, asked?.kind === 'user' ? asked.text : '', cwd, mine, kindIn(cwd, asked?.ts || 0, end.ts))
-  return reads.length ? { reads, made: pages } : null
+  // Named for one week or month, it stays as it is, and the next is another file: that is a job for a button.
+  return reads.length && !reads.some(ofOneTime) ? { reads, made: pages } : null
 }
