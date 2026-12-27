@@ -35,9 +35,15 @@ export async function findFinds({ check, same, pause }: Ctx): Promise<void> {
   const tmp = temp(), w = makeWorld(path.join(tmp, 'world'), { messages: 1200, things: 200, chats: 60 })
   fs.mkdirSync(path.join(w.dir, 'cortex'), { recursive: true })
   const chat = w.chats[0], file = findWorkerFile()
+  // A chat from before there was a list of what was made: only its rows know of the picture.
+  const old = path.join(w.dir, 'chats', 'old1'), pic = path.join(tmp, 'lighthouse-poster.png')
+  fs.mkdirSync(old, { recursive: true })
+  fs.writeFileSync(pic, 'x')
+  fs.writeFileSync(path.join(old, 'lead.json'), JSON.stringify([{ id: 'o1', kind: 'user', ts: NOW - 300 * 86_400_000, text: 'Draw it for the wall.' }, { id: 'o2', kind: 'tool', name: 'Write', input: { file_path: pic }, output: 'ok', status: 'done', ts: NOW - 300 * 86_400_000 + 1000 }]))
   const index = new ChatIndex(path.join(w.dir, 'cortex'))
   await index.syncFiles(path.join(w.dir, 'chats'))
   let chats = w.chats.map((c) => ({ id: c.id, title: c.title, cwd: c.cwd, at: c.updatedAt, snippet: c.snippet }))
+  chats.push({ id: 'old1', title: 'Drawing', cwd: tmp, at: NOW - 300 * 86_400_000, snippet: '' })
   let papers: string | null = w.papers, calls = 0
   const read: string[] = []
   const host = (over: Partial<DeskHost> = {}): DeskHost => ({
@@ -72,8 +78,12 @@ export async function findFinds({ check, same, pause }: Ctx): Promise<void> {
     check('find10: a message leads to its row', !!word?.chatId && !!word.accountId && !!word.itemId && word.user === true, JSON.stringify(word))
     const set = (await all('dark mode')).find((h) => h.kind === 'set')
     check('find10: a setting leads to its row', !!set && !!settingOf(set.title), JSON.stringify(set))
-    same('find10: signs and nonsense find nothing and break nothing', [await keys('"* OR ('), await keys('qqqzzzxx'), await keys('   ')].map((x) => x.length), [0, 0, 0])
+    same('find10: signs and nonsense find nothing and break nothing', [await keys('"* ( ) -'), await keys('qqqzzzxx'), await keys('   ')].map((x) => x.length), [0, 0, 0])
+    check('find10: words that mean something to the index mean nothing here', Array.isArray(await keys('"* OR ( NEAR/3 AND NOT flyer')))
     same('find10: a very long text is no trouble', Array.isArray(await keys('flyer '.repeat(2000))), true)
+
+    const lit = (await all('lighthouse poster')).find((h) => h.kind === 'made')
+    check('find10: what was made before things were listed is found too, and what was read is kept', lit?.path === pic && !lit.shownId && fs.existsSync(path.join(w.dir, 'cortex', 'made-before.json')), JSON.stringify(lit))
 
     // Fast typing: only the newest letter is answered, and it is.
     const fast = await Promise.all(['b', 'bl', 'blu', 'blue', 'blue f', 'blue flyer'].map((q) => desk.ask(q)))
