@@ -277,31 +277,36 @@ export default async function checks(c: Ctx): Promise<void> {
     await B.dispose()
 
     // Permission request and answer, question and answer.
-    const ask = session.askPermission({ toolName: 'Bash', title: '', input: { command: 'npm test' }, canRemember: false, signal: new AbortController().signal })
-    const permRow = (): Item | undefined => mine(A).find((i) => i.kind === 'permission')
+    // In a chat of their own: a reply that ends takes its open requests with it, and here the team is still reporting.
+    const quiet = A.createChat({ cwd: c.work })
+    const asker = A['session'](quiet, lead) as typeof session
+    const asked = (h: Hub): Item[] => h.openChat(quiet.id).items[lead.id] || []
+    await c.pause(700) // the chat list
+    const ask = asker.askPermission({ toolName: 'Bash', title: '', input: { command: 'npm test' }, canRemember: false, signal: new AbortController().signal })
+    const permRow = (): Item | undefined => asked(A).find((i) => i.kind === 'permission')
     await poll('the permission card', () => !!permRow(), 2000)
-    await onDisk(session)
+    await onDisk(asker)
     B = await crashed()
-    c.check('a request for permission is on disk at once', mine(B).some((i) => i.kind === 'permission'))
+    c.check('a request for permission is on disk at once', asked(B).some((i) => i.kind === 'permission'))
     await B.dispose()
     A.respondPermission((permRow() as { requestId: string }).requestId, 'allow')
     await ask
-    await onDisk(session)
+    await onDisk(asker)
     B = await crashed()
-    c.same('and so is its answer', (mine(B).find((i) => i.kind === 'permission') as { status?: string } | undefined)?.status, 'allowed')
+    c.same('and so is its answer', (asked(B).find((i) => i.kind === 'permission') as { status?: string } | undefined)?.status, 'allowed')
     await B.dispose()
-    const q = session.askQuestion([{ question: 'Which plan?', options: [{ label: 'Team' }, { label: 'Scale' }] }], new AbortController().signal)
-    const qRow = (): Item | undefined => mine(A).find((i) => i.kind === 'question')
+    const q = asker.askQuestion([{ question: 'Which plan?', options: [{ label: 'Team' }, { label: 'Scale' }] }], new AbortController().signal)
+    const qRow = (): Item | undefined => asked(A).find((i) => i.kind === 'question')
     await poll('the question card', () => !!qRow(), 2000)
-    await onDisk(session)
+    await onDisk(asker)
     B = await crashed()
-    c.check('a question to the person is on disk at once', mine(B).some((i) => i.kind === 'question'))
+    c.check('a question to the person is on disk at once', asked(B).some((i) => i.kind === 'question'))
     await B.dispose()
     A.respondQuestion((qRow() as { requestId: string }).requestId, { 'Which plan?': 'Team' })
     await q
-    await onDisk(session)
+    await onDisk(asker)
     B = await crashed()
-    c.same('and so is the answer', (mine(B).find((i) => i.kind === 'question') as { status?: string } | undefined)?.status, 'answered')
+    c.same('and so is the answer', (asked(B).find((i) => i.kind === 'question') as { status?: string } | undefined)?.status, 'answered')
     await B.dispose()
 
     // A goal's row and a loop's row.
