@@ -8,7 +8,7 @@ import { Menu, MenuItem, Spinner } from '@/components/ui'
 import { cn } from '@/lib/util'
 import { agentKey, isBusy, leadOf, useStore, type State } from '@/store'
 import { chatIndex, citesOf, everyone, haveChecked, nameIn, takeWanted, uiEvents, webCount, type Numbered } from './cites'
-import { about, openPage, Passage, QUIET, SiteLetter } from './SourceMark'
+import { about, openPage, Passage, QUIET } from './SourceMark'
 
 /** What is being read this moment, and whether anyone is at work: both decide which of the two pictures shows. */
 const reading = (s: State, chatId: string): number => {
@@ -70,7 +70,6 @@ function Short({ list, name }: { list: WebSource[]; name(id: string): string }) 
     <ul className="grid gap-x-6 @3xl:grid-cols-2">
       {list.map((s) => (
         <li key={s.key} className="flex min-w-0 items-start gap-2.5 py-1.5">
-          <SiteLetter site={s.site} className="mt-px" />
           <div className="min-w-0">
             <Title url={s.url} className="line-clamp-1 text-[13px] text-ink">{titleOf(s, s.key)}</Title>
             <div className="truncate text-[11.5px] text-ink-3">{s.site} · {standingText(s, name)}</div>
@@ -93,7 +92,6 @@ function Reference({ cite, chatId, name, unnamed }: { cite: Numbered; chatId: st
       <div className="min-w-0">
         <Title url={s?.url || cite.url} className="text-[14px] leading-[1.4] font-semibold text-ink">{title}</Title>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-3">
-          <SiteLetter site={cite.site} />
           <span className="max-w-full truncate">{cite.site}</span>
           {s?.date && <span>· {s.date}</span>}
           <span aria-hidden>·</span>
@@ -125,7 +123,6 @@ function PageRow({ step, index }: { step: Step; index: ChatSources }) {
   const url = s?.url || `https://${step.key!.split('~')[0]}`
   return (
     <li data-page={step.running ? 'reading' : step.failed ? 'failed' : 'read'} className="flex min-w-0 items-start gap-2.5 py-1.5">
-      <SiteLetter site={siteOfKey(s, step.key!)} className="mt-px" />
       <div className="min-w-0 flex-1">
         <Title url={url} className={cn('line-clamp-2 text-[13px] leading-[1.4]', step.failed ? 'text-ink-3' : 'text-ink')}>{titleOf(s, step.key!)}</Title>
         <div className="truncate text-[11.5px] text-ink-3">{siteOfKey(s, step.key!)}</div>

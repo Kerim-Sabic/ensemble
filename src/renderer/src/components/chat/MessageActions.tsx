@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Pencil, X } from 'lucide-react'
+import { cleanAnswer } from '@shared/details'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { IconButton } from '../ui'
@@ -35,7 +36,7 @@ async function copyText(text: string): Promise<boolean> {
  * Copies `text`. Once it is on the clipboard the icon turns into a check and the tip says
  * "Copied"; if it could not be copied, it says so instead.
  */
-export function CopyButton({ text, className, side = 'top' }: { text: string; className?: string; side?: 'top' | 'bottom' | 'left' | 'right' }) {
+export function CopyButton({ text, className, side = 'top', clean }: { text: string; className?: string; side?: 'top' | 'bottom' | 'left' | 'right'; /** An agent's answer: copied ready to send, without the team's own notes and marks. */ clean?: boolean }) {
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')
   const toast = useStore((s) => s.toast)
   const t = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -45,7 +46,7 @@ export function CopyButton({ text, className, side = 'top' }: { text: string; cl
       label={state === 'done' ? 'Copied' : state === 'failed' ? 'Could not copy' : 'Copy'}
       side={side}
       onClick={() => {
-        void copyText(text.trim()).then((ok) => {
+        void copyText(clean ? cleanAnswer(text) : text.trim()).then((ok) => {
           setState(ok ? 'done' : 'failed')
           if (!ok) toast('Could not copy. Click into the window and try again.', 'warn')
           clearTimeout(t.current)

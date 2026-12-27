@@ -72,9 +72,11 @@ export function UpdateCard() {
       <Bar percent={view.percent} />
       {view.detail && <p className="mt-1.5 leading-snug text-ink-3">{view.detail}</p>}
       {view.actions.length > 0 && (
-        <div className="mt-2 flex flex-wrap items-center gap-1">
+        <div className={cn('mt-2 flex flex-wrap items-center gap-1', view.actions[0] === 'quiet' && '[&>div+button]:-ml-2')}>
+          {/* The long first choice has a line of its own, the others stand under it with their words in line. */}
+          {view.actions[0] === 'quiet' && <div className="basis-full"><Button size="sm" variant="primary" onClick={() => run('quiet')}>{labelOf('quiet')}</Button></div>}
           {view.actions.map((a, i) =>
-            a === 'releases' ? (
+            a === 'quiet' ? null : a === 'releases' ? (
               <button key={a} onClick={() => run(a)} className="ml-auto flex items-center gap-0.5 rounded px-1 text-[11.5px] text-ink-3 hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
                 {view.tone === 'problem' ? 'Download page' : 'What’s new'} <ArrowUpRight className="size-3" />
               </button>

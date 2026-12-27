@@ -47,7 +47,7 @@ const Turn = memo(function Turn({ chatId, turn, leadId, first }: { chatId: strin
             </button>
           ))}
           {!answered && <button type="button" onClick={() => void askSide(chatId, turn.question)} className={act}><RotateCw className="size-3.5" strokeWidth={2} />Ask again</button>}
-          {answered && <CopyButton text={turn.answer} className="size-7" />}
+          {answered && <CopyButton text={turn.answer} className="size-7" clean />}
           <span className="tabular min-w-0 truncate px-1 text-ink-4 opacity-0 transition-opacity group-focus-within/turn:opacity-100 group-hover/turn:opacity-100">{source}</span>
         </div>
       )}

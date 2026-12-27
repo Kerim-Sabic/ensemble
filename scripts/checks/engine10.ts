@@ -537,6 +537,7 @@ async function hooks(c: Ctx): Promise<void> {
   const lead = hub['lead'](chat)!
   const [x, y] = hub.accounts.accounts.filter((a) => a.enabled && a.id !== lead.id && a.provider !== 'gemini' && a.provider !== 'operator')
   let tools: TeamTool[] = []
+  hub.engine.use({ runs: undefined })
   tools = hub.engine.tools(hub['session'](chat, lead))
   same('engine: a tool whose part is not there is not offered', tools.map((t) => t.name), [])
   // Stand-ins for the parts behind them, which are built by others.
