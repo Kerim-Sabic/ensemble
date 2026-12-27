@@ -6,7 +6,7 @@ import path from 'node:path'
 import { crc32, deflateSync, inflateSync } from 'node:zlib'
 import { Pictures, pngSize, smaller } from '../../src/main/saver/pictures'
 import { Disk, parted } from '../../src/main/disk'
-import { easyStart, outgrown, startsPay } from '../../src/shared/lead-model'
+import { careNote, easyStart, outgrown, startsPay } from '../../src/shared/lead-model'
 import { tierOfModel } from '../../src/shared/budget'
 import type { Account, Chat } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -51,6 +51,8 @@ export default async function lead100(c: Ctx): Promise<void> {
     check(`lead100: steps up: ${t.slice(0, 40)}`, !!outgrown(t), outgrown(t))
   const past = (n: number, fell: number): Any[] => Array.from({ length: n }, (_, i) => ({ createdAt: i, leadOn: { on: i < fell ? 'up' : 'mid', why: 'x', ...(i < fell ? { fell: true } : {}) } }))
   same('lead100: where such chats keep falling short, none starts lower any more', [startsPay([]), startsPay(past(20, 4)), startsPay(past(20, 6)), startsPay(past(20, 7)), startsPay(past(5, 5))], [true, true, true, false, false])
+
+  same('lead100: only a chat that starts lower is told what to look at once more, and a plain question is not', [undefined, { on: 'up', why: 'x' }, { on: 'mid', why: 'a plain question' }, { on: 'mid', why: 'a fault a test shows' }].map((x) => !!careNote(x as Any)), [false, false, false, true])
 
   // ───────────── in the hub ─────────────
   const { hub } = await c.freshHub('lead100')

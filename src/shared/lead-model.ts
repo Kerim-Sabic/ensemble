@@ -58,6 +58,22 @@ export function outgrown(text: string, p: TaskProfile = taskProfile(text)): stri
   return null
 }
 
+/**
+ * What goes with the first message of such a chat, once. Its results were right, but a blind judge liked the strong model's
+ * better for what they said beside: which of the person's own entries it touches, what looks alike, each way in tried.
+ * With the message and not in the briefing: another briefing after a step up would be sent whole.
+ */
+const CARE = `<way-of-working mode="auto">
+Before you answer, look at the result once as the person who asked for it will:
+- The answer comes first, in plain words, with the figures that show it. Each thing is said once.
+- Say briefly what in their own files or data they would want to know and did not ask: an entry this affects and by how much, two entries that may be the same thing, what speaks against another explanation, what is not certain or not committed. Only what you have seen there.
+- What you changed is tried in every way it can be used, with a test for each where the project has tests.
+If something is theirs to decide, end with it.
+</way-of-working>
+
+`
+export const careNote = (on: LeadStart | undefined): string => (on?.on === 'mid' && on.why !== 'a plain question' ? CARE : '')
+
 /** How many of the latest chats that started lower are looked at, and how many may have fallen short. */
 const LAST = 20, ENOUGH = 5, SHARE = 0.3
 /** Chats started lower keep falling short on this computer: they start on the usual model again until older ones have gone out of view. */
