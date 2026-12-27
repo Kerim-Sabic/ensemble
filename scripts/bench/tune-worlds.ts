@@ -38,6 +38,15 @@ export const KINDS = [
   { name: 'changing half-way', off: 0.1, blind: 0.1, jobs: 120, turn: 60 },
   { name: 'very few jobs', off: 0.1, blind: 0.1, jobs: 8 },
 ] as const
+/**
+ * Worlds drawn at random, close calls among them, so that nothing is fitted to the six above. Fixed before the learner was
+ * changed for the first time. Bars: at no job more than 3 % above the standard on average, and below it at the end.
+ */
+export function drawn(r: () => number, standard: World['standard']): World {
+  const split = r() - 0.5, bad = r() * 0.6, catches = 0.4 + r() * 0.5, share = 0.1 + r() * 0.3
+  const checked = share < REDO * bad * catches / (1 + REDO * bad)
+  return { name: `drawn, ${standard}`, standard, split, bad, catches, share, best: standard === 'split' ? (split < 0 ? 'split' : 'alone') : checked ? 'checked' : 'alone', then: '' }
+}
 /** Effort, which leaves nothing to measure inside a job: only results, and the clock and the allowance of unlike jobs. */
 export const EFFORT = [
   { name: 'less effort is enough', usual: { cost: 1, bad: 0.05 }, other: { cost: 0.65, bad: 0.05 }, best: 'other' },
