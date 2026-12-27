@@ -237,6 +237,10 @@ export default async function checks(c: Ctx): Promise<void> {
     const no = await step('Bash', { command: `rm -rf "${inShell(beside)}"` })
     const repeat = await step('Bash', { command: `rm -rf "${inShell(beside)}"` })
     same('step: everyday work asks nothing; what reaches far asks once with one sentence, to the person alone', [fine, !!no?.no, !!repeat?.no, asks.length, asks[0]?.personOnly, /^Claude wants to run a command that would delete .*outside this chat’s folder$/.test(asks[0]?.title || '')], [null, true, true, 1, true, true])
+    const own = await step('Bash', { command: `cd "${inShell(path.join(data, 'outside', 'shop', 'a1'))}"; rm -rf png; mkdir png` })
+    const far = await step('Bash', { command: `rm -rf "${inShell(path.join(data, 'outside', 'garden'))}"` })
+    same('step: an agent clears the scratch folder the app gave it without a word, and not the one of another chat', [own, !!far?.no], [null, true])
+    asks.length = 1
     answer = 'allow'
     const yes = await step('Bash', { command: `rm "${inShell(path.join(beside, 'letter.txt'))}"` })
     fs.rmSync(path.join(beside, 'letter.txt'))
