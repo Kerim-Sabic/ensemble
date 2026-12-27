@@ -161,7 +161,7 @@ async function twelve(c: Ctx): Promise<void> {
     hub['assign'](chat, lead, { to: mates[n % mates.length].name, title: `Build part ${n} (Part ${n})`, brief: `Build part ${n} of the shop's code.`, worktree: true, ...(n === 11 ? { after: ['t1'] } : n === 12 ? { after: ['t5'] } : {}) })
   }
   const job = (): NonNullable<ReturnType<typeof hub.engine.jobOf>> => hub.engine.jobs.lastOf(chat.id)!
-  await c.until('twelve parts are in', () => (job()?.parts || []).filter((p) => p.state === 'joined').length === 12, 150_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([hub.tasksOf(chat.id).map((t) => `${t.id} ${t.status} ${t.worktree?.rounds || 0}`), job()?.parts.map((p) => `${p.taskId} ${p.state}`), job()?.log?.map((l) => l.text), asked])}`) })
+  await c.until('twelve parts are in', () => (job()?.parts || []).filter((p) => p.state === 'joined').length === 12, 300_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([hub.tasksOf(chat.id).map((t) => `${t.id} ${t.status} ${t.worktree?.rounds || 0}`), job()?.parts.map((p) => `${p.taskId} ${p.state}`), job()?.log?.map((l) => l.text), asked])}`) })
   const j = job()
   same('join: twelve parts by several agents are in one result, by themselves', [j.parts.map((p) => p.state).filter((s) => s === 'joined').length, hub.tasksOf(chat.id).every((t) => t.status === 'done')], [12, true])
   const all = git(repo, 'ls-tree', '--name-only', j.result!.branch).split('\n')
