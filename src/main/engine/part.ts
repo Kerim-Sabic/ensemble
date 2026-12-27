@@ -1,3 +1,4 @@
+import type { JoinedFile } from '@shared/joins'
 import type { Aside, Check, Job, JobCall, JobReply, Rights, RoomView, Run, RunCall, RunsCall, RunView } from '@shared/job'
 import type { Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
@@ -119,6 +120,8 @@ export interface EngineHost {
   bringIn(chat: Pick<Chat, 'id' | 'cwd'>, about: { task: string; agent: string }, work: () => Promise<string[] | null>): Promise<string[] | null>
   /** Alone in the project a folder belongs to (src/main/folder-line.ts). */
   alone<T>(dir: string, who: string, work: () => Promise<T>): Promise<T>
+  /** The app joined two changes in one place by itself: kept to look at. Answers with what it is known by. */
+  joins?(chatId: string, files: JoinedFile[]): string | undefined
   /** Whether what this task brought in since then is a moment in the line of time. */
   noted(chatId: string, task: string, since: number): Promise<boolean>
   /** Tasks of this chat may work in copies: not switched off, and somebody watches. */

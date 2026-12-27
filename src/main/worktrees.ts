@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Met } from './joins'
+import type { JoinedFile } from '@shared/joins'
 import type { ChangedFile, TaskWorktree, WorktreeCommit, WorktreeReview } from '@shared/types'
 
 // Each coding task gets a git worktree of its own: a second checkout of the same repository on a
@@ -177,11 +179,18 @@ async function changedFiles(wt: TaskWorktree, since: string): Promise<ChangedFil
   return [...files.values()].sort((a, b) => a.path.localeCompare(b.path))
 }
 
+/** What two branches make together, where the app joins what Git leaves to a person (src/main/joins). */
+export async function met(repo: string, ours: string, theirs: string): Promise<Met | null> {
+  const { meet, gitAt } = await import('./joins')
+  return meet(gitAt(repo), ours, theirs)
+}
+
 /** Whether merging now would conflict, by asking git to merge in memory. Null when git cannot say. */
 export async function conflictsOf(wt: TaskWorktree): Promise<string[] | null> {
   const r = await runGit(wt.repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', wt.base, wt.branch])
   if (r.code === 0) return []
   if (r.code !== 1) return null
+  if ((await met(wt.repo, wt.base, wt.branch))?.is === 'joined') return []
   return r.out
     .split('\n')
     .slice(1)
@@ -251,7 +260,7 @@ export async function commitLeftovers(wt: TaskWorktree, message: string): Promis
   return r.ok
 }
 
-export type MergeResult = { ok: true; sha: string; how: 'checkout' | 'ref' } | { ok: false; conflicts?: string[]; error: string }
+export type MergeResult = { ok: true; sha: string; how: 'checkout' | 'ref'; joined?: JoinedFile[] } | { ok: false; conflicts?: string[]; error: string }
 
 /** The worktree (if any) that has a branch checked out: a branch is merged into where it lives. */
 async function checkedOutAt(root: string, branch: string): Promise<string | null> {
@@ -272,31 +281,32 @@ async function checkedOutAt(root: string, branch: string): Promise<string | null
  */
 export async function mergeWorktree(wt: TaskWorktree, message: string): Promise<MergeResult> {
   await commitLeftovers(wt, `${message} (work left uncommitted)`)
-  const conflicts = await conflictsOf(wt)
-  if (conflicts === null) return { ok: false, error: 'It could not be checked whether this clashes with your project.' }
+  const two = await met(wt.repo, wt.base, wt.branch)
+  const conflicts = two?.is === 'apart' ? two.files : []
+  if (!two) return { ok: false, error: 'It could not be checked whether this clashes with your project.' }
   if (conflicts.length) return { ok: false, conflicts, error: `This clashes with your project in ${conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}.` }
   const who = await identity(wt.repo)
   const at = await checkedOutAt(wt.repo, wt.base)
+  const joined = two.is === 'joined' ? { joined: two.files } : {}
   if (at) {
-    const r = await runGit(at, [...who, 'merge', '--no-ff', '--no-verify', '-m', message, wt.branch])
+    const r = two.is === 'joined' ? await (await import('./joins')).asOne(at, who, two.tree, wt.base, wt.branch, message) : await runGit(at, [...who, 'merge', '--no-ff', '--no-verify', '-m', message, wt.branch])
     if (!r.ok) {
       await runGit(at, ['merge', '--abort'])
       const why = `${r.err}\n${r.out}`.trim().split('\n').filter(Boolean)
       return { ok: false, error: /would be overwritten|local changes/i.test(why.join(' ')) ? `The project folder has changes of its own to the same files that are not committed. Commit or put them aside first, then merge.` : `git refused the merge: ${why.pop() || 'unknown error'}` }
     }
-    return { ok: true, sha: (await runGit(at, ['rev-parse', 'HEAD'])).out.trim(), how: 'checkout' }
+    return { ok: true, sha: (await runGit(at, ['rev-parse', 'HEAD'])).out.trim(), how: 'checkout', ...joined }
   }
   // The base branch is not checked out anywhere: write the merge commit and move the branch.
-  const tree = await runGit(wt.repo, ['merge-tree', '--write-tree', wt.base, wt.branch])
-  if (!tree.ok) return { ok: false, error: 'git could not prepare the merge.' }
+  if (two.is === 'apart') return { ok: false, error: 'git could not prepare the merge.' }
   const before = (await runGit(wt.repo, ['rev-parse', wt.base])).out.trim()
   const tip = (await runGit(wt.repo, ['rev-parse', wt.branch])).out.trim()
-  const commit = await runGit(wt.repo, [...who, 'commit-tree', tree.out.split('\n')[0].trim(), '-p', before, '-p', tip, '-m', message])
+  const commit = await runGit(wt.repo, [...who, 'commit-tree', two.tree, '-p', before, '-p', tip, '-m', message])
   if (!commit.ok) return { ok: false, error: 'git could not write the merge commit.' }
   const sha = commit.out.trim()
   const moved = await runGit(wt.repo, ['update-ref', `refs/heads/${wt.base}`, sha, before])
   if (!moved.ok) return { ok: false, error: 'The base branch moved while merging. Try again.' }
-  return { ok: true, sha, how: 'ref' }
+  return { ok: true, sha, how: 'ref', ...joined }
 }
 
 /** The files a merge brought into the project, as full paths. Null when git would not say. */

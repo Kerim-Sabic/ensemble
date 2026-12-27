@@ -18,6 +18,7 @@ import { FolderDialog } from './FolderDialog'
 import { GrokBotDialog } from './GrokBotDialog'
 import { ImportDialog } from './ImportDialog'
 import { DiffDialog, TaskDialog } from './Inspector'
+import { JoinedDialog } from './job/Joined'
 import { ReviewDialog } from './ReviewDialog'
 import { OutTray } from './safe/OutTray'
 import { WishList } from './wishes/WishList'
@@ -46,6 +47,7 @@ export default function Later(): ReactElement | null {
       <BrowserSetupDialog />
       <TaskDialog />
       <DiffDialog />
+      <JoinedDialog />
       <ReviewDialog />
       <ConfirmDialog />
       <MoveDialog />

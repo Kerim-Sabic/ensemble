@@ -92,6 +92,8 @@ export type Modal =
   | { kind: 'preview'; chatId: string; path: string }
   | { kind: 'task'; taskId: string }
   | { kind: 'diff'; chatId: string; path: string }
+  /** Two changes in one place the app joined by itself. */
+  | { kind: 'joined'; chatId: string; id: string }
   | { kind: 'review'; chatId: string; taskId: string }
   | { kind: 'shortcuts' }
   | { kind: 'whats-new' }
