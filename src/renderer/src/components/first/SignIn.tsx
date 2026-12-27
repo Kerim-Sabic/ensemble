@@ -11,10 +11,10 @@ import { GeminiManual, GrokManual, SignInPanel } from '../Accounts'
 import { useConnect, wayOf } from './connect'
 
 const ROWS: { p: Provider; accent: 'clay' | 'green' | 'blue' | 'slate'; needs: string; size: string }[] = [
-  { p: 'claude', accent: 'clay', needs: 'Needs Claude Pro or a higher plan.', size: 'about 350 MB' },
+  { p: 'claude', accent: 'clay', needs: 'Needs Claude Pro or a higher plan.', size: 'about 350\u00a0MB' },
   { p: 'chatgpt', accent: 'green', needs: 'Works with a free account too, for a little work at a time.', size: '' },
-  { p: 'gemini', accent: 'blue', needs: 'Works with a personal Google account.', size: 'about 300 MB' },
-  { p: 'grok', accent: 'slate', needs: 'Needs SuperGrok or X Premium+.', size: 'about 180 MB' },
+  { p: 'gemini', accent: 'blue', needs: 'Works with a personal Google account.', size: 'about 300\u00a0MB' },
+  { p: 'grok', accent: 'slate', needs: 'Needs SuperGrok or X Premium+.', size: 'about 180\u00a0MB' },
 ]
 
 export function SignIn({ ask, note, status, onStatus, found, onReady, onBack, onExample }: {
@@ -94,7 +94,7 @@ export function SignIn({ ask, note, status, onStatus, found, onReady, onBack, on
                       {loading ? (setup.stage === 'download' ? `Downloading its program: ${setup.pct || 0}%` : 'Setting up its program…') : `${needs}${way === 'download' && size ? ` Downloads its program first, ${size}.` : ''}`}
                     </span>
                   </span>
-                  {busy === p ? <Spinner /> : <ArrowRight aria-hidden className="first-go size-4 shrink-0" />}
+                  {busy === p ? <Spinner /> : <ArrowRight aria-hidden className="first-arrow size-4 shrink-0" />}
                 </button>
                 {manual === p && way === 'unsupported' && <div className="px-4 pb-4"><Manual checking={checking} onRecheck={recheck} /></div>}
               </li>
