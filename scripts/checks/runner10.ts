@@ -351,17 +351,22 @@ class Fake implements AgentRuntime {
   dispose(): void { this.gone = true }
 }
 
+async function app(dir: string, emit: (ev: HubEvent) => void = () => {}): Promise<Hub> {
+  const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit, engine: true })
+  hub.buildRuntime = (s: AgentSession) => new Fake(s)
+  ;(hub.engine.runs as Runs).times.tick = 150
+  opened.push(() => hub.dispose())
+  await hub.start()
+  return hub
+}
+const toolOf = (h: Hub, chatId: string, a: Account, name: string): TeamTool => h.engine.tools(h['session'](h.chats.get(chatId)!, a)).find((t) => t.name === name)!
+const text = (r: string | ToolOutput): string => (typeof r === 'string' ? r : r.text)
+const idIn = (r: string | ToolOutput): string => /\br[0-9a-f]{12}\b/.exec(text(r))![0]
+
 export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, until, work }) => {
   const dir = fresh('app')
   const events: HubEvent[] = []
-  const open = async (): Promise<Hub> => {
-    const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: (ev) => void events.push(ev), engine: true })
-    hub.buildRuntime = (s: AgentSession) => new Fake(s)
-    opened.push(() => hub.dispose())
-    ;(hub.engine.runs as Runs).times.tick = 150
-    await hub.start()
-    return hub
-  }
+  const open = (): Promise<Hub> => app(dir, (ev) => void events.push(ev))
   const hub = await open()
   for (const a of await hub.accounts.discover()) if (a.signedIn) hub.accounts.add({ name: a.suggestedName, provider: a.provider, configDir: a.configDir })
   await hub.accounts.refresh()
@@ -369,9 +374,7 @@ export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, unti
   const lead = hub['lead'](chat)!
   const mate = hub.accounts.accounts.find((a) => a.enabled && a.id !== lead.id && a.provider === 'claude')!
   const program = (a: Account): Fake => programs.get(`${chat.id}:${a.id}`)!
-  const tool = (h: Hub, a: Account, name: string): TeamTool => h.engine.tools(h['session'](h.chats.get(chat.id)!, a)).find((t) => t.name === name)!
-  const text = (r: string | ToolOutput): string => (typeof r === 'string' ? r : r.text)
-  const idIn = (r: string | ToolOutput): string => /\br[0-9a-f]{12}\b/.exec(text(r))![0]
+  const tool = (h: Hub, a: Account, name: string): TeamTool => toolOf(h, chat.id, a, name)
 
   hub.send({ chatId: chat.id, to: lead.id, text: 'Build the Northwind shop.' })
   await until('the lead has it', () => !!program(lead)?.heard.length)
@@ -402,6 +405,9 @@ export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, unti
   const over_ = `while [ ! -e "${slash(mark)}/go2" ]; do sleep 0.1; done; echo "Built"; exit 0`
   const second = idIn(await tool(hub, lead, 'run').run({ command: over_, what: 'The build', wait: 0 }))
   program(lead).finish('It builds.')
+  // The mate's report was in line. Nobody is in the middle of a reply when the app closes: only the command runs.
+  await until('the lead reads the report', () => /All prices are right/.test(program(lead).heard.at(-1)!))
+  program(lead).finish('Good. The build is still running.')
   await until('it runs', () => !!hub.engine.runs!.get(second)!.pid, 15_000)
   const pid = hub.engine.runs!.get(second)!.pid!
   await hub.dispose()
@@ -431,4 +437,87 @@ export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, unti
   check('runner: the list says where each stands', list.includes('ended well') && list.includes('was stopped'), list)
   check('runner: the window heard of each step', ['queued', 'running', 'ended', 'stopped'].every((st) => events.some((e) => e.type === 'run' && e.run.state === st)) && !events.some((e) => e.type === 'run' && 'pid' in e.run))
   await again.dispose()
+}, c)
+
+/** What ended while the app was closed is told once: at once, after the countdown, or when the person lets it go on. */
+export const closed = (c: Ctx): Promise<void> => clean(async ({ same, check, until, work }) => {
+  const was = pace.wait
+  // The countdown of a minute, here long enough to do something in it.
+  const COUNT = 5000
+  pace.wait = (ms) => (ms === 60_000 ? COUNT : ms)
+  try {
+    const dir = fresh('app')
+    const hub = await app(dir)
+    for (const a of await hub.accounts.discover()) if (a.signedIn) hub.accounts.add({ name: a.suggestedName, provider: a.provider, configDir: a.configDir })
+    await hub.accounts.refresh()
+    const mark = slash(fresh('mark'))
+    const room = async (title: string) => {
+      const chat = hub.createChat({ cwd: work, title })
+      const lead = hub['lead'](chat)!
+      const p = (): Fake => programs.get(`${chat.id}:${lead.id}`)!
+      hub.send({ chatId: chat.id, to: lead.id, text: `Build it: ${title}.` })
+      await until('the lead has it', () => !!p()?.heard.length)
+      const start = async (h: Hub, command: string, more: { again?: boolean } = {}): Promise<string> => idIn(await toolOf(h, chat.id, lead, 'run').run({ command, what: title, wait: 0, ...more }))
+      return { chat, lead, p, start, told: (id: string): number => p().heard.filter((h) => h.includes(`<command id="${id}"`)).length }
+    }
+    const rests = await room('Only a command runs')
+    const cut = await room('Cut in the middle')
+    const no = await room('Not now')
+    const off = await room('The computer went off')
+    const slow = (name: string): string => `while [ ! -e "${mark}/go" ]; do sleep 0.1; done; echo "Built ${name}"`
+    const twice = `echo x >> "${mark}/count"; while [ ! -e "${mark}/later" ]; do sleep 0.1; done; echo "Built twice"`
+    const ids = [await rests.start(hub, slow('one')), await cut.start(hub, slow('two')), await no.start(hub, slow('three')), await off.start(hub, twice, { again: true })]
+    await until('all run', () => ids.every((id) => !!hub.engine.runs!.get(id)!.pid) && lines(`${mark}/count`) === 1, 20_000)
+    rests.p().finish('It is being built.')
+    await until('it waits for the command', () => hub.engine.jobOf(rests.chat.id)?.waiting?.on === 'command')
+    const pids = ids.map((id) => hub.engine.runs!.get(id)!.pid!)
+    await hub.dispose()
+    execFileSync('taskkill', ['/PID', String(pids[3]), '/T', '/F'], { stdio: 'ignore' })
+    fs.writeFileSync(`${mark}/go`, '')
+    await until('all end without the app', () => pids.every((p) => !there(p)), 15_000)
+
+    const b = await app(dir)
+    await b.accounts.refresh()
+    const at = (r: typeof cut): string => { const j = b.engine.jobs.lastOf(r.chat.id)!; return j.waiting?.on === 'start' ? 'start' : j.state }
+    await until('told', () => rests.told(ids[0]) > 0, COUNT)
+    same('closed: only a command ran, so its end is told at once and nothing counts down for it', [/Built one/.test(rests.p().heard.at(-1)!), at(rests), at(cut)], [true, 'working', 'start'])
+    // Somebody writes while it counts: what the agent then asks for does not wait for the countdown.
+    b.send({ chatId: cut.chat.id, to: cut.lead.id, text: 'How far is it?' })
+    const now_ = await cut.start(b, 'echo "Looked"')
+    await until('what is asked for meanwhile runs at once', () => b.engine.runs!.get(now_)!.state === 'ended', COUNT)
+    await until('what was cut off is looked at', () => b.engine.runs!.get(ids[3])!.state !== 'running', COUNT)
+    same('closed: a reply was cut, so it counts down; what is asked for meanwhile runs, and nobody is woken with the rest', [at(cut), at(no), at(off), cut.told(ids[1]), no.told(ids[2]), off.told(ids[3])], ['start', 'start', 'start', 0, 0, 0])
+    same('closed: what may run twice and was cut off waits in its place, it is not lost', [b.engine.runs!.get(ids[3])!.state, lines(`${mark}/count`)], ['queued', 1])
+    await b.engine.api.jobPause(b.engine.jobOf(no.chat.id)!.id)
+    await until('the others go on', () => at(cut) !== 'start' && at(off) !== 'start', COUNT + 3000)
+    await until('it runs again', () => lines(`${mark}/count`) === 2, 10_000)
+    cut.p().finish('I look at the build.')
+    await wait(100)
+    cut.p().finish('I look at the build.')
+    await until('the end is told', () => cut.told(ids[1]) > 0, 10_000)
+    same('closed: "Not now", and nobody is told', [at(no), no.told(ids[2])], ['paused', 0])
+    await b.engine.api.jobResume(b.engine.jobOf(no.chat.id)!.id)
+    await until('it goes on', () => no.p().heard.length > 1)
+    no.p().finish('I look at the build.')
+    await until('it is told too', () => no.told(ids[2]) > 0, 10_000)
+    for (let i = 0; i < 3; i++) {
+      for (const r of [rests, cut, no]) r.p().finish('Outcome: done. It is built.')
+      await wait(300)
+    }
+    same('closed: each was told once', [rests.told(ids[0]), cut.told(ids[1]), no.told(ids[2])], [1, 1, 1])
+    await until('the work is over', () => [rests, cut, no].every((r) => at(r) === 'ready'), 10_000)
+    const heard = [rests, cut, no].map((r) => r.p().heard.length)
+    await b.dispose()
+
+    fs.writeFileSync(`${mark}/later`, '')
+    const d = await app(dir)
+    await d.accounts.refresh()
+    await until('the second one ends', () => d.engine.runs!.get(ids[3])!.state === 'ended', 15_000)
+    await wait(1500)
+    same('closed: after one more start nobody hears it again', [[rests, cut, no].map((r) => r.p().heard.length), rests.told(ids[0]), cut.told(ids[1]), no.told(ids[2])], [heard, 1, 1, 1])
+    same('closed: and the one that was cut off ran twice, not more', lines(`${mark}/count`), 2)
+    await d.dispose()
+  } finally {
+    pace.wait = was
+  }
 }, c)
