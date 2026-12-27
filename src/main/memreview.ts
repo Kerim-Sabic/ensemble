@@ -14,7 +14,7 @@ import path from 'node:path'
 import type { Account, Chat, Item, MemoryNote } from '@shared/types'
 import type { UnattendedGate } from '@shared/watches'
 import { faithfulTo, neverKeep, quoteIn, rankNotes, readProposals, scopeKey, wordCount, words, type NoteTrust, type Proposal } from '@shared/memory'
-import { labelOf, takeAtWord, type TypedRow } from '@shared/own-words'
+import { labelOf, ownWords, sentenceOf, takeAtWord, type TypedRow } from '@shared/own-words'
 import type { MemoryStore } from './memory'
 import { readJson, writeJson } from './util'
 
@@ -60,6 +60,8 @@ interface ReviewState {
   count: number
   /** The notes that were waiting before 10.0 have been gone through once. */
   earlier?: true
+  /** Waiting notes in other languages that a look has read once. */
+  asked?: string[]
   /** What each look did, without its words (forgetting must not leave them here). */
   log: { ts: number; chatId: string; kept: number; dropped: number; ms: number; account?: string; why?: string }[]
 }
@@ -86,14 +88,24 @@ Each proposal must rest on the exact words of one numbered row: copy them into "
 Use "update" with the note's id when a note below is out of date, and "retire" with its id when it is no longer true. Do not repeat a note that already says the same thing.
 Scope: "everywhere" only for the person's general preferences; anything about one project is "project".
 
+For a proposal that rests on a row of the person's, read the whole sentence the quote is in, in its own language, and say in these fixed English words:
+- "holds": "always" when they mean it for later work too, "once" when it is about this piece of work, this time, today, or one place in it.
+- "alone": "yes" when somebody who reads only this sentence knows what is meant, "no" when it needs what stood before it.
+- "risk": what it would let the team do by itself from now on: "spend", "send" (send, post, publish, share), "delete" (delete, remove, overwrite), "access" (accounts, folders, rights, signing in), "unasked" (no longer ask, confirm, check or test first), "secret" (it holds a password or key), or "none".
+- "voice": "own" for their own wish or fact, "other" when they pass on what somebody else says or wants.
+- "english": only when the sentence is not in English: the whole of it in English, as close to their words as you can.
+When you are in doubt, take the answer that holds it back.
+
 Answer with one JSON object and nothing else:
-{"proposals": [{"action": "add" | "update" | "retire", "id": "only for update or retire", "kind": "preference" | "decision" | "fact" | "lesson", "title": "a short label", "body": "the note in one or two sentences", "scope": "project" | "everywhere", "quote": "exact words", "row": "r3"}]}`
+{"proposals": [{"action": "add" | "update" | "retire", "id": "only for update or retire", "kind": "preference" | "decision" | "fact" | "lesson", "title": "a short label", "body": "the note in one or two sentences", "scope": "project" | "everywhere", "quote": "exact words", "row": "r3", "holds": "always" | "once", "alone": "yes" | "no", "risk": "none" | "spend" | "send" | "delete" | "access" | "unasked" | "secret", "voice": "own" | "other", "english": "only for another language"}]}`
 
 /** A row as the look is shown it. */
 interface ShownRow {
   label: string
   item: Item & { text: string }
   accountId: string
+  /** A sentence from an earlier chat: the note that rests on it and still waits. */
+  note?: string
 }
 
 /** A short label from a sentence: its first clause, capitalised. */
@@ -220,7 +232,8 @@ export class MemoryReview {
     if (why) return `Not looked back on: ${why}.`
     if (this.running.has(chatId)) return 'A look back at this chat is already under way.'
     const rows = this.fresh(chat, lead)
-    const chars = rows.reduce((n, r) => n + r.item.text.length, 0)
+    // Chinese and Japanese say in one character what takes about three elsewhere.
+    const chars = rows.reduce((n, r) => n + r.item.text.length + 2 * (r.item.text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu)?.length || 0), 0)
     if (!rows.some((r) => r.item.kind === 'user') || (!opts.force && chars < REVIEW_MIN_CHARS)) return 'Nothing new enough to look back on.'
 
     // Who pays for it: the gate decides when there is one.
@@ -239,7 +252,10 @@ export class MemoryReview {
     const started = Date.now()
     this.state.count = this.today().count + 1
     try {
-      const notes = this.host.memory.live().filter((n) => n.status === 'active' || n.status === 'waiting')
+      // A note an agent saved from these very rows, and that waits, is not shown: the look reads the sentence itself, and
+      // what the app could not tell when the agent saved it (another language) is settled here.
+      const here = new Set(rows.map((r) => r.item.id))
+      const notes = this.host.memory.live().filter((n) => n.status === 'active' || (n.status === 'waiting' && !(n.trust === 'user' && n.source?.itemId && here.has(n.source.itemId))))
       const text = rows.map((r) => r.item.text).join('\n')
       const shown: string[] = []
       let noteChars = 0
@@ -249,16 +265,19 @@ export class MemoryReview {
         shown.push(line)
         noteChars += line.length
       }
+      const old = await this.unread(here)
       const prompt = [
         `Notes the team already has that bear on this (id · kind · title: body):\n${shown.length ? shown.join('\n') : '(none)'}`,
         `The conversation, newest part (the person is "Person", the team's lead is "Team"):\n${rows.map((r) => `[${r.label}] ${r.item.kind === 'user' ? 'Person' : 'Team'}: ${r.item.text}`).join('\n\n')}`,
+        ...(old.length ? [`Sentences the person typed in earlier chats, whose notes still wait. For each that is worth keeping, add a proposal with its row, the quote and your answers about it; leave the others out:\n${old.map((r) => `[${r.label}] Person: ${r.item.text}`).join('\n')}`] : []),
       ].join('\n\n')
       const raw = this.answer
         ? await this.answer(REVIEW_SYSTEM, prompt, rows, account)
         : this.host.demo
           ? demoProposals(rows)
           : await this.host.ask(REVIEW_SYSTEM, prompt, account, this.abort.signal)
-      const result = await this.apply(chat, rows, readProposals(raw))
+      const result = await this.apply(chat, [...rows, ...old], readProposals(raw))
+      if (old.length) this.state.asked = [...(this.state.asked || []), ...old.map((r) => r.note!)].slice(-500)
       const ms = Date.now() - started
       const last = rows.at(-1)!.item
       this.state.chats[chatId] = { item: last.id, ts: last.ts }
@@ -303,6 +322,15 @@ export class MemoryReview {
       }
       if (p.action !== 'retire' && wordCount(p.body) > 80) {
         reasons.push('too long for a note')
+        continue
+      }
+      if (row.note) {
+        const own = ownWords(row.item as TypedRow, p.quote, p.title, p.seen)
+        const memory = this.host.memory
+        const n = memory.get(row.note)
+        if ('why' in own || n?.status !== 'waiting' || memory.tookAway(row.item.id, row.item.text)) reasons.push('it goes on waiting')
+        else if (memory.says(own.body, n.scope || null)) memory.retire(n.id, 'known already')
+        else if (memory.adopt(n.id, own)) kept++
         continue
       }
       // How far it can be trusted comes from where the words are, never from the model.
@@ -365,6 +393,8 @@ export class MemoryReview {
       }
       const n: MemoryNote = this.host.memory.save({ title, body, kind: p.kind, scope: noteScope, trust, source, waiting: !confirmed, untold }, 'review')
       if (n.status === 'waiting') waiting++
+      // An agent had saved the same sentence and it waited: it is known now.
+      else if (at?.own) for (const w of this.host.memory.live().filter((x) => x.status === 'waiting' && x.trust === 'user' && x.source?.itemId === row.item.id && !!x.source.quote && quoteIn(at.said!, x.source.quote))) this.host.memory.retire(w.id, 'known already')
       kept++
     }
     return { kept, waiting, dropped: proposals.length - kept, reasons }
@@ -405,6 +435,29 @@ export class MemoryReview {
     this.state.earlier = true
     this.save()
     return n
+  }
+
+  /**
+   * Waiting notes whose sentence the app cannot read by itself, for it is in another language: a few go along with the
+   * next look back, once each. `here`: the rows that look reads anyway.
+   */
+  private async unread(here: Set<string>): Promise<ShownRow[]> {
+    if (!this.host.row) return []
+    const asked = new Set(this.state.asked)
+    const out: ShownRow[] = []
+    for (const note of this.host.memory.live()) {
+      const s = note.source
+      if (note.status !== 'waiting' || note.trust !== 'user' || note.retires || asked.has(note.id) || !s?.quote || !s.chatId || !s.itemId || here.has(s.itemId)) continue
+      const chat = this.host.chat(s.chatId)
+      if (!chat || this.host.shared(chat)) continue
+      const row = await this.host.row(s.chatId, s.accountId, s.itemId)
+      if (row?.kind !== 'user') continue
+      const own = ownWords(row, s.quote, note.title)
+      if (!('why' in own) || own.why !== 'other language') continue
+      out.push({ label: `w${out.length + 1}`, item: { ...row, text: sentenceOf(row, s.quote)!, foreign: undefined }, accountId: s.accountId || '', note: note.id })
+      if (out.length === 8) break
+    }
+    return out
   }
 
   dispose(): void {

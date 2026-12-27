@@ -13,7 +13,20 @@ export type OutState =
   /** The service belongs to the agent's own account: the agent may send exactly this, once. */
   | 'granted'
 
-export type OutWhat = 'mail' | 'message' | 'post' | 'comment' | 'entry' | 'invite' | 'share' | 'code' | 'site' | 'money' | 'delete' | 'call' | 'thing'
+export type OutWhat = 'mail' | 'message' | 'post' | 'comment' | 'entry' | 'invite' | 'share' | 'code' | 'site' | 'money' | 'delete' | 'call' | 'piece' | 'thing'
+
+/** A finished piece of a shared project, as it stood when it was shown (src/main/duo). */
+export interface OutPiece {
+  /** What the piece will be called on its way, so it can never go twice. */
+  id: string
+  space: string
+  /** What the others have, and what they would have with it. */
+  from: string
+  to: string
+  files: { path: string; how: 'new' | 'changed' | 'gone' }[]
+  /** Of the files' exact content and of everybody who gets them. */
+  state: string
+}
 
 export interface OutItem {
   id: string
@@ -31,11 +44,12 @@ export interface OutItem {
   payload: string
   /** Of everything a press stands for: the connection as it was, the tool, the payload and the files in it. */
   digest: string
-  /** Who sends it after a press: the app over its own connection, or the agent through its account's. */
-  by: 'app' | 'agent' | 'social'
+  /** Who sends it after a press: the app over its own connection, the agent through its account's, or the shared project. */
+  by: 'app' | 'agent' | 'social' | 'duo'
   /** The connection's version when this was held: changed since, it does not leave. */
   rev?: string
   files?: { path: string; size: number; hash: string }[]
+  piece?: OutPiece
   state: OutState
   /** When it left, was given up, or failed. */
   done?: number
@@ -123,7 +137,7 @@ export function goesOut(service: string, tool: string, input?: unknown): OutWhat
 
 const WHAT: Record<OutWhat, string> = {
   mail: 'Mail', message: 'Message', post: 'Post', comment: 'Comment', entry: 'Page or entry', invite: 'Invitation or event', share: 'Access for others',
-  code: 'Change on the code host', site: 'Website or service', money: 'Payment', delete: 'Deletion', call: 'Phone call', thing: 'Submission',
+  code: 'Change on the code host', site: 'Website or service', money: 'Payment', delete: 'Deletion', call: 'Phone call', piece: 'Finished piece', thing: 'Submission',
 }
 export const outName = (w: OutWhat): string => WHAT[w]
 
@@ -141,6 +155,7 @@ export const takenBack = (w: OutWhat): string => ({
   money: 'Only if the other side pays it back.',
   delete: 'Only if the service keeps a bin.',
   call: 'Cannot be taken back.',
+  piece: 'They look at it and take it themselves. Once they have it, it cannot be taken back.',
   thing: 'Ask the service: Ensemble does not know a way back.',
 })[w]
 
@@ -211,11 +226,12 @@ export const heldWords = (what: OutWhat, serviceName: string, again = false): st
 export const COVERED = [
   'Mail, messages, posts, comments, invitations, sharing, releases, payments and deletions that an agent starts through a connected service. They wait here at every access level, Full access too.',
   'For a service of an agent’s own Claude account, your press lets the agent send exactly this, once.',
+  'Files an agent hands to the people you share a project with. What you hand over yourself goes at once: that was your press.',
   'Buffer and Meta Ads ask in the chat first. What you do not answer there in time waits here.',
 ]
 export const NOT_COVERED = [
   'A service’s tool whose name does not say that it sends. It runs under the chat’s access level, as before.',
   'What an agent sends from a page in a browser, on your screen, or with a program it wrote. Commands that clearly publish, send or reach far beyond the job ask first, but no program can read every command.',
   'Apps that belong to a ChatGPT, Gemini or Grok account itself, where that program does not tell Ensemble before it uses them.',
-  'What the team gives the people you share a project with: messages, shared notes and finished pieces. That goes to them without a press, in chats you share.',
+  'Messages, shared notes and the list of work, with the names of files being changed, in a project you share. They go to the others at once.',
 ]

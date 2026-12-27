@@ -3,6 +3,8 @@ import type { Item } from '../../src/shared/types'
 import { outcomeOf } from '../../src/renderer/src/lib/outcome'
 import { clockOf, liveScale, marksOf, restWords, roomFor, scaleOf } from '../../src/renderer/src/lib/timescale'
 import { colourLines, langOf, splitHtml, unclosed } from '../../src/renderer/src/lib/colour'
+import { coloursFrom, loadColours } from '../../src/renderer/src/lib/highlight'
+import * as library from '../../src/renderer/src/lib/highlight-late'
 import { columnsFor, interestOf, labelOf, pickStage, within, type Scene } from '../../src/renderer/src/lib/scene'
 
 // What came out of a piece of work, whose window is the large one, and the live view's scale and colours.
@@ -74,6 +76,8 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('scale: how long a rest was, in a word or two', [42_000, 5 * M, 95 * M, 150 * M, 50 * 60 * M].map(restWords), ['42 s', '5 min', '95 min', '3 h', '2 days'])
 
   // ---- colours ----
+  coloursFrom(async () => library)
+  await loadColours()
   const page = 'export function A() {\n  return (\n    <main className="a">\n      <h1>Hi</h1>\n      <p>'
   c.same('colours: a page being written lacks the tags that are still open', unclosed(page), ['main'])
   const lines = colourLines(page, langOf('src/A.tsx'))

@@ -28,6 +28,8 @@ export function undoWorkerFile(): string | null {
 
 export interface UndoHost {
   dataDir: string
+  /** Folders for projects within the data folder: the demo's. */
+  own?: string[]
   workerFile: string | null
   enabled(): boolean
   changed(chatId: string, requests: UndoRequest[]): void
@@ -79,7 +81,7 @@ export class Undo {
     if (!this.host.workerFile || this.falls >= 3) return null
     let w: Worker
     try {
-      w = new Worker(this.host.workerFile, { workerData: { dir: this.dir, data: this.host.dataDir }, resourceLimits: { maxOldGenerationSizeMb: 1024 } })
+      w = new Worker(this.host.workerFile, { workerData: { dir: this.dir, data: this.host.dataDir, own: this.host.own }, resourceLimits: { maxOldGenerationSizeMb: 1024 } })
     } catch (e) {
       this.falls = 3
       this.host.log?.(`The way back could not start its thread: ${(e as Error).message}`)
@@ -155,7 +157,7 @@ export class Undo {
       if (this.stopped) throw new Error('Ensemble is closing.')
       const w = (this.worker ??= this.start())
       if (!w) {
-        const engine = (this.inline ??= new Engine({ dir: this.dir, data: this.host.dataDir }))
+        const engine = (this.inline ??= new Engine({ dir: this.dir, data: this.host.dataDir, own: this.host.own }))
         return (await engine.run(op, args)) as T
       }
       const id = this.next++

@@ -190,7 +190,10 @@ export class Box {
   async make(format = this.project?.format || 'sha1'): Promise<void> {
     if (fs.existsSync(path.join(this.dir, 'HEAD'))) return
     fs.mkdirSync(this.home, { recursive: true })
-    await need(git(this.home, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, this.dir]), 'Making room for the space')
+    // What `git init --bare` writes, without starting a program for it. HEAD last: with it, the box is whole.
+    for (const d of ['objects/info', 'objects/pack', 'refs/heads', 'refs/tags']) fs.mkdirSync(path.join(this.dir, d), { recursive: true })
+    fs.writeFileSync(path.join(this.dir, 'config'), `[core]\n\trepositoryformatversion = ${format === 'sha1' ? 0 : 1}\n\tfilemode = false\n\tbare = true\n${format === 'sha1' ? '' : `[extensions]\n\tobjectformat = ${format}\n`}`)
+    fs.writeFileSync(path.join(this.dir, 'HEAD'), 'ref: refs/heads/main\n')
   }
 
   private env(more: Record<string, string> = {}): Record<string, string> {

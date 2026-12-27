@@ -56,6 +56,8 @@ export function put(dir: string, rel: string, bytes: number | string): string {
 }
 export const pass = (c: Clocked, ms: number): void => void Object.assign(c, { wall: c.wall + ms, up: c.up + ms })
 export const link = (target: string, at: string): void => fs.symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir')
+/** Takes away the link alone. (rmdir does that on Windows only; elsewhere a link is no folder.) */
+export const unlink = (at: string): void => fs.unlinkSync(at)
 
 /** Every path below a folder with its content, links by where they lead. */
 export function picture(dir: string): string {

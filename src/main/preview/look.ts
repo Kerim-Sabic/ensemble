@@ -290,6 +290,28 @@ const ok=/^[A-Za-z_][\\w-]{0,30}$/,name=e=>{if(e===b)return'body';if(ok.test(e.i
 const p=e.parentElement;out.selector=name(e)||(p&&p!==b?(name(p)||p.localName)+' > ':'')+e.localName;out.text=(e.innerText||'').trim().split(/\\s+/).slice(0,6).join(' ').slice(0,80);
 return out})()`
 
+/**
+ * Text that lies on other text. Only the middle of each line counts, so a tight line height is no overlap, and only
+ * where both are really to be seen: not faded, cut off, turned, or behind a ground of their own.
+ */
+const OVERLAP = `(()=>{const T=[],out=[],held=new Map(),css=e=>getComputedStyle(e);
+const look=e=>{if(!e||e===document.documentElement)return{o:1,x0:-1e9,x1:1e9,y0:-1e9,y1:1e9};if(held.has(e))return held.get(e);const p=look(e.parentElement),s=css(e);let o=p.o*parseFloat(s.opacity||1),{x0,x1,y0,y1}=p;
+if(s.display==='none'||e.getAttribute('aria-hidden')==='true'||/fixed|sticky/.test(s.position)||s.writingMode!=='horizontal-tb'||s.clipPath!=='none'||(s.clip&&s.clip!=='auto')||(s.rotate&&s.rotate!=='none'))o=0;
+const m=/^matrix\\(([^)]+)\\)$/.exec(s.transform);if(s.transform!=='none'&&(!m||Math.abs(+m[1].split(',')[1])>.01))o=0;
+if(!/visible/.test(s.overflowX+s.overflowY)&&e!==document.body){const r=e.getBoundingClientRect();x0=Math.max(x0,r.left);x1=Math.min(x1,r.right);y0=Math.max(y0,r.top);y1=Math.min(y1,r.bottom)}
+const v={o,x0,x1,y0,y1};held.set(e,v);return v};
+const ground=(e,top)=>{for(;e&&e!==top;e=e.parentElement){const s=css(e),a=/^rgba\\(.*,\\s*([\\d.]+)\\)$/.exec(s.backgroundColor);if(s.backgroundImage!=='none'||(s.backgroundColor!=='transparent'&&(!a||+a[1]>.5)))return true}return false};
+const w=document.createTreeWalker(document.body,4);let n,i=0;
+while((n=w.nextNode())&&++i<3000){const t=n.data.trim().replace(/\\s+/g,' ');const e=n.parentElement;if(!t||!/[\\p{L}\\p{N}]/u.test(t)||/^(script|style|noscript|template|title|desc|option)$/i.test(e.localName))continue;
+const v=look(e);if(v.o<.4)continue;const s=css(e);if(s.visibility!=='visible')continue;const a=/^rgba\\(.*,\\s*([\\d.]+)\\)$/.exec(s.color);if(a&&+a[1]<.4)continue;
+const g=document.createRange();g.selectNodeContents(n);for(const q of g.getClientRects()){const l=Math.max(q.left,v.x0),r=Math.min(q.right,v.x1),c=(q.top+q.bottom)/2,h=q.height*.24,a=Math.max(c-h,v.y0),b=Math.min(c+h,v.y1);if(r-l>4&&b-a>2)T.push({e,n,t,l,r,a,b})}}
+T.sort((p,q)=>p.a-q.a);
+for(let i=0;i<T.length&&out.length<3;i++)for(let j=i+1;j<T.length&&T[j].a<T[i].b;j++){const p=T[i],q=T[j];if(p.n===q.n||p.t===q.t)continue;
+if(Math.min(p.r,q.r)-Math.max(p.l,q.l)<6||Math.min(p.b,q.b)-Math.max(p.a,q.a)<Math.max(2,.3*Math.min(p.b-p.a,q.b-q.a)))continue;
+let top=p.e;while(top&&!top.contains(q.e))top=top.parentElement;if(ground(p.e,top)||ground(q.e,top))continue;
+if(!out.some(o=>o.text===q.t.slice(0,60)||o.on===p.t.slice(0,60)))out.push({text:q.t.slice(0,60),on:p.t.slice(0,60)});if(out.length>2)break}
+return out})()`
+
 interface Measure { view: string; width: number; over: number; selector: string; text: string }
 
 /** One colour from edge to edge: the page showed nothing. */
@@ -307,6 +329,32 @@ const late = (): Error => new Error('The page was not ready in time.')
 async function resize(w: BrowserWindow, size: { width: number; height: number }): Promise<boolean> {
   w.setContentSize(size.width, size.height)
   return !!(await run(w.webContents, `new Promise(r=>{const t=Date.now(),f=()=>innerWidth===${size.width}?setTimeout(()=>r(true),200):Date.now()-t>700?r(false):setTimeout(f,15);f()})`, 1_500))
+}
+
+type Laid = { text: string; on: string }[]
+/** Text on text at this width, when it is there twice: something may still be moving into its place. */
+async function overlaps(wc: WebContents, at?: 'phone'): Promise<Finding[]> {
+  const first = await run<Laid>(wc, OVERLAP, 1_500)
+  if (!Array.isArray(first) || !first.length) return []
+  await pause(300)
+  const again = await run<Laid>(wc, OVERLAP, 1_500)
+  return Array.isArray(again) ? again.filter((a) => first.some((f) => f.text === a.text && f.on === a.on)).map((a) => ({ kind: 'overlap', text: a.text, on: a.on, ...(at ? { at } : {}) })) : []
+}
+
+/** More of the page than its first screen, as it lies there: a version is judged by that (shared/ways.ts). */
+const TALL = 1_920
+/** It goes to a phone as it is. */
+const TALL_BYTES = 225_000
+async function tallOf(wc: WebContents): Promise<Buffer | null> {
+  const long = await run<number>(wc, 'Math.ceil(Math.max(document.body?document.body.getBoundingClientRect().bottom+scrollY:0,innerHeight))', 800)
+  const height = Math.min(TALL, Math.max(DESK.height, Number(long) || 0))
+  for (const quality of [84, 66, 45]) {
+    const r = await within(wc.debugger.sendCommand('Page.captureScreenshot', { format: 'jpeg', quality, captureBeyondViewport: true, clip: { x: 0, y: 0, width: DESK.width, height, scale: WIDE / DESK.width } }) as Promise<{ data: string }>, 4_000)
+    if (!r?.data) return null
+    const jpg = Buffer.from(r.data, 'base64')
+    if (jpg.length <= TALL_BYTES || quality < 50) return jpg
+  }
+  return null
 }
 
 async function phone(w: BrowserWindow, seen: Watch): Promise<{ found: Finding[]; sure: boolean }> {
@@ -330,7 +378,7 @@ async function phone(w: BrowserWindow, seen: Watch): Promise<{ found: Finding[];
   return { found, sure: true }
 }
 
-async function open(kind: Kind, url: string, there: (url: string) => Promise<boolean>, site?: Site): Promise<Look> {
+async function open(kind: Kind, url: string, there: (url: string) => Promise<boolean>, site?: Site, version?: boolean): Promise<Look> {
   const w = await hidden(kind)
   const wc = w.webContents
   const seen = (watch = new Watch(kind, url))
@@ -370,16 +418,24 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
     }
     // Each step on this thread is a few milliseconds, and others get their turn in between.
     await new Promise((r) => setImmediate(r))
-    const jpg = img && !plain ? small(img) : null
+    let jpg = img && !plain ? small(img) : null
+    const more: Finding[] = []
+    if (version && jpg) {
+      more.push(...(await overlaps(wc)))
+      const m = await run<Measure>(wc, MEASURE, 1_000)
+      if (m && m.over > 1) more.push({ kind: 'wide', at: 'desk', over: m.over, selector: m.selector, text: m.text })
+      jpg = (await tallOf(wc)) || jpg
+    }
     // Nothing yet, on a page that was still busy: that says nothing about the page, so it is tried again.
     if (!jpg && !still) throw late()
     if (site) seen.kept(site.asked)
     const at = still && load.state === 'loaded' ? await phone(w, seen) : { found: [], sure: false }
+    if (version && at.sure) more.push(...(await overlaps(wc, 'phone')).filter((f) => !more.some((m) => m.text === f.text && m.on === f.on)))
     const found = await seen.found(there)
     if (seen.gone) return { jpg: null }
     const sure = at.sure && !seen.web && !seen.server && !seen.odd && wc.debugger.isAttached()
     if (nothing && !seen.web && !seen.server && !seen.odd) found.push({ kind: 'blank' })
-    const clean = cleanFindings([...found, ...at.found])
+    const clean = cleanFindings([...found, ...more, ...at.found])
     return { jpg, ...(clean.length || (sure && !seen.pictures && (jpg || nothing)) ? { found: clean } : {}) }
   } catch (e) {
     drop()
@@ -394,7 +450,7 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
   }
 }
 
-async function page(file: string, bound: string): Promise<Look | null> {
+async function page(file: string, bound: string, version?: boolean): Promise<Look | null> {
   const from = await siteFolder(file, bound)
   if (!from) return null
   // Its policy lets the web through as far as the filter of this window, which stops all of it and sees what it was.
@@ -410,7 +466,7 @@ async function page(file: string, bound: string): Promise<Look | null> {
         if (await fs.promises.stat(path.join(d, ...parts)).catch(() => null)) return true
         if (d === site.root || path.relative(top, d).startsWith('..') || d === path.dirname(d)) return false
       }
-    }, site)
+    }, site, version)
     return { ...seen, used: [...site.used] }
   } finally {
     sites.delete(site.id)
@@ -447,7 +503,8 @@ async function picture(file: string): Promise<Look | null> {
 
 /**
  * A JPEG 960 wide (none when there is nothing to see) and what is certainly wrong. Throws when it was not ready in time.
+ * `version`: one of several to choose from. The picture shows more than its first screen, and text on text is a fault.
  * `target` is a file, or the address of a running program. One at a time: whoever calls this waits for the one before.
  */
-export const drawLook = (kind: 'page' | 'app' | 'picture', target: string, bound: string): Promise<Look | null> =>
-  kind === 'page' ? page(target, bound) : kind === 'app' ? running(target) : picture(target)
+export const drawLook = (kind: 'page' | 'app' | 'picture', target: string, bound: string, version?: boolean): Promise<Look | null> =>
+  kind === 'page' ? page(target, bound, version) : kind === 'app' ? running(target) : picture(target)

@@ -26,7 +26,7 @@ import mark from '../ensemble.svg'
 import { openReleases, useUpdate } from './updateControls'
 import { BrowserInvite } from './BrowserSetup'
 import { CopiesNotice } from './settings/CopiesNotice'
-import { StorageNotice } from './settings/Storage'
+import { StorageNotice } from './settings/StorageNotice'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
 import { UpdatedNotice } from './WhatsNew'
 

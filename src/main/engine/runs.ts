@@ -10,7 +10,7 @@ import type { RuntimeEvent, ToolOutput } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import { readJson, uid, writeJson } from '../util'
 import type { Engine } from './index'
-import { askStop, claim, dropOutput, endHard, findShell, isOurs, launch, lifeOf, newOutput, prepare, sizeOnDisk, swept, tailOf, type Life, type Place, type Shell } from './keeper'
+import { askStop, claim, dropOutput, endHard, findShell, isOurs, launch, lifeOf, newOutput, prepare, sizeOnDisk, sweeping, swept, tailOf, type Life, type Place, type Shell } from './keeper'
 import type { RunsPart, Who } from './part'
 import { Room } from './room'
 import { mayUseShell } from './shell-rights'
@@ -32,6 +32,10 @@ const COME_MS = 15_000
 const STILL_MS = 30_000
 /** The keeper ends everything within a second. After this the app does it itself. */
 const STOP_MS = 8000
+/** Clearing up after a killed keeper may take this long, as long as it shows that it is at it. */
+const SWEEP_MS = 2 * 60_000
+/** A round waits this long for a look at a command that takes its time. */
+const LOOK_MS = 400
 const TELL_AFTER_MS = 30 * 60_000
 const KEEP_OUTPUT_MS = 7 * 24 * 3600_000
 /** Started again by itself this often, when the agent said that it does no harm. */
@@ -615,7 +619,8 @@ export class Runs implements RunsPart {
         x.sweepAt = now()
         launch(dir, this.dir, shell, true).catch(() => { x.sweepAt = -Infinity })
       }
-      if (shell && now() - x.sweepAt! < this.times.stop * 2) return
+      const took = now() - x.sweepAt!
+      if (shell && (took < this.times.stop * 2 || (took < SWEEP_MS && sweeping(dir, this.times.stop * 2)))) return
       // Not certain that it is over: then never twice.
       x.run.again = false
     }
@@ -730,7 +735,7 @@ export class Runs implements RunsPart {
     const open = [...this.all.values()].filter((x) => !x.closed)
     this.touch()
     this.computer.look()
-    await Promise.all(open.map(async (x) => {
+    const looks = Promise.all(open.map(async (x) => {
       if (x.unsaved) this.save(x)
       // Taken or stopped, whoever did it: nothing of it runs on.
       const job = this.engine.jobs.get(x.run.jobId)
@@ -738,6 +743,12 @@ export class Runs implements RunsPart {
       await this.follow(x)
       await this.lookIn(x)
     }))
+    // Asking the system about one that has gone silent can take many seconds. The others do not wait for that: whoever is
+    // still being looked at is left out until it is done (busy).
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([looks, new Promise((r) => { timer = setTimeout(r, LOOK_MS) })])
+    clearTimeout(timer)
+    looks.catch((e: unknown) => { if (!this.closed) console.error('[run]', (e as Error).message) })
     if (this.closed) return
     this.startNext()
     this.beginTasks()
@@ -781,7 +792,8 @@ export class Runs implements RunsPart {
     let heavy = [...this.all.values()].filter((x) => x.run.size === 'heavy' && (x.run.state === 'running' || (over(x.run) && !x.closed))).length
     for (const { x } of line) {
       const may = this.stillMay(x)
-      if (may === 'later') continue
+      // Its job must know of it first: after a crash nobody would look for a command that is in no record.
+      if (may === 'later' || !this.engine.jobs.written(x.run.jobId)) continue
       if (may !== true) {
         this.end(x, may)
         continue
