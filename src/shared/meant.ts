@@ -20,15 +20,27 @@ const MAKE = /\b(?:make|build|create|write|design|draft|prepare|put together|nee
 /** "plan the summer party", "organise a trip". */
 const PLAN = /^\W*(?:(?:please|can you|could you|help me(?: to)?)\s+)*(?:plan|organi[sz]e|plane|planiraj|organiziraj|načrtuj)\s+\S+\s+\S/i
 /** A change to something that is there: what is wanted is said, or can be seen. */
-const THERE = /\b(?:fix|repair|change|rename|move|remove|delete|replace|typo|bigger|smaller|update|bump|revert|undo|shorter|longer|correct|translate|popravi\w*|promijeni\w*|spremeni\w*|änder\w*|korrigier\w*)\b/i
+const THERE = /\b(?:typo|bigger|smaller|shorter|longer|popravi\w*|promijeni\w*|spremeni\w*|änder\w*|korrigier\w*)\b|(?:^\W*|,\s*|\b(?:please|to|and|you|then|just|also|now|could|should|must|bitte)\s+)(?:fix|repair|change|rename|move|remove|delete|replace|update|bump|revert|undo|correct|translate|adjust|edit|improve|refactor|polish|deprecate|tidy|look better|look good)\b|\blooks? (?:better|good|nicer|off|wrong|cluttered|broken|bad|odd)\b/i
 
-/** Whether the lead says first how it understood a request. Small ones, questions and changes get none of it. */
-export function saysMeant(text: string, p: TaskProfile | undefined): boolean {
+/** Something is to be done or said, not made: a command, a look, an answer, a step in the project. */
+const DO = /^\W*(?:(?:please|bitte|molim(?: te)?|prosim|hey|hi|hello|ok(?:ay)?|can you|could you|would you|kannst du|i want you to|i need you to|now|just|and|then)[\s,]+)*(?:open|close|run|start|stop|show|list|find|search|look|check|tell|explain|say|answer|send|post|install|uninstall|play|remind|read|summar\w*|compare|calculate|count|convert|test|commit|push|pull|merge|deploy|publish|rebase|log|debug|continue|go|try|use|call|give me (?:the|a list)|let|wait|save|copy|download|upload|add|put|clean|sort (?:the|these|this|my)|make (?:it|them|this|that|the|sure)|do (?:it|that|this|the)|öffne|zeig\w*|such\w*|erklär\w*|sag|otvori|pokaži|pokaži|nađi|objasni|poišči)\b/i
+/** Work in a project's code: what is meant stands there. */
+const CODE = /\b(?:PR|pull request|merge|branch|repo\w*|commits?|endpoints?|API|cache|parser|tests?|unit|function|class|module|component|refactor\w*|implement\w*|migration|schema|database|backend|frontend|CI|lint\w*|types?cript|regex|docker\w*|server|build script|hook|toggle)\b/i
+/** It points at what was said or is there: there is nothing to work out. */
+const POINTS = /^\W*(?:it|them|this|that|yes|no|yep|nope|sure|thanks?|great|good|perfect|same|again|more|next|ja|nein|danke|da|ne|hvala)\b/i
+
+/**
+ * Whether the lead says first how it understood a request. Small ones, questions and changes get none of it. `first`: the
+ * chat begins with it. People who begin with a few vague words mean a thing to be made more often than not.
+ */
+export function saysMeant(text: string, p: TaskProfile | undefined, first = false): boolean {
   if (!p || p.noEdit || p.film || p.kind === 'talk' || p.kind === 'question' || p.kind === 'resume' || p.kind === 'bug' || p.kind === 'review' || p.visual === 'fault' || p.visual === 'match') return false
-  const t = text.replace(/```[\s\S]*?```/g, ' ')
-  if (t.trim().split(/\s+/).length < 3) return false
+  const t = text.replace(/```[\s\S]*?```/g, ' ').trim()
+  const words = t.split(/\s+/).length
+  if (words < 3) return false
   if (p.size === 'large') return true
-  return ((MAKE.test(t) && THING.test(t)) || PLAN.test(t)) && !THERE.test(t)
+  if (((MAKE.test(t) && THING.test(t)) || PLAN.test(t)) && !THERE.test(t)) return true
+  return first && words >= 4 && !p.coding && !p.advice && !CODE.test(t) && !THERE.test(t) && !DO.test(t) && !POINTS.test(t) && !/\?\s*$/.test(t) && !/[/\\][\w.-]+\.\w+|\w\(\)|\b\w+\.(?:tsx?|jsx?|py|go|rs|java|cs|cpp|php|rb|sql)\b/.test(t)
 }
 
 /** Ahead of such a request. It travels with the message, so the briefing is the same in every chat. */

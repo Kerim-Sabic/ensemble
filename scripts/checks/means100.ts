@@ -18,6 +18,10 @@ const NONE = [
   'translate the report to German', 'delete the old plan', 'can you explain the plan?', 'yes, do that', 'review the report and tell me what is wrong',
 ]
 
+/** A few vague words a chat begins with: written by somebody who had not seen the rule, for the proof of this (10.0). */
+const VAGUE = ["can you do a sheet of mum's pills to print", 'Mach mir einen Zettel, dass wir ab Januar montags zu haben.', 'Naredi vabilo za Nejin 7. rojstni dan.', 'Trebam papir za goste u apartmanu.', 'write something to Mr Penhale, he still owes me', 'i need a page for my phone repair stall', "poster for our missing cat, he's called Biscuit"]
+const NOT_FIRST = ['open the calculator', 'show me the last invoice', 'The sale starts on Monday, update the banner', 'Implement the cache without running anything', 'The PR looks good, merge it', 'run the tests again please', 'The settings page looks cluttered.', 'is it going to rain tomorrow?', 'that one is much nicer thanks', 'summarise this mail for me']
+
 class Fake implements AgentRuntime {
   readonly host: RuntimeHost
   heard: string[] = []
@@ -41,6 +45,8 @@ const LINES = ['a page that brings dog owners to book a first walk', 'One page w
 export default async function means100({ check, same, until, freshHub, work }: Ctx): Promise<void> {
   same('a job of more than a few minutes gets it', JOBS.filter((t) => !saysMeant(t, taskProfile(t))), [])
   same('small ones, questions, talk and changes get none of it', NONE.filter((t) => saysMeant(t, taskProfile(t))), [])
+  same('a chat that begins with a few vague words gets it, and later in the chat they do not', [VAGUE.filter((t) => !saysMeant(t, taskProfile(t), true)), VAGUE.filter((t) => saysMeant(t, taskProfile(t))).length < VAGUE.length], [[], true])
+  same('commands, work in code and changes do not get it, also as the first words', [...NONE, ...NOT_FIRST].filter((t) => saysMeant(t, taskProfile(t), true)), [])
   same('the block comes off the front of a reply', takeMeant(`${BLOCK}I begin.`), { lines: LINES, rest: 'I begin.' })
   same('a reply without one stays as it is, also one that only speaks of it', [takeMeant('I begin.'), takeMeant('The tag <understood>x</understood> is ours.')], [null, null])
   same('never more than three lines, no marks and no tags in them', cleanMeant('- **One** <b>x</b>\n2. Two\n\n"Understood as a card\nThree\nFour'), ['One x', 'Two', 'a card'])

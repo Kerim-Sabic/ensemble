@@ -5109,7 +5109,7 @@ ${task.brief}`.slice(0, 3000)
     // A small follow-up goes without the team's notes: one line that it needs none.
     else if (followUp) body = LIGHT_NOTE + body
     // A job of more than a few minutes: the lead says first how it understood it, as one line under their words.
-    if (fit && toLead && !jsonOnly && !quick && !media.review && saysMeant(text, fit)) {
+    if (fit && toLead && !jsonOnly && !quick && !media.review && saysMeant(text, fit, first)) {
       session.meantFor = item.id
       body = MEANT_NOTE + body
     }
