@@ -3,14 +3,18 @@ import { z } from 'zod'
 import { SOCIAL_DEADLINE, SOCIAL_NAMES, socialRead, type SocialReview } from '@shared/social'
 import type { ConnectorStore, RemoteTool, SocialLink, ToolLister } from './connectors'
 import { NeedsSignIn } from './connector-auth'
+import { NotSent } from './safe/outbox'
 import type { TeamTool, ToolOutput } from './providers/types'
 
 type Result = NonNullable<SocialReview['result']>
-type ReviewDecision = { approved: boolean; mark(result: Result): void }
+/** `late`: nobody answered in time. */
+type ReviewDecision = { approved: boolean; late?: boolean; mark(result: Result): void }
 export interface SocialHost {
   /** Looked up again at dispatch, not a captured role, id or allowance. */
   active(): { accountId: string; runId: string } | undefined
   review(request: SocialReview, signal: AbortSignal): Promise<ReviewDecision>
+  /** Nobody answered in time: it waits in the tray instead of being lost. The words are for the agent. */
+  hold?(request: SocialReview): string | null
 }
 const fail = (text: string): ToolOutput => ({ text, isError: true })
 const CHANGED = 'The chat or social connection changed. No action was sent. Check the connection before trying again.'
@@ -114,6 +118,28 @@ export class SocialBroker {
     ]
   }
 
+  /** Sends what the person pressed Send on in the tray: the same checks again, on the connection as it is now. */
+  async sendHeld(accountId: string, slug: string, tool: string, payload: string): Promise<{ ok: boolean; text: string }> {
+    const link = this.store.socialLinks(accountId).find((l) => l.slug === slug)
+    if (!link?.ready || link.access !== 'confirm' || !socialPayload(JSON.parse(payload))) throw new NotSent('The social connection changed. Nothing was sent.')
+    const signal = AbortSignal.timeout(90_000)
+    let remote: Awaited<ReturnType<ConnectorStore['openSocial']>> | undefined
+    try {
+      try {
+        remote = await this.store.openSocial(accountId, link, signal)
+        const found = (await catalog(remote.client, signal)).find((t) => t.name === tool)
+        if (!found || !remote.client.callTool) throw new NotSent('The service does not offer this any more. Nothing was sent.')
+        if (!this.store.socialLinks(accountId).some((l) => l.id === link.id && l.ready && l.access === 'confirm' && l.revision === link.revision)) throw new NotSent('The social connection changed. Nothing was sent.')
+      } catch (e) {
+        throw e instanceof NotSent ? e : new NotSent(e instanceof NeedsSignIn ? 'Sign in again under Social & ads in Connectors. Nothing was sent.' : 'The service could not be reached. Nothing was sent.')
+      }
+      this.recent.set(requestId(link.id, tool, payload), Date.now())
+      const out = answer(await remote.client.callTool!(tool, JSON.parse(payload), signal), remote.scrub)
+      if (out.text === UNKNOWN) throw new Error('unknown')
+      return { ok: !out.isError, text: link.demo ? 'Simulation complete. Nothing left this computer.' : out.text }
+    } finally { void remote?.client.close().catch(() => {}) }
+  }
+
   private async dispatch(host: SocialHost, args: Record<string, unknown>, listing: boolean, cancel?: AbortSignal): Promise<ToolOutput> {
     const who = host.active()
     if (!who || cancel?.aborted) return fail(CHANGED)
@@ -166,6 +192,10 @@ export class SocialBroker {
         key = id
         for (const [k, ts] of this.recent) if (Date.now() - ts > 10 * 60_000) this.recent.delete(k)
         verdict = await host.review({ service: link.service, connection: link.name, slug: link.slug, tool, payload, demo: link.demo, duplicate: this.recent.has(id) }, signal)
+        if (verdict.late && current()) {
+          const words = host.hold?.({ service: link.service, connection: link.name, slug: link.slug, tool, payload, demo: link.demo, duplicate: false })
+          if (words) return { text: words }
+        }
         if (!verdict.approved) return fail('The person declined or the review expired. Nothing was sent. Do not repeat the action.')
       }
       // No await between checking the original grant and invoking this one operation.

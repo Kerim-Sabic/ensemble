@@ -103,10 +103,10 @@ export class GrokRuntime extends AcpRuntime {
   constructor(o: RuntimeOptions, connect: AcpConnect = connectGrok(o.configDir), private lateMs = 1500, private silentMs = SILENT) {
     if (o.guard) throw new Error('Grok needs an attended chat. Choose a different account for unattended work.')
     if (!o.executable) throw new Error('Open the Grok account to set up Grok Build.')
-    super(o, (exe, cwd, app) => {
+    super(o, (exe, cwd, app, temp) => {
       chooseFolder(cwd)
       keepApart(o.configDir)
-      return connect(exe, cwd, app)
+      return connect(exe, cwd, app, temp)
     })
   }
 

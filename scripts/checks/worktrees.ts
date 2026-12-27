@@ -209,7 +209,11 @@ const checks: Checks = async (c) => {
     same('in the same worktree, one round counted', [task('t1').worktree!.path, task('t1').worktree!.rounds], [w1.path, 1])
     check('the feedback reached the teammate with the task', c.rows(chat, member.id).filter((i) => i.kind === 'peer' && i.taskId === 't1').length >= 2)
 
-    const m = await hub.worktreeMerge(chat.id, 't1')
+    // Pressed at the same moment: merging holds the task from the press on.
+    const merging = hub.worktreeMerge(chat.id, 't1')
+    const meanwhile = await Promise.all([hub.worktreeChanges(chat.id, 't1', 'One more thing.'), hub.worktreeDiscard(chat.id, 't1'), hub.worktreeMerge(chat.id, 't1')])
+    const m = await merging
+    same('while it is merged it cannot be sent back, discarded or merged again', [meanwhile.map((r) => r.ok), task('t1').status, task('t1').worktree!.rounds], [[false, false, false], 'done', 1])
     check('merging from the review puts the work into main in the project folder', m.ok && fs.existsSync(path.join(proj, 'src', 'pages', 'Pricing.tsx')), JSON.stringify(m))
     check('the worktree is then removed and the task says merged', task('t1').worktree!.state === 'merged' && !fs.existsSync(w1.path))
     check('whoever handed it out sees that in their transcript', c.rows(chat, c.leadId).some((i) => i.kind === 'notice' && /You merged "Build the pricing page"/.test(i.text || '')))
@@ -238,7 +242,12 @@ const checks: Checks = async (c) => {
     // The demo writes and commits its "work" just after the task ends; discarding in the middle of that commit would find the folder busy.
     await c.until('the demo work to be committed in the worktree', () => sh(proj, 'rev-list', '--count', `main..${w5.branch}`) !== '0' && sh(w5.path, 'status', '--porcelain') === '', 30_000)
     const confirm = async () => hub.worktreeDiscard(chat.id, 't5', (await hub.worktreeLoss(chat.id, 't5'))?.stamp)
-    let d = await confirm()
+    // Pressed at the same moment: what is being discarded cannot be brought in or sent back.
+    const stamp = (await hub.worktreeLoss(chat.id, 't5'))?.stamp
+    const going = hub.worktreeDiscard(chat.id, 't5', stamp)
+    const against = await Promise.all([hub.worktreeMerge(chat.id, 't5'), hub.worktreeChanges(chat.id, 't5', 'One more thing.')])
+    let d = await going
+    same('while it is discarded it cannot be merged or sent back', [against.map((r) => r.ok), task('t5').status], [[false, false], 'done'])
     // The scripted team makes the very same commit on another task's branch, in the same second. What only this branch
     // holds then changes under the question, which is shown again, as in the window.
     if (!d.ok && d.loss && !d.loss.blocked) d = await confirm()

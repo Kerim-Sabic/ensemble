@@ -21,6 +21,7 @@ export function jobTools(engine: Engine, session: AgentSession): TeamTool[] {
         cwd: z.string().optional().describe('Folder (default: the one you work in)'),
         again: z.boolean().optional().describe('true when running it twice does no harm: it is then started again if it was cut off'),
         wait: z.number().optional().describe('Seconds to wait for its end (default 20, at most 60)'),
+        fresh: z.boolean().optional().describe('true: run a check that passed even if nothing changed since'),
       },
       run: (a, signal) => engine.runs?.run(session, a as unknown as RunCall, signal) ?? notReady(),
     },

@@ -286,7 +286,7 @@ export interface JobApi {
 export const JOB_METHODS = ['jobOf', 'jobCheck', 'jobHandOver', 'jobHandBack', 'jobResume', 'jobPause', 'jobAskOther', 'jobStop', 'jobTake', 'jobSetPoint', 'jobAnswer', 'runStop', 'runFirst', 'runLook'] as const satisfies readonly (keyof JobApi)[]
 
 /** The agents' three tools, as they are called. */
-export interface RunCall { command: string; what: string; cwd?: string; again?: boolean; wait?: number }
+export interface RunCall { command: string; what: string; cwd?: string; again?: boolean; wait?: number; fresh?: boolean }
 export interface RunsCall { id?: string; stop?: boolean; tail?: number }
 export interface JobCall {
   do: 'read' | 'points' | 'prove' | 'blocked'

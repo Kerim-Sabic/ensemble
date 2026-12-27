@@ -28,10 +28,15 @@ export function mayUseShell(account: Account, chat: Chat, level: PermissionLevel
   return level === 'full' ? { ask: false } : { ask: true, personOnly: lower }
 }
 
-interface Settings { permissions?: { deny?: unknown; ask?: unknown }; hooks?: { PreToolUse?: { matcher?: unknown }[] } }
+interface Settings { permissions?: { deny?: unknown; ask?: unknown }; hooks?: Partial<Record<'PreToolUse' | 'PostToolUse', { matcher?: unknown }[]>> }
 
 /** Whether Claude's settings say anything about its shell that a team tool would slip past. */
-export function shellRules(accounts: string[], cwd: string): boolean {
+export const shellRules = (accounts: string[], cwd: string): boolean => rulesFor(accounts, cwd, ['Bash', 'PowerShell'], 'mcp__team__run')
+/** The same for its edits, with what is to run after one (a formatter). */
+export const editRules = (accounts: string[], cwd: string): boolean => rulesFor(accounts, cwd, ['Edit', 'Write', 'MultiEdit'], 'mcp__team__change_files')
+
+function rulesFor(accounts: string[], cwd: string, tools: string[], ours: string): boolean {
+  const names = new RegExp(`^(?:${tools.join('|')})\\b`)
   const files = [
     ...accounts.filter((d) => path.isAbsolute(d)).map((d) => path.join(d, 'settings.json')),
     ...['settings.json', 'settings.local.json'].map((f) => path.join(cwd, '.claude', f)),
@@ -42,12 +47,12 @@ export function shellRules(accounts: string[], cwd: string): boolean {
     try { text = fs.readFileSync(file, 'utf8') } catch { return false }
     try {
       const s = JSON.parse(text) as Settings
-      const named = [s.permissions?.deny, s.permissions?.ask].flatMap((x) => (Array.isArray(x) ? x : [])).some((r) => /^(?:Bash|PowerShell)\b/.test(String(r)))
-      return named || (s.hooks?.PreToolUse || []).some((h) => {
+      const named = [s.permissions?.deny, s.permissions?.ask].flatMap((x) => (Array.isArray(x) ? x : [])).some((r) => names.test(String(r)))
+      return named || [...(s.hooks?.PreToolUse || []), ...(tools.includes('Edit') ? s.hooks?.PostToolUse || [] : [])].some((h) => {
         const m = String(h?.matcher ?? '')
         if (!m || m === '*') return false // Sees `run` as well.
         const hits = (name: string): boolean => { try { return new RegExp(`^(?:${m})$`).test(name) } catch { return true } }
-        return (hits('Bash') || hits('PowerShell')) && !hits('mcp__team__run')
+        return tools.some(hits) && !hits(ours)
       })
     } catch {
       // Cannot be read, so nothing is known about its rules.

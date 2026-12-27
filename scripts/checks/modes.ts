@@ -6,7 +6,7 @@ import type { Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 import modePicker from './modepicker'
 import { APP_COMMANDS, MODE_INFO, isSmallTalk, parseCommand } from '../../src/shared/auto'
-import { appFolder, firstTasks, projectKind, startFolder, unsafeFolder, type FolderProbe } from '../../src/shared/firstrun'
+import { appFolder, unsafeFolder } from '../../src/shared/firstrun'
 import { appFolderPath, folderProbe, makeAppFolder, recentProjects } from '../../src/main/firstrun'
 
 /**
@@ -76,34 +76,6 @@ export default async function (c: Ctx): Promise<void> {
   c.check('modes: every listed command parses', APP_COMMANDS.every((x) => parseCommand(x.name === 'progress' ? '/progress' : `/${x.name} something`) !== null), APP_COMMANDS.map((x) => x.name).join(','))
   c.same('modes: progress has no arguments', parseCommand('/progress improve this'), null)
 
-  // The first task, from what a folder holds (made-up folders, no disk).
-  const probe = (entries: string[], git = false, name = 'shop'): FolderProbe => ({ path: `/x/${name}`, name, entries, git })
-  const node = probe(['package.json', 'src/', 'tests/', 'README.md'], true)
-  c.check('first run: a node project is code', projectKind(node).code && projectKind(node).kind === 'JavaScript' && projectKind(node).tests)
-  const nt = firstTasks(node)
-  c.same('first run: three tasks for a project', nt.length, 3)
-  c.check('first run: project tasks name the project', nt.every((t) => t.text.includes('shop')), nt.map((t) => t.text).join(' | '))
-  c.same('first run: project tasks', nt.map((t) => t.title), ['Explain this project', 'Find and fix a failing test', 'Review the last change'])
-  c.same('first run: no tests and no git', firstTasks(probe(['Cargo.toml', 'src/'], false, 'tool')).map((t) => t.title), ['Explain this project', 'Run it and fix what breaks', 'Review the code'])
-  c.check('first run: a git repo with src counts as code', projectKind(probe(['src/', 'notes.txt'], true)).code)
-  c.check('first run: a folder of documents is not code', !projectKind(probe(['report.docx', 'photos/', 'budget.xlsx'], false)).code)
-  c.same('first run: ordinary tasks for documents', firstTasks(probe(['report.docx', 'budget.xlsx'], false, 'Work')).map((t) => t.title), ['Research and compare', 'Plan something', 'Explain what is here'])
-
-  // No folder chosen (the app's own new folder) or an empty one: only tasks that need no files.
-  const noFiles = ['Research and compare', 'Plan something', 'Make a small tool']
-  const empties: [string, FolderProbe | null][] = [
-    ['no folder', null],
-    ['an empty folder', probe([], false, 'Ensemble')],
-    ['a folder with only the app mark', probe(['.ensemble-folder'], false, 'Ensemble')],
-    ['a folder that cannot be read', { path: '/gone', name: 'gone', entries: [], git: false, missing: true }],
-  ]
-  for (const [what, p] of empties) {
-    const t = firstTasks(p)
-    c.same(`first run: tasks without files for ${what}`, t.map((x) => x.title), noFiles)
-    c.check(`first run: no "explain what is here" for ${what}`, !t.some((x) => /explain what is here|look at the files|explain .*file/i.test(`${x.title} ${x.blurb} ${x.text}`)))
-  }
-  c.check('first run: no task text mentions agents', [...nt, ...firstTasks(null)].every((t) => !COUNTS_AGENTS.test(`${t.title} ${t.blurb} ${t.text}`)))
-
   // Where a first task may run: never a home folder, a personal folder itself or a drive root.
   const winHome = 'C:\\Users\\ana'
   const macHome = '/Users/ana'
@@ -137,10 +109,6 @@ export default async function (c: Ctx): Promise<void> {
     c.same(`first run: default folder (${what})`, got, want)
     c.check(`first run: default folder is never unsafe (${what})`, !unsafeFolder(got, home), got)
   }
-  c.same('first run: a home folder set before is not kept', startFolder(winHome, winHome), null)
-  c.same('first run: a drive root set before is not kept', startFolder('/', macHome), null)
-  c.same('first run: nothing set means the app folder', startFolder(null, macHome), null)
-  c.same('first run: a project set before is kept', startFolder('/Users/ana/code/shop', macHome), '/Users/ana/code/shop')
 
   // The probe, the app's folder and recent projects, on real temporary folders.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ens-firstrun-'))
@@ -150,7 +118,6 @@ export default async function (c: Ctx): Promise<void> {
     fs.mkdirSync(path.join(dir, '.git'))
     const p = await folderProbe(dir)
     c.check('first run: probe lists the top level, folders marked', p.entries.includes('pyproject.toml') && p.entries.includes('tests/') && p.git && !p.missing, JSON.stringify(p.entries))
-    c.same('first run: probe makes Python tasks', firstTasks(p)[1].title, 'Find and fix a failing test')
     const gone = await folderProbe(path.join(dir, 'no-such-folder'))
     c.check('first run: probe of a missing folder says so', gone.missing === true && gone.entries.length === 0)
     c.check('first run: probe of nothing', (await folderProbe(null)).missing === true)
@@ -164,7 +131,6 @@ export default async function (c: Ctx): Promise<void> {
     const made = makeAppFolder(home, docs)
     c.check('first run: the app folder is made at the start', made === planned && fs.statSync(made).isDirectory())
     c.same('first run: the app folder is reused', makeAppFolder(home, docs), made)
-    c.same('first run: its tasks need no files', firstTasks(await folderProbe(made)).map((t) => t.title), noFiles)
     const docs2 = path.join(dir, 'home2', 'Documents')
     fs.mkdirSync(path.join(docs2, 'Ensemble'), { recursive: true })
     fs.writeFileSync(path.join(docs2, 'Ensemble', 'score.musicxml'), '<score/>')

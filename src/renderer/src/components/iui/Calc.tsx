@@ -1,13 +1,13 @@
 // A calculator: inputs on the left (or on top when narrow), answers that work themselves out
 // again as you type or drag, and an optional chart of one answer across one input's range.
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { calcText } from '@shared/iui-live'
+import { calcAlong, calcText } from '@shared/iui-live'
 import { formatValue, runCalc, whyNoAnswer, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
-import { ChartPlot, cropped, useWidth } from './Chart'
-import { Do, Foot, Notes, offer, Sheet } from './kit'
+import { ChartPlot, cropped, textWidth, useWidth } from './Chart'
+import { Do, Foot, Notes, offer, Sheet, useGoesAlong, useKeepKey, useKept } from './kit'
 
 const SWEEP = 40
 
@@ -51,6 +51,8 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
   }
   const lo = inp.min ?? 0
   const hi = inp.max ?? 100
+  // A unit in words ("% of the price") gets its room, and the number stays clear of it.
+  const room = inp.unit ? Math.max(36, Math.min(104, Math.ceil(textWidth(inp.unit, 11.5)) + 18)) : 36
   return (
     <div>
       <label htmlFor={id} className="mb-1 flex items-baseline gap-2 text-[12.5px] font-medium text-ink-2">
@@ -70,7 +72,7 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
             style={{ ['--fill' as string]: `${Math.max(0, Math.min(1, ((Number.isFinite(n) ? n : lo) - lo) / (hi - lo || 1))) * 100}%` }}
           />
         )}
-        <div className={cn('relative', inp.type === 'range' ? 'w-[96px] shrink-0' : 'w-full')}>
+        <div className={cn('relative', inp.type === 'range' ? 'shrink-0' : 'w-full')} style={inp.type === 'range' ? { width: 60 + room } : undefined}>
           <input
             id={id}
             type="number"
@@ -81,22 +83,34 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
             step={inp.step ?? 'any'}
             onChange={(e) => onChange(e.target.value)}
             aria-invalid={!Number.isFinite(n) || raw.trim() === ''}
-            className={cn(inputClass, 'tabular h-8 text-right', inp.unit && 'pr-9', (!Number.isFinite(n) || raw.trim() === '') && 'shadow-[inset_0_0_0_1px_var(--bad)]')}
+            className={cn(inputClass, 'tabular h-8 text-right', (!Number.isFinite(n) || raw.trim() === '') && 'shadow-[inset_0_0_0_1px_var(--bad)]')}
+            style={inp.unit ? { paddingRight: room } : undefined}
           />
-          {inp.unit && <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[11.5px] text-ink-3">{inp.unit}</span>}
+          {inp.unit && <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 truncate text-[11.5px] text-ink-3" style={{ maxWidth: room - 14 }} title={inp.unit}>{inp.unit}</span>}
         </div>
       </div>
     </div>
   )
 }
 
-export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
+const numbers = (block: CalcBlock, raw: Record<string, string>): Record<string, number> => Object.fromEntries(block.inputs.map((i) => [i.name, raw[i.name]?.trim() === '' ? NaN : Number(raw[i.name])]))
+
+export function Calc({ block, source, notes }: { block: CalcBlock; source: string; notes?: string[] }) {
   const id = useId()
   const start = useMemo(() => Object.fromEntries(block.inputs.map((i) => [i.name, String(i.default)])), [block])
-  const [raw, setRaw] = useState<Record<string, string>>(start)
+  const key = useKeepKey('calc', source)
+  const [mine, setMine] = useKept<Record<string, string> | null>(key, null)
+  const along = useGoesAlong(key)
+  const raw = useMemo(() => ({ ...start, ...mine }), [start, mine])
+  const setRaw = (next: Record<string, string> | null): void => {
+    setMine(next)
+    along(next && calcAlong(block, numbers(block, { ...start, ...next })))
+  }
   const [ref, width] = useWidth<HTMLDivElement>()
-  const side = width >= 620
-  const values = useMemo(() => Object.fromEntries(block.inputs.map((i) => [i.name, raw[i.name]?.trim() === '' ? NaN : Number(raw[i.name])])), [block, raw])
+  // Many fields under each other push the answer's reason off the screen: then the answer comes first, the fields two or three beside each other below it.
+  const many = block.inputs.length > 4
+  const side = width >= 620 && !many
+  const values = useMemo(() => numbers(block, raw), [block, raw])
   const results = useMemo(() => runCalc(block, values), [block, values])
   const changed = block.inputs.some((i) => raw[i.name] !== start[i.name])
 
@@ -139,17 +153,17 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
       label="Calculator"
       aside={
         changed ? (
-          <button onClick={() => setRaw(start)} className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
+          <button onClick={() => setRaw(null)} className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
             <RotateCcw className="size-3" />
             Reset
           </button>
         ) : undefined
       }
     >
-      <div ref={ref} className={cn('gap-5', side ? 'grid grid-cols-[minmax(220px,0.9fr)_minmax(0,1.1fr)]' : 'flex flex-col')}>
-        <div className="space-y-3" role="group" aria-label="Inputs">
+      <div ref={ref} className={cn('gap-5', side ? 'grid grid-cols-[minmax(220px,0.9fr)_minmax(0,1.1fr)]' : many ? 'flex flex-col-reverse' : 'flex flex-col')}>
+        <div className={many ? 'grid items-end gap-x-5 gap-y-3' : 'space-y-3'} style={many ? { gridTemplateColumns: `repeat(${width >= 600 ? 3 : width >= 420 ? 2 : 1}, minmax(0, 1fr))` } : undefined} role="group" aria-label="Inputs">
           {block.inputs.map((inp) => (
-            <InputRow key={inp.name} id={`${id}-${inp.name}`} inp={inp} raw={raw[inp.name] ?? ''} onChange={(v) => setRaw((r) => ({ ...r, [inp.name]: v }))} />
+            <InputRow key={inp.name} id={`${id}-${inp.name}`} inp={inp} raw={raw[inp.name] ?? ''} onChange={(v) => setRaw({ ...raw, [inp.name]: v })} />
           ))}
         </div>
         <div className="min-w-0">

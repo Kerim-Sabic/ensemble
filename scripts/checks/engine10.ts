@@ -539,7 +539,7 @@ async function hooks(c: Ctx): Promise<void> {
   let tools: TeamTool[] = []
   hub.engine.use({ runs: undefined })
   tools = hub.engine.tools(hub['session'](chat, lead))
-  same('engine: a tool whose part is not there is not offered', tools.map((t) => t.name), [])
+  same('engine: a tool whose part is not there is not offered; the points of a job are there from the start', [tools.map((t) => t.name), (await tools[0].run({ do: 'read' })).text !== NOT_READY], [['job'], true])
   // Stand-ins for the parts behind them, which are built by others.
   const no = async (): Promise<{ text: string; isError: boolean }> => ({ text: NOT_READY, isError: true })
   let offered = true
