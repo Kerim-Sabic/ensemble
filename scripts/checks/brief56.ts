@@ -1,5 +1,5 @@
 import type { Ctx } from './ctx'
-import { autoNote, codingSupplement, directBriefing, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, modeNote, type BriefingContext } from '../../src/main/prompts'
+import { autoNote, oneNewPage, codingSupplement, directBriefing, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, modeNote, type BriefingContext } from '../../src/main/prompts'
 import { SMALL_TALK, taskProfile, taskRoute, taskWords } from '../../src/shared/taskfit'
 import type { Account } from '../../src/shared/types'
 
@@ -89,8 +89,11 @@ export default async function (c: Ctx): Promise<void> {
   c.check('auto: large but one thing is not split and waits for nobody: one head, one path working first, then used as its user would', /One head is enough, large as it is/.test(large) && /get one path working from start to finish first/.test(large) && /as its user would/.test(large) && !/who did not build it|hand the independent parts out/.test(large))
   const costly = note('Migrate the customers table to the new schema in production')
   c.check('auto: only what is costly to get wrong (or hard) goes past a second pair of eyes, once, of the finished whole', /Because it is costly to get wrong/.test(costly) && /who did not build it review the finished whole, once/.test(costly) && ['Build a CLI tool that converts CSV to JSON', 'Build a quiz game for kids with 10 questions and a score at the end', 'Design a landing page for Harbor Audio headphones', 'Research the best noise-cancelling headphones under 300 dollars and compare them with sources'].every((t) => !/who did not|a teammate or an agent you start who/.test(note(t, team, new Set(['build', 'research'])))))
-  const design = note('Design a landing page for Harbor Audio headphones')
+  const design = note('Design the settings screens for Harbor Audio, light and dark')
   c.check('auto: design is judged on the rendered screen, with references first and real directions', /strong references first/.test(design) && /two clearly different directions/.test(design) && /name the three weakest things and fix them/.test(design) && /light and dark/.test(design) && /Evidence that counts: the rendered screen you looked at/.test(design))
+  // One new page is drawn beside the chat while it is written, and the app takes its pictures: measured, 102 s instead of 218 s.
+  const page = note('Design a landing page for Harbor Audio headphones')
+  c.check('auto: one new page is written straight down and looked at after that; a change to one, and several pages, are not', /Write the whole first version in one go/.test(page) && /name what is weakest, put all of it right/.test(page) && /Evidence that counts: the rendered screen you looked at/.test(page) && ['Restyle the landing page of Harbor Audio', 'Design a website with five pages for Harbor Audio', 'Implement the new settings page in the app and make it look great'].every((t) => !/Write the whole first version in one go/.test(note(t))))
   const research = autoNote(taskProfile('Research the best noise-cancelling headphones under 300 dollars and compare them with sources'), team)
   c.check('auto: research is checked at the primary source by someone who did not find it, and brings its method once', /primary sources/.test(research.note) && /who did not do the research check the claims/.test(research.note) && /a link and a date at the primary source/.test(research.note) && research.method === 'research' && /1\. Split it into angles that do not overlap/.test(research.note))
   const decide = note('Design the schema for multi-tenant billing, which approach should we use?')
@@ -99,7 +102,7 @@ export default async function (c: Ctx): Promise<void> {
   const said = 'Fix   teh checkout — it CRASHES on "Pay now" (see ./src/cart.ts) ąčć\n\n  thx'
   const sent = note(said) + said
   c.check('auto: the user\'s message follows the note byte for byte, and the note quotes none of it', sent.endsWith(said) && sent.indexOf(said) === sent.length - said.length && !note(said).includes('checkout') && !note(said).includes('Pay now'))
-  c.check('auto: every note is one closed block, short, and says nothing in capitals', table.every(([t]) => { const n = note(t, team, new Set(['build', 'research'])); return n === '' || (/^<way-of-working mode="auto">\n[\s\S]+\n<\/way-of-working>\n\n$/.test(n) && n.length < 900 && !/\b[A-Z]{4,}\b/.test(n)) }))
+  c.check('auto: every note is one closed block, short, and says nothing in capitals', table.every(([t]) => { const n = note(t, team, new Set(['build', 'research'])); return n === '' || (/^<way-of-working mode="auto">\n[\s\S]+\n<\/way-of-working>\n\n$/.test(n) && n.length < (oneNewPage(taskProfile(t)) ? 1900 : 900) && !/\b[A-Z]{4,}\b/.test(n)) }))
 
   // ───────────── Max: fitted to the request, unchanged where nothing about it is special ─────────────
   const models = '- 2 Claude accounts (Ada, Bo): strongest Fable 5.2 (`fable`, effort up to max); fastest Haiku 5.5 (`haiku`)'
