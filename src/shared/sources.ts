@@ -1,6 +1,7 @@
 // Where an answer comes from, worked out from what the agents' programs recorded: every search, every page
 // that came back, and the words that were read. Nothing here fetches anything or asks a model. A page is
 // "opened" only when a step shows it, and a quote is only ever words that are really in what an agent read.
+import { docAt, passagesIn, placeWords } from './docs'
 import { hostOf, pageAt, pageCameBack, pageRefused, plain, resultPairs, searchPage } from './live-study'
 import { door, gets, nothingRead, pageCameByCommand, withoutOwnWords } from './page-got'
 import type { Item, Provider, Task } from './types'
@@ -8,7 +9,7 @@ import type { Item, Provider, Task } from './types'
 export interface Who { id: string; name: string; provider: Provider }
 export interface AgentRows { who: Who; rows: readonly Item[] }
 
-export type How = 'page' | 'browser' | 'own' | 'video' | 'command' | 'connector'
+export type How = 'page' | 'browser' | 'own' | 'video' | 'command' | 'connector' | 'document'
 /**
  * `confirmed`: the program showed that the page came back. ChatGPT only says it went there. `unsure`: why it is not known
  * otherwise: a command asked for it and printed something else, or what came back was another page or nothing to read.
@@ -31,7 +32,7 @@ export interface WebSource {
   also?: string[]
 }
 /** One thing an agent did on the web, for the board that shows research while it runs. */
-export interface Step { id: string; by: string; at: number; kind: 'search' | 'read'; query?: string; key?: string; running: boolean; failed?: boolean }
+export interface Step { id: string; by: string; at: number; kind: 'search' | 'read'; query?: string; key?: string; running: boolean; failed?: boolean; /** Looked for in the folder's documents, not on the web. */ docs?: boolean }
 export interface ChatSources {
   sources: Map<string, WebSource>
   /** Address asked for → the page it led to. */
@@ -77,6 +78,12 @@ export function address(raw: unknown): { key: string; url: string; site: string 
   return out
 }
 
+/** A place in a document of the chat's folder, as find_code hands it over. The address is the link itself. */
+const docRef = (raw: string): { key: string; url: string; site: string } | null => { const d = docAt(raw); return d?.exact ? { key: d.key, url: raw, site: d.name } : null }
+/** What a link in an answer stands for: a page, or a place in a document. */
+export const refOf = (raw: string): { key: string; url: string; site: string } | null => address(raw) || docRef(raw)
+export const isDoc = (key: string): boolean => key.startsWith('doc:')
+
 const MONTH = '(?:January|February|March|April|May|June|July|August|September|October|November|December)'
 const DATED = new RegExp(`(?:published|updated|posted|last (?:updated|modified)|dated?)\\b[^\\n\\d]{0,14}?(\\d{4}-\\d{2}-\\d{2}|\\d{1,2} ${MONTH} \\d{4}|${MONTH} \\d{1,2}, \\d{4})`, 'i')
 export const dateSaid = (text: string): string | undefined => DATED.exec(text.slice(0, 4000))?.[1]
@@ -84,6 +91,7 @@ export const dateSaid = (text: string): string | undefined => DATED.exec(text.sl
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const SEARCH = /^(?:WebSearch|web_search|google_web_search|search_web)$/i
 const FETCH = /^(?:WebFetch|web_fetch|url_context)$/i
+const FIND = /^(?:mcp__team__)?find_code$/
 const SHELL = /^(?:Bash|PowerShell|Shell)$/
 /** The program's own words for "it is at another address". A page may explain redirects too. */
 const REDIRECT = /^\s*REDIRECT DETECTED:[\s\S]{0,400}?Redirect(?:ed)? URL:\s*(\S+)|^\s*(?:The (?:URL|page)[^\n]{0,80}\n\s*)?Original URL:\s*\S+\s+Redirect(?:ed)? URL:\s*(\S+)/i
@@ -269,6 +277,22 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
         continue
       }
 
+      if (FIND.test(name)) {
+        const found = running || failed ? [] : passagesIn(output)
+        if (!found.length) continue
+        const question = plain(str(input.question) || str(input.about), 140)
+        if (question) step('search', { query: question, docs: true })
+        for (const p of found) {
+          const at = docRef(p.href), place = docAt(p.href)
+          if (!at || !place) continue
+          step('read', { key: at.key, docs: true })
+          const s = visit(at, { by, at: row.ts, how: 'document', confirmed: true }, p.text)
+          const under = /under "(.+?)"$/.exec(p.under || '')?.[1]
+          s.title ??= plain([p.label.replace(/, part \d+$/, ''), under].filter(Boolean).join(' · '), TITLE_MAX) || placeWords(place.place)
+        }
+        continue
+      }
+
       const connector = /^mcp__(?!team__)(.+?)__(.+)$/.exec(name)
       if (connector) {
         const via = plain(connector[1].replace(/^claude_ai_/, '').replace(/[_-]+/g, ' '), 40)
@@ -292,7 +316,7 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
 function merge(out: ChatSources): void {
   const seen = new Map<string, WebSource>()
   for (const s of [...out.sources.values()]) {
-    if (!s.read || s.read.text.length < 80) continue
+    if (!s.read || s.read.text.length < 80 || isDoc(s.key)) continue
     // Looked up by a little of the text, then compared whole: hashing every page's words costs more than all the rest.
     const id = `${s.site} ${s.read.text.length} ${s.read.text.slice(0, 64)}`
     const first = seen.get(id)
@@ -320,6 +344,19 @@ export function find(index: ChatSources, key: string): WebSource | undefined {
   return index.sources.get(at)?.visits.length ? index.sources.get(at) : index.sources.get(first) || index.sources.get(at)
 }
 
+/** An agent may write the whole path, or leave the folder out: the same place of the only document of that name is meant. */
+function findDoc(index: ChatSources, key: string): WebSource | undefined {
+  const own = index.sources.get(key)
+  if (own) return own
+  const [path, place] = key.slice(4).split('#')
+  const like = [...index.sources.values()].filter((s) => {
+    if (!isDoc(s.key)) return false
+    const [p, at] = s.key.slice(4).split('#')
+    return at === place && (path.endsWith(`/${p}`) || p.endsWith(`/${path}`))
+  })
+  return like.length === 1 ? like[0] : undefined
+}
+
 // ───────────── what an answer cites ─────────────
 
 export interface Citation {
@@ -335,12 +372,15 @@ export interface Citation {
 /** Code is not citing anything: blanked, keeping every place where it was. */
 const withoutCode = (text: string): string => text.replace(/(^|\n) {0,3}(```|~~~)[\s\S]*?(\n {0,3}\2[^\n]*|$)|`[^`\n]*`/g, (m) => m.replace(/[^\n]/g, ' '))
 const LINK = /\[((?:\\.|[^\]\\])*)\]\(\s*<?(https?:\/\/[^\s)>]+)>?(?:\s+"[^"]*")?\s*\)|<?(https?:\/\/[^\s<>)\]|"']+)>?/g
+/** A link to a place in a document: `Contracts/Lease.pdf#page=2`. Its brackets are written as %28 and %29. */
+const DOC_LINK = /(?<!!)\[((?:\\.|[^\]\\])*)\]\(\s*<?((?!https?:)[^\s)>]+\.\w{2,8}#[^\s)>]+)>?(?:\s+"[^"]*")?\s*\)/g
+const hasDocLink = (s: string): boolean => /\.\w{2,8}#\w+=/.test(s)
 const bare = (s: string): string => s.replace(/!?\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1').replace(/<?https?:\/\/\S+>?/g, '').replace(/[*_`~#>|]+/g, ' ').replace(/\[\d+\]/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** The words a link stands behind. In a table, the other cells: a cell that is only the link says nothing. */
 const claimOf = (part: string): string =>
   /^\s*\|/.test(part)
-    ? part.split(/(?<!\\)\|/).filter((cell) => cell.replace(LINK, '').replace(/[^\p{L}\p{N}]/gu, '')).map(bare).join(' · ')
+    ? part.split(/(?<!\\)\|/).filter((cell) => cell.replace(LINK, '').replace(DOC_LINK, '').replace(/[^\p{L}\p{N}]/gu, '')).map(bare).join(' · ')
     : bare(part.replace(/^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+)/, ''))
 
 export function citations(text: string): Citation[] {
@@ -350,15 +390,17 @@ export function citations(text: string): Citation[] {
   for (const raw of clean.split('\n')) {
     const at = line
     line += raw.length + 1
-    if (!raw.includes('http')) continue
+    const docs = hasDocLink(raw)
+    if (!raw.includes('http') && !docs) continue
     // A table row is one claim; prose is cut into sentences.
     const parts = /^\s*\|/.test(raw) ? [raw] : raw.split(/(?<=[.!?])\s+(?=[\p{Lu}\d"“(])/u)
     let from = 0
     for (const part of parts) {
       const start = at + raw.indexOf(part, from)
       from = start - at + part.length
-      for (const m of part.matchAll(LINK)) {
-        const found = address(trimAddress(m[2] || m[3]))
+      const links = [...part.matchAll(LINK), ...(docs ? part.matchAll(DOC_LINK) : [])]
+      for (const m of docs ? links.sort((a, b) => a.index - b.index) : links) {
+        const found = refOf(trimAddress(m[2] || m[3]))
         if (!found) continue
         const claim = plain(claimOf(text.slice(start, start + part.length)), 260)
         const label = plain(m[1] || found.site, 80)
@@ -439,11 +481,13 @@ const SOURCES_HEAD = /^\s*(?:#{1,6}\s*|\*\*)?(?:sources|references|citations|izv
  */
 export function cited(index: ChatSources, text: string, span?: { from: number; to: number }): Cited[] {
   const links = citations(text)
-  const researched = SOURCES_HEAD.test(text) || /\[\d+\]/.test(text) || links.some((c) => find(index, c.key)) || index.steps.some((s) => !span || (s.at >= span.from && s.at <= span.to))
+  const researched = SOURCES_HEAD.test(text) || /\[\d+\]/.test(text) || links.some((c) => !isDoc(c.key) && find(index, c.key)) || index.steps.some((s) => !s.docs && (!span || (s.at >= span.from && s.at <= span.to)))
   const out = new Map<string, Cited>()
   for (const c of links) {
-    const source = find(index, c.key)
+    const source = isDoc(c.key) ? findDoc(index, c.key) : find(index, c.key)
     if (!source) {
+      // A document nobody handed over: the link opens it, and stands for nothing more.
+      if (isDoc(c.key)) continue
       if (index.elsewhere.has(c.key) || c.key === c.site || !researched) continue
     }
     const key = source?.key || c.key
@@ -463,6 +507,9 @@ export function cited(index: ChatSources, text: string, span?: { from: number; t
 /** One message from the person and what was done until the next. */
 export interface Asked { id: string; text: string; at: number; end: number; answer?: { id: string; text: string; taskId?: string } }
 
+/** Whether there may be sources in a text, before anything is worked out. */
+export const cites = (text: string): boolean => text.includes('http') || hasDocLink(text)
+
 export function requests(lead: readonly Item[]): Asked[] {
   const out: Asked[] = []
   for (const row of lead) {
@@ -472,7 +519,7 @@ export function requests(lead: readonly Item[]): Asked[] {
       out.push({ id: row.id, text: plain(row.text, 160), at: row.ts, end: Infinity })
     } else if (row.kind === 'assistant' && row.text.trim() && !row.streaming && last) {
       // The answer is the latest words with links in them; words without any only until then.
-      if (row.text.includes('http') || !last.answer?.text.includes('http')) last.answer = { id: row.id, text: row.text }
+      if (cites(row.text) || !cites(last.answer?.text || '')) last.answer = { id: row.id, text: row.text }
     }
   }
   return out
@@ -523,7 +570,7 @@ export function angles(steps: readonly Step[], tasks: readonly Pick<Task, 'id' |
 }
 
 /** Steps of these names can bring a page or a link. Counted to know when the list may have changed. */
-export const isWebStep = (name: string): boolean => SEARCH.test(name) || FETCH.test(name) || SHELL.test(name) || name.startsWith('mcp__')
+export const isWebStep = (name: string): boolean => SEARCH.test(name) || FETCH.test(name) || SHELL.test(name) || FIND.test(name) || name.startsWith('mcp__')
 
 export const sourcesLine = (list: Cited[]): string => {
   const n = (k: Standing): number => list.filter((x) => x.standing === k).length
@@ -552,6 +599,7 @@ export function standingText(s: WebSource | undefined, names: (id: string) => st
   }
   const v = s!.visits.find((x) => x.confirmed) || s!.visits[0]
   const where = v.how === 'own' ? ' in your browser' : v.how === 'video' ? ' as a video' : ''
+  if (v.how === 'document') return `Read by ${names(v.by)}, ${clock(v.at)}`
   return `${state === 'requested' ? 'Requested' : 'Opened'} by ${names(v.by)}${where}, ${clock(v.at)}`
 }
 

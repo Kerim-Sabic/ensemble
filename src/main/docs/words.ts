@@ -99,7 +99,7 @@ function halves(w: string, v: Vocabulary): [string, string] | null {
   for (let i = 4; i <= w.length - 4; i++) {
     const back = w.slice(i), known = (x: string): boolean => v.has(stem(x)) || same(stem(x)).length > 0
     if (!known(back)) continue
-    for (const front of [w.slice(0, i), ...['s', 'n', 'es', 'en'].filter((j) => w.slice(0, i).endsWith(j)).map((j) => w.slice(0, i - j.length))]) {
+    for (const front of [w.slice(0, i), ...['s', 'n', 'es', 'en'].filter((j: string) => w.slice(0, i).endsWith(j)).map((j) => w.slice(0, i - j.length))]) {
       if (front.length < 3 || !known(front)) continue
       const score = Math.min(front.length, back.length) + (v.has(stem(front)) ? 1 : 0)
       if (score > most) { most = score; best = [front, back] }
@@ -113,7 +113,7 @@ function halves(w: string, v: Vocabulary): [string, string] | null {
 }
 
 export function concepts(question: string, v: Vocabulary): Concept[] {
-  const raw = question.normalize('NFC').replace(/\b(?:zu|nach|von zu) Hause\b/gi, 'zuhause').replace(/\bhome[ -]office\b/gi, 'homeoffice').replace(/\bover[ -]night\b/gi, 'overnight').replace(/(?<=\d)er\b/g, '').match(/[\p{L}\p{N}]+(?:[-.,/][\p{L}\p{N}]+)*/gu) || []
+  const raw: string[] = question.normalize('NFC').replace(/\b(?:zu|nach|von zu) Hause\b/gi, 'zuhause').replace(/\bhome[ -]office\b/gi, 'homeoffice').replace(/\bover[ -]night\b/gi, 'overnight').replace(/(?<=\d)er\b/g, '').match(/[\p{L}\p{N}]+(?:[-.,/][\p{L}\p{N}]+)*/gu) || []
   const german = raw.filter((w) => /^(?:der|die|das|den|dem|wie|was|wer|wir|ist|und|für|mit|im|bei|welche[rsnm]?|wann|wo|hat|haben|ein|eine|einen|unser[e]?|sind|zu|zum|zur|nicht)$/i.test(w)).length > 1
   // "ziehen … ab" is "abziehen": the end of a German sentence takes its verb apart.
   if (german) for (const m of question.matchAll(/(?<=\s)(ab|an|auf|aus|ein|her|hin|los|mit|nach|vor|weg|weiter|zu|zurück|zusammen)(?=\s*(?:[,.;?!]|$))/gu)) {

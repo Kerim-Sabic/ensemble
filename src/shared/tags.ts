@@ -7,7 +7,7 @@ const OURS = [
   'page-marks', 'on-the-side', 'right-now', 'record-of-the-chat', 'asked-earlier-on-the-side',
   'first-request', 'brought-back', 'own-command', 'team-briefing', 'team-balance', 'time-limit', 'project-times', 'from-github', 'imported-conversation', 'shared-project-message', 'shared-project-memory',
   'you-decide', 'shared-project-state', 'service-open', 'shared-files', 'changed-in-answers', 'native-review-open', 'full-access-refusal', 'full-access-held',
-  'media-review', 'video-review', 'sound-review', 'video-link', 'channel-study', 'film-direction', 'project-signals', 'project-map', 'team-tools', 'local-timing', 'requested-result',
+  'media-review', 'video-review', 'sound-review', 'video-link', 'channel-study', 'film-direction', 'project-signals', 'project-map', 'documents', 'team-tools', 'local-timing', 'requested-result',
   // What the agents' own programs put around words of theirs.
   'system', 'system-reminder', 'task-notification',
 ]

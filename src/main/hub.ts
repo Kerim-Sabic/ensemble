@@ -200,7 +200,9 @@ import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { FullNotes } from './storage/hold'
 import { projectNameOf } from '@shared/storage'
-import { Storage, type StorageHost } from './storage/storage'
+import { Storage, type Keeping, type StorageHost } from './storage/storage'
+import { below } from './safe/lies'
+import { docAt, docHref, type OpenedDoc } from '@shared/docs'
 import { DiskMap, type MapHost } from './storage/map'
 import { newFolderTool } from './storage/tool'
 import { writer } from './storage/writers'
@@ -212,6 +214,7 @@ import { routeOf } from '@shared/shape'
 import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
+import { FolderDocs } from './docs/folder'
 import { CommandTimes, DemoTimes } from './command-times'
 import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
@@ -690,6 +693,9 @@ export class Hub implements SessionHost {
   readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
+  /** The documents in the chats' folders (src/main/docs). */
+  readonly docs: FolderDocs
+  private docsRoom?: Keeping
   /** How long commands take in each project (src/main/command-times.ts). */
   private times: CommandTimes
   /** What the start page says about a folder: good next steps, and what was finished lately (src/main/next-steps.ts). */
@@ -1131,6 +1137,16 @@ export class Hub implements SessionHost {
       state: (map) => this.emit({ type: 'project-map', map }),
       log: (line) => console.error(line),
     })
+    this.docs = new FolderDocs({
+      dataDir: this.dataDir,
+      enabled: () => !!this.host.projectMap && this.settings.projectMap !== false,
+      room: async (at) => {
+        const r = await this.docsRoom?.ask(20_000_000, { at, again: 'yes' })
+        if (r?.ok) r.done()
+        return !r || r.ok
+      },
+      log: (line) => console.error(line),
+    })
     this.times = host.demo ? new DemoTimes(this.dataDir) : new CommandTimes(this.dataDir)
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
@@ -1297,6 +1313,7 @@ export class Hub implements SessionHost {
     this.copies.start()
     this.storage.keeper(this.undo.keeper())
     this.storage.keeper(this.kept.keeper())
+    this.docsRoom = this.storage.keeper(this.docs.keeper())
     setTimeout(() => this.kept.tidy(), 60_000).unref?.()
     this.saver.outside.attach(this.storage)
     this.storage.start()
@@ -1492,7 +1509,7 @@ export class Hub implements SessionHost {
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
     if (before.keepUndo !== false && this.settings.keepUndo === false) void this.undo.off()
-    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.times.forget() }
+    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.docs.forget(); this.times.forget() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
     }
@@ -9778,7 +9795,7 @@ ${task.brief}`.slice(0, 3000)
     tools.push(newFolderTool(() => this.storage, () => ({ chatId: chat.id, taskId: session.currentTaskId || undefined, project: chat.cwd })))
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
-      tools.push(findCodeTool(this.map, () => this.folderOf(session)))
+      tools.push(findCodeTool(this.map, () => this.folderOf(session), this.docs))
     }
     // At “Ask” ChatGPT's own program can only read; this tool gives it no way round that.
     if (!this.guard.unattended(chat) && !(session.account.provider === 'chatgpt' && chat.permission === 'ask')) {
@@ -10028,6 +10045,15 @@ ${task.brief}`.slice(0, 3000)
   async previewRoot(chatId: string) {
     const { cwd } = this.need(chatId)
     return this.host.demo ? cwd : (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim() || cwd
+  }
+
+  /** A document of the chat's folder for the window, at the place a link names, with some words in it marked. */
+  async openDoc(chatId: string, href: string, words: string): Promise<OpenedDoc> {
+    const root = this.need(chatId).cwd, at = docAt(href)
+    // An agent may have written the whole path.
+    const inside = at && (path.isAbsolute(at.path) ? below(root, at.path) : at.path)
+    if (!at || !inside) return { kind: 'error', path: at?.path || '', error: 'This document is not in the folder of this chat.' }
+    return this.docs.show(root, docHref(inside, at.place), words)
   }
 
   async previewDeliverable(chatId: string, rel: string) {
@@ -11132,6 +11158,7 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
+    this.docs.close()
     this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()

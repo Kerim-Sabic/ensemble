@@ -45,6 +45,14 @@ export function cut(p: Piece): string[] {
   return out
 }
 
+/** The bytes of a document, when it still is a plain file of this folder and may be read. */
+export function bytesOf(root: string, rel: string): Buffer | null {
+  if (secret(rel)) return null
+  const st = new Inside(root).look(rel)
+  if (!st || st.size > BYTES_MAX) return null
+  try { return fs.readFileSync(path.join(root, rel)) } catch { return null }
+}
+
 export const idOf = (root: string): string => createHash('sha256').update(process.platform === 'linux' ? root : root.toLowerCase()).digest('hex').slice(0, 24)
 
 const wait = (ms: number): Promise<void> => new Promise((done) => (ms ? setTimeout(done, ms) : setImmediate(done)))
@@ -86,14 +94,14 @@ export class Store {
   }
 
   /** Brings the store up to the folder: new and changed files only. Several askers share one look. */
-  look(force = false): Promise<void> {
+  look(force = false, listed?: Found | null): Promise<void> {
     if (!force && !this.looking && Date.now() - this.looked < FRESH_MS) return Promise.resolve()
-    return (this.looking ??= this.lookNow().finally(() => { this.looking = null }))
+    return (this.looking ??= this.lookNow(listed).finally(() => { this.looking = null }))
   }
 
-  private async lookNow(): Promise<void> {
+  private async lookNow(listed?: Found | null): Promise<void> {
     const start = performance.now()
-    const found = await documents(this.root)
+    const found = listed === undefined ? await documents(this.root) : listed
     if (this.closed) return
     this.found = found
     this.looked = Date.now()
@@ -105,8 +113,8 @@ export class Store {
     const over = files.length > DOCS_MAX
     if (over) files = files.sort((a, b) => b.time - a.time).slice(0, DOCS_MAX)
     const have = new Map(this.db.prepare<[], { id: number; path: string; size: number; mtime: number }>('select id, path, size, mtime from notes').all().map((r) => [r.path, r]))
-    const listed = new Set(files.map((f) => f.p))
-    const gone = [...have.values()].filter((r) => !listed.has(r.path))
+    const there = new Set(files.map((f) => f.p))
+    const gone = [...have.values()].filter((r) => !there.has(r.path))
     if (gone.length) this.db.transaction(() => { for (const r of gone) this.drop(r.id) })()
     const todo = files.filter((f) => { const r = have.get(f.p); return !r || r.size !== f.size || r.mtime !== f.time })
     this.state = { ...this.state, docs: files.length, read: files.length - todo.length, todo: todo.length, unread: found.unread.length, cut: found.cut || over, source: found.source }
@@ -139,16 +147,8 @@ export class Store {
     this.db.prepare('delete from notes where id = ?').run(id)
   }
 
-  /** The bytes of a document, when it still is a plain file of this folder and may be read. */
-  bytes(rel: string): Buffer | null {
-    if (secret(rel)) return null
-    const st = new Inside(this.root).look(rel)
-    if (!st || st.size > BYTES_MAX) return null
-    try { return fs.readFileSync(path.join(this.root, rel)) } catch { return null }
-  }
-
   private take(rel: string, size: number, time: number): void {
-    const b = size > BYTES_MAX ? null : this.bytes(rel)
+    const b = size > BYTES_MAX ? null : bytesOf(this.root, rel)
     const d: Doc = size > BYTES_MAX ? { title: '', pieces: [], not: 'large' } : b ? read(rel, b) : { title: '', pieces: [], not: 'broken' }
     const base = rel.slice(rel.lastIndexOf('/') + 1), stemOf = base.replace(/\.\w+$/, '')
     const title = quiet(d.title).replace(/\s+/g, ' ').trim().slice(0, 300)
@@ -188,6 +188,14 @@ export class Store {
   passage(id: number): Passage {
     const r = this.db.prepare<[number], { note_id: number; text: string; place: string }>('select c.note_id, c.text, p.place from chunks c join places p on p.id = c.id where c.id = ?').get(id)!
     return { ...(JSON.parse(r.place) as Place), id, doc: r.note_id, text: r.text }
+  }
+
+  /** One document, all of it, in its order. Its path may be written in other capitals. */
+  passages(rel: string): { doc: Known; list: Passage[] } | null {
+    const id = this.db.prepare<[string, string], number>('select id from notes where path = ? or lpath = ? limit 1').pluck().get(rel, rel.toLowerCase())
+    if (id === undefined) return null
+    const rows = this.db.prepare<[number], number>('select id from chunks where note_id = ? order by ord').pluck().all(id)
+    return { doc: this.known(id), list: rows.map((c) => this.passage(c)) }
   }
 
   /** Documents that are there and cannot be read, with why. */

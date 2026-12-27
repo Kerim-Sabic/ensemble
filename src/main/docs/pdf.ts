@@ -221,7 +221,7 @@ export function pdf(b: Buffer): Doc {
   const given = Buffer.isBuffer(t) && !f.locked ? (t[0] === 0xfe && t[1] === 0xff ? Buffer.from(t.subarray(2, t.length - (t.length % 2))).swap16().toString('utf16le') : t[0] === 0xef && t[1] === 0xbb ? t.toString('utf8', 3) : t.toString('latin1')).trim() : ''
   const title = given && !/^(?:untitled|unbenannt|microsoft word|about:blank|\(?anonymous\)?)/i.test(given) && !/\.\w{2,5}$/.test(given) ? given.slice(0, 200) : top
   if (letters && garbled / letters > 0.3) return { title, pieces: [], of: list.length, pictures: list.length, not: 'picture' }
-  return { title, pieces, of: list.length, ...(pictures ? { pictures } : {}), ...(pieces.length ? {} : { not: pictures ? ('picture' as const) : ('empty' as const) }) }
+  return { title, pieces, of: list.length, ...(pictures ? { pictures } : {}), ...(pieces.length ? {} : { not: pictures ? ('picture' as const) : b.subarray(-2048).includes('startxref') ? ('empty' as const) : ('broken' as const) }) }
 }
 
 export interface Mark { x: number; y: number; w: number; h: number }
