@@ -4,6 +4,7 @@
 // things it may do: read chats, send a message, stop, answer an approval or a question, pick up
 // work that was cut short, and start a chat in a folder that already has chats. Permission levels,
 // accounts, settings, connectors and computer control cannot be reached from here at all.
+import { meantWords } from '@shared/meant'
 import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
@@ -158,6 +159,8 @@ export interface RemoteRow {
   k: 'user' | 'assistant' | 'step' | 'approval' | 'question' | 'notice' | 'fork'
   ts: number
   text?: string
+  /** How the lead understood it, in a line (shared/meant.ts). */
+  und?: string
   /** Whose row it is, when it is not the lead's. */
   who?: string
   /** streaming, queued, running, done, error, pending, allowed, denied, answered, expired, info, warn */
@@ -1086,7 +1089,7 @@ export class RemoteServer {
     const base = { id: it.id, ts: it.ts, ...(who ? { who } : {}) }
     switch (it.kind) {
       case 'user':
-        return it.withdrawn ? null : { ...base, k: 'user', text: clip(it.text, REMOTE_LIMITS.text), st: it.queued ? 'queued' : undefined }
+        return it.withdrawn ? null : { ...base, k: 'user', text: clip(it.text, REMOTE_LIMITS.text), st: it.queued ? 'queued' : undefined, ...(it.meant ? { und: `${it.meant.was ? 'You meant' : 'Understood as'} ${meantWords(it.meant)}` } : {}) }
       case 'assistant':
         return { ...base, k: 'assistant', text: clip(this.words(chatId, it.text), 30_000), st: it.streaming ? 'streaming' : undefined }
       case 'tool':

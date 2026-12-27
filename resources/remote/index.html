@@ -99,6 +99,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 /* a chat */
 .rows { display: flex; flex-direction: column; gap: 10px; }
 .me { align-self: flex-end; max-width: 86%; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--surface-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.und { align-self: flex-end; max-width: 86%; margin-top: -4px; padding: 0 4px; font-size: 13px; line-height: 18px; color: var(--ink-3); overflow-wrap: anywhere; }
 .me .q { display: block; margin-top: 3px; font-size: 12px; color: var(--ink-3); }
 .them { overflow-wrap: anywhere; padding: 2px 2px; }
 .md p { margin: 0 0 10px; }
@@ -1062,6 +1063,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
         const b = el('div', 'me', r.text)
         if (r.st === 'queued') b.append(el('span', 'q', 'Waiting its turn'))
         box.append(b)
+        if (r.und) box.append(el('div', 'und', r.und))
       } else if (r.k === 'assistant') {
         if (!r.text && r.st !== 'streaming') continue
         const b = el('div', 'them')

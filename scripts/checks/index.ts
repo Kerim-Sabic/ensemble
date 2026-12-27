@@ -132,6 +132,7 @@ import reach from './reach'
 import four10 from './four10'
 import noted100 from './noted100'
 import hand100 from './hand100'
+import means100 from './means100'
 import recall from './recall'
 import inboxui from './inboxui'
 import links from './links'
@@ -325,6 +326,7 @@ export const CHECKS: [string, Checks][] = [
   ['four10: four places with everything of before in them and every setting found by the words people use', four10],
   ['noted100: what was corrected once is known next time', noted100],
   ['hand100: it learns from what the person changes by hand', hand100],
+  ['means100: it says how it understood a job', means100],
   ['watches and inbox in the window', inboxui],
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],

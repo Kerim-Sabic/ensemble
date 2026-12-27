@@ -1114,6 +1114,7 @@ function registerIpc(): void {
     deleteMemory: (id: string) => void hub.memory.delete(String(id)),
     forgetMemory: (id: string) => hub.forgetMemory(String(id)),
     undoMemory: (id: string) => hub.undoMemory(String(id)),
+    changeMeant: (chatId: string, itemId: string, text: string) => hub.changeMeant(String(chatId), String(itemId), String(text || '')),
     decideMemory: (id: string, yes: boolean) => hub.decideMemory(String(id), !!yes),
     toldMemory: (ids: string[]) => hub.memory.told((Array.isArray(ids) ? ids : []).map(String)),
     memoryCore: (chatId?: string | null) => hub.memoryCore(chatId ? String(chatId) : null),

@@ -58,6 +58,7 @@ import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { ByHand, handNote } from './by-hand'
+import { cleanMeant, MEANT_NOTE, meantNews, saysMeant } from '@shared/meant'
 import { taskProfile, taskRoute, type TaskProfile } from '@shared/taskfit'
 import { LeadStarts } from './lead-start'
 import { careNote } from '@shared/lead-model'
@@ -5099,6 +5100,11 @@ ${task.brief}`.slice(0, 3000)
     }
     // A small follow-up goes without the team's notes: one line that it needs none.
     else if (followUp) body = LIGHT_NOTE + body
+    // A job of more than a few minutes: the lead says first how it understood it, as one line under their words.
+    if (fit && toLead && !jsonOnly && !quick && !media.review && saysMeant(text, fit)) {
+      session.meantFor = item.id
+      body = MEANT_NOTE + body
+    }
     if (req.thorough) body = THINK_NOTE + body
     if (req.first && toLead && !control && !text.startsWith('/')) body = FIRST_NOTE + body
     if (!toLead && !jsonOnly && !brief && !cmd && !text.startsWith('/')) body = this.memberNotes(session, text, true) + body
@@ -6401,10 +6407,34 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** A pick at a fork: into the work under way when it can take it, else as a turn of its own. */
-  private tellFork(chat: Chat, account: Account, text: string): void {
+  private tellFork(chat: Chat, account: Account, text: string, ms?: number): void {
     // An agent that was sent home cannot act on it any more: whoever leads can.
     const to = this.accounts.get(account.id) && !account.spawned?.gone ? account : this.lead(chat)
-    if (to && !this.session(chat, to).nudge(text)) this.hold(chat, to, { text, itemIds: [] })
+    if (to && !this.session(chat, to).nudge(text)) this.hold(chat, to, { text, itemIds: [] }, ms)
+  }
+
+  /**
+   * The person says otherwise what a job is (shared/meant.ts). Everybody at work on it hears it now, in the middle of
+   * what they do; with nobody at work it goes as a message of theirs.
+   */
+  changeMeant(chatId: string, itemId: string, text: string): 'told' | 'sent' | 'same' {
+    const chat = this.need(chatId)
+    const at = this.sessionsOf(chatId).find((s) => s.items.some((i) => i.id === itemId && i.kind === 'user' && i.meant))
+    const item = at?.items.find((i): i is Item & { kind: 'user' } => i.id === itemId && i.kind === 'user')
+    const now = cleanMeant(text)
+    if (!at || !item?.meant || !now.length || now.join('\n') === item.meant.lines.join('\n')) return 'same'
+    const was = item.meant.lines
+    at.patch(itemId, { meant: { lines: now, at: Date.now(), was: item.meant.was || was } })
+    const lead = this.lead(chat)
+    const busy = this.sessionsOf(chatId).filter((s) => s.busy)
+    if (!busy.length && !this.tasksOf(chatId).some((t) => t.status === 'running' || t.status === 'queued')) {
+      if (lead) this.send({ chatId, to: lead.id, text: `I meant it like this:\n${now.join('\n')}`, typed: now.join('\n') })
+      return 'sent'
+    }
+    for (const s of busy) if (s.account.id !== lead?.id) this.tellFork(chat, s.account, meantNews(was, now, true, esc), 1000)
+    // The lead hears it whether it is at work or waits for the others: whoever begins later gets it from the lead.
+    if (lead) this.tellFork(chat, lead, meantNews(was, now, false, esc), 1000)
+    return 'told'
   }
 
   /** "You decide": the choice goes on the list at the end, where the job engine keeps one. */

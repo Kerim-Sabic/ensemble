@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { MeantGate, takeMeant } from '@shared/meant'
 import type { Account, AgentState, Chat, HubEvent, Item, PermissionDecision, PermissionLevel, QuestionSpec, RewindPreview } from '@shared/types'
 import type { TurnUsage } from '@shared/usage'
 import { ANSWER_MS, CARRY_ON, LOOK_MS, QUIET_MS } from '@shared/quiet'
@@ -647,6 +648,23 @@ export class AgentSession implements RuntimeHost {
     this.host.emit({ type: 'item-patch', chatId: this.chat.id, accountId: this.account.id, id, patch })
     // 'queued' flips when a queued message starts: not worth a whole-file write of its own.
     this.persist(it.kind, Object.keys(patch).every((k) => k === 'queued'))
+  }
+
+  /** How the lead understood the job, while it writes it (shared/meant.ts). */
+  private meantGate?: { id: string; gate: MeantGate }
+  private meantRow(): (Item & { kind: 'user' }) | undefined {
+    const ids = this.current?.kind === 'user' ? this.current.itemIds : []
+    return this.items.findLast((i): i is Item & { kind: 'user' } => i.kind === 'user' && ids.includes(i.id))
+  }
+  /** The person's words this reply answers asked for it, and it has not come yet. */
+  private asksMeant(): boolean {
+    return this.meantFor !== undefined && this.meantFor === this.meantRow()?.id && !this.meantRow()?.meant
+  }
+  /** Set by the hub when a message goes with the request to say it (Hub.sendNow). */
+  meantFor?: string
+  private understood(lines: string[]): void {
+    const row = this.meantRow()
+    if (row && lines.length && !row.meant) this.patch(row.id, { meant: { lines, at: Date.now() } })
   }
 
   private delta(id: string, text: string): void {
@@ -1842,17 +1860,33 @@ export class AgentSession implements RuntimeHost {
       case 'text-start':
         this.signal('writing')
         this.add({ id: ev.id, kind: 'assistant', ts: Date.now(), text: '', streaming: true })
+        if (this.asksMeant()) this.meantGate = { id: ev.id, gate: new MeantGate() }
         this.setState({ phase: 'responding', activity: 'Writing' })
         return
 
       case 'text-delta':
         if (ev.text) this.signal('writing')
+        if (this.meantGate?.id === ev.id) {
+          const got = this.meantGate.gate.feed(ev.text)
+          if (got.lines) this.understood(got.lines)
+          if (got.show) this.delta(ev.id, got.show)
+          return
+        }
         this.delta(ev.id, ev.text)
         return
 
       case 'text-end':
         this.signal('writing')
         this.flushDeltas()
+        if (this.meantGate?.id === ev.id || this.asksMeant()) {
+          const got = takeMeant(ev.text)
+          this.meantGate = undefined
+          if (got) {
+            this.understood(got.lines)
+            this.patch(ev.id, { text: got.rest, streaming: false })
+            return
+          }
+        }
         this.patch(ev.id, { text: ev.text, streaming: false })
         return
 
@@ -1989,6 +2023,11 @@ export class AgentSession implements RuntimeHost {
         return
 
       case 'turn-end': {
+        if (this.meantFor && ev.resultText) {
+          const got = takeMeant(ev.resultText)
+          if (got) ev = { ...ev, resultText: got.rest }
+        }
+        this.meantGate = undefined
         if (!this.current) return
         if (this.followUps.size && ev.status !== 'done') ev.noReplay = true
         for (const [ref, confirmed] of this.followUps) {

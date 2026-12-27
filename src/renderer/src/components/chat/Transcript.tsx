@@ -50,7 +50,8 @@ const AssistantText = memo(function AssistantText({ item, compact, shown, replyT
   const msg = useMessage(item, replyTo)
   // Files it mentions are shown with it, once it has finished writing, unless they are already on show.
   const media = useMemo(() => (item.streaming ? [] : mediaPathsIn(item.text).filter((p) => !shown.has(p.toLowerCase()))), [item.streaming, item.text, shown])
-  if (waits) return null
+  // It said nothing but how it understood the request, which stands under the request (MeantLine).
+  if (waits || (!item.streaming && !all.trim())) return null
   return (
     <div className="group/a relative py-1">
       <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} msg={msg} />
