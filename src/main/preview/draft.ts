@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { isStyle, showsAlready, type PageText } from '@shared/page-writing'
+import { isStyle, ownStyles, showsAlready, type PageText } from '@shared/page-writing'
 import type { DraftPage } from '@shared/preview'
 import { siteParts, siteUrl, type Site } from './site'
 
@@ -41,6 +41,8 @@ export class Drafts {
       if (!of) this.styles.set(chatId, (of = new Map()))
       const text = (piece.first ? '' : of.get(full) || '') + piece.text
       if (text.length < MOST && (of.has(full) || of.size < 12)) of.set(full, text)
+      const waits = this.now.get(chatId)
+      if (piece.end && waits) this.look(waits)
       return
     }
     let d = this.now.get(chatId)
@@ -51,12 +53,6 @@ export class Drafts {
       this.drop(chatId)
       d = { chatId, by, step, full: path.resolve(cwd, piece.path), text: '', over: false, told: false, site, readers: new Set() }
       site.draft = (start) => this.stream(d!, start)
-      const styles = new Map<string, () => Buffer | null>()
-      for (const full of this.styles.get(chatId)?.keys() || []) {
-        const rel = path.relative(site.root, fs.existsSync(path.dirname(full)) ? path.join(fs.realpathSync(path.dirname(full)), path.basename(full)) : full).split(path.sep).join('/')
-        if (siteParts(rel.split('/').map(encodeURIComponent).join('/'))?.length) styles.set(rel.toLowerCase(), () => Buffer.from(this.styles.get(chatId)?.get(full) || ''))
-      }
-      if (styles.size) site.then = styles
       this.now.set(chatId, d)
     }
     if (!d || d.step !== step || d.over || path.resolve(cwd, piece.path) !== d.full) return
@@ -69,11 +65,26 @@ export class Drafts {
       for (const r of d.readers) r.close()
       d.readers.clear()
     }
-    if (!d.told && showsAlready(d.text)) {
-      d.told = true
-      this.host.open(d.site, chatId)
-      this.host.tell(chatId)
+    this.look(d)
+  }
+
+  /** On show from the moment there is something to see, and its own style files are there: without them it would look broken, not unfinished. */
+  private look(d: Draft): void {
+    if (d.told || !showsAlready(d.text)) return
+    const styles = new Map<string, () => Buffer | null>()
+    for (const full of this.styles.get(d.chatId)?.keys() || []) {
+      const rel = path.relative(d.site.root, fs.existsSync(path.dirname(full)) ? path.join(fs.realpathSync(path.dirname(full)), path.basename(full)) : full).split(path.sep).join('/')
+      if (siteParts(rel.split('/').map(encodeURIComponent).join('/'))?.length) styles.set(rel.toLowerCase(), () => Buffer.from(this.styles.get(d.chatId)?.get(full) || ''))
     }
+    const from = path.posix.dirname(d.site.page)
+    for (const href of ownStyles(d.text)) {
+      const rel = href.startsWith('/') ? href.slice(1) : path.posix.join(from, href)
+      if (!styles.has(rel.toLowerCase()) && !fs.existsSync(path.join(d.site.root, rel))) return
+    }
+    if (styles.size) d.site.then = styles
+    d.told = true
+    this.host.open(d.site, d.chatId)
+    this.host.tell(d.chatId)
   }
 
   /** The reply is over. */

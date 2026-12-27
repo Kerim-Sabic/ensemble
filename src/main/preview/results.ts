@@ -63,8 +63,8 @@ const DRESS = 12_000
 const DRAWN = 6
 /** How long show_result waits to hear what is wrong with the page. */
 const LOOK_WAIT = 3_500
-/** And for its pictures: they save it a program of its own that takes them. */
-const EYES_WAIT = 9_000
+/** And for its pictures, those of the pages it leads to with them: they save it a program of its own that takes them. */
+const EYES_WAIT = 16_000
 const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
@@ -679,7 +679,7 @@ export class Results {
     return {
       name: 'show_result',
       description:
-        "Put what you made beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. The answer has pictures of it at desktop and phone size, and in the dark when it has such a look, so take none yourself, and it names what is broken: fix that first. A page that needs a build or a server is shown by the address where it runs.",
+        "Put what you made beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. The answer has pictures of it and of the pages it links to, at desktop and phone size, so take none yourself, and it names what is broken: fix that first. A page that needs a build or a server is shown by the address where it runs.",
       schema: {
         title: z.string().describe('What it is, in a few plain words: "Pricing page"'),
         path: z.string().optional().describe("The file, inside this chat's folder or your work copy. One of path or url"),

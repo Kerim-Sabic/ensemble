@@ -108,3 +108,12 @@ export function showsAlready(html: string): boolean {
   const seen = html.slice(body.index + body[0].length, body.index + 60_000).replace(/<(script|style|svg|template)\b[\s\S]*?(?:<\/\1>|$)/gi, ' ').replace(/<!--[\s\S]*?(?:-->|$)/g, ' ').replace(/<[^>]*(?:>|$)/g, ' ')
   return seen.replace(/\s+/g, ' ').trim().length >= 60
 }
+
+/** The style files beside it that a page asks for in its head. */
+export function ownStyles(html: string): string[] {
+  const head = html.slice(0, /<body\b/i.exec(html)?.index ?? html.length)
+  return [...head.matchAll(/<link\b[^>]*>/gi)].filter(([l]) => /\brel\s*=\s*["']?stylesheet\b/i.test(l)).flatMap(([l]) => {
+    const href = (/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(l) || []).slice(1).find(Boolean)?.replace(/[?#].*$/, '')
+    return href && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href) ? [href] : []
+  })
+}
