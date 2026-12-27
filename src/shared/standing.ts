@@ -19,6 +19,8 @@ export interface Far {
   /** The plan's steps, or where there is no plan the parts that were handed out. */
   of: 'steps' | 'parts'
   now?: string
+  /** Others under way beside it. */
+  also?: number
   /** What has not begun, the next first: three at most, and how many more there are. */
   next?: string[]
   more?: number
@@ -45,10 +47,11 @@ export function farOf(plan: PlanStep[], tasks: Pick<Task, 'title' | 'status'>[])
     : parts.length > 1 ? parts.map((t) => ({ text: t.title, now: t.title, at: t.status === 'done' ? 2 : t.status === 'running' ? 1 : 0 })) : []
   if (!rows.length) return undefined
   const left = rows.filter((r) => !r.at)
-  const now = rows.find((r) => r.at === 1)
+  const [now, ...also] = rows.filter((r) => r.at === 1)
   return {
     done: rows.filter((r) => r.at === 2).length, total: rows.length, of: plan.length > 1 ? 'steps' : 'parts',
     ...(now ? { now: short(now.now) } : {}),
+    ...(also.length ? { also: also.length } : {}),
     ...(left.length ? { next: left.slice(0, NEXT).map((r) => short(r.text)) } : {}),
     ...(left.length > NEXT ? { more: left.length - NEXT } : {}),
   }
@@ -59,7 +62,7 @@ export const farShort = (f: Far): string => `${f.done} of ${f.total} ${f.of}`
 
 /** "3 of 7 steps done. Now: Writing the footer. Still to come: Opening hours, Check it on the phone and 1 more." */
 export const farWords = (f: Far): string =>
-  [`${farShort(f)} done.`, f.now ? `Now: ${f.now}.` : '', f.next?.length ? `Still to come: ${f.more ? `${f.next.join(', ')} and ${f.more} more` : list(f.next)}.` : ''].filter(Boolean).join(' ')
+  [`${farShort(f)} done.`, f.now ? `Now: ${f.now}${f.also ? ` and ${f.also} more` : ''}.` : '', f.next?.length ? `Still to come: ${f.more ? `${f.next.join(', ')} and ${f.more} more` : list(f.next)}.` : ''].filter(Boolean).join(' ')
 
 // ───────────── what it waits for ─────────────
 
@@ -105,6 +108,9 @@ export function waitWords(w: WaitFacts, now: number): string {
       return `${what ? `${what.replace(/\.$/, '')}. ` : ''}Goes on by itself in a moment.`
   }
 }
+
+/** For a row in a list: "Waits until 14:20", or "Waiting". */
+export const waitShort = (w: NonNullable<Standing['wait']>, now: number): string => (w.until && w.until > now ? `Waits until ${whenWords(w.until, now)}` : 'Waiting')
 
 // ───────────── before a big job starts ─────────────
 
@@ -154,6 +160,6 @@ export function roomLine(all: Seat[], handover: boolean, now: number): string | 
   const who = able.filter((s) => s.is === (best || 'unknown')).map((s) => s.name)
   const has = who.length > 1 ? 'have' : 'has'
   const first = !best ? `How much ${named(who)} ${has} left is not known.` : `${named(who)} ${has} ${best === 'plenty' ? 'plenty' : best === 'some' ? 'some allowance left' : 'little allowance left'}.`
-  if (able.length === 1) return `${first} If ${able[0].name} runs out, it waits ${next ? `for the refill (${next})` : 'for the refill'} and goes on by itself.`
-  return `${first} If one runs out, another goes on; if all do, it waits for the next refill${next ? ` (${next})` : ''} and goes on by itself.`
+  if (able.length === 1) return `${first} If ${able[0].name} runs out, it waits ${next ? `until ${next}` : 'for the refill'} and goes on by itself.`
+  return `${first} If one runs out, another goes on; if all do, it waits ${next ? `until ${next}` : 'for the next refill'} and goes on by itself.`
 }

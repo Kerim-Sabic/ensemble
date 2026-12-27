@@ -828,7 +828,8 @@ export class Hub implements SessionHost {
       held: (id) => {
         for (const s of this.sessionsOf(id)) {
           const supply = this.accounts.supply(this.accounts.baseId(s.account.id))
-          if (supply.state === 'out' && this.waiting.get(s.key)?.length) return { who: s.account.name, until: supply.until ?? undefined }
+          // Only what is brought to them by itself: after Stop, notes stay for the next message and nothing goes on.
+          if (supply.state === 'out' && this.waiting.get(s.key)?.length && this.waitTimers.has(s.key)) return { who: s.account.name, until: supply.until ?? undefined }
         }
         return null
       },
