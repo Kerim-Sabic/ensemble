@@ -21,7 +21,7 @@ import trace from './trace'
 import remote from './remote'
 import rooms from './rooms'
 import { duoApart, duoBeside, duoClashes, duoCutGiving, duoCutHalf, duoCutTaking, duoJoinCut, duoLine, duoPieces, duoTogether } from './duo10'
-import { duoAttack, duoCodes, duoEnds, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
+import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
 import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
@@ -202,6 +202,7 @@ export const CHECKS: [string, Checks][] = [
   ['duo10 wrong codes', duoCodes],
   ['duo10 hostile pieces', duoAttack],
   ['duo10 hostile words', duoWords],
+  ['duo10 linked folders', duoLinks],
   ['duo10 lying remote', duoNames],
   ['duo10 somebody removed', duoRemoved],
   ['duo10 leaving and ending', duoEnds],

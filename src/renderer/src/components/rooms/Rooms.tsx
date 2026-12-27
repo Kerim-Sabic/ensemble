@@ -388,8 +388,7 @@ function Shared({ chatId, onClose }: { chatId: string; onClose(): void }) {
         <Spinner />
       </div>
     )
-  // A space that is over can be read, and a new one begun from the chat's menu again.
-  return space ? <SpaceBody first={space} onClose={onClose} /> : <StartBody chatId={chatId} onStarted={setSpace} onNetwork={() => setNetwork(true)} onClose={onClose} />
+  return space ? <SpaceBody first={space} onAgain={() => setSpace(null)} /> : <StartBody chatId={chatId} onStarted={setSpace} onNetwork={() => setNetwork(true)} onClose={onClose} />
 }
 
 /** Mounted once (in the title bar). Shows whichever of the two dialogs was asked for. */

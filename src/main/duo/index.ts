@@ -122,10 +122,18 @@ export class Duo {
 
   // ----- beginning -----
 
+  /** Joining two versions without touching a file needs Git 2.38 (October 2022) or newer. */
+  private async gitTrouble(): Promise<string> {
+    const v = await git(os.homedir(), ['--version'])
+    if (!v.ok) return 'Git is not installed on this computer, and it is what carries the project between you.'
+    const [, a, b] = (/(\d+)\.(\d+)/.exec(v.text) || []).map(Number)
+    return a > 2 || (a === 2 && b >= 38) ? '' : `Git ${a}.${b} on this computer is too old for this. Update it to 2.38 or newer, then try again.`
+  }
   async look(chatId: string): Promise<DuoLook> {
     const chat = this.host.chat(chatId)
     if (!chat) return { ok: false, why: 'That chat is gone.' }
-    if ((await git(os.homedir(), ['--version'])).ok === false) return { ok: false, why: 'Git is not installed on this computer, and it is what carries the project between you.' }
+    const no = await this.gitTrouble()
+    if (no) return { ok: false, why: no }
     const p = await projectAt(chat.cwd)
     if (!p) return { ok: false, why: 'This folder has no history yet (it is not a Git repository), so there is nothing two people could work on without overwriting each other. Ask your team to "put this project under Git", then come back.' }
     if (path.resolve(p.top) === path.resolve(os.homedir())) return { ok: false, why: 'This chat works in your whole home folder. Open a chat in the project itself.' }
@@ -218,6 +226,8 @@ export class Duo {
     const read = readDuoCode(text)
     if (!read.ok) throw new Error(read.reason)
     if (!o.agreed) throw new Error('Say yes first to what Ensemble puts on the remote.')
+    const no = await this.gitTrouble()
+    if (no) throw new Error(no)
     const had = this.spaces.get(read.code.p)
     if (had?.isHost) throw new Error('That is a project you share from this computer yourself.')
     if (had?.live) throw new Error('You are in this project already.')

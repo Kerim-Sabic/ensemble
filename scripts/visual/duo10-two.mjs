@@ -154,5 +154,13 @@ check('she sees what he took', b2.saw?.taken.includes('Contact form Kerim'), JSO
 check('branches and history on the remote are as they were', git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags') === 'refs/heads/main' && git(remote, 'rev-list', '--count', 'main') === '1')
 const kept = execFileSync('git', ['cat-file', '--batch-all-objects', '--batch'], { cwd: remote, maxBuffer: 1 << 28 }).toString('latin1')
 check('nothing readable of the space lies on the remote', !/Yearly prices|Checkout page|in euro|not pushed|her-own|his-own/.test(kept))
+stop()
+
+// 5. The end, and a new beginning.
+const a4 = await run('kerim', 'a4', [
+  say('over', `const i = await mine(); await window.__ensemble.getState().openChat(i.chatId); await window.ensemble.space('end', i.chatId); rooms({ kind: 'share', chatId: i.chatId }); await till(() => /ended/.test(document.querySelector('[role=dialog]')?.innerText || '')); const t = document.querySelector('[role=dialog]').innerText; press(/Begin a new one/); return [t, !!(await till(() => box(/Kerim/)))]`),
+])
+check('ended: said, its notes still there to read, and a new one can begin', a4.over && /This space was ended/.test(a4.over[0]) && a4.over[1], JSON.stringify(a4))
+check('one ref is left on the remote', git(remote, 'for-each-ref', '--format=%(refname)', 'refs/ensemble').split('\n').length === 1)
 console.log(`${failed ? `${failed} FAILED` : 'All fine'}. Pictures: ${shots}`)
 process.exit(failed ? 1 : 0)

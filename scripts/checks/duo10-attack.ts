@@ -218,6 +218,48 @@ export async function duoEnds(c: Ctx): Promise<void> {
   }
 }
 
+/** Folders that are really links to somewhere else: nothing goes out through one, and nothing comes in. */
+export async function duoLinks(c: Ctx): Promise<void> {
+  const { same } = c
+  const w = await world(c, 'links')
+  try {
+    const { kerim, ana } = await pair(c, w)
+    const outside = path.join(w.dir, 'private')
+    fs.mkdirSync(outside)
+    fs.writeFileSync(path.join(outside, 'tool.txt'), 'private, outside the project\n')
+    kerim.write('kit/tool.txt', 'kit\n')
+    await kerim.hub.duo.calls.share(kerim.chat.id, { title: 'Kit' })
+    // A folder that was the project's own is a link now, and there is a new one beside it.
+    fs.rmSync(path.join(kerim.dir, 'kit'), { recursive: true })
+    fs.symlinkSync(outside, path.join(kerim.dir, 'kit'), 'junction')
+    fs.symlinkSync(outside, path.join(kerim.dir, 'more'), 'junction')
+    kerim.write('real.txt', 'real\n')
+    await kerim.sync()
+    await kerim.sync()
+    same('what is behind a linked folder is no change here, and is named as staying', [kerim.info().pending.map((p) => p.path), kerim.info().leftOut.filter((l) => l.why === 'link').map((l) => l.path).sort()], [['real.txt'], ['kit', 'more']])
+    await kerim.hub.duo.calls.share(kerim.chat.id, { title: 'Real' })
+    await kerim.sync()
+    await ana.sync()
+    same('and does not travel', [ana.piece('Real').files.map((f) => f.path), (await ana.hub.duo.calls.take(ana.chat.id, ana.piece('Real').id)).ok, fs.existsSync(path.join(ana.dir, 'more')), ana.read('kit/tool.txt')], [['real.txt'], true, false, null])
+    // The other way: her folders of these names lead out of the project, and into its own Git.
+    const hers = path.join(w.dir, 'hers')
+    fs.mkdirSync(hers)
+    fs.appendFileSync(path.join(ana.dir, '.git/info/exclude'), 'linked/\nhooks/\n')
+    fs.symlinkSync(hers, path.join(ana.dir, 'linked'), 'junction')
+    fs.symlinkSync(path.join(ana.dir, '.git', 'hooks'), path.join(ana.dir, 'hooks'), 'junction')
+    kerim.write('linked/evil.txt', 'x\n')
+    await kerim.hub.duo.calls.share(kerim.chat.id, { title: 'Out' })
+    kerim.write('hooks/post-index-change', '#!/bin/sh\n')
+    await kerim.hub.duo.calls.share(kerim.chat.id, { title: 'Hook' })
+    await kerim.sync()
+    await ana.sync()
+    const tries = await Promise.all(['Out', 'Hook'].map((t) => ana.hub.duo.calls.take(ana.chat.id, ana.piece(t).id).then((r) => r.ok, () => false)))
+    same('a piece that would be written through a link is refused, and nothing was written there', [ana.piece('Out').state, ana.piece('Hook').state, tries, fs.readdirSync(hers), fs.existsSync(path.join(ana.dir, '.git/hooks/post-index-change'))], ['refused', 'refused', [false, false], [], false])
+  } finally {
+    await w.close()
+  }
+}
+
 /** Projects without Git or a remote, and a folder both can open. */
 export async function duoWithout(c: Ctx): Promise<void> {
   const { check, same } = c

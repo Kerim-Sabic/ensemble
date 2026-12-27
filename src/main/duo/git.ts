@@ -219,13 +219,31 @@ export class Box {
     if (!fs.existsSync(this.index) && fs.existsSync(p.index)) fs.copyFileSync(p.index, this.index)
     const spec = p.prefix ? [`:(top,literal)${p.prefix}`] : [':(top)']
     // What is new here: keys and very large files are not even read into the box.
-const [others, ignoredHere] = await Promise.all([
+    const [others, known, ignoredHere] = await Promise.all([
       need(this.inside(['ls-files', '-z', '-o', '--exclude-standard', '--full-name', '--', ...spec]), 'Reading the project'),
+      need(this.inside(['ls-files', '-z', '-c', '--full-name', '--', ...spec]), 'Reading the project'),
       this.inside(['ls-files', '-z', '-c', '-i', '--exclude-standard', '--full-name', '--', ':(top)']),
     ])
     const fresh = zlist(others.text)
     const out: string[] = []
+    // Git on Windows walks through linked folders (junctions) as if they were the project's own. What is behind
+    // one is not in the project: it is neither read nor taken for a change.
+    const linked = new Map<string, string | null>()
+    const behind = (f: string): string | null => {
+      const cut = f.lastIndexOf('/')
+      if (cut < 0) return null
+      const dir = f.slice(0, cut)
+      let at = linked.get(dir)
+      if (at === undefined) linked.set(dir, (at = behind(dir) || (fs.lstatSync(path.join(p.top, dir), { throwIfNoEntry: false })?.isSymbolicLink() ? dir : null)))
+      return at
+    }
+    for (const f of [...fresh, ...zlist(known.text)]) behind(f)
+    for (const dir of new Set([...linked.values()].filter((x): x is string => !!x))) {
+      left.push({ path: dir, why: 'link' })
+      out.push(dir)
+    }
     for (const f of fresh) {
+      if (behind(f)) continue
       let why: LeftOut['why'] | null = secretName(f) ? 'secret' : null
       if (!why) {
         try {

@@ -572,11 +572,10 @@ export class Space {
     for (const c of moves) {
       const full = path.join(top, c.path)
       if (c.how === 'new' && fs.lstatSync(full, { throwIfNoEntry: false })) out.push({ file: c.path, why: 'hidden' })
-      // A folder on the way that is really a link leads out of the project.
+      // A folder on the way that is really a link leads somewhere else: out of the project, or into its own Git.
       let dir = path.dirname(full)
       while (!fs.existsSync(dir)) dir = path.dirname(dir)
-      const rel = path.relative(real, fs.realpathSync(dir))
-      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`${c.path} would land outside the project, through a linked folder.`)
+      if (path.relative(path.join(real, path.relative(top, dir)), fs.realpathSync(dir))) throw new Error(`${c.path} would land outside the project, through a linked folder.`)
     }
     return out
   }

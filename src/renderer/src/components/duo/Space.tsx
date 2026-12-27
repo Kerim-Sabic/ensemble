@@ -386,7 +386,7 @@ function People({ info, onRemove }: { info: DuoInfo; onRemove(id: string, name: 
   )
 }
 
-export function SpaceBody({ first, onClose }: { first: DuoInfo; onClose(): void }) {
+export function SpaceBody({ first, onAgain }: { first: DuoInfo; /** This one is over: begin a new one in the same chat. */ onAgain(): void }) {
   const [info, setInfo] = useState(first)
   const fresh = info.pieces.filter((p) => !p.mine && (p.state === 'fits' || p.state === 'clash')).length
   const [tab, setTab] = useState<Tab>('pieces')
@@ -438,6 +438,11 @@ export function SpaceBody({ first, onClose }: { first: DuoInfo; onClose(): void 
             <Button size="sm" variant={others.length ? 'ghost' : 'primary'} onClick={copy}>
               {copied ? <Check className="size-3.5" /> : others.length ? <UserPlus className="size-3.5" /> : <Copy className="size-3.5" />}
               {copied ? 'Copied' : 'Copy the code'}
+            </Button>
+          )}
+          {over(info) && (
+            <Button size="sm" onClick={onAgain}>
+              Begin a new one
             </Button>
           )}
           {!over(info) && (
