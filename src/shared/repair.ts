@@ -144,10 +144,12 @@ export function lookOver(i: LookInput): Look {
   const holds = new Set(i.runs.filter((r) => r.state === 'passed').map((r) => r.what))
   const old = new Map<string, Trouble>()
   for (const run of i.runs) {
-    if (run.state !== 'failed' && run.state !== 'stale') continue
+    if (run.state !== 'failed' && run.state !== 'stale' && run.state !== 'unknown') continue
     const r = mine.findLast((x) => x.command === run.command && x.what === run.what)
     if (!r) continue
-    if (run.state === 'stale') {
+    // What a run showed may be unclear; that code changed after it is not.
+    if (run.state === 'unknown' && lastChange <= r.at) continue
+    if (run.state !== 'failed') {
       // A later run of that kind on the final code says how it stands, also when it failed.
       if (!holds.has(r.what) && !i.runs.some((x) => x.what === r.what && x.state === 'failed' && !x.since && x.ts > run.ts)) old.set(r.what, trouble(r, 'again'))
       continue

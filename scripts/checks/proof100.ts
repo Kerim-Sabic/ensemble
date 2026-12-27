@@ -75,6 +75,8 @@ function rounds({ check, same }: Ctx): void {
   // Two edits and the test, asked for in one go: the test's time runs from when it was asked for.
   same('proof100: edits and the check asked for in one message are in that check', brief(look([edit('a.ts'), edit('b.ts'), cmd('npm test', P, true, 'a', 60)])), 'own - before -')
   same('proof100: what somebody else changed while it ran is not', brief(look([edit('a.ts'), edit('b.ts', 'b'), cmd('npm test', P, true, 'a', 60)])), 'own again before -')
+  const unclear = (): TraceRecord => ({ ...cmd('npm test 2>&1; t=$(mktemp -d) && cp -r . "$t" && cd "$t" && npm test 2>&1 | grep -c ok', '7', true), run: undefined }) as TraceRecord
+  same('proof100: a run that showed nothing clear is repeated once code changed after it, and not otherwise', [brief(look([edit('a.ts'), unclear(), edit('a.ts')])), brief(look([edit('a.ts'), unclear()])), evidenceOf([unclear()], 0, clock + 1).runs?.[0]?.state], ['own again before -', 'own - before -', 'unknown'])
   same('proof100: a failure is its own', brief(look([edit('a.ts'), cmd('npm test', F, false)], 'The tip is in.')), 'own failed before -')
 
   const says = 'The tip is in.\n\nOne test still fails: "the footer names the shop". It has nothing to do with this change.'
