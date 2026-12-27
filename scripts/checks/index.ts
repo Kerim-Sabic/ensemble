@@ -210,7 +210,7 @@ import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
 import { laterApp, laterFence, laterNights, laterRules } from './later10'
-import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, sweeps as runnerSweeps } from './runner10'
+import { closed as runnerClosed, commands as runnerCommands, edges as runnerEdges, hung as runnerHung, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules, slow as runnerSlow, sweeps as runnerSweeps } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -495,6 +495,7 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
   ['runner10 edges: a lost parent and hours alone and sleepers', runnerEdges],
+  ['runner10 slow: a full computer and what a command left behind', runnerSlow],
   ['running10: everything that runs in one list and it says that it stopped', running10],
   ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],

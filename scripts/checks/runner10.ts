@@ -1,5 +1,6 @@
 // The engine room (10.0): commands that belong to the app. Real commands in throwaway folders: they outlive the app,
 // end with Stop, and their record says what is certain. Agents are scripted.
+import { createHash } from 'node:crypto'
 import { pace } from '../../src/main/engine/resume'
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -37,6 +38,21 @@ const lines = (file: string): number => read(file).split('\n').filter(Boolean).l
 const there = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 const over = (s: Small, id: string): boolean => !!s.runs['all'].get(id)?.closed
 const node = `"${slash(process.execPath)}"`
+
+/** As long as a stop or a start can take on a full computer. It is waited for the thing itself; this only ends a check that waits for nothing. */
+const LONG = 150_000
+/**
+ * A command that loses a program: node starts another node and ends, and Windows keeps no way back from the second to the
+ * command. That one ends by itself after some minutes, so that a check that fails leaves nothing behind.
+ */
+const losing = (work: string): string => {
+  fs.writeFileSync(path.join(work, 'on.js'), `const fs = require('fs'); fs.writeFileSync('on.pid', String(process.pid)); setInterval(() => fs.writeFileSync('beat', ''), 200); setTimeout(() => process.exit(), 240000)`)
+  fs.writeFileSync(path.join(work, 'away.js'), `require('child_process').spawn(process.execPath, ['on.js'], { detached: true, stdio: 'ignore' }).unref(); setTimeout(() => {}, 1500)`)
+  return `${node} away.js; touch gone; sleep 60`
+}
+const isLost = (work: string): boolean => fs.existsSync(path.join(work, 'gone')) && fs.existsSync(path.join(work, 'beat'))
+/** Whether the lost one still runs. Its number alone does not say so: soon after its end it can be somebody else's. */
+const lives = (work: string): boolean => there(Number(read(path.join(work, 'on.pid')))) && Date.now() - (fs.statSync(path.join(work, 'beat'), { throwIfNoEntry: false })?.mtimeMs ?? 0) < 5000
 
 /** The apps a check has open: closed after it, also when a step fails. */
 const opened: Array<() => Promise<unknown>> = []
@@ -190,14 +206,11 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   await wait(700)
   same('runner: a command that never ends is asked about once and not ended', [s.woken.filter((w) => w.text.includes(never)).length, get(never).state, /still running/.test(s.woken.find((w) => w.text.includes(never))!.text)], [1, 'running', true])
   s.runs.times.tell = usual
-  const pid = get(never).pid!
-  const began = Date.now()
   check('runner: the window’s Stop on it', s.runs.stop(never).ok && get(never).state === 'stopped')
-  await until('it is gone', () => over(s, never) && !there(pid), 12_000)
-  check('runner: it is gone within seconds, with all it started', Date.now() - began < 6000 && lines(path.join(folderOf(data, s.job(), never), 't1', 'out.log')) > 0, `${Date.now() - began} ms`)
+  await until('it is gone', () => over(s, never), LONG)
   const ticks = lines(path.join(folderOf(data, s.job(), never), 't1', 'out.log'))
   await wait(700)
-  same('runner: and says nothing more', lines(path.join(folderOf(data, s.job(), never), 't1', 'out.log')), ticks)
+  same('runner: it is gone with all it started, and says nothing more', [ticks > 0, lines(path.join(folderOf(data, s.job(), never), 't1', 'out.log'))], [true, ticks])
   same('runner: all of it is written down', s.engine.jobs.get(s.job())!.runs.length, 7)
 
   // What the system kills behind the app's back is said as it is.
@@ -206,7 +219,7 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   await until('both run', () => !!get(cut).pid && !!get(twice).pid && lines(path.join(work, 'twice.txt')) === 1, 15_000)
   // Windows ends what it knows to be below the keeper, and the shell's programs are not. Elsewhere only the keeper goes, so that something is left as well.
   for (const id of [cut, twice]) if (WIN) endTree(get(id).pid!); else process.kill(get(id).pid!, 'SIGKILL')
-  await until('both are noticed', () => over(s, cut) && over(s, twice), 90_000)
+  await until('both are noticed', () => over(s, cut) && over(s, twice), LONG)
   same('runner: cut off means lost, and only what does no harm twice is started again by itself', [get(cut).state, s.runs['all'].get(cut)!.t, get(twice).state, get(twice).code, lines(path.join(work, 'twice.txt'))], ['lost', 1, 'ended', 0, 2])
   const on = lines(path.join(work, 'on.txt'))
   await wait(600)
@@ -353,23 +366,59 @@ export const kills = (c: Ctx): Promise<void> => clean(async ({ same, check }) =>
   check('runner: both kinds were seen', steps > 15 && got.some((g) => g.end === '[]') && got.some((g) => g.end !== '[]'), `${steps} steps`)
 }, c)
 
+/**
+ * A full computer: the system takes many seconds to say which programs run, or says nothing at all once, and somebody
+ * sent to clear up ends in the middle of it. What a command left behind is found all the same.
+ */
+export const slow = (c: Ctx): Promise<void> => clean(async ({ same, until }) => {
+  const asked = path.join(os.tmpdir(), `ens-asked-${process.pid}`)
+  const lose = async (name: string, from: string, to: string, end: (s: Small, id: string) => void): Promise<{ state: string; dir: string }> => {
+    const [data, work] = [fresh(name), fresh(`${name}-work`)]
+    const text = KEEPER.replace(from, () => to)
+    if (text === KEEPER) throw new Error(`the keeper's text is another one: ${from}`)
+    fs.mkdirSync(path.join(data, 'jobs'), { recursive: true })
+    fs.writeFileSync(path.join(data, 'jobs', `keeper-${createHash('sha256').update(KEEPER).digest('hex').slice(0, 8)}.pl`), text)
+    const s = small(data, work)
+    opened.push(async () => s.engine.dispose())
+    s.runs.times.stop = 3000
+    const id = put(s, losing(work))
+    await until(`${name}: it is lost`, () => isLost(work) && !!s.runs.get(id)!.pid, LONG)
+    // Its number is noted while its parent is there.
+    end(s, id)
+    await until(`${name}: it is ended`, () => !lives(work) && over(s, id), LONG)
+    return { state: s.runs.get(id)!.state, dir: path.join(folderOf(data, s.job(), id), 't1') }
+  }
+  const has = (dir: string, ...files: string[]): boolean[] => files.map((f) => fs.existsSync(path.join(dir, f)))
+  const stop = (s: Small, id: string): void => void s.runs.stop(id)
+  const LIST = 'q{Get-CimInstance'
+  const died = lose('died', 'if (delete $ENV{ENSEMBLE_RUN_SWEEP}) {', `if (delete $ENV{ENSEMBLE_RUN_SWEEP}) { if (!-e "$dir/died") { $sweep = 1; at_it(); open(my $h, '>', "$dir/died"); exit 1 }`,
+    (s, id) => { if (WIN) endTree(s.runs.get(id)!.pid!); else process.kill(s.runs.get(id)!.pid!, 'SIGKILL') })
+  if (WIN) {
+    const [late, none] = await Promise.all([
+      lose('late', LIST, `q{Start-Sleep 9; Get-CimInstance`, stop),
+      lose('none', LIST, `q{if (-not (Test-Path '${asked}')) { [void](New-Item '${asked}'); exit }; Get-CimInstance`, stop),
+    ])
+    same('runner: a stop that takes long is let finish by the one who began it', [late.state, read(path.join(late.dir, 'exit')).trim().split(' ')[2], ...has(late.dir, 'sweeping')], ['stopped', 'stopped', false])
+    same('runner: a list with nothing in it is no answer: it is asked again', [none.state, read(path.join(none.dir, 'exit')).trim().split(' ')[2], fs.existsSync(asked)], ['stopped', 'stopped', true])
+    fs.rmSync(asked, { force: true })
+  }
+  const d = await died
+  same('runner: one who ends while clearing up is replaced', [d.state, ...has(d.dir, 'died', 'swept')], ['lost', true, true])
+}, c)
+
 /** The edges of the second round: a program whose parent is gone, the hours without the app, sleepers, going on without waiting. */
 export const edges = (c: Ctx): Promise<void> => clean(async ({ same, check, until }) => {
   const [data, work] = [fresh('data'), fresh('work')]
   const s = small(data, work)
-  // Node starts another node and ends: Windows keeps no way back from the second to the command.
-  fs.writeFileSync(path.join(work, 'on.js'), `require('fs').writeFileSync('on.pid', String(process.pid)); setInterval(() => {}, 1000)`)
-  fs.writeFileSync(path.join(work, 'away.js'), `require('child_process').spawn(process.execPath, ['on.js'], { detached: true, stdio: 'ignore' }).unref(); setTimeout(() => {}, 1500)`)
-  const parent = put(s, `${node} away.js; touch gone; sleep 60`)
+  const parent = put(s, losing(work))
   // One of somebody else's, begun in the same moment, is not touched.
   const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true })
-  await until('its parent is gone', () => fs.existsSync(path.join(work, 'gone')) && Number(read(path.join(work, 'on.pid'))) > 0, 30_000)
-  const lost = Number(read(path.join(work, 'on.pid')))
-  check('runner: a program whose own parent has ended still runs', there(lost))
+  opened.push(async () => void other.kill())
+  await until('its parent is gone', () => isLost(work), LONG)
+  check('runner: a program whose own parent has ended still runs', lives(work))
   s.runs.stop(parent)
-  await until('it is ended', () => !there(lost) && over(s, parent), 40_000)
-  same('runner: Stop finds it all the same, and nobody else’s', [there(lost), there(other.pid!)], [false, true])
-  other.kill()
+  await until('it is ended', () => !lives(work) && over(s, parent), LONG)
+  same('runner: Stop finds it all the same, and nobody else’s', [lives(work), other.exitCode, other.signalCode], [false, null, null])
 
   // Six hours with the app closed, in seconds: the keeper counts only while the app is not there.
   const alive = path.join(data, 'alive-test')

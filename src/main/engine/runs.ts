@@ -32,10 +32,16 @@ const WAIT_MAX_S = 60
 const COME_MS = 15_000
 /** Without a sign of life for this long the system is asked whether it is still there. */
 const STILL_MS = 30_000
-/** The keeper ends everything within a second. After this the app does it itself. */
+/** The keeper ends everything within a second. One that shows no sign of life for this long is ended by the app itself. */
 const STOP_MS = 8000
-/** Clearing up after a killed keeper may take this long, as long as it shows that it is at it. */
+/**
+ * Ending may take this long as long as whoever is at it shows that: a program whose own parent has ended is only found in
+ * the system's list, and where thousands of programs run that takes many seconds. Cut short, it would stay for good.
+ */
 const SWEEP_MS = 2 * 60_000
+/** So many are sent, one after another, to clear up after a killed keeper: the first may end in the middle of it too. */
+const SWEEPS_MAX = 3
+const SWEEP_COME_MS = 40_000
 /** A round waits this long for a look at a command that takes its time. */
 const LOOK_MS = 400
 const TELL_AFTER_MS = 30 * 60_000
@@ -67,8 +73,9 @@ interface Live extends Saved {
   /** Its last sign of life, and when that was seen, on this app's own clock. */
   beat?: { at: number; seen: number }
   stopAt?: number
-  /** Its keeper is gone: since when what it left is being ended. */
+  /** Its keeper is gone: since when what it left is being ended, when somebody was last sent to do that, and how many so far. */
   sweepAt?: number
+  sent?: { at: number; n: number }
   /** For a check: how the project stood when it began and when it ended. Lost with the app, and then it runs again. */
   still?: { start?: Tracked | null; end?: Promise<Tracked | null> }
   /** Its last state is final and its process gone. */
@@ -628,14 +635,17 @@ export class Runs implements RunsPart {
       if (x.run.pid !== life.pid) this.set(x, { pid: life.pid, born: life.born })
       if (x.beat?.at !== life.beat) x.beat = { at: life.beat, seen: Date.now() - life.beat > this.times.still ? t - this.times.still : t }
       if (t - x.beat.seen >= this.times.still) {
-        if (!(await isOurs(life.pid, life.born))) return this.gone(x, life.beat)
-        x.beat.seen = now()
+        const ours = await isOurs(life.pid, life.born)
+        if (ours === false) return this.gone(x, life.beat)
+        // No answer says nothing: asked again in a while.
+        x.beat.seen = now() - (ours ? 0 : this.times.still / 2)
       }
       if (over(x.run)) {
         // Asked for again: a stop before the last close may not have been written.
         askStop(dir)
         x.stopAt ??= t
-        if (t - x.stopAt > this.times.stop) {
+        const asked = t - x.stopAt
+        if (asked > this.times.stop && (asked > SWEEP_MS || Date.now() - life.beat > this.times.stop)) {
           x.stopAt = t
           await endHard(life.pid, life.born, dir)
         }
@@ -665,24 +675,34 @@ export class Runs implements RunsPart {
     // Without its keeper the command itself may still run. Nothing is said and nothing started again before it is ended.
     const dir = this.folder(x)
     if (!swept(dir)) {
-      const shell = this.found()
-      if (x.sweepAt === undefined && shell) {
-        x.sweepAt = now()
-        launch(dir, this.dir, shell, true).catch(() => { x.sweepAt = -Infinity })
-      }
-      const took = now() - x.sweepAt!
-      // On a full computer it can take long to come at all: that is waited for. One that came and shows no sign is not.
-      if (shell && (took < this.times.stop * 2 || (took < SWEEP_MS && sweeping(dir, this.times.stop * 2) !== false))) return
+      if (this.sweeps(x, dir)) return
       // Not certain that it is over: then never twice.
       x.run.again = false
     }
-    x.sweepAt = undefined
+    x.sweepAt = x.sent = undefined
     if (over(x.run)) return this.close(x)
     x.cut++
     // While the person can still say "Not now" it waits in its place: cut off is not lost.
     if (x.run.again && x.cut <= AGAIN_MAX && (this.stillMay(x) === true || this.counting(x))) return void this.set(x, { state: 'queued', startedAt: undefined, pid: undefined, born: undefined })
     this.set(x, { state: 'lost', endedAt: at || Date.now() })
     this.close(x)
+  }
+
+  /** Sends somebody to end what a killed keeper left running. True: that is being done. */
+  private sweeps(x: Live, dir: string): boolean {
+    const shell = this.found()
+    const t = now()
+    x.sweepAt ??= t
+    if (!shell || t - x.sweepAt > SWEEP_MS) return false
+    const sign = sweeping(dir, this.times.stop * 2)
+    const since = x.sent ? t - x.sent.at : Infinity
+    // On a full computer it can take long to come at all: that is waited for. One that came and shows no sign has ended in the middle of it.
+    if (sign || since < this.times.stop * 2 || (sign === undefined && since < SWEEP_COME_MS)) return true
+    const n = (x.sent?.n ?? 0) + 1
+    if (n > SWEEPS_MAX) return false
+    const sent = (x.sent = { at: t, n })
+    launch(dir, this.dir, shell, true).catch(() => { sent.at = -Infinity })
+    return true
   }
 
   private close(x: Live): void {
