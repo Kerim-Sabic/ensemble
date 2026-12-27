@@ -128,7 +128,7 @@ export function ReviewDialog() {
         return
       }
       const next = ids.find((id, i) => i > place) || ids.find((id) => id !== target.taskId)
-      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Added to your project.${r.kept ? ` Its copy stays: ${r.kept}` : r.aside ? ` ${r.aside}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : `Discarded. ${r.aside || 'It can be brought back for 30 days, in Settings, Work copies.'}`)
+      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Added to your project.${r.kept ? ` Its copy stays: ${r.kept}` : r.aside ? ` ${r.aside}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : wt.plain ? 'Discarded. Your folder is as it was.' : `Discarded. ${r.aside || 'It can be brought back for 30 days, in Settings, Work copies.'}`)
       if (next) setModal({ kind: 'review', chatId: target.chatId, taskId: next })
       else close()
     } catch (e) {
@@ -169,7 +169,7 @@ export function ReviewDialog() {
       <div className="flex h-[56px] shrink-0 items-center gap-3 border-b border-line pr-3 pl-5" style={accentVars(to?.accent)}>
         <Orb account={to} size={20} live={task.status === 'running'} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13.5px] font-semibold" title={`${task.title}\n${wt.branch} → ${wt.base}`}>{task.title}</div>
+          <div className="truncate text-[13.5px] font-semibold" title={wt.plain ? task.title : `${task.title}\n${wt.branch} → ${wt.base}`}>{task.title}</div>
           <div className="flex items-center gap-1.5 truncate text-[11.5px] text-ink-3">
             <span className="shrink-0">{working ? `${to?.name || 'A teammate'} is making this` : `Made by ${to?.name || 'a teammate'}`}</span>
             {purpose && <span className="truncate" title={purpose}>· {purpose}</span>}
@@ -293,7 +293,7 @@ export function ReviewDialog() {
             </div>
           ) : !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {wt.state === 'kept' && wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? 'Nothing has changed yet.' : wt.state === 'merged' ? `Added to your project ${relative(wt.closedAt || Date.now())}.` : 'This work was discarded. For 30 days it can be brought back in Settings, Work copies.'}
+              {wt.state === 'kept' && wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? 'Nothing has changed yet.' : wt.state === 'merged' ? `Added to your project ${relative(wt.closedAt || Date.now())}.` : wt.plain ? 'This work was discarded.' : 'This work was discarded. For 30 days it can be brought back in Settings, Work copies.'}
             </div>
           ) : (
             <>
@@ -382,7 +382,7 @@ export function ReviewDialog() {
             </div>
           ) : (
             <>
-            {!task.parallel && !discarding && !working && !!review?.files.length && <p className="mb-2.5 text-[12px] leading-snug text-ink-3">{MERGE_WORDS}</p>}
+            {!task.parallel && !discarding && !working && !wt.plain && !!review?.files.length && <p className="mb-2.5 text-[12px] leading-snug text-ink-3">{MERGE_WORDS}</p>}
             <div className="flex items-center gap-2">
               {discarding ? (
                 <>
