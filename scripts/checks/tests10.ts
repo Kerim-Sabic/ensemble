@@ -7,6 +7,7 @@ import type { Ctx } from './ctx'
 import { BesideTests, TestBook } from '../../src/main/tests'
 import { argsFor, failedIn, globRule, readReport, testFiles, toolOf, type Tool } from '../../src/main/tests/kinds'
 import { program } from '../../src/main/buttons/programs'
+import { filesNamed } from '../../src/main/files-named'
 
 export default async function checks(c: Ctx): Promise<void> {
   const { check, same } = c
@@ -27,6 +28,9 @@ export default async function checks(c: Ctx): Promise<void> {
   same('beside: file rules', [['a.test.ts', 'x/a.test.js', 'a.test.css'].map((f) => globRule('**/*.test.{ts,js}').test(f)), globRule('./test/*.mjs').test('test/a/b.mjs')], [[true, true, false], false])
   const many = make('k9', { 'package.json': pkg('node --test'), 'test/a.test.js': '', 'test/e2e/b.test.js': '', 'src/c.live.test.js': '', 'node_modules/x/d.test.js': '', 'dist/e.test.js': '' })
   same('beside: tests that reach outside are never started by themselves', await testFiles(toolOf(many)!), ['test/a.test.js'])
+
+  const web = make('web', { 'a.js': '', 'b.js': '' }), at = (f: string): string => path.join(web, f)
+  same('beside: the files a command may write', [filesNamed("sed -i 's/a/b/' a.js src/x.ts && npm test", web), filesNamed('cat a.js b.js', web), filesNamed('sed -n 1,5p a.js 2>/dev/null', web), filesNamed("cat > new.json <<'EOF'\n{}\nEOF", web), filesNamed("perl -pi -e 's/a/b/' *.js", web).sort(), filesNamed('grep x a.js | wc -l', web)], [[at('a.js'), at('src/x.ts')], [], [], [at('new.json')], [at('a.js'), at('b.js')], []])
 
   // ───────────── what the others print ─────────────
   const jest: Tool = { kind: 'jest', dir: tmp, flags: [], runner: 'jest.js', wanted: () => true }

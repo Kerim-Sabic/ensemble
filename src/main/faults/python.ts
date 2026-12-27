@@ -140,7 +140,7 @@ sys.stdout.write(json.dumps(out))
 `
 
 /** The Python a project was made for, without starting anything of its own: the one its environment was made from. */
-export function pythonFor(root: string): string | null {
+function pythonFor(root: string): string | null {
   for (const v of ['.venv', 'venv', 'env']) {
     try {
       const cfg = fs.readFileSync(path.join(root, v, 'pyvenv.cfg'), 'utf8')

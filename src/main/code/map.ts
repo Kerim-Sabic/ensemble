@@ -49,9 +49,6 @@ type Answer = Extract<FromMap, { id: number }>
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never
 type Question = WithoutId<ToMap>
 
-/** What the errors look like that `names` can say something about. */
-const NAMELESS = /has no exported member|does not provide an export|No matching export|is not exported by|is not a (?:function|constructor)|does not exist (?:on|in) type|is not defined by "exports"|cannot import name|has no attribute|No module named '\w+\.|unexpected keyword argument/
-
 export class ProjectMap {
   private worker: Worker | null = null
   private next = 1
@@ -119,13 +116,6 @@ export class ProjectMap {
     if (!this.usable(root)) return 'find_code cannot look in this folder. Use your own search.'
     const a = await this.ask({ op: 'find', root: path.resolve(root), question: question.slice(0, 8000), about: about.slice(0, 400), budget }, FIND_WAIT_MS)
     return a?.text || 'find_code has no answer right now. Use your own search.'
-  }
-
-  /** An error says a name does not exist in a package: what the installed one has instead, a line for each. */
-  async names(root: string, text: string, file?: string, ms = 1700): Promise<string[]> {
-    if (!NAMELESS.test(text) || !this.usable(root)) return []
-    const a = await this.ask({ op: 'names', root: path.resolve(root), text: text.slice(-60_000), file }, ms)
-    return (a?.text || '').split('\n').filter(Boolean)
   }
 
   /** Switched off: what was kept of the projects goes too, now. */

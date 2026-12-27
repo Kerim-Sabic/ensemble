@@ -15,7 +15,7 @@ export function findCodeTool(map: ProjectMap, folder: () => string, docs?: Pick<
       'With `about`, a file or the name of a function, class or component: where it is declared, who uses it, what it uses and which tests cover it. It reads the files as they are now and changes nothing.',
     schema: {
       question: z.string().optional().describe('What to find, for example "where the retry delay after a failed upload is set"'),
-      about: z.string().optional().describe('A file, name or package: src/api.ts, createChat, zod.string, or a document and its place: Contracts/Lease.pdf#page=2'),
+      about: z.string().optional().describe('A file or a name, for example src/api/client.ts or createChat, or a document and its place: Contracts/Lease.pdf#page=2'),
       folder: z.string().optional().describe("Only to look in another project inside this chat's folder: its path"),
     },
     run: async (a) => {

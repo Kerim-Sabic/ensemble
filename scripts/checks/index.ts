@@ -132,7 +132,6 @@ import safe10 from './safe10'
 import swift100 from './swift100'
 import after10 from './after10'
 import faults10 from './faults10'
-import packages10 from './packages10'
 import tests10 from './tests10'
 import ownfile10 from './ownfile10'
 import safe10tools, { safe10chat } from './safe10-tools'
@@ -334,7 +333,6 @@ export const CHECKS: [string, Checks][] = [
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
   ['after10: one list of what is added to the answer of an edit or a command', after10],
   ['faults10: what an edit has just broken comes back with it', faults10],
-  ['packages10: the package that is really installed', packages10],
   ['tests10: the tests of a change run beside the work', tests10],
   ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
   ['attack10 the tray', attackTray],

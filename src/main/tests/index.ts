@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AfterPart } from '../after-step'
 import { program } from '../buttons/programs'
-import { filesNamed } from '../faults'
+import { filesNamed } from '../files-named'
 import { TestBook } from './book'
 import { alone, argsFor, failedIn, readReport, testFiles, toolOf, type Told, type Tool } from './kinds'
 

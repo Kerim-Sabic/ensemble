@@ -49,16 +49,3 @@ export function testsPart(map: () => Pick<ProjectMap, 'usable' | 'find'>): After
     return fresh.length ? coveredBy(map(), root, fresh) : ''
   }
 }
-
-/** The right names beside an error of a package, once each in a reply. */
-export function namesPart(map: () => Pick<ProjectMap, 'names'>): AfterPart['say'] {
-  const told = new WeakMap<object, Set<string>>()
-  return async ({ commands, turn }) => {
-    const had = told.get(turn) || new Set<string>()
-    told.set(turn, had)
-    const all = await Promise.all(commands.filter((c) => c.failed !== false).slice(0, 4).map((c) => map().names(c.cwd, c.output)))
-    const fresh = [...new Set(all.flat())].filter((l) => !had.has(l))
-    for (const l of fresh) had.add(l)
-    return fresh
-  }
-}

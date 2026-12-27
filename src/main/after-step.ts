@@ -51,8 +51,7 @@ export const ORDER = {
   others: 10,
   /** A fault the edit has just made (G10). */
   faults: 20,
-  /** What an error in a command means: the names a package really has (G11), what helped the last time (G7). */
-  names: 30,
+  /** What an error in a command means: what helped the last time (G7). */
   seenBefore: 32,
   /** What is wrong with a page or a document just made (G1, G2). */
   looked: 40,
@@ -123,9 +122,10 @@ export class AfterStep {
 
 const SHELL = /^(?:Bash|PowerShell|Shell|exec_command|shell|local_shell)$/i
 
-/** What the program reports, as one step. An edit that failed changed nothing. */
-/** `npm test | tail` ends well whatever the tests said. */
+/** `npm test | tail` ends well whatever the tests said: whether it went well is not known then. */
 const HIDES = /(?<!\|)\|(?!\|)|\|\|\s*(?:true|echo|:)|;\s*\S/
+
+/** What the program reports, as one step. An edit that failed changed nothing. */
 export function stepOf(calls: AfterCall[], root: string): Pick<Step, 'edits' | 'commands'> {
   const edits = new Set<string>()
   const commands: AfterCommand[] = []

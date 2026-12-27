@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Step } from '../after-step'
+import { filesNamed } from '../files-named'
 import { roomFor, SPARE } from '../spare'
 import { formOf, htmlFaults, type Fault } from './forms'
 import { pythonFaults } from './python'
@@ -23,8 +24,6 @@ export interface FaultsOptions {
   trusted(chatId: string, root: string): boolean
   /** Files of the project that import this one, both as full paths. */
   users(root: string, file: string): Promise<string[]>
-  /** The right names for a fault that says a package does not have one (src/main/code/packages-say.ts). */
-  names?(root: string, text: string, file: string): Promise<string[]>
   log?(line: string): void
   free?(): number
   restMs?: number
@@ -32,8 +31,8 @@ export interface FaultsOptions {
 }
 
 const REST_MS = 5 * 60_000
-/** What a step waits at most: the judging, and a moment for the right names. */
-export const FAULTS_MS = 1600
+/** What a step waits; the part's own limit is a little more. */
+export const FAULTS_MS = 1000
 const ANSWER_MS = 900
 const BIG = 512 * 1024
 const MOST_USERS = 40
@@ -53,27 +52,6 @@ const read = (f: string): string | null => {
 }
 const inside = (root: string, f: string): boolean => { const r = path.relative(root, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r) }
 const made = (f: string): boolean => /(?:^|[\\/])(?:node_modules|dist|build|out|coverage|\.next|\.git|\.venv|venv|__pycache__|vendor)[\\/]|\.min\.(?:js|css)$/i.test(f)
-
-/** A command that may write a file: agents change code with sed, a script or a here-document as often as with their edit tool. */
-const WRITES = /(?:^|[\s;&|(])(?:sed\s+(?:-\S+\s+)*-[a-zA-Z]*i|perl\s+-\S*i|python3?|node|ruby|tee|mv|cp|rm|patch|prettier|eslint|biome|git\s+(?:checkout|restore|apply|mv|rm|revert)|set-content|add-content|out-file|move-item|copy-item|remove-item)(?=\s|$)|[^-=0-9&>]>{1,2}\s*[^&\s>]/im
-
-/** The files a command names, as far as its words say it. */
-export function filesNamed(command: string, cwd: string): string[] {
-  if (!WRITES.test(command) || command.length > 200_000) return []
-  const out = new Set<string>()
-  for (const m of command.matchAll(/(?<![\w./\\:-])((?:[A-Za-z]:)?[\w./\\@+*-]+\.(?:[cm]?[jt]sx?|py|json|ya?ml|s?css|less|html?))(?![\w-])/g)) {
-    // Git Bash writes C:\ as /c/.
-    const named = process.platform === 'win32' ? m[1]!.replace(/^\/([a-z])\//i, '$1:/') : m[1]!
-    const at = path.resolve(cwd, named)
-    if (!named.includes('*')) out.add(at)
-    else if (!path.dirname(named).includes('*')) {
-      const [a, b] = path.basename(at).split('*') as [string, string]
-      try { for (const f of fs.readdirSync(path.dirname(at))) if (f.startsWith(a) && f.endsWith(b) && out.size < 40) out.add(path.join(path.dirname(at), f)) } catch { /* no such folder */ }
-    }
-    if (out.size >= 40) break
-  }
-  return [...out]
-}
 
 export class Faults {
   /** By chat and agent: files changed and not judged yet, as they were before. */
@@ -125,12 +103,10 @@ export class Faults {
       }))
     } finally { clearTimeout(timer) }
     if (!mine.size) this.open.delete(key)
-    const right = this.o.names && found.filter((f) => !/Did you mean/.test(f.text) && /exported member|does not exist (?:on|in) type/.test(f.text)).slice(0, 2)
-      .map((f) => this.o.names!(step.root, f.text, f.file).catch(() => []))
     // What the command itself has just printed is known.
     const printed = step.commands.map((c) => c.output).join('\n')
     const told = (f: Fault): boolean => !!printed && printed.includes(path.basename(f.file)) && (printed.includes(f.text.replace(/^Not valid [\w ]+: /, '').replace(/\.$/, '').slice(0, 50)) || new RegExp(`${path.basename(f.file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?(?:[(:]|, line )${f.line}\\b`).test(printed))
-    return [...this.words(step.root, found.filter((f) => !told(f)), new Set(due.map((f) => f.file))), ...new Set((await Promise.all(right || [])).flat())]
+    return this.words(step.root, found.filter((f) => !told(f)), new Set(due.map((f) => f.file)))
   }
 
   private words(root: string, found: Fault[], own: Set<string>): string[] {
