@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Engine } from '../../src/main/engine'
-import type { EngineHost } from '../../src/main/engine/part'
+import { engineHost } from './engine-host'
 import { Runs } from '../../src/main/engine/runs'
 import type { JobEvent, Rights } from '../../src/shared/job'
 import type { Chat, Task } from '../../src/shared/types'
@@ -26,8 +26,8 @@ export interface Small {
 export function small(dir: string, folder: string): Small {
   const chat = { id: 'c1', title: 'Northwind shop', cwd: folder, permission: 'auto', memberIds: ['a'] } as unknown as Chat
   const s = { said: [], woken: [], tasks: [], busy: new Set(), usual: new Map(), begun: [], atWork: 0, level: 'ok', rights: { permission: 'auto', accounts: ['a', 'b'], folder } } as unknown as Small
-  const host: Partial<EngineHost> = {
-    dataDir: dir, demo: true,
+  const host = engineHost({
+    dataDir: dir,
     emit: (ev) => void s.said.push(ev),
     chat: (id) => (id === 'c1' ? chat : undefined),
     chats: () => [chat],
@@ -48,13 +48,14 @@ export function small(dir: string, folder: string): Small {
     begin: (_c, id) => void s.begun.push(id),
     storage: () => ({ keeper: () => ({ end() {} }), level: () => s.level, untilRoom: async (_: string[], o: { signal?: AbortSignal; say?: (w: string) => void }) => { while (s.level === 'full' && !o.signal?.aborted) { o.say?.('this drive is full'); await new Promise((r) => setTimeout(r, 40)) } } }) as never,
     times: () => ({ usual: (_: string, c: string) => (s.usual.has(c) ? { key: c, label: c, usual: { mid: s.usual.get(c), hi: s.usual.get(c), n: 3 } } : null), record: (_: string, c: string, ms: number) => void s.usual.set(c, ms) }) as never,
-  }
+  })
   fs.mkdirSync(folder, { recursive: true })
-  s.engine = new Engine(true, host as EngineHost)
+  s.engine = new Engine(true, host)
   s.runs = new Runs(s.engine)
   s.runs.times = { ...s.runs.times, tick: 150 }
   s.engine.use({ runs: s.runs })
   s.engine.start()
+  s.engine.signedIn()
   s.job = () => s.engine.jobFor('c1')!.id
   return s
 }

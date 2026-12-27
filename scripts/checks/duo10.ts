@@ -80,6 +80,10 @@ export async function duoPieces(c: Ctx): Promise<void> {
     const second = await ana.tool('shared_work', { do: 'claim', part: 'pricing page', files: ['src/pricing/a.js'] })
     const near = await ana.tool('shared_work', { do: 'claim', part: 'Prices from the API', files: ['src/pricing/api.js'] })
     check('a part one has is not taken by the other, and work in the same files is said before it begins', /It is yours now/.test(claimed) && /Kerim has that part already/.test(second) && /Careful: Kerim has a part in the same files/.test(near) && !/Pricing/.test(second + near.split('Careful')[1]), `${second} | ${near}`)
+    // The same project by another name: behind a link, as a Mac's temporary folder and a short name (RUNNER~1) are.
+    const linked = path.join(w.dir, 'by-link')
+    fs.symlinkSync(ana.dir, linked, 'junction')
+    same('and for that file reached through a link', ana.hub.duo.about(ana.chat.id, path.join(linked, 'src/pricing/x.js')), 'Kerim is working on a part of the project, and src/pricing/x.js belongs to it.')
     same('the engine answers the same for one file', [ana.hub.duo.about(ana.chat.id, path.join(ana.dir, 'src/pricing/x.js')), ana.hub.duo.about(ana.chat.id, 'README.md')], ['Kerim is working on a part of the project, and src/pricing/x.js belongs to it.', null])
     kerim.write('src/app.js', kerim.read('src/app.js')!.replace('line 2\n', 'line 2 by Kerim\n'))
     await kerim.sync()

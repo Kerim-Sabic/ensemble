@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { gently } from './engine/held'
 import { heldStep, keyOf, SHORT_MS, timesLine, usual, type Known, type Named, type Timed, type Usual } from '@shared/command-times'
 
 export const TIMES_FILE = 'command-times.json'
@@ -185,7 +186,7 @@ export class CommandTimes {
         const tmp = `${this.file}.tmp`
         await fs.promises.mkdir(this.dir, { recursive: true })
         await fs.promises.writeFile(tmp, this.text(), 'utf8')
-        await fs.promises.rename(tmp, this.file)
+        await gently(() => fs.promises.rename(tmp, this.file))
       }).catch((err) => console.error('[command times]', (err as Error).message))
     }, 3000)
     this.timer.unref?.()

@@ -19,6 +19,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { redact } from '@shared/trace'
 import type { ImportFrom, Item } from '@shared/types'
+import { realPath } from './guard'
 import { clean, desktopNames, importTranscript, MAX_ROWS, NOT_SAID, smallInput, str, tailLines, tidyRows } from './importer'
 import { readJson, uid } from './util'
 
@@ -62,6 +63,8 @@ const SAID = 12_000
 const TOLD = 20_000
 
 const key = (p: string): string => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase()
+/** Other programs note a folder by where it lies; here it may have been opened through a link. */
+const namesOf = (cwd: string): string[] => [...new Set([path.resolve(cwd), realPath(cwd)])]
 const slug = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase()
 const dirs = async (dir: string): Promise<fs.Dirent[]> => fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])
 const time = (v: unknown): number => (typeof v === 'number' ? v : Date.parse(str(v))) || 0
@@ -166,6 +169,7 @@ interface Candidate { file: string; at: number; home?: string; id: string }
 async function sift(all: Candidate[], o: LookIn, read: (c: Candidate) => Promise<Omit<Talk, 'project' | 'updatedAt' | 'file' | 'home' | 'id'> | null>): Promise<Talk[]> {
   const out: Talk[] = []
   const until = Date.now() + (o.cwd ? 1500 : LOOK_MS)
+  const here = o.cwd ? new Set(namesOf(o.cwd).map(key)) : null
   const list = all.filter((c) => !o.known.has(c.id)).sort((a, b) => b.at - a.at).slice(0, o.cwd ? 150 : LOOKED)
   for (let i = 0; i < list.length && out.length < MOST && Date.now() < until; i += 12) {
     const got = await Promise.all(list.slice(i, i + 12).map(async (c): Promise<Talk | null> => {
@@ -178,7 +182,7 @@ async function sift(all: Candidate[], o: LookIn, read: (c: Candidate) => Promise
       }
       return t
     }))
-    for (const t of got) if (t && !o.known.has(t.nativeId) && (!o.cwd || key(t.cwd) === key(o.cwd) || key(t.project) === key(o.cwd))) out.push(t)
+    for (const t of got) if (t && !o.known.has(t.nativeId) && (!here || here.has(key(t.cwd)) || here.has(key(t.project)))) out.push(t)
   }
   return out
 }
@@ -218,12 +222,13 @@ const homesOf = async (home: string, name: string): Promise<string[]> =>
 
 async function claudeCode(o: LookIn): Promise<Talk[]> {
   const desk = desktopNames(o.home).catch(() => new Map<string, never>())
+  const slugs = o.cwd ? namesOf(o.cwd).map(slug) : null
   const all = await listedOnce('claude', o, async () => {
     const files: Omit<Candidate, 'at'>[] = []
     for (const home of await homesOf(o.home, 'claude')) {
       const root = path.join(home, 'projects')
       for (const d of await dirs(root)) {
-        if (!d.isDirectory() || (o.cwd && !d.name.toLowerCase().startsWith(slug(path.resolve(o.cwd))))) continue
+        if (!d.isDirectory() || (slugs && !slugs.some((s) => d.name.toLowerCase().startsWith(s)))) continue
         for (const f of await dirs(path.join(root, d.name))) {
           const id = f.name.slice(0, -6)
           // One list serves a folder's page for a while, and what is known changes meanwhile: `sift` leaves that out.
@@ -303,13 +308,14 @@ async function geminiCli(o: LookIn, folders: string[]): Promise<Talk[]> {
   const root = path.join(o.home, '.gemini')
   const listed = readJson<{ projects?: Record<string, string> }>(path.join(root, 'projects.json'), {}).projects || {}
   const where = new Map(Object.entries(listed).map(([dir, name]) => [name, dir]))
-  for (const f of [...folders, ...Object.keys(listed)]) where.set(createHash('sha256').update(f).digest('hex'), f)
+  for (const f of [...folders, ...folders.map(realPath), ...Object.keys(listed)]) where.set(createHash('sha256').update(f).digest('hex'), f)
   const all: Candidate[] = []
+  const here = o.cwd ? new Set(namesOf(o.cwd).map(key)) : null
   for (const d of await dirs(path.join(root, 'tmp'))) {
     if (!d.isDirectory()) continue
     const own = path.join(root, 'tmp', d.name)
     const cwd = (await fs.promises.readFile(path.join(own, '.project_root'), 'utf8').catch(() => '')).trim() || where.get(d.name) || ''
-    if (o.cwd && key(cwd || '?') !== key(o.cwd)) continue
+    if (here && !here.has(key(cwd || '?'))) continue
     for (const f of await dirs(path.join(own, 'chats'))) if (f.isFile() && /^session-.*\.jsonl?$/.test(f.name)) all.push({ file: path.join(own, 'chats', f.name), home: cwd, id: f.name, at: await stat(path.join(own, 'chats', f.name)) })
   }
   const got = await sift(all, o, async (c) => {

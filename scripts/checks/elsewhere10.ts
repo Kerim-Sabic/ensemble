@@ -66,6 +66,9 @@ const checks: Checks = async (c) => {
     c.same('A copy of a repository belongs to its project, and the older Gemini files find their folder', [by(4)?.project, by(23)?.cwd, by(31)?.cwd].map((p) => p && path.basename(p)), ['Northwind shop', 'Harbor site', 'Harbor site'])
     c.same('What began in Ensemble is not offered back', (await lookElsewhere({ home, known: new Set([uuid(1), uuid(41)]) })).some((t) => [uuid(1), uuid(41)].includes(t.nativeId)), false)
     c.same('For one folder only its own, with those of its copies', (await lookElsewhere({ home, known: new Set(), cwd: shop })).map((t) => t.nativeId.slice(-2)), ['01', '11', '21', '41'])
+    const linked = `${shop} by link`
+    fs.symlinkSync(shop, linked, 'junction')
+    c.same('and the same when it was opened through a link', (await lookElsewhere({ home, known: new Set(), cwd: linked })).map((t) => t.nativeId.slice(-2)), ['01', '11', '21', '41'])
 
     // ───────────── what comes in ─────────────
     const brief = async (n: number): Promise<string[]> => (await talkRows(by(n)!)).map((r) => (r.kind === 'tool' ? `[${r.name} ${(r.input as { command?: string }).command}]` : r.kind === 'user' || r.kind === 'assistant' ? `${r.kind}: ${r.text}` : r.kind))
