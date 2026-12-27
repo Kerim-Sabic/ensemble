@@ -25,6 +25,8 @@ export interface Extras {
   ultra: boolean
   /** The speed picked on the new-chat screen, for the same reason. null: standard. */
   pace: Pace | null
+  /** "You decide", switched on before there is a chat to keep it. */
+  youDecide?: boolean
   /** The person wants this ready in about so many minutes. null: no limit. For this message only. */
   readyIn: number | null
   /** Three versions to choose from: asked for, or turned down. null: as the words say. For this message only. */

@@ -135,6 +135,8 @@ export interface State {
   trail: Record<string, Step[]>
   items: Record<string, Item[]>
   tasks: Record<string, Task[]>
+  /** The job of each chat that was looked at (src/main/engine). null: it has none. */
+  jobs: Record<string, import('@shared/job').JobView | null>
   /** What is different on disk in each chat's folder. */
   changes: Record<string, FolderChanges>
   /** Browsers agents have open, and the computer's screen while one controls it. Keyed by screenKey. */
@@ -230,6 +232,10 @@ export interface SendOptions {
   ultra?: boolean
   /** The speed of the chat this message starts, picked before it existed. */
   pace?: Pace
+  /** "You decide" for the chat this message starts, switched on before it existed. */
+  youDecide?: boolean
+  /** The part of the message the person typed themselves (SendRequest.typed). */
+  typed?: string
   /** Ready in about so many minutes (SendRequest.readyIn). */
   readyIn?: number
   /** Three versions to choose from, or one (SendRequest.ways). */
@@ -385,6 +391,8 @@ export const useStore = create<State>((set, get) => {
         return { capacity: ev.capacity }
       case 'brave':
         return { brave: ev.status }
+      case 'job':
+        return { jobs: { ...s.jobs, [ev.chatId]: ev.job } }
       case 'login':
         return { logins: { ...s.logins, [ev.progress.accountId]: ev.progress } }
       case 'chat': {
@@ -667,6 +675,7 @@ export const useStore = create<State>((set, get) => {
     trail: {},
     items: {},
     tasks: {},
+    jobs: {},
     changes: {},
     undos: {},
     outbox: null,
@@ -929,6 +938,7 @@ export const useStore = create<State>((set, get) => {
           if (s.draftLead && s.draftLead === target) await api.setChatLead(chat.id, target).then((c) => Object.assign(chat, c))
           if (opts?.ultra) await api.setUltra(chat.id, true).then((c) => Object.assign(chat, c))
           if (opts?.pace) await api.setPace(chat.id, opts.pace).then((c) => Object.assign(chat, c))
+          if (opts?.youDecide) await api.setYouDecide(chat.id, true).then((c) => Object.assign(chat, c))
           set((st) => {
             // The person may have moved on while the chat was being made (another chat, another project, another
             // view): the new chat is added where it belongs, and the screen stays where they are.
@@ -956,6 +966,7 @@ export const useStore = create<State>((set, get) => {
         else if (opts?.loop) req.loop = opts.loop
         if (opts?.marks?.marks.length) req.marks = opts.marks
         if (opts?.fromControl) req.fromControl = true
+        if (opts?.typed?.trim() && !req.fromControl) req.typed = opts.typed
         if (opts?.thorough) req.thorough = true
         if (opts?.first) req.first = true
         if (opts?.readyIn && !req.fromControl) req.readyIn = opts.readyIn

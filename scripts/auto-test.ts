@@ -14,6 +14,7 @@ import { askClaudeOnce, onceResult } from '../src/main/providers/claude'
 import { demoTime } from '../src/main/util'
 import type { Account, Chat, HubEvent, Item, PermissionLevel } from '../src/shared/types'
 import * as iui from '../src/shared/iui' // Live answers checks (Canvas), near the end
+import * as iuiFrom from '../src/shared/iui-from'
 import { handoverLine, supplyOf, supplyWords } from '../src/shared/failover' // automatic handover checks (Failover)
 import { IUI_BRIEFING } from '../src/main/iui' // Live answers checks (Canvas)
 import { CHECKS } from './checks' // one checks file per piece of work
@@ -1780,9 +1781,14 @@ console.log('\nlive answers: blocks and formulas')
   check('chart: a bare list of numbers and no labels', bare.ok && bare.block.type === 'chart' && bare.block.x.join() === '1,2,3' && bare.block.series[0].data.join() === '5,6,7')
   const sc = parseBlock('{"type":"chart","kind":"scatter","series":[{"name":"S","data":[[1,2],{"x":3,"y":"4"},["a",1]]}]}')
   check('chart: scatter points as pairs or objects, bad ones dropped', sc.ok && sc.block.type === 'chart' && JSON.stringify(sc.block.series[0].points) === '[[1,2],[3,4]]')
-  check('chart: {"type":"bar"} reads as a bar chart', (() => { const r = parseBlock('{"type":"bar","x":["a"],"series":[{"name":"n","data":[1]}]}'); return r.ok && r.block.type === 'chart' && r.block.kind === 'bar' })())
+  check('chart: {"type":"bar"} reads as a bar chart', (() => { const r = parseBlock('{"type":"bar","x":["a","b","c"],"series":[{"name":"n","data":[1,2,3]}]}'); return r.ok && r.block.type === 'chart' && r.block.kind === 'bar' })())
   check('chart: a wrong kind is refused with a reason', (() => { const r = parseBlock('{"type":"chart","kind":"radar","series":[1]}'); return !r.ok && /radar/.test(r.reason) })())
-  check('chart: a pie with a negative value is refused', !parseBlock('{"type":"chart","kind":"pie","x":["a","b"],"series":[{"name":"n","data":[3,-1]}]}').ok)
+  const pie = (data: number[]): string => {
+    const r = parseBlock(JSON.stringify({ type: 'chart', kind: 'pie', x: ['a', 'b', 'c'].slice(0, data.length), series: [{ name: 'n', data }] }))
+    return !r.ok ? 'refused' : r.block.type === 'chart' ? r.block.kind : r.block.type
+  }
+  same('chart: a pie never shows a negative value, and one or two figures are said instead of drawn', [pie([3, -1, 2]), pie([3, 1, 2]), pie([3, -1]), pie([3])], ['bar', 'pie', 'stats', 'stats'])
+  check('chart: no percentage where a figure falls below zero', (() => { const r = parseBlock('{"type":"bar","x":["2025","2026"],"series":[{"name":"Profit","data":[3,-1]}]}'); return r.ok && r.block.type === 'stats' && r.block.items[1].hint === '4 less' })())
   check('a block with no type gives a readable reason', (() => { const r = parseBlock('{"items":[]}'); return !r.ok && /no "type"/.test(r.reason) })())
   check('an unknown type names the known ones', (() => { const r = parseBlock('{"type":"carousel"}'); return !r.ok && /chart, table/.test(r.reason) })())
   check('not JSON at all gives a reason', (() => { const r = parseBlock('<b>hi</b>'); return !r.ok && /not valid JSON/.test(r.reason) })())
@@ -1805,7 +1811,7 @@ console.log('\nlive answers: blocks and formulas')
   same('formulas: the named functions', [calcFormula('min(3, 1, 2)'), calcFormula('max(1, 4)'), calcFormula('round(2.345, 2)'), calcFormula('sqrt(16) + abs(-1)'), calcFormula('pow(2, 10)'), calcFormula('floor(2.7) + ceil(2.1)'), Number(calcFormula('log(exp(2))').toFixed(9))], [1, 4, 2.35, 5, 1024, 5, 2])
   same('formulas: division by zero, bad input and unknown names are n/a, never a throw', [calcFormula('1/0'), calcFormula('sqrt(-1)'), calcFormula('2 +'), calcFormula('foo(1)'), calcFormula('x * 2'), calcFormula('constructor'), calcFormula('alert(1)')].map((v) => Number.isNaN(v)), [true, true, true, true, true, true, true])
   check('formulas: a parse error says what is wrong', (() => { try { parseFormula('max(1, 2'); return false } catch (e) { return /Expected "\)"/.test((e as Error).message) } })())
-  const mort = parseBlock(JSON.stringify({ type: 'calc', inputs: [{ name: 'price', label: 'Price', default: 300000 }, { name: 'rate', label: 'Rate', type: 'range', min: 0, max: 10, default: 6 }, { name: 'years', label: 'Years', default: 30 }], outputs: [{ name: 'monthly', label: 'Monthly', formula: 'r = 0 ? 0 : 0', format: 'money' }] }))
+  const mort = parseBlock(JSON.stringify({ type: 'calc', inputs: [{ name: 'price', label: 'Price', default: 300000 }, { name: 'rate', label: 'Rate', type: 'range', min: 0, max: 10, default: 6 }, { name: 'years', label: 'Years', default: 30 }], outputs: [{ name: 'monthly', label: 'Monthly', formula: 'r == 0 ? 0 : price * r', format: 'money' }] }))
   check('calc: a formula using a name that is not an input is refused', !mort.ok && /"r"/.test(mort.reason), JSON.stringify(mort))
   const calc = parseBlock(JSON.stringify({ type: 'calc', inputs: [{ name: 'price', label: 'Price', default: 300000 }, { name: 'rate', label: 'Rate', type: 'range', min: 0, max: 10, default: 6 }, { name: 'years', label: 'Years', default: 30 }], outputs: [{ name: 'monthly', label: 'Monthly payment', formula: 'price * (rate/1200) / (1 - (1 + rate/1200)^(-years*12))', format: 'money' }, { label: 'Total paid', formula: 'monthly * years * 12', format: 'money' }], chart: { x: 'rate', y: 'Monthly payment' } }))
   check('calc: reads, and the chart names its output by label', calc.ok && calc.block.type === 'calc' && calc.block.chart?.y === 0 && calc.block.chart.from === 0 && calc.block.chart.to === 10, JSON.stringify(calc))
@@ -1823,7 +1829,12 @@ console.log('\nlive answers: blocks and formulas')
   check('a chart with too many points is cut to 200 and says so', big.ok && big.block.type === 'chart' && big.block.x.length === 200 && big.notes.some((n) => /200/.test(n)))
 }
   {
-    const examples = [...IUI_BRIEFING.matchAll(/```ui\n([\s\S]*?)\n```/g)].map((m) => iui.parseBlock(m[1]))
+    const examples = [...IUI_BRIEFING.matchAll(/```ui\n([\s\S]*?)\n```/g)].map((m) => {
+      // One that names a file gets its figures from the app first.
+      const o = iui.looseJson(m[1]) as Record<string, unknown>
+      const f = iuiFrom.readFrom(o.from)
+      return iui.parseBlock(f ? JSON.stringify(iuiFrom.fill(o, 'chart', f, iuiFrom.readRows('month,revenue\nJan,40\nFeb,52\nMar,61', 'sales.csv'))) : m[1])
+    })
     check('every example block in the briefing passes the reader', examples.length >= 2 && examples.every((r) => r.ok), JSON.stringify(examples.map((r) => (r.ok ? r.block.type : r.reason))))
     check('the briefing stays about 400 words', IUI_BRIEFING.split(/\s+/).filter(Boolean).length <= 420, String(IUI_BRIEFING.split(/\s+/).filter(Boolean).length))
   }

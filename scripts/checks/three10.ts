@@ -69,9 +69,9 @@ async function inTheApp(c: Ctx): Promise<void> {
     hub.storage.place = async (ask) => { const p = await place(ask); if (p.ok) temp.push(p.dir); return p }
 
     check('three10: 1. an empty project leaves the look open', await hub.waysFor(chat.id, null))
-    ;(chat as { youDecide?: boolean }).youDecide = true
+    chat.youDecide = true
     check('three10: 1. with "You decide" on it is never offered', !(await hub.waysFor(chat.id, null)))
-    ;(chat as { youDecide?: boolean }).youDecide = false
+    chat.youDecide = false
     const old = path.join(cwd, 'site')
     fs.mkdirSync(old)
     fs.writeFileSync(path.join(old, 'style.css'), 'a{}')

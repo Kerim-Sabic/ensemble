@@ -92,7 +92,7 @@ export class Forks {
     }
     const item: ForkItem = { id: this.host.id(), kind: 'fork', ts: Date.now(), ...fork }
     if (this.host.alone(from.chat)) return `Nobody is watching now. Go on with “${now}” and name the choice in your reply.`
-    if ((from.chat as { youDecide?: boolean }).youDecide) {
+    if (from.chat.youDecide) {
       item.own = true
       this.host.decided(from.chat, item)
       from.add(item)

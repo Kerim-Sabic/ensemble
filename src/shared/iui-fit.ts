@@ -223,7 +223,7 @@ export function bestForm(b: Block, notes: string[], show: (v: number, b: ChartBl
       const items: StatItem[] = known.map((p) => ({ label: label(p.x), value: amount(b, p.v, show) }))
       if (known.length === 2 && follows(b.x) && known[0].v !== known[1].v) {
         const d = known[1].v - known[0].v
-        const pct = known[0].v > 0 && b.format !== 'percent' ? ` (${Math.round((Math.abs(d) / known[0].v) * 100)}%)` : ''
+        const pct = known[0].v > 0 && known[1].v >= 0 && b.format !== 'percent' ? ` (${Math.round((Math.abs(d) / known[0].v) * 100)}%)` : ''
         items[1].hint = `${b.format === 'percent' ? `${+Math.abs(d).toFixed(1)} points` : amount(b, Math.abs(d), show)} ${d > 0 ? 'more' : 'less'}${pct}`
       }
       return { type: 'stats', title: b.title, items }
