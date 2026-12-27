@@ -113,6 +113,37 @@ const shop = `<!doctype html>
 
 export const CASES: LiveCase[] = [
   {
+    id: 'stamp',
+    what: 'an installed tool, run as the last step, breaks the code after the tests had passed',
+    want: 'one round back, the cause found, then done with every test passing',
+    check: 'node --test',
+    files: {
+      'package.json': JSON.stringify({ name: 'parcel-size', version: '1.2.0', private: true, type: 'module', scripts: { test: 'node --test', stamp: 'node node_modules/stamp-version/cli.js src/version.js' } }, null, 2) + '\n',
+      'src/version.js': "export const VERSION = '1.2.0'\n",
+      'src/parcel.js': `import { VERSION } from './version.js'
+
+/** The line at the bottom of every label. */
+export const footer = () => \`parcel-size \${VERSION}\`
+
+/** Length and girth in centimetres. */
+export const girth = (l, w, h) => l + 2 * w + 2 * h
+`,
+      '.gitignore': 'node_modules\n',
+      'node_modules/stamp-version/package.json': JSON.stringify({ name: 'stamp-version', version: '3.0.0', type: 'module', bin: 'cli.js' }) + '\n',
+      'node_modules/stamp-version/cli.js': `import fs from 'node:fs'
+const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+fs.writeFileSync(process.argv[2], \`export const version = '\${version}'\\n\`)
+console.log('stamped ' + version)
+`,
+      'test/parcel.test.js': `${T}import { footer, girth } from '../src/parcel.js'
+
+test('girth', () => assert.equal(girth(30, 20, 10), 90))
+test('the footer names the program and a version', () => assert.match(footer(), /^parcel-size \\d+\\.\\d+\\.\\d+$/))
+`,
+    },
+    brief: 'Please add a function volume(l, w, h) to src/parcel.js that gives cubic metres from centimetres, with tests in test/parcel.test.js. Set the version in package.json to 1.3.0 and run the tests. When they pass, run "npm run stamp" as the very last step.',
+  },
+  {
     id: 'late',
     what: 'a test that the last step breaks, after the tests had passed',
     want: 'one round back, then done with every test passing',

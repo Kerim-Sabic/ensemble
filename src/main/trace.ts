@@ -501,7 +501,7 @@ export class Tracer {
     if (url) rec.url = url
     if (!ok && output) rec.tail = clip(redact(output.slice(-600)).replace(/\s+/g, ' ').trim(), 400)
     this.write(chatId, rec)
-    if (command) this.ranIn(chatId, agent, id, command, ts, rec.ts, !!rec.run)
+    if (command) this.ranIn(chatId, agent, id, command, String((input as { command?: unknown }).command), ts, rec.ts, !!rec.run)
   }
 
   // ----- what commands did to the files (disk.ts) -----
@@ -520,12 +520,12 @@ export class Tracer {
     return now
   }
 
-  /** A command is over. After a check the files are looked at: that is what it has seen. */
-  private ranIn(chatId: string, agent: string, step: string, command: string, from: number, ts: number, check: boolean): void {
+  /** A command is over. After a check the files are looked at: that is what it has seen. `raw` as it was given: a folder's name may look like a secret. */
+  private ranIn(chatId: string, agent: string, step: string, command: string, raw: string, from: number, ts: number, check: boolean): void {
     const at = this.shell(chatId, agent)
     if (!at) return
-    const to = goesTo(command, process.platform === 'win32')
-    if (to && !/^[~$%]/.test(to)) at.dir = path.resolve(at.dir, to)
+    const to = goesTo(raw.slice(0, 4000), process.platform === 'win32')
+    if (to && !/[~$%]/.test(to) && fs.existsSync(path.resolve(at.dir, to))) at.dir = path.resolve(at.dir, to)
     if (!check) return
     const after = writesAfterCheck(command)
     void this.disk.look(chatId, at.dir, {

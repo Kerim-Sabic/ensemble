@@ -14,7 +14,8 @@ import { askClaudeOnce, onceResult } from '../src/main/providers/claude'
 import { demoTime } from '../src/main/util'
 import type { Account, Chat, HubEvent, Item, PermissionLevel } from '../src/shared/types'
 import * as iui from '../src/shared/iui' // Live answers checks (Canvas), near the end
-import { handoverLine, supplyOf, supplyWords } from '../src/shared/failover' // automatic handover checks (Failover)
+import { handText } from '../src/shared/handover'
+import { supplyOf, supplyWords } from '../src/shared/failover' // automatic handover checks (Failover)
 import { IUI_BRIEFING } from '../src/main/iui' // Live answers checks (Canvas)
 import { CHECKS } from './checks' // one checks file per piece of work
 import type { Ctx } from './checks/ctx'
@@ -903,8 +904,8 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     await hub.setChatLead(dry.id, member.id, true)
     check('nothing is left waiting on the old lead', !rows(dry).some((i) => 'queued' in i && i.queued))
     await until('the new lead to take what was waiting', () => rows(dry, member.id).some((i) => i.kind === 'turn'), 60_000)
-    check('the new lead is given what was waiting', rows(dry, member.id).some((i) => i.kind === 'notice' && /Passed on what was waiting/.test(i.text) && /3 messages/.test(i.text)))
-    check('handover off: no automatic handover, the old offer only', !dry.cover && rows(dry, member.id).every((i) => !(i.kind === 'notice' && i.handover)))
+    check('the new lead is given what was waiting', rows(dry, member.id).some((i) => i.kind === 'notice' && i.handover?.passed?.filter((p) => p.what === 'message' || p.what === 'note').length === 3 && /Passed on: /.test(i.text)))
+    check('handover off: no automatic handover, the old offer only', !dry.cover && rows(dry, member.id).filter((i) => i.kind === 'notice' && i.handover).length === 1)
     hub.accounts.setUsage(leadId, { session: { utilization: 0.2, resetsAt: refill } })
     await hub.stop(dry.id)
     hub.updateSettings({ handover: true })
@@ -1059,7 +1060,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     check('a window whose refill time has passed is fine again', supplyOf({ session: { utilization: 1, resetsAt: now - 1000, status: 'rejected' } }).state === 'ok')
     check('out until the later refill when both windows are out', supplyOf({ session: { utilization: 1, resetsAt: now + hour }, weekly: { utilization: 1, resetsAt: now + 5 * hour } }).until === now + 5 * hour)
     same('the team panel words', [supplyWords({ state: 'out', until: now }, () => '14:30', 'Hello'), supplyWords({ state: 'low', until: null }, clk), supplyWords({ state: 'ok', until: null }, clk)], ['Out until 14:30 · covered by Hello', 'Running low', ''])
-    same('the handover line', handoverLine('Hello', 'Main', 'out', now, () => '14:30'), 'Hello took over as lead: Main ran out of usage. Main is back at 14:30.')
+    same('the handover line', handText({ from: 'm', to: 'h', why: 'out', until: now, of: 'lead' }, 'Hello', 'Main', () => '14:30'), 'Hello took over as lead from Main, which is out of allowance until 14:30.')
     check('the state reaches the window with the usage', (() => { out(c3.id, now + hour); const u = hub.accounts.usage.get(c3.id); fine(c3.id); return u?.supply?.state === 'out' })())
 
     // 1. The lead runs out in the middle of a reply: the best placed teammate takes over by itself.
@@ -1069,7 +1070,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     const next = hub.lead(mid)!
     check('a Claude teammate with room took over, not the lead itself', next.id !== leadId && next.provider === 'claude' && mid.cover?.from === leadId && mid.cover.why === 'out', `${next.name} ${JSON.stringify(mid.cover)}`)
     const row = handovers(mid)
-    check('one clean handover row, in the new lead\'s transcript: who, why, back when', row.length === 1 && rows(mid, next.id).includes(row[0]) && /took over as lead: Main ran out of usage\. Main is back at \d/.test((row[0] as { text: string }).text), JSON.stringify(row.map((r) => (r as { text: string }).text)))
+    check('one clean handover row, in the new lead\'s transcript: who, why, back when', row.length === 1 && rows(mid, next.id).includes(row[0]) && /took over as lead from Main, which is out of allowance until \d/.test((row[0] as { text: string }).text), JSON.stringify(row.map((r) => (r as { text: string }).text)))
     check('no error and no switch offer on the old lead', errors(mid, leadId).length === 0 && !rows(mid).some((i) => i.kind === 'notice' && i.action?.kind === 'switch-lead'))
     await until('the new lead to carry on the interrupted work', () => rows(mid, next.id).some((i) => i.kind === 'turn'), 30_000)
     check('nothing is left waiting on the old lead', !rows(mid).some((i) => 'queued' in i && i.queued))
@@ -1100,7 +1101,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     const task = (): ReturnType<typeof hub.tasksOf>[number] | undefined => hub.tasksOf(job.id)[0]
     await until('the task to move', () => !!task()?.movedFrom, 20_000)
     check('it moved off the account that ran out, to one with room', task()?.movedFrom === c3.id && task()?.to !== c3.id && hub.accounts.supply(task()!.to).state === 'ok' && task()?.moves === 1, JSON.stringify({ to: task()?.to, moves: task()?.moves }))
-    check('the lead is told in one line', rows(job).some((i) => i.kind === 'notice' && /Claude 3 ran out of allowance, so .+ picked up "Write the header"/.test(i.text)))
+    check('the lead is told in one line', rows(job).some((i) => i.kind === 'notice' && / took over “Write the header” from Claude 3, which is out of allowance until \d/.test(i.text)))
     await until('the moved task to finish', () => task()?.status === 'done', 30_000)
     check('no error row on the agent that ran out', errors(job, c3.id).length === 0)
     // New work avoids an account that is out, and one that is running low while others have room.
@@ -1119,7 +1120,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     out(c3.id, Date.now() + hour)
     await until('the agent to move', () => critic.spawned?.base !== c3.id, 20_000)
     check('a started agent whose account ran out moved to an account with room', !!critic.spawned && critic.spawned.base !== c3.id && hub.accounts.supply(critic.spawned.base).state === 'ok', critic.spawned?.base)
-    check('whoever started it is told in one line', rows(kids).some((i) => i.kind === 'notice' && /Critic moved from Claude 3's account to .+'s: Claude 3 ran out of usage/.test(i.text)))
+    check('whoever started it is told in one line', rows(kids).some((i) => i.kind === 'notice' && /Critic moved from Claude 3’s account to .+’s: Claude 3 is out of allowance until \d/.test(i.text)))
     const ctask = hub.tasksOf(kids.id).find((t) => t.to === critic.id)
     await until('its task to finish on the new account', () => ctask?.status === 'done', 30_000)
     check('it carries a summary of its work', /Task from Main, "Look over the header"/.test(H.memoryOf(kids, critic)))
