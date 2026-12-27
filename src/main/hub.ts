@@ -112,7 +112,8 @@ import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { OwnWork } from './own-work'
 import { Side, SIDE_NO, SIDE_TOOLS } from './side'
-import { lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
+import { asideMessage, lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
+import { Asides } from './aside'
 import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
@@ -187,6 +188,8 @@ import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shar
 import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
+import { betterFresh, HubSaver } from './saver'
+import { noteSections, type NotesInput } from './saver/notes'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
 import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
@@ -234,14 +237,16 @@ const NEW_TITLE = 'New chat'
 /** What the lead is told about the Operator in the roster. */
 const OPERATOR_ROSTER_LINE =
   'the Operator: runs errands on the web (find, compare, fill in forms, book, buy) with a computer and browser of its own, one errand at a time. Hand it errands by name with assign_task, with what "done" means and any limit (a price, a date). It asks the person before anything that pays, sends, signs in or deletes, and its report says what it did, where, what was approved and what it cost. Never for code or files'
-/** How long someone who asked a teammate a question waits for the answer. */
-const ASK_WAIT_MS = 8 * 60 * 1000
+/** How long someone who asked a teammate a question stands still for the answer. Later it reaches them as a note. */
+const ASK_WAIT_MS = 2 * 60 * 1000
 /** How long a report or a note may wait to be read with the reader's next piece of work before they are woken for it. */
 const HOLD_MS = 12 * 60 * 1000
 /** Reports that finish this close together reach an idle reader as one, where a later one could not join the reply the first set off. */
 const GATHER_MS = 20_000
 /** A note that asks nothing waits for the reader's next turn at most this long while they are idle. */
 const NOTE_MS = 60_000
+/** The time worked on a task is saved each time so much more of it has come together; the end of a turn saves it anyway. */
+const WORK_SAVE_MS = 5 * 60_000
 /** How long a task may be marked as under way with nobody working on it before it is closed as not finished. */
 const STALE_TASK_MS = 2 * 60 * 1000
 /** In Ultra, an agent the lead started that has sat this long with nothing to do is sent home. */
@@ -609,6 +614,8 @@ export class Hub implements SessionHost {
 
   readonly dataDir: string
   private ledger: UsageLedger
+  /** Long output outside the conversation, and what matters kept when one gets shorter (src/main/saver). */
+  readonly saver: HubSaver
   /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
@@ -622,6 +629,7 @@ export class Hub implements SessionHost {
     this.dataDir = host.dataDir
     this.engine = new Engine(!!host.engine, this.engineHost())
     this.ledger = new UsageLedger(this.dataDir)
+    this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
     this.spend = new Spend({
       dataDir: this.dataDir,
@@ -1016,6 +1024,7 @@ export class Hub implements SessionHost {
     this.operator.start()
     this.copies.start()
     this.storage.keeper(this.undo.keeper())
+    this.saver.outside.attach(this.storage)
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
@@ -1701,6 +1710,7 @@ export class Hub implements SessionHost {
     this.engine.stop(id)
     this.quiet.set(id, Symbol())
     this.side.forget(id)
+    this.dropAsks(id)
     this.history.forget(id)
     this.rooms.forget(id)
     this.guard.forget(id)
@@ -1715,6 +1725,7 @@ export class Hub implements SessionHost {
       this.own.forget(s.key)
     }
     this.quiet.delete(id)
+    void this.saver.outside.forget(id)
     this.clockwork.forget(id)
     this.pace.forget(id)
     this.colabOk.delete(id)
@@ -2422,9 +2433,12 @@ export class Hub implements SessionHost {
     const briefed = kept?.providerSessionId ? kept.brief === brief : undefined
     // One started while the person types has been told nothing yet: that counts once a message goes (session.dispatch).
     if (!session.startsAhead && !passing) this.briefed(session)
+    // Long output in short form and what matters handed back after a summary: a Claude agent at real work.
+    const saver = account.provider === 'claude' && !this.host.demo && !group && !textOnly && !process.env.ENSEMBLE_NO_SAVER && !this.guard.unattended(chat) ? this.saver.hostFor(chat.id, account.id, () => this.recordOf(session)) : undefined
     const options = {
       account,
       configDir: account.configDir,
+      saver,
       cwd: group?.worktree?.path || chat.cwd,
       permission: chat.permission,
       model,
@@ -2432,7 +2446,7 @@ export class Hub implements SessionHost {
       speed,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
-      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
+      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account), ...(saver ? [saver.folder] : [])],
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
@@ -2534,7 +2548,7 @@ export class Hub implements SessionHost {
   }
 
   /** The program that answers: set up as the lead's own is, so what its conversation has read is read again cheaply, and only reading. */
-  private sideRuntime(chat: Chat, lead: Account, host: RuntimeHost, copy: boolean): AgentRuntime {
+  private sideRuntime(chat: Chat, lead: Account, host: RuntimeHost, copy: boolean, key?: string): AgentRuntime {
     const session = this.session(chat, lead)
     const ran = session.items.findLast((it) => it.kind === 'turn' && it.model)
     const known = this.convModel.get(session.key)
@@ -2544,6 +2558,7 @@ export class Hub implements SessionHost {
     const model = chosen ?? (known && known !== 'default' ? known : undefined) ?? lead.model ?? (ran?.kind === 'turn' && !this.host.demo ? ran.model : undefined)
     const effective = selectedModel(this.choices(lead), model)
     const gated = this.guard.unattended(chat)
+    const trusted = chat.permission === 'auto' || chat.permission === 'full'
     const alone = attendedOnly(lead.provider)
     const tools = alone ? [] : this.givenTo(session, this.everyTool(session, model || effective?.value).map((t) => (SIDE_TOOLS.has(t.name) ? t : { ...t, run: async () => ({ text: SIDE_NO, isError: true }) })))
     const base = this.accounts.get(this.accounts.baseId(lead.id)) || lead
@@ -2567,8 +2582,10 @@ export class Hub implements SessionHost {
       briefed: copy,
       jsonOnly: alone || undefined,
       tools,
-      toolsUrl: lead.provider === 'chatgpt' && !this.host.demo ? this.toolServer.register(`side:${chat.id}`, tools) : undefined,
-      side: { tools: SIDE_TOOLS, web: !gated },
+      toolsUrl: lead.provider === 'chatgpt' && !this.host.demo ? this.toolServer.register(key || `side:${chat.id}`, tools) : undefined,
+      // Asked by a teammate (`key`), a copy reaches no further than the agent itself may without asking the person.
+      extraDirs: key && lead.provider === 'claude' ? this.worktreeDirs(chat, lead) : undefined,
+      side: { tools: SIDE_TOOLS, web: !gated && (!key || trusted), ...(key && !trusted ? { within: [chat.cwd, ...this.worktreeDirs(chat, lead)] } : {}) },
       host,
     }
     if (this.host.demo) return new DemoSide(options)
@@ -2636,12 +2653,38 @@ export class Hub implements SessionHost {
     if (!session.chat.sessions[session.account.id]?.providerSessionId) return undefined
     const was = this.convModel.get(key)
     const target = next.run?.model
-    if (!was || !target || was === target) return undefined
+    const moved = !!was && !!target && was !== target
+    // On the same model only when the old conversation would be written again whole and has nothing to do with the task (src/main/saver).
+    const task = this.findTask(session.chat.id, next.taskId)
+    const cold = !moved && !!task && !task.retried && session.account.provider === 'claude' && betterFresh({ items: session.items, tokens: session.state.context?.used, next: task, earlier: this.tasksOf(session.chat.id).filter((t) => t.to === session.account.id && t.id !== task.id) })
+    if (!moved && !cold) return undefined
+    const kept = this.saver.before(this.recordOf(session))
     delete session.chat.sessions[session.account.id]
     this.contextSent.delete(key)
     this.methodsTold.delete(session)
     this.saveChats()
-    return this.handover(session.chat, session.account, next.taskId)
+    return this.handover(session.chat, session.account, next.taskId, moved ? 'on another model' : 'because the earlier one was about something else', kept)
+  }
+
+  /** What the app knows of an agent's work in a chat, for the notes that outlast its conversation (src/main/saver/notes.ts). */
+  private recordOf(session: AgentSession): NotesInput {
+    const chat = session.chat
+    const lead = this.lead(chat)
+    const task = this.tasksOf(chat.id).find((t) => t.to === session.account.id && t.status === 'running')
+    const person = this.sessionsOf(chat.id)
+      .filter((s) => s === session || s.account.id === lead?.id)
+      .flatMap((s) => s.items)
+      .flatMap((it) => (it.kind === 'user' && !it.withdrawn && !it.copyOf && !it.queued && it.text.trim() ? [it] : []))
+      .sort((a, b) => a.ts - b.ts)
+      .map((it) => it.text)
+    return { items: session.items, person, task: task && { id: task.id, title: task.title, brief: task.brief }, goal: chat.goal && chat.goal.status !== 'met' && chat.goal.status !== 'stopped' ? { text: chat.goal.text, doneWhen: chat.goal.doneWhen } : undefined }
+  }
+
+  /** A conversation was summarised to make room: written down, so that it can be counted, and the chat's note in Cortex is brought up to date. */
+  onSummarised(session: AgentSession, ev: Extract<RuntimeEvent, { type: 'summarised' }>): void {
+    const chat = session.chat
+    this.ledger.add({ ts: Date.now(), kind: 'summary', chatId: chat.id, accountId: session.account.id, model: session.state.model || undefined, taskId: this.tasksOf(chat.id).find((t) => t.to === session.account.id && t.status === 'running')?.id, trigger: ev.trigger, pre: ev.pre, ...(typeof ev.post === 'number' ? { post: ev.post } : {}) })
+    if (this.lead(chat)?.id === session.account.id) this.noteSoon(chat)
   }
 
   /** The limits every task is held to: the person's settings over the defaults (src/shared/runaway.ts). */
@@ -2653,6 +2696,7 @@ export class Hub implements SessionHost {
   overLimit(session: AgentSession, pending: Pending, inner = false): string | null {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
+    this.countWork(task, session)
     const used = this.usedOf(task, session)
     const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
     // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
@@ -2671,8 +2715,23 @@ export class Hub implements SessionHost {
     return session.takesNotes && session.stepRunning && wait() ? null : over
   }
 
-  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
-    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
+  /** Adds what the agent worked since the last time to its task, and saves it now and then: a crash loses minutes, not hours. */
+  private countWork(task: Task, session: AgentSession): void {
+    const before = task.workedMs || 0
+    task.workedMs = before + session.takeWorked()
+    if (Math.floor(task.workedMs / WORK_SAVE_MS) > Math.floor(before / WORK_SAVE_MS)) this.saveWork(task)
+  }
+
+  /** The clock alone is no news and no reason to pause anything: a disk that cannot take it now takes it with the next save. */
+  private saveWork(task: Task): void {
+    if (!this.chats.has(task.chatId) || !this.tasks.get(task.chatId)?.includes(task)) return
+    const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
+    this.handoffStore.ordinaryEdit(file)
+    this.taskWrites.put(file, () => this.tasksOf(task.chatId))
+  }
+
+  private usedOf(task: Task, session: AgentSession): { steps: number; workedMs?: number; usd: number; paid: string } {
+    return { steps: (task.steps || 0) + (session.state.steps || 0), workedMs: task.workedMs, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
   }
 
   /**
@@ -2684,6 +2743,7 @@ export class Hub implements SessionHost {
     this.clockwork.step(session)
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
+    this.countWork(task, session)
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
     if (near && session.nudge(wrapUpNote(near))) this.toldNear(session, task, near)
   }
@@ -2769,6 +2829,7 @@ export class Hub implements SessionHost {
     if (!session.busy || session.takesNotes) return ''
     const task = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return ''
+    this.countWork(task, session)
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
     if (!near) return ''
     this.toldNear(session, task, near)
@@ -2805,13 +2866,13 @@ export class Hub implements SessionHost {
   }
 
   /** What a fresh conversation is told about the agent's earlier work in this chat: its last few tasks and how they ended. */
-  private handover(chat: Chat, account: Account, now: string): string {
+  private handover(chat: Chat, account: Account, now: string, why: string, kept: string): string {
     const done = this.tasksOf(chat.id)
       .filter((t) => t.to === account.id && t.id !== now && (t.status === 'done' || t.status === 'failed'))
       .slice(-5)
-    if (!done.length) return ''
+    if (!done.length && !kept) return ''
     const lines = done.map((t) => `- ${t.id} "${truncate(t.title, 80)}" (${t.status}): ${truncate((t.result || '').replace(/\s+/g, ' '), 240) || 'no report'}`)
-    return `<handover>\nThis task starts a fresh conversation on another model, so your earlier conversation in this chat is not carried over. Your earlier tasks here:\n${lines.join('\n')}\nThe files are as you left them. Read them, or ask the teammate concerned, if you need more.\n</handover>`
+    return `<handover>\nThis task starts a fresh conversation ${why}, so your earlier conversation in this chat is not carried over.${lines.length ? ` Your earlier tasks here:\n${lines.join('\n')}` : ''}${kept ? `\n\nFrom the app's own record of it:\n${untagged(kept)}\n` : ''}\nThe files are as you left them. Read them, or ask the teammate concerned, if you need more.\n</handover>`
   }
 
   /** Every turn that reported usage in the last `days` days, for the usage page. */
@@ -4949,6 +5010,7 @@ ${task.brief}`.slice(0, 3000)
     for (const [id, r] of this.awaitingBrief) {
       if (r.chatId === chatId && (!accountId || id === accountId || r.by === accountId)) this.awaitingBrief.delete(id)
     }
+    this.dropAsks(chatId, accountId)
     const targets = this.sessionsOf(chatId).filter((s) => !accountId || s.account.id === accountId)
     const quiet = Symbol('stop')
     if (!accountId) this.quiet.set(chatId, quiet)
@@ -5636,6 +5698,8 @@ ${task.brief}`.slice(0, 3000)
       list = this.handoffStore.read(file, chatId)
       let cut = false
       for (const t of list) {
+        // Told by a version that counted waiting as work (before 9.0.1): its clock starts anew, and so does the telling.
+        if (t.workedMs === undefined && /\bminutes\b/.test(t.nearLimit?.what || '')) t.nearLimit = undefined
         if (t.status === 'running' || t.status === 'queued') {
           t.status = 'interrupted'
           t.result = t.result || 'The app closed before this finished. It can be picked up again.'
@@ -6422,7 +6486,7 @@ ${task.brief}`.slice(0, 3000)
       chat.usage = addUsage(chat.usage, ev.usage)
       const owner = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
       if (owner) owner.usage = addUsage(owner.usage, ev.usage)
-      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}) })
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}), ...(ev.context ? { ctx: ev.context } : {}) })
 
       this.saveChats()
     } else if (attendedOnly(session.account.provider) && ev.status !== 'interrupted' && (ev.resultText || ev.steps)) {
@@ -6432,6 +6496,8 @@ ${task.brief}`.slice(0, 3000)
     // The task's tool steps over all its turns, for its step limit.
     const stepsOf = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (stepsOf && ev.tools) stepsOf.steps = (stepsOf.steps || 0) + ev.tools
+    // And the time it worked on it, for its time limit. Kept through a restart, a new try and a move to another account.
+    if (stepsOf && ev.workedMs) stepsOf.workedMs = (stepsOf.workedMs || 0) + ev.workedMs
     // The agent's process died under it, which is not the agent failing: give the same work one more go.
     // A live correction or a lost receipt may already have taken effect.
     // Only a person can decide whether to try that work again.
@@ -7404,6 +7470,7 @@ ${task.brief}`.slice(0, 3000)
     if (!agent?.spawned) return 'There is no such agent in this chat.'
     if (agent.spawned.gone) return `${agent.name} was already sent home.`
     if (by && this.lead(chat)?.id !== by.id && agent.spawned.by !== by.id) return `${agent.name} was started by someone else. Only they or the lead can send it home.`
+    this.dropAsks(chatId, agentId)
     // Anyone it started goes first.
     for (const sub of this.agentsOf(chat, agent)) await this.removeAgent(chatId, sub.id)
     const s = this.sessions.get(`${chatId}:${agentId}`)
@@ -7544,6 +7611,8 @@ ${task.brief}`.slice(0, 3000)
       ...(tasks.length ? ['', '## Work handed out', ...tasks.slice(-30).map((t) => `- ${t.title} (${name(t.to)}${t.ranOn ? `, ${familyOf(t.ranOn)?.name || t.ranOn}` : ''}): ${t.status}`)] : []),
       ...(board.length ? ['', '## Agreed', ...board.map((b) => `- **${b.title}**: ${truncate(b.text.replace(/\s+/g, ' '), 300)}`)] : []),
       ...(files.size ? ['', '## Files changed', ...[...files].slice(-30).map((f) => `- \`${f}\``)] : []),
+      // Rules, checks and dead ends, so that later work does not have to find them again.
+      ...(lead ? noteSections(this.saver.notes({ ...this.recordOf(this.session(chat, lead)), items: this.sessionsOf(chat.id).flatMap((s) => s.items).sort((a, b) => a.ts - b.ts) })) : []),
       '',
     ]
       .filter((l, i, all) => (l !== '' || all[i - 1] !== '') && !(l === '' && all.indexOf('---', 1) > i))
@@ -8310,8 +8379,13 @@ ${task.brief}`.slice(0, 3000)
     this.chatter.set(chat.id, recent)
 
     this.session(chat, from).add({ id: uid('o'), kind: 'outgoing', ts: now, to: to.id, text })
+    return this.leaveNote(chat, from, to, text)
+  }
+
+  /** Puts a note from one teammate in front of another, now or with what reaches them next. Says how it went. */
+  private leaveNote(chat: Chat, from: Account, to: Account, text: string): string {
     const target = this.session(chat, to)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'message', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
+    const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'message', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
     const dry = this.accounts.limitedUntil(to.id)
     if (dry) {
       item.queued = true
@@ -8339,7 +8413,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Puts a question to a teammate and waits for their answer, which comes back as the tool's result. */
-  private consult(chat: Chat, from: Account, args: { to: string; question: string; depth?: string }): Promise<string> | string {
+  private consult(chat: Chat, from: Account, args: { to: string; question: string; depth?: string }, signal?: AbortSignal): Promise<string> | string {
     const to = this.accounts.byName(args.to || '', chat.id)
     if (!to || !to.enabled || to.spawned?.gone) return `There is no teammate called "${args.to}". Call roster to see who is on the team.`
     if (to.id === from.id) return 'That is you.'
@@ -8365,42 +8439,116 @@ ${task.brief}`.slice(0, 3000)
     const card: Item = { id: uid('k'), kind: 'ask', ts: now, to: to.id, text, status: 'waiting' }
     asker.add(card)
     asker.note(`Waiting for ${to.name}'s answer`)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'question', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
-    target.add(item)
     this.asking.set(me, them)
-    // A quick question does not need the teammate's heaviest model. A careful one does.
-    const light = this.settings.lightTalk && args.depth !== 'careful' ? this.lightModel(to) : undefined
-    const run = light ? this.fits(to, target, { model: light }) : undefined
-    const pre = this.takeWaiting(chat, to)
+    const task = asker.currentTaskId
     return new Promise<string>((resolve) => {
-      let settled = false
-      const finish = (answer: string, ok: boolean): void => {
-        if (settled) return
-        settled = true
+      /** No answer yet, and the asker stands still for it. */
+      let open = true
+      let held = true
+      let row = ''
+      let copy: { stop(): void } | undefined
+      const letGo = (words: string): void => {
+        if (!held) return
+        held = false
         clearTimeout(timer)
         if (this.asking.get(me) === them) this.asking.delete(me)
-        asker.patch(card.id, { status: ok ? 'answered' : 'failed', answer: truncate(answer, 12000), durationMs: Date.now() - now })
-        resolve(ok ? `<answer from="${esc(to.name)}">\n${untagged(answer)}\n</answer>` : answer)
+        resolve(words)
       }
-      const timer = setTimeout(() => finish(`${to.name} has not answered after ${Math.round(ASK_WAIT_MS / 60000)} minutes and may be deep in other work. Carry on with your best judgment and say what you assumed.`, false), this.wait(ASK_WAIT_MS))
-      target.enqueue(
-        {
-          kind: 'ask',
-          study: this.studies.of(this.session(chat, from).key),
-          text: `${pre.text}<question from="${esc(from.name)}">\n${untagged(text)}\n</question>\n\n${from.name} has paused their work to wait for your answer. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
-          origin: { kind: 'peer', name: from.name },
-          itemIds: [...pre.itemIds, item.id],
-          run: run?.model ? run : undefined,
-          onDone: (ev) =>
-            ev.status === 'done' && ev.resultText.trim()
-              ? finish(ev.resultText.trim(), true)
-              : finish(`${to.name} could not answer${ev.reason === 'limit' ? ' (out of allowance)' : ev.status === 'interrupted' ? ' (they were stopped)' : ''}. Carry on with your best judgment and say what you assumed.`, false),
+      const finish = (answer: string, ok: boolean): void => {
+        if (!open) return
+        open = false
+        this.openAsks.delete(card.id)
+        asker.patch(card.id, { status: ok ? 'answered' : 'failed', answer: truncate(answer, 12000), durationMs: Date.now() - now })
+        if (held) letGo(ok ? `<answer from="${esc(to.name)}">\n${untagged(answer)}\n</answer>` : answer)
+        // The asker went on without it: it reaches them as a note, unless what they asked it for was called off.
+        else if (ok && !from.spawned?.gone && (!task || this.findTask(chat.id, task)?.status !== 'cancelled')) this.leaveNote(chat, to, from, `The answer to your question “${truncate(text.replace(/\s+/g, ' '), 160)}”:\n\n${answer}`)
+      }
+      const cannot = (why = ''): void => finish(`${to.name} could not answer${why}. Carry on with your best judgment and say what you assumed.`, false)
+      this.openAsks.set(card.id, {
+        chatId: chat.id, from: from.id, to: to.id,
+        stop: (words) => {
+          finish(words, false)
+          copy?.stop()
+          if (row) target.dequeueAsk(row)
         },
-        // A question goes ahead of work that has not started: someone is standing still for it.
-        true,
-      )
+      })
+      signal?.addEventListener('abort', () => { if (held) this.openAsks.get(card.id)?.stop('Stopped before the answer came.') }, { once: true })
+      const timer = setTimeout(() => {
+        if (!open) return
+        asker.patch(card.id, { status: 'failed', answer: `${to.name} has not answered yet. The answer comes as a note.`, durationMs: Date.now() - now })
+        letGo(`${to.name} has not answered yet and may be deep in other work. Carry on with your best judgment and say what you assumed. The question stays with them: if an answer comes, it reaches you as a note, so do not ask again.`)
+      }, this.wait(ASK_WAIT_MS))
+      /** To the teammate: at once when they are free, otherwise when their reply ends. */
+      const line = (): void => {
+        const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'question', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
+        row = item.id
+        target.add(item)
+        // A quick question does not need the teammate's heaviest model. A careful one does.
+        const light = this.settings.lightTalk && args.depth !== 'careful' ? this.lightModel(to) : undefined
+        const run = light ? this.fits(to, target, { model: light }) : undefined
+        const pre = this.takeWaiting(chat, to)
+        target.enqueue(
+          {
+            kind: 'ask',
+            study: this.studies.of(asker.key),
+            text: `${pre.text}<question from="${esc(from.name)}">\n${untagged(text)}\n</question>\n\n${from.name} ${held ? 'has paused their work to wait for your answer' : 'has gone on meanwhile and reads your answer as a note'}. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
+            origin: { kind: 'peer', name: from.name },
+            itemIds: [...pre.itemIds, item.id],
+            run: run?.model ? run : undefined,
+            onDone: (ev) =>
+              ev.status === 'done' && ev.resultText.trim()
+                ? finish(ev.resultText.trim(), true)
+                : cannot(ev.reason === 'limit' ? ' (out of allowance)' : ev.status === 'interrupted' ? ' (they were stopped)' : ''),
+          },
+          // A question goes ahead of work that has not started: someone is standing still for it.
+          true,
+        )
+      }
+      if (!target.busy || !this.mayCopy(chat, to)) return line()
+      // They are in the middle of a reply that can go on for an hour: a copy of their conversation answers beside it.
+      const st = target.state
+      const asked = this.asides.ask(chat, to, asideMessage({
+        name: to.name, by: from.name, question: text, task: (st.taskId && this.findTask(chat.id, st.taskId)?.title) || undefined,
+        minutes: st.turnStartedAt ? Math.round((now - st.turnStartedAt) / 60_000) : undefined, doing: st.activity, steps: lastSteps(target.items),
+      }))
+      copy = asked
+      void asked.done.then((r) => {
+        if (!open) return
+        if ('answer' in r) finish(`${r.answer}\n\n(From a copy of ${to.name}'s conversation, because ${to.name} is at work: they have not seen the question.)`, true)
+        else if (r.why === 'failed') line()
+        else cannot(r.why === 'limit' ? ' (out of allowance)' : ' (they were stopped)')
+      })
     })
   }
+
+  /** Questions between teammates with no answer yet, by the asker's card. */
+  private openAsks = new Map<string, { chatId: string; from: string; to: string; stop(words: string): void }>()
+
+  /** Whoever asks, or is asked, is stopped or gone: the question ends there, wherever it stands. */
+  private dropAsks(chatId?: string, accountId?: string): void {
+    for (const a of [...this.openAsks.values()]) {
+      if (chatId && a.chatId !== chatId) continue
+      if (accountId && a.from !== accountId && a.to !== accountId) continue
+      a.stop(!chatId ? 'The app closed before the answer came.' : accountId === a.to ? `${this.accounts.get(a.to)?.name || 'They'} could not answer (they were stopped). Carry on with your best judgment and say what you assumed.` : 'Stopped before the answer came.')
+    }
+  }
+
+  /**
+   * Whether a copy of this agent's conversation can answer for it. Not in a run nobody is watching, which has rules of its
+   * own for every step; not where there is nothing to copy, or a program that cannot.
+   */
+  private mayCopy(chat: Chat, a: Account): boolean {
+    if ((a.provider !== 'claude' && a.provider !== 'chatgpt') || a.spawned?.parallel || this.guard.unattended(chat) || this.guard.gateFor(chat.id, a.id)) return false
+    if (chat.handoff && this.lead(chat)?.id === a.id) return false
+    return !!chat.sessions[a.id]?.providerSessionId
+  }
+
+  private readonly asides = new Asides({
+    runtime: (chat, of, host, key) => this.sideRuntime(chat, of, host, true, key),
+    closed: (key) => this.toolServer.unregister(key),
+    used: (chat, of, ev, model) => this.sideUsed(chat, of, ev, model, true),
+    allowance: (of, usage) => this.onUsage(of.id, usage),
+  })
 
   async cancelTask(chatId: string, taskId: string, byUser = true, by?: Account): Promise<string> {
     const task = this.findTask(chatId, taskId)
@@ -8548,7 +8696,7 @@ ${task.brief}`.slice(0, 3000)
       {
         name: 'ask',
         description:
-          "Put a question to a teammate and get their answer back as the result of this call, without ending your turn. Use it for something they know or can judge and you need now: a second opinion on an approach, a fact about the part they built, a choice only they can make. They answer when their current step ends, so it can take a few minutes; if they cannot answer you are told, and carry on with your best judgment. It costs their allowance, so ask what you really need. For work to be done, use a task instead.",
+          "Put a question to a teammate and get their answer back as the result of this call, without ending your turn. Use it for something they know or can judge and you need now: a second opinion on an approach, a fact about the part they built, a choice only they can make. Someone at work is not disturbed: a copy of their conversation, which knows what they know so far and can only read, usually answers within a minute. If there is no answer after two minutes you are told and carry on with your best judgment; one that comes later reaches you as a note. It costs their allowance, so ask what you really need. For work to be done, use a task instead.",
         schema: {
           to: z.string().describe("The teammate's name, as shown in the roster"),
           question: z.string().describe('The question, with enough context that it can be answered without seeing your conversation'),
@@ -8557,7 +8705,7 @@ ${task.brief}`.slice(0, 3000)
             .optional()
             .describe('quick (the default): a fact or a yes-or-no, answered on their lightest model to save allowance. careful: an answer that needs their full judgment, such as an opinion on a design or a subtle bug, answered on the model they normally run'),
         },
-        run: async (a) => this.consult(chat, me, a as { to: string; question: string; depth?: string }),
+        run: async (a, signal) => this.consult(chat, me, a as { to: string; question: string; depth?: string }, signal),
       },
     ]
     if (canSpawn) {
@@ -9886,9 +10034,18 @@ ${task.brief}`.slice(0, 3000)
     this.engine.dispose()
     this.studies.close()
     this.side.dispose()
+    this.dropAsks()
+    this.asides.dispose()
     this.away.dispose()
     this.spare.drop()
-    for (const s of this.sessions.values()) s.closeForApp()
+    for (const s of this.sessions.values()) {
+      const task = s.currentTaskId ? this.findTask(s.chat.id, s.currentTaskId) : undefined
+      if (task) {
+        this.countWork(task, s)
+        this.saveWork(task)
+      }
+      s.closeForApp()
+    }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.results.dispose()

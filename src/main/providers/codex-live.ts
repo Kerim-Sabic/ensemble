@@ -11,7 +11,7 @@ import {
   allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions,
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
-import { CodexWire, WireError, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
+import { CodexWire, WireError, WireGone, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
 
 // ChatGPT agents over a lasting program (`codex app-server`): it starts once and stays between replies, words join
@@ -252,7 +252,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const { o } = this
     try {
       await wire.call('initialize', {
-        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.0' },
+        clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.1' },
         // For thread/backgroundTerminals/clean: stopping a turn leaves its commands running otherwise.
         capabilities: { experimentalApi: true },
       }, CodexLiveRuntime.helloMs)
@@ -572,7 +572,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       }
       case 'error':
         // The turn's own end carries the error that ended it. This one is only a try that failed.
-        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again' })
+        if (p.willRetry) this.emit({ type: 'status', text: 'The connection dropped, trying again', waiting: true })
         return
       case 'thread/tokenUsage/updated': {
         const u = p.tokenUsage as { total: TokenCount; last: TokenCount; modelContextWindow?: number | null }
@@ -800,6 +800,18 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 
   // ---- Stop, access, the end ----
+
+  async answers(ms: number): Promise<boolean | undefined> {
+    const wire = this.wire
+    if (this.old || !wire) return undefined
+    try {
+      await wire.call('model/list', {}, ms)
+      return true
+    } catch (e) {
+      // A refusal is an answer; only silence, or a program that is gone, is not.
+      return !(e instanceof WireGone)
+    }
+  }
 
   async interrupt(): Promise<void> {
     if (this.old) {

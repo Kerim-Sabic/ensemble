@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { SummaryRow } from '@shared/saver'
 import { ownShare, type LedgerRow } from '@shared/usage-report'
 
 // One line per finished turn that reported usage: when, in which chat and task, who, which model, and what it used.
@@ -15,7 +16,8 @@ export class UsageLedger {
     this.file = path.join(dataDir, 'usage.jsonl')
   }
 
-  add(row: LedgerRow): void {
+  /** A turn, or the note that a conversation was summarised: that one has no usage, so `read` never takes it for a turn. */
+  add(row: LedgerRow | SummaryRow): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true })
       fs.appendFileSync(this.file, `${JSON.stringify(row)}\n`, 'utf8')

@@ -2,6 +2,20 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 9.0.1 (2026-12-27)
+
+Three repairs for long days with a big team.
+
+- **Waiting no longer uses up a task's time.** In 9.0 a task was stopped after two hours on the clock, even when its agent had spent most of them waiting for you, for another agent or for a long command. Now only work counts, and one step counts for two minutes at most. The usual limit is four hours of work.
+- **A question between agents no longer holds anyone up.** When the agent that is asked is in the middle of something, a copy of its conversation answers at once. The copy can only read, and it uses some of that account's allowance. An agent that asks waits two minutes at most. A later answer reaches it as a note.
+- **Much less writing to your disk.** With many agents at work, Ensemble kept writing long chats out again in full. In our local test with 14 long chats it now writes less than a tenth of that. Each change is still saved as soon as before.
+
+### Good to know
+- If you set your own time for a task, it stays, and now means minutes of work. An agent that mostly waits can therefore stay on a task longer than before. You find it in **Settings** as **Time for one task**.
+- A task that was under way in 9.0 starts its time anew.
+- Gemini, the Operator and agents in a run that nobody is watching have no copy to answer for them. Their answer comes when they are free.
+- If you go back to 8.7 or older, close Ensemble the normal way first. After a crash, an older version may not show the last part of a long chat.
+
 ## 9.0.0 (2026-12-25)
 
 Faster, calmer, and you can watch it work. Point at a result to change it, and take back what a request changed.

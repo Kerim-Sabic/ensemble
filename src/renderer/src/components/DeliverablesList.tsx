@@ -52,6 +52,8 @@ function Row({ d, chatId, who }: { d: Deliverable; chatId: string; who: Account[
     <div className="group/d relative flex items-center rounded-[9px] transition-colors hover:bg-hover focus-within:bg-hover" data-view-path={d.open === 'viewer' ? d.full : undefined}>
       <button
         data-deliv
+        draggable={!deleted}
+        data-drag-path={deleted ? undefined : d.full}
         onClick={(e) => open(e.currentTarget)}
         title={d.path}
         aria-label={`${d.name}${d.where ? `, in ${d.where}` : ''}${tag ? `, ${tag.label.toLowerCase()}` : ''}. ${how}`}
