@@ -235,7 +235,6 @@ export interface HubHost {
 }
 
 const NEW_TITLE = 'New chat'
-const DECIDING = 'That is being decided at this moment. Look again when it is through.'
 /** What the lead is told about the Operator in the roster. */
 const OPERATOR_ROSTER_LINE =
   'the Operator: runs errands on the web (find, compare, fill in forms, book, buy) with a computer and browser of its own, one errand at a time. Hand it errands by name with assign_task, with what "done" means and any limit (a price, a date). It asks the person before anything that pays, sends, signs in or deletes, and its report says what it did, where, what was approved and what it cost. Never for code or files'
@@ -489,8 +488,6 @@ export class Hub implements SessionHost {
   private parallelOffers = new Map<string, AbortController>()
   private reviewedTurns = new WeakMap<AgentSession,string>()
   private parallelReviews = new Set<string>()
-  /** Tasks whose copy is being brought in or discarded at this moment: the first press decides, and holds from the press on. */
-  private deciding = new Set<string>()
   private chatter = new Map<string, number[]>()
   /** Who is waiting on whom for an answer, by session key. */
   private asking = new Map<string, string>()
@@ -9497,11 +9494,7 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(chatId)
     const task = this.worktreeTask(chatId, taskId)
     if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
-    // How the project was is kept before anything comes in, which takes a moment: no other decision may slip in between.
-    if (this.deciding.has(task.id)) return { ok: false, error: DECIDING }
-    this.deciding.add(task.id)
     return this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
-      .finally(() => this.deciding.delete(task.id))
   }
 
   private async mergeCopy(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
@@ -9578,7 +9571,6 @@ ${task.brief}`.slice(0, 3000)
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     const words = String(feedback || '').trim()
     if (!task) return { ok: false, error: 'That task has no worktree.' }
-    if (this.deciding.has(task.id)) return { ok: false, error: DECIDING }
     if (!words) return { ok: false, error: 'Say what should change.' }
     if (task.worktree.state !== 'active') return { ok: false, error: `It was ${task.worktree.state} already.` }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'It is being worked on already.' }
@@ -9606,7 +9598,6 @@ ${task.brief}`.slice(0, 3000)
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
-    if (this.deciding.has(task.id)) return { ok: false, error: DECIDING }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
     if (task.parallel) {
@@ -9628,8 +9619,7 @@ ${task.brief}`.slice(0, 3000)
       this.worktreeTold(task,'Set aside '+task.id+'. The branch and worktree were left untouched. Check '+task.worktree.path+'.')
       return {ok:true}
     }
-    this.deciding.add(task.id)
-    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title }).finally(() => this.deciding.delete(task.id))
+    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title })
     if (!r.ok) return r
     task.worktree.state = 'discarded'
     task.worktree.closedAt = Date.now()
