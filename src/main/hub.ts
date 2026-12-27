@@ -119,7 +119,7 @@ import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { noteText, quoteIn, receiptLine, rankNotes, scopeKey, type NoteKind } from '@shared/memory'
-import { NOT_OWN, notedLine, notTyped, takeAtWord, type TypedRow } from '@shared/own-words'
+import { NOT_OWN, askedIn, notedLine, notTyped, saidIn, takeAtWord, type TypedRow } from '@shared/own-words'
 import { OwnWork } from './own-work'
 import { RunningNow } from './running'
 import { Stopped } from './engine/stopped'
@@ -1018,6 +1018,12 @@ export class Hub implements SessionHost {
     this.guard = new Guard({
       dataDir: this.dataDir,
       fullAccess: (step) => this.fullAccess.decide(step),
+      tray: ({ chatId, agentId, tool, input }) => {
+        const m = /^mcp__(.+?)__(.+)$/.exec(tool)
+        const chat = this.chats.get(chatId)
+        if (!m || m[1] === 'team' || !chat || !goesOut(m[1], m[2], input)) return undefined
+        return this.outbox.hold({ chatId, agentId, accountId: this.accounts.baseId(agentId), service: m[1], tool: m[2], input, cwd: chat.cwd })
+      },
       caps: () => this.settings.unattended,
       accounts: () => this.guardAccounts(),
       chat: (id) => this.chats.get(id),
@@ -1101,7 +1107,7 @@ export class Hub implements SessionHost {
         const root = this.vault?.root
         return chat ? { cwd: chat.cwd, since: chat.createdAt, own: [chat.cwd, ...this.tasksOf(chatId).flatMap((t) => (t.worktree?.path ? [t.worktree.path] : [])), ...(root ? [root] : []), ...this.storage.temporary] } : null
       },
-      asked: (chatId) => this.sessionsOf(chatId).flatMap((s) => s.items).filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent).sort((a, b) => a.ts - b.ts).slice(-12).map((i) => (i as { text: string }).text).join('\n'),
+      asked: (chatId) => this.sessionsOf(chatId).flatMap((s) => s.items).filter((i) => i.kind === 'user' && !i.withdrawn && !i.unsent).sort((a, b) => a.ts - b.ts).slice(-12).map((i) => saidIn(i as TypedRow)).join('\n'),
       steps: (chatId) => [
         ...this.sessionsOf(chatId).flatMap((s) => s.items).flatMap((i) => (i.kind === 'tool' && i.status !== 'running' ? [JSON.stringify(i.input || '').toLowerCase()] : [])),
         ...Object.values(this.engine.jobOf(chatId)?.runs || {}).map((r) => String((r as { command?: unknown }).command || '').toLowerCase()),
@@ -3654,8 +3660,10 @@ export class Hub implements SessionHost {
   }
 
   /** Only a person's explicit direction changes this. A pasted link or tool output cannot reopen access. */
-  private videoAccess(chat: Chat, text: string): Item | undefined {
-    const direction = offlineDirection(text)
+  private videoAccess(chat: Chat, text: string, from: { typed?: string; foreign?: [number, number][] }): Item | undefined {
+    // Anything may close the network. Only the person's own words open it again.
+    const closes = offlineDirection(text) === 'offline'
+    const direction = closes ? 'offline' : offlineDirection(saidIn({ text, ...(from.foreign ? from : notTyped(text, from.typed)) }))
     if (direction === 'offline') {
       this.reviewAccess.get(chat)?.abort()
       this.reviewAccess.delete(chat)
@@ -4260,7 +4268,7 @@ export class Hub implements SessionHost {
     const task = this.tasksOf(chatId).find((t) => t.to === agentId && t.status === 'running')
     if (task) return `${task.title}
 ${task.brief}`.slice(0, 3000)
-    return this.aboutOf(chat)
+    return this.aboutOf(chat, askedIn)
   }
 
   /** The last few lines of an agent's work, for the judge. */
@@ -4269,7 +4277,7 @@ ${task.brief}`.slice(0, 3000)
     const out: string[] = []
     for (const i of items.slice(-12)) {
       if (i.kind === 'user' && i.withdrawn) continue
-      if (i.kind === 'user' || i.kind === 'assistant') out.push(`${i.kind === 'user' ? 'Asked' : 'Said'}: ${i.text}`)
+      if (i.kind === 'user' || i.kind === 'assistant') out.push(`${i.kind === 'user' ? 'Asked' : 'Said'}: ${i.kind === 'user' ? askedIn(i) : i.text}`)
       else if (i.kind === 'peer') out.push(`From a teammate: ${i.text}`)
       else if (i.kind === 'tool') out.push(`Used ${i.name}${i.input ? ` ${JSON.stringify(i.input).slice(0, 160)}` : ''}`)
     }
@@ -4401,7 +4409,7 @@ ${task.brief}`.slice(0, 3000)
     // model they were approved for, on this account. Otherwise they wait for a fresh turn on that model
     // (the message box says so), and an approval that no longer holds is told, never used quietly.
     // A direction to work offline counts before any media in the same message is weighed.
-    const access = this.videoAccess(chat, text)
+    const access = this.videoAccess(chat, text, req)
     if (localVideoOnly(text)) this.offlineSteer(session)
     // Mid-reply delivery on Gemini is an explicit, one-message choice.
     if (account.provider === 'gemini' && (req.liveGemini !== true || attachments.length || req.work)) {
@@ -4929,7 +4937,7 @@ ${task.brief}`.slice(0, 3000)
       control: control || undefined,
       ...(control ? {} : req.foreign ? { foreign: req.foreign } : notTyped(text, req.typed)),
     }
-    const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
+    const access = !control && !chat.watchId ? this.videoAccess(chat, text, item as TypedRow) : undefined
     const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
     const chatFiles = media.review ? attachments.filter(f => !media.review!.sources.some(s => s.path === f.path)) : attachments
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
@@ -10506,10 +10514,10 @@ ${task.brief}`.slice(0, 3000)
   // ----- memory with receipts -----
 
   /** What a chat is about, for choosing which notes its prompts carry: its title and the person's latest words. */
-  private aboutOf(chat: Chat): string {
+  private aboutOf(chat: Chat, of: (row: TypedRow) => string = (row) => row.text): string {
     const lead = this.lead(chat)
     const items = lead ? this.sessions.get(`${chat.id}:${lead.id}`)?.items || [] : []
-    const said = items.filter((i) => i.kind === 'user' && !i.withdrawn).slice(-3).map((i) => (i as { text: string }).text)
+    const said = items.filter((i) => i.kind === 'user' && !i.withdrawn).slice(-3).map((i) => of(i as TypedRow))
     return [chat.title, ...said].join('\n').slice(0, 4000)
   }
 

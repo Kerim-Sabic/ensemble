@@ -5,14 +5,14 @@
 // ───────────── what may be decided ─────────────
 
 /** What a default never decides: it cannot be taken back, costs money, goes out, or opens something. In the languages the app is used in. */
-const LASTING = /(?<!\p{L})(delet|remov|eras|wip|drop|overwrit|discard|reset|force|publish|deploy|releas|push|merge|send|sent|e-?mail|post|tweet|share|upload|invit|pay|paid|buy|purchas|order|subscri|price|cost|charg|billing|money|dollar|euro|sign ?in|log ?in|password|credential|secret|api key|token|permission|access|licen[sc]e|production|live site|migrat|lösch|entfern|überschreib|veröffentlich|send|verschick|bezahl|kauf|bestell|kosten|anmeld|passwort|zugriff|obri[sš]|izbri[sš]|ukloni|objavi|po[sš]alji|plati|kupi|naru[cč]i|lozink|prijav|pristup)|[$€£]\s?\d/iu
+const LASTING = /(?<!\p{L})(delet|remov|eras|wip|drop|overwrit|discard|reset|force|publish|deploy|releas|push|merge|send|sent|e-?mail|post|tweet|share|upload|invit|pay|paid|buy|purchas|order|subscri|price|cost|charg|billing|money|dollar|euro|sign ?in|log ?in|password|credential|secret|api key|token|permission|access|licen[sc]e|production|live site|migrat|lösch|entfern|überschreib|veröffentlich|send|verschick|bezahl|kauf|bestell|kosten|anmeld|passwort|zugriff|obri[sš]|izbri[sš]|ukloni|objavi|po[sš]alji|plati|kupi|naru[cč]i|lozink|prijav|pristup|destroy|truncat|purge|revok|two-?factor|2fa|make (?:[\w-]+ ){0,3}public|supprim|effacer|envoyer|envoyez|achet|publier|elimin[aeo]|borrar|enviar|publicar|comprar|pagar|cancellare|inviare|pubblicar|acquistar|excluir|apagar|usun|wys[lł]a|opublik|zap[lł]a[cć]|smaz|odesl|ode[sš][lí]|zve[rř]ejn|zaplat|verwijder|verstuur|betaal|radera|skicka|slett|betala|g[oö]nder|sat[ıi]n al|удал|стереть|отправ|опублик|оплат|купить|видал|надісл|обриш|избриш|пошаљ)|[$€£]\s?\d/iu
 
 /** The same words where they only name a thing on a page or in code: a look or a place, never the act. */
 const ONLY_NAMED = new RegExp(
   [
     String.raw`drop-?downs?|drop shadows?|postgres\w*|posters?|postcards?|access?ib\w+|accessor\w*|(?:design|colou?r|spacing) tokens?|merge sort|force[- ]directed`,
     String.raw`(?:in )?(?:which|what|sort|display|tab|reading|column|alphabetical) order|order of (?:the )?\w+`,
-    String.raw`(?:blog )?posts? (?:layout|grid|list|cards?)|(?:pricing|price|login|log-?in|sign-?in|checkout|payment|order|e-?mail) (?:page|section|table|form|screen|layout|field|tag)s?`,
+    String.raw`(?:blog )?posts? (?:layout|grid|list|cards?)|(?:pricing|prices?|login|log-?in|sign-?in|checkout|payment|order|e-?mail) (?:page|section|table|form|screen|layout|field|tag)s?`,
     String.raw`(?:delete|remove|reset|publish|send|share|upload|invite|pay|buy|order|subscribe|sign-?in|log-?in|e-?mail|post|discard|push) (?:buttons?|icons?|labels?|links?|animations?|hover)`,
   ].map((s) => `(?<!\\p{L})(?:${s})(?!\\p{L})`).join('|'), 'giu')
 
@@ -24,9 +24,52 @@ const RECOMMENDED = /recommend|empfohlen|preporu[cč]/i
 
 export interface AskedOf { question: string; options: { label: string; description?: string }[] }
 
+/** An answer that only says yes or no, in any language it may be written in. */
+const YES_NO = /^(?:y|n|yes|yeah|yep|no|nope|not|ok|okay|sure|never|allow|approve|confirm|proceed|go ahead|go|do it|do not|don't|cancel|skip|stop|wait|later|leave|agree|accept|decline|reject|deny|ja|nein|nicht|doch|spater|da|ne|nemoj|kasnije|nie|tak|ano|oui|non|si|sim|nao|joo|kylla|ei|igen|nem|evet|hayir|jah|jo|nej|nei|nee|ya|tidak|co|khong|да|нет|так|ні|не|ναι|οχι|是|否|不|好|はい|いいえ|예|네|아니|نعم|لا|כן|לא|हाँ|हां|नहीं)(?![\p{L}\p{N}])|^(?:是|否|不|好|はい|いいえ|예|네|아니)/u
+/** A question for one of several ways, a name or a number. */
+const OPEN = /(?<!\p{L})(?:which|what|how|where|who|whose|when|why|welch\p{L}*|was|wie|wo|wohin|wer|wann|warum|koj[aeiu]\p{L}*|sto|sta|kako|gdje|gde|tko|ko|kad|kada|zasto|koliko|quel\p{L}*|que|quoi|comment|ou|cual\p{L}*|como|donde|qual\p{L}*|cosa|come|dove)(?!\p{L})/u
+/** What is added to a page or changed in a project here, and can be changed back. Only in the languages this is sure of. */
+const PART = String.raw`(?:forms?|sections?|buttons?|menus?|footers?|headers?|headings?|titles?|subtitles?|sidebars?|navigation|modes?|modus|themes?|animations?|transitions?|photos?|pictures?|images?|illustrations?|icons?|logos?|maps?|galler(?:y|ies)|search|filters?|charts?|graphs?|tables?|lists?|grids?|cards?|tabs?|captions?|labels?|tooltips?|borders?|shadows?|corners?|colou?rs?|fonts?|spacing|margins?|examples?|comments?|tests?|summar(?:y|ies)|intro|introduction|paragraphs?|columns?|rows?|dates?|times?|numbers?|page numbers?|faqs?|quotes?|placeholders?|versions?|layouts?|backgrounds?|scroll\w*|breadcrumbs?|checkbox\w*|dropdowns?|formular\p{L}*|\p{L}*formular|abschnitt\p{L}*|knopf|knopfe|uberschrift\p{L}*|bild\p{L}*|karte|farb\p{L}*|schrift\p{L}*|obrazac|obrasc\p{L}*|\p{L}*form[au]|odjeljak|odjeljk\p{L}*|gumb\p{L}*|naslov\p{L}*|slik\p{L}*|kart[au]|boj[aeu]|font\p{L}*)`
+const HARMLESS = new RegExp(`^(?:(?:and|also|so|then|hey|ok|okay|und|auch|a|i|jos) )*(?:${[
+  // English: the verb comes first, whatever polite words stand before it.
+  String.raw`(?:(?:should|shall|can|may|could|must) (?:i|we)|(?:do you |would you |you )?(?:want|like)(?: me| us)? to|do you want me to|would you like me to|is it (?:ok|okay|fine) (?:to|if i)|(?:ok|okay|fine) (?:to|if i)|let me)?(?: (?:also|now|just|then))? ?(?:add|include|insert|use|show|hide|display|keep|put|place|move|change|rename|write(?! to| back)|rewrite|draw|round|cent(?:er|re)|align|sort|group|split|test|check|compare|explain|improve|polish|refactor|translate|shorten|simplify|highlight|animate|resize|enlarge|make|create|design|sketch|try|replace|swap|format|number|continue|carry on|go on|keep going|run (?:the |all the |all )?(?:tests?|checks?|linter))(?!\p{L})`,
+  String.raw`(?:do you |would you |you )?(?:want|like|prefer) (?:to have |to see )?(?:an? |the |some |more |another |\p{L}+ ){0,4}${PART}(?!\p{L})`,
+  String.raw`(?:with |und |i )?(?:an? |the )?(?:[\p{L}-]+ )?${PART}$`,
+  String.raw`(?:should|shall|do|does|can|may) (?:the |these |those |all |each |every )*(?:[\p{L}-]+ ){0,2}?(?:pages?|sites?|apps?|text|sentences?|${PART})(?: [\p{L}-]+){0,3}? (?:have|be|stay|show|look|load|use|wrap|scroll|start|stick|move|fade|need)(?!\p{L})`,
+  // German: the verb comes last.
+  String.raw`(?:(?:soll|sollen|darf|durfen|kann|konnen|mochtest|willst|mochten) (?:ich|wir|du|sie)(?: dass ich| dass wir)? )?(?:[\p{L}\d-]+ ){0,9}(?:hinzufugen|anpassen|einbauen|einfugen|erganzen|anzeigen|zeigen|ausblenden|behalten|verwenden|benutzen|nehmen|andern|umbenennen|verschieben|umschreiben|schreiben|gestalten|testen|prufen|ausprobieren|weitermachen|fortfahren|ubersetzen|kurzen|sortieren|vereinfachen|hervorheben|ersetzen|zentrieren|abrunden|vergleichen|machen)$`,
+  String.raw`(?:mochtest|willst|mochten|wollen) (?:du|sie|ihr) (?:auch )?(?:ein\p{L}* |noch |mehr |\p{L}+ ){0,4}${PART}$`,
+  // Croatian and its neighbours: either.
+  String.raw`(?:(?:da|da li da|hocu li|hocemo li|trebam li|trebamo li|mogu li|smijem li|zelis li(?: da)?|zelite li(?: da)?|hoces li(?: da)?|treba li) )?(?:jos |i |sad |sada )*(?:doda(?:ti|m|mo|j)|ubaci(?:ti|m|mo)|ukljuci(?:ti|m|mo) (?=${PART})|prika(?:zati|zem|zemo)|sakri(?:ti|jem)|zadrza(?:ti|m|mo)|koristi(?:ti|m|mo)|napravi(?:ti|m|mo)|promijeni(?:ti|m|mo)|preimenuje(?:m|mo)|preimenovati|napise(?:m|mo)|napisati|provjeri(?:ti|m|mo)|testira(?:ti|m|mo)|nastavi(?:ti|m|mo)|premjesti(?:ti|m|mo)|zamijeni(?:ti|m|mo)|preve(?:sti|dem|demo)|skrati(?:ti|m|mo)|stavi(?:ti|m|mo)|usporedi(?:ti|m|mo)|pojednostavi(?:ti|m|mo))(?!\p{L})`,
+].join('|')})`, 'u')
+/** With one of these in it a yes is not plainly harmless, whatever the verb. Beside LASTING; read without accents. */
+const NOT_SURE = new RegExp(String.raw`(?<!\p{L})(?:${[
+  String.raw`transfer|upgrad|downgrad|book(?!mark|let|s?(?!\p{L}) (?:page|section|list|cover))|reserv|repl(?:y|ies)|respond|answer|contact (?:him|her|them|the|our|your|all)|call(?!\w)(?! it)|notif|announce|public|online|live|launch|internet|host(?:ing|ed)?|domain|dns|contract|agreement|sign(?!\p{L})|signature|legal|terms|privacy|account|admin|role|member|owner|users?(?!\p{L}) (?:to|as)|as (?:an? )?(?:user|admin|owner|editor|member)|private|personal|confidential|internal`,
+  String.raw`database|data(?!\p{L})|schema|table (?:in|from)|backup|restore|history|branch|repo(?:sitory)?|server|cluster|instance|bucket|cloud|gpu|port|firewall|security|secur|encrypt|certificate|ssl|https|verif|valid(?:ation)? off|turn(?:ing)? off|switch(?:ing)? off|disabl|deactivat|uninstall|install|cancel|clos(?:e|ing)|stop|kill|shut|restart|terminat|clean|clear|empt(?:y|ied)|overwr|original|everything|all (?:the |of the |your |my )?(?:files|data|records|rows|customers|users)|permanent|forever|irrevers|undo`,
+  String.raw`plan(?!\p{L})|tiers?(?!\p{L})|pro(?!\p{L})|premium|trial|credits?|invoice|bank|budget|salary|wages?|fees?|free|tip|donat|bet|trade|stock|shares?|tax|(?:to|tell|for|with|about|from) (?:the |all |our |your |my |every |each )*(?:customers?|clients?|suppliers?|people|everyone|everybody|team|boss|press|users?|subscribers?|him|her|them|others)|real (?:name|address|number|customer|data)|names? of|phone|address|appointment|meeting|calendar|linkedin|facebook|instagram|twitter|tiktok|youtube|profile|social|ads?(?!\p{L})|campaign|(?:add|let|give) (?:him|her|them)|to (?:the |our |your |my )*(?:project|team|group|chat|channel|workspace)(?! (?:page|section|list))|skip|medical|patient|dose|child|kids`,
+  String.raw`uberweis|buch(?:en|e|ung)|antwort|offentlich|konto|vertrag|unterschr|unterzeichn|kund(?:e|en|in|innen)(?!\p{L})|datenbank|daten(?!\p{L})|zerstor|vernicht|abschalt|ausschalt|deaktiv|kundig|stornier|zwei-faktor|rechte|rechnung|abo(?!\p{L})|tarif|installier|sicherheit|sicherung|leeren|schliess|beend|alles|adresse|telefon`,
+  String.raw`javn|racun|ugovor|potpis|prebac|uplat|isplat|rezervir|odgovor|klijent|kup(?:ac|c)|baz[aeiou]|podat|unisti|iskljuc|ugas|otkaz|ovlast|faktur|pretplat|paket|instalir|domen|posluzitelj|isprazni|zatvor|zaustav|sve(?!\p{L})|osobn|adres|telefon|sigurnos`,
+].join('|')})`, 'u')
+
+const plainAsk = (s: string): string => fold(s).replace(/["“”„«»()\[\]*_`]/g, ' ').replace(/\s+/g, ' ').trim()
+
+/** A yes given for the person: only for something here that is changed back as easily as it is made. */
+function plainlyHarmless(q: AskedOf): boolean {
+  const all = plainAsk([q.question, ...q.options.flatMap((o) => [o.label, o.description || ''])].join('\n'))
+  if (NOT_SURE.test(all.replace(new RegExp(String.raw`(?:contact|reply|answer|address|booking|account|history|privacy|terms|members?|public|data|user|search|newsletter|price|plan) ${PART}(?!\p{L})`, 'gu'), ' '))) return false
+  // What it asks is its last question. What stands before that explains it.
+  const asks = plainAsk(q.question).split(/(?<=[.!?:;])\s+/).filter((s) => s.endsWith('?'))
+  const one = (asks.at(-1) || plainAsk(q.question)).replace(/[?!.\s]+$/, '').replace(/,/g, '').replace(/^(?:please|bitte|molim(?: te)?) /, '')
+  return HARMLESS.test(one)
+}
+
 /** The question's answer when nobody gives one, or null: it is set aside. */
 export function defaultFor(q: AskedOf): string | null {
   if (lasting([q.question, ...q.options.flatMap((o) => [o.label, o.description || ''])].join('\n'))) return null
+  // One of several ways is as good as another for now. A yes is something else: it lets a thing happen.
+  const open = OPEN.test(plainAsk(q.question))
+  const yes = q.options.length ? q.options.some((o) => YES_NO.test(plainAsk(o.label))) : !open
+  if (yes && !plainlyHarmless(q)) return null
   if (!q.options.length) return OWN_CHOICE
   return (q.options.find((o) => RECOMMENDED.test(`${o.label} ${o.description || ''}`)) || q.options[0]).label
 }
@@ -152,35 +195,97 @@ const SHORT_JOINS = /\s(?:i|a|e|y|и|а|і|та|و)\s/u
 /** Stands where something was that the person did not type. */
 const CUT = '¶'
 
+type Mark = [from: number, to: number, piece: number]
+const lines = (s: string): string => s.replace(/\r\n?/g, '\n')
+/** Where two texts differ: from, and where that ends in the one and in the other. */
+function differs(before: string, after: string): [number, number, number] {
+  let a = 0
+  while (a < before.length && a < after.length && before[a] === after[a]) a++
+  let z = 0
+  while (z < before.length - a && z < after.length - a && before[before.length - 1 - z] === after[after.length - 1 - z]) z++
+  return [a, before.length - z, after.length - z]
+}
+
 /** Keeps apart, in a message box, what the person typed and what came into it from somewhere else. */
 export class Typed {
+  /** Pieces that came from somewhere else, found again by their words wherever the text comes from next. */
   private foreign: string[] = []
+  /** The text as it was last seen here, and what in it is not theirs: from, to, and which piece it was. One letter put right in a pasted page leaves the rest of it pasted. */
+  private text = ''
+  private marks: Mark[] = []
+  /** Earlier texts with something foreign in them, for undo and redo. */
+  private past: { text: string; marks: Mark[] }[] = []
+  private pieces = 0
 
   /** Words the app put in, or that were pasted or dropped. */
   add(piece: string): void {
-    const p = piece.replace(/\r\n?/g, '\n').trim()
+    const p = lines(piece).trim()
     if (p) this.foreign = [...this.foreign.filter((x) => x !== p), p].slice(-30)
+  }
+
+  /** The box is given another text at once: what was foreign in the last one is known again by its words. */
+  private leave(text: string): void {
+    const [a, was] = differs(this.text, text)
+    if (this.marks.some(([from, to]) => to > a && from < was)) for (const [from, to] of this.marks) if (to - from >= 20) this.add(this.text.slice(from, to))
+    this.to(text, false)
+  }
+
+  /** The text is another one now. What was foreign and is still there stays foreign; `mark`: what is new is, too. */
+  private to(text: string, mark: boolean): string {
+    const [a, was, now] = differs(this.text, text)
+    const by = now - was
+    const id = ++this.pieces
+    this.marks = this.marks.flatMap(([from, to, n]): Mark[] => {
+      const left: Mark = [from, Math.min(to, a), n]
+      const right: Mark = [Math.max(from, was) + by, to + by, n]
+      return [left, right].filter(([x, y]) => y > x)
+    })
+    if (mark && now > a) this.marks.push([a, now, id])
+    this.text = text
+    return text.slice(a, now)
   }
 
   /** The box changed from `before` to `after`; `how` is the browser's word for it (InputEvent.inputType). */
   changed(before: string, after: string, how: string | undefined): void {
-    if (!how || !/^insertFrom(?:Paste|Drop|Yank)/.test(how)) return
-    let a = 0
-    while (a < before.length && a < after.length && before[a] === after[a]) a++
-    let z = 0
-    while (z < before.length - a && z < after.length - a && before[before.length - 1 - z] === after[after.length - 1 - z]) z++
-    this.add(after.slice(a, after.length - z))
+    const [was, now] = [lines(before), lines(after)]
+    if (was !== this.text) this.leave(was)
+    if (this.marks.length) this.past = [...this.past.filter((x) => x.text !== was), { text: was, marks: this.marks }].slice(-60)
+    if (/^history/.test(how || '')) {
+      const then = this.past.find((x) => x.text === now)
+      // Back to a text that is not known here: what comes back with it may be anybody's, if something ever was.
+      if (then) [this.text, this.marks] = [now, then.marks]
+      else this.to(now, this.pieces > 0 && this.foreign.length > 0)
+      return
+    }
+    const came = /^insertFrom(?:Paste|Drop|Yank)/.test(how || '')
+    const piece = this.to(now, came)
+    if (came) this.add(piece)
   }
 
   /** What they typed of this message. */
   words(text: string): string {
-    let t = text.replace(/\r\n?/g, '\n')
+    const t = lines(text)
+    if (t !== this.text) this.leave(t)
     const all = t.trim()
+    // Dictation programs paste what was said. A message that is one short pasted sentence is the person speaking.
+    const short = all.length <= 300 && !all.includes('\n')
+    const start = t.length - t.trimStart().length
+    const said = short && this.marks.length && new Set(this.marks.map((m) => m[2])).size === 1 && Math.min(...this.marks.map((m) => m[0])) <= start && Math.max(...this.marks.map((m) => m[1])) >= start + all.length
+    const cuts: [number, number][] = said ? [] : this.marks.map(([a, b]) => [a, b])
     for (const p of this.foreign) {
-      // Dictation programs paste what was said. A message that is one short pasted sentence is the person speaking.
-      if (!(p === all && p.length <= 300 && !p.includes('\n'))) t = t.split(p).join(`\n${CUT}\n`)
+      if (p === all && short) continue
+      for (let at = t.indexOf(p); at >= 0; at = t.indexOf(p, at + p.length)) cuts.push([at, at + p.length])
     }
-    return t
+    let out = ''
+    let from = 0
+    for (const [a, b] of cuts.sort((x, y) => x[0] - y[0])) {
+      if (b <= from) continue
+      const gap = t.slice(from, Math.max(from, a))
+      // White space at the edge of a piece belongs to nobody.
+      out += `${gap}\n${CUT}\n`
+      from = b
+    }
+    return out + t.slice(from)
   }
 }
 

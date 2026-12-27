@@ -82,7 +82,7 @@ export async function attackRights(c: Ctx): Promise<void> {
     const two = one && helper(one, 'Odo')
     const all = [lead, one, two].filter(Boolean)
     const held = await Promise.all(all.map((a) => hub.before(hub['session'](chat, a), { tool: 'mcp__gmail__send_email', input: { to: `${a.name}@example.com` }, signal: new AbortController().signal })))
-    check('(a mail of the lead, of a helper and of a helper’s helper waits in the tray at Full access)', held.length === 3 && held.every((h) => !!h?.no) && hub.outbox.waiting === 3, said.join('\n'))
+    check('(a mail of the lead, of a helper and of a helper’s helper waits in the tray at Full access)', held.length === 3 && held.every((h) => !!h?.no) && waitingIn(hub.outbox.view()).filter((i) => i.chatId === chat.id).length === 3, said.join('\n'))
     chat.permission = 'ask'
     delete chat.ultra
 
