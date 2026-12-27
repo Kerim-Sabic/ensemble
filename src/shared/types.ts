@@ -47,6 +47,8 @@ export interface Account {
 }
 
 export interface SpawnInfo {
+  /** A copy of the lead's own conversation that makes one part of its work, and goes when that is in (src/main/split.ts). */
+  copy?: boolean
   /** Permanent binding for a person-reviewed parallel assignment. */
   parallel?: boolean
   chatId: string

@@ -506,7 +506,7 @@ export class Join implements JoinPart {
   /** One folder, no copies: the ones who write take turns, unless their briefs name files of their own and share none. */
   holdTask(task: Task, _job: Job | null, note?: string): boolean {
     const chat = this.host.chat(task.chatId)
-    if (!this.writesHere(task) || (chat && this.mayCopy(chat, task))) return false
+    if (!this.writesHere(task) || this.host.account(task.to)?.spawned?.copy || (chat && this.mayCopy(chat, task))) return false
     const all = this.host.tasks(task.chatId)
     // Whoever handed this out waits for it: their own part, and the one above it, must not hold it up, or nobody ever goes on.
     const above = new Set<string>()
