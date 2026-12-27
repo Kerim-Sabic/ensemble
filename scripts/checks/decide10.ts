@@ -207,6 +207,27 @@ export default async function decide10(c: Ctx): Promise<void> {
     await until(() => !!answer && stage.quiet(chat))
     same('It is done with their OK', (answer as { decision?: string })?.decision, 'allow')
 
+    // ───── what reaches far, asked by the app before the step itself (src/main/safe/guard.ts) ─────
+    const far = stage.chat()
+    const said: string[] = []
+    const step = async (host: RuntimeHost): Promise<unknown> => said.push((await host.before!({ tool: 'Bash', shell: 'sh', input: { command: 'git push --force origin main' }, signal: never() }))?.no || 'goes')
+    stage.play = async (_s, text, host) => {
+      if (!/Build|Their answer: Allow/.test(text)) return 'Fine.'
+      await step(host)
+      return 'Done.'
+    }
+    stage.told = []
+    stage.say(far.chat, 'Build it. You decide.')
+    await until(() => stage.job(far.chat)?.state === 'ready')
+    const reach = stage.job(far.chat)!.asides
+    check('A step that reaches far is left without asking, and nobody is said to have said no', reach.length === 1 && reach[0].how === 'set-aside' && said.length === 1 && said[0] !== 'goes' && !/The person said/.test(said[0]) && !stage.told.some((t) => /OK/.test(t)), JSON.stringify([reach, said, stage.told]))
+    await stage.hub.engine.api.jobAnswer(stage.job(far.chat)!.id, reach[0].itemId, 'Allow')
+    const theirs = await until(() => stage.asks(far.chat).some((i) => i.status === 'pending'))
+    const it = stage.asks(far.chat).find((i) => i.status === 'pending')
+    if (it) stage.hub.respondPermission(it.requestId, 'allow')
+    check('After Allow in the list it is theirs to answer at once, and then it goes', theirs && await until(() => said[1] === 'goes'), JSON.stringify(said))
+    await until(() => stage.quiet(far.chat))
+
     // ───── off in the middle ─────
     const mid = stage.chat()
     const seen: unknown[] = []

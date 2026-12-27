@@ -30,7 +30,8 @@ export interface SafeHost {
   undoOn(): boolean
   /** The system's temporary folders, unless a check says otherwise. */
   temp?: string[]
-  ask(who: SafeWho, ask: PermissionAsk): Promise<{ decision: string; note?: string }>
+  /** `left`: nobody said no, it waits on the person's list, and the note is the app's own. */
+  ask(who: SafeWho, ask: PermissionAsk): Promise<{ decision: string; note?: string; left?: boolean }>
 }
 
 const isCommand = /^(?:Bash|PowerShell|Shell|exec_command|shell|local_shell|run_shell_command|run_terminal_cmd|run_terminal_command)$/i
@@ -217,6 +218,7 @@ export class SafeGuard {
         toolName: call.tool, title: `${who.name} wants to change ${left.length === 1 ? left[0] : `${left.length} files or folders, such as ${left[0]}`}, and no copy of ${left.length === 1 ? 'it' : 'them'} could be kept first`,
         detail: 'It is too large, or the drive is almost full. It could not be put back.', input: call.input, canRemember: false, personOnly: true, signal: call.signal,
       })
+      if (r.decision === 'deny' && r.left) return { no: `Not done. No copy of ${left[0]} could be kept first. ${r.note || ''}`.trim() }
       if (r.decision === 'deny') return { no: `Not done. No copy of ${left[0]} could be kept, and the person did not want it changed without one${r.note ? `. They said: ${r.note}` : ''}.` }
       asked = true
     }
@@ -231,6 +233,8 @@ export class SafeGuard {
       input: { command }, canRemember: false, personOnly: true, signal: call.signal,
     })
     if (r.decision !== 'deny') return null
+    // Their OK may come any moment, and then the step has to be asked again.
+    if (r.left) return `Not run. It would ${list.map((x) => x.does).slice(0, 3).join('; ')}. ${r.note || ''}`.trim()
     this.refusals.set(key, Date.now())
     if (this.refusals.size > 200) this.refusals.delete(this.refusals.keys().next().value!)
     return reachRefused(list, r.note)
