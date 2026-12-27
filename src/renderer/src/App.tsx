@@ -16,6 +16,7 @@ import { CortexSearch } from './components/cortex/Search'
 import { BringKnowledge } from './components/cortex/BringKnowledge'
 import { useCortex } from './components/cortex/cortexStore'
 import { WatchEditor } from './components/watches/WatchEditor'
+import { ButtonWindow } from './components/buttons/ButtonWindow'
 import { DiffDialog, TaskDialog } from './components/Inspector'
 import { ReviewDialog } from './components/ReviewDialog'
 import { AccountSheet, AddAccountDialog } from './components/Accounts'
@@ -168,6 +169,7 @@ export function App() {
       <CortexSearch />
       <CortexImportPage />
       <WatchEditor />
+      <ButtonWindow />
       <FolderDialog />
       <ConnectorsDialog />
       <BrowserSetupDialog />

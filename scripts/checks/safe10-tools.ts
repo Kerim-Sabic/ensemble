@@ -171,7 +171,7 @@ export default async function checks(c: Ctx): Promise<void> {
   for (const s of all) s.runs.dispose()
 
   fs.unlinkSync(path.join(shop, 'link'))
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* a temp folder the system cleans */ }
 }
 
 /** The same in the app: the tool an agent holds, the question at “Ask”, the tests named, the tray told to the agent. */
@@ -223,5 +223,5 @@ export async function safe10chat(c: Ctx): Promise<void> {
     await hub['saySafe'](session)
     await hub['saySafe'](session)
     same('app: a folder that can be put back needs no word; one that cannot is named, once', [quiet, said().length, /switched off/.test(said()[0] || '')], [0, 1, true])
-  } finally { await hub.dispose(); fs.rmSync(shop, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
+  } finally { await hub.dispose(); try { fs.rmSync(shop, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* a temp folder the system cleans */ } }
 }
