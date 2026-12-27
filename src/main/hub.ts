@@ -172,6 +172,7 @@ import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { broughtIn, createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { Engine } from './engine'
+import { Runs } from './engine/runs'
 import type { EngineHost } from './engine/part'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
@@ -203,6 +204,7 @@ import { forkLine } from '@shared/fork'
 import { stillAnswer } from '@shared/iui-still'
 import { Forks } from './forks'
 import { alongNote, readAlong } from '@shared/along'
+import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
 import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
@@ -603,6 +605,7 @@ export class Hub implements SessionHost {
   readonly figures: FigureReader
   /** Choices offered while the work goes on (src/main/forks.ts). */
   readonly forks: Forks
+  readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
   /** How long commands take in each project (src/main/command-times.ts). */
@@ -636,6 +639,7 @@ export class Hub implements SessionHost {
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     this.engine = new Engine(!!host.engine, this.engineHost())
+    if (host.engine) this.engine.use({ runs: new Runs(this.engine) })
     this.ledger = new UsageLedger(this.dataDir)
     this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
@@ -815,6 +819,18 @@ export class Hub implements SessionHost {
       alone: (chat) => this.guard.unattended(chat),
       decided: (chat, item) => this.engineAside(chat, item),
       esc,
+    })
+    this.things = new Things({
+      dataDir: this.dataDir,
+      emit: (ev) => this.emit(ev),
+      chats: () => this.chatList(),
+      chat: (id) => this.chats.get(id),
+      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy) || this.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'),
+      lead: (chat) => this.lead(chat) || undefined,
+      rows: (id, accountId) => this.sessions.get(`${id}:${accountId}`)?.items,
+      records: (id, from, budget) => this.tracer.recent(id, from, budget).then((r) => r.recs),
+      writtenAt: (id) => this.tracer.writtenAt(id),
+      made: (id) => this.results.made(id),
     })
     this.away = new Away({
       dataDir: this.dataDir,
@@ -1143,6 +1159,7 @@ export class Hub implements SessionHost {
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     this.results?.observe(ev)
+    this.things?.observe(ev)
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
@@ -1769,6 +1786,7 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
+    this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
@@ -6953,6 +6971,19 @@ ${task.brief}`.slice(0, 3000)
   }
 
   // Save pending writes without tearing down live sessions if the installer cannot start.
+  /** What a restart now would cut short, for one that waits until nothing is (update-quiet.ts). */
+  underWayNow(): { agents: number; asks: number; errand: boolean } {
+    let agents = 0
+    let asks = 0
+    for (const s of this.sessions.values()) {
+      if (!s.busy && !s.state.queued && !s.state.waitsFor?.length && !this.waits(s)) continue
+      agents++
+      if (s.state.phase === 'waiting') asks++
+    }
+    const { errand, queue } = this.operator.view()
+    return { agents, asks, errand: queue.length > 0 || (!!errand && !['done', 'failed', 'stopped'].includes(errand.status)) }
+  }
+
   flushBeforeUpdate(): void {
     for (const session of this.sessions.values()) session.flush(true)
     this.saveRunning.flush()
@@ -10022,6 +10053,7 @@ ${task.brief}`.slice(0, 3000)
       rights: (chat) => ({ permission: chat.permission, accounts: this.teamOf(chat).filter((a) => !a.spawned).map((a) => a.id), folder: path.resolve(chat.cwd) }),
       cut: (chat) => chat.recovery?.tasks || [],
       atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
+      busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
       wake: (who, text, more = {}) => {
         const w = at(who)
         const job = w && this.engine.jobOf(who.chatId)
@@ -10092,6 +10124,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
+    this.things.dispose()
     await this.results.dispose()
     await this.copies.dispose()
     await this.storage.dispose()

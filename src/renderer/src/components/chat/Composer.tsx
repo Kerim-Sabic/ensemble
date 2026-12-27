@@ -1605,6 +1605,7 @@ export function Composer() {
             </Menu>
           )}
 
+          <span className="flex min-w-0" data-steps-back>
           <HowPill
             chooseResult={result.choose}
             ultra={ultra}
@@ -1621,6 +1622,7 @@ export function Composer() {
             readyIn={extras.readyIn}
             onReadyIn={(readyIn) => patch({ readyIn })}
           />
+          </span>
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
           <UsualTime guess={usual} readyIn={extras.readyIn} />
 
@@ -1700,7 +1702,7 @@ export function Composer() {
         </div>
       </div>
       {/* On the start page the page itself draws this line. */}
-      {chatId && <div className="flex h-[34px] items-center px-1 pt-1"><WhereLine /></div>}
+      {chatId && <div className="flex h-[34px] items-center px-1 pt-1" data-steps-back><WhereLine /></div>}
       </div>
       <Done name="Composer" />
     </div>

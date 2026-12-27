@@ -388,7 +388,8 @@ export class ClaudeRuntime implements AgentRuntime {
       },
       // Searching and reading the web only reads, so it never waits on a permission card:
       // without this, the 'ask' and 'edits' levels stop at every search and every new site.
-      allowedTools: ['WebSearch', 'WebFetch', ...o.tools.map((t) => `mcp__team__${t.name}`)],
+      // `run` is a shell command by another name: the program decides about it as about any step of its own.
+      allowedTools: ['WebSearch', 'WebFetch', ...o.tools.filter((t) => t.name !== 'run').map((t) => `mcp__team__${t.name}`)],
       stderr: () => {},
       canUseTool: async (toolName, input, opts) => {
         // Nobody is watching: nothing is asked here. (In that mode the program does not call this at all; this is the backstop.)
@@ -406,12 +407,14 @@ export class ClaudeRuntime implements AgentRuntime {
           if (!answers) return { behavior: 'deny', message: 'The user dismissed the question without answering.' }
           return { behavior: 'allow', updatedInput: { ...input, answers } }
         }
+        // Shown as the command it is. A yes is for this one only: remembered, it would be a yes to every command.
+        const command = toolName === 'mcp__team__run'
         const { decision, note, auto } = await o.host.askPermission({
-          toolName,
-          title: opts.title || '',
-          detail: opts.description || opts.decisionReason,
-          input,
-          canRemember: !!opts.suggestions?.length && !opts.suppressAlwaysAllowRule,
+          toolName: command ? 'Bash' : toolName,
+          title: command ? '' : opts.title || '',
+          detail: command ? String(input.what || '') : opts.description || opts.decisionReason,
+          input: command ? { command: input.command, description: input.what, ...(input.cwd ? { cwd: input.cwd } : {}) } : input,
+          canRemember: !command && !!opts.suggestions?.length && !opts.suppressAlwaysAllowRule,
           signal: opts.signal,
         })
         if (decision === 'deny') {
@@ -426,7 +429,7 @@ export class ClaudeRuntime implements AgentRuntime {
         return {
           behavior: 'allow',
           updatedInput: input,
-          updatedPermissions: decision === 'always' ? opts.suggestions : undefined,
+          updatedPermissions: decision === 'always' && !command ? opts.suggestions : undefined,
           decisionClassification: decision === 'always' ? 'user_permanent' : 'user_temporary',
         }
       },
