@@ -168,8 +168,16 @@ export default async function (c: Ctx): Promise<void> {
       tries++
       throw Object.assign(new Error(tries % 2 ? 'EPERM: operation not permitted, rename' : 'EBUSY: resource busy or locked, rename'), { code: tries % 2 ? 'EPERM' : 'EBUSY' })
     }
+    // The app's own thread never waits for the other program: tried at once and twice more, then set beside the file.
+    let napped = 0
+    const wait = Atomics.wait
+    Atomics.wait = ((...a: Parameters<typeof wait>) => (napped++, wait(...a))) as typeof wait
     const ok = await quiet(() => writeJson(f, v2))
-    check('a swap that fails every time is tried several times, then the save is kept beside the file', ok && tries >= 6 && JSON.stringify(onDisk(`${f}.pending`)) === JSON.stringify(v2), `${tries} tries`)
+    const [atOnce, still] = [tries, napped]
+    await quiet(() => writeJson(f, v2, undefined, true))
+    Atomics.wait = wait
+    check('a swap that fails every time is tried three times without a pause, then the save is kept beside the file', ok && atOnce === 3 && still === 0 && JSON.stringify(onDisk(`${f}.pending`)) === JSON.stringify(v2), `${atOnce} tries, ${still} pauses`)
+    check('while the app closes the moment is waited out', tries - atOnce === 6 && napped === 5, `${tries - atOnce} tries, ${napped} pauses`)
     check('the live file is left exactly as it was (no in-place write)', fs.readFileSync(f).equals(before))
     same('the reader prefers the waiting save: it is whole and newer', readJson(f, null), v2)
     await quiet(() => writeJson(f, v3))
@@ -177,6 +185,31 @@ export default async function (c: Ctx): Promise<void> {
     saveIo.rename = real
     writeJson(f, { v: 4 })
     check('once the file is free again the next save swaps in and the waiting copy is gone', JSON.stringify(onDisk(f)) === '{"v":4}' && !fs.existsSync(`${f}.pending`) && JSON.stringify(readJson(f, null)) === '{"v":4}')
+  }
+  {
+    // Held for a moment only: the waiting save goes in by itself, and never over something newer or something removed.
+    const real = saveIo.rename
+    const held = (): never => { throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), { code: 'EBUSY' }) }
+    const [alone, newer, gone, twice] = [fresh(), fresh(), fresh(), fresh()]
+    for (const f of [alone, newer, gone, twice]) writeJson(f, v1)
+    saveIo.rename = held
+    await quiet(() => { for (const f of [alone, newer, gone, twice]) writeJson(f, v2); writeJson(twice, v3) })
+    await quiet(() => pause(60))
+    check('held: nothing is put in place yet, and every reader already has the new state', [alone, newer, gone].every((f) => JSON.stringify(onDisk(f)) === JSON.stringify(v1) && JSON.stringify(readJson(f, null)) === JSON.stringify(v2)))
+    // A newer save is on its way: its checksum is recorded, its swap still to come.
+    const next = JSON.stringify({ v: 9 })
+    fs.writeFileSync(`${newer}.${process.pid}.a.tmp`, next)
+    fs.writeFileSync(`${newer}.sum`, JSON.stringify({ v: 1, cur: sha(next), prev: sha(JSON.stringify(v1)), at: Date.now() }))
+    removeJson(gone)
+    saveIo.rename = real
+    for (let i = 0; i < 500 && [alone, twice].some((f) => fs.existsSync(`${f}.pending`)); i++) await pause(10)
+    await pause(700)
+    check('free again: the waiting save goes in without another save, the state before is the last good one', JSON.stringify(onDisk(alone)) === JSON.stringify(v2) && !fs.existsSync(`${alone}.pending`) && JSON.stringify(onDisk(`${alone}.bak`)) === JSON.stringify(v1) && (onDisk(`${alone}.sum`) as { cur: string }).cur === sha(fs.readFileSync(alone)))
+    check('two saves waited: the newer one is in place', JSON.stringify(onDisk(twice)) === JSON.stringify(v3) && !fs.existsSync(`${twice}.pending`))
+    check('a newer save on its way is not overtaken by the one that waited', JSON.stringify(onDisk(newer)) === JSON.stringify(v1))
+    check('a state that was removed meanwhile does not come back', fs.readdirSync(path.dirname(gone)).length === 0)
+    writeJson(alone, { v: 5 })
+    same('and saving goes on as ever', [onDisk(alone), onDisk(`${alone}.bak`)], [{ v: 5 }, v2])
   }
   {
     // A crash between the write and the swap: the temp file is whole and its checksum is the committed one.

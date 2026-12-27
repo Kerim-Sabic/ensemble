@@ -398,48 +398,82 @@ function keepLastGood(file: string, trusted: boolean): void {
   }
 }
 
+/** Saves that wait beside a held file: the checksum of the newest, and until when its swap is tried. */
+const waiting = new Map<string, { hash: string; until: number }>()
+/**
+ * Swaps a waiting save in once the file is free, beside the app's work, for some ten seconds. It stops when the
+ * committed checksum is no longer this save's (a newer one was made, or is on its way) or the state was removed.
+ * After that the save stays where it is: the reader prefers it, and the next save tries again.
+ */
+function swapLater(file: string, hash: string): void {
+  const under = waiting.has(file)
+  waiting.set(file, { hash, until: Date.now() + 10_000 })
+  if (under) return
+  const later = (wait: number): void => void setTimeout(() => {
+    const mine = waiting.get(file)!
+    let done = readSum(file)?.cur !== mine.hash || !exists(`${file}.pending`)
+    if (!done) {
+      try {
+        saveIo.rename(`${file}.pending`, file)
+        remember(file)
+        turnLog(file, mine.hash)
+        done = true
+      } catch (e) {
+        done = Date.now() > mine.until || !RETRY.has((e as NodeJS.ErrnoException).code || '')
+      }
+    }
+    if (done) waiting.delete(file)
+    else later(Math.min(wait * 2, 500))
+  }, wait).unref()
+  later(15)
+}
+
 /**
  * Saves a state file so that a crash, a power cut or a held file can never leave the only copy
  * half-written. The new state goes to a temp file and to disk (fsync); its checksum is recorded;
  * the live file is moved aside as the last-good copy; the temp file is swapped in. Another
- * program (a virus scanner, a backup) can hold the file for a moment: that is waited out. When
- * the swap keeps failing, the new state stays beside the file as `.pending`, which the reader
- * prefers, and the live file is left untouched. A save never takes the app down with it.
+ * program (a virus scanner, a backup) can hold the file for a moment: the new state then stays
+ * beside it as `.pending`, which the reader prefers, and is swapped in beside the app's work
+ * (swapLater), never by making its thread wait. `patient`: the app is closing, so nothing comes
+ * later and nobody is held up: the moment is waited out. A save never takes the app down with it.
  */
-export function writeJson(file: string, data: unknown, text?: string, again = false): boolean {
+export function writeJson(file: string, data: unknown, text?: string, patient = false, again = false): boolean {
   const tmp = `${file}.${process.pid}.tmp`
   try {
     const dir = path.dirname(file)
     fs.mkdirSync(dir, { recursive: true })
     sweepTemps(dir)
     const json = text ?? JSON.stringify(data)
+    const hash = sha(json)
     writeSynced(tmp, json)
     const trusted = trustedLive(file)
-    writeSynced(`${file}.sum`, nextSum(file, sha(json)))
+    writeSynced(`${file}.sum`, nextSum(file, hash))
     for (let i = 0; ; i++) {
       try {
         if (i === 0) keepLastGood(file, trusted)
         saveIo.rename(tmp, file)
         remember(file)
-        turnLog(file, sha(json))
+        turnLog(file, hash)
         fs.rmSync(`${file}.pending`, { force: true })
         return true
       } catch (e) {
-        if (i >= 5 || !RETRY.has((e as NodeJS.ErrnoException).code || '')) {
+        const held = RETRY.has((e as NodeJS.ErrnoException).code || '')
+        if (i >= (patient ? 5 : 2) || !held) {
           // Swapping the file in keeps failing: keep the new state beside it. The live file is not touched.
           try {
             fs.renameSync(tmp, `${file}.pending`)
+            if (held) swapLater(file, hash)
           } catch {
             /* the temp file itself carries the committed checksum, and the reader finds it */
           }
           console.error('[save waiting]', file, (e as Error).message)
           return true
         }
-        nap(15 * (i + 1))
+        if (patient) nap(15 * (i + 1))
       }
     }
   } catch (e) {
-    if (!again && isFull(e) && saveIo.full()) return writeJson(file, data, text, true)
+    if (!again && isFull(e) && saveIo.full()) return writeJson(file, data, text, patient, true)
     console.error('[save failed]', file, (e as Error).message)
     return false
   }
@@ -742,7 +776,7 @@ export class Saver {
     if (this.log) Saver.wholes.leave(this.log)
     this.log?.begin()
     const state = this.get()
-    if (!writeJson(this.file, state, this.log && Array.isArray(state) ? linesOf(state) : undefined)) {
+    if (!writeJson(this.file, state, this.log && Array.isArray(state) ? linesOf(state) : undefined, whole)) {
       this.dirty = true
       this.log?.lose()
     } else {
