@@ -2,6 +2,7 @@
 // the pins and the bubble are drawn here, above it, and never inside it. What is under the mouse is asked of the
 // page once per frame at most, and drawn without a new pass of the whole view.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ArrowDown, ArrowUp, Check, Equal, RotateCw } from 'lucide-react'
 import { MARK_LIMITS, pointedWords, type Box, type OpenPreview, type PointedAt, type Shown } from '@shared/preview'
 import { api, cn } from '@/lib/util'
@@ -10,12 +11,13 @@ import { Button, Spinner } from '../ui'
 import { Bubble } from './Bubble'
 import { CropBox } from './CropBox'
 import { LinkCard } from './LinkCard'
+import { SaidNote, useSpeaking } from './Speak'
 import { Tray } from './Tray'
 import { Divider, Sides } from './Views'
 import { NONE, engine, onPage, usePins } from './engine'
 import { guardPages } from './guard'
 import {
-  PIN, areaNow, boxOf, cap, cropOf, cropStyle, cropped, gathered, dragged, empty, fit, labelSpot, linkParts, noteOf, outlineOf, palette, pinSpot, renumber, sameBox, seen, toMarks, toStage, whatChanged,
+  PIN, areaNow, boxOf, cap, cropOf, cropStyle, cropped, gathered, dragged, empty, fit, labelSpot, linkParts, noteOf, outlineOf, palette, pinSpot, renumber, said, sameBox, seen, toMarks, toStage, whatChanged,
   type Area, type LinkParts, type Pin, type SizeKey,
 } from './logic'
 
@@ -78,6 +80,7 @@ export function PageStage({
   const [sel, setSel] = useState<string[]>([])
   const [drag, setDrag] = useState<Box | null>(null)
   const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
   const [flash, setFlash] = useState<{ box: Box; n: number } | null>(null)
   const [cutAt, setCutAt] = useState(0.5)
   /** The picture whose kept part is being drawn. */
@@ -88,6 +91,36 @@ export function PageStage({
   const selRef = useRef(sel)
   selRef.current = sel
   const drafts = mine.filter((p) => p.state === 'draft')
+  const speaking = useSpeaking({
+    chatId, pointing, setPointing,
+    picked: () => selRef.current,
+    held: () => (boxedRef.current ? selRef.current : []),
+    type: () => {
+      if (!selRef.current.length || boxedRef.current) return false
+      flushSync(() => setBoxed(true))
+      return true
+    },
+    send: () => void keys.current.send(),
+    say: (words) => { if (live.current) live.current.textContent = words },
+  })
+  const { talk } = speaking
+  /**
+   * The picked thing has its box open. While somebody talks it does not: what they say stands at the thing, the page
+   * stays free for the next one, and the box opens with the first letter that is typed or a press on the number.
+   */
+  const [boxed, setBoxed] = useState(true)
+  const boxedRef = useRef(boxed)
+  boxedRef.current = boxed
+  /** When the hand went down, on the microphone's clock: what is there is known a moment later. */
+  const when = useRef<number | null>(null)
+  // Whatever way a thing was picked, what is said from then on is about it.
+  useEffect(() => {
+    const at = when.current ?? talk.moment()
+    when.current = null
+    talk.point(sel, at)
+  }, [sel, talk])
+  // What was picked left by itself: nothing was said about it.
+  useEffect(() => { if (sel.length && !boxed && !mine.some((p) => sel.includes(p.id))) setSel([]) }, [sel, boxed, mine])
 
   // ───────────── the page's life ─────────────
 
@@ -333,13 +366,13 @@ export function PageStage({
       const p = (usePins.getState().pins[chatId] || NONE).find((x) => x.id === drawn)
       if (p && !empty(p)) tryOn(p)
     }
-    const gone = (usePins.getState().pins[chatId] || NONE).filter((p) => ids.includes(p.id) && p.state === 'draft' && empty(p))
+    const gone = (usePins.getState().pins[chatId] || NONE).filter((p) => ids.includes(p.id) && p.state === 'draft' && empty(p) && !talk.awaits(p.id))
     for (const p of gone) if (p.at?.selector) void engine().attempt(id, p.at.selector, null)
     setPins(chatId, (pins) => renumber(pins.filter((p) => !gone.includes(p))))
     void shoot(ids.filter((x) => !gone.some((g) => g.id === x)))
     if (focus) catcher.current?.focus({ preventScroll: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, id, setPins, tryOn])
+  }, [chatId, id, setPins, tryOn, talk])
 
   /** A picture of each spot, with its outline and number: what the row in the chat shows. */
   async function shoot(ids: string[]): Promise<void> {
@@ -364,25 +397,31 @@ export function PageStage({
     drawHover(null)
     const pins = usePins.getState().pins[chatId] || NONE
     const same = !area && at.selector ? pins.find((p) => p.shownId === shown.id && p.state === 'draft' && !p.area && p.at?.selector === at.selector) : undefined
+    const talks = talk.state.mic !== 'off'
     if (same) {
+      // Picked once more: its box, to change what it says.
+      setBoxed(!talks || selRef.current.includes(same.id))
       if (!more) closeBubble(false)
       setSel(more ? [...new Set([...selRef.current, same.id])] : [same.id])
       return
     }
     if (pins.filter((p) => p.shownId === shown.id && p.state === 'draft').length >= MARK_LIMITS.marks) return say(`${MARK_LIMITS.marks} changes is the most for one message. Send these first.`)
     const lead0 = more ? pins.find((p) => p.id === selRef.current[0]) : undefined
-    const pin: Pin = { id: uid(), n: 0, shownId: shown.id, at, text: lead0?.text || '', tried: lead0 && !area ? { ...lead0.tried } : {}, box: at.box, state: 'draft', ...(spot && at.box.w && at.box.h ? { hit: { x: (spot.x - at.box.x) / at.box.w, y: (spot.y - at.box.y) / at.box.h } } : {}), ...(area ? { area: { x: area.x - at.box.x, y: area.y - at.box.y, w: area.w, h: area.h } } : {}) }
+    const pin: Pin = { id: uid(), n: 0, shownId: shown.id, at, text: lead0?.text || '', ...(lead0?.spoken ? { spoken: true } : {}), tried: lead0 && !area ? { ...lead0.tried } : {}, box: at.box, state: 'draft', ...(spot && at.box.w && at.box.h ? { hit: { x: (spot.x - at.box.x) / at.box.w, y: (spot.y - at.box.y) / at.box.h } } : {}), ...(area ? { area: { x: area.x - at.box.x, y: area.y - at.box.y, w: area.w, h: area.h } } : {}) }
     if (!more) closeBubble(false)
     setPins(chatId, (list) => renumber([...list.filter((p) => !(p.shownId === shown.id && p.state === 'done')), pin]))
     setSel(more ? [...selRef.current, pin.id] : [pin.id])
+    if (!more || !talks) setBoxed(!talks)
     if (Object.keys(pin.tried).length) tryOn(pin)
   }
 
-  const place = async (p: { x: number; y: number }, more: boolean): Promise<void> => {
+  const place = async (p: { x: number; y: number }, more: boolean, heard = talk.moment()): Promise<void> => {
     const up = probe.current?.up || 0
     const h = hover.current
     const at = h?.at && Math.abs(h.x - p.x) < 1.5 && Math.abs(h.y - p.y) < 1.5 && h.up === up ? h.at : await engine().point(id, { ...p, up })
-    if (at) addPin(at, more, undefined, p)
+    if (!at) return
+    when.current = heard
+    addPin(at, more, undefined, p)
   }
 
   const change = (patch: { text?: string; tried?: Record<string, string | null>; words?: string; swap?: Pin['swap'] | null; crop?: Box | null }): void => {
@@ -390,7 +429,7 @@ export function PageStage({
     setPins(chatId, (pins) => pins.map((p) => {
       if (!ids.includes(p.id)) return p
       const next: Pin = { ...p }
-      if (patch.text !== undefined) next.text = patch.text
+      if (patch.text !== undefined) { next.text = patch.text; delete next.hearing }
       if (patch.tried) {
         next.tried = { ...p.tried }
         for (const [k, v] of Object.entries(patch.tried)) { if (v === null) delete next.tried[k]; else next.tried[k] = v }
@@ -400,6 +439,8 @@ export function PageStage({
       if (patch.crop !== undefined) next.crop = patch.crop || undefined
       return next
     }))
+    // What stood there while it was still being said is the person's now.
+    if (patch.text !== undefined) talk.typed(ids)
     if (patch.tried || patch.words !== undefined || patch.swap !== undefined || (patch.crop !== undefined && !cropRef.current)) for (const p of usePins.getState().pins[chatId] || NONE) if (ids.includes(p.id)) tryOn(p)
   }
 
@@ -418,6 +459,7 @@ export function PageStage({
     for (const p of usePins.getState().pins[chatId] || NONE) if (ids.includes(p.id) && p.at?.selector && !p.area) void engine().attempt(id, p.at.selector, null).then(track)
     setSel((s) => s.filter((x) => !ids.includes(x)))
     setPins(chatId, (pins) => renumber(pins.filter((p) => !ids.includes(p.id))))
+    talk.drop(ids)
   }
 
   const jump = (pinId: string): void => {
@@ -428,7 +470,18 @@ export function PageStage({
   }
 
   const send = async (): Promise<void> => {
-    if (sending) return
+    if (sendingRef.current) return
+    sendingRef.current = true
+    try { await sendAll() } finally { sendingRef.current = false; setSending(false) }
+  }
+  const sendAll = async (): Promise<void> => {
+    // The last words are still on their way: they go along.
+    if (talk.busy()) {
+      setSending(true)
+      await talk.finish()
+      // The person went to another chat meanwhile: nothing is sent there, and the points wait here.
+      if (useStore.getState().chatId !== chatId) return
+    }
     closeBubble(false)
     const mineNow = (): Pin[] => (usePins.getState().pins[chatId] || NONE).filter((p) => p.shownId === shown.id && p.state === 'draft' && !empty(p))
     if (!mineNow().length) return
@@ -437,7 +490,6 @@ export function PageStage({
     const going = mineNow()
     const marks = toMarks(shown, { w: fRef.current.w, h: fRef.current.h }, going)
     const ok = await useStore.getState().send(pointedWords(marks.marks.length), undefined, undefined, { marks, ...(teamBusy ? { steer: true } : {}) })
-    setSending(false)
     if (!ok) return
     const ids = new Set(going.map((p) => p.id))
     setPins(chatId, (pins) => pins.filter((p) => ids.has(p.id) || !(p.shownId === shown.id && p.state === 'draft')).map((p) => (ids.has(p.id) ? { ...p, state: 'sent' as const, sentVersion: shown.version, view: { w: fRef.current.w, h: fRef.current.h } } : p)))
@@ -571,7 +623,7 @@ export function PageStage({
 
   // ───────────── the mouse ─────────────
 
-  const down = useRef<{ x: number; y: number; cx: number; cy: number; shift: boolean; area: boolean } | null>(null)
+  const down = useRef<{ x: number; y: number; cx: number; cy: number; shift: boolean; area: boolean; heard: number } | null>(null)
   const wheel = useRef({ x: 0, y: 0, q: 0 })
   const stageBox = (): DOMRect => sheet.current!.parentElement!.getBoundingClientRect()
 
@@ -650,7 +702,7 @@ export function PageStage({
             ref={catcher}
             tabIndex={0}
             role="application"
-            aria-label="Pointing at the page. Move the mouse, or use the arrow keys: left and right go to the next thing, up to what it sits in, down back into it. Enter marks it."
+            aria-label="Pointing at the page. Move the mouse, or use the arrow keys: left and right go to the next thing, up to what it sits in, down back into it. Enter marks it. Alt and V: say what should change instead of typing it."
             data-rv-catch
             className="pointer-events-auto absolute cursor-crosshair touch-none outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--rv-mark)]"
             style={{ left: f.x, top: f.y, width: sw, height: sh, borderRadius: f.framed ? 10 : 0 }}
@@ -675,19 +727,19 @@ export function PageStage({
               if (e.button !== 0) return
               try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* a pointer that is already gone */ }
               const p = pagePoint(e)
-              down.current = { ...p, cx: e.clientX, cy: e.clientY, shift: e.shiftKey, area: false }
+              down.current = { ...p, cx: e.clientX, cy: e.clientY, shift: e.shiftKey, area: false, heard: talk.moment() }
             }}
             onPointerUp={(e) => {
               const d = down.current
               down.current = null
               if (!d) return
-              if (!d.area) return void place({ x: d.x, y: d.y }, d.shift)
+              if (!d.area) return void place({ x: d.x, y: d.y }, d.shift, d.heard)
               setDrag(null)
               const end = pagePoint(e)
               const fit = fRef.current
               const area = boxOf({ x: Math.max(0, Math.min(fit.w, d.x)), y: Math.max(0, Math.min(fit.h, d.y)) }, { x: Math.max(0, Math.min(fit.w, end.x)), y: Math.max(0, Math.min(fit.h, end.y)) })
               if (area.w < 8 || area.h < 8) return
-              void engine().point(id, { x: area.x + area.w / 2, y: area.y + area.h / 2, up: 0 }).then((at) => { if (at) addPin(at, false, area) })
+              void engine().point(id, { x: area.x + area.w / 2, y: area.y + area.h / 2, up: 0 }).then((at) => { if (at) { when.current = d.heard; addPin(at, false, area) } })
             }}
             onPointerCancel={() => { down.current = null; setDrag(null) }}
             onPointerLeave={() => { if (down.current) return; probe.current = null; drawHover(null) }}
@@ -739,23 +791,27 @@ export function PageStage({
               </div>
             )
           }
-          return (
+          const mineNow = sel.includes(p.id) && !boxed
+          const words = mineNow || ((p.spoken || p.due) && !sel.includes(p.id))
+          const number = (
             <button
               key={p.id}
               className="rv-pin"
               data-state={p.state}
               data-rv-pin={p.n}
-              aria-label={title}
-              style={{ transform: `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)` }}
+              aria-label={said(p) ? `Change ${p.n}: ${said(p)}. Edit` : title}
+              style={words ? undefined : { transform: `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)` }}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 if (!sel.includes(p.id)) { closeBubble(false); setSel([p.id]) }
+                setBoxed(true)
                 if (!pointing) setPointing(true)
               }}
             >
               {p.n}
             </button>
           )
+          return words ? <SaidNote key={p.id} pin={p} now={mineNow} box={toStage(seen(b, f) || { ...b, w: 0, h: 0 }, f)} page={{ x: f.x, y: f.y, w: sw, h: sh }} is={speaking}>{number}</SaidNote> : number
         })}
         {!other && gathered(mine.flatMap((p) => { const box = areaNow(p) || p.box; return box ? [{ p, box }] : [] }), f).map((g) => {
           const at = pinSpot(g.near.box, f)
@@ -782,8 +838,9 @@ export function PageStage({
           <CropBox box={toStage(cropPin.box, f)} within={{ x: f.x, y: f.y, w: sw, h: sh }} value={cropPin.crop} onChange={(c) => change({ crop: c })} onDone={() => crop(cropPin)} />
         )}
 
-        {held.length > 0 && !other && (
+        {held.length > 0 && boxed && !other && (
           <Bubble
+            key={held[0].id}
             chatId={chatId}
             pins={held}
             cropping={!!cropPin}
@@ -792,6 +849,7 @@ export function PageStage({
             stage={stage}
             keepBottom={8}
             colors={swatches}
+            speaking={speaking}
             onChange={change}
             onKeep={() => closeBubble()}
             onSend={() => void send()}
@@ -813,9 +871,11 @@ export function PageStage({
             lead={lead}
             busy={teamBusy}
             sending={sending}
+            speaking={speaking}
+            pointing={pointing}
             active={sel}
             onJump={jump}
-            onEdit={(pid) => { closeBubble(false); jump(pid); setSel([pid]); if (!pointing) setPointing(true) }}
+            onEdit={(pid) => { closeBubble(false); jump(pid); setSel([pid]); setBoxed(true); if (!pointing) setPointing(true) }}
             onRemove={(pid) => remove([pid])}
             onSend={() => void send()}
             onStop={() => setPointing(false)}

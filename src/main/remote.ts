@@ -10,6 +10,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { farShort } from '@shared/standing'
 import type { Account, AgentState, Bootstrap, Chat, ChatSnapshot, HubEvent, Item, PermissionDecision, RemoteDevice, RemoteInfo, SendRequest } from '@shared/types'
 import type { Thing } from '@shared/thing'
 import { goalLine } from '@shared/auto'
@@ -180,8 +181,10 @@ export interface RemoteChat {
   snippet: string
   folder: string
   working: boolean
-  /** What the lead is doing right now, in a few words. */
+  /** How far it is and what the lead is doing right now, or what it waits for, in a few words. */
   line: string
+  /** Nobody can go on until what `line` says ends. */
+  waits: boolean
   /** Approvals and questions waiting for an answer. */
   needs: number
   /** Work was cut short and can be picked up. */
@@ -985,7 +988,7 @@ export class RemoteServer {
     if (!lead) throw new Refused(409, 'This chat has no lead.')
     // Typed commands (/ultra, /goal, /loop) change how the team works: those stay on the computer.
     // A message that starts with a slash is passed on as plain words.
-    return this.hub.steer({ chatId: chat.id, to: lead.id, text, ...(text.startsWith('/') ? { fromControl: true } : {}) })
+    return this.hub.steer({ chatId: chat.id, to: lead.id, text, ...(text.startsWith('/') ? { fromControl: true } : { typed: text }) })
   }
 
   /** Folders that already have chats: the only places a new chat can be started from a phone. */
@@ -1037,7 +1040,9 @@ export class RemoteServer {
     const busy = states.filter((s) => s.phase !== 'idle' && s.phase !== 'error')
     const mine = lead ? states.find((s) => s.accountId === lead.id) : undefined
     const others = busy.filter((s) => s.accountId !== lead?.id).length
-    const line = !busy.length
+    const { wait, far } = chat.standing || {}
+    // The same words as on the computer: what it waits for, else how far it is and who is on what.
+    const doing = !busy.length
       ? ''
       : mine && mine.phase !== 'idle' && mine.phase !== 'error'
         ? `${lead?.name || 'The lead'}: ${mine.activity || 'working'}${others ? ` · ${others} more at work` : ''}`
@@ -1050,7 +1055,8 @@ export class RemoteServer {
       snippet: clip(chat.snippet || '', 140),
       folder: path.basename(chat.cwd) || chat.cwd,
       working: busy.length > 0,
-      line: clip(line, 120),
+      line: clip(wait?.says || [far ? farShort(far) : '', doing].filter(Boolean).join(' · '), 160),
+      waits: !!wait,
       needs: this.open.get(chat.id)?.size || 0,
       cut: !!chat.recovery,
       goal: g ? { text: clip(g.text, 200), line: goalLine(g), status: g.status } : null,

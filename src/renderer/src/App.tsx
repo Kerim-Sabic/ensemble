@@ -6,6 +6,7 @@ import { api } from './lib/util'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
 import { useStagePick } from './components/stage/pick'
+import { loadViews } from './components/stage/whole'
 import { Workspace } from './components/stage/Workspace'
 import { AwayOffer } from './components/away/AwayOffer'
 import { First } from './components/first/First'
@@ -39,6 +40,7 @@ export function App() {
     const id = requestIdleCallback(() => {
       setSettled(true)
       void loadColours()
+      void loadViews()
     }, { timeout: 1500 })
     return () => cancelIdleCallback(id)
   }, [ready])

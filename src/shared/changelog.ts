@@ -8,7 +8,8 @@ export function releases(changelog: string): Release[] {
   for (const part of changelog.replace(/\r\n/g, '\n').split(/^## +/m).slice(1)) {
     const end = part.indexOf('\n')
     const m = /^v?(\d+\.\d+\.\d+)\b(?:\s*\((\d{4}-\d{2}-\d{2})\))?/.exec(end < 0 ? part : part.slice(0, end))
-    const body = end < 0 ? '' : part.slice(end + 1).trim()
+    // Notes to the people who write this file (<!-- … -->) are not shown: the window would print them as words.
+    const body = end < 0 ? '' : part.slice(end + 1).replace(/<!--[\s\S]*?-->\n*/g, '').trim()
     if (m && body) out.push({ version: m[1], ...(m[2] ? { date: m[2] } : {}), body })
   }
   return out
@@ -29,7 +30,7 @@ export function newSince(all: Release[], now: string, before?: string, most = 5)
 }
 
 /** The version the tour (components/whatsnew) is about. */
-export const TOUR = '9.0.0'
+export const TOUR = '10.0.0'
 /** Whether this version has what the tour shows. */
 export const hasTour = (now: string): boolean => versionOrder(now, TOUR) >= 0
 /**

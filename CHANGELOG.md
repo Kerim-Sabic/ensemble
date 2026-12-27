@@ -2,6 +2,50 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 10.0.0 (2026-12-27)
+
+You hand something over. It grows in front of you, it does not stop, and it comes back proven.
+
+Below, **the team** means the AI accounts you have connected, even if that is only one.
+
+<!-- open: the job engine. Hand it over and sleep (Compose) · "You decide" (Eye) · what is running (Hello) -->
+
+### Ten things you will notice
+- **It starts with one question: what do you want finished today?** Write it in a sentence, and the first version appears beside the chat. If Claude’s or ChatGPT’s own program is already signed in on this computer, it is used.
+- **You watch it take shape.** A page or a document opens beside the chat as soon as there is a first version, and gets better in place. When the work ends, the thing itself is in front of you, also on the start page and, once you connect it, on your phone.
+- **What fails is repaired before anything is called done.** If a program’s test fails, a page is broken or a part was left unfinished, the team goes back to it by itself. If it cannot put it right, it says what still fails and what it needs from you. Whether a letter says the right thing, only you can tell.
+- **One line takes you back.** Under the result is a timeline of what you asked for. Click an earlier step to see the thing as it was, bring it back, and go forward again. It replaces Undo changes, Versions, Compare and Replay.
+- **You can choose without stopping the work.** When a job could go two ways, a small card shows both and which one the team goes on with. Pick the other one now or later.
+- **Mail and messages wait for your OK.** What the team wants to send through a connected service waits in **Going out**, exactly as it will leave. It goes when you press. You can choose to always let one kind go.
+- **Your files are harder to lose.** A command that reaches far beyond the job asks you first. A file that could not be put back is copied before an agent changes it. You can name folders that are always kept.
+- **A full drive is looked after.** When space runs low, Ensemble removes its own used-up working copies so that work can go on. **Settings → On this computer** shows what else can go. Your own files stay until you say so.
+- **Your plan lasts longer.** In our tests with made-up jobs, the same work used 22 to 42% less of the allowance, with as many right answers.
+- **What you began elsewhere is here.** Conversations from Claude Code, Codex, Gemini and Grok on this computer are listed by project. Choose one and go on. Nothing is changed where it came from.
+
+<!-- open: point and talk (helper on next10-point) · honest about use and time (GraphFix) · two people on one project (Duo) · do it once and keep it as a button (Saver) · much smarter orchestration (Main) · four places instead of eleven and the calm chat (Claude 3) -->
+
+### New, and not yet tried
+- **Grok can join the team**, on a SuperGrok or X Premium+ plan. If you have a Grok Bot, you can send work to it. Neither has been tried with a real account yet, so expect rough edges and please tell us about them.
+- Much of 10.0 was tested with a stand-in for the AI on our own computers, not yet in long use with real accounts.
+
+### Also new
+- **Answers you can use:** buttons under an answer send the next step in one press, and a chart made from a file says which file and when it last changed.
+- Just start typing: the letters land in the message box.
+- Answer a question with one press or the keys 1 to 4. You have 5 seconds to take it back.
+- Drag a result out to the desktop or into a mail. A copied answer comes clean, ready to send.
+- Two soft sounds, when work is finished and when you are needed. There is a switch for them.
+- The taskbar shows how far the work is.
+- You are warned before a change of model that costs a lot.
+- If an AI program stops answering, Ensemble notices and steps in.
+- A restart for an update can wait until the team is done. Uninstalling removes the app and keeps your chats.
+- Gemini can be given a film or a PDF of up to 20 MB, and its allowance is shown.
+- The model you choose also holds for the small helpers Claude starts on its own.
+
+### Changed
+- The first start is one question instead of a welcome and a set of choices.
+- While the team works, the chat no longer repeats what stands beside it.
+- Mails, messages and posts from connected services now wait for you, even if you gave the team **Full access**.
+
 ## 9.0.1 (2026-12-27)
 
 Three repairs for long days with a big team.

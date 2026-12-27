@@ -102,3 +102,141 @@ export function collapseRepeats(text: string): string {
   }
   return t
 }
+
+/**
+ * What the microphone hears while somebody speaks and goes on speaking: the sound of the last while, and where in it
+ * somebody spoke. It can be parted at any moment that has gone by. Times are seconds since it began.
+ */
+export class Tape {
+  private chunks: { at: number; d: Float32Array }[] = []
+  /** Speech or not, for every 20 ms. */
+  private on: boolean[] = []
+  private level: number[] = []
+  private floor = 1
+  private total = 0
+  private sum = 0
+  private n = 0
+  private last = -1
+
+  push(d: Float32Array): void {
+    this.chunks.push({ at: this.total, d })
+    this.total += d.length
+    for (let i = 0; i < d.length; i++) {
+      this.sum += d[i] * d[i]
+      if (++this.n < FRAME) continue
+      const rms = Math.sqrt(this.sum / FRAME)
+      this.sum = 0
+      this.n = 0
+      // The same bar as the message box: well above the room's own noise, and a noisy room raises it only so far.
+      this.floor = Math.min(this.floor, Math.max(rms, 0.002))
+      this.level.push(rms)
+      this.on.push(rms > Math.min(0.06, Math.max(0.015, this.floor * 3)))
+      const f = this.on.length - 1
+      // One loud moment is a click of the mouse. Speech lasts.
+      if (f >= 2 && this.on[f] && this.on[f - 1] && this.on[f - 2]) this.last = f
+    }
+  }
+
+  heard(): number {
+    return this.total / RATE
+  }
+
+  /** How long ago somebody last spoke. */
+  quiet(): number {
+    return this.last < 0 ? Infinity : Math.max(0, this.heard() - ((this.last + 1) * FRAME) / RATE)
+  }
+
+  /** Whether anybody spoke between two moments. */
+  spoke(from: number, to = this.heard()): boolean {
+    let run = 0
+    const end = Math.min(this.on.length, Math.floor((to * RATE) / FRAME))
+    for (let f = Math.max(0, Math.ceil((from * RATE) / FRAME)); f < end; f++) {
+      run = this.on[f] ? run + 1 : 0
+      if (run >= 3) return true
+    }
+    return false
+  }
+
+  /** For how many seconds somebody spoke between two moments, the pauses between the words left out. */
+  voiced(from: number, to = this.heard()): number {
+    let n = 0
+    const end = Math.min(this.on.length, Math.floor((to * RATE) / FRAME))
+    for (let f = Math.max(0, Math.ceil((from * RATE) / FRAME)); f < end; f++) if (this.on[f]) n++
+    return (n * FRAME) / RATE
+  }
+
+  /**
+   * Where to part what was said around a moment, so that no word is cut in two: people begin to say "this one" as the
+   * hand goes there, or end a sentence as it leaves. In a pause at that moment, there; else in the nearest pause
+   * around it, a long one before a short one; in speech without any, at its quietest place.
+   */
+  part(at: number, back = 0.9, ahead = 0.35): number {
+    const per = RATE / FRAME
+    const here = Math.round(at * per)
+    const from = Math.max(0, Math.round((at - back) * per))
+    const to = Math.min(this.on.length - 1, Math.round((at + ahead) * per))
+    if (here >= this.on.length || !this.on[here]) {
+      let a = here
+      let b = here
+      while (a > 0 && !this.on[a - 1]) a--
+      while (b < this.on.length && !this.on[b]) b++
+      if (b - a >= GAP) return at
+    }
+    let best = -1
+    let least = Infinity
+    for (let f = from; f <= to; f++) {
+      if (this.on[f]) continue
+      let end = f
+      while (end < this.on.length && !this.on[end]) end++
+      let start = f
+      while (start > 0 && !this.on[start - 1]) start--
+      const len = end - start
+      if (len >= GAP) {
+        const far = end <= here ? here - end : start > here ? start - here : 0
+        const cost = far - 0.7 * Math.min(len, 0.6 * per)
+        if (cost < least) {
+          least = cost
+          // Close to the words that belong together: just before the later ones, just after the earlier ones.
+          best = end <= here ? Math.max(start + 2, end - 6) : Math.min(end - 2, start + 6)
+        }
+      }
+      f = end
+    }
+    if (best >= 0) return best / per
+    let quiet = Infinity
+    // Close by when a hand went down; anywhere in the range when only the length of it all asks for a cut.
+    const near = Math.round(0.25 * per)
+    const a = back > 1 ? from : Math.max(0, here - near)
+    const b = back > 1 ? to : Math.min(to, here + near)
+    for (let f = a; f + 2 <= b; f++) {
+      const s = this.level[f] + this.level[f + 1] + this.level[f + 2]
+      if (s < quiet) {
+        quiet = s
+        best = f + 1
+      }
+    }
+    return best >= 0 ? best / per : Math.min(at, this.heard())
+  }
+
+  /** A copy of the sound between two moments. */
+  piece(from: number, to: number): Float32Array {
+    const a = Math.max(this.chunks[0]?.at ?? 0, Math.round(from * RATE))
+    const b = Math.min(this.total, Math.round(to * RATE))
+    const out = new Float32Array(Math.max(0, b - a))
+    for (const c of this.chunks) {
+      const s = Math.max(a, c.at)
+      const e = Math.min(b, c.at + c.d.length)
+      if (e > s) out.set(c.d.subarray(s - c.at, e - c.at), s - a)
+    }
+    return out
+  }
+
+  /** The sound before this moment is not needed any more. */
+  forget(before: number): void {
+    const a = before * RATE
+    while (this.chunks.length && this.chunks[0].at + this.chunks[0].d.length <= a) this.chunks.shift()
+  }
+}
+
+/** A gap between words that is long enough to part them in it: 0.16 s. */
+const GAP = 8

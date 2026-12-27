@@ -1,6 +1,7 @@
 import { memo, startTransition, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent } from 'react'
 import { History } from 'lucide-react'
 import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
+import { waitShort } from '@shared/standing'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '@shared/budget'
@@ -95,6 +96,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
   const { need } = stands
   // A reply that came while you were elsewhere: marked until you open the chat.
   const unread = !active && !!stands.unread
+  const wait = chat.standing?.wait
   const openChat = useStore((s) => s.openChat)
   const setModal = useStore((s) => s.setModal)
   const run = useStore((s) => s.run)
@@ -103,7 +105,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
   const [renaming, setRenaming] = useState(false)
   const title = useRef<HTMLButtonElement>(null)
   const auto = goalOpen(chat.goal) || liveLoops(chat.loops).length > 0 || !!chat.ultra
-  const line = short && !need && !live.length && !renaming
+  const line = short && !need && !wait && !live.length && !renaming
 
   const save = (title: string): void => {
     setRenaming(false)
@@ -194,6 +196,8 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
               <span className={cn('flex items-center', live.length === 0 && 'transition-opacity group-focus-within/chat:opacity-0 group-hover/chat:opacity-0 group-has-[[data-state=open]]/chat:opacity-0')}>
                 {need ? (
                   <span data-says="needs" className={cn('tabular font-medium', stands.bad ? 'text-bad' : 'text-warn')} title={stands.says}>{need}</span>
+                ) : wait && !line ? (
+                  <span data-says="waits" className="tabular text-ink-2" title={wait.says}>{waitShort(wait, Date.now())}</span>
                 ) : unread && !line ? (
                   <span data-says="new" className="font-medium text-link">New reply</span>
                 ) : auto ? (

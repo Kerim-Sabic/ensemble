@@ -1,3 +1,4 @@
+import { withoutChosen } from '@shared/decide'
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -293,7 +294,7 @@ const Part = memo(function Part({ text, parts, writing }: { text: string; parts:
 })
 
 export const Markdown = memo(function Markdown({
-  text,
+  text: raw,
   compact,
   className,
   onNote,
@@ -316,6 +317,8 @@ export const Markdown = memo(function Markdown({
   /** The message this text is. What a person answers in it is kept under that, so the same question asked again starts fresh. */
   msg?: string
 }) {
+  // The list of what an agent chose is shown by the app, not as code while it is being written.
+  const text = streaming ? withoutChosen(raw) : raw
   const parts = useMemo<Components>(() => {
     if (!onNote) return components
     return {

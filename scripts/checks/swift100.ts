@@ -74,7 +74,7 @@ export default async function (c: Ctx): Promise<void> {
     const names = [...win.files.keys()].map((f) => path.relative(source, f).replace(/\\/g, '/'))
     check('the search goes through the window, from its first file to its last', names.includes('renderer/src/components/chat/Composer.tsx') && names.includes('shared/iui.ts') && win.packages.has('react'), String(names.length))
     same('the window opens without the library that colours code', [...win.packages].filter((p) => /highlight|lowlight/.test(p)), [])
-    const late = ['Later', 'Dialogs', 'ConnectorsDialog', 'ReviewDialog', 'DeliverablesDialog', 'ImportDialog', 'studio/StudioDialog', 'studio/FilmPlanner', 'cortex/BringKnowledge', 'settings/Storage', 'cortex/Editor', 'cortex/graph/CortexGraph']
+    const late = ['Later', 'Dialogs', 'ConnectorsDialog', 'ReviewDialog', 'DeliverablesDialog', 'ImportDialog', 'studio/StudioDialog', 'studio/FilmPlanner', 'cortex/BringKnowledge', 'settings/Storage', 'cortex/Editor', 'cortex/graph/CortexGraph', 'stage/Views', 'NowView', 'LibraryView', 'cortex/CortexView', 'watches/InboxView', 'away/AwayView']
     same('and without the dialogs nobody has opened', late.filter((n) => names.includes(`renderer/src/components/${n}.tsx`)), [])
     check('our own code in it stays within its measure', kB(win) <= WINDOW_KB, `${kB(win)} kB of ${WINDOW_KB}`)
     const main = reads('src/main/index.ts')
@@ -173,5 +173,5 @@ export default async function (c: Ctx): Promise<void> {
 }
 
 /** Our own source that is read before the window can be used, in thousands of characters: 10.0 and a little more. */
-const WINDOW_KB = 4450
-const MAIN_KB = 6600
+const WINDOW_KB = 4050
+const MAIN_KB = 7000

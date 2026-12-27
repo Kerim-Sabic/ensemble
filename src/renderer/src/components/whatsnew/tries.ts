@@ -1,8 +1,9 @@
 // The tour's chapters in words, and what the button of each one does. Plain rules, checked in scripts/checks/tour90.ts.
+// (The files keep their 9.0 names; the chapters are those of the version in shared/changelog.ts, TOUR.)
 import type { Item } from '@shared/types'
 import type { Shown } from '@shared/preview'
 
-export type ChapterId = 'watch' | 'point' | 'card' | 'side' | 'undo' | 'quick' | 'less'
+export type ChapterId = 'grow' | 'proven' | 'undo' | 'out' | 'room'
 
 export interface Chapter {
   id: ChapterId
@@ -12,21 +13,15 @@ export interface Chapter {
   scene: string
 }
 
+// Still open, a chapter each if one is stronger than what is here: handing a job over for the night, point and talk,
+// two people on one project, keeping a job as a button.
 export const CHAPTERS: Chapter[] = [
-  { id: 'watch', title: 'Watch it work', text: 'Code appears beside your chat as it is written. Drag the line back to any earlier moment.', scene: 'A page is written line by line beside the chat. Then the line is dragged back, and the page is as it was at that moment.' },
-  { id: 'point', title: 'Point at what to change', text: 'Click it on the page and say how. Try a colour or a size first, right there.', scene: 'A button on a page is clicked, a small box takes the words, and the button turns green at once.' },
-  { id: 'card', title: 'One card when it is done', text: 'What was made, what was tested, and what nobody has verified yet, with the next step beside it.', scene: 'Under the answer a card shows the page that was made, that the tests passed, and one thing not verified with a button to fix it.' },
-  { id: 'side', title: 'Ask on the side', text: 'Alt+Enter asks a question while the team goes on with its work.', scene: 'A question is asked and answered in a small sheet, while code goes on being written behind it.' },
-  { id: 'undo', title: 'Go back to when it was good', text: 'The line under the result holds every moment. Go to one, look, and bring everything back to it.', scene: 'A page was made dark. On the line under it the moment before is picked, and with Go back the page is light again.' },
-  { id: 'quick', title: 'Ask from any program', text: 'Alt+Shift+Space opens a small bar over whatever you are doing.', scene: 'Over a letter in another program a small bar opens, takes a question and answers it.' },
-  { id: 'less', title: 'Less waiting', text: 'Agents start with the files your request is most likely about, and a finished report is read at once.', scene: 'An agent starts with three files. Its report is read as soon as it is finished. A message reaches a ChatGPT agent in 0.05 seconds instead of 0.57 in a local test.' },
+  { id: 'grow', title: 'Watch it take shape', text: 'The page opens beside your chat as soon as there is a first version, and gets better in place.', scene: 'Beside a chat an order page appears part by part: its heading, its breads, then the total and the button.' },
+  { id: 'proven', title: 'Repaired before it is done', text: 'A failed test sends the team back by itself. If it cannot be put right, you hear what is missing.', scene: 'A test fails. The team goes back to it without being asked, all tests pass, and only then the work is called done.' },
+  { id: 'undo', title: 'One line takes you back', text: 'The line under the result holds every moment. Go to one, look, and bring everything back to it.', scene: 'A page was made dark. On the line under it the moment before is picked, and with Go back the page is light again.' },
+  { id: 'out', title: 'Sent when you press', text: 'A mail or a message from a connected service waits in Going out, exactly as it will leave.', scene: 'A mail the team wrote waits in a tray with its receiver and its words. It leaves when Let it send this is pressed.' },
+  { id: 'room', title: 'Room on a full drive', text: 'Ensemble clears its own leftovers so the work goes on. Your own files stay until you say so.', scene: 'A drive is nearly full. Ensemble removes its own finished copies, the bar shrinks, and the work goes on.' },
 ]
-
-/** The sentence under the heading, with the keys of this computer and whether the bar's key is on. */
-export function textOf(c: Chapter, on: { mac: boolean; quickKey: boolean }): string {
-  const text = c.id === 'quick' && !on.quickKey ? 'A small bar opens over whatever you are doing. Its key is off: turn on Ask from anywhere in Settings.' : c.text
-  return on.mac ? text.replace(/\bAlt\b/g, 'Option') : text
-}
 
 export interface Place { chatId: string; accountId: string; itemId: string }
 
@@ -34,10 +29,6 @@ export interface Place { chatId: string; accountId: string; itemId: string }
 export interface Facts {
   /** Still being looked up. */
   looking: boolean
-  /** The chat a question on the side would be about: the open one, or else the newest. */
-  chat?: string
-  /** The newest chat somebody worked in. */
-  work?: string
   page?: { chatId: string; shownId: string; title: string }
   /** The newest finished answer. */
   done?: Place
@@ -48,11 +39,10 @@ export interface Facts {
 }
 
 export type Act =
-  | { kind: 'live'; chatId: string }
-  | { kind: 'point'; chatId: string; shownId: string }
+  | { kind: 'page'; chatId: string; shownId: string }
   | { kind: 'reveal'; at: Place }
-  | { kind: 'side'; chatId: string }
-  | { kind: 'quick' }
+  | { kind: 'out' }
+  | { kind: 'room' }
 
 /** A button and what it does, or plain words on what will make it appear, or nothing. */
 export type Try = { label: string; act: Act } | { hint: string } | null
@@ -60,20 +50,16 @@ export type Try = { label: string; act: Act } | { hint: string } | null
 export function tryOf(id: ChapterId, f: Facts): Try {
   const or = (hint: string): Try => (f.looking ? null : { hint })
   switch (id) {
-    case 'watch':
-      return f.work ? { label: 'Watch your newest work', act: { kind: 'live', chatId: f.work } } : or('You can try this once an agent has worked on something.')
-    case 'point':
-      return f.page ? { label: 'Point at your newest page', act: { kind: 'point', chatId: f.page.chatId, shownId: f.page.shownId } } : or('You can try this once your team has made a page.')
-    case 'card':
+    case 'grow':
+      return f.page ? { label: 'Show my newest page', act: { kind: 'page', chatId: f.page.chatId, shownId: f.page.shownId } } : or('You can try this once your team has made a page.')
+    case 'proven':
       return f.done ? { label: 'Show my newest answer', act: { kind: 'reveal', at: f.done } } : or('You will see it under the first piece of work.')
-    case 'side':
-      return f.chat ? { label: 'Ask on the side', act: { kind: 'side', chatId: f.chat } } : or('You can try this once you have a chat.')
     case 'undo':
-      return f.undo ? { label: 'Show me where', act: { kind: 'reveal', at: f.undo } } : or(f.noUndo ? 'It is off. Turn on Keep a way back in Settings.' : 'It appears under an answer that changed files in the chat’s folder.')
-    case 'quick':
-      return { label: 'Open the bar', act: { kind: 'quick' } }
-    case 'less':
-      return null
+      return f.undo ? { label: 'Show me where', act: { kind: 'reveal', at: f.undo } } : or(f.noUndo ? 'It is off. Turn on Keep a way back in Settings.' : 'It appears under a result once files in the chat’s folder changed.')
+    case 'out':
+      return { label: 'Open Going out', act: { kind: 'out' } }
+    case 'room':
+      return { label: 'Open On this computer', act: { kind: 'room' } }
   }
 }
 
@@ -84,7 +70,6 @@ export interface ChatFacts { id: string; lead?: string; rows: Record<string, Ite
 /** What one chat adds. Asked from the newest chat to the oldest, so what is already known stays. */
 export function addChat(f: Facts, c: ChatFacts): Facts {
   const out = { ...f }
-  if (!out.work && Object.values(c.rows).some((rows) => rows.some((r) => r.kind === 'tool'))) out.work = c.id
   // Something an agent showed on purpose before something the app only found.
   const pages = (c.shown || []).filter((s) => s.kind === 'page' || s.kind === 'app')
   const page = pages.find((s) => s.from === 'shown') || pages[0]
@@ -104,6 +89,6 @@ export function addChat(f: Facts, c: ChatFacts): Facts {
   return out
 }
 
-export const complete = (f: Facts): boolean => !!(f.work && f.page && f.done && f.undo)
+export const complete = (f: Facts): boolean => !!(f.page && f.done && f.undo)
 /** The chapter after a key or a button; it stops at both ends. */
 export const stepTo = (at: number, by: 1 | -1): number => Math.max(0, Math.min(CHAPTERS.length - 1, at + by))

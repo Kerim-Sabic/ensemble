@@ -22,7 +22,8 @@ import { GithubStarter } from '../github/FromGithub'
 import { JoinStarter } from '../rooms/Rooms'
 import { LabelIcon, Tile, useScene } from '../live/AgentWindow'
 import { TimeLeft } from '../live/TimeLeft'
-import { PaceLeft } from '../pace/PaceLeft'
+import { useStanding } from '@/lib/standing'
+import { farShort, farWords } from '@shared/standing'
 import '../live/live.css'
 import { WhereLine } from '../chat/composer/Where'
 import { DraftFolder } from './FolderPicker'
@@ -31,6 +32,7 @@ import { firstSteps, firstTime, MOST, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
 import { firstSentence, heldUp, sayNow } from './say'
+import { HomeButtons } from '../buttons/HomeButtons'
 import { frontOf } from './front'
 import { About, Also, Lead } from './Lead'
 import { useThing, useThings } from './things'
@@ -175,19 +177,6 @@ function NeedsPart({ wants, show, front }: { wants: Want[]; show: number; front?
 
 // ───────────── what is being worked on ─────────────
 
-/** The steps of the plan under way as "done|all|the step under way", or nothing. Read from the last request on. */
-function planLine(items: Item[]): string {
-  let from = Math.max(0, items.length - 800)
-  for (let i = items.length - 1; i >= from; i--) {
-    const it = items[i]
-    if (it.kind === 'user' && !it.steered && !it.queued && !it.withdrawn) from = i
-  }
-  const plan = planFrom(items.slice(from))
-  if (plan.length < 2) return ''
-  const now = plan.find((s) => s.status === 'in_progress')
-  return `${plan.filter((s) => s.status === 'completed').length}|${plan.length}|${now ? now.active || now.text : ''}`
-}
-
 type Words = Extract<Scene, { kind: 'words' | 'note' }>
 
 /** What was said, in its first sentence. Once that is whole nothing here listens to the words that follow. */
@@ -231,12 +220,11 @@ const WorkCard = memo(function WorkCard({ chat, live }: { chat: Chat; live: Acco
   useEffect(() => {
     void useStore.getState().ensureLoaded(chat.id).catch(() => undefined)
   }, [chat.id])
-  const leadKey = lead ? agentKey(chat.id, lead.id) : ''
-  const plan = useLazyStore((s) => planLine(s.items[leadKey] ?? NO_ITEMS), leadKey)
+  const standing = useStanding(chat.id)
+  const far = standing?.far
   // Whose window: someone the lead handed work to when there is one (the lead mostly waits for them), otherwise the lead.
   const shown = live.find((a) => a.id !== lead?.id) || live[0]
   const task = useStore((s) => s.tasks[chat.id]?.find((t) => t.to === shown.id && t.status === 'running')?.title)
-  const [done, total, now] = plan ? plan.split('|') : []
   const who = live.length === 1 ? live[0].name : live.length === 2 ? `${live[0].name} and ${live[1].name}` : `${live[0].name}, ${live[1].name} and ${live.length - 2} more`
   const pick = useCallback((id: string) => void open(chat.id, id), [open, chat.id])
   return (
@@ -253,17 +241,18 @@ const WorkCard = memo(function WorkCard({ chat, live }: { chat: Chat; live: Acco
       </button>
       <WorkWindow chatId={chat.id} account={shown} lead={shown.id === lead?.id} task={task} cwd={chat.cwd} onPick={pick} />
       <div className="home-work-foot">
-        {total ? (
-          <span className="home-progress" title={now || undefined}>
-            <span className="home-track" aria-hidden><i style={{ width: `${(100 * Number(done)) / Math.max(1, Number(total))}%` }} /></span>
-            <span className="tabular shrink-0">{done} of {total} steps</span>
-            {now && <span className="min-w-0 truncate text-ink-4">{now}</span>}
+        {standing?.wait ? (
+          <span className="min-w-0 truncate" title={standing.wait.says}>{standing.wait.says}</span>
+        ) : far ? (
+          <span className="home-progress" title={farWords(far)}>
+            <span className="home-track" aria-hidden><i style={{ width: `${(100 * far.done) / far.total}%` }} /></span>
+            <span className="tabular shrink-0">{farShort(far)}</span>
+            {far.now && <span className="min-w-0 truncate text-ink-4">{far.now}</span>}
           </span>
         ) : (
           <span className="min-w-0 truncate">{folderLabel(chat.cwd, home)}</span>
         )}
-        {/* The time the person gave, or else about how long is left: never both. */}
-        <span className="ml-auto shrink-0"><TimeLeft chatId={chat.id} /><PaceLeft chatId={chat.id} /></span>
+        <span className="ml-auto shrink-0"><TimeLeft chatId={chat.id} /></span>
       </div>
     </div>
   )
@@ -577,6 +566,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
                 <ArrowUpRight size={14} />
               </button>
             ))}</div>}
+            <HomeButtons cwd={cwd} />
           </div>
         )}
         {aside && (
@@ -584,6 +574,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
             {beside.length > 0 && <NeedsPart wants={beside} show={3} front />}
             {working.length > 0 && <WorkPart chats={working} live={live} show={2} />}
             {settled && nexts.length > 0 && <NextPart steps={nexts} show={beside.length || working.length ? 1 : 2} where="" onDismiss={dismiss} />}
+            {!top.lead && !elsewhere.length && <HomeButtons cwd={cwd} />}
           </div>
         )}
       </div>
@@ -592,14 +583,14 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
   if (two) {
     return (
       <>
-        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}{part.next}</>}</div>
+        <div className="home-parts home-main" data-settled={settled || undefined}>{ways || <>{part.needs}<HomeButtons cwd={cwd} />{part.next}</>}</div>
         <div className="home-parts home-side" role="complementary" aria-label="At work and finished">{part.work}{part.done}</div>
       </>
     )
   }
   if (ways) return <div className="home-parts">{ways}</div>
-  if (!page.length && !elsewhere.length) return null
-  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}{part.next}{part.done}</div>
+  if (!page.length && !elsewhere.length) return <HomeButtons cwd={cwd} />
+  return <div className="home-parts" data-settled={settled || undefined}>{part.needs}{part.work}<HomeButtons cwd={cwd} />{part.next}{part.done}</div>
 }
 
 /** Whether the start page opens on what was made: from the first chat on. Before that it shows the ways to start. */

@@ -10,6 +10,7 @@ import { Along } from '../iui/Along'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { startsMessage } from '@shared/details'
+import { Typed } from '@shared/decide'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { shareable, soundFile, wholeFile, type SoundReach } from '@shared/media'
 import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
@@ -25,7 +26,8 @@ import { AskAside, WhenMenu } from './composer/When'
 import { outWords } from './composer/out'
 import { offersSide, workGoesOn } from './composer/side'
 import { WhereLine } from './composer/Where'
-import { TightLine, UsualTime, useUsual } from './composer/Usual'
+import { RoomLine } from './composer/Room'
+import { TightLine, useUsual } from './composer/Usual'
 import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, LIST_ID, optionId, type Popup } from './composer/Popup'
@@ -171,6 +173,9 @@ export function Composer() {
   const hasGoal = useStore((s) => goalOpen(s.chats.find((c) => c.id === s.chatId)?.goal))
   const chatUltra = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.ultra)
   const chatPace = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.pace ?? null)
+  const chatDecides = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.youDecide)
+  /** What in the box was typed, and what came from somewhere else: only their own words can say "you decide". */
+  const typed = useRef(new Typed())
   const speeds = useSpeeds()
   const storeUltra = useStore((s) => s.setUltra)
   const settings = useStore((s) => s.settings)
@@ -512,7 +517,11 @@ export function Composer() {
           name === 'goal' ? { ...x, kind: 'goal' } : name === 'loop' ? { ...x, kind: 'loop', every: pace ?? x.every } : { ...x, mode: name as WorkMode },
         )
         setText('')
-      } else setText(seed)
+      } else {
+        // A starter is the app's own words. A message taken back from the queue was heard when it was sent.
+        typed.current.add(seed)
+        setText(seed)
+      }
       setUndo(null)
       focusEnd()
     }
@@ -521,6 +530,7 @@ export function Composer() {
       const data = (e as CustomEvent<{ chatId: string | null; text: string; file?: Attachment }>).detail
       if (data.chatId !== chatId || e.defaultPrevented) return
       e.preventDefault()
+      typed.current.add(data.text)
       setText(prev => prev ? prev + '\n\n' + data.text : data.text)
       const file = data.file
       if (file) setAttachments(files => [...files.filter(f => f.path !== file.path), file])
@@ -698,6 +708,8 @@ export function Composer() {
     }
     // An answer taken from the side goes along, after the person's own words. A command keeps it for the next message.
     const answer = taken && !commandOf(body) ? taken : undefined
+    // Improved by a model, it is what they wrote before that which counts as theirs.
+    const sentBody = body
     if (answer) body = tellText(answer, body)
     // Messages moved here from another chat arrive with this one; until it is saved there, they still count as a draft.
     const moves = drafts.get(slot)?.moves
@@ -718,7 +730,7 @@ export function Composer() {
     setRecalled(false)
     if (!chatId && extras.ultra) opts.ultra = true
     // The speed belongs to the chat this message starts, and the time to the message itself.
-    const more: SendOptions = { ...(!chatId && extras.pace ? { pace: extras.pace } : {}), ...(extras.readyIn ? { readyIn: extras.readyIn } : {}) }
+    const more: SendOptions = { ...(!chatId && extras.pace ? { pace: extras.pace } : {}), ...(extras.readyIn ? { readyIn: extras.readyIn } : {}), ...(!chatId && extras.youDecide ? { youDecide: true } : {}), typed: typed.current.words(undo ?? sentBody) }
     // The agent is at work: plain words reach the work under way, unless they were asked to wait.
     if (steerable && !soundWaits && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
       opts.steer = true
@@ -1483,6 +1495,7 @@ export function Composer() {
             aria-activedescendant={popup && count ? optionId(index) : undefined}
             onSelect={(e) => look(e.currentTarget)}
             onChange={(e) => {
+              typed.current.changed(text, e.target.value, (e.nativeEvent as InputEvent).inputType)
               setText(e.target.value)
               setAt(0)
               look(e.target)
@@ -1571,6 +1584,7 @@ export function Composer() {
           )}
         </div>
         <TightLine guess={usual} readyIn={extras.readyIn} />
+        <RoomLine text={text} way={ultra && extras.mode === 'chat' ? 'ultra' : extras.mode} chatId={chatId} to={focusId ?? leadId} off={working > 0 || enhancing} />
         <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
           <AddMenu
             onFiles={() => void api.pickFiles().then(attach)}
@@ -1619,12 +1633,17 @@ export function Composer() {
             speeds={speeds}
             pace={chatId ? chatPace : extras.pace}
             onPace={setPace}
+            decides={chatId ? chatDecides : !!extras.youDecide}
+            onDecides={(on) => {
+              if (chatId) void run(api.setYouDecide(chatId, on))
+              else patch({ youDecide: on })
+            }}
+            fresh={!chatId}
             readyIn={extras.readyIn}
             onReadyIn={(readyIn) => patch({ readyIn })}
           />
           </span>
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
-          <UsualTime guess={usual} readyIn={extras.readyIn} />
 
           {/* One model, chosen for this message: which one is what the choice is about. */}
           {ownModel && target && <ModelPill account={target} strongest={strongest} />}

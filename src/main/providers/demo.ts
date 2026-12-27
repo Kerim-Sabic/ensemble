@@ -1,12 +1,14 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { decideIntent } from '@shared/decide'
 import type { ChangedFile, FolderChanges, PermissionLevel, RewindPreview } from '@shared/types'
 import { DONE_WHEN } from '@shared/github'
 import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
+import { firstPage as firstWeek, isWeekly, layWeeks, wantsButton, weeklySteps } from './demo-button'
 import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
 import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
@@ -334,7 +336,7 @@ export class DemoRuntime implements AgentRuntime {
         }
         await this.think(`A new message from you while I was working: "${said.slice(0, 120)}". Changing course.`, 500)
         const just = /just say\s+["“]?([^"”\n]+?)["”]?\s*$/i.exec(said)?.[1]
-        const reply = just ? just.trim() : `Got your message while I was working, so I changed course: ${said}`
+        const reply = just ? just.trim() : `Got your message while I was working, so I changed course: ${said.replace(/<away>[\s\S]*?<\/away>\s*/g, '').trim() || 'I finish this without you.'}`
         await this.say(reply)
         if (!this.steerIn.length) return reply
       } catch (e) {
@@ -506,6 +508,24 @@ export class DemoRuntime implements AgentRuntime {
     return text
   }
 
+  /** A job that comes back: the week's page, really worked out from the file. */
+  private async weekly(): Promise<string> {
+    const cwd = this.o.cwd
+    if (!fs.existsSync(path.join(cwd, 'sales'))) layWeeks(cwd)
+    await this.think('Reading the week first.', 500)
+    await this.tool('Read', { file_path: path.join(cwd, 'sales/2026-w48.csv') }, '126 rows: date, shop, article, pieces, unit_price', 400)
+    const page = firstWeek(cwd)
+    await this.tool('Write', { file_path: page.path, content: page.html }, 'File written.', 900, false, () => fs.writeFileSync(page.path, page.html))
+    return this.said('The page for week 48 is ready to print: **weekly-w48.html**. It has the total, each day, each shop and the best sellers.')
+  }
+
+  /** The saved steps of that job, through the same tool as a real agent. The app then really runs them. */
+  private async handsOver(): Promise<string> {
+    await this.think('What changes next time is the file. The rest can be saved.', 600)
+    const answer = await this.call('keep_button', weeklySteps() as unknown as Record<string, unknown>)
+    return this.said(/kept/.test(answer) ? 'Kept.' : answer)
+  }
+
   private async call(name: string, args: Record<string, unknown>): Promise<string> {
     // A stopped turn hands out nothing more and starts no more agents.
     if (this.stopped) throw new Stopped()
@@ -623,7 +643,9 @@ export class DemoRuntime implements AgentRuntime {
             'Next, compare the first reveal, camera moves and sound cues against a typical upload. ' +
             'This demo used invented counts. No channel was opened, no footage was watched and no skill was saved.'
           )
-        } else if (this.isLead) last = await this.leadTurn(input)
+        } else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
+        else if (this.isLead && isWeekly(input.text)) last = await this.weekly()
+        else if (this.isLead) last = await this.leadTurn(input)
         else {
           last = await this.memberTurn(input)
           edited = this.wrote
@@ -782,6 +804,18 @@ export class DemoRuntime implements AgentRuntime {
       }
     }
     return this.said('All 60 pages have the right headings. `npm test` passes.')
+  }
+
+  /** "You decide": it asks as it would any other day, the app answers, and the reply ends with what was chosen. */
+  private async choosing(): Promise<string> {
+    const ask = (question: string, options: { label: string; description?: string }[]): Promise<unknown> => this.o.host.askQuestion([{ question, options }], new AbortController().signal)
+    await this.think('An opening page for the Northwind café. The look comes first, then the words, then a check.', 700)
+    await ask('Which look should the page have?', [{ label: 'Warm paper', description: 'Recommended. Fits the photos in the folder.' }, { label: 'Dark roast', description: 'Black with one amber line.' }])
+    await this.tool('Write', { file_path: 'opening.html', content: '<h1>Fresh from eight</h1>' }, 'Wrote opening.html', 900)
+    await ask('What comes first on the page?', [{ label: 'Opening hours' }, { label: 'The menu' }])
+    await this.tool('Bash', { command: 'npm run build', description: 'Build the site' }, 'dist/ built in 2.1s', 700)
+    await this.o.host.askPermission({ toolName: 'Bash', title: '', input: { command: 'npm run deploy -- --prod', description: 'Deploy to production' }, canRemember: false, signal: new AbortController().signal })
+    return this.said('The opening page is built and checked at desktop and phone size. It is in `opening.html`. It is not on the live site yet.\n\n```chosen\nHeadline | “Fresh from eight” | says when you open\nPhotos | The three from the folder | no others were there\n```\n```left\nThe phone number on the page | the folder has two different ones\n```')
   }
 
   /** Everything is ready, and the last step reaches outside: asks for an OK and waits. */
@@ -1397,6 +1431,7 @@ export class DemoRuntime implements AgentRuntime {
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
+    if (input.origin.kind === 'human' && /opening page/i.test(input.text) && decideIntent(input.text) === 'on') return this.choosing()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.
     const asked = input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'assign_task') ? /(?:^|\n)ask a teammate to ([^\n]+?)\.?(?:\n|$)/i.exec(input.text)?.[1] : undefined
     if (asked) {

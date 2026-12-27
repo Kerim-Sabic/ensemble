@@ -15,7 +15,7 @@ import { PartialInput } from '@shared/partial-input'
 import { holdBack } from '../storage/hold'
 import { withTemp } from '../storage/temp'
 import { CommandOutput, tempRoots } from './claude-output'
-import { saverHooks } from '../saver/claude-hooks'
+import { restOwnNotes, saverHooks } from '../saver/claude-hooks'
 import { StepMeter } from '../saver/meter'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
@@ -255,7 +255,8 @@ export function askFirst(options: Options, before: NonNullable<RuntimeHost['befo
             const r = await before({ tool: input.tool_name, input: input.tool_input, cwd: input.cwd || cwd, ...(input.tool_name === 'Bash' ? { shell: 'sh' } : input.tool_name === 'PowerShell' ? { shell: 'ps' } : {}), signal })
             if (!r) return {}
             // The person has just said yes to exactly this step: the program does not ask them a second time.
-            return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: r.asked ? 'allow' : 'deny', permissionDecisionReason: r.asked ? 'The person allowed this step.' : r.no } }
+            const say = r.no !== undefined ? { permissionDecision: 'deny' as const, permissionDecisionReason: r.no } : r.asked ? { permissionDecision: 'allow' as const, permissionDecisionReason: 'The person allowed this step.' } : {}
+            return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...say, ...(r.tell ? { additionalContext: r.tell } : {}) } }
           },
         ],
       },
@@ -502,6 +503,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (!o.guard && !o.side && !o.jsonOnly && o.host.edited) tellTests(options, o.host.edited)
     if (!o.side && !o.jsonOnly && o.host.untilRoom) holdBack(options, o.host.untilRoom)
     if (!o.guard && !o.side && !o.jsonOnly && o.saver) saverHooks(options, o.saver, this.meter)
+    if (o.ownNotes) restOwnNotes(options)
     if (o.jsonOnly) {
       options.tools = []
       options.allowedTools = []
@@ -1260,6 +1262,8 @@ export async function askClaudeOnce(o: {
   effort?: 'low' | 'medium' | 'high'
   timeoutMs?: number
   signal?: AbortSignal
+  /** What it cost at list prices, when the program says. */
+  cost?(usd: number): void
 }): Promise<string> {
   // Ending the wait also ends the call, so a stalled one does not keep running and spending.
   const abort = new AbortController()
@@ -1271,7 +1275,8 @@ export async function askClaudeOnce(o: {
     prompt: o.prompt,
     options: {
       cwd: o.cwd,
-      env: claudeEnv(o.configDir),
+      // Asked once and never read again: written into the cache it would cost twice as much.
+      env: { ...claudeEnv(o.configDir), DISABLE_PROMPT_CACHING: '1' },
       model: o.model || 'haiku',
       systemPrompt: o.system,
       tools: [],
@@ -1290,7 +1295,9 @@ export async function askClaudeOnce(o: {
   const read = (async (): Promise<string> => {
     let out = ''
     for await (const m of q) {
-      if (m.type === 'result') out = onceResult(m)
+      if (m.type !== 'result') continue
+      if (m.total_cost_usd) o.cost?.(m.total_cost_usd)
+      out = onceResult(m)
     }
     return out
   })()

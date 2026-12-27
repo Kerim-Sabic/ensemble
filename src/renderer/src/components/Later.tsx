@@ -5,6 +5,7 @@ import type { ReactElement } from 'react'
 import { useStore } from '@/store'
 import { AccountSheet, AddAccountDialog } from './Accounts'
 import { BrowserSetupDialog } from './BrowserSetup'
+import { ButtonWindow } from './buttons/ButtonWindow'
 import { MoveDialog } from './chat/MoveMessage'
 import { HistoryDialog } from './chat/HistoryDialog'
 import { ConnectorsDialog } from './ConnectorsDialog'
@@ -38,6 +39,7 @@ export default function Later(): ReactElement | null {
       <CortexSearch />
       <CortexImportPage />
       <WatchEditor />
+      <ButtonWindow />
       <FolderDialog />
       <ConnectorsDialog />
       <BrowserSetupDialog />

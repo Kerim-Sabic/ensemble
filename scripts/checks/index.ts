@@ -2,7 +2,10 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
+import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
 import details10 from './details10'
+import codexsave100 from './codexsave100'
+import known100 from './known100'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -20,6 +23,8 @@ import routing from './routing'
 import trace from './trace'
 import remote from './remote'
 import rooms from './rooms'
+import { duoApart, duoBeside, duoClashes, duoCutGiving, duoCutHalf, duoCutTaking, duoJoinCut, duoLine, duoPieces, duoTogether } from './duo10'
+import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
 import platform from './platform'
 import voice, { voiceModels } from './voice'
 import orchestration703 from './orchestration703'
@@ -58,6 +63,7 @@ import stage90 from './stage90'
 import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
+import point10 from './point10'
 import look90 from './look90'
 import phone10 from './phone10'
 import thing10 from './thing10'
@@ -164,6 +170,7 @@ import keep82 from './keep82'
 import light10 from './light10'
 import elsewhere10 from './elsewhere10'
 import clock901 from './clock901'
+import honest10 from './honest10'
 import light90 from './light90'
 import disk901 from './disk901'
 import home90 from './home90'
@@ -173,7 +180,12 @@ import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
 import engine10 from './engine10'
-import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
+import join10 from './join10'
+import lead10 from './lead10'
+import night10 from './night10'
+import decide10 from './decide10'
+import away10 from './away10'
+import { closed as runnerClosed, commands as runnerCommands, inApp as runnerInApp, kills as runnerKills, limits as runnerLimits, restarts as runnerRestarts, rules as runnerRules } from './runner10'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -195,6 +207,24 @@ export const CHECKS: [string, Checks][] = [
   ['execution trace and evidence', trace],
   ['phone and remote access', remote],
   ['shared projects', rooms],
+  ['duo10 one code', duoTogether],
+  ['duo10 finished pieces', duoPieces],
+  ['duo10 beside ordinary Git', duoBeside],
+  ['duo10 apart and clashing', duoApart],
+  ['duo10 other clashes', duoClashes],
+  ['duo10 line cut', duoLine],
+  ['duo10 cut off giving', duoCutGiving],
+  ['duo10 cut off taking', duoCutTaking],
+  ['duo10 cut off half written', duoCutHalf],
+  ['duo10 joining cut off', duoJoinCut],
+  ['duo10 wrong codes', duoCodes],
+  ['duo10 hostile pieces', duoAttack],
+  ['duo10 hostile words', duoWords],
+  ['duo10 linked folders', duoLinks],
+  ['duo10 lying remote', duoNames],
+  ['duo10 somebody removed', duoRemoved],
+  ['duo10 leaving and ending', duoEnds],
+  ['duo10 without a remote', duoWithout],
   ['platforms and distribution', platform],
   ['voice', voice],
   ['model and account orchestration', orchestration703],
@@ -285,6 +315,7 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
+  ['pointing and talking: twenty spoken changes, late words, corrections and one microphone (point10)', point10],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
@@ -356,7 +387,7 @@ export const CHECKS: [string, Checks][] = [
   ['Cleaning up old work copies, back again: staged work, a cut-off return, the same answer twice, a renamed project', backAgain],
   ['away85: while you were away, and a message moved to another chat', away85],
   ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
-  ['pace90: how long it usually takes and about how much is left: what is kept, the estimate, the words', pace90],
+  ['pace90: how long such work usually took and when too little time was given', pace90],
   ['speed90: large libraries are read when they are needed, not before the window opens', speed90],
   ['side90: a question on the side knows the chat and leaves the work alone', side90],
   ['ask901: a question to a teammate is answered while they work and never holds anyone up', ask901],
@@ -369,21 +400,35 @@ export const CHECKS: [string, Checks][] = [
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
+  ['button100: the form, the numbers, the offer and the words', buttonRules],
+  ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
+  ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
   ['points100: a larger job is held to points that are proven', points100],
   ['repair100: a failed check repairs itself and done means proven', repair100],
   ['details10: the small things felt every day: typing lands in the box, one press answers, results drag out', details10],
+  ['known100: Claude Code’s own notes in the team’s memory, and what is known about a project', known100],
+  ['codexsave100: ChatGPT’s own program summarises earlier, and is handed back what matters (the real program, a scripted model)', codexsave100],
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
+  ['join10: many hands and one result', (c) => join10(c, 'twelve')],
+  ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
+  ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
+  ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
+  ['lead10: the right number of hands for a request', lead10],
+  ['decide10: “You decide” and nobody is asked anything', decide10],
+  ['away10: a job handed over and taken back in the morning', away10],
+  ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 commands: output and codes and one that never ends', runnerCommands],
   ['runner10 limits: heavy commands and agents wait for room', runnerLimits],
   ['runner10 kills: the app ended at every step of a start', runnerKills],
   ['runner10 restarts: ended or running or lost', runnerRestarts],
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
+  ['runner10 while closed: what ended is told once', runnerClosed],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
   ['storage10 agents: their commands’ temporary files have a place of their own and an end', storageAgents],
@@ -396,5 +441,6 @@ export const CHECKS: [string, Checks][] = [
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
+  ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
 ]

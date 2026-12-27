@@ -1,11 +1,10 @@
 // What the tour's buttons lead to. Nothing here sends anything: each one only opens a place that is already there.
 import { useEffect, useState } from 'react'
-import { agentKey, isGlobalView, leadOf, useStore } from '@/store'
+import { agentKey, leadOf, useStore } from '@/store'
 import { api } from '@/lib/util'
 import { revealItem } from '../chat/Transcript'
-import { openWork } from '../live/open'
+import { openSettingsAt } from '../settings/at'
 import { showThing } from '../result/engine'
-import { openSide } from '../side/thread'
 import { useStage } from '../stage/state'
 import { addChat, complete, type Act, type Facts } from './tries'
 
@@ -15,14 +14,13 @@ const LOOK = 6
 /** Looks up once, while the first scene plays, what there is to try things on. */
 export function useFacts(): Facts {
   const [facts, setFacts] = useState<Facts>(() => {
-    const s = useStore.getState()
-    return { looking: true, noUndo: s.settings.keepUndo === false, chat: s.chatId && !isGlobalView(s.view) ? s.chatId : s.chats[0]?.id }
+    return { looking: true, noUndo: useStore.getState().settings.keepUndo === false }
   })
   useEffect(() => {
     let on = true
     void (async () => {
       let f = facts
-      const { chats, chatId } = useStore.getState()
+      const { chats } = useStore.getState()
       for (const c of [...chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LOOK)) {
         const [result, undos] = await Promise.all([
           api.result(c.id).catch(() => undefined),
@@ -37,7 +35,7 @@ export function useFacts(): Facts {
         setFacts(f)
         if (complete(f)) break
       }
-      if (on) setFacts({ ...f, looking: false, chat: f.chat || chatId || undefined })
+      if (on) setFacts({ ...f, looking: false })
     })()
     return () => {
       on = false
@@ -55,22 +53,19 @@ const hold = (chatId: string): void => {
 }
 
 export async function go(act: Act): Promise<void> {
-  if (act.kind === 'quick') return void api.quickOpen()
   const s = useStore.getState()
+  if (act.kind === 'out') return s.setModal({ kind: 'outbox' })
+  if (act.kind === 'room') return openSettingsAt('On this computer')
   s.setModal(null)
   const chatId = act.kind === 'reveal' ? act.at.chatId : act.chatId
   await s.openChat(chatId, act.kind === 'reveal' ? act.at.accountId : undefined)
   // They went somewhere else while it was read.
   if (useStore.getState().chatId !== chatId) return
-  if (act.kind === 'live') {
+  if (act.kind === 'page') {
     hold(chatId)
-    openWork()
-  } else if (act.kind === 'point') {
-    hold(chatId)
-    showThing(chatId, act.shownId, { point: true })
+    showThing(chatId, act.shownId)
     useStore.getState().setView('result')
-  } else if (act.kind === 'side') openSide(chatId)
-  else {
+  } else {
     useStore.getState().showChat()
     revealItem(chatId, act.at.accountId, act.at.itemId)
   }
