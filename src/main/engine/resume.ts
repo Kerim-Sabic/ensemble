@@ -28,6 +28,8 @@ const DOOR = 2 * MIN
 const ALLOWED = 10 * MIN
 /** Nothing has to be going on for this long before a job is called ready. */
 const STILL = 1500
+/** A report is put in front of its reader again this often before the person is asked. */
+const TOLD = 3
 const LOOK = 5000
 /** Steps of work are noted at most this often. */
 const STEP = 30_000
@@ -72,6 +74,8 @@ export class Away implements AwayPart {
   private stuck = new Map<string, Waits>()
   /** When the person allowed something that had been left for them, by chat. */
   private allowed = new Map<string, number>()
+  /** How often in a row a report was put in front of its reader again without being read, by job. */
+  private told = new Map<string, number>()
   /** Finished steps since they were last noted, by chat. */
   private steps = new Map<string, { n: number; at: number }>()
   private settling = new Set<string>()
@@ -279,6 +283,19 @@ export class Away implements AwayPart {
     const goal = chat.goal
     const work = (): void => { this.still.delete(id); if (job.state === 'waiting') this.jobs.go(id, 'working', 'engine') }
     const wait = (w: Waits): void => { this.still.delete(id); this.wait(job, w) }
+    // Quiet for a moment, not between a report and its reader.
+    const quiet = (): boolean => {
+      const since = this.still.get(id)
+      if (since === undefined) {
+        this.still.set(id, Date.now())
+        const t = setTimeout(() => { if (this.timer) this.look(id) }, pace.wait(STILL) + 5)
+        t.unref?.()
+        return false
+      }
+      if (Date.now() - since < pace.wait(STILL)) return false
+      this.still.delete(id)
+      return true
+    }
 
     if (f.busy) return work()
     if (f.asks.length) return wait({ on: 'person', what: f.asks.some((a) => a.kind === 'question') ? 'Has a question for you.' : f.asks.some((a) => a.kind === 'signin') ? 'Needs you to sign in.' : 'Needs your OK.' })
@@ -290,6 +307,18 @@ export class Away implements AwayPart {
     const runs = this.engine.runs?.open(id) || 0
     if (runs || f.commands) return f.open || !runs ? work() : wait({ on: 'command', what: 'A command is still running.' })
     if (f.open || f.repairing || this.engine.runs?.owed?.(id)) return work()
+    // A part that is done and that nobody has read about comes before all else: no job is over with it, and no goal is judged.
+    if (!f.owed) this.told.delete(id)
+    else if (f.last !== 'error') {
+      if (job.state === 'waiting') this.jobs.go(id, 'working', 'engine')
+      if (!quiet()) return
+      const times = (this.told.get(id) || 0) + 1
+      this.told.set(id, times)
+      if (times <= TOLD) return this.host.tellOwed(chat)
+      this.told.delete(id)
+      this.stuck.set(id, { on: 'person', what: 'A part is finished, and its report could not be given to the team. Press Continue in the chat.' })
+      return this.later(id)
+    }
     if (goal?.status === 'active') return work()
     if (goal?.status === 'blocked' || goal?.status === 'paused') return wait({ on: 'person', what: goal.note || 'The goal waits for you.' })
     if (goal?.status === 'stopped' && goal.note && goal.note !== 'Stopped by you.' && (goal.endedAt || 0) > job.createdAt) return wait({ on: 'person', what: goal.note })
@@ -297,16 +326,7 @@ export class Away implements AwayPart {
     if (f.last === 'error') return wait({ on: 'person', what: f.error ? `The last reply failed: ${oneLine(f.error)}` : 'The last reply failed.', other: this.host.other(chat) })
     if (!f.last) return work()
 
-    // Quiet for a moment, not between a report and its reader.
-    const since = this.still.get(id)
-    if (since === undefined) {
-      this.still.set(id, Date.now())
-      const t = setTimeout(() => { if (this.timer) this.look(id) }, pace.wait(STILL) + 5)
-      t.unref?.()
-      return
-    }
-    if (Date.now() - since < pace.wait(STILL)) return
-    this.still.delete(id)
+    if (!quiet()) return
     // A report that came in just before the app ended is read before anything is called finished.
     if (f.unread && this.resumed.has(id)) return this.host.takeUp(chat)
     const r = this.jobs.go(id, 'ready', 'engine', { open: { tasks: 0, runs, repairs: f.repairing } })

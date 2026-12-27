@@ -203,6 +203,7 @@ import { findFinds, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import night10 from './night10'
+import owed10 from './owed10'
 import decide10 from './decide10'
 import decide10hands from './decide10-hands'
 import away10 from './away10'
@@ -477,6 +478,7 @@ export const CHECKS: [string, Checks][] = [
   ['later10 fence: what an agent on a wish may do', laterFence],
   ['later10 nights: a made-up clock and the app ends at every step', laterNights],
   ['later10 app: a wish from the list to Take it', laterApp],
+  ['owed10: a part of a job counts as done when its report was read', owed10],
   ...([0, 1, 2, 3].map((k) => [`night10 ${k + 1} of 4: a job of six hours through everything that can end it`, (c) => night10(c, k, 4)]) as [string, Checks][]),
   ['runner10 rules: who goes first and with which rights', runnerRules],
   ['runner10 sweeps: what a killed keeper left is found and nothing else', runnerSweeps],

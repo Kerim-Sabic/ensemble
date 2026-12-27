@@ -3,6 +3,9 @@
 // asks one question; teammates whose work stays on disk step by step. A fact that is checked is always taken from what the
 // programs were really given, never from what the app says about itself. Invented names and throwaway folders only.
 //   ENSEMBLE_NIGHTS=200 ENSEMBLE_ONLY="night10" node scripts/auto-test-fast.mjs     (ENSEMBLE_NIGHT=17: that one, told in full, into the file ENSEMBLE_NIGHT_LOG)
+//   To look for rare ones: ENSEMBLE_NIGHTS_FROM=1000 (new seeds), ENSEMBLE_NIGHT_SLOW=10 (a slow computer: late timers, a disk that
+//   stands still), ENSEMBLE_NIGHT_HARD=0.6 (so many of the crashes lose what was not on the disk yet), ENSEMBLE_NIGHT_DEATHS="crash,all empty"
+//   (only these), and ENSEMBLE_ONCE=on, so that a bad night is not tried again.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
