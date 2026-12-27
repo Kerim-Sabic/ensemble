@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 /** Every thread that is built beside the program (electron.vite.config.ts). */
-export const THREADS = ['cortex-worker', 'code-worker', 'docs-worker', 'find-worker', 'undo-worker', 'rehearse-worker', 'storage-worker', 'records-worker', 'stay-worker'] as const
+export const THREADS = ['cortex-worker', 'code-worker', 'docs-worker', 'find-worker', 'undo-worker', 'rehearse-worker', 'storage-worker', 'records-worker', 'stay-worker', 'differ-worker'] as const
 
 /**
  * The built thread of that name, beside this program, when it was built with one. What is read later (`await import`)
