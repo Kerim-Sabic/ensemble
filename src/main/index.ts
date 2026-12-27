@@ -1072,6 +1072,7 @@ function registerIpc(): void {
     forgetMemory: (id: string) => hub.forgetMemory(String(id)),
     undoMemory: (id: string) => hub.undoMemory(String(id)),
     decideMemory: (id: string, yes: boolean) => hub.decideMemory(String(id), !!yes),
+    toldMemory: (ids: string[]) => hub.memory.told((Array.isArray(ids) ? ids : []).map(String)),
     memoryCore: (chatId?: string | null) => hub.memoryCore(chatId ? String(chatId) : null),
     reviewMemory: (chatId: string) => hub.reviewMemory(String(chatId)),
     skillText: async (name: string, which?: 'use' | 'proposed') => hub.skills.text(String(name), which === 'proposed' ? 'proposed' : 'use'),

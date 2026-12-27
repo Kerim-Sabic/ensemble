@@ -4,6 +4,7 @@ import { LiveDock } from '../live/Dock'
 import { WorkBar } from './WorkBar'
 import { StudyLine } from './StudyLine'
 import { YourTurn } from '../first/YourTurn'
+import { NotedHome } from '../memory/NotedLine'
 import { agentKey, focusOf, leadOf, useStore, useTeam, type View } from '@/store'
 import { useStage } from '../stage/state'
 import { showsWork } from '@/lib/stage'
@@ -207,6 +208,7 @@ export function ChatView({ beside = null }: { beside?: View | null }) {
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
           {chatId && <YourTurn key={'turn' + chatId} chatId={chatId} />}
           {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside) || calm} />}
+          {!chatId && <NotedHome />}
           <Box />
           {!chatId && <Shortcuts front={front} />}
         </div>

@@ -738,7 +738,7 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
+  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; /** Stretches of the text they pasted rather than typed: where each begins and how long it is. */ pasted?: [number, number][]; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -827,6 +827,8 @@ export type Item =
       action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[]; left?: boolean }
       /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
       handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
+      /** What was noted in the person's own words since they last wrote: the notes' ids. `earlier`: said before this version. */
+      noted?: { ids: string[]; earlier?: true }
       /**
        * A native video review's checkpoint: per clip, what came back of pictures and sound, as bounded numbers
        * (src/shared/review-progress.ts). `text` keeps the 7.0.8 wording for older readers. Read only through
@@ -1055,6 +1057,8 @@ export interface MemoryNote {
   replaces?: string
   retires?: boolean
   forgottenAt?: number
+  /** Set while the person has not been told of it yet (one line where they are next). 'earlier': said before this version. */
+  untold?: 'new' | 'earlier'
 }
 
 /** What goes into a chat's prompts from memory right now, for the window. */
@@ -1507,6 +1511,8 @@ export interface SendRequest {
   fromControl?: boolean
   /** What the person set in live answers since their last message, a line each (src/shared/along.ts). */
   along?: string[]
+  /** What they pasted into this message. Never taken for their own words (src/shared/own-words.ts). */
+  pasted?: string[]
   /** "Think longer" on a quick reply: the same words again, never run light. */
   thorough?: boolean
   /** A new person's very first request, from the first-start screen (src/shared/first.ts). */
@@ -2049,6 +2055,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   forgetMemory(id: string): Promise<void>
   undoMemory(id: string): Promise<MemoryNote | null>
   decideMemory(id: string, yes: boolean): Promise<MemoryNote | null>
+  /** The person has seen, on the start page, that these were noted. */
+  toldMemory(ids: string[]): Promise<void>
   memoryCore(chatId?: string | null): Promise<MemoryCore>
   reviewMemory(chatId: string): Promise<string>
   /** The skills library: a skill's whole file (the one in use, or the proposal waiting for its check), switching one off or on, removing a learned one, its earlier versions and bringing one back. Each change also arrives as a `skills` event. */

@@ -220,6 +220,7 @@ export function Composer() {
   // What was just pasted, while what one usually does with it is offered.
   const [paste, setPaste] = useState<PasteOffer | null>(null)
   const pasted = useRef('')
+  const pastes = useRef<string[]>([])
   const ref = useRef<HTMLTextAreaElement>(null)
   const card = useRef<HTMLDivElement>(null)
   // While a question on the side is open, its box is the one box on the screen: this one keeps its place, unseen.
@@ -719,6 +720,9 @@ export function Composer() {
     if (!chatId && extras.ultra) opts.ultra = true
     // The speed belongs to the chat this message starts, and the time to the message itself.
     const more: SendOptions = { ...(!chatId && extras.pace ? { pace: extras.pace } : {}), ...(extras.readyIn ? { readyIn: extras.readyIn } : {}) }
+    const came = [...new Set(pastes.current)].filter((t) => t.trim() && body.includes(t.trim()))
+    if (came.length) more.pasted = came
+    pastes.current = []
     // The agent is at work: plain words reach the work under way, unless they were asked to wait.
     if (steerable && !soundWaits && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
       opts.steer = true
@@ -1488,6 +1492,8 @@ export function Composer() {
               look(e.target)
               if (pasted.current) {
                 setPaste(pasteOffer(pasted.current, e.target.value))
+                // Never taken for the person's own words later (src/shared/own-words.ts).
+                pastes.current = [...pastes.current, pasted.current].slice(-40)
                 pasted.current = ''
               }
               if (undo !== null) setUndo(null)

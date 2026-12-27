@@ -58,6 +58,8 @@ export interface NoteVersion {
 export const CORE_WORDS = 300
 /** Of that, at most this much is the person's standing preferences, so a project's notes always get room. */
 export const PREFERENCE_WORDS = 180
+/** Kept free, when wishes do not all fit, for the names of those left out. */
+const LEFT_WORDS = 30
 
 // ───────────── words ─────────────
 
@@ -101,7 +103,7 @@ const FRAMING = new Set(['use', 'prefer', 'preferred', 'preference', 'user', 'wa
 const RISKY = /\b(without asking|don'?t ask|do not ask|push(es|ed|ing)?|publish\w*|deploy\w*|delete\w*|pay(s|ing|ment)?|send(s|ing)?)\b/i
 /** Words that make a standing order. */
 const STANDING = /\b(always|never)\b/i
-const flatText = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
+export const flatText = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
 
 /**
  * Whether a note written by a model says only what the user's quote says, so it may be used at once:
@@ -206,6 +208,40 @@ function fit(noteWords: Set<string>, query: string[], df: Map<string, number>, t
   return s
 }
 
+/** A note as a prompt carries it. In the person's own words the title is often how the sentence begins: said once. */
+export function noteText(n: { title: string; body: string }): string {
+  const body = n.body.replace(/\s+/g, ' ')
+  const t = flatText(n.title)
+  return t && ` ${flatText(body)} `.includes(` ${t} `) ? body : `${n.title}: ${body}`
+}
+
+/**
+ * Kinds of work, by the words of a request and by the words of a wish. "Corners never rounder than 4 px" shares no word
+ * with "make a page for our boxes", and still it is about that page and not about a letter.
+ */
+const WORK: [ask: RegExp, wish: RegExp][] = [
+  // Anything on a screen.
+  [/\b(?:web ?)?(?:pages?|sites?|apps?|tools?|calculators?|forms?|dashboards?|screens?|landing|games?|quiz\w*|widgets?|shop|ui|prototype|design)\b/i, /\b(?:pages?|sites?|screens?|buttons?|cards?|px|pixels?|corners?|shadows?|gradients?|dark mode|light mode|pop-?ups?|dialogs?|layouts?|fonts?|menus?|animations?|scroll\w*|hover|colou?rs?|headings?|headlines?|#[0-9a-f]{6})\b|#[0-9a-f]{6}\b/i],
+  // A letter or anything addressed to somebody.
+  [/\b(?:letters?|e-?mails?|mails?|notices?|invitations?|invites?|reminders?|repl(?:y|ies)|offers?|messages?|speech|announcements?|write to)\b/i, /\b(?:letters?|e-?mails?|mails?|sign off|sign-off|signature|regards|dear|greetings?|first name|surname|salutation|recipients?|paragraphs?|postscript)\b/i],
+  // Figures.
+  [/\b(?:tables?|spreadsheets?|sheets?|csv|xlsx|excel|charts?|graphs?|figures?|numbers?|report|budget|invoices?|statistics|overview|compar\w+)\b/i, /\b(?:tables?|figures?|columns?|rows?|charts?|totals?|sources?|decimals?|align\w*|percent\w*|axis|numbers?)\b/i],
+  // Code.
+  [/\b(?:code|bugs?|tests?|refactor\w*|functions?|api|endpoints?|repo|repository|scripts?|build|typescript|python|commit|migration|database|server|component)\b/i, /\b(?:code|tests?|commits?|branch\w*|pull requests?|pnpm|npm|yarn|typescript|python|lint\w*|functions?|variables?|tabs|indent\w*|repo|repository|packages?|dependenc\w+|comments?)\b/i],
+]
+/** Wishes about any words that are written: they fit everything but code. */
+const WRITING = /\b(?:words?|say|says|call|spelling|english|language|dates?|times?|\d{1,2}:\d{2}|money|prices?|eur|usd|phone|capitals?|emojis?|exclamation|dash(?:es)?|numbers?|headings?|sentences?|tone|centimet\w+|grams?|inches|weekday)\b/i
+
+/** How well a wish fits the kind of work a request asks for: 2 for its own kind, 1 for any writing, below 0 when it is about another kind only. */
+export function kindFit(about: string, wish: string): number {
+  const asked = WORK.map(([ask]) => ask.test(about))
+  if (!asked.some(Boolean)) return 0
+  const of = WORK.map(([, w]) => w.test(wish))
+  if (of.some((x, i) => x && asked[i])) return 2
+  if (WRITING.test(wish)) return asked[3] && !asked.slice(0, 3).some(Boolean) ? 0 : 1
+  return of.some(Boolean) ? -1 : 0
+}
+
 export interface Core {
   /** The notes chosen, in the order they appear. */
   picked: CoreNote[]
@@ -213,6 +249,8 @@ export interface Core {
   budget: number
   /** Notes that could have gone in (relevant, or a standing preference) but found no room. */
   leftOut: number
+  /** What those are called, the best fitting first, as many as there is room for: an agent has to know what to look up. */
+  leftTitles?: string[]
   /** Notes held back because they are not confirmed yet. */
   waiting: number
 }
@@ -221,7 +259,8 @@ export interface Core {
  * The memory a prompt starts with: first the person's own standing preferences (said by them, or
  * proven), then the notes of this chat's project, then other notes that fit what the chat is about,
  * each group ordered by how well it fits the chat. Nothing that waits for a yes, nothing read from
- * outside, nothing scoped to another project. Stops at the budget and says how much did not fit.
+ * outside, nothing scoped to another project. Preferences may use what the project's notes leave free. Stops at the
+ * budget and says how much did not fit, and what it is called.
  */
 export function chooseCore(notes: CoreNote[], ctx: { scope?: string | null; about?: string; budget?: number; preferenceBudget?: number }): Core {
   const budget = ctx.budget ?? CORE_WORDS
@@ -235,19 +274,21 @@ export function chooseCore(notes: CoreNote[], ctx: { scope?: string | null; abou
   for (const set of sets.values()) for (const w of set) df.set(w, (df.get(w) || 0) + 1)
   const score = (n: CoreNote): number => fit(sets.get(n.id) || new Set(), query, df, usable.length)
   const byFit = (a: CoreNote, b: CoreNote): number => score(b) - score(a) || b.updatedAt - a.updatedAt
+  const kinds = new Map(usable.map((n) => [n.id, kindFit(ctx.about || '', `${n.title} ${n.body}`)]))
+  const byWork = (a: CoreNote, b: CoreNote): number => kinds.get(b.id)! - kinds.get(a.id)! || byFit(a, b)
 
-  const prefs = usable.filter((n) => n.kind === 'preference' || (!n.kind && (n.trust === 'user' || n.trust === 'legacy') && !n.scope)).sort(byFit)
+  const prefs = usable.filter((n) => n.kind === 'preference' || (!n.kind && (n.trust === 'user' || n.trust === 'legacy') && !n.scope)).sort(byWork)
   const own = usable.filter((n) => !prefs.includes(n) && n.scope && n.scope === scope).sort(byFit)
   const others = usable.filter((n) => !prefs.includes(n) && !own.includes(n) && score(n) > 0).sort(byFit)
 
   const picked: CoreNote[] = []
   let used = 0
-  let leftOut = 0
+  let left: CoreNote[] = []
   const take = (list: CoreNote[], cap: number): void => {
     for (const n of list) {
-      const w = wordCount(`${n.title}: ${n.body}`) + 1
+      const w = wordCount(noteText(n)) + 1
       if (used + w > cap) {
-        leftOut++
+        left.push(n)
         continue
       }
       picked.push(n)
@@ -255,15 +296,31 @@ export function chooseCore(notes: CoreNote[], ctx: { scope?: string | null; abou
     }
   }
   take(prefs, prefBudget)
-  take(own, budget)
-  take(others, budget)
-  return { picked, words: used, budget, leftOut, waiting }
+  // Wishes that found no room are named at least, so the others leave the space for that.
+  const rest = left.length ? budget - LEFT_WORDS : budget
+  take(own, rest)
+  take(others, rest)
+  if (left.length) {
+    // The room the project's notes did not need goes to the wishes that found none.
+    const again = left
+    left = []
+    take(again.filter((n) => prefs.includes(n)), budget - LEFT_WORDS)
+    left.push(...again.filter((n) => !prefs.includes(n)))
+  }
+  const leftTitles: string[] = []
+  let room = Math.max(0, budget - used)
+  for (const n of left) {
+    room -= wordCount(n.title)
+    if (room < 0) break
+    leftTitles.push(n.title.replace(/\s+/g, ' '))
+  }
+  return { picked, words: used, budget, leftOut: left.length, leftTitles, waiting }
 }
 
 /** The core as the lines a prompt carries. */
 export function coreText(core: Core): string {
-  const lines = core.picked.map((n) => `- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`)
-  if (core.leftOut) lines.push(`- (${core.leftOut} more ${core.leftOut === 1 ? 'note' : 'notes'} did not fit; memory_search finds them)`)
+  const lines = core.picked.map((n) => `- ${noteText(n)}`)
+  if (core.leftOut) lines.push(`- (${core.leftOut} more ${core.leftOut === 1 ? 'note' : 'notes'} did not fit; memory_search finds them${core.leftTitles?.length ? `: ${core.leftTitles.join(' · ')}` : ''})`)
   return lines.join('\n')
 }
 

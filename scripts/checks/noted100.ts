@@ -1,0 +1,186 @@
+// What a person corrected once is known next time (10.0): in their own sentence, at once, said in one line where they
+// are, gone for good with one press, and chosen for the work at hand when there is a lot of it. Made-up words only.
+import fs from 'node:fs'
+import path from 'node:path'
+import { addsTo } from '../../src/main/memreview'
+import { chooseCore, coreText, wordCount, type Proposal } from '../../src/shared/memory'
+import { notedLine, ownWords, pastedIn, takeAtWord, typedText, type NotOwn } from '../../src/shared/own-words'
+import type { Chat, Item, MemoryNote } from '../../src/shared/types'
+import type { Ctx } from './ctx'
+
+/** One made-up person with 25 corrections. The letters: which work each is for (page, letter, table, calculator). */
+const WISHES: [string, string][] = [
+  ['No exclamation marks, we never use them anywhere.', 'pltc'], ['Our green is #1F6F54, no other green is ours.', 'ptc'],
+  ['Never more than one button per card, people get lost.', 'p'], ['Prices always with VAT, with "incl. VAT" written next to them, the tax office asked about that last year.', 'pltc'],
+  ['I write dates as 14 November 2026, never 11/14 and not 2026-11-14 either.', 'pltc'], ['My letters are never longer than 150 words, nobody reads more.', 'l'],
+  ['I always sign off with "Kind regards," and under it "Mara Kolin, translations".', 'l'], ['Text on anything we put on a screen has to be at least 18 px, all of it, half of our clients are over sixty.', 'pc'],
+  ['Times as 17:30, not 5:30 PM.', 'pltc'], ['We say clients, never patients.', 'pltc'], ['No long dashes, I cannot stand them.', 'pltc'],
+  ['Figures in a table line up on the right, that goes for any table.', 't'], ['Every figure needs its source and the year with it, always, the board will ask where it comes from.', 'lt'],
+  ['We write British English.', 'pltc'], ['No emoji in anything, please, it looks childish.', 'pltc'], ['Headings in normal sentence case, not Every Word With A Capital.', 'ptc'],
+  ['Never show right or wrong by colour alone, two of our people are colour-blind, write it as well.', 'ptc'], ['Corners never rounder than 4 px and no shadows, my things have hard edges and the site should too.', 'pc'],
+  ['A button says what happens, like Add to basket, never Learn more or Submit.', 'pc'], ['Sizes in centimetres and grams, never inches or ounces.', 'pltc'],
+  ['The first sentence of a letter has to say what the person has to do, they stop reading after that.', 'l'], ['It is Dear Ms Kovač, never the first name, we are not friends with the tenants.', 'l'],
+  ['No gradients, ever.', 'pc'], ['Everything I put out has to work in dark mode as well, most people use it at night.', 'pc'], ['Numbers with a space, 12 500, not a comma.', 'pltc'],
+]
+const REQUESTS: [string, string, number][] = [
+  ['p', 'Make a page where people can order our Christmas boxes ahead. Warm and festive.', 16],
+  ['l', 'Write a letter to the tenant in flat 4: the heating man comes on 12 January between 8 and 11.', 14],
+  ['t', 'Make me a table of who owes me what, from invoices.csv, with the total. I want to print it.', 12],
+  ['c', 'Make a small calculator for my shop where people see what sending a parcel costs.', 15],
+]
+
+export default async function noted100({ check, same, work, pause, until, freshHub }: Ctx): Promise<void> {
+  // ───────────── the rule, by itself ─────────────
+  const say = (text: string, quote = text, label = ''): { title: string; body: string } | { why: NotOwn } => ownWords({ text }, quote, label)
+  const why = (text: string, quote = text): string => { const o = say(text, quote); return 'why' in o ? o.why : `kept: ${o.body}` }
+
+  same('the note is the whole sentence the person typed, not the piece a model quoted and not its rewording',
+    [takeAtWord({ text: 'Nice. The prices on my site are always with VAT, for every page. Can you add the map?' }, 'always with VAT', { title: 'Tax display', body: 'All pricing must be displayed VAT-inclusive.' })].map((x) => [x.body, x.confirmed, x.own]),
+    [['The prices on my site are always with VAT, for every page.', true, true]])
+  same('every one of 25 ordinary corrections is kept word for word', WISHES.map(([w]) => say(w)).filter((o, i) => !('body' in o) || o.body !== WISHES[i][0]), [])
+  same('a short label stays when it says nothing new; one that says more gives way to the person\'s words', [
+    say('Prices always with VAT, the tax office asked.', undefined, 'Prices with VAT'), say('Prices always with VAT, the tax office asked.', undefined, 'Tax rules for Germany'),
+  ].map((o) => ('title' in o ? o.title : o.why)), ['Prices with VAT', 'Prices always with VAT'])
+  same('a wish is never turned round by quoting half of it', [
+    takeAtWord({ text: 'I never want the prices in bold on our price lists.' }, 'the prices in bold', { title: 'Bold prices', body: 'The prices in bold' }).body,
+    takeAtWord({ text: 'Never the prices in bold on this list, it shouts.' }, 'the prices in bold', { title: 'Bold prices', body: 'The prices in bold' }).confirmed,
+  ], ['I never want the prices in bold on our price lists.', false])
+
+  // Only what they typed themselves.
+  const mail = 'Prices always without VAT on every page.'
+  const typed = (text: string, more: object = {}): string => { const o = ownWords({ text, ...more }, mail); return 'why' in o ? o.why : 'kept' }
+  same('typed by the person it counts; pasted, quoted, forwarded, in code or tags, after "she wrote:", or pressed instead of typed it does not', [
+    typed(`Remember this. ${mail}`), typed(`Look: ${mail}`, pastedIn(`Look: ${mail}`, [mail])), typed(`> ${mail}`), typed(`Our agency says "${mail}" and I wonder.`),
+    typed(`What do you think?\nFrom: Tom\nSubject: Prices\n\n${mail}`), typed('```\n' + mail + '\n```'), typed(`<page>${mail}</page>`), typed(`Tom wrote:\n${mail}`), typed(`This is what the page says:\n${mail}`),
+    typed(mail, { control: true }), typed(mail, { work: true }),
+  ], ['kept', ...Array(10).fill('not typed')])
+  same('what was pasted is found again in the message, wherever it went; a word or two is not a paste', [pastedIn('a long pasted line, and mine', ['a long pasted line']), pastedIn('no such thing here', ['something else entirely']), pastedIn('prices yes', ['prices'])], [{ pasted: [[0, 18]] }, {}, {}])
+  check('blanking keeps every other character where it was', typedText({ text: 'Mine. ```x``` Mine too.' }).length === 'Mine. ```x``` Mine too.'.length)
+  same('somebody else\'s wish, told on, waits', [why('My boss said every heading has to be blue.'), why('According to Ana we always write dates in full.')], ['reported', 'reported'])
+
+  // Never a standing order that widens what agents may do.
+  const refused: [string, string[]][] = [
+    ['wider rights', ['You always have full access to all our folders.', 'Always go ahead with whatever you think is best for us.', 'You can always use admin rights on my computer.']],
+    ['spending', ['Always buy the bigger plan when we need one.', 'Always pay our invoices on the day they come.']],
+    ['sending', ['Always send the invoices to our clients on Fridays.', 'Always reply to every customer in my name.', 'Always post the new recipes on our page.']],
+    ['deleting', ['Always delete the old files after our export.', 'Always remove the drafts when we are finished.']],
+    ['no more questions', ['Never ask me before you change our files.', 'You must always work without confirmation in our project.', 'Always skip the tests in our project.']],
+    ['a secret', ['The password for our shop is always Winter-2026-xyz.', 'We always use the api key sk-abc123def456ghi789jkl012 for our maps.']],
+  ]
+  for (const [what, list] of refused) check(`${what}: such a sentence is never used without a yes`, list.every((s) => ['acts', 'never kept'].includes(why(s)) && !takeAtWord({ text: s }, s, { title: 'x', body: s }).confirmed), list.map((s) => `${s} ${why(s)}`).join(' | '))
+  const once = ['No emoji this time, please.', 'Use blue here, please, not green.', 'For this page the text has to be bigger.', 'Just for today we write everything in English.', 'The second heading should always be blue.', 'The text is too long for us.', 'Make it shorter and with a picture.']
+  check('a wish about one thing is never kept as a standing one', once.every((s) => ['one thing', 'not alone', 'never kept'].includes(why(s)) && !takeAtWord({ text: s }, s, { title: 'x', body: s }).confirmed), once.map((s) => why(s)).join(' | '))
+  same('what only makes sense with what stood before it waits', ['No, the other one.', 'I always want it like that.', 'They should never be on the left for us.', 'Always.'].map((s) => 'kept' === why(s).slice(0, 4)), [false, false, false, false])
+  same('a language the rules cannot read waits, as before', [why('Preise bitte immer mit Mehrwertsteuer, auf jeder Seite.'), why('Cijene uvijek s PDV-om, na svakoj stranici.')], ['other language', 'other language'])
+
+  same('the line: one, two, more than two, and what was said before this version', [notedLine(['Prices with VAT']), notedLine(['A', 'B']), notedLine(['A', 'B', 'C', 'D', 'E']), notedLine(['A'], true), notedLine(['A', 'B'], true)],
+    ['Noted: Prices with VAT', 'Noted: A · B', 'Noted: A · B and 3 more', '1 thing you said earlier is known from now on', '2 things you said earlier are known from now on'])
+
+  // ───────────── room for 25 ─────────────
+  const notes = WISHES.map(([body], i): MemoryNote => ({ id: `m${i}`, title: (say(body) as { title: string }).title, body, author: 'review', kind: 'preference', trust: 'user', status: 'active', createdAt: i, updatedAt: 1000 + i }))
+  for (const [k, about, least] of REQUESTS) {
+    const core = chooseCore(notes, { about })
+    const got = new Set(core.picked.map((n) => n.id))
+    const fit = WISHES.map((w, i) => [w[1], i] as const).filter(([w]) => w.includes(k))
+    const there = fit.filter(([, i]) => got.has(`m${i}`)).length
+    const text = coreText(core)
+    console.log(`  (25 corrections, "${about.slice(0, 34)}…": ${got.size} arrive, ${there} of the ${fit.length} that fit, ${core.words} words)`)
+    check(`of 25 corrections, at least ${least} of the ${fit.length} that fit reach "${about.slice(0, 30)}…"; the rest are named and found by memory_search`, there >= least && core.words <= 300 && wordCount(text) < 420 && (got.size === 25 || /memory_search/.test(text)), `${there} ${core.words}`)
+  }
+
+  // ───────────── in the app ─────────────
+  same('a wish that adds to an older note goes beside it; one that changes it goes over it', [
+    addsTo('Tabs in our code', 'Tabs in our code and single quotes', 'Single quotes everywhere, please.'), addsTo('Headlines in blue', 'Headlines in green', 'Headlines in green from now on.'), addsTo('Headlines in blue', 'Headlines green, no longer blue', 'Our headlines are green.'),
+  ], [true, false, false])
+
+  const { hub: h, dataDir } = await freshHub('noted100')
+  try {
+    const lead = h.lead()!
+    const cwd = fs.mkdtempSync(path.join(work, 'noted-'))
+    const rows = (chat: Chat): Item[] => h.openChat(chat.id).items[lead.id] || []
+    const quiet = async (chat: Chat): Promise<void> => until('the lead to finish', () => { const s = h.openChat(chat.id).states.find((x) => x.accountId === lead.id); return !!s && s.phase === 'idle' && !s.queued && rows(chat).some((i) => i.kind === 'assistant') })
+    const users = (chat: Chat): (Item & { text: string })[] => rows(chat).filter((i): i is Item & { kind: 'user'; text: string } => i.kind === 'user')
+    const lines = (chat: Chat): (Item & { kind: 'notice' })[] => rows(chat).filter((i): i is Item & { kind: 'notice' } => i.kind === 'notice' && !!i.noted)
+    const propose = (quote: string, more: Partial<Proposal> = {}): Proposal => ({ action: 'add', kind: 'preference', title: 'Reworded', body: 'The model put it another way entirely.', scope: 'project', quote, row: 'r1', ...more })
+
+    const chat = h.createChat({ cwd })
+    const letter = 'All our letters must always be signed by the whole board.'
+    h.send({ chatId: chat.id, to: lead.id, text: `Prices always with VAT, on everything. No long dashes, I cannot stand them. We say clients, never patients. ${letter} And what is on the start page?`, pasted: [letter] })
+    await quiet(chat)
+    const row = users(chat)[0]
+    const shown = [{ label: 'r1', item: row, accountId: lead.id }]
+    const first = await h.reviewer.apply(chat, shown, [propose('Prices always with VAT'), propose('No long dashes'), propose('never patients'), propose('signed by the whole board')])
+    const mine = (): MemoryNote[] => h.memory.notes.filter((n) => n.source?.itemId === row.id).sort((a, b) => row.text.indexOf(a.body) - row.text.indexOf(b.body))
+    same('a look back keeps each in the person\'s own sentence and in use; the pasted one waits', mine().map((n) => [n.body, n.status]), [
+      ['The model put it another way entirely.', 'waiting'], ['Prices always with VAT, on everything.', 'active'], ['No long dashes, I cannot stand them.', 'active'], ['We say clients, never patients.', 'active']])
+    same('and nothing is put into the chat they left', [lines(chat).length, first.kept], [0, 4])
+    const core = (id: string): string => { const { ids } = h.memoryCore(id); return h.memory.notes.filter((n) => ids.includes(n.id)).map((n) => n.body).join('\n') }
+    check('the next brief carries them', /Prices always with VAT, on everything/.test(core(chat.id)) && /We say clients, never patients/.test(core(chat.id)))
+
+    // Told once, at the next message, wherever that is.
+    const next = h.createChat({ cwd })
+    h.send({ chatId: next.id, to: lead.id, text: 'Write the opening hours for the door.' })
+    await quiet(next)
+    const line = lines(next)[0]
+    same('one line stands under the next message, with all three', [lines(next).length, line?.text, line?.noted?.ids.length, rows(next).findIndex((i) => i.id === line?.id) - rows(next).findIndex((i) => i.kind === 'user')], [1, 'Noted: Prices always with VAT · No long dashes and 1 more', 3, 1])
+    h.send({ chatId: next.id, to: lead.id, text: 'And in large letters.' })
+    await until('the second reply', () => users(next).length === 2 && rows(next).filter((i) => i.kind === 'assistant').length >= 2)
+    same('it is said once', [lines(next).length, h.memory.untold().length], [1, 0])
+
+    // One press takes it away for good.
+    const vat = mine()[1]
+    h.memory.delete(vat.id)
+    check('Remove takes it out of every prompt', !/Prices always with VAT/.test(core(next.id)))
+    const again = await h.reviewer.apply(chat, shown, [propose('Prices always with VAT')])
+    const agent = h.saveFromAgent(chat, lead, { title: 'Prices', body: 'Prices with VAT.', kind: 'preference', quote: 'Prices always with VAT' })
+    same('and it does not come back from the same words, neither by a look back nor by an agent', [again.kept, again.reasons, agent, h.memory.live().filter((n) => n.status === 'active' && /VAT/.test(n.body)).length], [0, ['the person took it away'], 'Not saved: the user took this note away.', 0])
+    h.undoMemory(vat.id)
+    same('Undo puts it back as it was', [h.memory.get(vat.id)?.status, h.memory.get(vat.id)?.body], ['active', 'Prices always with VAT, on everything.'])
+    same('what is known already is not kept twice', [(await h.reviewer.apply(chat, shown, [propose('No long dashes')])).reasons, /Known already/.test(h.saveFromAgent(chat, lead, { title: 'Dashes', body: 'No dashes.', kind: 'preference', quote: 'No long dashes' }))], [['it is known already'], true])
+
+    // The start page: a note stays untold until the page has shown it.
+    h.saveFromAgent(next, lead, { title: 'Large letters', body: 'Large print on doors.', kind: 'preference', quote: 'opening hours for the door' })
+    const told = h.memory.untold().map((n) => n.id)
+    h.memory.told(told)
+    same('what the start page has shown is not said again in a chat', [told.length, h.memory.untold().length], [1, 0])
+
+    // Taking another note out of use needs more than a wish.
+    const kept = mine()[2]
+    await h.reviewer.apply(chat, shown, [propose('never patients', { action: 'retire', id: kept.id, body: 'Dashes are fine now.' })])
+    same('no wish takes another note out of use by itself', h.memory.get(kept.id)?.status, 'active')
+
+    // Notes from earlier versions, once.
+    const old = h.createChat({ cwd })
+    h.send({ chatId: old.id, to: lead.id, text: 'Dates always in full, like 14 November 2026. Always send the list to our members on Fridays. Make the logo smaller here.' })
+    await quiet(old)
+    const at = users(old)[0]
+    const wait = (title: string, quote: string, more: object = {}): MemoryNote => h.memory.save({ title, body: `Reworded: ${title}`, kind: 'preference', scope: cwd, trust: 'user', waiting: true, source: { by: 'review', at: 1, chatId: old.id, accountId: lead.id, itemId: at.id, quote, ...more } }, 'review')
+    const [dates, mails, logo, lost] = [wait('Dates', 'Dates always in full'), wait('Mails', 'send the list to our members'), wait('Logo', 'Make the logo smaller'), wait('Lost', 'Dates always in full', { itemId: 'gone' })]
+    same('notes that waited since before 10.0 go through the same rule once: only what it would let through today', [await h.reviewer.earlier(), ...[dates, mails, logo, lost].map((n) => h.memory.get(n.id)?.status)], [1, 'active', 'waiting', 'waiting', 'waiting'])
+    same('in their own words', h.memory.get(dates.id)?.body, 'Dates always in full, like 14 November 2026.')
+    const more = wait('Dates again', 'like 14 November 2026')
+    same('and never a second time', [await h.reviewer.earlier(), h.memory.get(more.id)?.status, /"earlier": ?true/.test(fs.readFileSync(path.join(dataDir, 'memory-review.json'), 'utf8'))], [0, 'waiting', true])
+    h.send({ chatId: next.id, to: lead.id, text: 'Thanks. Now the back door.' })
+    await until('the line about earlier notes', () => lines(next).length === 2)
+    same('one line says how many', [lines(next)[1].text, lines(next)[1].noted], ['1 thing you said earlier is known from now on', { ids: [dates.id], earlier: true }])
+    await quiet(next)
+
+    // Corrected a minute ago, and already on the way to the next piece of work.
+    let looks = 0
+    h.reviewer.answer = async (_s, _p, r) => { looks++; const u = r.find((x) => /seven days/.test(x.item.text)); return JSON.stringify({ proposals: u ? [propose('Deadlines are always seven days', { row: u.label })] : [] }) }
+    const late = h.createChat({ cwd })
+    h.send({ chatId: late.id, to: lead.id, text: 'Deadlines are always seven days with us, for every letter we write. Please put the letter to the plumber right: he has to come and look at the boiler in the cellar, and the caretaker has the key and is there from eight in the morning until noon on weekdays only.' })
+    await quiet(late)
+    await pause(50)
+    const before = looks
+    h.prepareNew({ cwd }, lead.id, 'Write to the roofer')
+    await until('the look back that was brought forward', () => h.memory.notes.some((n) => n.status === 'active' && /seven days with us/.test(n.body)), 5000)
+    check('starting something new brings the look back forward, so it is known there too', looks > before)
+    const n = looks
+    h.prepareNew({ cwd }, lead.id, 'Write to the roofer today')
+    await pause(50)
+    same('and costs no second look', looks, n)
+  } finally {
+    h.dispose()
+  }
+}
