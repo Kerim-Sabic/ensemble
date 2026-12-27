@@ -171,14 +171,16 @@ function Marks({ things, surface, old }: { things: Thing[]; surface: Surface; ol
   const inView = (b: Box): boolean => b.x + b.w >= area.x && b.x <= area.x + area.w && b.y + b.h > area.y + 2 && b.y < area.y + area.h - 2
   // Two marks at one place are one ring, with what both say.
   const { rings, chips, above, below } = useMemo(() => {
-    const rings: Seen[] = [], chips: { t: number; i: number; x: number; y: number; w: number; label: string; how: How }[] = []
+    const rings: Seen[] = [], chips: { t: number; i: number; x: number; y: number; w: number; label: string; how: How; small: boolean; right?: number }[] = []
     let above = 0, below = 0
     const list = boxes || []
+    // Many at once on small things: only the sign, so that the words of the page stay readable. Pointed at, it says the rest.
+    const many = new Set(list.filter((s) => inView(s.box)).map((s) => s.t)).size > 3
     things.forEach((x, t) => {
       const mine = list.filter((s) => s.t === t), here = mine.filter((s) => inView(s.box))
       if (!here.length) { if (mine.length) { if (mine[0].box.y < area.y + area.h / 2) above++; else below++ } return }
       for (const s of here) if (!rings.some((r) => r.line === s.line && Math.abs(r.box.x - s.box.x) + Math.abs(r.box.y - s.box.y) + Math.abs(r.box.w - s.box.w) + Math.abs(r.box.h - s.box.h) < 3)) rings.push(s)
-      const s = here[0], label = howWords(x.how), w = label.length * 6.4 + 30
+      const s = here[0], label = howWords(x.how), full = label.length * 6.4 + 30, small = many && !s.line && s.box.w < full * 1.4, w = small ? TALL : full
       // Off its right corner: words begin on the left, and what stands above it stays readable.
       const side = Math.max(area.x + 4, Math.min(s.box.x + s.box.w - 14, area.x + area.w - w - 18))
       let cx = side, cy = s.box.y - TALL - (s.line ? -TALL / 2 : 5)
@@ -189,7 +191,7 @@ function Marks({ things, surface, old }: { things: Thing[]; surface: Surface; ol
         if (!hit) break
         if (hit.x + hit.w + 4 + w < area.x + area.w) cx = hit.x + hit.w + 4; else { cx = side; cy = hit.y + TALL + 4 }
       }
-      chips.push({ t, i: s.i, x: cx, y: cy, w, label, how: x.how[0] })
+      chips.push({ t, i: s.i, x: cx, y: cy, w, label, how: x.how[0], small, right: small && cx + full > area.x + area.w - 8 ? area.x + area.w - cx - w : undefined })
     })
     return { rings, chips, above, below }
   }, [boxes, things, area.x, area.y, area.w, area.h])
@@ -224,21 +226,21 @@ function Marks({ things, surface, old }: { things: Thing[]; surface: Surface; ol
         ? <i key={keyOf(s.t, s.i)} className="df-line-gone" data-way={s.line} style={{ left: s.box.x - area.x, top: s.box.y - area.y, width: s.box.w || undefined, height: s.box.h || undefined }} />
         : <i key={keyOf(s.t, s.i)} className="df-ring" data-how={things[s.t].how[0]} style={ring(s.box)} />)}
       {held?.box && <i className="df-ring" data-then style={ring(held.box)} />}
-      {chips.map((c) => <Chip key={c.t} how={c.how} label={held?.t === c.t ? (things[c.t].how[0] === 'new' ? 'Not there then' : 'Then') : c.label} away={!!held && held.t !== c.t} style={{ left: c.x - area.x, top: c.y - area.y }} onHold={surface.then ? () => void hold(c.t, c.i) : undefined} onDrop={drop} />)}
+      {chips.map((c) => <Chip key={c.t} how={c.how} label={held?.t === c.t ? (things[c.t].how[0] === 'new' ? 'Not there then' : 'Then') : c.label} away={!!held && held.t !== c.t} small={c.small && held?.t !== c.t} style={{ ...(c.right === undefined ? { left: c.x - area.x } : { right: c.right }), top: c.y - area.y }} onHold={surface.then ? () => void hold(c.t, c.i) : undefined} onDrop={drop} />)}
       {!held && above > 0 && <button type="button" className="df-more" data-way="up" onClick={() => go(true)}><ArrowUp /> {above} more</button>}
       {!held && below > 0 && <button type="button" className="df-more" data-way="down" onClick={() => go(false)}><ArrowDown /> {below} more</button>}
     </div>
   )
 }
 
-function Chip({ how, label, away, style, onHold, onDrop }: { how: How; label: string; away?: boolean; style?: React.CSSProperties; onHold?(): void; onDrop?(): void }) {
+function Chip({ how, label, away, small, style, onHold, onDrop }: { how: How; label: string; away?: boolean; small?: boolean; style?: React.CSSProperties; onHold?(): void; onDrop?(): void }) {
   const Icon = ICON[how]
   const key = (e: KeyboardEvent): void => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) onHold?.() } }
   return (
     <button
-      type="button" className="df-chip" data-how={how} data-away={away || undefined} style={style} aria-label={onHold ? `${label}. Hold to see how it was.` : label} title={onHold ? 'Hold to see how it was' : undefined}
+      type="button" className="df-chip" data-how={how} data-away={away || undefined} data-small={small || undefined} style={style} aria-label={onHold ? `${label}. Hold to see how it was.` : label} title={onHold ? 'Hold to see how it was' : undefined}
       onPointerDown={(e: PointerEvent) => { if (!e.button) onHold?.() }} onKeyDown={key} onKeyUp={onDrop} onBlur={onDrop} onContextMenu={(e) => e.preventDefault()}
-    ><Icon aria-hidden /> {label}</button>
+    ><Icon aria-hidden /><span>{label}</span></button>
   )
 }
 
@@ -256,7 +258,7 @@ function More({ of }: { of: React.RefObject<HTMLDivElement | null> }) {
   const [n, setN] = useState({ above: 0, below: 0 })
   const chips = (): { up: number[]; down: number[] } => {
     const box = of.current, a = box?.getBoundingClientRect(), up: number[] = [], down: number[] = []
-    if (box && a) for (const c of box.querySelectorAll('.df-chip')) { const r = c.getBoundingClientRect(); if (r.bottom < a.top + 30) up.push(r.top - a.top); else if (r.top > a.bottom - 14) down.push(r.top - a.top) }
+    if (box && a) for (const c of box.querySelectorAll('.df-chip:not(thead *)')) { const r = c.getBoundingClientRect(); if (r.bottom < a.top + (box.querySelector('thead')?.clientHeight || 4)) up.push(r.top - a.top); else if (r.top > a.bottom - 14) down.push(r.top - a.top) }
     return { up, down }
   }
   useEffect(() => {

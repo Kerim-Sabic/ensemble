@@ -21,6 +21,9 @@
 .df-chip:focus-visible { outline: 2px solid var(--df); outline-offset: 4px; }
 .df-marks .df-chip { position: absolute; }
 .df-chip[data-away] { visibility: hidden; }
+.df-chip[data-small]:not(:hover, :focus-visible) { width: 22px; padding: 0; justify-content: center; }
+.df-chip[data-small]:not(:hover, :focus-visible) span { display: none; }
+.df-chip[data-small]:is(:hover, :focus-visible) { z-index: 1; }
 .df-more { position: absolute; right: 24px; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px 0 9px; border-radius: 13px; background: #16181d; color: #fff; font-size: 12px; font-weight: 550; white-space: nowrap; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 4px 14px rgba(0, 0, 0, 0.3); pointer-events: auto; }
 .df-more:hover { background: #2a2d35; }
 .df-more svg { width: 13px; height: 13px; }
