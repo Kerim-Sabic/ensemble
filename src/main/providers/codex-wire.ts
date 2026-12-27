@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { hideSecrets } from '../vercel70'
+import { withTemp } from '../storage/temp'
 import { codexEnv } from './codex'
 
 // One running `codex app-server`: a line of JSON each way over its own standard input and output. This file only
@@ -74,8 +75,8 @@ export class CodexWire {
   private errors = ''
   private closing = false
 
-  constructor(executable: string, configDir: string | null, private on: WireHandlers) {
-    this.child = CodexWire.launch(executable, codexEnv(configDir))
+  constructor(executable: string, configDir: string | null, private on: WireHandlers, temp?: string) {
+    this.child = CodexWire.launch(executable, withTemp(codexEnv(configDir), temp))
     CodexWire.running.add(this)
     this.ended = new Promise((resolve) => {
       const over = (why: string): void => {

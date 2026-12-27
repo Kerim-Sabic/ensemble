@@ -96,6 +96,8 @@ export type Modal =
   | { kind: 'import' }
   | { kind: 'folder'; id: string }
   | { kind: 'connectors' }
+  /** What waits to go out. */
+  | { kind: 'outbox' }
   /** Work for the person's Grok Bot, with words to start from. */
   | { kind: 'grok-bot'; text?: string }
   | { kind: 'confirm'; title: string; body: string; action: string; safe?: boolean; /** The dialog this was asked from, which comes back after either answer. */ back?: Modal; run(): void }
@@ -142,6 +144,8 @@ export interface State {
   /** What each chat has to show beside the conversation (src/shared/preview.ts). */
   /** What can still be taken back, by chat (src/shared/undo.ts). */
   undos: Record<string, import('@shared/undo').UndoRequest[]>
+  /** What the team wants to send, and what went (src/shared/outbox.ts). */
+  outbox: import('@shared/outbox').OutboxView | null
   results: Record<string, ResultState>
   /** What each chat's job made, the one thing to put in front of the person (src/shared/thing.ts). Null: asked, and there is none. */
   things: Record<string, import('@shared/thing').Thing | null>
@@ -158,6 +162,7 @@ export interface State {
   /** Bumped when connectors change in the background, so an open Connectors window re-reads them. */
   connectorsTick: number
   copiesTick: number
+  storageTick: number
   /** null means the blank "new chat" screen. */
   chatId: string | null
   /** Which teammate each chat is showing. */
@@ -398,6 +403,8 @@ export const useStore = create<State>((set, get) => {
         if (!chat.agents?.length || chat.agents === was?.agents) return { chats, focus }
         return { chats, focus, members: membersOf(s.accounts, chats), statuses: withAgents(s.statuses, chats), usage: withAgents(s.usage, chats) }
       }
+      case 'outbox':
+        return { outbox: ev.view }
       case 'undo':
         return { undos: { ...s.undos, [ev.chatId]: ev.requests } }
       case 'chat-removed':
@@ -487,6 +494,8 @@ export const useStore = create<State>((set, get) => {
         return { setup: { stage: ev.stage, pct: ev.pct, message: ev.message } }
       case 'connectors':
         return { connectorsTick: s.connectorsTick + 1 }
+      case 'storage':
+        return { storageTick: s.storageTick + 1 }
       case 'copies':
         return { copiesTick: s.copiesTick + 1 }
       case 'crazy-launch':
@@ -663,6 +672,7 @@ export const useStore = create<State>((set, get) => {
     jobs: {},
     changes: {},
     undos: {},
+    outbox: null,
     results: {},
     things: {},
     screens: {},
@@ -682,6 +692,7 @@ export const useStore = create<State>((set, get) => {
     setup: null,
     connectorsTick: 0,
     copiesTick: 0,
+    storageTick: 0,
     view: 'chat',
     modal: null,
     viewer: null,
@@ -695,6 +706,7 @@ export const useStore = create<State>((set, get) => {
       api.onEvent(receive)
       startFrames()
       const b = await api.bootstrap()
+      void api.outboxView().then((outbox) => set((st) => (st.outbox ? {} : { outbox })), () => undefined)
       await settleMoves(b.env.platform === 'win32')
       const mq = window.matchMedia('(prefers-color-scheme: dark)')
       mq.addEventListener('change', (e) => set({ dark: e.matches }))

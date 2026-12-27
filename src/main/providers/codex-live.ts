@@ -8,7 +8,7 @@ import { LIVE_CHARS, lineCount, liveTail } from '@shared/live'
 import { IMAGE_EXT } from '@shared/tools'
 import { clip, uid } from '../util'
 import {
-  allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions,
+  allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions, codexHooks, GATE
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
 import { CodexWire, WireError, WireGone, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
@@ -234,7 +234,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       note: (method, params) => { if (this.wire === wire) this.note(method, params) },
       ask: (method, params) => this.answer(method, params, this.wire === wire),
       gone: (why) => { if (this.wire === wire) this.work?.settle?.({ error: why }) },
-    })
+    }, this.o.temp)
     this.wire = wire
     this.shape = me.shape
     try {
@@ -278,8 +278,12 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.access = t.sandboxMode === 'danger-full-access' ? { type: 'dangerFullAccess' }
       : !writes || (held && !/^(?:ready|updateRequired)$/.test(held.status || '')) ? { type: 'readOnly', networkAccess: false }
       : { type: 'workspaceWrite', writableRoots: writable, networkAccess: t.networkAccessEnabled === true, excludeTmpdirEnvVar: !!set?.exclude_tmpdir_env_var, excludeSlashTmp: !!set?.exclude_slash_tmp }
+    // Every step is put to the app first (RuntimeHost.before). A question on the side only reads.
+    const gate = o.beforeUrl && !o.side && !o.jsonOnly ? o.beforeUrl : undefined
+    const trust = gate ? await this.gateTrust(wire) : undefined
     const config = {
-      ...codexConfig({ ...codexSocialBlocks(o), ...codexServers(o) }),
+      ...codexConfig({ ...codexSocialBlocks(o), ...codexServers({ ...o, beforeUrl: gate }) }),
+      ...(trust ? { hooks: codexHooks(trust) } : {}),
       web_search: o.side && !o.side.web ? 'disabled' : t.webSearchMode,
       // This program runs a tool of an outside service without asking, and cannot tell reading from writing: a question on
       // the side gets none of them.
@@ -302,6 +306,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       : this.threadId && o.forkSession ? await wire.call<{ thread: { id: string } }>('thread/fork', { ...params, threadId: this.threadId, excludeTurns: true }, CodexLiveRuntime.openMs)
       : this.threadId ? await this.resume(wire, { ...params, threadId: this.threadId, excludeTurns: true })
       : await wire.call<{ thread: { id: string } }>('thread/start', params, CodexLiveRuntime.openMs)
+    if (trust && !(await this.gated(wire, opened.thread.id))) throw new Error('The ChatGPT program does not ask before its steps, so it was not started.')
     if (this.wire !== wire) throw new Error('Closed.')
     this.openId = opened.thread.id
     if (o.forkSession && this.threadId && this.openId !== this.threadId) {
@@ -309,6 +314,27 @@ export class CodexLiveRuntime implements AgentRuntime {
       this.threadId = this.openId
       o.host.emit({ type: 'session', sessionId: this.openId })
     }
+  }
+
+  /** What each program calls the app's hook, and its fingerprint of it: asked once, on a conversation that is never written down. */
+  private static readonly trusts = new Map<string, { key: string; hash: string }>()
+  private async gateTrust(wire: CodexWire): Promise<{ key: string; hash: string }> {
+    const known = CodexLiveRuntime.trusts.get(this.o.executable!)
+    if (known) return known
+    const { thread } = await wire.call<{ thread: { id: string } }>('thread/start', { cwd: this.o.cwd, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true, config: { hooks: codexHooks() } }, CodexLiveRuntime.openMs)
+    const mine = (await this.hooks(wire, thread.id)).find((h) => h.source === 'sessionFlags' && h.handlerType === 'mcpTool' && h.server === GATE)
+    if (!mine?.key || !mine.currentHash) throw new Error('The ChatGPT program does not take the question the app asks before each step.')
+    const trust = { key: mine.key, hash: mine.currentHash }
+    CodexLiveRuntime.trusts.set(this.o.executable!, trust)
+    return trust
+  }
+  private async hooks(wire: CodexWire, threadId: string): Promise<Hook[]> {
+    const { data } = await wire.call<{ data?: { hooks?: Hook[] }[] }>('hooks/list', { threadId }, CodexLiveRuntime.openMs)
+    return (data || []).flatMap((d) => d.hooks || [])
+  }
+  /** Looked at, not assumed: a hook the program does not trust is passed over without a word. */
+  private async gated(wire: CodexWire, threadId: string): Promise<boolean> {
+    return (await this.hooks(wire, threadId)).some((h) => h.source === 'sessionFlags' && h.server === GATE && h.enabled && h.trustStatus === 'trusted')
   }
 
   /** Another program may have held this conversation a moment ago; only one can at a time, so it gets a little while to leave. */
@@ -870,6 +896,7 @@ export class CodexLiveRuntime implements AgentRuntime {
 
   // ---- The older way ----
 
+  private toldOld = false
   private async runOld(input: TurnInput, work: Work): Promise<void> {
     // It cannot copy a conversation: it would write into the one in Codex.
     if (this.o.forkSession && this.threadId) return this.finish(work, { error: 'The conversation from Codex could not be copied just now, so nothing was sent. It is unchanged in Codex. Send your message again in a moment.' })
@@ -878,8 +905,15 @@ export class CodexLiveRuntime implements AgentRuntime {
     if (this.disposed) return
     if (this.interrupted) return this.finish(work, { stopped: true })
     const host = this.o.host
+    // This way the program asks nobody before a step. So it gets no outside services, and the person is told.
+    const gated = !!this.o.beforeUrl && !this.o.guard && !this.o.jsonOnly
+    if (gated && !this.toldOld) {
+      this.toldOld = true
+      host.emit({ type: 'notice', level: 'warn', text: `ChatGPT answers this the older way. Its commands are not looked at before they run${Object.keys(this.o.connectors || {}).length ? ', and it gets no connected services until the usual way works again' : ''}.` })
+    }
     const old: CodexRuntime = new CodexRuntime({
       ...this.o,
+      ...(gated ? { connectors: {} } : {}),
       permission: this.level,
       resumeId: this.threadId || undefined,
       briefed: this.briefed,
@@ -906,6 +940,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 }
 
+interface Hook { key: string; source: string; handlerType: string; server?: string; enabled?: boolean; currentHash?: string; trustStatus?: string }
 interface OwnConfig { mcp_servers?: Record<string, unknown> | null; model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[]; exclude_tmpdir_env_var?: boolean; exclude_slash_tmp?: boolean } | null }
 
 const less = (a: TokenCount, b: TokenCount): TokenCount =>

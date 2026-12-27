@@ -13,7 +13,7 @@ import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './ty
 
 export type AcpEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
 export type AcpCaps = NonNullable<InitializeResponse['agentCapabilities']>
-export type AcpConnect = (exe: string, cwd: string, app: ClientApp) => ClientConnection
+export type AcpConnect = (exe: string, cwd: string, app: ClientApp, temp?: string) => ClientConnection
 type OpenTool = { id: string; call: ToolCallUpdate }
 
 export type ActiveTurn = {
@@ -71,6 +71,28 @@ export function acpStep(call: ToolCallUpdate, original: string): { name: string;
   if (name === 'Shell' && typeof fields.CommandLine === 'string' && !fields.command)
     return { name, input: { ...fields, command: fields.CommandLine } }
   return { name, input: raw ?? { title: call.title } }
+}
+
+const plainObject = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
+
+/** A step that is a connector's tool, in whichever of the ways a program names those. Only for connectors it was given. */
+export function connectorStep(call: ToolCallUpdate, names: string[]): { name: string; input: unknown } | null {
+  const raw = plainObject(call.rawInput)
+  const text = (...keys: string[]): string => String(keys.map((k) => raw[k]).find((x) => typeof x === 'string' && x) || '')
+  const plain = (x: string): string => x.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+  const server = text('ServerName', 'serverName', 'server_name', 'server')
+  const tool = text('ToolName', 'toolName', 'tool_name', 'tool')
+  const known = server && tool && names.find((n) => plain(n) === plain(server))
+  if (known) return { name: `mcp__${known}__${tool}`, input: raw.Arguments ?? raw.arguments ?? raw.args ?? raw.tool_input ?? raw.input ?? {} }
+  for (const title of [call.name, call.title]) {
+    if (!title) continue
+    for (const n of names) {
+      const id = n.replace(/[^A-Za-z0-9]+/g, '[^A-Za-z0-9]+')
+      const m = new RegExp(`^(?:mcp_+)?${id}(?:__|_|/|:|\\.)([\\w.-]+)$`, 'i').exec(title) || new RegExp(`^([\\w.-]+) \\(${id}(?: MCP Server)?\\)`, 'i').exec(title)
+      if (m) return { name: `mcp__${n}__${m[1]}`, input: call.rawInput ?? {} }
+    }
+  }
+  return null
 }
 
 function toolOutput(call: ToolCallUpdate): string {
@@ -190,13 +212,27 @@ export abstract class AcpRuntime implements AgentRuntime {
     const deny = p.options.find(x => x.kind === 'reject_once')
     // Never choose a permanent rule on the person's behalf, even a permanent refusal.
     if (this.o.jsonOnly || !allow) return deny ? { outcome: { outcome: 'selected', optionId: deny.optionId } } : cancel
-    const answer = this.decided(call) || (await this.person(this.o.host.askPermission({
+    // Judged by what was announced when the question came, not by what arrives while the app looks at the step.
+    const decided = this.decided(call)
+    // Before any rule of the access level: what leaves waits in the tray, what reaches far is asked about.
+    const step = connectorStep(call, Object.keys(this.o.connectors || {})) || this.step(call)
+    const first = this.o.host.before && !this.o.guard && !this.o.side ? await this.person(this.o.host.before({ tool: step.name, input: step.name.startsWith('mcp__') ? step.input : { ...plainObject(step.input), ...plainObject(this.input(call)) }, signal }).catch(() => ({ no: 'The app could not check this step.', asked: undefined }))) : null
+    if (first?.no) {
+      this.refusedWith(call, first.no)
+      return signal.aborted || !deny ? cancel : { outcome: { outcome: 'selected', optionId: deny.optionId } }
+    }
+    const answer = (first?.asked ? 'allow' : undefined) || decided || (await this.person(this.o.host.askPermission({
       toolName: this.label(call), title: call.title || `Allow this ${this.words.name} action?`,
       input: this.input(call),
       detail: call.locations?.map(loc => loc.path).join(', '), canRemember: false, signal,
     }))).decision
     const choice = answer === 'deny' ? deny : allow
     return signal.aborted || !choice ? cancel : { outcome: { outcome: 'selected', optionId: choice.optionId } }
+  }
+
+  /** The protocol has no words for a no, so they go in as a message to the work under way. */
+  private refusedWith(call: ToolCallUpdate, why: string): void {
+    (this as AgentRuntime).steer?.({ text: `(From Ensemble, about the step “${(call.title || this.label(call)).slice(0, 120)}”.) ${why}`, origin: { kind: 'human' } })
   }
 
   private finishMessage(): void {
@@ -308,7 +344,7 @@ export abstract class AcpRuntime implements AgentRuntime {
             this.update(params.update)
         })
         .onRequest('session/request_permission', ({ params, signal }) => this.permission(params, AbortSignal.any([signal, stop.signal]))), stop)
-      const connection = this.connect(this.o.executable!, this.o.cwd, app)
+      const connection = this.connect(this.o.executable!, this.o.cwd, app, this.o.temp)
       const active: ActiveTurn = { stop, connection, prompting: false, accepting: false, media: new AbortController() }
       this.active = active
       const { agent } = connection

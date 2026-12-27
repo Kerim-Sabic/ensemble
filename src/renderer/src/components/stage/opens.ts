@@ -26,7 +26,7 @@ function useWorthWatching(chatId: string | null): boolean {
       const it = rows[i]
       if (it.kind === 'user' && !it.steered && !it.queued) break
       if (it.kind !== 'tool') continue
-      if (/^(?:Write|Edit|MultiEdit|NotebookEdit|FileChange|apply_patch|TodoWrite|update_plan|Plan)$/i.test(it.name)) return true
+      if (/^(?:Write|Edit|MultiEdit|NotebookEdit|FileChange|mcp__team__change_files|apply_patch|TodoWrite|update_plan|Plan)$/i.test(it.name)) return true
       if (++steps >= MANY) return true
     }
     return false
