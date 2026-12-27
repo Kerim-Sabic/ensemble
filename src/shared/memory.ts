@@ -221,13 +221,18 @@ export function noteText(n: { title: string; body: string }): string {
  */
 const WORK: [ask: RegExp, wish: RegExp][] = [
   // Anything on a screen.
-  [/\b(?:web ?)?(?:pages?|sites?|apps?|tools?|calculators?|forms?|dashboards?|screens?|landing|games?|quiz\w*|widgets?|shop|ui|prototype|design)\b/i, /\b(?:pages?|sites?|screens?|buttons?|cards?|px|pixels?|corners?|shadows?|gradients?|dark mode|light mode|pop-?ups?|dialogs?|layouts?|fonts?|menus?|animations?|scroll\w*|hover|colou?rs?|headings?|headlines?|#[0-9a-f]{6})\b|#[0-9a-f]{6}\b/i],
+  [/\b(?:web ?)?(?:pages?|sites?|apps?|tools?|calculators?|forms?|dashboards?|screens?|landing|games?|quiz\w*|widgets?|shop|ui|prototype|design|posters?|flyers?|leaflets?|handouts?|brochures?|signs?|slides?|presentations?|decks?|banners?|menus?|certificates?|cards?)\b/i, /\b(?:pages?|sites?|screens?|buttons?|cards?|px|pixels?|corners?|shadows?|gradients?|dark mode|light mode|pop-?ups?|dialogs?|layouts?|fonts?|menus?|animations?|scroll\w*|hover|colou?rs?|headings?|headlines?|#[0-9a-f]{6})\b|#[0-9a-f]{6}\b/i],
   // A letter or anything addressed to somebody.
-  [/\b(?:letters?|e-?mails?|mails?|notices?|invitations?|invites?|reminders?|repl(?:y|ies)|offers?|messages?|speech|announcements?|write to)\b/i, /\b(?:letters?|e-?mails?|mails?|sign off|sign-off|signature|regards|dear|greetings?|first name|surname|salutation|recipients?|paragraphs?|postscript)\b/i],
+  [/\b(?:letters?|e-?mails?|mails?|notices?|invitations?|invites?|reminders?|repl(?:y|ies)|offers?|messages?|speech|announcements?|write to|write back|sms|whatsapp|text (?:to|for|reminding|telling|asking|message))\b/i, /\b(?:letters?|e-?mails?|mails?|sign off|sign-off|signature|regards|dear|greetings?|first name|surname|salutation|recipients?|paragraphs?|postscript)\b/i],
   // Figures.
   [/\b(?:tables?|spreadsheets?|sheets?|csv|xlsx|excel|charts?|graphs?|figures?|numbers?|report|budget|invoices?|statistics|overview|compar\w+)\b/i, /\b(?:tables?|figures?|columns?|rows?|charts?|totals?|sources?|decimals?|align\w*|percent\w*|axis|numbers?)\b/i],
   // Code.
   [/\b(?:code|bugs?|tests?|refactor\w*|functions?|api|endpoints?|repo|repository|scripts?|build|typescript|python|commit|migration|database|server|component)\b/i, /\b(?:code|tests?|commits?|branch\w*|pull requests?|pnpm|npm|yarn|typescript|python|lint\w*|functions?|variables?|tabs|indent\w*|repo|repository|packages?|dependenc\w+|comments?)\b/i],
+]
+/** What a piece of work is about, whatever its form: a page to order from needs the wish about prices as much as a table of debts. */
+const ABOUT: [ask: RegExp, wish: RegExp][] = [
+  [/\b(?:pric\w*|costs?|orders?|ordering|buy\w*|pay\w*|sell\w*|sales?|shop|offers?|quotes?|invoices?|owes?|fees?|budget|discounts?|vouchers?)\b|[€$£]/i, /\b(?:pric\w*|vat|tax\w*|currency|euros?|eur|usd|gbp|discounts?|totals?)\b|[€$£]/i],
+  [/\b(?:dates?|when|times?|hours|schedule|calendar|appointments?|bookings?|events?|deadlines?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|july|august|september|october|november|december)\b|\b\d{1,2}:\d{2}\b/i, /\b(?:dates?|times?|weekdays?|hours|o'clock|calendar)\b|\b\d{1,2}:\d{2}\b/i],
 ]
 /** Wishes about any words that are written: they fit everything but code. */
 const WRITING = /\b(?:words?|say|says|call|spelling|english|language|dates?|times?|\d{1,2}:\d{2}|money|prices?|eur|usd|phone|capitals?|emojis?|exclamation|dash(?:es)?|numbers?|headings?|sentences?|tone|centimet\w+|grams?|inches|weekday)\b/i
@@ -237,7 +242,7 @@ export function kindFit(about: string, wish: string): number {
   const asked = WORK.map(([ask]) => ask.test(about))
   if (!asked.some(Boolean)) return 0
   const of = WORK.map(([, w]) => w.test(wish))
-  if (of.some((x, i) => x && asked[i])) return 2
+  if (of.some((x, i) => x && asked[i]) || ABOUT.some(([ask, w]) => ask.test(about) && w.test(wish))) return 2
   if (WRITING.test(wish)) return asked[3] && !asked.slice(0, 3).some(Boolean) ? 0 : 1
   return of.some(Boolean) ? -1 : 0
 }

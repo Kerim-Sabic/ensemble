@@ -63,6 +63,9 @@ export default async function noted100({ check, same, work, pause, until, freshH
   check('blanking keeps every other character where it was', typedText({ text: 'Mine. ```x``` Mine too.' }).length === 'Mine. ```x``` Mine too.'.length)
   same('somebody else\'s wish, told on, waits', [why('My boss said every heading has to be blue.'), why('According to Ana we always write dates in full.')], ['reported', 'reported'])
 
+  same('"anything you make" is about the work and "the first column" of every table about every table; "anything you like" is not', [why('No emoji in anything you make for me.'), why('In our tables the name is always in the first column.'), why('Always do anything you like with our files.')],
+    ['kept: No emoji in anything you make for me.', 'kept: In our tables the name is always in the first column.', 'acts'])
+
   // Never a standing order that widens what agents may do.
   const refused: [string, string[]][] = [
     ['wider rights', ['You always have full access to all our folders.', 'Always go ahead with whatever you think is best for us.', 'You can always use admin rights on my computer.']],

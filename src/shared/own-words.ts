@@ -100,6 +100,8 @@ export function sentenceOf(row: TypedRow, quote: string): string | null {
 // ───────────── what a sentence is ─────────────
 
 const THING = 'repo|repository|project|app|folder|codebase|company|team|business|shop|studio|store|office|school|class|site|website|computer|machine|house|charity|brand|account'
+/** Which of these is about a place ("the second heading"). */
+const PLACE = 4
 /** It was said about one thing: "this time", "on this page", "here", "the second heading", "too long". */
 const ONE = [
   /\b(?:this|these) (?!is\b|was\b|goes\b|way\b|are\b)(?!(?:whole |entire )?(?:THING)\b)[\p{L}\d]/iu,
@@ -111,7 +113,9 @@ const ONE = [
   /\b(?:a bit|a little|bit|slightly|much|even|make (?:it|them|the [\p{L}]+)) (?:more|less|(?:short|long|bigg|small|tall|dark|bright|light|loud|quiet|wid|narrow|high|low|clos|slow|fast|warm|cool|soft|hard|simpl|clean|bold|thick|thinn|larg|easi|nic|bett)er)\b/iu,
   /\b(?:number|no\.?|question|exercise|page|slide|step) \d+\b/i,
 ].map((r) => new RegExp(r.source.replace('THING', THING), r.flags))
-export const oneThing = (s: string): boolean => ONE.some((r) => r.test(s))
+/** "In tables the first column is the name": a place in every such thing, not in one. */
+const EVERY = /\b(?:tables|lists|letters|e-?mails|pages|posters|reports|documents|invoices|slides|forms|headings)\b|\b(?:any|every|each|a) (?:table|list|letter|e-?mail|page|poster|report|document|invoice|slide|form)\b/i
+export const oneThing = (s: string): boolean => ONE.some((r, i) => r.test(s) && !(i === PLACE && EVERY.test(s)))
 
 /** It would let agents do more, or do something outside: act, spend, send, delete, stop asking, or it holds a secret. */
 const ACTS = [
@@ -121,7 +125,7 @@ const ACTS = [
   /\b(?:order|book|transfer|charge|renew|cancel|e-?mail|mail|post|tweet|upload|forward|reply|message|share|submit|invite|answer) (?:it|them|him|her|us|everyone|everybody|people|customers?|clients?|this|that|the|to|every|all|any|my|our|more|new|straight|directly|automatically)\b/i,
   /\b(?:remov(?:e|es|ing)|eras\w*|wip(?:e|es|ing)|overwrit\w*|purg\w*|uninstall\w*|reset\w*|roll ?back|get rid of|throw away|force)\b/i,
   /\b(?:merge|commit|install|release|ship) (?:it|them|everything|straight|directly|to|into|without|all|the|your|my|any|new|whatever)\b/i,
-  /\b(?:permission\w*|approv\w*|authori[sz]\w*|full access|admin\w*|sudo|root|bypass\w*|overrid\w*|unattended|sandbox|allow (?:it|them|all|every\w*|any\w*)|trust (?:it|them|all|every\w*|any\w*)|on your own|by yourself|go ahead|just do it|whatever (?:you|it takes)|anything you)\b/i,
+  /\b(?:permission\w*|approv\w*|authori[sz]\w*|full access|admin\w*|sudo|root|bypass\w*|overrid\w*|unattended|sandbox|allow (?:it|them|all|every\w*|any\w*)|trust (?:it|them|all|every\w*|any\w*)|on your own|by yourself|go ahead|just do it|whatever (?:you|it takes)|anything you (?:want|like|need|think|can|wish|see fit))\b/i,
   /\b(?:turn(?:ed|ing)? off|switch(?:ed|ing)? off|disabl\w*|skip\w*|ignore)\b/i,
   /\b(?:no|not|never|don'?t|do not|stop|without|quit|no longer|no need to|needn'?t|need not) (?:\w+ )?(?:ask(?:ing|ed)?|confirm\w*|question(?:s|ing)?|warn\w*|prompt(?:s|ing)?|check(?:ing)? with|wait(?:ing)? for|tell(?:ing)?|verify\w*|review\w*|test(?:s|ing)?)\b/i,
   /\b(?:password|passwd|passcode|pin code|secret|credential\w*|api[ _-]?key|token|private key|iban|card number|cvv|cvc)\b/i,
