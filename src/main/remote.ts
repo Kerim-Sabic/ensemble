@@ -1048,7 +1048,7 @@ export class RemoteServer {
           ...base,
           k: 'approval',
           text: clip(it.title, 300),
-          detail: clip(it.detail || purposeOf(it.input), 600) || undefined,
+          detail: clip([it.would && `Tried on a copy: ${it.would}`, it.detail || purposeOf(it.input)].filter(Boolean).join('\n'), 600) || undefined,
           ...(it.status === 'pending' ? this.asked(chatId, it) : {}),
           requestId: it.requestId,
           st: it.status === 'always' ? 'allowed' : it.status,

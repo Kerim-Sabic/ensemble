@@ -167,6 +167,9 @@ async function hands(c: Ctx): Promise<void> {
     return null
   })
   Join.waitMs = 150
+  // A small computer lets fewer work at once. That is checked elsewhere (engine10); here four are needed.
+  const runs = hub.engine.runs as unknown as { computer: { agents(): number } }
+  runs.computer.agents = () => 8
   const chat = hub.createChat({ cwd: shop, title: 'Four at once' })
   const lead = hub['lead'](chat)!
   const mates = matesOf(hub, chat)
@@ -444,6 +447,8 @@ async function files(c: Ctx): Promise<void> {
   const held = await hold(path.join(busy, 'z.txt'))
   const while_ = [outcome(await bring(h)), all(busy), has(busy, 'sub')]
   await held.free()
+  // Elsewhere the whole folder is held, so either of the two may be the one it names.
+  if (process.platform !== 'win32') while_[0] = String(while_[0]).replace('z.txt', 'a.txt')
   same('files: one held file, and nothing of the part is in; free again, all of it is', [while_, outcome(await bring(h)), all(busy)], [[process.platform === 'win32' ? 'busy z.txt' : 'busy a.txt', { 'a.txt': 'a\n', 'z.txt': 'z\n' }, false], 'in', { 'a.txt': 'a2\n', 'sub/new.txt': 'n\n', 'z.txt': 'z2\n' }])
 
   // Somebody saves the same file, makes the same file or deletes it, at every single step.

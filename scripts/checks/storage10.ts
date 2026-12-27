@@ -230,7 +230,7 @@ export async function attack(c: Ctx): Promise<void> {
   const root = yard('attack')
   try {
     const bundle = path.join(root, 'child.mjs')
-    execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/storage10-child.ts'), '--platform', 'node', '--format', 'esm', '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+    execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/storage10-child.ts'), '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
     const child = (name: string, order: object): Promise<string> => {
       const file = put(root, `orders/${name}.json`, JSON.stringify(order))
       return new Promise((done) => {

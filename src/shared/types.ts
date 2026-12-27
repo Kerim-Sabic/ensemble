@@ -754,12 +754,14 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; /** Stretches of the text they did not type (pasted, dropped, put in by the app): where each begins and how long it is. */ foreign?: [number, number][]; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
+  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Not read here before the lead changed: it went on to the next one, who has it now. */ passed?: true; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; /** Stretches of the text they did not type (pasted, dropped, put in by the app): where each begins and how long it is. */ foreign?: [number, number][]; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean; /** What they had set in live answers, which went along (src/shared/along.ts). */ along?: string[] })
   | (ItemBase & {
       kind: 'peer'
       from: string
       /** Given to a reply that has not ended: a restart gives it again. */
       awaitingReply?: boolean
+      /** Not read here before the lead changed: it went on to the next one, and a restart does not give it here again. */
+      passed?: true
       tag: 'message' | 'task' | 'result' | 'question'
       /** The person's messages its sender was at work on (Hub.causeOf). */
       cause?: string[]
@@ -804,6 +806,8 @@ export type Item =
       toolName: string
       title: string
       detail?: string
+      /** What it would do, tried on a copy. Comes a moment after the question, or not at all. */
+      would?: string
       input?: unknown
       canRemember?: boolean
       /** A one-shot review that can only be answered from the desktop social card. */
@@ -967,7 +971,10 @@ export interface Task {
   waitingFor?: string
   /** `after` in plain words for the window, the same way. */
   afterFor?: string
-  /** Its end is on disk and its report not yet in the conversation of whoever gave it: told again after a crash (10.0). */
+  /**
+   * It is over, and nobody has read its report in a reply that ended well (10.0). Whatever comes between (a crash, a new
+   * lead, an allowance that ran out), it is told until somebody has, and no job is ready before that.
+   */
   unsaid?: true
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean

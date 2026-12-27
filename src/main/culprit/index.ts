@@ -14,7 +14,8 @@ import { realPath } from '../guard'
 import { refused } from '../undo/take'
 import { NoCopy, TryCopy, type Entry } from './copy'
 
-interface Moment { at: number; title?: string; files: Map<string, string | null> }
+/** `others`: files that changed meanwhile and that no step of the chat is known to have touched. */
+interface Moment { at: number; title?: string; files: Map<string, string | null>; others?: string[] }
 /** How the folder was before, as the line of time has it. */
 export interface Kept {
   root: string
@@ -47,7 +48,7 @@ export interface Ask {
   signal?: AbortSignal
 }
 
-interface State { tree: string; at: number; request?: string; commit?: { sha: string; subject: string } }
+interface State { tree: string; at: number; request?: string; others?: Set<string>; commit?: { sha: string; subject: string } }
 
 const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
 const low = (p: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p)
@@ -182,7 +183,7 @@ class Search {
     const pre = rel ? `${rel}/` : ''
     const files = await this.copy.files(now)
     const base = new Map<string, string | null>()
-    const out: { at: number; request?: string; files: Map<string, string | null> }[] = []
+    const out: { at: number; request?: string; others?: Set<string>; files: Map<string, string | null> }[] = []
     if (kept.open) {
       const have = kept.open.files
       for (const [p, e] of Object.entries(have)) {
@@ -192,8 +193,8 @@ class Search {
       const left = new Set(kept.open.skipped)
       for (const p of files.keys()) if (p.startsWith(pre) && !(p.slice(pre.length) in have) && !left.has(p.slice(pre.length))) base.set(p, null)
     }
-    for (const m of kept.moments) out.push({ at: m.at, request: m.title, files: new Map([...base, ...[...m.files].map(([p, id]): [string, string | null] => [pre + p, id])]) })
-    if (kept.open) out.push({ at: kept.open.at, request: out.at(-1)?.request, files: base })
+    for (const m of kept.moments) out.push({ at: m.at, request: m.title, files: new Map([...base, ...[...m.files].map(([p, id]): [string, string | null] => [pre + p, id])]), others: new Set(m.others?.map((p) => pre + p)) })
+    if (kept.open) out.push({ at: kept.open.at, files: base })
     if (kept.pause) out.push({ at: kept.pause.at, request: kept.pause.title, files: new Map([...kept.pause.files].map(([p, id]) => [pre + p, id])) })
     // Every version once, all in one go.
     const ids = new Map<string, string>()
@@ -206,7 +207,7 @@ class Search {
       // A copy that is gone: nothing certain can be said of that state.
       if ([...o.files.values()].some((id) => id && !sha.has(id))) continue
       const change = new Map([...o.files].map(([p, id]): [string, Entry | null] => [p, id ? { mode: files.get(p)?.mode || '100644', sha: sha.get(id)! } : null]).filter(([p, e]) => e || files.has(p)))
-      states.push({ tree: await this.copy.with(now, change), at: o.at, request: o.request })
+      states.push({ tree: await this.copy.with(now, change), at: o.at, request: o.request, others: o.others })
     }
     return states
   }
@@ -258,7 +259,9 @@ class Search {
     if (found.length > (done ? 6 : 4)) return { no: 'It did not get far enough in the time.' }
     const places = await this.places(found, now)
     const span = states.slice(lo + 1, hi + 1)
-    const about = span.find((s) => s.request)?.request ?? this.ask.request?.(found[0].file, b.at)
+    // Nobody of the chat is known to have made it: then no request is named for it.
+    const outside = found.some((p) => span.some((s) => s.others?.has(p.file)))
+    const about = outside ? undefined : span.find((s) => s.request)?.request ?? this.ask.request?.(found[0].file, b.at)
     // One more look, where there is time for it: is it all that is wrong?
     const quick = this.last < 60_000
     const alone = done && quick ? await this.without(found, now) : undefined
@@ -270,7 +273,7 @@ class Search {
       const s = await this.tries(tree, true)
       if (s && s !== want) return { no: 'It passes and fails by turns.' }
     }
-    return { places, ...(alone === undefined ? {} : { alone }), ...(done && places.length > 1 ? { together: true } : {}), ...(about ? { request: about } : {}), ...(span.length === 1 && b.commit ? { commit: b.commit } : {}), runs: this.runs, ms: Date.now() - this.began }
+    return { places, ...(alone === undefined ? {} : { alone }), ...(done && places.length > 1 ? { together: true } : {}), ...(about ? { request: about } : {}), ...(outside ? { outside } : {}), ...(span.length === 1 && b.commit ? { commit: b.commit } : {}), runs: this.runs, ms: Date.now() - this.began }
   }
 
   /** The project as it is now with only these places as they were. undefined: something was changed there since, or there was no time. */

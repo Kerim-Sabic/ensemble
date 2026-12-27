@@ -96,7 +96,7 @@ export class Wishes implements WishApi {
     const shown = this.saved.wishes.filter((w) => w.state !== 'taken' && w.state !== 'thrown')
     return {
       on: this.saved.on,
-      wishes: shown.map(({ id, text, cwd, at, state, why, chatId, files, says, endedAt }) => ({ id, text, title: wishTitle(text), cwd, at, state, why, chatId, files, says, endedAt })),
+      wishes: shown.map(({ id, text, cwd, at, state, why, chatId, files, says, endedAt, copy }) => ({ id, text, title: wishTitle(text), cwd, at, state, why, chatId, files, says, endedAt, ...(!cwd || copy?.plain ? { bin: true as const } : {}) })),
       line: doneLine(shown, now),
     }
   }

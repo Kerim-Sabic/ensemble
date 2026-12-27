@@ -1,6 +1,6 @@
 // Ctrl+K: one box that finds everything there ever was here (10.0, G22). The words go to the engine in src/main/find with
 // every letter; its answer, with the window's settings in it, is one list. Nothing typed: the chats of late and ways on.
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import { File, FileText, MessageSquare, MessageSquareText, NotebookText, Search, Settings2 } from 'lucide-react'
 import { Dialog } from 'radix-ui'
@@ -45,6 +45,9 @@ function Sign({ hit, command }: { hit: FindHit; command?: ShownCommand }) {
   const Icon = hit.kind === 'made' ? KIND_ICON[hit.made!] : hit.kind === 'chat' ? MessageSquare : hit.kind === 'said' ? MessageSquareText : hit.kind === 'note' ? NotebookText : hit.kind === 'doc' ? FileText : hit.kind === 'file' ? File : Settings2
   return <Icon />
 }
+
+/** Only in a measuring run (scripts/visual/find10.mjs puts the list there): when each step of a letter was. */
+const note = (typed: string, step: string, steps?: number[]): void => { (window as { __findSteps?: unknown[] }).__findSteps?.push([typed, step, performance.timeOrigin + performance.now(), steps]) }
 
 /** Lately, how long ago; before that the day, and the year when it is another one. */
 const when = (at: number): string => (new Date(at).getFullYear() === new Date().getFullYear() ? relative(at) : new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))
@@ -161,9 +164,11 @@ function Box({ first }: { first: string }) {
     const ask = async (): Promise<void> => {
       await ready.current
       if (!live) return
+      note(typed, 'asked')
       const a = await api.findAll(typed, useStore.getState().chatId).catch(() => null)
       if (!live || (!a && isIn)) return
       isIn = true
+      note(typed, 'answered', a?.steps)
       take(typed, a)
       if (a?.reading) again = setTimeout(() => void ask(), 700)
     }
@@ -172,6 +177,8 @@ function Box({ first }: { first: string }) {
     const soon = setTimeout(() => { if (live && !isIn) take(typed, null) }, 90)
     return () => { live = false; clearTimeout(again); clearTimeout(soon) }
   }, [query, take])
+
+  useLayoutEffect(() => { if (found) note(found.of, 'in the page') }, [found])
 
   const typed = !!query.trim()
   return (

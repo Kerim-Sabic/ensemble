@@ -318,7 +318,7 @@ export const limits = (c: Ctx): Promise<void> => clean(async ({ same, check, unt
 /** The app as a process of its own, ended by the system. */
 export const kills = (c: Ctx): Promise<void> => clean(async ({ same, check }) => {
   const bundle = path.join(fresh('child'), 'child.mjs')
-  execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/runner10-child.ts'), '--platform', 'node', '--format', 'esm', '--tsconfig', path.join(process.cwd(), 'tsconfig.node.json'), '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+  execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/runner10-child.ts'), '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--tsconfig', path.join(process.cwd(), 'tsconfig.node.json'), '--external', 'electron', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
   const app = (args: string[]): Promise<string> => new Promise((done, no) => {
     const p = spawn(process.execPath, [bundle, ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''

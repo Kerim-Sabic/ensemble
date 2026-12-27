@@ -245,6 +245,8 @@ export interface SessionHost {
   nearLimit?(session: AgentSession, pending: Pending): void
   /** A step of its own ended: notices when the agent goes in circles and tells it (src/shared/circles.ts). How many more repeats it gets before the app stops it. */
   circles?(session: AgentSession, pending: Pending, step: Item): number
+  /** A reply ended and is about to be written down: what it speaks of goes to disk first. */
+  beforeReplySaved?(session: AgentSession): void
   /** A step of its own ended, and no other of them is under way. */
   stepsEnded?(session: AgentSession): void
   /**
@@ -446,7 +448,7 @@ export class AgentSession implements RuntimeHost {
       // Queued input may be above the previous reply's closing row. Keep
       // that fact across another restart, even though the live queue is gone.
       if (it.kind === 'user' && it.queued && !it.withdrawn) it.awaitingReply = true
-      if (it.kind === 'peer' && it.queued && (it.tag === 'result' || it.tag === 'message')) waited.add(it.id)
+      if (it.kind === 'peer' && it.queued && (it.tag === 'result' || it.tag === 'message') && !it.passed) waited.add(it.id)
       if ('queued' in it && it.queued) it.queued = false
       // Native video calls saved before their names were read right kept the clip's reference, cursor and folder: shown no more.
       if (it.kind === 'tool') {
@@ -504,9 +506,10 @@ export class AgentSession implements RuntimeHost {
       this.unread.push(it)
     }
     const worked = asks.length > 0 || tail.some((i) => i.kind === 'assistant' || i.kind === 'thinking' || i.kind === 'tool' || i.kind === 'screen' || i.kind === 'delegate' || i.kind === 'ask' || i.kind === 'outgoing')
+    // What went on to the next lead unread is theirs: given to this one as well, the same report would be worked on twice.
     const inputs = this.items.filter((i, index) => i.kind === 'user'
-      ? !i.withdrawn && !i.delivery && (index > last || i.awaitingReply)
-      : i.kind === 'peer' && (index > last || i.awaitingReply))
+      ? !i.withdrawn && !i.delivery && !i.passed && (index > last || i.awaitingReply)
+      : i.kind === 'peer' && !i.passed && (index > last || i.awaitingReply))
     if (worked || inputs.length) this.unfinished = { worked, inputs, asks }
     this.state = { chatId: chat.id, accountId: account.id, phase: 'idle', queued: 0 }
     this.saver = new Saver(this.file, () => [...this.items, ...this.checkpoint()], SAVE_GAP_MS, { list: () => this.items, more: () => this.checkpoint() })
@@ -832,6 +835,11 @@ export class AgentSession implements RuntimeHost {
     }
     this.lastCause = cur.cause
     this.setState({})
+  }
+
+  /** Whether the reply under way, or one lined up behind it, has these words in front of it. */
+  carries(words: string): boolean {
+    return !!this.current?.text.includes(words) || this.queue.some((p) => p.text.includes(words))
   }
 
   /** Whether something lined up behind the turn under way is what `test` looks for. */
@@ -2066,7 +2074,9 @@ export class AgentSession implements RuntimeHost {
             delete item.awaitingReply
           }
         }
-        // A finished reply is the moment to be fully on disk.
+        // A finished reply is the moment to be fully on disk. Not before the tasks it handed out: with those lost in a
+        // crash, a reply that says they are out would stand there as the end of it.
+        this.host.beforeReplySaved?.(this)
         this.unfinished = null
         this.saver.now()
         this.current = null
@@ -2327,6 +2337,7 @@ export class AgentSession implements RuntimeHost {
         expire: () => done({ decision: 'deny' }, 'expired'),
       })
       ask.signal.addEventListener('abort', () => this.host.dropAsk(requestId))
+      void ask.would?.then((would) => { if (would && this.openAsks.has(requestId)) this.patch(itemId, { would }) })
     })
   }
 

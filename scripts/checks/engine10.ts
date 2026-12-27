@@ -377,7 +377,7 @@ function crashed(dir: string): string {
 /** A process of its own, ended by the system while it writes: twelve times, and each goes on where the last one was cut. */
 async function killedForReal(c: Ctx): Promise<void> {
   const bundle = path.join(root, 'child.mjs')
-  execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/engine10-child.ts'), '--platform', 'node', '--format', 'esm', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+  execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/engine10-child.ts'), '--platform', 'node', '--format', 'esm', '--no-codeSplitting', '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
   const one = (dir: string, after: number): Promise<number> =>
     new Promise((done, no) => {
       const p = spawn(process.execPath, [bundle, dir], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })

@@ -57,7 +57,7 @@ const pptx = (slides: string[][]): Buffer => zip({
   ...Object.fromEntries(slides.map(([title, ...rest], i) => [`ppt/slides/slide${i + 1}.xml`, `<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>${x(title)}</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr/></p:nvSpPr><p:txBody>${rest.map((l) => `<a:p><a:r><a:t>${x(l)}</a:t></a:r></a:p>`).join('')}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`])),
 })
 /** Pages of lines, in Helvetica. A page without lines holds a picture. */
-function pdfOf(pages: string[][], more = ''): Buffer {
+export function pdfOf(pages: string[][], more = ''): Buffer {
   const objs: string[] = ['', `<</Type/Catalog/Pages 2 0 R>>`, `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}]>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>']
   for (const [i, lines] of pages.entries()) {
     const body = lines.length ? `BT /F1 11 Tf 60 760 Td 16 TL ${lines.map((l) => `(${l.replace(/[\\()]/g, '\\$&')}) Tj T*`).join(' ')} ET` : 'q 400 0 0 500 60 200 cm /Im1 Do Q'
