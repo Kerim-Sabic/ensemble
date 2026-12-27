@@ -60,6 +60,24 @@ const presses10: Checks = async ({ check, same, pause }) => {
     check('presses10: nobody waits longer than eight seconds', took < 8_700 && !/Book a table/.test(late), `${took} ms ${late}`)
     await pause(1_300)
     same('presses10: and the card hears of it all the same', (await r.state('c1')).shown.find((x) => x.path === 'slow.html')?.versions?.at(-1)?.found?.map((f) => f.kind), ['dead'])
+    // Found with a real agent: the picture took longer than anybody waits, and what the buttons did went unsaid with it.
+    const draw = r.draw, wait = r.eyesWait
+    r.eyesWait = 60
+    r.draw = async () => { await pause(400); return { jpg: Buffer.from('jpg'), found: [wide] } }
+    finds['late.html'] = [dead]
+    const one = await show('late.html')
+    check('presses10: not opened in time, and what its buttons do is said all the same', /nothing at all happens with "Book a table"/.test(one) && !/too wide/.test(one), one)
+    check('presses10: and that all is well is not', !/opens without errors|were tried/.test(await show('late2.html')))
+    takes['late3.html'] = 700
+    check('presses10: opened while its buttons were still tried: both are said', /too wide/.test(await show('late3.html')))
+    r.eyesWait = wait
+    let looks = 0
+    r.draw = async () => (++looks === 1 ? Promise.reject(new Error('late')) : { jpg: Buffer.from('jpg'), found: [] })
+    check('presses10: not ready beside all the others, it is opened once more alone', /opens without errors/.test(await show('twice.html')) && looks === 2, String(looks))
+    looks = 1
+    r.draw = async () => ({ jpg: Buffer.from('jpg'), ...(++looks > 9 ? { found: [] } : {}) })
+    check('presses10: and never more than once', !/opens without errors/.test(await show('unsure.html')) && looks === 3, String(looks))
+    r.draw = draw
     r.press = async () => { throw new Error('gone') }
     check('presses10: a round that falls over is no fault of the page', /It opens without errors and fits a phone\./.test(await show('c.html')))
   } finally {
