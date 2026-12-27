@@ -90,7 +90,9 @@ export default async function (c: Ctx): Promise<void> {
   const costly = note('Migrate the customers table to the new schema in production')
   c.check('auto: only what is costly to get wrong (or hard) goes past a second pair of eyes, once, of the finished whole', /Because it is costly to get wrong/.test(costly) && /who did not build it review the finished whole, once/.test(costly) && ['Build a CLI tool that converts CSV to JSON', 'Build a quiz game for kids with 10 questions and a score at the end', 'Design a landing page for Harbor Audio headphones', 'Research the best noise-cancelling headphones under 300 dollars and compare them with sources'].every((t) => !/who did not|a teammate or an agent you start who/.test(note(t, team, new Set(['build', 'research'])))))
   const design = note('Design a landing page for Harbor Audio headphones')
-  c.check('auto: design is judged on the rendered screen, with references first and real directions', /strong references first/.test(design) && /two clearly different directions/.test(design) && /name the three weakest things and fix them/.test(design) && /light and dark/.test(design) && /Evidence that counts: the rendered screen you looked at/.test(design))
+  c.check('auto: a new page is one idea written in one go, then judged on its pictures and put right in one step', /strongest work you know of this kind/.test(design) && /name the one idea/.test(design) && /in one go/.test(design) && /\(large, small, dark\)/.test(design) && /name what is weakest/.test(design) && /Evidence that counts: the rendered screen you looked at/.test(design), design)
+  const site = note('Design a website with four pages for Harbor Audio headphones')
+  c.check('auto: several pages are judged on the rendered screen, with references first and real directions', /strong references first/.test(site) && /two clearly different directions/.test(site) && /name the three weakest things and fix them/.test(site) && /light and dark/.test(site), site)
   const research = autoNote(taskProfile('Research the best noise-cancelling headphones under 300 dollars and compare them with sources'), team)
   c.check('auto: research is checked at the primary source by someone who did not find it, and brings its method once', /primary sources/.test(research.note) && /who did not do the research check the claims/.test(research.note) && /a link and a date at the primary source/.test(research.note) && research.method === 'research' && /1\. Split it into angles that do not overlap/.test(research.note))
   const decide = note('Design the schema for multi-tenant billing, which approach should we use?')
@@ -99,7 +101,7 @@ export default async function (c: Ctx): Promise<void> {
   const said = 'Fix   teh checkout — it CRASHES on "Pay now" (see ./src/cart.ts) ąčć\n\n  thx'
   const sent = note(said) + said
   c.check('auto: the user\'s message follows the note byte for byte, and the note quotes none of it', sent.endsWith(said) && sent.indexOf(said) === sent.length - said.length && !note(said).includes('checkout') && !note(said).includes('Pay now'))
-  c.check('auto: every note is one closed block, short, and says nothing in capitals', table.every(([t]) => { const n = note(t, team, new Set(['build', 'research'])); return n === '' || (/^<way-of-working mode="auto">\n[\s\S]+\n<\/way-of-working>\n\n$/.test(n) && n.length < 900 && !/\b[A-Z]{4,}\b/.test(n)) }))
+  c.check('auto: every note is one closed block, short, and says nothing in capitals', table.every(([t]) => { const n = note(t, team, new Set(['build', 'research'])); return n === '' || (/^<way-of-working mode="auto">\n[\s\S]+\n<\/way-of-working>\n\n$/.test(n) && n.length < (/in one go/.test(n) ? 1800 : 900) && !/\b[A-Z]{4,}\b/.test(n)) }))
 
   // ───────────── Max: fitted to the request, unchanged where nothing about it is special ─────────────
   const models = '- 2 Claude accounts (Ada, Bo): strongest Fable 5.2 (`fable`, effort up to max); fastest Haiku 5.5 (`haiku`)'
