@@ -72,16 +72,16 @@ export function unlike(plan: ButtonPlan, project: string, inputs: Record<string,
   return null
 }
 
-function script(o: RunInput, host: RunHost, run: string[]): Promise<{ code: number | null; out: string; err: string }> {
+async function script(o: RunInput, host: RunHost, run: string[]): Promise<{ code: number | null; out: string; err: string }> {
   const p = host.program(run[0])
-  if (!p) return Promise.resolve({ code: 3, out: '', err: `HAND OVER: ${run[0]} is not on this computer.` })
+  if (!p) return { code: 3, out: '', err: `HAND OVER: ${run[0]} is not on this computer.` }
   // Looked at again as it starts, whoever wrote it down.
   const odd = stepOdd(run, filesUnder(o.dir).map((f) => f.replace(/\\/g, '/')))
-  if (odd) return Promise.resolve({ code: 3, out: '', err: `HAND OVER: A saved step is not one a button may run: ${odd}` })
+  if (odd) return { code: 3, out: '', err: `HAND OVER: A saved step is not one a button may run: ${odd}` }
   const own = path.join(o.dir, run[1])
   const base = { ...host.env(), PYTHONUTF8: '1', ...p.env }
   const how: { args: string[]; env?: Record<string, string> } =
-    run[0] === 'node' || run[0] === 'python' ? fenced(run[0], p.file, own, run.slice(2), { work: o.work, project: o.project, steps: o.dir, reaches: o.plan.reaches || [] }, base)
+    run[0] === 'node' || run[0] === 'python' ? await fenced(run[0], p.file, own, run.slice(2), { work: o.work, project: o.project, steps: o.dir, reaches: o.plan.reaches || [] }, base)
       : run[0] === 'git' ? gitOnlyReads(o.project, run.slice(1))
         : run[0] === 'powershell' ? { args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', own, ...run.slice(2)] }
           : { args: ['-nostdin', ...run.slice(1)] }
@@ -115,9 +115,9 @@ export async function runButton(o: RunInput, host: RunHost): Promise<RunEnd> {
   const odd = unlike(o.plan, o.project, o.inputs, o.seen || {})
   if (odd) return over(odd)
   const out = path.join(o.work, 'out')
-  fs.mkdirSync(out, { recursive: true })
+  await fs.promises.mkdir(out, { recursive: true })
   const inputs = Object.fromEntries(o.plan.asks.map((a) => [a.id, a.kind === 'file' || a.kind === 'folder' ? at(o.project, o.inputs[a.id].trim()) : o.inputs[a.id].trim()]))
-  fs.writeFileSync(path.join(o.work, 'in.json'), JSON.stringify({ ...inputs, project: o.project, out }, null, 1))
+  await fs.promises.writeFile(path.join(o.work, 'in.json'), JSON.stringify({ ...inputs, project: o.project, out }, null, 1))
   for (const [i, s] of o.plan.steps.entries()) {
     if (o.signal.aborted) return over('Stopped.')
     host.step?.(i, s.says)
