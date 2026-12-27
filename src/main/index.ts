@@ -47,6 +47,7 @@ import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
 import { updaterSdk } from './lazy'
+import { DUO_CALLS, type DuoCalls } from '@shared/duo'
 import { roomShort, startUpdateChecks, type UpdateRoom } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
@@ -803,6 +804,7 @@ function registerIpc(): void {
     learning: () => hub.learning.list(),
     resetLearning: () => hub.resetLearning(),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
+    roomFor: (chatId: string | null, leadId?: string | null) => hub.roomFor(chatId, leadId),
     paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string, first?: string) => {
@@ -851,6 +853,12 @@ function registerIpc(): void {
     roomStop: async (chatId: string) => hub.rooms.stop(String(chatId)),
     roomLeave: async (chatId: string) => hub.rooms.leave(String(chatId)),
     roomNote: async (chatId: string, title: string, body: string) => hub.rooms.addNote(String(chatId), { title: String(title || ''), body: String(body || '') }),
+    space: async (what: string, ...args: unknown[]) => {
+      if (!DUO_CALLS.includes(what as never)) throw new Error('Unknown call.')
+      // A project that arrives goes beside the person's other projects, unless they chose a place.
+      if (what === 'join') args[1] = { into: TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents'), ...(args[1] as object) }
+      return (hub.duo.calls[what as keyof DuoCalls] as (...a: unknown[]) => Promise<unknown>)(...args)
+    },
     trace: (chatId: string, q?: Parameters<typeof hub.trace>[1]) => hub.trace(String(chatId), q),
     evidence: (chatId: string, ref: Parameters<typeof hub.evidence>[1]) => hub.evidence(String(chatId), ref),
     unattendedToday: () => hub.guard.today(),

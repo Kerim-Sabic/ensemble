@@ -186,7 +186,7 @@ export function graveStep(step: { tool: string; summary: string; input?: unknown
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(step.tool)
   if (mcp) {
-    if (mcp[1] === 'team') return mcp[2] === 'shared_project_message' ? "it sends a message to another person's team" : null
+    if (mcp[1] === 'team') return mcp[2] === 'shared_project_message' ? "it sends a message to another person's team" : mcp[2] === 'shared_work' && i.do === 'offer' ? 'it hands files to another person' : null
     const m = GRAVE_NAME.exec(mcp[2])
     if (!m) return null
     const w = m[2].toLowerCase()

@@ -8,15 +8,14 @@ import { Button, Modal } from '../ui'
 import { openReleases } from '../updateControls'
 import { go, useFacts } from './go'
 import { SCENES } from './scenes'
-import { CHAPTERS, stepTo, textOf, tryOf } from './tries'
+import { CHAPTERS, stepTo, tryOf } from './tries'
 import './tour.css'
 
-// "What's new": seven short scenes of Ensemble 9, each with a button that opens the real thing, and every change in
+// "What's new": five short scenes of Ensemble 10, each with a button that opens the real thing, and every change in
 // words in the same window. It never moves on by itself.
 
 export default function Tour() {
-  const { version, upgradedFrom, platform } = useStore((s) => s.env)
-  const quickKey = useStore((s) => s.settings.globalHotkey)
+  const { version, upgradedFrom } = useStore((s) => s.env)
   const setModal = useStore((s) => s.setModal)
   const tour = hasTour(version)
   const [page, setPage] = useState<'tour' | 'notes'>(() => opensWith(version, upgradedFrom))
@@ -51,7 +50,7 @@ export default function Tour() {
   const offer = tryOf(c.id, facts)
 
   return (
-    <Modal open onClose={close} title="What’s new" description="A short tour of Ensemble 9, and every change in words" width={920} bare>
+    <Modal open onClose={close} title="What’s new" description="A short tour of Ensemble 10, and every change in words" width={920} bare>
       <div className="wn" data-tour={page} data-plain={!tour || undefined}>
         <button type="button" aria-label="Close" onClick={close} className="wn-close"><X className="size-4" /></button>
         {tour && (
@@ -76,11 +75,11 @@ export default function Tour() {
         {page === 'tour' ? (
           <section className="wn-main">
             <div className="wn-scene" role="img" aria-label={c.scene}>
-              <div className="wn-set" key={`${c.id}-${play}`} aria-hidden data-scene={c.id}><Scene mac={platform === 'darwin'} /></div>
+              <div className="wn-set" key={`${c.id}-${play}`} aria-hidden data-scene={c.id}><Scene /></div>
             </div>
             <div className="wn-words" aria-live="polite">
               <h3>{c.title}</h3>
-              <p>{textOf(c, { mac: platform === 'darwin', quickKey })}</p>
+              <p>{c.text}</p>
             </div>
             <footer className="wn-foot">
               {offer && ('act' in offer ? <Button onClick={() => void go(offer.act)} data-try={offer.act.kind}>{offer.label}</Button> : <span className="wn-hint">{offer.hint}</span>)}
