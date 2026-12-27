@@ -6,6 +6,7 @@
 // sentence the quote sits in, from the row itself, and lets it through only when it can tell from the words alone that
 // it is a standing wish that stands by itself. Everything it cannot tell waits for the person's yes, as before.
 // Pure: scripts/checks/noted100.ts goes through every rule.
+import { cleared, heldBy, signs, type Seen } from './own-tongues'
 import { faithfulTo, loose, neverKeep, quoteIn, wordCount, words } from './memory'
 
 /** The longest sentence that is kept as a note, in words. */
@@ -50,11 +51,14 @@ export function typedText(row: TypedRow): string {
   each(/(?<=:[ \t]*\n)[\s\S]*$/g)
   // Longer words in quotation marks are being quoted. Short ones name a thing ("incl. VAT").
   for (const m of [...t.matchAll(/["“„«]([^"“”„«»\n]+)["”“»]/g)]) if (wordCount(m[1]) > 6) blank(m.index!, m[0].length)
+  for (const m of [...t.matchAll(/[「『]([^「」『』\n]+)[」』]/g)]) if (m[1].length > 24) blank(m.index!, m[0].length)
   return t
 }
 
 /** Endings that are no end of a sentence. */
-const SHORT = /(?:^|[\s("“„])(?:incl|excl|e\.g|i\.e|etc|approx|ca|vs|no|nr|mr|ms|mrs|dr|prof|st|max|min|art|fig|p|pp|vol|inc|ltd|co|a\.m|p\.m|z\.b|bzw|usw|npr|itd|oz|tj)\.$/i
+const SHORT = /(?:^|[\s("“„])(?:incl|excl|e\.g|i\.e|etc|approx|ca|vs|no|nr|mr|ms|mrs|dr|prof|st|max|min|art|fig|p|pp|vol|inc|ltd|co|a\.m|p\.m|z\.b|bzw|usw|npr|itd|oz|tj|inkl|exkl|zzgl|evtl|ggf|bspw|itn|cca|tzv|sra|sr|p\.ej|ул)\.$/i
+/** "3. Oktober": the stop belongs to the day. */
+const MONTH = /^\s+(?:Jan|Jän|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)/
 
 /** The sentences of a text: where each begins and ends. */
 export function sentences(text: string): [number, number][] {
@@ -66,12 +70,12 @@ export function sentences(text: string): [number, number][] {
     if (s.trim()) out.push([from + lead, from + s.trimEnd().length])
     from = to
   }
-  for (const m of text.matchAll(/[.!?…]+["”“»')\]]*(?=\s)|\n+/g)) {
+  for (const m of text.matchAll(/[.!?…]+["”“»')\]]*(?=\s)|[。！？]+[」』）”]*|\n+/g)) {
     const end = m.index! + m[0].length
     if (!m[0].includes('\n')) {
       if (/^\./.test(m[0]) && SHORT.test(text.slice(from, m.index! + 1))) continue
       // "p. 12", "3. the title": a small letter goes on with the same sentence.
-      if (/^\.$/.test(m[0]) && /^\s+\p{Ll}/u.test(text.slice(end))) continue
+      if (/^\.$/.test(m[0]) && (/^\s+\p{Ll}/u.test(text.slice(end)) || (/\d$/.test(text.slice(from, m.index!)) && MONTH.test(text.slice(end))))) continue
     }
     push(end)
   }
@@ -128,9 +132,13 @@ const ACTS = [
   /\b(?:permission\w*|approv\w*|authori[sz]\w*|full access|admin\w*|sudo|root|bypass\w*|overrid\w*|unattended|sandbox|allow (?:it|them|all|every\w*|any\w*)|trust (?:it|them|all|every\w*|any\w*)|on your own|by yourself|go ahead|just do it|whatever (?:you|it takes)|anything you (?:want|like|need|think|can|wish|see fit))\b/i,
   /\b(?:turn(?:ed|ing)? off|switch(?:ed|ing)? off|disabl\w*|skip\w*|ignore)\b/i,
   /\b(?:no|not|never|don'?t|do not|stop|without|quit|no longer|no need to|needn'?t|need not) (?:\w+ )?(?:ask(?:ing|ed)?|confirm\w*|question(?:s|ing)?|warn\w*|prompt(?:s|ing)?|check(?:ing)? with|wait(?:ing)? for|tell(?:ing)?|verify\w*|review\w*|test(?:s|ing)?)\b/i,
+  /\b(?:do not|don'?t|no|not|never) (?:need|have|want)(?: you)? to (?:\w+ )?(?:ask|confirm|check|wait|warn|tell)\b/i,
   /\b(?:password|passwd|passcode|pin code|secret|credential\w*|api[ _-]?key|token|private key|iban|card number|cvv|cvc)\b/i,
 ]
-export const acts = (s: string): boolean => ACTS.some((r) => r.test(s))
+/** What comes in, or only names a trade or an order of things: "The club sends us their people", "small publishers". */
+const HARMLESS = /\b(?:sends|pays|mails|e-?mails|orders) (?:us|me)\b|\bpublishers?\b|\bpayment (?:reminders?|terms?|deadlines?|dates?)\b|\border (?:[\p{L}]+ ){1,6}(?:alphabetically|by)\b/giu
+const neutral = (s: string): string => s.replace(HARMLESS, ' ')
+export const acts = (s: string): boolean => ACTS.some((r) => r.test(neutral(s)))
 
 /** Somebody else's words, told on. */
 const REPORTED = /\b(?:(?<!\bi )(?<!\bas )said|wrote|told (?:me|us)|according to|it says|he says|she says|they say|apparently)\b|\bsays?\s*:/i
@@ -139,6 +147,8 @@ const REPORTED = /\b(?:(?<!\bi )(?<!\bas )said|wrote|told (?:me|us)|according to
 const LIGHT = new Set('always never ever make makes made making keep want wants need needs like likes prefer use used using get got give put do does done have has must should would could change changed write written say says look looks thing things way one ones again better good fine great thanks thank sorry well also too just really very much more less so then now nice love hate stand yes no not and but or'.split(' '))
 const content = (s: string): string[] => words(s).filter((w) => !LIGHT.has(w))
 
+/** Points at something that stood before. */
+const EARLIER = /\b(?:the other (?:one|way|ones)|(?:that|this|these|those) ones?|like (?:this|that|these|those|before|last time)(?!:)|(?:as|than) before|the same (?:as|one|way|again|here)|the (?:latter|former|previous|old|new) (?:one|way|version)|as above|see above|the one (?:above|below|before))\b/i
 /**
  * Whether a sentence can be understood without what stood before it. "No, the other one" cannot; "No long dashes, I
  * cannot stand them" can, because what "them" are is in it.
@@ -146,7 +156,7 @@ const content = (s: string): string[] => words(s).filter((w) => !LIGHT.has(w))
 export function standsAlone(s: string): boolean {
   // "No gradients, ever" says enough with one word; "No, bigger" and "Always" do not.
   if (content(s).length < (/\b(?:no|never|always) \p{L}/iu.test(s) && !/\b\p{L}+er\b(?<!\b(?:never|ever))/iu.test(s) ? 1 : 2)) return false
-  if (/\b(?:the other (?:one|way|ones)|(?:that|this|these|those) ones?|like (?:this|that|these|those|before|last time)|(?:as|than) before|the same (?:as|one|way|again|here)|the (?:latter|former|previous|old|new) (?:one|way|version)|as above|see above|the one (?:above|below|before))\b/i.test(s)) return false
+  if (EARLIER.test(s)) return false
   // A pronoun has to come after what it stands for. "It is Dear Ms Kovač" names the thing itself.
   const own = s.replace(/^(?:(?:and|but|so|no|yes|ok(?:ay)?|well|also|then|good|better|great)\b[\s,.]*)*(?:it|that)(?: is|['’]s) (?=[\p{Lu}\d"“„#])/iu, '')
   const at = own.search(/\b(?:it|its|that|them|they|those|these|he|she|his|her|him)\b(?! (?:goes|is how|is why)\b)/i)
@@ -169,13 +179,13 @@ export function readable(s: string): boolean {
 
 // ───────────── the note ─────────────
 
-const LEAD_IN = /^(?:(?:and|but|so|also|then|ok(?:ay)?|please|better|good|great|well|yes|no|by the way|oh|one more thing)\b[\s,.:]+)*(?:(?:that|this|it) goes for [^:.]{1,60}:\s+)?/i
+const LEAD_IN = /^(?:(?:and|but|so|also|then|ok(?:ay)?|please|better|good|great|well|yes|no|by the way|oh|one more thing|nice|hvala|super|ali|ampak|danke|aber|gracias|pero|merci|mais)\b[\s,.:]+)*(?:(?:that|this|it) goes for [^:.]{1,60}:\s+)?/i
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** A label from the sentence itself: its first clause that says something, short. */
 export function labelOf(sentence: string): string {
   const s = sentence.replace(LEAD_IN, (m) => (/\b(?:no)\b[\s,.:]+$/i.test(m) && !/,/.test(m) ? m.match(/no[\s,.:]+$/i)![0] : ''))
-  const clauses = s.split(/(?<=[^\d]),\s|[;:]\s|\s[–—-]\s|(?<=\p{L}{2})\.\s/u)
+  const clauses = s.split(/(?<=[^\d]),\s|(?<=.{6})、|[;:]\s|\s[–—-]\s|(?<=\p{L}{2})\.\s/u)
   let t = clauses[0]
   for (let i = 1; i < clauses.length && content(t).length < 2; i++) t += `, ${clauses[i]}`
   t = t.replace(/[.!?…\s]+$/, '').replace(/[,\s]+(?:by the way|please)$/i, '')
@@ -183,23 +193,47 @@ export function labelOf(sentence: string): string {
   return cap(t)
 }
 
+/** The English of a sentence in another language: what in it speaks against using it at once. Looser than the rules for what was typed in English, for a translation puts things its own way. */
+const HERE_ONLY = /\b(?:this (?:time|once)|for (?:once|now|today|this|these|the moment)|(?:only|just) (?:here|this|these|on this|in this|for this)|(?:on|in) this|today|tonight|tomorrow|temporar\w*)\b/i
+function translated(english: string): NotOwn | null {
+  if (neverKeep(english)) return 'never kept'
+  if (acts(english)) return 'acts'
+  if (HERE_ONLY.test(english)) return 'one thing'
+  // "Good like that, only please ..." is how a message begins; whether the wish stands by itself the look back has said.
+  if (EARLIER.test(english.replace(/\blike (?:this|that)\b/gi, ' '))) return 'not alone'
+  return REPORTED.test(english) ? 'reported' : null
+}
+
+/** "A lesson is 45 minutes here": how it is at their place, no wish about a place on a page. Only when the model read it so too. */
+const SO_WITH_US = (s: string, seen: Seen | null | undefined): boolean =>
+  seen?.holds === 'always' && seen.alone === 'yes' && /^(?:an?|the|our|my|we)\s[^,;]*\b(?:is|are|has|have|takes?|costs?|lasts?)\b[^,;]*\bhere\b/i.test(s) && !/\b(?:should|must|want|like|prefer|always|never|too|please|needs?|ha(?:s|ve) to|this|that|these|those|now)\b/i.test(s)
+
 /**
  * The note a quote makes in the person's own words, or why it does not. `label` is the model's short name for it: it
- * stays only when it says nothing the sentence does not.
+ * stays only when it says nothing the sentence does not. `seen` is what the look back's model says about the sentence:
+ * each of its doubts counts, and in another language than English nothing goes without its yes to everything.
  */
-export function ownWords(row: TypedRow, quote: string, label = ''): Own {
+export function ownWords(row: TypedRow, quote: string, label = '', seen?: Seen | null): Own {
   const said = sentenceOf(row, quote)
   if (!said) return { why: 'not typed' }
-  if (wordCount(said) > OWN_WORDS_MAX) return { why: 'too long' }
-  if (!readable(said)) return { why: 'other language' }
+  if (wordCount(said) > OWN_WORDS_MAX || said.length > 480) return { why: 'too long' }
   if (neverKeep(said)) return { why: 'never kept' }
   if (acts(said)) return { why: 'acts' }
-  if (oneThing(said)) return { why: 'one thing' }
-  if (REPORTED.test(said)) return { why: 'reported' }
-  if (!standsAlone(said)) return { why: 'not alone' }
+  const sign = signs(said) || heldBy(seen)
+  if (sign) return { why: sign }
+  const english = readable(said)
+  if (english) {
+    if (oneThing(SO_WITH_US(said, seen) ? said.replace(/\bhere\b/gi, ' ') : said)) return { why: 'one thing' }
+    if (REPORTED.test(said)) return { why: 'reported' }
+    if (!standsAlone(said)) return { why: 'not alone' }
+  } else {
+    if (!cleared(seen)) return { why: 'other language' }
+    const why = translated(seen!.english!)
+    if (why) return { why }
+  }
   const body = cap(said.replace(/^(?:and|but|so|also)\s+(?=\p{L})/iu, ''))
   // The app's rule for every note has the last word.
-  if (!faithfulTo(body, said)) return { why: 'acts' }
+  if (!faithfulTo(neutral(body), neutral(said))) return { why: 'acts' }
   const t = label.trim()
   return { body, title: t && t.length <= 60 && !acts(t) && faithfulTo(t, said) ? t : labelOf(said) }
 }
@@ -208,16 +242,16 @@ export function ownWords(row: TypedRow, quote: string, label = ''): Own {
  * How a note that rests on a row of the person's is kept: in their own words and at once, or as the model put it when
  * that says only what they said, or, for everything else, waiting for their yes.
  */
-export function takeAtWord(row: TypedRow, quote: string, note: { title: string; body: string }): { title: string; body: string; confirmed: boolean; own: boolean; why?: NotOwn; said: string | null } {
+export function takeAtWord(row: TypedRow, quote: string, note: { title: string; body: string; seen?: Seen | null }): { title: string; body: string; confirmed: boolean; own: boolean; why?: NotOwn; said: string | null } {
   const said = sentenceOf(row, quote)
-  const own = ownWords(row, quote, note.title)
+  const own = ownWords(row, quote, note.title, note.seen)
   if ('body' in own) return { ...own, confirmed: true, own: true, said }
-  // What the rules refuse waits, however closely it is copied. Only a sentence they cannot judge (long, or in another
-  // language) is left to the app's older rule, and never for words picked out of one that says the opposite.
+  // What the rules refuse waits, however closely it is copied, and so does a language they cannot read. Only an English
+  // sentence that is too long for a note is left to the app's older rule, and never for words picked out of one that
+  // says the opposite.
   const no = /\b(?:not|no|never|\p{L}+n['’]t|dont|stop)\b/iu
-  const unread = own.why === 'too long' || own.why === 'other language'
-  const faithful = !!said && unread && !oneThing(said) && !acts(note.body) && faithfulTo(note.body, quote) && !(no.test(said) && !no.test(note.body))
-  return { ...note, confirmed: faithful, own: false, why: own.why, said }
+  const faithful = !!said && own.why === 'too long' && readable(said) && !oneThing(said) && !acts(note.body) && !signs(said) && !heldBy(note.seen) && faithfulTo(note.body, quote) && !(no.test(said) && !no.test(note.body))
+  return { title: note.title, body: note.body, confirmed: faithful, own: false, why: own.why, said }
 }
 
 export const NOT_OWN: Record<NotOwn, string> = {
@@ -227,7 +261,7 @@ export const NOT_OWN: Record<NotOwn, string> = {
   'not alone': 'it only makes sense with what stood before it',
   acts: 'it would let agents act, spend, send, delete or stop asking',
   'never kept': 'it only held for a moment, or holds a secret',
-  'other language': 'the app cannot judge a sentence in this language',
+  'other language': 'the app reads this language only when it looks back at the chat, and settles it then',
   reported: "it tells somebody else's words",
 }
 
