@@ -245,7 +245,7 @@ function writings(core: Core, few: boolean): { text: string; run: number }[] {
   const back = [...t].reverse().join('')
   const uri = (s: string): string => { try { return encodeURIComponent(s) } catch { return s } }
   add(t, 1)
-  for (const s of new Set([uri(t), uri(uri(t)), t.replace(/[&<>'"=+/]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`), t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'), t.replace(/&/g, '&#38;').replace(/'/g, '&#x27;').replace(/"/g, '&#34;'), t.normalize('NFC'), t.normalize('NFD'), t.replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)])) if (squeeze(s) !== squeeze(t)) add(s, 1)
+  for (const s of new Set([uri(t), uri(uri(t)), t.replace(/[&<>'"=+/]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`), t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'), t.replace(/&/g, '&#38;').replace(/'/g, '&#x27;').replace(/"/g, '&#34;'), t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;'), t.normalize('NFC'), t.normalize('NFD'), t.replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)])) if (squeeze(s) !== squeeze(t)) add(s, 1)
   for (const s of [...base64s(b), ...base64s(wide(t))]) add(s, 4 / 3, 11)
   const hex = b.toString('hex')
   add(hex, 2, 16)
@@ -505,16 +505,19 @@ export class Blank {
   /** The public half of a private key, and what a token says: only where the secret part stands beside it, or where its file begins. */
   private withPublic(text: string, found: Mark[]): Mark[] {
     const last = new Map<string, number>()
+    const open = new Set(found.filter((m) => m.open))
+    // Never over the end of one key into the next.
+    const beside = (a: number, b: number): boolean => b - a < 320 && !text.slice(a, b).includes('-----')
     for (const m of found) {
       const by = last.get(m.name)
-      if (m.open && by !== undefined && m.from - by < 320) { m.open = false; m.from = Math.min(m.from, by) }
+      if (open.has(m) && by !== undefined && beside(by, m.from)) { m.open = false; m.from = Math.min(m.from, by) }
       else if (m.open && /PRIVATE KEY-----[^A-Za-z0-9]{0,4}(?:\\*[rn][^A-Za-z0-9]{0,4}){0,2}$/.test(text.slice(Math.max(0, m.from - 40), m.from))) m.open = false
       if (!m.open) last.set(m.name, Math.max(m.to, by ?? 0))
     }
     last.clear()
     for (const m of [...found].reverse()) {
       const by = last.get(m.name)
-      if (m.open && by !== undefined && by - m.to < 320) { m.open = false; m.to = Math.max(m.to, by) }
+      if (open.has(m) && by !== undefined && beside(m.to, by)) { m.open = false; m.to = Math.max(m.to, by) }
       if (!m.open) last.set(m.name, Math.min(m.from, by ?? Infinity))
     }
     return found.filter((m) => !m.open).sort((a, b) => a.from - b.from || b.to - a.to)
