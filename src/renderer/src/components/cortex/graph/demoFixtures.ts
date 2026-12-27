@@ -186,7 +186,7 @@ export async function installDemo(opts: DemoOptions = {}): Promise<string> {
         elapsedMs: 2100,
         looked: { chats: 38, chatsWithSymptom: 6, notes: notes.length, judged: true },
         verdict: opts.notInCortex
-          ? 'The notes agents read in those chats are current and agree with each other. The problem is most likely in the prompts or the tools, not in Cortex.'
+          ? 'The notes agents read in those chats are current and agree with each other. The problem is most likely in the prompts or the tools, not in the notes.'
           : `Two notes are likely behind this. One still tells agents to use an old frame rate and was read in most of the chats where it went wrong; the other has not been updated in over a year and is still the place five notes point to.`,
         inCortex: opts.notInCortex ? 'no' : 'yes',
         tumors: tumors.map((t) => ({ ...t })),

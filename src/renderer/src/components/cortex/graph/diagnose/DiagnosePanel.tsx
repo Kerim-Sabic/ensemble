@@ -1,4 +1,4 @@
-// "What's going wrong?": the person says what is bad in their own words, Cortex looks into it, says in plain words
+// "What's going wrong?": the person says what is bad in their own words, Ensemble looks into it, says in plain words
 // what it found (it may say the cause is not in Cortex), and shows the notes behind it as tumor cards, most likely first.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
@@ -101,7 +101,7 @@ export function DiagnosePanel({ symptom, nodes, days, onTumors, onSelect, onClos
       <div className="cp-head">
         <h2>
           What’s going wrong?
-          <span className="cp-sub">Say what is bad. Cortex looks for the notes behind it.</span>
+          <span className="cp-sub">Say what is bad. Ensemble looks for the notes behind it.</span>
         </h2>
         <button className="cp-icon" onClick={onClose} aria-label="Close"><X /></button>
       </div>
@@ -134,7 +134,7 @@ export function DiagnosePanel({ symptom, nodes, days, onTumors, onSelect, onClos
                 </div>
               )}
               {d.phase === 'error' && <div className="cp-note bad" role="alert"><span>{d.error}</span></div>}
-              <p className="cp-hint" style={{ margin: 0 }}>Cortex reads your recent chats and your notes, on this computer. An AI model you already use may help weigh what it finds. Nothing in your notes changes unless you say so.</p>
+              <p className="cp-hint" style={{ margin: 0 }}>Ensemble reads your recent chats and your notes, on this computer. An AI model you already use may help weigh what it finds. Nothing in your notes changes unless you say so.</p>
             </div>
           </section>
         )}

@@ -114,7 +114,7 @@ export function OperatorSettings({ Section, Row, showComputer = true }: { showCo
         </Row>
       )}
       {enabled && (
-        <div className="srow py-3">
+        <div className="srow py-3" data-setting="The model it thinks with">
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium">The model it thinks with</div>

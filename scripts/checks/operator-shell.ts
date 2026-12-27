@@ -414,7 +414,7 @@ export default async function operatorShell(c: Ctx): Promise<void> {
     runtime(service, host).send({ text: 'Buy a train ticket', origin: { kind: 'human' } })
     await until('the turn ends', () => !!host.end())
     same('with no model it says so in plain words', host.text(), NO_MODEL_WORDS)
-    check('and points to Settings › Operator', /Settings › Operator/.test(host.end()!.resultText))
+    check('and points to Settings › Team and usage', /Settings › Team and usage/.test(host.end()!.resultText))
     same('nothing was sent to the engine', engine.sent.length, 0)
     // The model was there when asked, then send() refused (503 no_model): the same plain words.
     engine.llmReady = true
@@ -431,7 +431,7 @@ export default async function operatorShell(c: Ctx): Promise<void> {
     const host = new FakeHost()
     runtime(service, host).send({ text: 'Book it', origin: { kind: 'human' } })
     await until('the turn ends', () => !!host.end())
-    check('turned off: it says so and where to turn it on', /turned off\. Turn it on in Settings › Operator/.test(host.text()), host.text())
+    check('turned off: it says so and where to turn it on', /turned off\. Turn it on in Settings › Team and usage/.test(host.text()), host.text())
     same('turned off: the engine was never started', engine.st.state, 'stopped')
     await service.dispose()
   }

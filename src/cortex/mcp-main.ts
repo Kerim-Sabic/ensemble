@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   if (!root || !fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     process.stderr.write(
       root
-        ? `Cortex: the library folder ${root} is not there. Open Ensemble and choose your library under Cortex.\n`
+        ? `Cortex: the library folder ${root} is not there. Open Ensemble and choose your notes under Memory.\n`
         : `Cortex: no library is set up yet. Open Ensemble and bring your notes into Cortex first (or pass --vault <folder>).\n`,
     )
     process.exit(1)

@@ -34,19 +34,19 @@ export interface PreparedReview {
 }
 
 function headers(key: string | undefined): Record<string, string> {
-  if (!key || !/^[a-zA-Z0-9_-]{12,256}$/.test(key)) throw new ReviewError('Check the Gemini API key in Connectors.')
+  if (!key || !/^[a-zA-Z0-9_-]{12,256}$/.test(key)) throw new ReviewError('Check the Gemini API key in Settings › Connected apps.')
   return { 'x-goog-api-key': key, 'content-type': 'application/json' }
 }
 
 function httpError(status: number, test = false): ReviewError {
   if (status === 401 || status === 403 || test && status === 400)
-    return new ReviewError('Check the Gemini API key and model access in Connectors.')
+    return new ReviewError('Check the Gemini API key and model access in Settings › Connected apps.')
   if (status === 429) return new ReviewError('Google reported a quota or rate limit. No automatic retry.')
   if (!test && status === 413)
     return new ReviewError('Google declined the size of the request. Try a shorter clip or fewer items, ideally under 14 MB combined.')
   if (!test && (status === 400 || status === 422))
     return new ReviewError('Google rejected the media request. ' + LINK_HELP)
-  if (status === 404) return new ReviewError('The Gemini model or media was unavailable. Check access in Connectors.')
+  if (status === 404) return new ReviewError('The Gemini model or media was unavailable. Check access in Settings › Connected apps.')
   return new ReviewError('Google could not complete the request (HTTP ' + status + ').')
 }
 

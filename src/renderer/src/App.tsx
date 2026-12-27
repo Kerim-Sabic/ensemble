@@ -134,7 +134,7 @@ export function App() {
         e.preventDefault()
         s.setModal({ kind: 'shortcuts' })
       } else if (k === '0') {
-        // Mission control: every chat that is being worked on, at once.
+        // Running: every chat that is being worked on, at once.
         e.preventDefault()
         s.setView(s.view === 'now' ? 'chat' : 'now')
       } else if (s.chatId && tabForKey(k)) {

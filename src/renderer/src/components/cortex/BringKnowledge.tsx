@@ -8,7 +8,7 @@ import { Logo } from '../Sidebar'
 import * as F from './importFlow'
 
 /**
- * "Bring your knowledge to Cortex": finds the Obsidian vaults on this computer, looks inside the chosen
+ * "Bring your notes to Ensemble": finds the Obsidian vaults on this computer, looks inside the chosen
  * one without touching it, copies it into Cortex with progress, and shows what was verified.
  * Every rule (which screen, what Enter and Esc do, the numbers) lives in ./importFlow.ts; this file draws it.
  */
@@ -52,7 +52,7 @@ export function BringKnowledge({ onClose, onOpenCortex, onOpenReview, initial }:
         dispatch({ type: 'scanStart', path })
         api.cortexImportPreview(path).then(
           (p) => dispatch({ type: 'previewed', path, preview: p }),
-          (e) => dispatch({ type: 'previewFailed', path, message: F.errorSentence(e, 'Cortex could not read that folder.') }),
+          (e) => dispatch({ type: 'previewFailed', path, message: F.errorSentence(e, 'Ensemble could not read that folder.') }),
         )
       },
       s.step === 'found' ? 250 : 0,
@@ -68,7 +68,7 @@ export function BringKnowledge({ onClose, onOpenCortex, onOpenReview, initial }:
     let live = true
     api.cortexImportResult(id).then(
       (result) => live && dispatch(result ? { type: 'resulted', result } : { type: 'resultFailed' }),
-      (e) => live && dispatch({ type: 'resultFailed', message: F.errorSentence(e, 'The copy finished, but Cortex could not read its verification. Run it again to be sure.') }),
+      (e) => live && dispatch({ type: 'resultFailed', message: F.errorSentence(e, 'The copy finished, but Ensemble could not read its verification. Run it again to be sure.') }),
     )
     return () => {
       live = false
@@ -229,7 +229,7 @@ function Skeleton({ className, width }: { className?: string; width?: number }) 
 function Scanning() {
   return (
     <>
-      <Title>Bring your knowledge to Cortex</Title>
+      <Title>Bring your notes to Ensemble</Title>
       <p className="mt-3 max-w-[470px] text-center text-[14px] leading-relaxed text-ink-2">{F.COPY_PROMISE}</p>
       <div role="status" className="mt-7 flex h-[132px] w-full items-center justify-center gap-2.5 rounded-[18px] bg-surface text-[13px] text-ink-2 shadow-float">
         <Spinner className="size-4" />
@@ -249,7 +249,7 @@ function NoneFound({ onChoose, onEmpty, busy }: { onChoose(): void; onEmpty(): v
     <div className="flex flex-col items-center px-10 pt-6 text-center">
       <LibraryBig className="size-7 text-ink-4" strokeWidth={1.4} />
       <div className="mt-3 text-[15px] font-semibold">No Obsidian vault found</div>
-      <p className="mt-1.5 max-w-[420px] text-[13px] leading-relaxed text-ink-2">Ensemble looked where Obsidian keeps its list of vaults and found none. If your notes are in a folder, choose it and Cortex will look inside.</p>
+      <p className="mt-1.5 max-w-[420px] text-[13px] leading-relaxed text-ink-2">Ensemble looked where Obsidian keeps its list of vaults and found none. If your notes are in a folder, choose it and Ensemble will look inside.</p>
       <div className="mt-5 flex items-center gap-2">
         <Button variant="primary" onClick={onChoose}>
           Choose a folder
@@ -259,15 +259,15 @@ function NoneFound({ onChoose, onEmpty, busy }: { onChoose(): void; onEmpty(): v
           Start empty
         </Button>
       </div>
-      <Reassure className="mt-5">Cortex only reads the original and does not upload your vault.</Reassure>
+      <Reassure className="mt-5">Ensemble only reads the original and does not upload your vault.</Reassure>
     </div>
   )
 }
 
 const NEXT: [string, string][] = [
-  ['Copy', 'Notes, pictures and files go into your Cortex library.'],
+  ['Copy', 'Notes, pictures and files go into your library.'],
   ['Check', 'Every file is compared with the original, byte for byte.'],
-  ['Index', 'Prepares the notes for Cortex search.'],
+  ['Index', 'Prepares the notes for the search.'],
 ]
 
 function Found(p: {
@@ -299,7 +299,7 @@ function Found(p: {
   }
   return (
     <>
-      <Title>Bring your knowledge to Cortex</Title>
+      <Title>Bring your notes to Ensemble</Title>
       <p className="mt-3 max-w-[470px] text-center text-[14px] leading-relaxed text-ink-2">{F.foundLead(p.detected)}</p>
       <div className="mt-7 w-full space-y-2.5">
         <div ref={group} role="radiogroup" aria-label="Obsidian vaults" onKeyDown={onKeyDown} className="space-y-2.5">
@@ -330,12 +330,12 @@ function Found(p: {
       <Button variant="primary" size="lg" className="mt-5 w-[260px]" disabled={!p.picked} onClick={p.onNext}>
         See what is inside <ArrowRight className="size-3.5" />
       </Button>
-      <Reassure className="mt-3">Cortex only reads the original and does not upload your vault.</Reassure>
+      <Reassure className="mt-3">Ensemble only reads the original and does not upload your vault.</Reassure>
       <div className="mt-9 flex w-full items-center gap-3 rounded-[14px] bg-surface/60 px-4 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
         <Sparkles className="size-4 shrink-0 text-ink-3" />
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-semibold">No Obsidian?</div>
-          <div className="text-[12px] leading-snug text-ink-3">Start with an empty library. You can bring notes in later from Cortex.</div>
+          <div className="text-[12px] leading-snug text-ink-3">Start with an empty library. You can bring notes in later from Memory.</div>
         </div>
         <Button size="sm" disabled={p.busy} onClick={p.onEmpty}>
           {p.busy && <Spinner />}
@@ -424,7 +424,7 @@ function Preview(p: { name: string; preview: CortexImportPreview | null; destina
               ))}
             </div>
             {empty ? (
-              <Row icon={CircleAlert} title="There is nothing to bring in" detail="Cortex looks for Markdown notes (.md) and the pictures and files next to them, and found none here. Go back and choose another folder." className="mt-5" />
+              <Row icon={CircleAlert} title="There is nothing to bring in" detail="Ensemble looks for Markdown notes (.md) and the pictures and files next to them, and found none here. Go back and choose another folder." className="mt-5" />
             ) : (
               <>
                 <div className="mt-5 text-[11px] font-medium text-ink-3">{pv.attention.length ? 'Worth a look, and none of it blocks the transfer' : 'Nothing in this vault needs a decision first'}</div>
@@ -597,7 +597,7 @@ function Done({ result, source, reportNote, onOpen, onReport, onReview }: { resu
   return (
     <>
       <span className={cn('flex size-11 items-center justify-center rounded-full', ok ? 'bg-ok-soft text-ok' : 'bg-warn-soft text-warn')}>{ok ? <Check className="size-6" strokeWidth={2.4} /> : <CircleAlert className="size-6" />}</span>
-      <h1 className="mt-4 text-[26px] font-semibold tracking-[-0.025em]">{ok ? 'Everything is in Cortex' : 'Your notes are in Cortex, with something to check'}</h1>
+      <h1 className="mt-4 text-[26px] font-semibold tracking-[-0.025em]">{ok ? 'Everything is in Memory' : 'Your notes are in Memory, with something to check'}</h1>
       <p className="mt-2 text-center text-[14px] text-ink-2">
         Took {F.tookLabel(result.elapsedMs)}. {ok ? 'Every file was checked after copying.' : 'Read the amber lines below before you rely on the copy.'}
       </p>
@@ -627,14 +627,14 @@ function Done({ result, source, reportNote, onOpen, onReport, onReview }: { resu
       )}
       <div className="mt-5 flex gap-2">
         <Button variant="primary" size="lg" className="w-[200px]" onClick={onOpen}>
-          Open Cortex <ArrowRight className="size-3.5" />
+          Open Memory <ArrowRight className="size-3.5" />
         </Button>
         <Button size="lg" onClick={onReport}>
           See the full report
         </Button>
       </div>
       {reportNote && <p className="selectable mt-3 max-w-full text-center text-[12px] break-all text-bad">{reportNote}</p>}
-      <p className="mt-3 text-[12px] text-ink-3">Obsidian keeps working on the original. Cortex does not change it.</p>
+      <p className="mt-3 text-[12px] text-ink-3">Obsidian keeps working on the original. Ensemble does not change it.</p>
     </>
   )
 }
@@ -647,7 +647,7 @@ function Failed({ returnTo, message, onRetry, onBack }: { returnTo: 'found' | 'p
       <span className="flex size-11 items-center justify-center rounded-full bg-bad-soft text-bad">
         <CircleAlert className="size-5" />
       </span>
-      <h1 className="mt-4 text-[24px] font-semibold tracking-[-0.022em]">{returnTo === 'found' ? 'Cortex could not look inside' : 'The copy did not finish'}</h1>
+      <h1 className="mt-4 text-[24px] font-semibold tracking-[-0.022em]">{returnTo === 'found' ? 'Ensemble could not look inside' : 'The copy did not finish'}</h1>
       <div role="alert" className="selectable mt-4 w-full rounded-[12px] bg-bad-soft px-3.5 py-3 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]">
         {message}
       </div>
