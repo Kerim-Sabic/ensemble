@@ -234,7 +234,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       note: (method, params) => { if (this.wire === wire) this.note(method, params) },
       ask: (method, params) => this.answer(method, params, this.wire === wire),
       gone: (why) => { if (this.wire === wire) this.work?.settle?.({ error: why }) },
-    })
+    }, this.o.temp)
     this.wire = wire
     this.shape = me.shape
     try {

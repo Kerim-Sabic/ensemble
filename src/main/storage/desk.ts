@@ -7,18 +7,18 @@ import { see, type Seen } from './guard'
 // note beside it that says whose it is. Only a wrapper that has the right form, lies directly in an area and carries the
 // note of this very Ensemble is ever touched; what a list or a journal says is not enough.
 
-export interface About { v: 1; owner: string; id: string; name: string; kind: 'temporary' | 'big'; chatId?: string; taskId?: string; days: number; at: number }
+export interface About { v: 1; owner: string; id: string; name: string; kind: 'temporary' | 'big' | 'temp'; chatId?: string; taskId?: string; days: number; at: number }
 
 const ID = /^[0-9a-f]{10}$/
-const NOTE = 'about.json'
-const README = `Ensemble keeps temporary work of its agents here, each in a folder of its own.
+export const NOTE = 'about.json'
+export const README = `Ensemble keeps temporary work of its agents here, each in a folder of its own.
 A folder is deleted by itself a few days after the work it was made for has ended. Nothing here is a result.
 `
 
 export const wrapperOf = (dir: string): string => path.dirname(dir)
 const goneOf = (dir: string): string => `${wrapperOf(dir)}.gone`
 
-async function plainFolder(at: string): Promise<boolean> {
+export async function plainFolder(at: string): Promise<boolean> {
   const st = await fs.promises.lstat(at).catch(() => null)
   return !!st?.isDirectory() && !st.isSymbolicLink()
 }
@@ -40,7 +40,7 @@ export async function makeFolder(area: string, about: About): Promise<string> {
   return path.join(wrapper, about.name)
 }
 
-async function readNote(wrapper: string): Promise<About | null> {
+export async function readNote(wrapper: string): Promise<About | null> {
   try {
     const a = JSON.parse(await fs.promises.readFile(path.join(wrapper, NOTE), 'utf8')) as About
     return a?.v === 1 && ID.test(a.id) && typeof a.owner === 'string' && typeof a.name === 'string' && !/[\\/]/.test(a.name) ? a : null

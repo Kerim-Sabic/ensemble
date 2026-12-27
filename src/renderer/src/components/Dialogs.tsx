@@ -16,6 +16,7 @@ import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
+import { STORAGE_WORDS, StoragePanel } from './settings/Storage'
 import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
 import { CLEAN_DAYS, cleanDays } from '@shared/work-copies'
 import { YourBrowserCard } from './YourBrowser'
@@ -508,10 +509,10 @@ const UnfoldCtx = createContext<string | null>(null)
 /** Set while Settings is open: shows one of its pages there and then. */
 let showPage: ((page: string) => void) | null = null
 
-/** Opens Settings on one of its pages ("Operator", "Browser and computer", "Phone and remote"…). Any other name opens it where it was. */
-export function openSettingsAt(page: string, advanced = false): void {
+/** Opens Settings on one of its pages ("Operator", "Browser and computer", "Phone and remote"…). Any other name opens it where it was. `advanced`: also that section's Advanced, or the page's own. */
+export function openSettingsAt(page: string, advanced: boolean | string = false): void {
   const known = SETTINGS_PAGES.some((p) => p.id === page)
-  askedAdvanced = known && advanced ? page : null
+  askedAdvanced = known && advanced ? (advanced === true ? page : advanced) : null
   // Already open: go there now, so the request is not left over for the next time Settings opens.
   if (known && showPage && useStore.getState().modal?.kind === 'settings') return showPage(page)
   if (known) askedPage = page
@@ -968,7 +969,10 @@ export function SettingsDialog() {
         </Page>
 
         <Page title="On this computer" lede="How Ensemble behaves alongside the rest of your computer.">
-        <Section title="On this computer" advanced={<WorkCopyRows />}>
+        <Section title="Storage" advanced={<WorkCopyRows />}>
+          <Found words={STORAGE_WORDS}><div data-row><StoragePanel /></div></Found>
+        </Section>
+        <Section title="On this computer">
           <SRow label="Software updates" keywords={`check for updates download install restart version later release notes upgrade automatic latest${mac ? ' mac downloads apple silicon intel dmg' : ''}`} hint={updateHint}>
             <UpdateRowControls />
           </SRow>

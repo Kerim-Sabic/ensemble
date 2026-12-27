@@ -23,11 +23,11 @@ export const logOf = (file: string): string => `${file}.log`
 export const oldLogOf = (file: string): string => `${file}.bak.log`
 
 const mark = (base: string, json: string): string => createHash('sha256').update(base).update(json).digest('hex').slice(0, 16)
-const head = (base: string, from?: string): string => JSON.stringify({ v: 1, base, from })
+export const head = (base: string, from?: string): string => JSON.stringify({ v: 1, base, from })
 /** A line of its own even when the one before it was cut off. */
-const pack = (base: string, json: string): string => `\n${mark(base, json)} ${json}\n`
+export const pack = (base: string, json: string): string => `\n${mark(base, json)} ${json}\n`
 
-function read(p: string): Log | null {
+export function readLog(p: string): Log | null {
   let text: string
   try {
     text = fs.readFileSync(p, 'utf8')
@@ -88,15 +88,18 @@ export function withLog(file: string, hash: string, value: unknown): unknown {
   if (!Array.isArray(value)) return null
   let rows: Row[] | null = null
   for (const p of [oldLogOf(file), logOf(file)]) {
-    const log = read(p)
+    const log = readLog(p)
     if (log?.lines.length && (log.base === hash || log.from === hash)) rows = apply(rows || [...(value as Row[])], log.lines)
   }
   return rows
 }
 
-/** The whole file was just replaced. Its log goes with the last-good copy, or away when there is none. */
-export function turnLog(file: string): void {
+/** The whole file was just replaced by one with this checksum. Its log goes with the last-good copy, or away when there is none. */
+export function turnLog(file: string, hash?: string): void {
   try {
+    // The new file is the same as one these lines were written for: they are over, and would be put on top of it again.
+    const log = hash ? readLog(logOf(file)) : null
+    if (log && (log.base === hash || log.from === hash)) fs.rmSync(logOf(file), { force: true })
     if (fs.existsSync(logOf(file)) && fs.existsSync(`${file}.bak`)) fs.renameSync(logOf(file), oldLogOf(file))
     else for (const p of [logOf(file), oldLogOf(file)]) fs.rmSync(p, { force: true })
   } catch {

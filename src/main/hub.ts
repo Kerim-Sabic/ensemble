@@ -187,7 +187,12 @@ import { Runs } from './engine/runs'
 import type { EngineHost } from './engine/part'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
+import { FullNotes } from './storage/hold'
+import { projectNameOf } from '@shared/storage'
 import { Storage, type StorageHost } from './storage/storage'
+import { DiskMap, type MapHost } from './storage/map'
+import { newFolderTool } from './storage/tool'
+import { writer } from './storage/writers'
 import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
@@ -239,6 +244,8 @@ export interface HubHost {
   emit(ev: HubEvent): void
   notify(title: string, body: string, target: { chatId: string; accountId?: string }): void
   isFocused(): boolean
+  /** Puts a file into the recycle bin; rejects when it cannot. Absent in terminal tests. */
+  trash?(at: string): Promise<void>
   /** What can touch a browser and the computer on this machine. Absent in terminal tests. */
   hands?: HandsDrivers
   /** A fresh picture of a screen an agent is using. */
@@ -701,7 +708,11 @@ export class Hub implements SessionHost {
       onTeammate: (on, st) => this.accounts?.setOperator(on, { ...st, checkedAt: Date.now() }),
     })
     fs.mkdirSync(path.join(this.dataDir, 'chats'), { recursive: true })
-    setTimeout(() => void foldLogs(path.join(this.dataDir, 'chats'), (c, a) => this.sessions.has(`${c}:${a}`)), 8000).unref()
+    setTimeout(() => void foldLogs(path.join(this.dataDir, 'chats'), (c, a) => {
+      if (a !== 'tasks') return this.sessions.has(`${c}:${a}`)
+      const file = path.join(this.dataDir, 'chats', c, 'tasks.json')
+      return this.handoffStore.disk.open(file) || this.handoffStore.disk.broken(file)
+    }), 8000).unref()
     const saved = readJson<Partial<Settings>>(this.file('settings.json'), {})
     this.settings = { ...DEFAULTS, ...saved }
     // First run: if Obsidian has a vault open on this computer, that is the team's library.
@@ -2595,6 +2606,7 @@ export class Hub implements SessionHost {
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
       extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account), ...(saver ? [saver.folder] : [])],
+      temp: this.storage.tempFor(chat.id),
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
@@ -6354,6 +6366,7 @@ ${task.brief}`.slice(0, 3000)
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.engine.step(session, ev)
     this.studies.step(session.key, ev)
+    if (session.account.provider !== 'claude') void this.fullNotes.step({ key: session.key, chatId: session.chat.id, nudge: (text) => session.nudge(text) }, ev)
     if (ev.type === 'tool-start' || ev.type === 'tool-input') {
       // One that works side by side with others has a copy of its own: the same name there is not the project's file.
       const own = this.tasksOf(session.chat.id).find((t) => t.parallel?.worker === session.account.id)?.worktree?.path
@@ -7109,6 +7122,7 @@ ${task.brief}`.slice(0, 3000)
     this.saveRunning.flush()
     this.saveChats.flush()
     this.taskWrites.flush()
+    this.handoffStore.disk.whole()
     this.fullAccess.flush()
     this.studies.flush()
     this.engine.flush()
@@ -9345,6 +9359,7 @@ ${task.brief}`.slice(0, 3000)
         run: async (a) => this.skills.propose({ name: String(a.name || ''), description: String(a.description || ''), body: String(a.body || ''), sources: Array.isArray(a.sources) ? a.sources.map(String) : [], lesson: !!a.lesson }, this.studies.proposing(session.key, chat.id, { id: me.id, name: me.name, provider: me.provider }, String(a.name || '').trim())),
       },
     )
+    tools.push(newFolderTool(() => this.storage, () => ({ chatId: chat.id, taskId: session.currentTaskId || undefined, project: chat.cwd })))
     if (this.host.projectMap && this.settings.projectMap !== false) {
       // On a task with a work copy of its own, the code is the one there.
       tools.push(findCodeTool(this.map, () => this.folderOf(session)))
@@ -10227,6 +10242,8 @@ ${task.brief}`.slice(0, 3000)
     return (this.storageOf ??= new Storage({
       dataDir: this.host.dataDir,
       demo: this.host.demo,
+      // The demo makes its projects in a home of its own.
+      ...(this.host.demo ? { home: homeToList(true, this.dataDir, os.homedir()) } : {}),
       owner: ({ chatId, taskId }) => {
         const chat = chatId ? this.chats.get(chatId) : undefined
         if (!chat) return 'ended'
@@ -10239,10 +10256,33 @@ ${task.brief}`.slice(0, 3000)
       busy: () => [...this.sessions.values()].some((s) => s.busy) || [...this.tasks.values()].flat().some((t) => t.status === 'running'),
       toast: (level, text) => this.emit({ type: 'toast', level, text }),
       copies: (enough) => this.copies.forRoom(enough),
+      writer: this.host.demo ? undefined : writer,
+      after: (short) => this.disk.tick(short),
+      changed: () => this.emit({ type: 'storage' }),
       ...this.storageWith,
     }))
   }
+  /** A new project gets its folder from the first words about it. */
+  async newProject(words: string, make: boolean): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }> {
+    const name = projectNameOf(words.slice(0, 4000))
+    return name ? this.storage.project({ name, look: !make, draft: true }) : { ok: false, why: 'Write what it is about first.' }
+  }
+  /** What fills the drives, and the presses that make room (src/main/storage/map.ts). */
+  get disk(): DiskMap {
+    return (this.diskOf ??= new DiskMap({
+      dataDir: this.host.dataDir, demo: this.host.demo, storage: this.storage, folders: () => [...new Set([...this.chats.values()].map((c) => c.cwd).filter(Boolean))], uses: () => this.foldersInUse(),
+      busy: () => [...this.sessions.values()].some((s) => s.busy) || [...this.tasks.values()].flat().some((t) => t.status === 'running'), changed: () => this.emit({ type: 'storage' }),
+      toast: (level, text) => this.emit({ type: 'toast', level, text }), trash: this.host.trash, usual: (cwd, command) => this.commandTimes()?.usual(cwd, command)?.usual.mid ?? null, ...this.diskWith,
+    }))
+  }
+  private diskOf?: DiskMap
+  diskWith: Partial<MapHost> = {}
   private storageOf?: Storage
+  private readonly fullNotes = new FullNotes((id) => this.storage.fullNote([this.chats.get(id)?.cwd || '', ...this.storage.tempOf(id)].filter(Boolean)))
+  untilRoom(session: AgentSession, signal: AbortSignal, say: (words: string) => void): Promise<string | undefined> {
+    const chat = this.chats.get(session.chat.id) || session.chat
+    return this.storage.untilRoom([chat.cwd, ...this.storage.tempOf(chat.id)], { signal, say })
+  }
   /** Checks put drives of an invented size here, before anything asks. */
   storageWith: Partial<StorageHost> = {}
 
@@ -10369,6 +10409,7 @@ ${task.brief}`.slice(0, 3000)
     this.things.dispose()
     await this.results.dispose()
     await this.copies.dispose()
+    await this.diskOf?.dispose()
     await this.storage.dispose()
     await this.pace.log.settled()
     await this.operator.dispose()
@@ -10407,6 +10448,7 @@ ${task.brief}`.slice(0, 3000)
     this.saveRunning.flush()
     this.saveChats.flush()
     this.taskWrites.flush()
+    this.handoffStore.disk.whole()
     // The trace's last lines reach the disk before the app goes.
     await this.tracer.flush().catch(() => undefined)
     for (const s of this.sessions.values()) s.dispose()

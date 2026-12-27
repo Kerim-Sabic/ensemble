@@ -184,6 +184,7 @@ const TEAM: Record<string, ToolClass> = {
   loop_update: 'team',
   shared_project_people: 'team',
   find_code: 'read',
+  new_folder: 'write',
   chat_history_search: 'private',
   memory_search: 'private',
   vault_search: 'private',
@@ -294,6 +295,9 @@ function sortTeam(name: string, i: Record<string, unknown>): Sorted {
       return { cls, summary: `Set a goal the team keeps working on by itself: "${short(i.text ?? i.goal, 70)}"` }
     case 'loop_start':
       return { cls, summary: `Start a loop that sends itself again: "${short(i.prompt ?? i.text, 70)}"` }
+    case 'new_folder':
+      // A project's folder is outside the one this run may change.
+      return i.kind === 'project' ? { cls: 'outward', summary: `Make a folder for the project "${short(i.name, 60)}"`, dest: 'your projects' } : { cls, summary: `Make a folder for "${short(i.name, 60)}"` }
     case 'find_code':
       return { cls, summary: `Search the code in the folder for "${short(i.question || i.about, 70)}"` }
     case 'computer':

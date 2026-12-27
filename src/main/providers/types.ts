@@ -154,6 +154,8 @@ export interface RuntimeHost {
    * a turn: it usually takes longer here (src/shared/command-times.ts).
    */
   slowCommand?(command: string, timeoutMs: number): string | undefined
+  /** Answers once there is room on the drives this work writes to; words back when there still is none after hours (src/main/storage/hold.ts). */
+  untilRoom?(signal: AbortSignal): Promise<string | undefined>
   /** The agent's own shell is about to run a command. Words back turn it away: it belongs in the team's `run` tool (src/main/engine). */
   shell?(call: { command: string; background: boolean; timeoutMs?: number }): string | undefined
   /** Asked before a command, a file change or a connector's tool, at every access level (src/main/safe/guard.ts). */
@@ -213,6 +215,8 @@ export interface RuntimeOptions {
   speed?: string | null
   /** Folders besides the working one that the agent may read and write (the knowledge vault). */
   extraDirs?: string[]
+  /** Where what it starts puts temporary files (src/main/storage/temp.ts). Absent: the computer's own temp folder. */
+  temp?: string
   /** The accounts' own folders, with their sign-ins and settings: nothing there is changed without asking. */
   accountDirs?: string[]
   resumeId?: string

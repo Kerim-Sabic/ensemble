@@ -998,6 +998,13 @@ function registerIpc(): void {
     worktreeLoss: (chatId: string, taskId: string) => hub.worktreeLoss(String(chatId), String(taskId)),
     worktreeDiscard: (chatId: string, taskId: string, stamp?: string) => hub.worktreeDiscard(String(chatId), String(taskId), typeof stamp === 'string' ? stamp : undefined),
     worktreeSummary: () => hub.worktreeSummary(),
+    newProject: (words: string, make: boolean) => hub.newProject(String(words), make === true),
+    storageView: (again?: boolean) => hub.disk.view(again === true),
+    storageLine: async () => hub.disk.line(),
+    storageClean: (id: string) => hub.disk.clean(String(id)),
+    storageAlways: async (id: string, on: boolean) => hub.disk.always(String(id), on === true),
+    storageTrash: (id: string) => hub.disk.trash(String(id)),
+    storageMove: (id: string, drive: string) => hub.disk.moveTo(String(id), String(drive)),
     workCopies: async (refresh?: boolean) => hub.copies.show(refresh === true),
     cleanWorkCopies: (only?: string[]) => hub.copies.clean('button', Array.isArray(only) ? only.map(String) : undefined),
     bringBackCopy: (id: string, anew?: boolean) => hub.copies.back(String(id), anew === true),
@@ -1376,6 +1383,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       mica: MICA,
       emit: send,
       notify,
+      trash: (at) => shell.trashItem(at),
       // Connector keys are encrypted with the Windows account's own key, so a copied data folder does not give them away.
       // The Operator's real engine; the demo team gets the scripted stand-in instead (src/main/operator/demo.ts).
       operator: DEMO

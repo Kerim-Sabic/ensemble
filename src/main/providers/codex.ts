@@ -13,6 +13,7 @@ import { nativeSocial } from '../connectors'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 import type { TurnUsage } from '@shared/usage'
 import { NativeTimeline } from './video-timeline'
+import { withTemp } from '../storage/temp'
 import { mediaRecord, shortenedReceipt, type MediaRecord } from './codex-media'
 
 /**
@@ -251,7 +252,7 @@ export class CodexRuntime implements AgentRuntime {
     // are only handed over between turns, so that waiting holds back the very thing it waits for.
     const config = { ...codexConfig(servers, nativeVideo), ...(o.speed ? { service_tier: o.speed } : {}) } as unknown as CodexOptions['config']
     const codex = new Codex({
-      env: codexEnv(o.configDir),
+      env: withTemp(codexEnv(o.configDir), o.temp),
       ...(o.executable ? { codexPathOverride: o.executable } : {}),
       config,
     })

@@ -6,11 +6,12 @@ import type {
 import type { ModelOption } from '@shared/types'
 import { acpSdk } from '../lazy'
 import { authError, selectSetting, setting, speakAcp, values } from './acp-client'
+import { withTemp } from '../storage/temp'
 import { geminiEnv, googleAccount, googleLogin } from './gemini-cli'
 
 /** One Google CLI per connection. The session, never the renderer, owns its stdio. */
-export function connectGemini(exe: string, cwd: string, app: ClientApp): ClientConnection {
-  return speakAcp(spawn(exe, ['acp', '--disable-telemetry'], { cwd, env: geminiEnv(), windowsHide: true }), app,
+export function connectGemini(exe: string, cwd: string, app: ClientApp, temp?: string): ClientConnection {
+  return speakAcp(spawn(exe, ['acp', '--disable-telemetry'], { cwd, env: withTemp(geminiEnv(), temp), windowsHide: true }), app,
     'Antigravity CLI stopped. Check your installation and try again.')
 }
 

@@ -1457,6 +1457,7 @@ export type HubEvent =
   | { type: 'connectors' }
   /** What is known of old work copies changed (Settings asks again). */
   | { type: 'copies' }
+  | { type: 'storage' }
   /** The window was brought up from the tray or the global shortcut. */
   | { type: 'summon'; fresh?: boolean }
   /** What a chat has to show beside the conversation changed (src/shared/preview.ts). */
@@ -1964,6 +1965,20 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: import('./work-copies').Loss; /** Where the files git does not have are. */ aside?: string }>
   /** Worktrees waiting for review, stale ones, and free space, for Settings. */
   worktreeSummary(): Promise<{ waiting: number; freeGb: number | null }>
+  /** The folder for a new project out of the first words about it: beside the others, or the one it has. `make`: false only names it. */
+  newProject(words: string, make: boolean): Promise<{ ok: true; dir: string; existed: boolean } | { ok: false; why: string }>
+  /** What fills the drives. Answers from what is known; looking goes on in the background ('storage' events). */
+  storageView(again?: boolean): Promise<import('./disk-map').DiskView>
+  /** The line for the sidebar while a drive is short, else null. Starts nothing. */
+  storageLine(): Promise<import('./disk-map').StorageLine | null>
+  /** Runs a program's own clean command for one kind of cache. */
+  storageClean(id: string): Promise<{ ok: boolean; words: string }>
+  /** Lets one kind of cache be cleaned by itself from now on, or not any more. */
+  storageAlways(id: string, on: boolean): Promise<void>
+  /** One file of the person's into the recycle bin. `id`: from the view, for exactly the file that was shown. */
+  storageTrash(id: string): Promise<{ ok: boolean; words: string }>
+  /** The same file to another built-in drive: copied, compared, then taken away. */
+  storageMove(id: string, drive: string): Promise<{ ok: boolean; words: string }>
   /** Old work copies, why each one stays, and what was cleaned up. Answers at once; looking goes on in the background ('copies' events). */
   workCopies(refresh?: boolean): Promise<import('./work-copies').CopiesView>
   /** Removes the folders of the copies that are safe to go now. `only`: these ones, which merely look like the app's and the person chose. Every branch stays. */

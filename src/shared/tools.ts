@@ -180,6 +180,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         const files = [...new Set((Array.isArray(i.changes) ? i.changes : []).map((c) => baseName(str((c as { path?: unknown } | null)?.path))).filter(Boolean))]
         return { icon: 'edit', doing: 'Changing', done: 'Changed', target: files.length > 3 ? `${files.length} files` : files.join(', ') }
       }
+      case 'new_folder':
+        return { icon: 'write', doing: 'Finding the right folder', done: 'Found the right folder', target: oneLine(str(i.name), 60) }
       case 'find_code':
         return { icon: 'search', doing: 'Finding the code', done: 'Found the code', target: oneLine(str(i.question) || str(i.about), 60) }
       case 'chat_history_search':

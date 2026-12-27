@@ -176,6 +176,9 @@ import { commands as runnerCommands, inApp as runnerInApp, kills as runnerKills,
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
+import { explains as storageExplains, own as storageOwn, presses as storagePresses } from './storage10-map'
+import tasks10 from './storage10-tasks'
+import { agents as storageAgents, folders as storageFolders, holding as storageHolding } from './storage10-agents'
 import { attack as storageAttack, inApp as storageInApp, room as storageRoom } from './storage10'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
@@ -382,6 +385,13 @@ export const CHECKS: [string, Checks][] = [
   ['runner10 in the app: the agent is woken once and Stop ends all', runnerInApp],
   ['storage10 room: a tight drive is cleaned of the app’s own things and the job goes on', storageRoom],
   ['storage10 in the app: a task on a drive without room gets its copy and one sentence', storageInApp],
+  ['storage10 agents: their commands’ temporary files have a place of their own and an end', storageAgents],
+  ['storage10 holding: on a full drive a big command waits and goes on by itself', storageHolding],
+  ['storage10 folders: a new project goes beside the others and never gets a second folder', storageFolders],
+  ['storage10 explains: what fills the drives in plain words with what it costs to get back', storageExplains],
+  ['storage10 presses: other programs’ caches go by their own command and only what the drive shows is called freed', storagePresses],
+  ['storage10 own: the person’s files go one at a time and survive every interruption', storageOwn],
+  ['storage10 tasks: only the rows that changed are written and a crash finds them all', tasks10],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
