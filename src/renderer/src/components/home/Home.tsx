@@ -282,7 +282,7 @@ function WorkPart({ chats, live, show }: { chats: Chat[]; live: Map<string, { li
       <div className="home-works" data-n={Math.min(show, chats.length)}>
         {chats.slice(0, show).map((c) => <WorkCard key={c.id} chat={c} live={live.get(c.id)!.live} />)}
       </div>
-      {chats.length > show && <button type="button" className="home-more" onClick={() => setView('now')}>See all {chats.length} in Mission control</button>}
+      {chats.length > show && <button type="button" className="home-more" onClick={() => setView('now')}>See all {chats.length} at work</button>}
     </section>
   )
 }
@@ -572,6 +572,7 @@ function Parts({ ways, front }: { ways?: ReactNode; /** The page opens on what w
           <div className="front-main">
             {top.lead && <Lead key={top.lead.chatId} thing={top.lead} fresh={unread.has(top.lead.chatId)} />}
             {top.also.length > 0 && <Also things={top.also} unread={unread} />}
+            {top.also.length > 0 && chats.length > 4 && <button type="button" className="home-more front-all" onClick={() => useStore.getState().setView('library')}>See everything that was made</button>}
             {!top.lead && !elsewhere.length && part.done}
             {elsewhere.length > 0 && <div className="mt-5">{elsewhere.map(([slotId, d]) => (
               <button key={slotId} className="continue-row" data-draft={slotId} title={'An unsent message for a new chat in ' + tildify(d.cwd!, env.home)} onClick={() => openDraft(d.cwd!)}>

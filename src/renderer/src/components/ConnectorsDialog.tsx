@@ -550,10 +550,11 @@ function CustomForm({ edit, endpoint, accountId, onDone }: { accountId?: string;
   )
 }
 
-/** Outside services the team's agents can use: the ones connected, a catalog, and what other apps already have. */
-export function ConnectorsDialog() {
-  const open = useStore((s) => s.modal?.kind === 'connectors')
-  const setModal = useStore((s) => s.setModal)
+/**
+ * Outside services the team's agents can use: the ones connected, a catalog, and what other apps already have. A part of
+ * Settings, Connected apps (a window of its own before 10.0).
+ */
+export function ConnectorsPanel() {
   const run = useStore((s) => s.run)
   const toast = useStore((s) => s.toast)
   const accounts = useStore((s) => s.accounts)
@@ -570,23 +571,15 @@ export function ConnectorsDialog() {
     void api.connectors().then(setList, (e) => setError(errorText(e)))
     void api.connectorsFound().then(setFound, () => setFound([]))
   }
-  useEffect(() => {
-    if (!open) return
-    setStep({ kind: 'list' })
-    setQuery('')
-    setForAccount(null)
-    load()
-  }, [open])
+  useEffect(load, [])
   // A sign-in renewed or ran out in the background.
   useEffect(() => {
-    if (open && tick) load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (tick) load()
   }, [tick])
 
   const endpoint = endpointSuggestion(query)
   const [group, setGroup] = useState('All')
   const [discover, setDiscover] = useState(false)
-  useEffect(() => { if (open) { setGroup('All'); setDiscover(false) } }, [open])
   const fresh = found.filter((f) => !f.added && !f.appOnly)
   const account = accounts.find((a) => a.id === forAccount)
   const shown = list.filter((c) => connectorMatches(c, query) && (!account || (c.enabled && reaches(c, account.id))))
@@ -607,7 +600,7 @@ export function ConnectorsDialog() {
     load()
   }
   const importEpoch = useRef(0)
-  useEffect(() => { importEpoch.current++ }, [open, step, forAccount])
+  useEffect(() => { importEpoch.current++ }, [step, forAccount])
   const bring = async (f: FoundConnector): Promise<void> => {
     const attempt = ++importEpoch.current
     const c = await run(api.connectorSave({ name: f.name, slug: f.slug, spec: f.spec, source: f.source, accounts: account ? [account.id] : 'all' }))
@@ -626,21 +619,18 @@ export function ConnectorsDialog() {
     toast(t?.ok ? `${f.name} works. Found ${t.partial ? 'at least ' : ''}${t.tools.length} tools for ${scope.phrase}.` : `${f.name} was added but did not connect${t?.error ? `: ${t.error}` : '.'}`, t?.ok ? 'info' : 'warn')
   }
 
-  const title = step.kind === 'catalog' ? `Connect ${step.entry.name}` : step.kind === 'social' ? (step.edit ? step.edit.name : `Connect ${SOCIAL_NAME[step.service]}`) : step.kind === 'custom' ? (step.edit ? step.edit.name : 'Add a connector by hand') : 'Connectors'
+  const title = step.kind === 'catalog' ? `Connect ${step.entry.name}` : step.kind === 'social' ? (step.edit ? step.edit.name : `Connect ${SOCIAL_NAME[step.service]}`) : step.kind === 'custom' ? (step.edit ? step.edit.name : 'Add one by hand') : ''
   return (
-    <Modal
-      open={open}
-      onClose={() => setModal(null)}
-      title={title}
-      description={step.kind === 'list' ? 'Choose which accounts can use each service and see the tools it offers.' : undefined}
-      width={680}
-    >
+    <div data-connectors={step.kind}>
       {step.kind !== 'list' && (
-        <button onClick={back} className="mx-6 mb-1 flex w-fit items-center gap-1 text-[12px] font-medium text-ink-3 hover:text-ink">
-          <ArrowLeft className="size-3.5" /> All connectors
-        </button>
+        <div className="mb-3">
+          <button onClick={back} className="-ml-1 flex h-7 w-fit items-center gap-1 rounded-[8px] px-1 text-[12.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
+            <ArrowLeft className="size-3.5" /> All connected apps
+          </button>
+          <h4 className="mt-1 px-1 text-[15px] font-semibold tracking-[-0.01em]">{title}</h4>
+        </div>
       )}
-      <div className="overflow-y-auto [scrollbar-gutter:stable]" key={step.kind}>
+      <div className={step.kind === 'list' ? undefined : '-mx-6'} key={step.kind}>
         {step.kind === 'catalog' && <CatalogForm key={step.entry.id} entry={step.entry} edit={step.edit} accountId={account?.id} onDone={back} />}
         {step.kind === 'custom' && <CustomForm accountId={account?.id} edit={step.edit} endpoint={step.endpoint} onDone={back} />}
         {step.kind === 'social' && (
@@ -654,9 +644,9 @@ export function ConnectorsDialog() {
           />
         )}
         {step.kind === 'list' && (
-          <div className="pt-2 pr-3.5 pb-6 pl-6">
+          <div>
             {error && <div className="selectable mb-3 rounded-[10px] bg-bad-soft px-3 py-2 text-[12.5px] text-bad">{error}</div>}
-            <div className="sticky top-0 z-[1] -mr-3.5 mb-2 -ml-6 flex items-center gap-2 bg-raised pt-1 pr-3.5 pb-2 pl-6">
+            <div className="mb-2 flex items-center gap-2 pb-1">
               <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[9px] bg-surface px-2.5 text-ink-3 shadow-[inset_0_0_0_1px_var(--line-2)] focus-within:shadow-[inset_0_0_0_1px_var(--a2)]">
                 <Search className="size-3.5 shrink-0" />
                 <input
@@ -670,7 +660,7 @@ export function ConnectorsDialog() {
                     }
                   }}
                   placeholder="Search tasks, services or paste an MCP URL"
-                  aria-label="Search connectors, their tools and the catalog"
+                  aria-label="Search connected apps, their tools and the catalog"
                   className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-4"
                 />
                 {query && (
@@ -798,6 +788,6 @@ export function ConnectorsDialog() {
           </div>
         )}
       </div>
-    </Modal>
+    </div>
   )
 }

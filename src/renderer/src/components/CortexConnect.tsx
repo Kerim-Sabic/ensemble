@@ -56,10 +56,10 @@ export function CortexConnectRows({ Row }: { Row: RowLike }) {
               ? `Connected to an older copy of Ensemble. Connect again to point it at this one.`
               : !s.installed
                 ? `${name} was not found on this computer. Connecting still adds the entry, ready for when it is installed.`
-                : `${name} gets Cortex's tools: the best passages for a question, search, read, links, related notes, recent changes and locked writes. It works when Ensemble is closed.`
+                : `${name} gets tools for your notes: the best passages for a question, search, read, links, related notes, recent changes and locked writes. It works when Ensemble is closed.`
         return (
           <div key={s.target}>
-            <Row label={`Use Cortex in ${name}`} hint={hint}>
+            <Row label={`Use the notes in ${name}`} hint={hint}>
               {s.current && (
                 <span className="flex items-center gap-1 text-[12px] text-ok">
                   <Check className="size-3.5" strokeWidth={2.75} /> Connected

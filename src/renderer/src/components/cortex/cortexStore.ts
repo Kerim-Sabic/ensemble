@@ -1,7 +1,8 @@
 import { create } from 'zustand'
+import type { CortexTab } from '@/lib/places'
 import { clearLine, closePane, closeTab, current, cycleTab, emptyLayout, focusPane, goBack, goToday, loadLayout, openNote, saveLayout, selectTab, setEdit as setTabEdit, setScroll, type Layout, type Where } from './tabsState'
 
-export type CortexTab = 'notes' | 'review' | 'graph' | 'learned' | 'studies'
+export type { CortexTab }
 
 const PINS = 'cortex.pins'
 const loadPins = (): string[] => {

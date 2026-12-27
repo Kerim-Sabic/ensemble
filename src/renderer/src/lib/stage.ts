@@ -21,19 +21,19 @@ export const showsWork = (v: View | null | undefined): boolean => v === 'live' |
 export const alone = (f: { running: string[]; focus: string | undefined; handed: boolean; resting: boolean; asks: boolean; joined: boolean }): string | null =>
   f.running.length === 1 && f.running[0] === f.focus && !f.handed && !f.resting && !f.asks && !f.joined ? f.running[0] : null
 
-/** The title bar's tabs: always these, always in this order, each with its key. An empty one is dimmed, never left out. */
+/** The keys Ctrl+1 to 5 and what each opens, as they were before the pages of the work were three (10.0, lib/places.ts). */
 export const STAGE_TABS = [
   { value: 'chat', label: 'Chat', key: '1', what: 'What you and the team said' },
   { value: 'live', label: 'Live', key: '2', what: 'Watch the work' },
   { value: 'result', label: 'Result', key: '3', what: 'What the team made' },
-  { value: 'flow', label: 'Team', key: '4', what: 'Who is talking to whom' },
+  { value: 'flow', label: 'Team', key: '4', what: 'Who does what, and who talks to whom' },
   { value: 'sources', label: 'Sources', key: '5', what: 'What the answer stands on' },
 ] as const satisfies readonly { value: View; label: string; key: string; what: string }[]
 
 export type Tab = (typeof STAGE_TABS)[number]['value']
 export const tabForKey = (key: string): Tab | undefined => STAGE_TABS.find((t) => t.key === key)?.value
-/** Which tab is lit for a view: transcripts side by side are one of Live's pages. */
-export const tabOf = (view: View): View => (view === 'team' ? 'live' : view)
+/** Which page of the work is lit for a view: the team, as a map or side by side, is one of Live's. */
+export const tabOf = (view: View): View => (view === 'team' || view === 'flow' ? 'live' : view)
 
 export const GAP = 6
 const CHAT_MIN = 372

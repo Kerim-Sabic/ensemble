@@ -5,6 +5,7 @@ import type { Account } from '@shared/types'
 import { usd } from '@shared/operator-ui'
 import { accentVars, cn } from '@/lib/util'
 import { useStore } from '@/store'
+import { openSettingsAt } from '../settings/at'
 import { Orb } from '../Orb'
 import { useOperatorView } from './state'
 
@@ -26,7 +27,7 @@ export function OperatorCard({ account }: { account: Account }) {
       void openChat(e.chatId).then(() => {
         watch('operator')
       })
-    } else setModal({ kind: 'settings' })
+    } else openSettingsAt('Operator')
   }
   const now = waiting
     ? `Waiting for your OK: ${e?.approval?.title.replace(/^Operator wants to /, '') || e?.now}`

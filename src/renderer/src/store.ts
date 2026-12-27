@@ -49,10 +49,12 @@ import { takeSide } from './components/side/thread'
 import { useLiveUi } from './components/live/ui'
 import { useStage } from './components/stage/state'
 import { onStage } from './lib/stage'
+import { settingsAt, type SettingsSpot } from './components/settings/pages'
 
 /**
- * 'flow' is the Team view (who is talking to whom); 'team' is everyone's chat side by side;
- * 'now' is mission control: every chat that is being worked on, at once. 'away' is what happened while the person was gone.
+ * Where the window is. A person sees four places (lib/places.ts); these are the addresses inside them, which keep the
+ * names they always had. 'flow' and 'team' are Live's page Team, as a map or side by side; 'now' and 'inbox' are Home's
+ * page Running; 'library' is its page Made; 'away' is what happened while the person was gone.
  */
 export type View = 'chat' | 'flow' | 'team' | 'live' | 'result' | 'sources' | 'memory' | 'library' | 'now' | 'inbox' | 'away'
 
@@ -76,7 +78,8 @@ export const screenKey = (chatId: string, accountId: string, kind: ScreenKind): 
 
 export type Modal =
   | null
-  | { kind: 'settings' }
+  /** `at`: a page or a part of one (settings/pages.ts); `find`: a setting, looked up by these words. */
+  | { kind: 'settings'; at?: SettingsSpot; find?: string }
   | { kind: 'browser-setup' }
   | { kind: 'add-account' }
   | { kind: 'account'; id: string }
@@ -95,6 +98,7 @@ export type Modal =
   | { kind: 'move'; chatId: string; accountId: string; itemId: string }
   | { kind: 'import' }
   | { kind: 'folder'; id: string }
+  /** Settings, Connected apps: they had a window of their own before 10.0. */
   | { kind: 'connectors' }
   /** What waits to go out. */
   | { kind: 'outbox' }
@@ -890,7 +894,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     setModal(modal) {
-      set({ modal })
+      set({ modal: modal?.kind === 'connectors' ? { kind: 'settings', at: settingsAt('Connectors') } : modal })
     },
 
     openViewer(paths, index) {

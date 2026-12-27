@@ -21,7 +21,7 @@ export interface SettingsPageInfo {
  * to the first setting found. In the list of sections the arrows open the next section, and the arrow that
  * points at the page goes into it.
  */
-export function SettingsShell({ pages, page, onPage, find, onFind, searching, count, scroller, footer, children }: {
+export function SettingsShell({ pages, page, onPage, find, onFind, searching, count, scroller, footer, wide, children }: {
   pages: SettingsPageInfo[]
   page: string
   onPage(id: string): void
@@ -32,6 +32,8 @@ export function SettingsShell({ pages, page, onPage, find, onFind, searching, co
   count: number
   scroller: RefObject<HTMLDivElement | null>
   footer: ReactNode
+  /** What is open needs the whole width. */
+  wide?: boolean
   children: ReactNode
 }) {
   const shell = useRef<HTMLDivElement>(null)
@@ -229,6 +231,7 @@ export function SettingsShell({ pages, page, onPage, find, onFind, searching, co
       <main
         ref={scroller}
         data-st-pane
+        data-wide={wide || undefined}
         data-searching={searching ? '' : undefined}
         onScroll={(e) => {
           if (!searching) top.current = e.currentTarget.scrollTop
@@ -254,7 +257,7 @@ export function SettingsShell({ pages, page, onPage, find, onFind, searching, co
             </Button>
           </div>
         )}
-        <div data-st-body>{children}</div>
+        <div data-st-body className={searching ? 'flex flex-col' : undefined}>{children}</div>
         <div className="mt-8 border-t border-line pt-4 @min-[720px]/st:hidden">{footer}</div>
       </main>
 

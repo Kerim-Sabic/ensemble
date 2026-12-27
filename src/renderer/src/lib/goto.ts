@@ -168,22 +168,11 @@ export function goNeedsMe(): void {
 
 export type { Want }
 
-/**
- * Opens the Inbox, which holds everything that needs the person, whatever tab that page was left on. A one-time
- * request: the tab the person chose themselves is not changed or forgotten.
- */
-let inboxAsked = 0
 const inboxBus = new EventTarget()
+/** What the watches found, and the watches: a part of Running (the Inbox of 9.0), in view also when that page is already open. */
 export function openInbox(): void {
-  inboxAsked = Date.now()
   useStore.getState().setView('inbox')
   inboxBus.dispatchEvent(new Event('ask'))
-}
-/** Takes a pending request for the Inbox, if one was made in the last few seconds. */
-export function takeInboxAsk(): boolean {
-  const fresh = inboxAsked > 0 && Date.now() - inboxAsked < 5000
-  inboxAsked = 0
-  return fresh
 }
 export function onInboxAsk(fn: () => void): () => void {
   inboxBus.addEventListener('ask', fn)

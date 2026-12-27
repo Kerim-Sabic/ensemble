@@ -7,7 +7,6 @@ import { OutTray } from './components/safe/OutTray'
 import { ImportDialog } from './components/ImportDialog'
 import { FolderDialog } from './components/FolderDialog'
 import { BrowserSetupDialog } from './components/BrowserSetup'
-import { ConnectorsDialog } from './components/ConnectorsDialog'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
 import { useStagePick } from './components/stage/pick'
@@ -134,7 +133,7 @@ export function App() {
         e.preventDefault()
         s.setModal({ kind: 'shortcuts' })
       } else if (k === '0') {
-        // Mission control: every chat that is being worked on, at once.
+        // Running: every chat that is being worked on, at once.
         e.preventDefault()
         s.setView(s.view === 'now' ? 'chat' : 'now')
       } else if (s.chatId && tabForKey(k)) {
@@ -174,7 +173,6 @@ export function App() {
       <WatchEditor />
       <ButtonWindow />
       <FolderDialog />
-      <ConnectorsDialog />
       <BrowserSetupDialog />
       <TaskDialog />
       <DiffDialog />

@@ -63,3 +63,15 @@ button.front-about:hover b { text-decoration: underline; text-decoration-thickne
 .front-in:not([data-two]):not(:has(.front-also)) .front-pic .th-pic { max-height: max(230px, calc(100vh - 330px)); }
 /* On the page after being away the picture leaves its own name in sight. */
 [data-away-page] .front-pic .th-pic[data-size='lead'] { max-height: clamp(200px, 38vh, 360px); }
+
+/* Made: what came of every chat, by when. */
+.made-when { padding-top: 14px; }
+.made-when h2 { margin-bottom: 10px; font-size: 12px; font-weight: 550; color: var(--ink-3); }
+.made-when + .made-when { margin-top: 18px; }
+.made-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); align-items: start; gap: 22px 18px; }
+.made-one { display: block; min-width: 0; text-align: left; }
+.made-one .th-pic { width: 100%; }
+.made-one:focus-visible { outline: none; }
+.made-one:focus-visible .th-pic { outline: 2px solid var(--link); outline-offset: 3px; }
+.made-one:hover .front-name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.made-one .front-when { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; }

@@ -1,12 +1,13 @@
 import { memo, startTransition, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent } from 'react'
 import { History } from 'lucide-react'
-import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
+import { BookOpen, ChevronRight, House, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
 import { waitShort } from '@shared/standing'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '@shared/budget'
 import { supplyNow, supplyWords } from '@shared/failover'
 import { leadOf, placedAt, useAccounts, useLiveByChat, useStore, isGlobalView, useWorkByAccount, useWorkSummary } from '@/store'
+import { openSettingsAt } from './settings/at'
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
 import { backInTime } from './time/state'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from './ui'
@@ -16,6 +17,7 @@ import { UltraGlyph } from './ultra/Ultra'
 import { needWords, wantChip, wantSentence } from '@/lib/travel'
 import { useAtWork, useNeedCount, useNeeds, useReady } from './home/needs'
 import { openNeeds } from '@/lib/goto'
+import { PLACES, placeOf } from '@/lib/places'
 import { rendered } from '@/lib/perf'
 import { isOperator } from '@shared/operator-ui'
 import { operatorLine } from './operator/OperatorParts'
@@ -25,7 +27,7 @@ import mark from '../ensemble.svg'
 import { openReleases, useUpdate } from './updateControls'
 import { BrowserInvite } from './BrowserSetup'
 import { CopiesNotice } from './settings/CopiesNotice'
-import { StorageNotice } from './settings/Storage'
+import { StorageNotice } from './settings/StorageNotice'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
 import { UpdatedNotice } from './WhatsNew'
 
@@ -620,38 +622,40 @@ function VersionMenu() {
   )
 }
 
-/** The one row for everything going on: it opens Mission control and says the one thing that matters most right now. */
-function NowButton() {
-  const view = useStore((s) => s.view)
+/** A place, always at the same spot and always with its name (lib/places.ts). */
+function Place({ icon: Icon, label, on, className, ...rest }: { icon: typeof Plug; label: string; on?: boolean } & ComponentProps<'button'>) {
+  return (
+    <button type="button" {...rest} aria-current={on ? 'page' : undefined} className={cn('no-drag flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-[12.5px] font-medium transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink', className)}>
+      <Icon aria-hidden className="size-[15px] shrink-0" strokeWidth={1.9} />
+      <span className="truncate">{label}</span>
+    </button>
+  )
+}
+
+/** Home, and the one thing on it that matters most right now: what needs you, else who is at work. */
+function HomeRow() {
+  const newChat = useStore((s) => s.newChat)
   const setView = useStore((s) => s.setView)
+  const on = useStore((s) => placeOf(s.view, s.chatId) === 'home')
   const { working, chats } = useWorkSummary()
-  // The same number as on the start page, in Mission control's headline and on its Inbox.
+  // The same number as on Home itself.
   const needs = useNeedCount()
   // The open chat says itself who is at work in it: said here only when somebody works elsewhere.
   const open = useStore((s) => (isGlobalView(s.view) ? null : s.chatId))
   const at = useAtWork()
   const elsewhere = !open || at.some((id) => id !== open)
-  const on = view === 'now' || view === 'inbox' || view === 'away'
-  const says = needs ? needWords(needs) : !working ? 'All quiet' : elsewhere ? `${working} working` : ''
-  const busy = working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : ''
+  const busy = `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}`
   return (
     <div className="relative mt-1.5">
-      <button
-        onClick={() => setView(on ? 'chat' : 'now')}
-        data-mission-row
-        data-needs={needs}
-        title={busy || (needs ? undefined : 'Nobody is working and nothing waits for you')}
-        aria-label={says ? `Mission control. ${says}` : 'Mission control'}
-        className={cn('no-drag flex h-8 w-full items-center gap-2.5 rounded-[10px] px-3 text-[12.5px] transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}
-      >
-        <Activity className={cn('size-[15px] shrink-0', working > 0 && 'text-ok')} strokeWidth={1.9} />
-        <span className="min-w-0 flex-1 truncate text-left font-medium whitespace-nowrap">Mission control</span>
-        {!needs && <span className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', working ? 'text-ink-2' : 'text-ink-3')}>{says}</span>}
-      </button>
-      {/* The number is a way of its own: to the one list, on the start page. */}
-      {needs > 0 && (
+      <Place icon={House} label={PLACES.home} on={on} onClick={() => newChat()} data-place="home" data-needs={needs} />
+      {/* The number is a way of its own: to the one list of what needs you, or to who is at work. */}
+      {needs > 0 ? (
         <button type="button" data-needs-open onClick={openNeeds} title="Show the list" className="no-drag tabular absolute top-1 right-1.5 flex h-6 items-center rounded-[7px] px-1.5 text-[11px] font-medium whitespace-nowrap text-warn hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--link)]">
-          {says}
+          {needWords(needs)}
+        </button>
+      ) : working > 0 && elsewhere && (
+        <button type="button" data-running-open onClick={() => setView('now')} title={busy} aria-label={`${busy}. Show what is running`} className="no-drag tabular absolute top-1 right-1.5 flex h-6 items-center gap-1.5 rounded-[7px] px-1.5 text-[11px] whitespace-nowrap text-ink-2 hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--link)]">
+          <span aria-hidden className="size-1.5 rounded-full bg-ok" />{working} working
         </button>
       )}
     </div>
@@ -706,7 +710,7 @@ function TeamDock() {
     return (
       <Tip key={a.id} side="top" label={says ? `${a.name} · ${says}` : a.name}>
         <button
-          onClick={() => (op ? setModal({ kind: 'settings' }) : setModal({ kind: 'account', id: a.id }))}
+          onClick={() => (op ? openSettingsAt('Operator') : setModal({ kind: 'account', id: a.id }))}
           style={accentVars(a.accent)}
           aria-label={says ? `${a.name}, ${says}` : a.name}
           className="flex size-7 items-center justify-center rounded-[8px] transition-colors hover:bg-hover"
@@ -755,7 +759,7 @@ function TeamDock() {
     return (
       <button
         key={a.id}
-        onClick={() => (op ? setModal({ kind: 'settings' }) : setModal({ kind: 'account', id: a.id }))}
+        onClick={() => (op ? openSettingsAt('Operator') : setModal({ kind: 'account', id: a.id }))}
         style={accentVars(a.accent)}
         className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
       >
@@ -838,16 +842,6 @@ function TeamDock() {
   )
 }
 
-/** One of the places at the foot of the sidebar, always with its name. */
-function Foot({ icon: Icon, label, on, ...rest }: { icon: typeof Plug; label: string; on?: boolean } & ComponentProps<'button'>) {
-  return (
-    <button type="button" {...rest} className={cn('flex h-[30px] min-w-0 items-center gap-2 rounded-[9px] px-2 text-[12.5px] transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}>
-      <Icon aria-hidden className="size-[15px] shrink-0" />
-      <span className="truncate">{label}</span>
-    </button>
-  )
-}
-
 export function Sidebar() {
   rendered('Sidebar')
   const collapsed = useStore((s) => s.settings.sidebarCollapsed)
@@ -885,7 +879,8 @@ export function Sidebar() {
             <span className="flex-1 text-left">New chat</span>
             <span data-steps-back><Kbd className="bg-transparent">Ctrl N</Kbd></span>
           </button>
-          <NowButton />
+          <HomeRow />
+          <Place icon={BookOpen} label={PLACES.memory} on={view === 'memory'} onClick={() => setView('memory')} data-place="memory" className="mt-0.5" />
           <UpdateCard />
           <UpdatedNotice />
           <StorageNotice />
@@ -899,14 +894,9 @@ export function Sidebar() {
 
         <div className="shrink-0 border-t border-line" data-steps-back>
           <TeamDock />
-          <div className="grid grid-cols-2 gap-x-1 px-2 pt-1 pb-2" data-sidebar-foot>
-            <Foot icon={LibraryBig} label="Cortex" on={view === 'memory'} onClick={() => setView(view === 'memory' ? 'chat' : 'memory')} />
-            <Foot icon={Images} label="Library" on={view === 'library'} onClick={() => setView(view === 'library' ? 'chat' : 'library')} />
-            <Tip label="GitHub, databases, search and more" side="top">
-              <Foot icon={Plug} label="Connectors" onClick={() => setModal({ kind: 'connectors' })} />
-            </Tip>
+          <div className="px-2 pt-1 pb-2" data-sidebar-foot>
             <Tip label="Settings" kbd="Ctrl ," side="top">
-              <Foot icon={Settings2} label="Settings" onClick={() => setModal({ kind: 'settings' })} />
+              <Place icon={Settings2} label={PLACES.settings} onClick={() => setModal({ kind: 'settings' })} data-place="settings" />
             </Tip>
           </div>
         </div>
