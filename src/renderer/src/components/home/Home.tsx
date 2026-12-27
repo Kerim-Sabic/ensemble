@@ -4,13 +4,16 @@ import type { Account, Chat, Item } from '@shared/types'
 import { finishedLine, type Finished, type NextKind, type NextStep } from '@shared/next-steps'
 import { agentKey, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, errorText, folderLabel, relative, tildify } from '@/lib/util'
-import { goWant, openInbox, openReviews, type Want } from '@/lib/goto'
+import { goWant, openReviews, type Want } from '@/lib/goto'
 import { needCount } from '@/lib/travel'
 import { planFrom } from '@/lib/derive'
 import { useLazyStore } from '@/lib/lazy'
 import { labelOf, type Scene } from '@/lib/scene'
 import { useStreamed } from '@/lib/streams'
-import { NeedsYouRow, wantKey } from '../NeedsYou'
+import { NeedsYouRow } from '../NeedsYou'
+import { InboxAsk } from '../watches/InboxList'
+import { useWatches } from '../watches/state'
+import { needRows } from '../watches/words'
 import { Orb, OrbStack } from '../Orb'
 import { Kbd, Tip } from '../ui'
 import { Overture } from '../chat/Overture'
@@ -154,21 +157,33 @@ function NeedHere({ want, front }: { want: Want; /** With the thing it is about 
   )
 }
 
-/** What needs the person, answerable here. The sentence above the box has said how many; one that is said there in full is not said again. */
+/**
+ * The one list of what needs the person (10.0): every chat, every question of a watch, what waits to go out. Each is
+ * answered here or leads to where it is. Every other place says the number and leads to this list (lib/goto.ts).
+ */
 function NeedsPart({ wants, show, front }: { wants: Want[]; show: number; front?: boolean }) {
+  const items = useWatches((w) => w.inbox)
+  const chats = useStore((s) => s.chats)
+  const known = useMemo(() => new Set(chats.map((c) => c.id)), [chats])
+  // A teammate who waits has its card here, with the thing it is about: not the Inbox's row for the same question too.
+  const rows = useMemo(() => needRows(wants, items, known).map((r) => {
+    const ok = wants.find((w) => w.kind === 'chat' && w.why === 'ok' && w.chatId === r.key)
+    return ok ? { key: r.key, want: ok, items: [] } : r
+  }), [wants, items, known])
+  const [all, setAll] = useState(false)
   const count = needCount(wants)
-  const only = wants.length === 1
   return (
-    <section className="home-part continue-needs" data-part="needs" aria-label="Needs you">
-      <h2 className="home-label">Needs you</h2>
+    <section className="home-part continue-needs" data-part="needs" data-count={count} aria-label="Needs you" tabIndex={-1}>
+      <h2 className="home-label">Needs you{count > 1 && <span className="home-count">{count}</span>}</h2>
       <ul className="home-card home-needs" aria-label="Needs you">
-        {wants.slice(0, show).map((w, i) => (
-          <li key={wantKey(w)}>
-            {i === 0 || (front && w.kind === 'chat' && w.why === 'ok') ? <NeedHere want={w} front={front} /> : <NeedsYouRow want={w} dense />}
+        {rows.slice(0, all ? rows.length : show).map((r, i) => (
+          <li key={r.key} data-need={r.key}>
+            {r.want && (r.want.kind === 'chat' && (i === 0 || (front && r.want.why === 'ok')) ? <NeedHere want={r.want} front={front} /> : <NeedsYouRow want={r.want} dense />)}
+            {r.items.map((x) => <InboxAsk key={x.id} item={x} />)}
           </li>
         ))}
       </ul>
-      {!only && wants.length > show && <button type="button" className="home-more" onClick={openInbox}>See all {count} in the Inbox</button>}
+      {rows.length > show && <button type="button" className="home-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${count}`}</button>}
     </section>
   )
 }

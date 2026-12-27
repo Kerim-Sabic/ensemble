@@ -18,10 +18,12 @@ export const StoryRow = memo(function StoryRow({ b, chatId, accountId, onToggle 
     const out = (on.length ? on : tasks.filter((t) => t.status === 'queued')).map((t) => s.members[t.to]?.name || 'a teammate')
     return storyWords({ total: tasks.length, back: tasks.filter((t) => t.status === 'done').length, out: [...new Set(out)], over: b.over, lead: isBusy(s.agents[agentKey(chatId, accountId)]) ? s.members[accountId]?.name : undefined })
   })
+  // Why nothing moves and what ends it, in the app's one sentence for it (shared/standing.ts), while this wait is the one that lasts.
+  const says = useStore((s) => (b.over ? '' : (s.chats.find((c) => c.id === chatId) as { standing?: { wait?: { says?: string } } } | undefined)?.standing?.wait?.says || ''))
   return (
     <button type="button" className="fold story" data-story-line aria-expanded={b.open} title={b.open ? 'Fold it again' : 'Show every report and step in between'} onClick={() => onToggle(b.key, !b.open)}>
       <ChevronRight aria-hidden className={cn('fold-mark', b.open && 'rotate-90')} strokeWidth={2} />
-      <span key={words} className="story-words min-w-0" role="status">{words}</span>
+      <span key={says || words} className="story-words min-w-0" role="status">{says || words}</span>
       <span aria-hidden className="fold-line" />
     </button>
   )

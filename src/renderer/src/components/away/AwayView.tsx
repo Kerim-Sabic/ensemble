@@ -5,8 +5,8 @@ import { mediaKind } from '@shared/tools'
 import { reviewWords } from '@shared/work-copies'
 import { awayFor, countsOf, endOf, headline, opening, partWords, type AwayBefore, type AwayDigest, type AwayMade, type AwayStory, type AwayTask } from '@shared/away'
 import { agentKey, leadOf, useStore, type Modal } from '@/store'
-import { goWant, openInbox, useWants } from '@/lib/goto'
-import type { Want } from '@/lib/travel'
+import { goWant, openNeeds, useWants } from '@/lib/goto'
+import { needCount, wantWords, type Want } from '@/lib/travel'
 import { accentVars, api, baseName, cn, folderLabel, relative } from '@/lib/util'
 import { friendlyError } from '@/lib/friendlyError'
 import { plain } from '../auto/plain'
@@ -14,7 +14,7 @@ import { PermissionCard, QuestionCard } from '../chat/Cards'
 import { CutAskList } from '../chat/CutAsk'
 import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
-import { useAtWork } from '../home/needs'
+import { useAtWork, useNeeds as useAllNeeds } from '../home/needs'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { About } from '../home/Lead'
 import { useThing, useThings } from '../home/things'
@@ -25,6 +25,8 @@ import { Orb } from '../Orb'
 import { Button, Segmented } from '../ui'
 import { viewFrom } from '../Viewer'
 import { startWatches, useWatches } from '../watches/state'
+import { Calm } from './Calm'
+import { calmTitle } from './words'
 import { clock, Note, stretch, Timed, type NoteLine } from './Note'
 import { openAt, useAway, type AwayScope } from './state'
 
@@ -80,7 +82,6 @@ export function AwayView() {
   const scope = useAway((s) => s.scope)
   const problem = useAway((s) => s.problem)
   const load = useAway((s) => s.load)
-  const setView = useStore((s) => s.setView)
   useEffect(() => void load(), [load])
   // Kept current while it is open: when an agent starts or stops, or a chat moves on. Never while words stream in.
   const pulse = useStore((s) => `${Object.values(s.agents).filter((a) => a.phase !== 'idle').map((a) => `${a.chatId}:${a.accountId}:${a.phase === 'waiting' || a.phase === 'error' ? a.phase : 'on'}`).sort().join()}|${s.chats.length}|${Math.max(0, ...s.chats.map((c) => c.updatedAt))}`)
@@ -95,7 +96,10 @@ export function AwayView() {
   }, [pulse, load])
 
   const needs = useNeeds(digest)
+  // The one list, for the calm page: the number every place says.
+  const wanted = useAllNeeds()
   const [every, setEvery] = useState(false)
+  const [whole, setWhole] = useState(false)
   const { things } = useThings()
 
   // The button that opened the page is gone by now. Its keys go on here: Tab to the first action, Page Down to read.
@@ -149,6 +153,23 @@ export function AwayView() {
     el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
   }
 
+  const corner = (absence || scope === 'day') && <ScopePick scope={scope} onPick={(v) => void load(v)} />
+  if (!whole && (!nothing || waits)) {
+    // The newest thing that was made in this time. A chat that asks or broke is told as that, not as finished.
+    const made = done.flatMap((s) => things.find((t) => t.chatId === s.chatId && t.shownId) || [])[0] || done.flatMap((s) => things.find((t) => t.chatId === s.chatId) || [])[0]
+    const more = done.length - (made ? 1 : 0)
+    const parts = [
+      more > 0 && (made ? `${more} more finished` : `${several(more, 'chat', 'chats')} finished`),
+      broke.length > 0 && `${broke.length} did not finish`,
+      running.length > 0 && `${running.length} still at work`,
+    ].filter(Boolean)
+    return (
+      <div ref={page} tabIndex={-1} role="region" aria-label="While you were away" className="h-full overflow-y-auto bg-surface outline-none" data-away-page="calm" data-view-scope>
+        <Calm title={calmTitle(counts, needCount(wanted), !!absence)} when={note} corner={corner} thing={made} needs={wanted} rest={parts.length ? `${parts.join(', ')}, and who did what` : 'Who did what, and when'} onAll={() => setWhole(true)} />
+      </div>
+    )
+  }
+
   // The note: what went wrong, then what got done, each in a line. What needs the person stands above it, whole and with
   // its buttons, so it has no line here.
   const lines: NoteLine[] = [
@@ -171,8 +192,8 @@ export function AwayView() {
       )}
       {digest.workers.length > 0 && <Workers digest={digest} />}
       {needs.older > 0 && (
-        <button type="button" onClick={openInbox} className="block w-full rounded-[10px] bg-surface-2 px-3 py-2.5 text-left text-[12.5px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
-          {several(needs.older, 'chat', 'chats')} needed you before you left. <span className="font-medium text-ink">See {needs.older === 1 ? 'it' : 'them'} in the Inbox</span>
+        <button type="button" onClick={openNeeds} className="block w-full rounded-[10px] bg-surface-2 px-3 py-2.5 text-left text-[12.5px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
+          {several(needs.older, 'chat', 'chats')} needed you before you left. <span className="font-medium text-ink">Show {needs.older === 1 ? 'it' : 'them'}</span>
         </button>
       )}
     </aside>
@@ -182,7 +203,7 @@ export function AwayView() {
   return (
     <div ref={page} tabIndex={-1} role="region" aria-label="While you were away" className="h-full overflow-y-auto bg-surface outline-none" data-away-page data-view-scope>
       <div className="@container mx-auto w-full max-w-[1120px] px-4 pt-3 pb-16 sm:px-6">
-        <Note digest={digest} title={title} when={note} lines={lines} onLine={(id) => go(id)} corner={(absence || scope === 'day') && <ScopePick scope={scope} onPick={(v) => void load(v)} />}>
+        <Note digest={digest} title={title} when={note} lines={lines} onLine={(id) => go(id)} corner={<>{!nothing && <Button size="sm" variant="ghost" onClick={() => setWhole(false)}>Show less</Button>}{corner}</>}>
           {waits && (
             <div className={columns}>
               <Section title="Needs you">
@@ -355,8 +376,8 @@ function Need({ want, story, first }: { want: Want; story?: AwayStory; first: bo
   const waiting = useStore((s) => (inline ? Object.values(s.agents).filter((a) => a.chatId === want.chatId && a.phase === 'waiting' && a.pendingItemId).map((a) => `${a.accountId}\u0001${a.pendingItemId}`).sort().join('\u0002') : ''))
   if (want.kind === 'inbox') {
     return (
-      <Ask icon={Inbox} anchor="inbox" title="Inbox" meta="Across your watches" text={`${several(want.count || 1, 'question', 'questions')} for you.`}>
-        <Button variant={variant} size="sm" onClick={openInbox}>Open Inbox</Button>
+      <Ask icon={Inbox} anchor={wantKey(want)} title={want.of ? 'Going out' : 'Inbox'} meta={want.of ? 'Nothing is sent before you look' : 'Across your watches'} text={want.of ? wantWords(want) : `${several(want.count || 1, 'question', 'questions')} for you.`}>
+        <Button variant={variant} size="sm" onClick={() => goWant(want)}>{want.of ? 'Look' : 'Answer'}</Button>
       </Ask>
     )
   }
@@ -405,8 +426,8 @@ function Need({ want, story, first }: { want: Want; story?: AwayStory; first: bo
     )
   }
   return (
-    <Ask icon={Inbox} chatId={chat.id} title={chat.title} meta={project} text={want.text ? plain(want.text) : 'There is a question for you in the Inbox.'}>
-      <Button variant={variant} size="sm" onClick={openInbox}>Answer in the Inbox</Button>
+    <Ask icon={Inbox} chatId={chat.id} title={chat.title} meta={project} text={want.text ? plain(want.text) : 'There is a question for you.'}>
+      <Button variant={variant} size="sm" onClick={openNeeds}>Answer</Button>
     </Ask>
   )
 }

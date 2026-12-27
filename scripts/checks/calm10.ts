@@ -5,10 +5,17 @@ import { behindWords, splitAnswer } from '../../src/renderer/src/components/chat
 import { safeToLeave, type LeaveFacts } from '../../src/renderer/src/lib/leave'
 import { endNotice, toastXml } from '../../src/shared/notice'
 import { plainAsk } from '../../src/shared/plain-ask'
-import { callOf } from '../../src/shared/watches'
+import { callOf, type InboxItem } from '../../src/shared/watches'
 import type { Thing } from '../../src/shared/thing'
 import type { Doubt } from '../../src/shared/trace'
-import type { Item, Repair } from '../../src/shared/types'
+import fs from 'node:fs'
+import path from 'node:path'
+import { calmTitle } from '../../src/renderer/src/components/away/words'
+import { needRows } from '../../src/renderer/src/components/watches/words'
+import { needCount, needsPerson, wantDetail, wants, wantSignature, wantWords } from '../../src/renderer/src/lib/travel'
+import { headline } from '../../src/shared/away'
+import type { OutboxView } from '../../src/shared/outbox'
+import type { Chat, Item, Repair } from '../../src/shared/types'
 import { endedWords, stillOpen } from '../../src/renderer/src/lib/stage'
 import { besideRepair } from '../../src/renderer/src/components/chat/finish'
 import type { Ctx } from './ctx'
@@ -208,6 +215,24 @@ export default async function calm10(c: Ctx): Promise<void> {
   same('notice: it is about the thing and shows it', endNotice({ ...end, thing: page }), { title: 'Your pricing page is ready', body: 'Now with yearly prices', look: 'C:\\w\\look.png' })
   same('notice: what this reply did not make is not its news, and a problem is said as one', [endNotice({ ...end, thing: { ...page, at: 900 } }), endNotice({ ...end, thing: null }), endNotice({ ...end, thing: { ...page, state: 'growing' } }), endNotice({ ...end, ok: false, thing: page })].map((x) => [x.title, x.body, x.look]), [['Main finished', 'It is built. All of it.', undefined], ['Main finished', 'It is built. All of it.', undefined], ['Main finished', 'It is built. All of it.', undefined], ['Main stopped with a problem', 'It is built. All of it.', undefined]])
   same('notice: words cannot break the frame Windows reads', toastXml({ title: 'A "B" <c> & \u0007d', body: "it's" }, 'file:///C:/a%20b.png', true), '<toast activationType="foreground"><visual><binding template="ToastGeneric"><text>A &quot;B&quot; &lt;c&gt; &amp; d</text><text>it&apos;s</text><image placement="hero" src="file:///C:/a%20b.png" alt=""/></binding></visual><audio silent="true"/></toast>')
+
+  // ───────────── one list of what needs the person ─────────────
+  const idle = { chatId: 'c1', accountId: 'a', phase: 'idle' as const }
+  const inbox = [
+    { id: 'loose', kind: 'needs-you', title: 'Turn on the watch?', body: '', at: 5, read: false, done: false, confirmWatch: 'w' },
+    { id: 'ask', kind: 'needs-you', title: 'Waiting for your OK', body: 'x', at: 6, read: false, done: false, approval: { chatId: 'c1', requestId: 'r' } },
+  ] as InboxItem[]
+  const chatsNow = ['c1', 'c2', 'c3'].map((id) => ({ id, updatedAt: 1, ...(id === 'c2' ? { goal: { status: 'blocked', text: 'Refund', note: 'From which account?' } } : {}) })) as unknown as Chat[]
+  const list = wants({ order: ['c1', 'c2', 'c3'], agents: { 'c1:a': { ...idle, phase: 'waiting', pendingItemId: 'ask' } }, inbox, unread: new Set(['c3']), chats: chatsNow, out: { n: 3, text: 'Mail to Ada' } })
+  same('needs: chats, the questions of a watch and what waits to go out are in one list and one number, news is not', [list.map((w) => (w.kind === 'inbox' ? w.of || 'inbox' : `${w.chatId}:${w.why}`)), needCount(list)], [['c1:ok', 'c2:goal', 'inbox', 'out', 'c3:reply'], 6])
+  same('needs: every one of them has its row, and what goes out one that says how many', [needRows(list.filter(needsPerson), inbox, new Set(['c1', 'c2', 'c3']), 10).map((r) => [r.key, r.items.length]), wantDetail(list[3]).reason, wantWords(list[3])], [[['c1', 1], ['c2', 0], ['loose', 1], ['out', 0]], 'Mail to Ada', '3 things wait to go out.'])
+  const tray = (ids: string[]): OutboxView => ({ rules: [], items: ids.map((id, n) => ({ id, at: n, state: 'waiting' })) as unknown as OutboxView['items'] })
+  const sign = (outbox: OutboxView | null): string => wantSignature({ agents: {}, unread: {}, chats: [], outbox }, () => undefined)
+  check('needs: the list is made again when something new waits to go out, and when it is gone', new Set([sign(null), sign(tray(['a'])), sign(tray(['a', 'b'])), sign(tray(['b']))]).size === 4 && sign(null) === sign(tray([])))
+  const source = (p: string): string => fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components', p), 'utf8')
+  same('needs: the list stands on the start page, everywhere else is its number and the way there', ['NowView.tsx', 'watches/InboxList.tsx', 'away/Calm.tsx', 'Sidebar.tsx', 'home/Home.tsx'].map((p) => [/<NeedsLine|openNeeds/.test(source(p)), /needRows\(/.test(source(p))]), [[true, false], [true, false], [true, false], [true, false], [false, true]])
+  const away = { done: 2, part: 0, waiting: 1, broke: 1, running: 0 }
+  same('away: the sentence says the same number as every other place, and what did not finish when that is all there is', [calmTitle(away, 4, true), calmTitle({ ...away, done: 0 }, 0, true)], ['Two chats finished and four need you.', headline({ ...away, done: 0 }, true)])
 
   // ───────────── work that ended with something still failing ─────────────
   const run = { from: 1000, to: 9000 }

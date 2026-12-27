@@ -42,3 +42,12 @@
 @media (prefers-reduced-motion: reduce) {
   .away-offer { animation: none }
 }
+
+/* Told calmly (Calm.tsx): laid out like the start page, with room for the thing where the message box is not. */
+.away-calm { container: front / inline-size; width: min(100%, 1320px); margin: 0 auto; padding-bottom: 40px; }
+.away-calm-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 20px; padding: 26px clamp(24px, 3.4cqi, 48px) 0; }
+.away-calm-head h1 { font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); text-wrap: balance; }
+.away-calm-head p { font-size: 12.5px; line-height: 19px; color: var(--ink-3); }
+.away-calm .front-in { padding-top: 22px; }
+.away-calm .front-pic .th-pic { max-height: max(220px, calc(100vh - 400px)); }
+.away-calm .away-rest { width: calc(100% - 2 * clamp(24px, 3.4cqi, 48px)); margin: 0 clamp(24px, 3.4cqi, 48px); }
