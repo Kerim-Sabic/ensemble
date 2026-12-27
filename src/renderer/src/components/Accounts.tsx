@@ -13,6 +13,7 @@ import { AccountResets } from './Resets'
 import { ModelRefresh } from './ModelRefresh'
 import { useEffortForAll } from './EffortStrip'
 import { GeminiAllowance } from './GeminiAllowance'
+import { usd } from './usage/spendModel'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
   // Not added here: the Operator is turned on in Settings › Operator.
@@ -534,6 +535,25 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+/** What the work of one account would have cost lately: the figure itself, so that nobody has to go and look for it. */
+function CostOf({ id }: { id: string }) {
+  const [cost, setCost] = useState(0)
+  useEffect(() => {
+    let on = true
+    setCost(0)
+    void api.usageSpend({ days: 30 }).then((r) => on && setCost(r.accounts.find((a) => a.id === id)?.usd || 0), () => {})
+    return () => {
+      on = false
+    }
+  }, [id])
+  return (
+    <div className="flex items-start justify-between gap-4 text-[12px]" data-account-cost>
+      <span className="font-medium text-ink">What it cost{cost > 0 && ' in 30 days'}</span>
+      <button type="button" aria-label={cost > 0 ? `${usd(cost)} at API prices in the last 30 days. Show what it cost in full` : 'Show what it cost'} onClick={() => openSettingsAt('What it cost')} className="tabular -mx-1 rounded-[6px] px-1 font-medium text-link hover:underline">{cost > 0 ? `${usd(cost)} at API prices` : 'Show'}</button>
+    </div>
+  )
+}
+
 export function AccountSheet() {
   const id = useStore((s) => (s.modal?.kind === 'account' ? s.modal.id : null))
   const account = useStore((s) => s.accounts.find((a) => a.id === id))
@@ -671,10 +691,7 @@ export function AccountSheet() {
                     />
                   ))}
                   <AccountResets account={account} usage={usage} />
-                  <div className="flex items-start justify-between gap-4 text-[12px]">
-                    <span className="font-medium text-ink">What it cost</span>
-                    <button type="button" aria-label="Show what it cost" onClick={() => openSettingsAt('What it cost')} className="-mx-1 rounded-[6px] px-1 font-medium text-link hover:underline">Show</button>
-                  </div>
+                  <CostOf id={account.id} />
                   {advice && (
                     <div className="flex items-start gap-2 rounded-[9px] bg-surface-2 px-2.5 py-2 text-[12px] leading-snug text-ink-2">
                       <Sparkles className="mt-px size-3.5 shrink-0 text-ink-3" strokeWidth={1.9} />

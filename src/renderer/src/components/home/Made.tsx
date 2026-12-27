@@ -122,7 +122,7 @@ export function Made() {
       <header className="home-col flex flex-wrap items-start gap-x-4 gap-y-3 pt-6 pb-1">
         <div className="min-w-0 flex-1">
           <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">Made for you</h1>
-          <p className="mt-1 truncate text-[13px] text-ink-2">{half === 'all' ? 'What each chat made, newest first.' : 'Every picture the team has made.'}</p>
+          <p className="made-says mt-1 truncate text-[13px] text-ink-2" data-half={half}>{half === 'all' ? 'What each chat made, newest first.' : 'Every picture the team has made.'}</p>
         </div>
         {half === 'all' && (
           <label className="relative flex h-8 w-[min(260px,100%)] items-center">
