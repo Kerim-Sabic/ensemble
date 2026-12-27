@@ -45,7 +45,7 @@ function themeVars(dark: boolean): Record<string, string> {
   return out
 }
 
-function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill, onChecks }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string, cut: boolean): void; onError(m: string): void; onNote(m: string): void; fill?: boolean; onChecks?(counts: unknown): void }) {
+function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill, onChecks, quiet }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string, cut: boolean): void; onError(m: string): void; onNote(m: string): void; fill?: boolean; onChecks?(counts: unknown): void; quiet?: boolean }) {
   const dark = useDark()
   const ref = useRef<HTMLIFrameElement>(null)
   const [url, setUrl] = useState<string | null>(null)
@@ -97,6 +97,7 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
     if (dark !== darkAtStart.current || url) post()
   }, [dark, url, post])
 
+  if (failed && quiet) return null
   if (failed) return <div className="flex items-center justify-center text-[12.5px] text-ink-3" style={{ height: initial }}>The mini app could not be started: {failed}</div>
   return (
     <div className="relative bg-surface" style={{ height: fill ? '100%' : height, transition: 'height 0.2s var(--ease-out)' }}>
@@ -120,7 +121,7 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
         />
       ) : (
         <div className="flex size-full items-center justify-center">
-          <Spinner />
+          {!quiet && <Spinner />}
         </div>
       )}
     </div>
@@ -128,8 +129,8 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
 }
 
 /** A file preview cannot propose a message or change its container. */
-export function PagePreview({ html, onNote, onChecks }: { html: string; onNote(text: string): void; onChecks?(counts: unknown): void }) {
-  return <Frame html={html} title="Page preview" height={400} fixedHeight fill onPropose={() => {}} onError={onNote} onNote={onNote} onChecks={onChecks} />
+export function PagePreview({ html, onNote, onChecks, quiet }: { html: string; onNote(text: string): void; onChecks?(counts: unknown): void; /** Empty until it is there, and when it cannot be. */ quiet?: boolean }) {
+  return <Frame html={html} title="Page preview" height={400} fixedHeight fill onPropose={() => {}} onError={onNote} onNote={onNote} onChecks={onChecks} quiet={quiet} />
 }
 
 /** How wide a mini app may grow past the text column, when the pane has the room. */
