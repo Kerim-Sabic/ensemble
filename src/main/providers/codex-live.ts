@@ -12,6 +12,7 @@ import {
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
 import { CodexWire, WireError, WireGone, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
+import { CODEX_WAITS, CODEX_WAITS_OLD } from '@shared/own-work'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
 
 // ChatGPT agents over a lasting program (`codex app-server`): it starts once and stays between replies, words join
@@ -957,6 +958,8 @@ export class CodexLiveRuntime implements AgentRuntime {
       permission: this.level,
       resumeId: this.threadId || undefined,
       briefed: this.briefed,
+      // Here the program ends with the reply, and its commands with it.
+      briefing: this.o.briefing.replace(CODEX_WAITS, CODEX_WAITS_OLD),
       host: {
         reviewCheckpoints: () => host.reviewCheckpoints?.() === true,
         ...(host.reviewActivity ? { reviewActivity: (step) => host.reviewActivity!(step) } : {}),
@@ -974,9 +977,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       } satisfies RuntimeHost,
     })
     this.old = old
-    // Here the program ends with the reply, and its commands with it: the briefing says otherwise.
-    const all = this.carry(work, input)
-    old.send(this.o.side || this.o.guard ? all : { ...all, text: `${all.text}\n\n(From the app: in this one reply a command you leave running ends with the reply. Wait for it here.)` })
+    old.send(this.carry(work, input))
     this.briefed = true
     this.spoken = true
   }

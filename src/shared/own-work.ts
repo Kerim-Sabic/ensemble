@@ -47,3 +47,7 @@ export function ownJob(raw: { id: string; by?: string; type?: string; what?: str
 export const waitsFor = (j: OwnJob, now: number): boolean => j.wait > 0 && now < j.since + j.wait
 
 export const jobWords = (jobs: { what: string }[]): string => (jobs.length > 2 ? `${jobs[0].what} and ${jobs.length - 1} more` : jobs.map((j) => j.what).join(' and '))
+
+/** How a ChatGPT agent waits for something slow, and how where its program ends with every reply. */
+export const CODEX_WAITS = 'Never sleep or poll to wait. Leave a slow command running in your shell and end your turn: you are called with its output. It ends if the app closes.'
+export const CODEX_WAITS_OLD = 'Never sleep to wait. Give a slow command one long wait in this reply: a command you leave running ends with it.'
