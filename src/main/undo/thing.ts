@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { TimeThing } from '@shared/time'
 import type { UndoDiff } from '@shared/undo'
+import type { Shown } from '@shared/preview'
 import type { Results } from '../preview/results'
 import { siteFolder } from '../preview/site'
 import type { Undo } from '.'
@@ -41,17 +42,43 @@ export async function thingThen(undo: Undo, results: Results, chatId: string, mo
     return { file }
   }
   if (!was.files.size) return { same: true }
+  const s = await siteThen(undo, was, root, full, rel)
+  return s?.then.size ? { open: results.openThen(chatId, shown, moment, s.root, s.page, s.then) } : { same: true }
+}
+
+type Was = NonNullable<ReturnType<Undo['then']>>
+/** A page with the files it had. `ids`: which copies those are. */
+async function siteThen(undo: Undo, was: Was, root: string, full: string, rel: string): Promise<{ root: string; page: string; then: Map<string, () => Buffer | null>; ids: string } | null> {
+  const own = was.files.get(rel.toLowerCase())
   // Served from where the page of now is served; from the chat's folder when it is gone, or reached further then.
   const now = await siteFolder(full, root)
   const text = own?.id ? undo.bytes(own.id)?.toString('utf8') || '' : ''
   const base = now && !/["'(]\s*\.\.\//.test(text) ? now.root : root
-  const then = new Map<string, () => Buffer | null>()
+  const then = new Map<string, () => Buffer | null>(), ids: string[] = []
   for (const f of was.files.values()) {
     const at = f.kept ? below(base, path.join(root, f.path)) : null
-    if (at) then.set(at.toLowerCase(), () => (f.id ? undo.bytes(f.id) : null))
+    if (at) { then.set(at.toLowerCase(), () => (f.id ? undo.bytes(f.id) : null)); ids.push(`${at.toLowerCase()}=${f.id}`) }
   }
   const page = below(base, full)
-  return then.size && page ? { open: results.openThen(chatId, shown, moment, base, page, then) } : { same: true }
+  return page ? { root: base, page, then, ids: ids.sort().join() } : null
+}
+
+/**
+ * The same thing at a moment, or now when none is named, for holding two of them side by side (main/differ). Two with
+ * the same `key` are the same. `top`: the chat's folder. Null: it was not there, or no copy of it was kept.
+ */
+export async function shownThen(undo: Undo, chatId: string, shown: Shown, moment: string, top: string): Promise<{ key: string; site?: { root: string; page: string; then?: Map<string, () => Buffer | null> }; bytes?: () => Buffer | null } | null> {
+  const was = moment ? undo.then(chatId, moment) : null
+  if (!shown.full || (moment && !was)) return null
+  const root = await real(was?.root ?? top), full = path.join(await real(path.dirname(shown.full)), path.basename(shown.full))
+  const own = was?.files.get((below(root, full) || '').toLowerCase())
+  if (own && (own.id === null || !own.kept)) return null
+  if (shown.kind !== 'page') return { key: own?.id ?? 'now', bytes: () => { if (own?.id) return undo.bytes(own.id); try { return fs.readFileSync(full) } catch { return null } } }
+  const s = was && below(root, full) ? await siteThen(undo, was, root, full, below(root, full)!) : null
+  if (s?.then.size) return { key: s.ids, site: s }
+  const now = await siteFolder(full, root)
+  const page = now && below(now.root, full)
+  return now && page ? { key: 'now', site: { root: now.root, page } } : null
 }
 
 const SHOWN = 400_000
