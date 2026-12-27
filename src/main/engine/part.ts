@@ -90,6 +90,13 @@ export interface EngineHost {
    * (src/shared/reach.ts).
    */
   reach?(who: Who, command: string, cwd: string): Promise<string | null | undefined>
+  /**
+   * The keys a command needs from the app's safe, by name, once the person allowed this chat to use them for it; or why
+   * not. `asked`: they saw the command and said yes. Null: it needs none (src/main/keys).
+   */
+  keys?(who: Who, o: { command: string; names?: unknown; what: string; signal: AbortSignal }): Promise<{ names: string[]; asked: boolean } | { no: string } | null>
+  /** The app itself runs a command that was given keys, and knows what became of it. */
+  keyed?: { start(o: { chatId: string; names: string[]; dir: string; command: string; cwd: string; shell: import('./keeper').Shell; over(): void }): Promise<void>; life(dir: string): import('./keeper').Life }
   /** A command is over: what the app adds for the agent, or '' (src/main/after-step.ts). */
   after?(who: Who, call: { command: string; cwd: string; output: string; failed: boolean }): Promise<string>
   /** Tries out in a copy which change broke this check, and when the chat's record last saw it pass (src/main/culprit). */

@@ -1,5 +1,7 @@
 import type { Attachment } from './types'
 import { videoToolKind } from './astra'
+import { KEY_ASK } from './keys'
+import { keyAskOf, keyAskWords } from './key-words'
 
 // Turns a raw tool call into a short human sentence. Used by the main process
 // (live status lines) and by the renderer (activity rows).
@@ -91,6 +93,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
       if (why) return { icon: 'terminal', doing: why, done: why, target: '' }
       return { icon: 'terminal', doing: 'Running', done: 'Ran', target: oneLine(str(i.command), 90) }
     }
+    case KEY_ASK:
+      return { icon: 'terminal', doing: 'Using', done: 'Used', target: oneLine(keyAskWords(keyAskOf(name, i)!), 90) }
     case 'BashOutput':
     case 'KillShell':
     case 'Monitor':
@@ -273,7 +277,7 @@ export function toolLine(name: string, input: unknown, running = true): string {
 /** What the agent itself says a command is for ("Deploy to production"). Its words, not a fact: the command is always shown with it. */
 export function purposeOf(input: unknown): string {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
-  return str(i.command) ? oneLine(str(i.description), 160) : ''
+  return str(i.command) ? oneLine(str(i.description) || str(i.what), 160) : ''
 }
 
 /** Tool calls that get their own bespoke card instead of a generic row. */

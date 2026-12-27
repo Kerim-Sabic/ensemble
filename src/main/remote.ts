@@ -22,6 +22,7 @@ import { Tailscale } from './tailscale'
 import { nearby, onlyNear } from './near'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { callOf, type ApprovalCall, type InboxItem } from '@shared/watches'
+import { keyAskOf, keysMissing } from '@shared/key-words'
 import type { RemoteReach, RemoteReachPatch } from '@shared/types'
 import type { Sealer } from './connectors'
 import { stillAnswer } from '@shared/iui-still'
@@ -895,6 +896,8 @@ export class RemoteServer {
     if (!item) throw new Refused(409, 'That is no longer waiting for an answer.')
     if (item.kind === 'permission') {
       if (typeof body.allow !== 'boolean') throw new Refused(400, 'Say allow or deny.')
+      // A key is typed in at the computer, on its card in the chat. Without it there is nothing to say yes to.
+      if (body.allow && keysMissing(keyAskOf(item.toolName, item.input)).length) throw new Refused(409, 'A key for this has to be typed in at the computer first.')
       this.hub.respondPermission(requestId, body.allow ? 'allow' : 'deny')
       return ok({ ok: true })
     }

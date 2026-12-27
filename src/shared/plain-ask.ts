@@ -6,6 +6,8 @@
 // sure: then the exact command stands first and in full, and the words over it promise nothing. Nothing here decides
 // what is asked for or who may allow it. Pure, so scripts/checks/calm10.ts can check it.
 
+import { keyAskOf, keyAskWords, keysMissing, missingWords } from './key-words'
+
 export interface PlainAsk {
   /** What will happen: "Run the project's tests". Empty when the app cannot say. */
   says: string
@@ -248,6 +250,12 @@ const PROGRAM = /\.(?:exe|bat|cmd|ps1|vbs|lnk|reg|msi|dll|scr)$/i
 export function plainAsk(toolName: string, input: unknown, cwd: Roots = []): PlainAsk {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const command = str(i.command)
+  // A key: the app itself found out which programs would get it, so it can say so.
+  const key = keyAskOf(toolName, i)
+  if (key) {
+    const none = missingWords(key)
+    return { says: `Use ${keyAskWords(key)}`, note: none ? `${none} ${keysMissing(key).length > 1 ? 'They are' : 'It is'} typed in on the card in the chat.` : `${key.keys.length < 2 ? 'The key goes' : 'The keys go'} to the program${key.for.length > 1 ? 's' : ''}, not to the agent.`, sure: !SHORTENED.test(command), exact: command || keyAskWords(key), of: 'command' }
+  }
   if (/^(?:Bash|PowerShell|Shell)$/.test(toolName) || (command && toolName !== 'mcp__team__computer')) {
     // Anything else that was sent along could change what it does.
     const plain = Object.entries(i).every(([k, v]) => /^(?:command|description|timeout|run_in_background|reason)$/.test(k) || (/^(?:cwd|workdir)$/.test(k) && mine(str(v), cwd)))

@@ -5,6 +5,7 @@
 // on the team board first.
 
 import { plainAsk, type Roots } from './plain-ask'
+import { keyAskOf, keyAskWords, keysMissing } from './key-words'
 
 /** What sets a watch off. */
 export type WatchTrigger =
@@ -146,6 +147,10 @@ export interface ApprovalCall {
   /** What it does in the app's own words, when it is sure of every part (plain-ask.ts). Without them `text` is shown first. */
   says?: string
   note?: string
+  /** What the yes says, where it is more than a yes to this one time. */
+  yes?: string
+  /** Something has to be typed in first, on its card in the chat, so nothing else offers a yes to it. */
+  card?: true
 }
 
 /** The title of a request that has no line of its own: what it asks is in the body. */
@@ -161,7 +166,8 @@ export function callOf(item: { toolName?: string; input?: unknown; social?: unkn
   const input = (item.input && typeof item.input === 'object' ? item.input : {}) as Record<string, unknown>
   if (item.social || typeof input.plan === 'string') return undefined
   const words = (v: unknown): string => (typeof v === 'string' && v.trim() ? v : '')
-  let text = words(input.command) || words(input.file_path)
+  const key = keyAskOf(item.toolName, input)
+  let text = words(input.command) || words(input.file_path) || (key ? keyAskWords(key) : '')
   if (!text && item.unattended && Object.keys(input).length) {
     try {
       text = JSON.stringify(input, null, 2) || ''
@@ -174,7 +180,7 @@ export function callOf(item: { toolName?: string; input?: unknown; social?: unkn
   const before = [...text.matchAll(/… (\d+) more characters/g)].reduce((n, m) => n + Number(m[1]), 0)
   const cut = before + Math.max(0, text.length - CALL_KEPT)
   const plain = cut || item.unattended ? undefined : plainAsk(item.toolName || '', input, roots)
-  return { text: text.slice(0, CALL_KEPT), ...(cut ? { cut } : {}), ...(plain?.sure ? { says: plain.says, ...(plain.note ? { note: plain.note } : {}) } : {}) }
+  return { text: text.slice(0, CALL_KEPT), ...(cut ? { cut } : {}), ...(plain?.sure ? { says: plain.says, ...(plain.note ? { note: plain.note } : {}) } : {}), ...(key ? { yes: 'Allow in this chat', ...(keysMissing(key).length ? { card: true as const } : {}) } : {}) }
 }
 
 export const MIN_EVERY_MINUTES = 5

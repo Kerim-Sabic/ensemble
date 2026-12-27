@@ -173,6 +173,8 @@ export interface RuntimeHost {
   before?(call: BeforeCall): Promise<BeforeAnswer>
   /** Steps of its own program are done. Words for the agent about them, or '' (src/main/after-step.ts). */
   after?(calls: import('../after-step').AfterCall[], signal?: AbortSignal): Promise<string>
+  /** What a tool gave back, without the keys of the app's safe that are in it. Undefined: there is none (src/main/keys). */
+  clean?(value: unknown): unknown
 }
 
 /** What a tool hands back: words, and sometimes pictures for the model to look at. */

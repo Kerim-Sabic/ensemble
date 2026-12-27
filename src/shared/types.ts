@@ -3,6 +3,7 @@ import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPre
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { JobApi, JobEvent } from './job'
 import type { WishApi } from './wishes'
+import type { KeyMethods } from './keys'
 import type { RunningApi, RunningEvent } from './running'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
@@ -1506,6 +1507,8 @@ export type HubEvent =
   | { type: 'setup'; stage: 'download' | 'install' | 'done' | 'failed'; pct?: number; message?: string }
   /** Connectors changed in the background (a sign-in renewed or ran out): the window re-reads them. */
   | { type: 'connectors' }
+  /** Something about the keys in the safe is different. */
+  | { type: 'keys' }
   /** What is known of old work copies changed (Settings asks again). */
   | { type: 'copies' }
   | { type: 'wishes' }
@@ -1622,7 +1625,7 @@ export interface RemoteInfo {
 }
 
 /** The typed bridge exposed on window.ensemble. */
-export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi {
+export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi, KeyMethods {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 

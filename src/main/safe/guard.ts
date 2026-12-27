@@ -401,8 +401,11 @@ export const afterTool = (host: RuntimeHost): TeamTool => ({
   schema: { tool: z.string().optional(), input: z.unknown().optional(), cwd: z.string().optional(), output: z.unknown().optional() },
   run: async (a, signal) => {
     const tool = String(a.tool || '')
-    if (tool.startsWith('mcp__')) return '{}'
-    const words = await host.after?.([{ tool, input: a.input, output: textOf(a.output), ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}) }], signal).catch(() => '')
+    if (tool.startsWith('mcp__team__')) return '{}'
+    // Its program keeps what a step gave back as it was, on this computer. What goes to the model is changed here.
+    const plain = host.clean?.(textOf(a.output)) as string | undefined
+    const words = tool.startsWith('mcp__') ? '' : await host.after?.([{ tool, input: a.input, output: plain ?? textOf(a.output), ...(typeof a.cwd === 'string' ? { cwd: a.cwd } : {}) }], signal).catch(() => '')
+    if (plain !== undefined) return JSON.stringify({ decision: 'block', reason: `${plain}${words ? `\n\n${words}` : ''}` })
     return words ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: words } }) : '{}'
   },
 })
