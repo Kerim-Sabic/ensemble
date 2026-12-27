@@ -16,6 +16,7 @@ import type { Run } from '../../src/shared/job'
 import { lastLines, lineUp, sizeOf, UP_EVERY_MS } from '../../src/shared/runs'
 import type { Account, Chat, HubEvent, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
+import { endTree } from './end-tree'
 import { folderOf, put, small, type Small } from './runner10-kit'
 
 // A space, an accent and an ampersand in every path, as people have them.
@@ -157,7 +158,7 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   const cut = put(s, 'echo one; while true; do echo x >> on.txt; sleep 0.1; done')
   const twice = put(s, 'echo x >> twice.txt; [ $(wc -l < twice.txt) -ge 2 ] && exit 0; sleep 60', { again: true })
   await until('both run', () => !!get(cut).pid && !!get(twice).pid && lines(path.join(work, 'twice.txt')) === 1, 15_000)
-  for (const id of [cut, twice]) execFileSync('taskkill', ['/PID', String(get(id).pid), '/T', '/F'], { stdio: 'ignore' })
+  for (const id of [cut, twice]) endTree(get(id).pid)
   await until('both are noticed', () => over(s, cut) && over(s, twice), 20_000)
   same('runner: cut off means lost, and only what does no harm twice is started again by itself', [get(cut).state, s.runs['all'].get(cut)!.t, get(twice).state, get(twice).code, lines(path.join(work, 'twice.txt'))], ['lost', 1, 'ended', 0, 2])
   const on = lines(path.join(work, 'on.txt'))
@@ -362,7 +363,7 @@ export const restarts = (c: Ctx): Promise<void> => clean(async ({ same, check, u
   await until('they run', () => [off, foreign, stopped].every((id) => !!d.runs.get(id)!.pid) && over(d, unborn), 15_000)
   d.engine.dispose()
   const pids = [off, foreign, stopped].map((id) => d.runs.get(id)!.pid!)
-  for (const p of pids.slice(0, 2)) execFileSync('taskkill', ['/PID', String(p), '/T', '/F'], { stdio: 'ignore' })
+  for (const p of pids.slice(0, 2)) endTree(p)
   const file = (id: string): string => path.join(folderOf(data, job, id), 't1', 'pid')
   // This check's own process stands for the one that got the number.
   fs.writeFileSync(file(foreign), `1 ${process.pid} 1000\n`)
@@ -550,7 +551,7 @@ export const closed = (c: Ctx): Promise<void> => clean(async ({ same, check, unt
     await until('it waits for the command', () => hub.engine.jobOf(rests.chat.id)?.waiting?.on === 'command')
     const pids = ids.map((id) => hub.engine.runs!.get(id)!.pid!)
     await hub.dispose()
-    execFileSync('taskkill', ['/PID', String(pids[3]), '/T', '/F'], { stdio: 'ignore' })
+    endTree(pids[3])
     fs.writeFileSync(`${mark}/go`, '')
     await until('all end without the app', () => pids.every((p) => !there(p)), 15_000)
 

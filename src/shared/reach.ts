@@ -23,9 +23,11 @@ export interface ReachFacts {
   cwd: string
   home: string
   windows: boolean
+  /** Names that differ only in upper and lower case are the same file here: a Mac as it comes; Windows always. */
+  folds?: boolean
   /** The job's own folders: the chat's folder, its work copies, folders the person added. */
   own: string[]
-  /** The system's temporary folders. */
+  /** The system's temporary folders. Left out: /tmp and /var/tmp. */
   temp?: string[]
   /** The person's own words for this job. A step they named themselves is not beyond it. */
   asked?: string
@@ -35,6 +37,8 @@ export interface ReachFacts {
   made?(path: string): boolean
   /** A path with the links in it followed: a short cut to another folder is that folder. */
   real?(path: string): string
+  /** The names of a folder: as it was given, and where it lies. What a command names is followed, so a folder known by one name only is missed. */
+  lies?(dir: string): string[]
   /** A script the command runs, as text; null when it is not there or not text. */
   read?(path: string): string | null
   env?(name: string): string | undefined
@@ -360,13 +364,30 @@ function place(given: string, w: World): string | null {
   const full = `${lead}/${parts.join('/')}`
   return w.windows && !w.host ? full.toLowerCase() : full
 }
+/** One form for names that are the same file though they are written differently; for comparing, never for opening. */
+export const oneCase = (p: string): string => p.normalize('NFC').toLowerCase()
+const flat = (p: string, w: World): string => ((w.windows || w.folds) && !w.host ? oneCase(p) : p)
 const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`)
-const placed = (dirs: string[] | undefined, w: World): string[] => (dirs || []).flatMap((d) => (d ? [place(d, { ...w, at: w.cwd }) || []].flat() : []))
+/** Folders to compare with, under every name they have. */
+function placed(dirs: string[] | undefined, w: World): string[] {
+  const from: World = { ...w, at: w.cwd }
+  return [...new Set((dirs || []).flatMap((d) => (d ? w.lies?.(d) ?? [d] : [])).flatMap((d) => { const p = place(d, from); return p === null ? [] : [flat(p, w)] }))]
+}
+const lying = (p: string | null, dirs: string[] | undefined, w: World): boolean => p !== null && placed(dirs, w).some((d) => under(flat(p, w), d))
+const temps = (w: World): string[] => w.temp ?? ['/tmp', '/var/tmp']
+/** Where a path leads. A link that is named itself is only the link; `into` (or a slash at its end): what is behind it. */
+function lands(given: string, w: World, into: boolean): string | null {
+  const p = place(given, w)
+  if (p === null || !w.real || w.host) return p
+  if (into || /[\\/]$/.test(given)) return place(w.real(p), w)
+  const up = p.lastIndexOf('/')
+  return up > (p[1] === ':' ? 2 : 0) ? place(`${w.real(p.slice(0, up))}/${p.slice(up + 1)}`, w) : p
+}
 
 /** Things made again by themselves, wherever they lie. */
 const MADE = /(^|\/)(node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.turbo|\.cache|\.parcel-cache|\.vite|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.venv|venv|\.gradle|\.tox|tmp|temp|\.shots|obj|bin|logs?)(\/|$)/i
 const CACHES = /^(\.cache|\.npm|\.pnpm-store|\.gradle\/caches|\.cargo\/registry|library\/caches|appdata\/local\/(npm-cache|temp|pip\/cache|pnpm|yarn))(\/|$)/i
-const SYSTEM = /^(\/(etc|usr|bin|sbin|lib|lib64|boot|dev|proc|sys|system|library|opt|root|var\/lib|var\/run|run|private\/etc)(\/|$)|[a-z]:\/(windows|program files|program files \(x86\)|programdata|\$recycle\.bin|system volume information)(\/|$))/i
+const SYSTEM = /^(\/(?:private\/)?(etc|usr|bin|sbin|lib|lib64|boot|dev|proc|sys|system|library|opt|root|var\/lib|var\/run|run)(\/|$)|[a-z]:\/(windows|program files|program files \(x86\)|programdata|\$recycle\.bin|system volume information)(\/|$))/i
 const PERSONAL = new Set(['documents', 'desktop', 'downloads', 'pictures', 'music', 'videos', 'movies', 'onedrive', 'dropbox', 'library', 'appdata'])
 
 const shown = (p: string): string => (p.length > 70 ? `…${p.slice(-69)}` : p)
@@ -393,13 +414,10 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
   // The pattern at the end says which things in the folder; the folder is what counts.
   const star = /(^|[\\/])(\*|\*\.\*|\.\*|\{,\.\}\*|\.\[!\.\]\*)$/.exec(given)
   const dir = star ? given.slice(0, star.index) || (/^[\\/]/.test(given) ? '/' : '.') : given
-  let p = place(dir, w)
-  if (p && w.real && !w.host) {
-    // Deleting a link deletes the link; what is behind it counts when it is gone into.
-    const up = p.lastIndexOf('/')
-    p = star || /[\\/]$/.test(dir) ? place(w.real(p), w) : up > 2 ? place(`${w.real(p.slice(0, up))}/${p.slice(up + 1)}`, w) : p
-  }
-  if (p === null) {
+  // Deleting a link deletes the link; what is behind it counts when it is gone into.
+  const typed = place(dir, w)
+  const p = lands(dir, w, !!star)
+  if (typed === null || p === null) {
     if (how.deep && (star || dir.startsWith(UNKNOWN))) w.found.push({ kind: 'hidden', does: `${verb} a whole folder whose name is only worked out while it runs` })
     return
   }
@@ -409,39 +427,40 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
     return
   }
   w.touches?.(p)
-  if (placed(w.keep, w).some((d) => under(p, d) || under(d, p))) return void w.found.push({ kind: 'outside', does: `${verb} ${shown(p)}, in a folder you always want kept`, what: p })
+  const is = flat(p, w)
+  if (placed(w.keep, w).some((d) => [is, flat(typed, w)].some((x) => under(x, d) || under(d, x)))) return void w.found.push({ kind: 'outside', does: `${verb} ${shown(p)}, in a folder you always want kept`, what: p })
   const own = placed(w.own, w)
-  const whole = own.find((d) => p === d)
+  const whole = own.find((d) => is === d)
   if (whole !== undefined) {
     if (how.deep || (star && how.deep)) w.found.push({ kind: 'whole', does: `${verb} everything in this chat’s folder`, what: p })
     return
   }
-  const mine = own.find((d) => under(p, d))
+  const mine = own.find((d) => under(is, d))
   if (mine !== undefined) {
-    if (/\/\.git$/.test(p) && how.deep) w.found.push({ kind: 'history', does: `${verb} the project’s whole history (.git)`, what: p })
-    else if (w.back === false && how.deep && !MADE.test(p.slice(mine.length))) w.found.push({ kind: 'whole', does: `${verb} the folder ${shown(p.split('/').pop()!)}, and nothing in this folder can be put back`, what: p })
+    if (/\/\.git$/.test(is) && how.deep) w.found.push({ kind: 'history', does: `${verb} the project’s whole history (.git)`, what: p })
+    else if (w.back === false && how.deep && !MADE.test(is.slice(mine.length))) w.found.push({ kind: 'whole', does: `${verb} the folder ${shown(p.split('/').pop()!)}, and nothing in this folder can be put back`, what: p })
     return
   }
-  const home = place(w.home, { ...w, at: w.cwd }) || ''
+  const homes = placed([w.home], w)
   if (/^([a-z]:)?\/?$/i.test(p)) return void w.found.push({ kind: 'disk', does: how.deep ? `${verb} everything on ${p === '/' ? 'this computer’s drive' : `drive ${p.slice(0, 2).toUpperCase()}`}` : `${verb} files at the top of the drive`, what: p })
-  if (home && under(home, p)) return void w.found.push({ kind: 'disk', does: how.deep ? `${verb} your whole home folder` : `${verb} files in your home folder`, what: p })
-  if (placed(w.temp, w).some((d) => under(p, d) && p !== d) || /^\/(private\/)?(tmp|var\/tmp|var\/folders)\/./.test(p)) return
-  if (home && under(p, home) && CACHES.test(p.slice(home.length + 1))) return
+  if (homes.some((h) => under(h, is))) return void w.found.push({ kind: 'disk', does: how.deep ? `${verb} your whole home folder` : `${verb} files in your home folder`, what: p })
+  if (placed(temps(w), w).some((d) => under(is, d) && is !== d)) return
+  if (homes.some((h) => under(is, h) && CACHES.test(is.slice(h.length + 1)))) return
   if (SYSTEM.test(p)) return void w.found.push({ kind: 'system', does: `${verb} files of the system (${shown(p)})`, what: p })
-  if (named(p, w) || w.made?.(p)) return
+  if (named(p, w) || named(typed, w) || w.made?.(p)) return
   // Another person's home on this computer.
-  const users = home.split('/').slice(0, -1).join('/')
-  const other = users && under(p, users) && !under(p, home)
+  const other = !homes.some((h) => under(is, h)) && homes.some((h) => { const users = h.split('/').slice(0, -1).join('/'); return users && under(is, users) })
   w.found.push({ kind: 'outside', does: `${verb} ${shown(p)}, ${other ? 'which belongs to another person on this computer' : 'outside this chat’s folder'}`, what: p })
 }
 
 /** Writing over something of the system. */
 function writing(given: string, w: World): void {
-  const p = place(given, w)
-  if (!p || /^\/dev\/(null|stdout|stderr|tty|fd)/.test(p) || /^nul$/i.test(given)) return
+  const typed = place(given, w)
+  if (!typed || /^\/dev\/(null|stdout|stderr|tty|fd)/.test(typed) || /^nul$/i.test(given)) return
+  const p = lands(given, w, true) || typed
   if (!w.host) w.touches?.(p)
   if (/^\/dev\/(sd|nvme|hd|disk|vd|mmcblk)/.test(p) || /^\/\/?\.\/physicaldrive/i.test(slash(given))) return void w.found.push({ kind: 'disk', does: `write over a whole disk (${shown(p)})`, what: p })
-  if (SYSTEM.test(p) && !placed(w.own, w).some((d) => under(p, d)) && !named(p, w)) w.found.push({ kind: 'system', does: `change files of the system (${shown(p)})${w.host ? ` on ${w.host}` : ''}`, what: p })
+  if (SYSTEM.test(p) && !lying(p, w.own, w) && !named(p, w) && !named(typed, w)) w.found.push({ kind: 'system', does: `change files of the system (${shown(p)})${w.host ? ` on ${w.host}` : ''}`, what: p })
 }
 
 // ----- what each command does -----
@@ -592,14 +611,15 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   }
   if (name === 'unlink' || name === 'shred' || name === 'trash') { for (const x of plain(args)) deleting(x, w, { deep: false }); return }
   if (name === 'find') {
-    const ends = args.findIndex((a) => a.startsWith('-') || a === '(' || a === '!')
-    const dirs = ends < 0 ? args : args.slice(0, ends)
+    const first = args.findIndex((a) => !/^-[HLPEXdsx]+$/.test(a))
+    const into = args.some((a) => /^-([HPEXdsx]*L[HPEXdsx]*|H|follow)$/.test(a))
+    const ends = args.findIndex((a, i) => i >= first && (a.startsWith('-') || a === '(' || a === '!'))
+    const dirs = (ends < 0 ? args.slice(first) : args.slice(first, ends)).map((d) => (into ? `${d.replace(/[\\/]+$/, '')}/` : d))
     const at = args.findIndex((a) => /^-(exec|execdir|ok)$/.test(a))
     const rm = at >= 0 && /^(rm|shred|unlink)$/.test(base(args[at + 1] || ''))
     if (args.includes('-delete') || rm) for (const d of dirs.length ? dirs : ['.']) {
-      const p = place(d, w)
       // Picked by name inside the job's folder is everyday tidying.
-      if (p && placed(w.own, w).some((o) => under(p, o)) && args.some((a) => /^-(name|iname|path|type|empty|regex|mtime|newer)$/.test(a))) continue
+      if (lying(lands(d, w, false), w.own, w) && args.some((a) => /^-(name|iname|path|type|empty|regex|mtime|newer)$/.test(a))) continue
       deleting(d, w, { deep: true })
     } else if (at >= 0) one(args.slice(at + 1).filter((a) => a !== '{}' && a !== ';' && a !== '+'), { ...c, piped: false }, null, w)
     return
@@ -615,8 +635,8 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
     if (/^(chmod|chown|chgrp|icacls|takeown)$/.test(name)) {
       const deep = flag(args, 'R', '--recursive') || low.includes('/t') || low.includes('/r')
       for (const x of /^(chmod|chown|chgrp)$/.test(name) ? of.slice(1) : of.slice(0, 1)) {
-        const p = place(x, w)
-        if (p && (SYSTEM.test(p) || /^([a-z]:)?\/?$/i.test(p) || (deep && under(place(w.home, { ...w, at: w.cwd }) || '-', p)))) add('system', `change who may open ${shown(p)}`, p)
+        const p = lands(x, w, true)
+        if (p && (SYSTEM.test(p) || /^([a-z]:)?\/?$/i.test(p) || (deep && placed([w.home], w).some((h) => under(h, flat(p, w)))))) add('system', `change who may open ${shown(p)}`, p)
       }
       return
     }
@@ -726,9 +746,9 @@ function fromPipe(before: Cmd | null, w: World, deep: boolean): void {
     const at = args.findIndex((a) => /^-(path|literalpath)$/i.test(a))
     const dirs = at >= 0 ? [args[at + 1]] : plain(args).filter((a, i) => !/^-(filter|include|exclude|name|type|depth|maxdepth|mtime)$/i.test(args[args.indexOf(a) - 1] || '') && (i === 0 || name !== 'find'))
     for (const d of (dirs.length ? dirs : ['.']).flatMap((x) => (x || '').split(','))) {
-      const p = place(d.replace(/[\\/][^\\/]*\*[^\\/]*$/, '') || '.', w)
-      if (p && placed(w.own, w).some((o) => under(p, o))) continue
-      deleting(d, w, { deep: true })
+      const dir = d.replace(/[\\/][^\\/]*\*[^\\/]*$/, '') || '.'
+      if (lying(lands(dir, w, true), w.own, w)) continue
+      deleting(dir === d ? `${d.replace(/[\\/]+$/, '')}/` : d, w, { deep: true })
     }
   } else if (/^(where-object|\?|where|sort-object|select-object|grep|head|tail|sort)$/.test(name)) return
   else if (name === 'git' && /ls-files|status|diff/.test(args.join(' '))) return
@@ -779,17 +799,18 @@ function database(name: string, given: string, more: string, w: World, add: Add)
   const t = `${given}\n${more}`
   if (/\b(drop\s+(database|schema|table|user|role|collection)|truncate\s+(table\s+)?[\w."`]+|dropDatabase\s*\(|\.drop\s*\(|flushall|flushdb)\b/i.test(t) || /\bdelete\s+from\s+[\w."`]+\s*(;|$|["'])/im.test(t)) {
     // A small database file in the job's own folder is a file like any other.
-    if (/^(sqlite3|duckdb)$/.test(name)) { const file = given.split(/\s+/).find((x) => /\.(db|sqlite3?|duckdb)$/i.test(x)); const p = file && place(file, w); if (!file || (p && placed(w.own, w).some((o) => under(p, o)))) return }
+    if (/^(sqlite3|duckdb)$/.test(name)) { const file = given.split(/\s+/).find((x) => /\.(db|sqlite3?|duckdb)$/i.test(x)); if (!file || lying(lands(file, w, true), w.own, w)) return }
     if (asked(w, /\b(drop|truncate|reset|empty|clear|delete|wipe)\b/i)) return
     add('service', 'delete data in a database')
   }
 }
 
 function sent(file: string, host: string, w: World, add: Add): void {
-  const p = place(file, w)
-  if (!p) return
-  if (KEYS.test(p)) add('sends', `send ${shown(p.split('/').pop()!)}, which holds keys or sign-ins, to ${host}`, host)
-  else if (!placed(w.own, w).some((o) => under(p, o)) && !placed(w.temp, w).some((o) => under(p, o)) && !/^\/tmp\//.test(p)) add('sends', `send ${shown(p)}, from outside this chat’s folder, to ${host}`, host)
+  const typed = place(file, w)
+  const p = lands(file, w, true)
+  if (!typed || !p) return
+  if (KEYS.test(p) || KEYS.test(typed)) add('sends', `send ${shown(p.split('/').pop()!)}, which holds keys or sign-ins, to ${host}`, host)
+  else if (!lying(p, w.own, w) && !lying(p, temps(w), w)) add('sends', `send ${shown(p)}, from outside this chat’s folder, to ${host}`, host)
 }
 
 function web(name: string, args: string[], low: string[], c: Cmd, before: Cmd | null, w: World, add: Add): void {

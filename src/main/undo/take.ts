@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { git, Inside } from '../code/disk'
+import { realPath } from '../guard'
+import { holds } from '../safe/lies'
 import { Store, sha } from './store'
 
 /** A larger file is named and not kept. */
@@ -62,18 +64,16 @@ export class TooSlow extends NoWayBack {
 const HEAVY = new Set(['node_modules', '.venv', 'venv', '__pycache__', '.gradle', '.next', '.cache'])
 
 const low = (p: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p)
-const within = (dir: string, p: string): boolean => {
-  const rel = path.relative(low(dir), low(p))
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
-}
 
-/** Why this folder can never have a way back, or null. */
-/** `own`: folders for a person's projects that lie within the app's data. Only the demo has any: its Documents. */
+/** Why this folder can never have a way back, or null.
+ *  `own`: folders for a person's projects that lie within the app's data. Only the demo has any: its Documents. */
 export function refused(root: string, data: string, home = os.homedir(), own: string[] = []): string | null {
-  const full = path.resolve(root)
+  // Where they lie, their links followed: a link to the home folder is the home folder.
+  const full = realPath(root)
   if (path.parse(full).root === full) return 'This is a whole drive.'
-  if (within(full, home)) return 'This is your home folder, or holds it.'
-  if (within(full, data) || (within(data, full) && !own.some((dir) => within(dir, full)))) return 'This folder holds the app’s own data.'
+  if (holds(full, realPath(home))) return 'This is your home folder, or holds it.'
+  const app = realPath(data)
+  if (holds(full, app) || (holds(app, full) && !own.some((dir) => holds(realPath(dir), full)))) return 'This folder holds the app’s own data.'
   try { if (!fs.statSync(full).isDirectory()) return 'The folder is not there.' } catch { return 'The folder is not there.' }
   return null
 }
