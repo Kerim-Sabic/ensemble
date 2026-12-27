@@ -660,7 +660,11 @@ export class Hub implements SessionHost {
       onTeammate: (on, st) => this.accounts?.setOperator(on, { ...st, checkedAt: Date.now() }),
     })
     fs.mkdirSync(path.join(this.dataDir, 'chats'), { recursive: true })
-    setTimeout(() => void foldLogs(path.join(this.dataDir, 'chats'), (c, a) => this.sessions.has(`${c}:${a}`)), 8000).unref()
+    setTimeout(() => void foldLogs(path.join(this.dataDir, 'chats'), (c, a) => {
+      if (a !== 'tasks') return this.sessions.has(`${c}:${a}`)
+      const file = path.join(this.dataDir, 'chats', c, 'tasks.json')
+      return this.handoffStore.disk.open(file) || this.handoffStore.disk.broken(file)
+    }), 8000).unref()
     const saved = readJson<Partial<Settings>>(this.file('settings.json'), {})
     this.settings = { ...DEFAULTS, ...saved }
     // First run: if Obsidian has a vault open on this computer, that is the team's library.

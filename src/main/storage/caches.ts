@@ -96,10 +96,10 @@ export function programAt(name: string, env: NodeJS.ProcessEnv = process.env): s
 }
 
 export interface Said { ok: boolean; out: string; why?: string }
-export type RunProgram = (command: readonly [string, ...string[]], cwd: string, ms: number) => Promise<Said>
+export type RunProgram = (command: readonly [string, ...string[]], cwd: string, ms: number, stop?: AbortSignal) => Promise<Said>
 
 /** Runs a program with fixed words, in a folder of the app's own, so no project's settings change what it does. */
-export const runProgram: RunProgram = (command, cwd, ms) => new Promise((done) => {
+export const runProgram: RunProgram = (command, cwd, ms, stop) => new Promise((done) => {
   const exe = programAt(command[0])
   if (!exe) return done({ ok: false, out: '', why: `${command[0]} is not on this computer.` })
   const args = command.slice(1)
@@ -116,12 +116,16 @@ export const runProgram: RunProgram = (command, cwd, ms) => new Promise((done) =
     if (over) return
     over = true
     clearTimeout(timer)
+    stop?.removeEventListener('abort', cut)
     done(r)
   }
-  const timer = setTimeout(() => {
+  const cut = (): void => {
     late = true
     void endTree(child).then(() => end({ ok: false, out, why: `${command[0]} did not finish and was stopped.` }))
-  }, ms)
+  }
+  const timer = setTimeout(cut, ms)
+  if (stop?.aborted) cut()
+  else stop?.addEventListener('abort', cut, { once: true })
   child.stdout?.on('data', (d: Buffer) => void (out = (out + d).slice(-200_000)))
   child.stderr?.on('data', (d: Buffer) => void (err = (err + d).slice(-4000)))
   child.on('error', (e) => end({ ok: false, out, why: e.message }))

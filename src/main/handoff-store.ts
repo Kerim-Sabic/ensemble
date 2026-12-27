@@ -82,6 +82,10 @@ export class HandoffStore {
   /** On a damaged or unreadable committed record, keep the evidence intact and prohibit replay. */
   read(file: string, chat: string): Task[] {
     if (this.refused.has(file)) return []
+    if (this.disk.broken(file)) {
+      this.refused.add(file)
+      return []
+    }
     const rows = readJson<Task[]>(file, [])
     const source = fileOf(file)
     try {
@@ -127,7 +131,7 @@ export class HandoffStore {
   save(file: string, rows: Task[], changed: Task[]): boolean {
     if (this.refused.has(file)) return false
     const state = this.active.get(file)
-    if (!state || state.count > rows.length || !changed.length || this.dirty.has(file)) return this.snapshot(file, rows)
+    if (!state || state.count > rows.length || !changed.length || this.dirty.has(file) || this.disk.unsure.has(file)) return this.snapshot(file, rows)
     const changes = new Map(state.changes)
     for (const row of changed) {
       const i = rows.indexOf(row)

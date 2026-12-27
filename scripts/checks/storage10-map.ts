@@ -212,6 +212,11 @@ export async function presses(c: Ctx): Promise<void> {
     same('one that fails says why, without the chatter', await runProgram(['fails'], work, 20_000).then((r) => [r.ok, r.why]), [false, 'it is locked'])
     const t = performance.now()
     const r = await runProgram(['hangs'], work, 600)
+    const quit = new AbortController()
+    const t1 = performance.now()
+    const running = runProgram(['hangs'], work, 60_000, quit.signal)
+    setTimeout(() => quit.abort(), 300)
+    check('closing the app ends one that runs', !(await running).ok && performance.now() - t1 < 15_000)
     check('one that hangs is ended', !r.ok && /did not finish and was stopped/.test(r.why!) && performance.now() - t < 15_000, JSON.stringify(r))
     same('one in the working folder is not taken for the program', [programAt('only-here', { PATH: '.' }), (await runProgram(['not-there-at-all'], work, 1000)).why], [null, 'not-there-at-all is not on this computer.'])
   } finally {
@@ -259,6 +264,20 @@ export async function presses(c: Ctx): Promise<void> {
   } finally {
     await y.end()
   }
+  // Two kinds are allowed; work begins while the first is cleaned.
+  let works = false
+  const w = await make('presses3', { busy: () => works })
+  try {
+    const kinds = ['one', 'two'].map((id): Cache => ({ ...w.host.caches![0], id, dirs: () => [path.join(w.home, id)] }))
+    const twoMap = new DiskMap({ ...w.host, caches: kinds, run: async (command) => ((works = true), void w.ran.push([...command]), { ok: true, out: '' }) })
+    const kept = (twoMap as unknown as { kept: { waiting: string[] } }).kept
+    kept.waiting = ['one', 'two']
+    await twoMap.tick(false)
+    same('when work begins in between, the next one waits', [w.ran.length, kept.waiting], [1, ['two']])
+    await twoMap.dispose()
+  } finally {
+    await w.end()
+  }
   // Something else fills the drive while it cleans; and a program that fails.
   const z = await make('presses2')
   try {
@@ -283,12 +302,23 @@ export async function own(c: Ctx): Promise<void> {
   let uses: { dir: string; why: string }[] = []
   const y = await make('own', { uses: () => uses }, { c: 900 * MB, d: 900 * MB })
   try {
+    const images = ['server.img', 'old.iso', 'pc.ova', 'phone.sparseimage', 'shop.ibd'].map((x) => long(y.home, `Things/${x}`, 3 * MB))
+    long(y.home, 'Downloads/system.iso', 3 * MB)
+    long(y.home, 'AppData/Local/Package Cache/runtime.msi', 3 * MB)
+    const swapped = long(y.home, 'Videos/swapped.mov', 3 * MB)
     const film = long(y.home, 'Videos/film.mov', 3 * MB)
     const second = long(y.home, 'Videos/second.mov', 4 * MB)
     const third = long(y.home, 'Videos/third.mov', 5 * MB)
     const fourth = long(y.home, 'Videos/fourth.mov', 6 * MB)
     await y.map.look()
     const id = async (at: string): Promise<string> => (await y.map.view()).piles.flatMap((p) => p.pieces).find((x) => x.at === at)?.id ?? 'none'
+    const offered = (await y.map.view()).piles.flatMap((p) => p.pieces).filter((x) => x.offer).map((x) => x.name)
+    same('disk images and databases are not offered, nor what a program keeps; an image among the downloads is an installer', [images.filter((x) => offered.includes(path.basename(x))), offered.includes('runtime.msi'), offered.includes('system.iso')], [[], false, true])
+    const swappedId = await id(swapped)
+    const date = fs.statSync(swapped)
+    fs.writeFileSync(swapped, Buffer.alloc(MB * 2, 1))
+    fs.utimesSync(swapped, date.atime, date.mtime)
+    check('another file under the same name and date stays', /changed since/.test((await y.map.trash(swappedId)).words) && fs.existsSync(swapped))
     same('an id that was never shown, or a path in its place, does nothing', [(await y.map.trash('none')).ok, (await y.map.trash(film)).ok, (await y.map.moveTo(film, y.d)).ok, y.binned.length], [false, false, false, 0])
     for (const again of [1, 2, 3]) await y.map.tick(!!again)
     same('nothing of the person’s ever goes by itself, on a full drive neither', [film, second, third, fourth].map((x) => fs.existsSync(x)), [true, true, true, true])
@@ -347,11 +377,19 @@ export async function own(c: Ctx): Promise<void> {
       const copy = path.join(root, `at-${step}`)
       fs.rmSync(copy, { recursive: true, force: true })
       for (const x of ['a', 'b']) fs.cpSync(path.join(root, x), path.join(copy, x), { recursive: true, preserveTimestamps: true })
+      fs.cpSync(copy, path.join(root, 'saved', step), { recursive: true, preserveTimestamps: true })
       seen = { j: { ...j!, from: path.join(copy, 'a/film.mov'), to: path.join(copy, 'b/film.mov') }, copy }
     } })
     const { j: left, copy } = seen!
     const r = await recoverFile(left)
     const files = [...fs.readdirSync(path.join(copy, 'a')).map((x) => `a/${x}`), ...fs.readdirSync(path.join(copy, 'b')).map((x) => `b/${x}`)]
+    if (['aside', 'removing'].includes(step)) {
+      const gone = path.join(root, `gone-${step}`)
+      fs.cpSync(path.join(root, 'saved', step), gone, { recursive: true, preserveTimestamps: true })
+      const far = { ...left, from: path.join(gone, 'a/film.mov'), to: path.join(gone, 'not here/film.mov') }
+      const back = await recoverFile(far)
+      check(`cut off after “${step}” with the other drive away: the old one is back under its own name, and it is said`, fs.readdirSync(path.join(gone, 'a')).join() === 'film.mov' && /is not there now/.test(back.why || ''), JSON.stringify(back))
+    }
     check(`cut off after “${step}”: exactly one whole file is left, under its own name`, r.done && files.length === 1 && files[0] === (step === 'removing' ? 'b/film.mov' : 'a/film.mov') && fs.statSync(path.join(copy, files[0])).size === 3 * MB, JSON.stringify([r, files]))
   }
   const go = (over: Partial<Parameters<typeof carryFile>[2]>, file = fresh()): ReturnType<typeof carryFile> => carryFile(file, target, { journal: () => true, room: async () => 1e12, ...over })
@@ -366,6 +404,10 @@ export async function own(c: Ctx): Promise<void> {
   same('without room nothing is begun', [r.ok, was()], [false, `${3 * MB}:`])
   r = await go({ journal: () => false })
   same('nor when the note of it cannot be saved', [r.ok, was()], [false, `${3 * MB}:`])
+  const unlink = fs.promises.unlink
+  fs.promises.unlink = async (p) => { if (/\.moved$/.test(String(p))) throw Object.assign(new Error('in use'), { code: 'EBUSY' }); return unlink(p) }
+  const stuck = await go({}).finally(() => { fs.promises.unlink = unlink })
+  same('when the old one cannot be taken away yet, no room is claimed', stuck, { ok: true, bytes: 0 })
   const twice = fresh()
   fs.linkSync(twice, path.join(from, 'second name.mov'))
   check('a file with a second name stays: moving it frees nothing', /second name/.test(JSON.stringify(await go({}, twice))))

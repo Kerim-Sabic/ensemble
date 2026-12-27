@@ -66,10 +66,14 @@ function workerFile(): string | null {
   return null
 }
 
+/** A disk image is an installer in the folder downloads land in. Anywhere else it can hold somebody's things. */
+const image = (at: string): boolean => /\.(?:iso|dmg)$/i.test(at) && !/[\\/]downloads[\\/]/i.test(at)
+
 export class DiskMap {
   private kept: Kept
   private looking = false
   private readonly workers = new Set<Worker>()
+  private readonly quit = new AbortController()
   /** A look that broke off is not begun again by every glance at the page. */
   private brokeAt = -Infinity
   private closed = false
@@ -308,7 +312,7 @@ export class DiskMap {
       })
     }
     const free = (b: Big): boolean => !this.useOf(b.at)
-    const installers = f.installers.filter((x) => this.now() - x.changed > 7 * DAY && free(x))
+    const installers = f.installers.filter((x) => this.now() - x.changed > 7 * DAY && free(x) && this.personal(x.at) && !image(x.at))
     const sum = (x: Big[]): number => x.reduce((n, b) => n + b.bytes, 0)
     if (sum(installers) > this.least) out.push({ id: 'installers', cls: 'yours', title: count(installers.length, 'installer') + ' from earlier', bytes: sum(installers), cost: 'Programs stay when their installers go. Each can be downloaded again from its maker.', pieces: installers.slice(0, 12).map((b) => this.piece(b, true)), more: Math.max(0, installers.length - 12) })
     const big = f.big.filter((b) => this.personal(b.at) && !precious(path.basename(b.at), { size: b.bytes, blocks: 1, isFile: () => true }))
@@ -330,7 +334,7 @@ export class DiskMap {
     const apps = f.areas.filter((a) => this.isProgram(a.at))
     if (sum(apps as Big[]) > GB) out.push({ id: 'programs', cls: 'rest', title: 'Programs, games and their data', bytes: apps.reduce((n, a) => n + a.bytes, 0), cost: 'Goes when you remove the program in the system’s own settings.', pieces: apps.slice(0, 8).map((a) => this.piece({ ...a, changed: 0 }, false)), more: Math.max(0, apps.length - 8) })
     const bigSum = new Set(big.map((b) => b.at))
-    const rest = f.areas.filter((a) => !this.isProgram(a.at)).map((a) => ({ ...a, bytes: a.bytes - f.big.filter((b) => bigSum.has(b.at) && within(finish(b.at), finish(a.at))).reduce((n, b) => n + b.bytes, 0) - f.installers.filter((b) => within(finish(b.at), finish(a.at))).reduce((n, b) => n + b.bytes, 0) })).filter((a) => a.bytes > 0).sort((a, b) => b.bytes - a.bytes)
+    const rest = f.areas.filter((a) => !this.isProgram(a.at)).map((a) => ({ ...a, bytes: a.bytes - f.big.filter((b) => bigSum.has(b.at) && within(finish(b.at), finish(a.at))).reduce((n, b) => n + b.bytes, 0) - installers.filter((b) => within(finish(b.at), finish(a.at))).reduce((n, b) => n + b.bytes, 0) })).filter((a) => a.bytes > 0).sort((a, b) => b.bytes - a.bytes)
     const restBytes = rest.reduce((n, a) => n + a.bytes, 0)
     if (restBytes > this.least) out.push({ id: 'folders', cls: 'rest', title: 'Everything else in your folders', bytes: restBytes, cost: 'Many smaller files.', pieces: rest.slice(0, 8).map((a) => this.piece({ ...a, changed: 0 }, false)), more: Math.max(0, rest.length - 8) })
     const order = { again: 0, yours: 1, ours: 2, rest: 3 }
@@ -399,13 +403,7 @@ export class DiskMap {
     const c = this.caches.find((x) => x.id === id)
     if (this.scripted) return this.play(`cache:${id}`)
     if (!c) return Promise.resolve({ ok: false, words: 'There is nothing to clean here.' })
-    if (c.waits && this.host.busy()) {
-      if (!this.kept.waiting.includes(id)) this.kept.waiting.push(id)
-      this.save()
-      this.host.changed()
-      return Promise.resolve({ ok: true, words: 'It runs as soon as nobody works: an install that is under way needs these files.' })
-    }
-    return this.one(() => this.cleanNow(c))
+    return this.one(async () => (c.waits && this.host.busy() ? this.later(id) : this.cleanNow(c)))
   }
 
   /** A press in the demo: the invented drive gets its room. */
@@ -431,6 +429,13 @@ export class DiskMap {
     return { ok: true, words: to ? `“${x.name}” is now on ${driveName(to)}. C: has ${sizeWords(bytes)} more room.` : `“${x.name}” is in the recycle bin. The ${sizeWords(bytes)} are free once you empty it.` }
   }
 
+  private later(id: string): Result {
+    if (!this.kept.waiting.includes(id)) this.kept.waiting.push(id)
+    this.save()
+    this.host.changed()
+    return { ok: true, words: 'It runs as soon as nobody works: an install that is under way needs these files.' }
+  }
+
   private async cleanNow(c: Cache): Promise<Result> {
     this.kept.waiting = this.kept.waiting.filter((x) => x !== c.id)
     const before = this.bytesOf(c)
@@ -440,7 +445,7 @@ export class DiskMap {
     await fs.promises.mkdir(cwd, { recursive: true })
     const at = places[0] ?? this.host.dataDir
     const was = await this.host.storage.freeAt(at)
-    const r = await this.run(c.command, cwd, 10 * 60_000)
+    const r = await this.run(c.command, cwd, 10 * 60_000, this.quit.signal)
     const is = await this.host.storage.freeAt(at)
     let left = 0
     if (c.id === 'docker') {
@@ -469,7 +474,9 @@ export class DiskMap {
     if (short && (this.kept.at === null || Math.abs(this.now() - this.kept.at) > DAY)) void this.look().catch(() => undefined)
     for (const id of [...this.kept.waiting]) {
       const c = this.caches.find((x) => x.id === id)!
-      const r = await this.one(() => this.cleanNow(c))
+      // Work can have begun while the one before was cleaned.
+      const r = await this.one(async () => (this.closed || this.host.busy() ? null : this.cleanNow(c)))
+      if (!r) return
       this.host.toast(r.ok ? 'info' : 'warn', `${c.title}: ${r.words}`)
     }
     for (const c of this.caches) {
@@ -477,7 +484,7 @@ export class DiskMap {
       const last = this.kept.cleaned[c.id]
       // A clock set back or ahead makes it late, never often.
       if (last !== undefined && this.now() - last < (short ? DAY : 7 * DAY)) continue
-      await this.one(() => this.cleanNow(c))
+      if (!(await this.one(async () => (this.closed || this.host.busy() ? null : this.cleanNow(c))))) return
     }
   }
 
@@ -495,10 +502,10 @@ export class DiskMap {
     if (!b) return { why: 'That is not on the list any more. Look again.' }
     const st = await fs.promises.lstat(b.at).catch(() => null)
     if (!st?.isFile()) return { why: 'It is not there any more.' }
-    if (Math.abs(st.mtimeMs - b.changed) > 1) return { why: 'It changed since the last look. Look again first.' }
+    if (Math.abs(st.mtimeMs - b.changed) > 1 || st.size !== b.size) return { why: 'It changed since the last look. Look again first.' }
     const real = await fs.promises.realpath(b.at).catch(() => '')
     if (finish(real) !== finish(b.at)) return { why: 'It lies behind a link, so it stays.' }
-    const no = precious(path.basename(b.at), st) ?? (this.personal(b.at) ? null : 'it belongs to a program')
+    const no = precious(path.basename(b.at), st) ?? (!this.personal(b.at) ? 'it belongs to a program' : image(b.at) ? 'it is a disk image, which can hold anything' : null)
     if (no) return { why: `It stays: ${no}.` }
     const used = this.useOf(b.at)
     return used ? { why: used } : { b }
@@ -543,14 +550,16 @@ export class DiskMap {
       const r = await this.host.storage.moveFile(m.b.at, path.join(dir, name))
       if (!r.ok) return { ok: false, words: r.why }
       this.dropped(m.b.at)
-      return { ok: true, words: `“${name}” is now in ${dir}. ${driveName(m.b.at)} has ${sizeWords(r.bytes)} more room.` }
+      return { ok: true, words: `“${name}” is now in ${dir}. ${r.bytes ? `${driveName(m.b.at)} has ${sizeWords(r.bytes)} more room.` : 'The old one could not be taken away yet, a program has it open. That is done at the next start.'}` }
     })
   }
 
   async dispose(): Promise<void> {
     this.closed = true
+    this.quit.abort()
     await Promise.all([...this.workers].map((w) => w.terminate()))
-    await this.acting.catch(() => undefined)
+    // A long copy does not hold the app open: it is written down, and put right at the next start.
+    await Promise.race([this.acting.catch(() => undefined), new Promise((r) => setTimeout(r, 3000).unref())])
   }
 }
 

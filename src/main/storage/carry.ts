@@ -237,7 +237,8 @@ async function undoPlacing(c: Carry): Promise<{ done: boolean; why?: string }> {
 /** After the app was ended in the middle. `done`: put right, and the journal can go. `why`: what the person should know. */
 export async function recoverCarry(c: Carry, stop?: () => boolean): Promise<{ done: boolean; why?: string }> {
   if (!/^[0-9a-f]{10}$/.test(c.key) || !['copying', 'placing', 'removing'].includes(c.step)) return { done: true }
-  for (const x of [c.from, c.to]) if (!(await there(path.dirname(x)))) return { done: false, why: `${path.dirname(x)} is not there now.` }
+  if (c.step === 'placing' && !(await there(path.dirname(c.to))) && (await there(awayOf(c))) && !(await there(c.from))) await fs.promises.rename(awayOf(c), c.from).catch(() => undefined)
+  for (const x of [c.from, c.to]) if (!(await there(path.dirname(x)))) return { done: false, why: `${path.dirname(x)} is not there now.${(await there(awayOf(c))) ? ` What was there before is at ${awayOf(c)}.` : ''}` }
   if (c.step === 'placing') return undoPlacing(c)
   try {
     if (c.step === 'removing') {
@@ -285,6 +286,7 @@ export async function carryFile(from: string, to: string, h: Omit<CarryHooks, 'j
     if (h.stop?.()) return await undo('The app is closing.')
     c.hash = await hash(from)
     if (c.hash !== (await hash(part))) return await undo('The copy was not the same, so it stays where it is.')
+    if (h.stop?.()) return await undo('The app is closing.')
     if (!(await same(from))) return await undo('It changed meanwhile, so it stays where it is.')
     c.step = 'placing'
     if (!h.journal({ ...c })) return await undo('Nothing can be written to disk.')
@@ -309,15 +311,25 @@ export async function carryFile(from: string, to: string, h: Omit<CarryHooks, 'j
     h.journal(null)
   } catch {
     /* it is at its new place; the next start takes the old one away */
+    return { ok: true, bytes: 0 }
   }
   return { ok: true, bytes: was.size }
 }
 
 export async function recoverFile(c: FileCarry): Promise<{ done: boolean; why?: string }> {
   if (!/^[0-9a-f]{10}$/.test(c.key) || !['copying', 'placing', 'removing'].includes(c.step)) return { done: true }
-  for (const x of [c.from, c.to]) if (!(await there(path.dirname(x)))) return { done: false, why: `${path.dirname(x)} is not there now.` }
   const part = partOf(c)
   const away = awayOf(c)
+  if ((await there(path.dirname(c.from))) && !(await there(path.dirname(c.to))) && (await there(away)) && !(await there(c.from))) {
+    // The other drive is not there now: the old one goes back under its name first, whatever becomes of the new one.
+    try {
+      await fs.promises.rename(away, c.from)
+    } catch (e) {
+      return { done: false, why: `It is at ${away}: ${(e as Error).message}` }
+    }
+    if (c.step === 'removing') return { done: true, why: `${path.dirname(c.to)} is not there now, so it is back in its old place too.` }
+  }
+  for (const x of [c.from, c.to]) if (!(await there(path.dirname(x)))) return { done: false, why: `${path.dirname(x)} is not there now.` }
   const whole = async (at: string): Promise<boolean> => !!c.hash && (await hash(at).catch(() => '')) === c.hash
   const away1 = async (at: string): Promise<void> => {
     if (!(await there(at))) return

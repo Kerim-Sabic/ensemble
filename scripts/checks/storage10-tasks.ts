@@ -162,6 +162,83 @@ export default async function tasks(c: Ctx): Promise<void> {
       check('tasks: and is read again when it is whole', found(file).rows === plain(rows))
     }
 
+    // ───── what an attack on this found: eight files in odd states, each once ─────
+    {
+      const many = (n = 12): Task[] => Array.from({ length: n }, (_, i) => task(i))
+      const begun = (rows: Task[]): { file: string; store: HandoffStore } => {
+        const file = place()
+        const store = new HandoffStore()
+        store.snapshot(file, rows)
+        rows[1].result = 'In the log'
+        store.snapshot(file, rows)
+        return { file, store }
+      }
+      {
+        const rows = many()
+        const { file } = begun(rows)
+        fs.writeFileSync(`${file}.sum`, '')
+        check('tasks: a checksum file torn by a crash costs none of the rows saved since', found(file).rows === plain(rows))
+      }
+      {
+        const rows = many()
+        const { file, store } = begun(rows)
+        // Somebody else folds it while another program holds the file: the whole state waits beside it.
+        const say = console.error
+        console.error = () => undefined
+        saveIo.rename = () => { throw Object.assign(new Error('held'), { code: 'EBUSY' }) }
+        readJson(file, [])
+        saveIo.rename = io.rename
+        console.error = say
+        const waits = fs.existsSync(`${file}.pending`)
+        rows[2].result = 'After that'
+        check('tasks: a save after somebody else’s fold that could not be swapped in is found', waits && store.snapshot(file, rows) && found(file).rows === plain(rows))
+        rows[2].result = 'And one more'
+        store.snapshot(file, rows)
+        rows[3].result = 'The log is gone'
+        fs.rmSync(logOf(file), { force: true })
+        check('tasks: so is one after the log disappeared', store.snapshot(file, rows) && found(file).rows === plain(rows))
+      }
+      {
+        const rows = [task(0, { handoff: { attempt: 1 } } as unknown as Partial<Task>), ...many().slice(1)]
+        const { file, store } = begun(rows)
+        const before = plain(rows)
+        const sync = fs.fsyncSync
+        fs.fsyncSync = () => { throw Object.assign(new Error('no room'), { code: 'EIO' }) }
+        const say = console.error
+        console.error = () => undefined
+        rows[1].status = 'running'
+        const said = store.snapshot(file, rows)
+        fs.fsyncSync = sync
+        console.error = say
+        same('tasks: a save that was refused is not found after a restart either', [said, found(file).rows === before], [false, true])
+        rows[1].status = 'done'
+        check('tasks: and the next acknowledgement counts', store.save(file, rows, [rows[1]]) && found(file).rows === plain(rows))
+      }
+      {
+        const rows = [task(0, { handoff: { attempt: 1 } } as unknown as Partial<Task>), ...many().slice(1)]
+        const { file } = begun(rows)
+        const text = fs.readFileSync(file)
+        fs.writeFileSync(file, text.subarray(0, text.length / 2))
+        check('tasks: a damaged protected list is held for a person, not put together from two halves', found(file).blocked)
+      }
+      {
+        const rows = many()
+        const { file, store } = begun(rows)
+        const one = rows.pop()!
+        store.snapshot(file, rows)
+        rows.push(one)
+        rows[1].result = undefined
+        store.snapshot(file, rows)
+        rows[1].result = 'Then'
+        store.snapshot(file, rows)
+        // Back to exactly what the first whole file held.
+        const first = many()
+        const other = new HandoffStore()
+        other.snapshot(file, first)
+        check('tasks: a list that is again what it once was does not get the old changes on top', found(file).rows === plain(first))
+      }
+    }
+
     // ───── a disk that refuses, another writer, the version before ─────
     {
       const file = place()

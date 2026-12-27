@@ -1052,6 +1052,6 @@ export class Storage {
     this.closed = true
     if (this.timer) clearTimeout(this.timer)
     if (saveIo.full === this.full) saveIo.full = () => false
-    await this.last.catch(() => undefined)
+    await Promise.race([this.last.catch(() => undefined), new Promise((r) => setTimeout(r, 3000).unref())])
   }
 }

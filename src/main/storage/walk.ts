@@ -14,7 +14,7 @@ export interface Root {
   how: 'sum' | 'sort'
 }
 
-export interface Big { at: string; bytes: number; changed: number }
+export interface Big { at: string; bytes: number; changed: number; /** Its length: what is acted on later has to be the same file. */ size?: number }
 export interface Made { /** The project it belongs to. */ project: string; name: string; bytes: number; changed: number; packages: boolean }
 export interface Found {
   /** By root id. */
@@ -175,8 +175,8 @@ export async function walk(roots: readonly Root[], h: WalkHooks): Promise<Found>
             if (!st?.isFile() || cloud({ ...e, size: st.size, online: st.size > 4096 && st.blocks === 0 })) continue
             bytes = st.blocks ? st.blocks * 512 : st.size
             changed = st.mtimeMs
-            if (INSTALLER.test(e.name)) out.installers.push({ at: p, bytes, changed })
-            else if (bytes >= least) out.big.push({ at: p, bytes, changed })
+            if (INSTALLER.test(e.name)) out.installers.push({ at: p, bytes, changed, size: st.size })
+            else if (bytes >= least) out.big.push({ at: p, bytes, changed, size: st.size })
           }
           if (area) area.bytes += bytes
         }
