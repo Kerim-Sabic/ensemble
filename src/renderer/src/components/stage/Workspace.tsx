@@ -6,7 +6,7 @@ import { useMeasured } from '../ultra/fit'
 import { ChatView } from '../chat/ChatView'
 import { LiveHub } from '../live/LiveHub'
 import { TeamFlow } from '../TeamFlow'
-import { ResultView } from '../result/ResultView'
+import { Workbench } from './Workbench'
 import { SourcesView } from '../sources/SourcesView'
 import { CortexView } from '../cortex/CortexView'
 import { LibraryView } from '../LibraryView'
@@ -29,7 +29,7 @@ function StageView({ view, chatId, beside }: { view: View; chatId: string; besid
     case 'flow':
       return <TeamFlow />
     case 'result':
-      return <ResultView chatId={chatId} />
+      return <Workbench chatId={chatId} />
     case 'sources':
       return <SourcesView chatId={chatId} />
     default:
