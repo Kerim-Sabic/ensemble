@@ -411,7 +411,7 @@ export const CHECKS: [string, Checks][] = [
   ['saver100: long output in short form: no error lost, the whole always there, 200 made-up logs', saverOutside],
   ['saver100: what matters survives a shorter conversation, word for word', saverKept],
   ['saver100: what work costs and what was saved, in honest sums', saverSums],
-  ['warm100: a large conversation at rest is kept at hand, and a new chat is briefed alike in every folder', warm100],
+  ['warm100: a large conversation at rest is kept at hand, and a new chat is briefed alike in every folder of one kind', warm100],
   ['time100: one line of time: back to every moment and on again with nothing of the person’s touched', time100],
   ['time100: anything in any order and still nothing of the person’s touched', (c) => time100(c, 'order')],
   ['engine10: a job outlives a crash and Stop wins and off means off', engine10],
