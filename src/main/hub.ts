@@ -1215,6 +1215,7 @@ export class Hub implements SessionHost {
       },
       log: (line) => console.error(line),
     })
+    this.results.papers = (file) => this.docs.over(file)
     this.times = host.demo ? new DemoTimes(this.dataDir) : new CommandTimes(this.dataDir)
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
