@@ -138,7 +138,7 @@ export async function asOne(cwd: string, who: string[], two: Of & { tree: string
   const git = gitAt(cwd)
   const say = (r: GitSaid): { ok: boolean; out: string; err: string } => ({ ok: r.code === 0, out: r.out.toString('utf8'), err: r.err })
   const c = say(await git([...who, 'commit-tree', two.tree, '-p', two.ours, '-p', two.theirs, '-m', message]))
-  return c.ok ? say(await git(['merge', '--ff-only', c.out.trim()])) : c
+  return c.ok ? say(await git(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', c.out.trim()])) : c
 }
 
 /** Off the app's own thread where the program has the file for it. */

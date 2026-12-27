@@ -279,6 +279,45 @@ const tipOf = async (repo: string, branch: string): Promise<string> => (await ru
 export const midMerge = async (at: string): Promise<boolean> => (await runGit(at, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).ok
 export const MID_MERGE = 'The project folder is in the middle of a merge of its own. Finish it or call it off there, then try again. Nothing was changed.'
 
+/** How a merge into the person's folder is made: what they have not saved stays where it is, and what Git ignores there is not written over. */
+export const CAREFUL = ['--no-autostash', '--no-overwrite-ignore']
+
+/**
+ * Files of the person's in `at` that Git does not know there (usually because it is told to ignore them: keys, own
+ * settings) and that `tree` would put something else in the place of. A merge writes over those without a word.
+ */
+export async function inTheWay(at: string, ours: string, tree: string): Promise<string[] | null> {
+  const came = await runGit(at, ['diff-tree', '-r', '--no-renames', '--diff-filter=A', '--name-only', '-z', ours, tree])
+  if (!came.ok) return null
+  const seen = new Map<string, fs.Stats | null>()
+  const there = (rel: string): fs.Stats | null => {
+    if (!seen.has(rel)) seen.set(rel, (() => { try { return fs.lstatSync(path.join(at, rel)) } catch { return null } })())
+    return seen.get(rel)!
+  }
+  const hit = new Set<string>()
+  for (const file of came.out.split('\0').filter(Boolean)) {
+    // A file of theirs where a folder has to go is in the way as well.
+    const on = file.split('/')
+    for (let i = 1; i < on.length; i++) { const up = on.slice(0, i).join('/'); const st = there(up); if (!st) break; if (!st.isDirectory()) { hit.add(up); break } }
+    if (there(file)) hit.add(file)
+  }
+  if (!hit.size) return []
+  const known = await runGit(at, ['ls-files', '-z'])
+  if (!known.ok) return null
+  const low = (f: string): string => f.toLowerCase()
+  const tracked = new Set(known.out.split('\0').map(low))
+  const out: string[] = []
+  for (const f of hit) {
+    if (!there(f)?.isDirectory()) { if (!tracked.has(low(f))) out.push(f); continue }
+    const own = await runGit(at, ['--literal-pathspecs', 'ls-files', '--others', '-z', '--', f])
+    if (!own.ok) return null
+    out.push(...own.out.split('\0').filter(Boolean))
+  }
+  return out
+}
+export const inTheWayWords = (files: string[]): string =>
+  `The project folder has ${files.length === 1 ? 'a file' : 'files'} of its own that Git does not know there, and this work brings ${files.length === 1 ? 'one' : 'some'} of the same name: ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}. Rename or move ${files.length === 1 ? 'it' : 'them'}, then try again. Nothing was changed.`
+
 /**
  * Brings the task's branch back into the branch it came from. Checks for conflicts first and
  * changes nothing when there are any. Where the base branch is checked out (usually the project
@@ -298,7 +337,10 @@ export async function mergeWorktree(wt: TaskWorktree, message: string, tries = 3
   const again = async (): Promise<boolean> => tries > 1 && (await tipOf(wt.repo, wt.base) !== two.ours || await tipOf(wt.repo, wt.branch) !== two.theirs)
   if (at) {
     if (await midMerge(at)) return { ok: false, error: MID_MERGE }
-    const r = two.is === 'joined' ? await (await import('./joins')).asOne(at, who, two, message) : await runGit(at, [...who, 'merge', '--no-ff', '--no-verify', '-m', message, wt.branch])
+    const own = two.is === 'apart' ? [] : await inTheWay(at, two.ours, two.tree)
+    if (!own) return { ok: false, error: 'It could not be checked whether this clashes with your project.' }
+    if (own.length) return { ok: false, error: inTheWayWords(own) }
+    const r = two.is === 'joined' ? await (await import('./joins')).asOne(at, who, two, message) : await runGit(at, [...who, 'merge', '--no-ff', '--no-verify', ...CAREFUL, '-m', message, wt.branch])
     if (!r.ok) {
       await runGit(at, ['merge', '--abort'])
       if (two.is === 'joined' && await again()) return mergeWorktree(wt, message, tries - 1)

@@ -10,7 +10,7 @@ import { kindOf } from '../learning'
 import { realPath } from '../guard'
 import { gitRoot } from '../repository'
 import { samePlace } from '../safe/lies'
-import { commitLeftovers, freeGb, identity, met, MID_MERGE, midMerge, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
+import { CAREFUL, commitLeftovers, freeGb, identity, inTheWay, inTheWayWords, met, MID_MERGE, midMerge, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
 import type { Engine } from './index'
 import { owns } from './lead'
 import type { JoinPart } from './part'
@@ -945,20 +945,24 @@ export class Join implements JoinPart {
     if (two?.is === 'apart') {
       return `You changed the same places meanwhile: ${names(two.files)}. Ask for the two to be put together, then press “Take it” again.`
     }
+    if (!two) return 'It could not be checked whether this clashes with your project. Nothing was changed.'
     if (await midMerge(root)) return MID_MERGE
+    const own = await inTheWay(root, two.ours, two.tree)
+    if (!own) return 'It could not be checked whether this clashes with your project. Nothing was changed.'
+    if (own.length) return inTheWayWords(own)
     const before = (await runGit(root, ['rev-parse', 'HEAD'])).out.trim()
     const say = job.title.replace(/\s+/g, ' ').slice(0, 72) || 'Work from Ensemble'
-    const r = two?.is === 'joined' ? await (await import('../joins')).asOne(root, await this.who(root), two, say) : await runGit(root, [...(await this.who(root)), 'merge', '--no-ff', '--no-verify', '-m', say, branch])
+    const r = two.is === 'joined' ? await (await import('../joins')).asOne(root, await this.who(root), two, say) : await runGit(root, [...(await this.who(root)), 'merge', '--no-ff', '--no-verify', ...CAREFUL, '-m', say, branch])
     if (!r.ok) {
       await runGit(root, ['merge', '--abort'])
       // Something was saved in the branch meanwhile: put together once more, from where it is now.
-      if (two?.is === 'joined' && tries > 1 && await this.tip(root, from) !== two.ours) return this.intoTheirs(job, chat, tries - 1)
+      if (two.is === 'joined' && tries > 1 && await this.tip(root, from) !== two.ours) return this.intoTheirs(job, chat, tries - 1)
       const said = `${r.err}\n${r.out}`
       return /would be overwritten|local changes/i.test(said)
         ? 'Your project folder has changes to the same files that are not saved in git yet. Commit them or put them aside, then press “Take it” again. Nothing was changed.'
         : `git refused it: ${said.trim().split('\n').filter(Boolean).pop() || 'no reason given'}`
     }
-    if (two?.is === 'joined') this.tellBoth(job.chatId, two.files, job.id)
+    if (two.is === 'joined') this.tellBoth(job.chatId, two.files, job.id)
     return ((await this.filesOf(root, before, 'HEAD')) ?? []).map((f) => path.join(root, f))
   }
 

@@ -239,6 +239,41 @@ async function meanwhile(c: Ctx): Promise<void> {
   if (m?.is === 'joined') await asOne(d.repo, [], m, 'Work')
   check('joins: a change that came too late counts as not brought in yet, and is not lost', m?.is === 'joined' && git(d.repo, 'rev-list', '--count', `main..${d.wt.branch}`) === '1' && read(d.repo, 'notes.txt') === 'mine\n')
 
+  // Keys the person keeps where Git does not look, and an agent's file of the same name.
+  for (const [name, joined, saved] of [['hidden-joined', true, true], ['hidden-plain', false, true], ['hidden-unsaved', false, false]] as const) {
+    const h = joined ? await begin(name) : await (async () => { const repo = shop(name); return { repo, wt: await createWorktree({ cwd: repo, taskId: name, title: name, root: path.join(root, 'copies-of') }) } })()
+    fs.writeFileSync(path.join(h.repo, '.gitignore'), 'config.local.json\nown/\n')
+    if (saved) { git(h.repo, 'add', '.gitignore'); git(h.repo, 'commit', '-qm', 'Not for Git') }
+    fs.writeFileSync(path.join(h.repo, 'config.local.json'), 'my keys')
+    fs.mkdirSync(path.join(h.repo, 'own'))
+    fs.writeFileSync(path.join(h.repo, 'own', 'notes.md'), 'my notes')
+    fs.writeFileSync(path.join(h.wt.path, 'config.local.json'), 'theirs')
+    fs.writeFileSync(path.join(h.wt.path, 'own'), 'a file where the folder is')
+    git(h.wt.path, 'add', '-A')
+    git(h.wt.path, 'commit', '-qm', 'Settings')
+    const before = git(h.repo, 'rev-parse', 'HEAD')
+    const r = await mergeWorktree(h.wt, 'Work')
+    check(`joins: a file of the person's that Git ignores is not written over (${name})`, !r.ok && /config\.local\.json/.test(r.error) && /own\/notes\.md/.test(r.error) && read(h.repo, 'config.local.json') === 'my keys' && read(h.repo, 'own', 'notes.md') === 'my notes' && git(h.repo, 'rev-parse', 'HEAD') === before, JSON.stringify(r))
+    fs.renameSync(path.join(h.repo, 'config.local.json'), path.join(h.repo, 'mine.json'))
+    fs.renameSync(path.join(h.repo, 'own'), path.join(h.repo, 'my-own'))
+    const again = await mergeWorktree(h.wt, 'Work')
+    check(`joins: and once it has another name the work comes in (${name})`, again.ok && read(h.repo, 'config.local.json') === 'theirs' && read(h.repo, 'mine.json') === 'my keys', JSON.stringify(again))
+  }
+
+  // A project that puts unsaved work aside by itself before a merge.
+  const u = await begin('stashes')
+  git(u.repo, 'config', 'merge.autoStash', 'true')
+  fs.writeFileSync(path.join(u.repo, 'prices.ts'), add('salt', 9))
+  const kept = await mergeWorktree(u.wt, 'Work')
+  check('joins: unsaved work is not put aside behind the person', !kept.ok && read(u.repo, 'prices.ts') === add('salt', 9) && git(u.repo, 'stash', 'list') === '', JSON.stringify(kept))
+
+  // Only the letters of a name changed: that is no file in the way.
+  const l = await begin('letters')
+  git(l.wt.path, 'mv', 'notes.txt', 'Notes.txt')
+  git(l.wt.path, 'commit', '-qm', 'A capital letter')
+  const letters = await mergeWorktree(l.wt, 'Work')
+  check('joins: a name that only changed its letters is no clash', letters.ok && git(l.repo, 'ls-files').split('\n').includes('Notes.txt'), JSON.stringify(letters))
+
   const e = await begin('meanwhile-own')
   git(e.repo, 'checkout', '-qb', 'aside')
   fs.writeFileSync(path.join(e.repo, 'notes.txt'), 'one way\n')

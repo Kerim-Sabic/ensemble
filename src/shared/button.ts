@@ -57,8 +57,8 @@ export interface ButtonRun {
 }
 
 export const BUTTON_LIMITS = { asks: 5, steps: 8, uses: 12, reaches: 4, name: 40, prompt: 4000, material: 40_000, answer: 6000, scriptMs: 5 * 60_000 }
-/** The programs a step may start. Anything else a job needed makes it no button. */
-export const PROGRAMS = ['node', 'python', 'git', 'ffmpeg', 'powershell'] as const
+/** The programs a step may start. Anything else a job needed makes it no button. No PowerShell: nothing can hold it to a folder while it runs, and Node is always there. */
+export const PROGRAMS = ['node', 'python', 'git', 'ffmpeg'] as const
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const ID = /^[a-z][a-z0-9_-]{0,30}$/i
@@ -72,17 +72,6 @@ const GIT_NOT = /^(?:-O.*|--output(?:=.*)?|--open-files-in-pager.*|--ext-diff|--
 const GIT_NOT_IN: Record<string, RegExp> = { grep: /^-[a-zA-Z]*O/, 'cat-file': /^--batch/ }
 /** Ways for ffmpeg to reach past the work folder: an address, a shared folder, another place on this computer. */
 const FAR_WORD = /\b(?:https?|httpproxy|ftp|sftp|tcp|udp|udplite|tls|dtls|rtmp\w*|rtsps?|rtp|srtp?|sctp|smb|gophers?|icecast|ipfs|ipns|unix|amqp|zmq|mmsh?|mmst|rist|ffrtmp\w*|prompeg|libssh)\s*:|\/\/|\\\\|^[a-z]:|^[\\/~]|(?:^|[=\\/])\.\.(?:[\\/]|$)|=\s*(?:[a-z]:|[\\/])/i
-const NET_PS = /\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm|curl|wget|Start-BitsTransfer|Send-MailMessage|Test-(?:Net)?Connection|Resolve-DnsName|New-PSSession|Enter-PSSession|Invoke-Command)\b|\bNet\.(?:Web|Http|Sockets|Mail|Dns|WebSockets|Ftp)|\b(?:WinHttp|MSXML2|InternetExplorer|Microsoft\.XMLHTTP|Outlook)\b/i
-const STARTS_PS = /\b(?:Start-Process|saps|Invoke-Expression|iex|Add-Type|Start-Job|Register-ScheduledTask|Invoke-WmiMethod|Invoke-CimMethod|EncodedCommand|FromBase64String|ScriptBlock\]?::Create|WScript\.Shell|Shell\.Application|Diagnostics\.Process)\b|(?:^|[\n;|&({])\s*(?:node|python3?|py|cmd|powershell|pwsh|bash|sh|wsl|git|gh|npm|npx|pnpm|yarn|curl|wget|ssh|scp|sftp|ftp|rclone|aws|certutil|bitsadmin|mshta|rundll32|regsvr32|schtasks|net|robocopy|xcopy)(?:\.exe)?\s|&\s*(?:\(|\$|['"])/i
-
-/** What a PowerShell script of a button may not hold: it cannot be held while it runs, so it is read before. */
-export function powershellOdd(text: string, reaches: string[]): string | null {
-  if (STARTS_PS.test(text)) return 'starts another program or hides what it does. Give a program a step of its own.'
-  if (!NET_PS.test(text)) return /\\\\[a-z0-9_.-]+\\/i.test(text) ? 'opens a folder of another computer.' : null
-  const to = [...text.matchAll(/\bhttps?:\/\/([^/\s'"$:?#]*)/gi)].map((m) => m[1].toLowerCase())
-  return to.length && to.every((h) => reaches.includes(h)) ? null : 'goes to the network. A script reaches only addresses that stand in "reaches" and in the script, whole.'
-}
-
 /** What is wrong with the words of one step, as it would run; null when nothing is. */
 export function stepOdd(run: string[], files: string[]): string | null {
   const [name, ...rest] = run

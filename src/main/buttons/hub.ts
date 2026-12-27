@@ -55,7 +55,7 @@ export function buttonsHost(n: Needs): ButtonsHost {
     // Beyond the folder (deleting elsewhere, sending, installing): the rule every agent's command is held to. Nobody is asked
     // here, because a button runs again and again and also by the clock.
     reach: (command, text, cwd) => {
-      const far = reachOf(command, { ...here(), cwd, own: [cwd], read: () => text }, /^powershell/.test(command) ? 'ps' : 'sh')
+      const far = reachOf(command, { ...here(), cwd, own: [cwd], read: () => text }, 'sh')
       return far.length ? `${command.split(' ').pop()} would ${far[0].does}. A button only makes new files here.` : null
     },
     // The same rule as for the agent's own commands: where the chat asks before a command, it asks before this one.

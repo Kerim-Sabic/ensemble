@@ -9,7 +9,7 @@ import type { ButtonPlan } from '../../shared/button'
 import { baseOf, sourceWords, type StayCard, type StaySource } from '../../shared/stay'
 import { filesUnder } from '../buttons/same'
 import { SENDS, FILES, FILE_CHARS } from '../buttons'
-import { inside, powershellOdd, stepLine } from '../../shared/button'
+import { inside, stepLine } from '../../shared/button'
 import type { RunHost } from '../buttons/runner'
 import { readJson, uid, writeJson } from '../util'
 import { Aside } from './aside'
@@ -183,10 +183,8 @@ export class Stay {
     for (const f of files) fs.writeFileSync(path.join(trial, f.name), String(f.text))
     const names = filesUnder(trial)
     const scripts = names.map((f) => ({ f, text: fs.readFileSync(path.join(trial, f), 'utf8') }))
-    const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere.` : this.host.reach?.(`${/\.ps1$/i.test(s.f) ? 'powershell -File' : /\.py$/i.test(s.f) ? 'python' : 'node'} ${s.f}`, s.text, k.cwd))).find(Boolean)
+    const far = scripts.map((s) => (SENDS.test(s.text) ? `${s.f} sends or changes something elsewhere.` : this.host.reach?.(`${/\.py$/i.test(s.f) ? 'python' : 'node'} ${s.f}`, s.text, k.cwd))).find(Boolean)
     if (far) return again([far])
-    const shell = scripts.map((s) => (/\.psm?1$/i.test(s.f) ? powershellOdd(s.text, []) : null) && `${s.f} ${powershellOdd(s.text, [])}`).find(Boolean)
-    if (shell) return again([shell])
     const steps = readSteps(button, names, k.reads, k.made)
     if ('wrong' in steps) return again(steps.wrong)
     const no = await this.host.allowed(m.chatId, m.agentId, { steps: steps.plan.steps.map(stepLine), commands: scripts.map((s) => ({ command: s.f, text: s.text })), reaches: [] }, m.abort.signal)

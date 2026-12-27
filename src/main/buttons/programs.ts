@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const NAMES: Record<string, string[]> = { python: ['python', 'python3'], powershell: ['powershell', 'pwsh'] }
+const NAMES: Record<string, string[]> = { python: ['python', 'python3'] }
 
 const APPLES = ['/Library/Developer/CommandLineTools/usr/bin', '/Applications/Xcode.app/Contents/Developer/usr/bin', '/var/db/xcode_select_link/usr/bin']
 const onlyAsks = (dir: string, name: string): boolean => process.platform === 'darwin' && path.resolve(dir) === '/usr/bin' && /^(?:python3|git)$/.test(name) && !APPLES.some((d) => fs.existsSync(path.join(d, name)))
