@@ -485,7 +485,7 @@ export const DelegateGroup = memo(function DelegateGroup({ items, chatId, onOpen
     return { n: kids.length, by }
   }, [items, tasks, members])
   return (
-    <div className={cn('my-3 animate-rise overflow-hidden rounded-[14px]', ultra ? 'ux-ultra-frame' : 'bg-surface shadow-card')}>
+    <div data-on-bench className={cn('my-3 animate-rise overflow-hidden rounded-[14px]', ultra ? 'ux-ultra-frame' : 'bg-surface shadow-card')}>
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-hover">
         {ultra ? (
           // In Ultra, a stage reads as a piece of the network: one agent fanning work out.
@@ -642,7 +642,7 @@ export const SpawnCard = memo(function SpawnCard({ item, onOpen }: { item: Of<'s
   const base = useAccountOf(item.base)
   const gone = !!agent?.spawned?.gone
   return (
-    <div className="report animate-rise" style={accentVars(agent?.accent)}>
+    <div data-on-bench className="report animate-rise" style={accentVars(agent?.accent)}>
       <button type="button" className="report-line report-joined" disabled={!agent || gone} title={base ? `A new agent, on ${base.name}'s account` : 'A new agent'} onClick={() => agent && !gone && onOpen(agent.id)}>
         <Orb account={agent} size={15} off={gone} />
         <span className="shrink-0 font-medium text-ink">{agent?.name || item.name}</span>

@@ -108,6 +108,7 @@ const METHODS = [
   'resumeChat',
   'dismissRecovery',
   'homeFacts',
+  'things',
   'dismissNextStep',
   'resumeClips',
   'olderClips',

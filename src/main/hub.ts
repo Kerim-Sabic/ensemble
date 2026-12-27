@@ -176,6 +176,7 @@ import { Engine } from './engine'
 import type { AskNow, ChatNow, EngineHost } from './engine/part'
 import { leaveCheck } from './engine/leave-check'
 import { clock as jobClock, pace } from './engine/resume'
+import { Runs } from './engine/runs'
 import { WorkCopies } from './copies'
 import { copyNeeds } from './storage/copy-needs'
 import { Storage, type StorageHost } from './storage/storage'
@@ -202,6 +203,7 @@ import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
+import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
 import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
@@ -239,6 +241,7 @@ export interface HubHost {
 }
 
 const NEW_TITLE = 'New chat'
+const DECIDING = 'That is being decided at this moment. Look again when it is through.'
 /** What the lead is told about the Operator in the roster. */
 const OPERATOR_ROSTER_LINE =
   'the Operator: runs errands on the web (find, compare, fill in forms, book, buy) with a computer and browser of its own, one errand at a time. Hand it errands by name with assign_task, with what "done" means and any limit (a price, a date). It asks the person before anything that pays, sends, signs in or deletes, and its report says what it did, where, what was approved and what it cost. Never for code or files'
@@ -503,6 +506,8 @@ export class Hub implements SessionHost {
   private parallelOffers = new Map<string, AbortController>()
   private reviewedTurns = new WeakMap<AgentSession,string>()
   private parallelReviews = new Set<string>()
+  /** Tasks whose copy is being brought in or discarded at this moment: the first press decides, and holds from the press on. */
+  private deciding = new Set<string>()
   private chatter = new Map<string, number[]>()
   /** Who is waiting on whom for an answer, by session key. */
   private asking = new Map<string, string>()
@@ -611,6 +616,7 @@ export class Hub implements SessionHost {
   readonly away: Away
   /** What each chat has to show beside the conversation (src/main/preview). */
   readonly results: Results
+  readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
   /** How long commands take in each project (src/main/command-times.ts). */
@@ -644,6 +650,7 @@ export class Hub implements SessionHost {
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     this.engine = new Engine(!!host.engine, this.engineHost())
+    if (host.engine) this.engine.use({ runs: new Runs(this.engine) })
     this.ledger = new UsageLedger(this.dataDir)
     this.saver = new HubSaver(this.dataDir)
     // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
@@ -812,6 +819,18 @@ export class Hub implements SessionHost {
         const chat = this.chats.get(id)
         return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
       },
+    })
+    this.things = new Things({
+      dataDir: this.dataDir,
+      emit: (ev) => this.emit(ev),
+      chats: () => this.chatList(),
+      chat: (id) => this.chats.get(id),
+      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy) || this.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'),
+      lead: (chat) => this.lead(chat) || undefined,
+      rows: (id, accountId) => this.sessions.get(`${id}:${accountId}`)?.items,
+      records: (id, from, budget) => this.tracer.recent(id, from, budget).then((r) => r.recs),
+      writtenAt: (id) => this.tracer.writtenAt(id),
+      made: (id) => this.results.made(id),
     })
     this.away = new Away({
       dataDir: this.dataDir,
@@ -1148,6 +1167,7 @@ export class Hub implements SessionHost {
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     this.results?.observe(ev)
+    this.things?.observe(ev)
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
@@ -1775,6 +1795,7 @@ export class Hub implements SessionHost {
     await this.tracer.flush(id)
     await this.results.forget(id)
     this.decide.forget(id)
+    this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
@@ -6997,6 +7018,19 @@ ${task.brief}`.slice(0, 3000)
   }
 
   // Save pending writes without tearing down live sessions if the installer cannot start.
+  /** What a restart now would cut short, for one that waits until nothing is (update-quiet.ts). */
+  underWayNow(): { agents: number; asks: number; errand: boolean } {
+    let agents = 0
+    let asks = 0
+    for (const s of this.sessions.values()) {
+      if (!s.busy && !s.state.queued && !s.state.waitsFor?.length && !this.waits(s)) continue
+      agents++
+      if (s.state.phase === 'waiting') asks++
+    }
+    const { errand, queue } = this.operator.view()
+    return { agents, asks, errand: queue.length > 0 || (!!errand && !['done', 'failed', 'stopped'].includes(errand.status)) }
+  }
+
   flushBeforeUpdate(): void {
     for (const session of this.sessions.values()) session.flush(true)
     this.saveRunning.flush()
@@ -9544,7 +9578,11 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(chatId)
     const task = this.worktreeTask(chatId, taskId)
     if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
+    // How the project was is kept before anything comes in, which takes a moment: no other decision may slip in between.
+    if (this.deciding.has(task.id)) return { ok: false, error: DECIDING }
+    this.deciding.add(task.id)
     return this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+      .finally(() => this.deciding.delete(task.id))
   }
 
   private async mergeCopy(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
@@ -9621,6 +9659,7 @@ ${task.brief}`.slice(0, 3000)
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     const words = String(feedback || '').trim()
     if (!task) return { ok: false, error: 'That task has no worktree.' }
+    if (this.deciding.has(task.id)) return { ok: false, error: DECIDING }
     if (!words) return { ok: false, error: 'Say what should change.' }
     if (task.worktree.state !== 'active') return { ok: false, error: `It was ${task.worktree.state} already.` }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'It is being worked on already.' }
@@ -9648,6 +9687,7 @@ ${task.brief}`.slice(0, 3000)
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
+    if (this.deciding.has(task.id)) return { ok: false, error: DECIDING }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
     if (task.parallel) {
@@ -9669,7 +9709,8 @@ ${task.brief}`.slice(0, 3000)
       this.worktreeTold(task,'Set aside '+task.id+'. The branch and worktree were left untouched. Check '+task.worktree.path+'.')
       return {ok:true}
     }
-    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title })
+    this.deciding.add(task.id)
+    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title }).finally(() => this.deciding.delete(task.id))
     if (!r.ok) return r
     task.worktree.state = 'discarded'
     task.worktree.closedAt = Date.now()
@@ -10057,6 +10098,7 @@ ${task.brief}`.slice(0, 3000)
       rights: (chat) => ({ permission: chat.permission, accounts: this.teamOf(chat).filter((a) => !a.spawned).map((a) => a.id), folder: path.resolve(chat.cwd) }),
       cut: (chat) => chat.recovery?.tasks || [],
       atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
+      busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
       wake: (who, text, more = {}) => {
         const w = at(who)
         const job = w && this.engine.jobOf(who.chatId)
@@ -10319,6 +10361,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
+    this.things.dispose()
     await this.results.dispose()
     await this.copies.dispose()
     await this.storage.dispose()
