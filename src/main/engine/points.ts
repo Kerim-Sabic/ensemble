@@ -27,6 +27,9 @@ export class Points implements ProofPart {
   private tries = new Map<string, number>()
   /** The checker at work, by job. */
   private checking = new Map<string, string>()
+  /** When something was last joined, by job. A join is no step of an agent, so the record of the chat does not show it. */
+  private joins = new Map<string, number>()
+  private born = Date.now()
 
   constructor(private engine: Engine, private more: CheckerHost) {}
 
@@ -79,12 +82,19 @@ export class Points implements ProofPart {
   /** Something was joined: what it may have touched has to be proven again. */
   joined(job: Job, _taskId: string, files: string[] | null): void {
     if (files && !files.length) return
-    const points = job.points.map((p) => (p.state === 'proven' && p.proof?.kind !== 'person' && !(files && p.proof?.kind === 'file' && !files.some((f) => p.proof!.ref.endsWith(f))) ? { ...p, state: 'open' as const, checker: undefined, note: 'something was added since' } : p))
+    this.joins.set(job.id, Date.now())
+    const slash = (s: string): string => s.replace(/\\/g, '/')
+    const points = job.points.map((p) => (p.state === 'proven' && p.proof?.kind !== 'person' && !(files && p.proof?.kind === 'file' && !files.some((f) => slash(p.proof!.ref).endsWith(slash(f)))) ? { ...p, state: 'open' as const, checker: undefined, note: 'something was added since' } : p))
     this.saved(job.id, points)
   }
 
+  /** What was seen before this moment says nothing about the work as it is. After a restart the time of a join is not known: then all of it is seen again. */
+  private counts(job: Job): number {
+    return Math.max(job.createdAt, this.joins.get(job.id) ?? (job.parts.some((p) => p.state === 'joined') ? this.born : 0))
+  }
+
   forget(chatId: string): void {
-    for (const j of this.engine.jobs.list()) if (j.chatId === chatId) this.checking.delete(j.id)
+    for (const j of this.engine.jobs.list()) if (j.chatId === chatId) for (const m of [this.checking, this.joins]) m.delete(j.id)
   }
 
   /** Whether the chat's work is held to points that are not all settled. */
@@ -124,7 +134,7 @@ export class Points implements ProofPart {
     if (typeof this.engine.may(job.id) === 'string') return null
     if (job.points.some(isOpen)) return { send: pointsNote(job.points) }
     if (this.wantsChecker(job)) {
-      const id = this.more.checker(chat, checkerBrief(job.points.filter((p) => p.state === 'proven' && p.proof?.kind !== 'person'), this.more.request(chat, job.cause), chat.cwd))
+      const id = this.more.checker(chat, checkerBrief(job.points.filter((p) => p.state === 'proven' && p.proof?.kind !== 'person'), this.more.request(chat, job.cause), job.result?.copy || chat.cwd))
       if (id) {
         this.checking.set(job.id, id)
         return 'wait'
@@ -168,13 +178,18 @@ export class Points implements ProofPart {
       if (own?.state === 'ended' && own.code === 0) {
         const ended = own.endedAt || 0
         if (ended < job.createdAt) return { ok: false, why: 'it ran before this work began: run it again' }
+        if (ended < this.counts(job)) return { ok: false, why: 'something was added since: run it again' }
         const since = await this.engine.host.evidence(job.chatId, { kind: 'since', from: ended + 1 })
         if (since.changed.some((c) => codeFile(c.path))) return { ok: false, why: 'files changed after it: run it again' }
       }
     }
-    if (prove.kind === 'run') return this.run(ref, await this.engine.host.evidence(job.chatId, { kind: 'since', from: job.createdAt }))
+    if (prove.kind === 'run') return this.run(ref, await this.engine.host.evidence(job.chatId, { kind: 'since', from: this.counts(job) }))
     if (prove.kind === 'page') return this.page(job.chatId, ref)
-    if (prove.kind === 'file') return this.file(chat.cwd, ref)
+    if (prove.kind === 'file') {
+      // Finished parts are joined in a folder of their own until the person takes them.
+      const joined = job.result && (await this.file(job.result.copy, ref))
+      return joined?.ok ? joined : this.file(chat.cwd, ref)
+    }
     return { ok: false, why: 'the app does not open sources itself: show it with a run, a page or a file' }
   }
 

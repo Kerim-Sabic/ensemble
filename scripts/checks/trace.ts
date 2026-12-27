@@ -250,13 +250,15 @@ export default async function (c: Ctx): Promise<void> {
     same('an old record of a real run is read again: all skipped is not a pass, a real pass still is', [proof([fix, legacy('pnpm test', 'Tests  20 skipped (20)')]), proof([fix, legacy('pnpm test', 'Tests  14 passed (14)')])], [null, 'pass'])
 
     // A change made while a run was going, or recorded after it in the same millisecond, leaves it out of date.
-    const during = say([edit(T + 10, 'src/cart.ts'), step(T + 20, 'pnpm test', '14 passed', true, 15)])
+    const during = say([edit(T + 10, 'src/cart.ts'), step(T + 20, 'pnpm test', '14 passed', true, 15, 'bob')])
+    // Asked for in one message, an agent's edits and its check run one after the other, though the check's time counts from the asking.
+    same('an agent\'s own edits and check in one message: the check has seen them', proof([edit(T + 10, 'src/cart.ts'), step(T + 20, 'pnpm test', '14 passed', true, 15)]), 'pass')
     check('code changed while the tests ran: the pass is out of date, and says so', proofOf(during) === null && during.runs?.[0]?.state === 'stale' && during.uncertain.some((u) => u.what === 'Files changed after the last tests run' && /src\/cart\.ts changed while it was running/.test(u.detail || '')), JSON.stringify(during.uncertain))
     const otherAgent = say([step(T + 5, 'npx vitest run', '', true, 0), edit(T + 300, 'src/pay.ts'), step(T + 900, 'pnpm test', 'Tests  14 passed (14)', true, 800, 'bob')])
     same('a teammate\'s change during a long run leaves that run out of date', otherAgent.runs?.find((r) => r.command === 'pnpm test')?.state, 'stale')
     same('in the same millisecond, record order decides', [proof([step(T + 10, 'pnpm test', '14 passed'), edit(T + 10, 'src/cart.ts')]), proof([edit(T + 10, 'src/cart.ts'), step(T + 10, 'pnpm test', '14 passed')])], [null, 'pass'])
     same('a run that started after the change is current', [proof([edit(T + 10, 'src/cart.ts'), step(T + 50, 'pnpm test', '14 passed', true, 25)]), proof([edit(T + 10, 'src/cart.ts'), step(T + 50, 'pnpm test', '14 passed', true, 40)])], ['pass', 'pass'])
-    same('a wider run overlapped by a change does not cover an earlier failure', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 20, 'npx vitest run', '40 passed', true, 10)]), 'fail')
+    same('a wider run overlapped by a change does not cover an earlier failure', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 20, 'npx vitest run', '40 passed', true, 10, 'bob')]), 'fail')
     same('one that started after the change does', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 40, 'npx vitest run', '40 passed', true, 10)]), 'pass')
 
     // A task's latest status is where it stands: one taken up again after it failed or was stopped, and finished, is not unfinished.

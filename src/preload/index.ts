@@ -120,6 +120,7 @@ const METHODS = [
   'resumeClips',
   'olderClips',
   'reuseClips',
+  'repairNow',
   'exportChat',
   'folderChanges',
   'folderProbe',
