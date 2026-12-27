@@ -1731,6 +1731,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   roomLeave(chatId: string): Promise<void>
   /** Adds a note to the shared project memory. Returns a line saying what happened. */
   roomNote(chatId: string, title: string, body: string): Promise<string>
+  /** Two people on one project, carried by its Git remote (src/main/duo): every call goes through this one door. */
+  space<K extends keyof import('./duo').DuoCalls>(what: K, ...args: Parameters<import('./duo').DuoCalls[K]>): ReturnType<import('./duo').DuoCalls[K]>
   /** A chat's execution trace: what the team did, written down as it happened. Oldest first. */
   trace(chatId: string, q?: { agent?: string; since?: number; until?: number; limit?: number }): Promise<import('./trace').TraceRecord[]>
   /** What changed, what ran, what passed and what is still uncertain, for a reply, a task or the chat's goal. */

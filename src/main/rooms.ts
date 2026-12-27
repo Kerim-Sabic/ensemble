@@ -37,6 +37,8 @@ export interface RoomsHost {
   markShared(chatId: string, shared: ChatShared | null): void
   /** A row in the chat's lead transcript; with `text`, that text also reaches the lead between turns. */
   deliver(chatId: string, row: string, text?: string, from?: string): void
+  /** The chat is in a space of the other kind, carried by the project's own Git remote (src/main/duo). */
+  space?(chatId: string): { name: string; people: string[] } | null
 }
 
 interface Member {
@@ -207,8 +209,11 @@ export class Rooms {
     return this.data.joined.find((r) => r.chatId === chatId)
   }
 
-  /** Whether a chat is in a shared project that is still going. */
+  /** Whether a chat is in a shared project that is still going, of either kind. */
   shared(chatId: string): { name: string; people: string[] } | null {
+    return this.direct(chatId) || this.host.space?.(chatId) || null
+  }
+  private direct(chatId: string): { name: string; people: string[] } | null {
     const h = this.hostedOf(chatId)
     if (h) return { name: h.name, people: h.members.map((m) => m.name) }
     const j = this.joinedOf(chatId)
@@ -289,6 +294,7 @@ export class Rooms {
   /** Shares a chat's project. Switches "Phone and remote" on when it is off. Sharing the same chat again gives the same project. */
   async share(chatId: string, myName: string, projectName?: string): Promise<RoomInfo> {
     if (!this.host.hasChat(chatId)) throw new Error('That chat is gone.')
+    if (this.host.space?.(chatId)) throw new Error('This chat is in a shared project already.')
     if (this.joinedOf(chatId) && this.live(this.joinedOf(chatId)!)) throw new Error('This chat belongs to a project someone else shares. Only they can invite people.')
     if (!(await this.host.remoteOn())) throw new Error(this.host.remote.info().error || 'The server other computers reach could not be started.')
     let h = this.hostedOf(chatId)
@@ -790,7 +796,7 @@ export class Rooms {
 
   /** The tools an agent has while its chat is in a shared project. None otherwise. */
   tools(chat: Chat, me: Account): TeamTool[] {
-    if (!this.shared(chat.id)) return []
+    if (!this.direct(chat.id)) return []
     return [
       {
         name: 'shared_memory_search',

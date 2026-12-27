@@ -1,38 +1,24 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Check, Copy, Link2, NotebookPen, Users, WifiOff } from 'lucide-react'
 import { ROOM_LIMITS, readJoinCode, stateWords, type ChatShared, type RoomInfo } from '@shared/rooms'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
 import { Button, Modal, Spinner, Tip } from '../ui'
+import { readDuoCode, type DuoInfo } from '@shared/duo'
+import { JoinSpace } from '../duo/Join'
+import { SpaceBody } from '../duo/Space'
+import { StartBody } from '../duo/Start'
+import { errorOf, field, keepName, label, savedName } from '../duo/parts'
 
-// Shared projects in the window: "Share this project" (the chat's menu) and "Join a shared project"
-// (the new-chat screen). Both dialogs live here; they are opened with a window event, so the rest of
+// Shared projects in the window: "Work on this with somebody" (the chat's menu) and "Join a shared project"
+// (the new-chat screen). Two kinds: a space on the project's own Git remote (components/duo), and the
+// direct line over one network for notes and messages, which is what the screens in this file show. Both dialogs live here; they are opened with a window event, so the rest of
 // the app only needs a menu entry.
 
 type Open = { kind: 'share'; chatId: string } | { kind: 'join' } | null
 const EVENT = 'ensemble:rooms'
 export const openShare = (chatId: string): void => void window.dispatchEvent(new CustomEvent<Open>(EVENT, { detail: { kind: 'share', chatId } }))
 export const openJoin = (): void => void window.dispatchEvent(new CustomEvent<Open>(EVENT, { detail: { kind: 'join' } }))
-
-const NAME_KEY = 'ensemble.rooms.name'
-const savedName = (): string => {
-  try {
-    return localStorage.getItem(NAME_KEY) || ''
-  } catch {
-    return ''
-  }
-}
-const keepName = (name: string): void => {
-  try {
-    localStorage.setItem(NAME_KEY, name)
-  } catch {
-    /* private mode: asked again next time */
-  }
-}
-
-const field = 'h-9 w-full rounded-[9px] bg-surface px-3 text-[13px] text-ink shadow-[inset_0_0_0_1px_var(--line-2)] outline-none placeholder:text-ink-4 focus:shadow-[inset_0_0_0_1.5px_var(--accent)]'
-const label = 'mb-1.5 block text-[12px] font-medium text-ink-2'
-const errorOf = (e: unknown): string => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 /** What both people should know before a project is shared: said plainly, once. */
 function Reach({ on }: { on: boolean }) {
@@ -309,6 +295,9 @@ function JoinBody({ onClose }: { onClose(): void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const read = useMemo(() => (code.trim() ? readJoinCode(code) : null), [code])
+  const space = useMemo(() => (code.trim() ? readDuoCode(code) : null), [code])
+  // The reason that fits: a code of a space is none of the direct line's, and the other way round.
+  const bad = space && !space.ok && !(space.other && read?.ok) ? space.reason : ''
   const join = async (): Promise<void> => {
     setBusy(true)
     setError('')
@@ -322,38 +311,84 @@ function JoinBody({ onClose }: { onClose(): void }) {
     }
     setBusy(false)
   }
+  const direct = (): ReactNode => (
+    <>
+        <label className="block">
+          <span className={label}>Your name, as the other person sees it</span>
+          <input className={field} value={name} maxLength={ROOM_LIMITS.name} placeholder="For example: Ana" onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div className="rounded-[11px] bg-surface-2 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2">
+          <p>Your Ensemble connects straight to the other person's computer, so it must be on, with Ensemble open, and reachable from here: the same network, or a private network such as Tailscale.</p>
+          <p className="mt-1.5">You get a chat for the project with your own team and accounts. Both teams share the project's notes and can message each other. What arrives from the other side is shown in your chat and can never approve or change anything here.</p>
+        </div>
+        {error && <p className="text-[12.5px] text-bad">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={busy || !read?.ok || !name.trim()} onClick={() => void join()}>
+            {busy ? <Spinner /> : <Link2 className="size-3.5" />}
+            Join project
+          </Button>
+        </div>
+    </>
+  )
   return (
-    <div className="space-y-4 px-6 pt-3 pb-5">
+    <div className="space-y-4 overflow-y-auto px-6 pt-3 pb-5">
       <label className="block">
         <span className={label}>Join code</span>
         <textarea className={cn(field, 'h-[76px] resize-none py-2 font-mono text-[11.5px] leading-snug break-all')} placeholder="ensemble-join:…" value={code} spellCheck={false} onChange={(e) => setCode(e.target.value)} />
-        {read && !read.ok && <span className="mt-1 block text-[12px] text-bad">{read.reason}</span>}
-        {read?.ok && (
+        {bad && <span className="mt-1 block text-[12px] text-bad">{bad}</span>}
+        {(space?.ok || read?.ok) && (
           <span className="mt-1 block text-[12px] text-ink-2">
-            Project: <span className="font-medium text-ink">{read.code.n}</span>
+            Project: <span className="font-medium text-ink">{space?.ok ? space.code.n : read?.ok ? read.code.n : ''}</span>
           </span>
         )}
       </label>
-      <label className="block">
-        <span className={label}>Your name, as the other person sees it</span>
-        <input className={field} value={name} maxLength={ROOM_LIMITS.name} placeholder="For example: Ana" onChange={(e) => setName(e.target.value)} />
-      </label>
-      <div className="rounded-[11px] bg-surface-2 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2">
-        <p>Your Ensemble connects straight to the other person's computer, so it must be on, with Ensemble open, and reachable from here: the same network, or a private network such as Tailscale.</p>
-        <p className="mt-1.5">You get a chat for the project with your own team and accounts. Both teams share the project's notes and can message each other. What arrives from the other side is shown in your chat and can never approve or change anything here.</p>
-      </div>
-      {error && <p className="text-[12.5px] text-bad">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="primary" disabled={busy || !read?.ok || !name.trim()} onClick={() => void join()}>
-          {busy ? <Spinner /> : <Link2 className="size-3.5" />}
-          Join project
-        </Button>
-      </div>
+      {space?.ok ? (
+        <JoinSpace
+          text={code}
+          code={space.code}
+          onClose={onClose}
+          onJoined={(i) => {
+            onClose()
+            void openChat(i.chatId).then(() => openShare(i.chatId))
+          }}
+        />
+      ) : read?.ok ? direct() : (
+        <div className="flex justify-end">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+        </div>
+      )}
     </div>
   )
+}
+
+/** Which of the two this chat is in, or neither yet: then the space is what is offered. */
+function Shared({ chatId, onClose }: { chatId: string; onClose(): void }) {
+  const [space, setSpace] = useState<DuoInfo | null | undefined>(undefined)
+  const direct = useStore((s) => !!s.chats.find((c) => c.id === chatId)?.shared && !s.chats.find((c) => c.id === chatId)?.shared?.space)
+  const [network, setNetwork] = useState(direct)
+  useEffect(() => {
+    let live = true
+    void api.space('info', chatId).then(
+      (i) => live && setSpace(i),
+      () => live && setSpace(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [chatId])
+  if (network) return <ShareBody chatId={chatId} onClose={onClose} />
+  if (space === undefined)
+    return (
+      <div className="flex h-40 items-center justify-center">
+        <Spinner />
+      </div>
+    )
+  return space ? <SpaceBody first={space} onAgain={() => setSpace(null)} /> : <StartBody chatId={chatId} onStarted={setSpace} onNetwork={() => setNetwork(true)} onClose={onClose} />
 }
 
 /** Mounted once (in the title bar). Shows whichever of the two dialogs was asked for. */
@@ -368,10 +403,10 @@ export function RoomsDialogs() {
   const close = (): void => setOpen(null)
   return (
     <>
-      <Modal open={open?.kind === 'share'} onClose={close} width={600} title={name ? `Shared project: ${name}` : 'Share this project'} description={name ? 'Who is in it, the code to join, and the notes both teams keep.' : 'Work on this project with someone else: your team and theirs, each on their own computer.'}>
-        {open?.kind === 'share' && <ShareBody chatId={open.chatId} onClose={close} />}
+      <Modal open={open?.kind === 'share'} onClose={close} width={680} title={name || 'Work on this with somebody'} description={name ? undefined : 'You and somebody else, each with your own team and accounts, on your own computers.'}>
+        {open?.kind === 'share' && <Shared key={open.chatId} chatId={open.chatId} onClose={close} />}
       </Modal>
-      <Modal open={open?.kind === 'join'} onClose={close} width={520} title="Join a shared project" description="Paste the code the other person sent you.">
+      <Modal open={open?.kind === 'join'} onClose={close} width={600} title="Join a shared project" description="Paste the code the other person sent you.">
         {open?.kind === 'join' && <JoinBody onClose={close} />}
       </Modal>
     </>
@@ -382,12 +417,28 @@ export function RoomsDialogs() {
 export function SharedBadge({ chat, compact }: { chat: { id: string; shared?: ChatShared }; compact?: boolean }) {
   const s = chat.shared
   if (!s) return null
+  if (s.space) return <SpaceBadge id={chat.id} s={s} compact={compact} />
   const who = s.people.length ? s.people.join(', ') : s.role === 'host' ? 'nobody has joined yet' : ''
   return (
     <Tip label={s.connected ? `Shared project "${s.name}"${who ? `, with ${who}` : ''}` : s.role === 'host' ? 'Shared, but nobody can reach this computer right now' : 'Shared project: not connected right now. Ensemble keeps trying.'}>
       <button onClick={() => openShare(chat.id)} className={cn('no-drag flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover', s.connected ? 'text-ink-2' : 'text-warn')}>
         {s.connected ? <Users className="size-3 text-ink-3" /> : <WifiOff className="size-3" />}
         <span className={compact ? 'sr-only' : 'max-w-[180px] truncate'}>{s.connected ? `Shared${s.people.length ? ` with ${s.people.join(', ')}` : ''}` : 'Shared, not connected'}</span>
+      </button>
+    </Tip>
+  )
+}
+
+/** The same place for a space: who is here, and whether something waits to be looked at. */
+function SpaceBadge({ id, s, compact }: { id: string; s: ChatShared; compact?: boolean }) {
+  const here = s.online || []
+  const words = s.arrived ? `${s.arrived} to look at` : s.people.length ? s.people.join(', ') : 'Nobody has joined yet'
+  const tip = !s.connected ? `"${s.name}" cannot be reached right now. What you do is kept and goes out later.` : `"${s.name}"${s.people.length ? ` with ${s.people.join(', ')}` : ''}. ${here.length ? `${here.join(', ')} ${here.length === 1 ? 'was' : 'were'} here in the last minutes.` : s.people.length ? 'Nobody else is here right now.' : 'Send the code to somebody.'}`
+  return (
+    <Tip label={tip}>
+      <button onClick={() => openShare(id)} aria-label={tip} className={cn('no-drag flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover', s.connected ? 'text-ink-2' : 'text-warn')}>
+        {!s.connected ? <WifiOff className="size-3" /> : <span className={cn('size-1.5 rounded-full', here.length ? 'bg-ok' : 'bg-ink-4')} />}
+        <span className={compact && !s.arrived ? 'sr-only' : 'max-w-[180px] truncate'}>{words}</span>
       </button>
     </Tip>
   )
