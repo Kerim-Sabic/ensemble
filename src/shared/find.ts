@@ -273,7 +273,7 @@ export function together(found: readonly FindHit[], settings: readonly { key: st
   })
   const top = list[0]?.score || 0
   // Far below the best there is only chance; after the first few it takes more to be worth reading.
-  return list.filter((h, i) => h.score > top * (i < BEST ? 0.42 : 0.64)).slice(0, most)
+  return list.filter((h, i) => h.score > top * (i < BEST ? 0.42 : 0.68)).slice(0, most)
 }
 
 const GROUPS: { name: string; kinds: FindKind[] }[] = [{ name: 'Chats', kinds: ['chat', 'said'] }, { name: 'Made, notes and files', kinds: ['made', 'note', 'doc', 'file'] }, { name: 'Settings and commands', kinds: ['set', 'cmd'] }]

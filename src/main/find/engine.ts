@@ -202,7 +202,7 @@ function marked(text: string, meant: Meant): [number, number][] {
 function part(text: string, from: number, most = 190): string {
   const line = Math.max(text.lastIndexOf('\n', from) + 1, text.lastIndexOf('. ', from) + 1, 0)
   const start = from - line < 90 ? line : Math.max(0, text.indexOf(' ', from - 60) + 1)
-  const all = text.slice(start, start + most * 2).replace(/```\w*|[*`#>|]+|!?\[([^\]]*)\]\([^)]*\)/g, (_m, a?: string) => a ?? ' ').replace(/\s+/g, ' ').trim()
+  const all = text.slice(start, start + most * 2).replace(/!?\[\[(?:[^\]|]*\|)?(?:[^\]|]*\/)?([^\]|]*)\]\]/g, '$1').replace(/```\w*|[*`#>|]+|!?\[([^\]]*)\]\([^)]*\)/g, (_m, a?: string) => a ?? ' ').replace(/\s+/g, ' ').trim()
   const cut = all.length > most ? `${all.slice(0, all.lastIndexOf(' ', most) > most / 2 ? all.lastIndexOf(' ', most) : most)}…` : all
   return `${start > 0 ? '…' : ''}${cut}`
 }

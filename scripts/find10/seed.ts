@@ -27,7 +27,7 @@ function flyer(seed: number, blue: boolean): Buffer {
 for (const c of w.chats) fs.renameSync(path.join(w.dir, 'chats', c.id, 'lead.json'), path.join(w.dir, 'chats', c.id, `${process.argv[3] || 'main'}.json`))
 let n = 0
 for (const c of w.chats) {
-  const { shown } = JSON.parse(fs.readFileSync(path.join(w.dir, 'chats', c.id, 'result', 'shown.json'), 'utf8')) as { shown: { kind: string; full: string; title: string }[] }
-  for (const s of shown) if (s.kind === 'picture' && s.full.endsWith('.png')) fs.writeFileSync(s.full, flyer(n++, /blue/i.test(s.full + s.title)))
+  const { shown } = JSON.parse(fs.readFileSync(path.join(w.dir, 'chats', c.id, 'result', 'shown.json'), 'utf8')) as { shown: { kind: string; full: string; title: string; note?: string }[] }
+  for (const s of shown) if (s.kind === 'picture' && s.full.endsWith('.png')) fs.writeFileSync(s.full, flyer(n++, /blue/i.test(s.full + s.title + s.note)))
 }
 console.log(JSON.stringify({ chats: w.chats.length, messages: w.messages, things: w.things, pictures: n, answers: [...w.answers] }))
