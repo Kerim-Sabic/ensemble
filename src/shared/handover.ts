@@ -33,7 +33,7 @@ const some = (names: string[]): string => {
 /** The line itself. `clock` words a time of day. */
 export function handLine(h: Pick<HandOver, 'why' | 'until' | 'of' | 'names' | 'also'>, to: string, from: string, clock: (ts: number) => string): string {
   const back = h.until ? ` until ${clock(h.until)}` : ''
-  const why = h.why === 'out' ? `, which is out of allowance${back}` : h.why === 'low' ? `, which is almost out of allowance${back}` : h.why === 'refused' ? ', which did not take it on' : back ? `, which is out of allowance${back}` : ''
+  const why = h.why === 'out' ? `, which is out of allowance${back}` : h.why === 'low' ? `, which has little allowance left${back}` : h.why === 'refused' ? ', which did not take it on' : back ? `, which is out of allowance${back}` : ''
   if (h.of === 'task') return `${to} took over “${h.names?.[0] || 'a task'}” from ${from}${why}`
   if (h.of === 'agent') return `${some(h.names?.length ? h.names : ['An agent'])} moved from ${from}’s account to ${h.also?.length ? `${h.also.length + 1} others` : `${to}’s`}${why && `: ${from}${why.slice(', which'.length)}`}`
   return `${to} took over as lead from ${from}${why}`

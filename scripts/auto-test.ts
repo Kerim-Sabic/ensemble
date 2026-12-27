@@ -1182,7 +1182,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     hub.send({ chatId: calm.id, to: leadId, text: 'Tidy the readme', mode: 'quick' })
     const took2 = hub.lead(calm)!
     check('running low hands over, to an account that is itself fine', calm.cover?.why === 'low' && took2.id !== leadId && took2.id !== c3.id && hub.accounts.supply(took2.id).state === 'ok', `${took2.name} ${JSON.stringify(calm.cover)}`)
-    check('the line says it is about to run out', /Main is about to run out of usage/.test((handovers(calm)[0] as { text?: string })?.text || ''))
+    check('the line says it is about to run out', /took over as lead from Main, which has little allowance left/.test((handovers(calm)[0] as { text?: string })?.text || ''))
     await until('the new lead to answer', () => idle(calm, took2.id) && rows(calm, took2.id).some((i) => i.kind === 'turn'), 30_000)
     low(took2.id)
     hub.send({ chatId: calm.id, to: took2.id, text: 'And the licence', mode: 'quick' })

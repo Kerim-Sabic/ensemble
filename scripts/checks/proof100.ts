@@ -258,7 +258,7 @@ function hand({ check, same }: Ctx): void {
     handLine(h({ of: 'agent', names: ['Critic', 'Scout', 'Reader'] }), 'Ada', 'Main', at),
   ], [
     'Ada took over as lead from Main, which is out of allowance until 14:30',
-    'Ada took over as lead from Main, which is almost out of allowance',
+    'Ada took over as lead from Main, which has little allowance left',
     'Ada took over as lead from Main, which did not take it on',
     'Ada took over as lead from Main',
     'Ada took over “Write the header” from Main, which is out of allowance until 14:30',
