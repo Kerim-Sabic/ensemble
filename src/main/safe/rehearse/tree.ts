@@ -38,7 +38,8 @@ export function leadTo(dir: string): Lead | null {
   const real = fs.realpathSync.native(dir)
   if (fold(real) === fold(dir)) return null
   let [from, to] = [dir, real]
-  while (fold(path.basename(from)) === fold(path.basename(to)) && path.dirname(from) !== from && path.dirname(to) !== to) [from, to] = [path.dirname(from), path.dirname(to)]
+  // Up to the link itself. It can have the name of what it leads to (/var and /private/var): so its folder is asked, not its name.
+  while (path.dirname(from) !== from && fold(path.basename(from)) === fold(path.basename(to)) && fold(fs.realpathSync.native(path.dirname(from))) === fold(path.dirname(to))) [from, to] = [path.dirname(from), path.dirname(to)]
   return from === dir ? null : { from, to }
 }
 
