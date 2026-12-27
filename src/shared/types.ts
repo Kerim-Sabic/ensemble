@@ -382,6 +382,8 @@ export interface Chat {
   /** When the person last wrote in it: its place in the list. What agents do meanwhile moves nothing. */
   askedAt?: number
   permission: PermissionLevel
+  /** Where the lead started when its model was left to the app, and whether it stepped up since (src/shared/lead-model.ts). */
+  leadOn?: import('./lead-model').LeadStart
   /** Why nothing in its folder can be put back as a whole, once the person has been told (src/main/safe). */
   noWayBack?: string
   pinned?: boolean
@@ -1828,6 +1830,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   makeFirstFolder(): Promise<string>
   fileDiff(id: string, path: string): Promise<string>
   previewDeliverable(id: string, path: string): Promise<FilePreview>
+  /** A document of the chat's folder, at the place its link names, with these words marked (src/shared/docs.ts). */
+  openDoc(id: string, href: string, words: string): Promise<import('./docs').OpenedDoc>
   saveDeliverableCopy(id: string, folder: string, name: string, text: string): Promise<{ file: string; relative?: string } | null>
   videoCapability(accountId: string): Promise<'ready' | 'unavailable' | 'unknown'>
   /** Sizes of MP4 or WebM files already attached in the message box, for native video readiness: one local stat each, in order, never a path back. */

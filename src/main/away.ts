@@ -38,7 +38,7 @@ export interface AwayHost {
   /** Where presence is kept. */
   dataDir: string
   now?(): number
-  /** The chats the window lists, no others: what Mission control may show, this page may show. */
+  /** The chats the window lists, no others: what Running may show, this page may show. */
   chats(): Chat[]
   tasks(chatId: string): Task[]
   lead(chat: Chat): string | undefined

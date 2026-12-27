@@ -346,7 +346,7 @@ function NotePane({ info, pane, focused, split, recent, nodes, review, tumors, o
             <FileText className="size-7 text-ink-4" strokeWidth={1.4} />
             <div className="mt-3 text-[14px] font-medium">That note could not be opened</div>
             <p className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed text-ink-3">It may have been moved or renamed. Search for it by name.</p>
-            <Button className="mt-4" onClick={() => setSearch(true)}>Search Cortex</Button>
+            <Button className="mt-4" onClick={() => setSearch(true)}>Search the notes</Button>
           </div>
         ) : (
           <>

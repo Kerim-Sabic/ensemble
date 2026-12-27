@@ -28,7 +28,7 @@ function ThingIcon({ t }: { t: Thing }) {
  * The "/" and "@" lists. Drawn over the window rather than inside the page, on the side of the box with room for it,
  * so no scrolling page or title bar ever cuts it off. The keys stay with the message box.
  */
-export function ComposerPopup({ popup, index, onPick, onHover, who, box }: { popup: Popup; index: number; onPick(i: number): void; onHover(i: number): void; who?: string; box: RefObject<HTMLDivElement | null> }) {
+export function ComposerPopup({ popup, index, onPick, onHover, box }: { popup: Popup; index: number; onPick(i: number): void; onHover(i: number): void; box: RefObject<HTMLDivElement | null> }) {
   const list = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState<{ style: CSSProperties; side: 'up' | 'down' } | null>(null)
   // The mouse lies where the list opens: only a mouse that moves chooses.
@@ -84,6 +84,8 @@ export function ComposerPopup({ popup, index, onPick, onHover, who, box }: { pop
   const chosen = popup.kind === 'command' ? popup.items[index] : undefined
   const foot = popup.kind === 'thing' ? (popup.reading ? 'Reading the names of the files…' : popup.q ? '' : 'Type a few letters to find any file') : chosen?.then ? `Then write ${chosen.then}` : !chosen || chosen.disabled ? '' : chosen.app ? 'Enter does it' : 'Enter writes it in the box'
 
+  const more = popup.kind === 'command' && !popup.q
+
   return createPortal(
     <div
       className={cn('no-drag fixed z-[45] flex animate-pop flex-col overflow-hidden rounded-[12px] bg-raised shadow-pop', at?.side === 'down' ? 'origin-top' : 'origin-bottom')}
@@ -104,7 +106,7 @@ export function ComposerPopup({ popup, index, onPick, onHover, who, box }: { pop
           : popup.items.map((c, i) => {
               const Icon = (c.app && COMMAND_ICON[c.name]) || SquareSlash
               const was = popup.items[i - 1]
-              const head = popup.q ? '' : c.recent ? (i ? '' : 'Used lately') : !was || was.recent || was.app !== c.app ? (c.app ? (was ? 'All commands' : '') : `What ${who || 'this teammate'} knows besides`) : ''
+              const head = popup.q ? '' : c.recent ? (i ? '' : 'Used lately') : was?.recent ? 'More' : ''
               return (
                 <div key={(c.app ? 'app:' : 'own:') + c.name} role="presentation">
                   {head && label(head)}
@@ -117,7 +119,12 @@ export function ComposerPopup({ popup, index, onPick, onHover, who, box }: { pop
               )
             })}
       </div>
-      {foot && <p className="shrink-0 truncate border-t border-line px-3.5 text-[12px] text-ink-3" style={{ lineHeight: `${FOOT - 1}px` }}>{foot}</p>}
+      {(foot || more) && (
+        <p className="flex shrink-0 gap-3 border-t border-line px-3.5 text-[12px] text-ink-3" style={{ lineHeight: `${FOOT - 1}px` }}>
+          <span className="min-w-0 flex-1 truncate">{foot}</span>
+          {more && <span className="shrink-0">Type to find more</span>}
+        </p>
+      )}
     </div>,
     document.body,
   )

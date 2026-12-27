@@ -3,6 +3,8 @@ import { useStore } from '@/store'
 import { rendered } from '@/lib/perf'
 import { Segmented } from '../ui'
 import { TeamView } from '../TeamView'
+import { TeamFlow } from '../TeamFlow'
+import { TeamWays } from '../team/Ways'
 import { LiveView } from '../screen/LiveView'
 import { useOperatorErrand } from '../operator/state'
 import { WatchView } from './WatchView'
@@ -12,10 +14,10 @@ import { NeedLine } from './Answer'
 import { Composer } from '../chat/Composer'
 import './live.css'
 
-// "Live": the work as it happens, what came of it, the screens agents use, and their transcripts side by side. One
-// place to watch.
+// "Live": the work as it happens, the team that does it (as a map, a list or side by side), the screens agents use, and
+// what came of it. One place to watch. The addresses 'flow' and 'team' are its page Team.
 
-type Tab = LiveTab | 'transcripts'
+type Tab = LiveTab | 'team'
 
 /** `beside`: the chat stands next to it. Told, not looked up: a draw too late there would be two message boxes, and the second takes the cursor with it. */
 export function LiveHub({ beside }: { beside: boolean }) {
@@ -37,35 +39,35 @@ export function LiveHub({ beside }: { beside: boolean }) {
         value={now}
         className="shrink-0"
         onChange={(t) => {
-          if (t !== 'transcripts') set({ tab: t, ...(t === 'summary' ? { at: null, playing: false } : {}) })
-          // Everyone's transcript, the lead's among them, needs the whole window.
-          if ((t === 'transcripts') !== (now === 'transcripts')) useStage.getState().set({ full: t === 'transcripts' })
-          setView(t === 'transcripts' ? 'team' : 'live')
+          if (t !== 'team') set({ tab: t, ...(t === 'summary' ? { at: null, playing: false } : {}) })
+          // Side by side has the whole window; the other pages stand beside the chat.
+          if (useStore.getState().view === 'team') useStage.getState().set({ full: false })
+          setView(t === 'team' ? 'flow' : 'live')
         }}
         options={[
           { value: 'work', label: 'Work' },
-          { value: 'summary', label: 'Summary' },
+          { value: 'team', label: 'Team' },
           ...(screens ? [{ value: 'screens' as const, label: <>{active && <span className="size-1.5 rounded-full bg-link" />}Screens</>, badge: open || undefined }] : []),
-          { value: 'transcripts', label: 'Side by side' },
+          { value: 'summary', label: 'Summary' },
         ]}
       />
     ),
     [screens, active, open, set, setView],
   )
   if (!chatId) return null
-  const page = view === 'team' ? 'transcripts' : picked === 'screens' && screens ? 'screens' : null
+  const page = view === 'team' || view === 'flow' ? 'team' : picked === 'screens' && screens ? 'screens' : null
   return (
     <div className="lv-hub">
       {page ? (
         <div className="lv">
-          <div className="lv-line">{tabs(page)}</div>
-          {page === 'screens' && <NeedLine chatId={chatId} />}
-          <div className="min-h-0 flex-1">{page === 'screens' ? <LiveView /> : <TeamView />}</div>
+          <div className="lv-line">{tabs(page)}{page === 'team' && <TeamWays />}</div>
+          {view !== 'team' && <NeedLine chatId={chatId} />}
+          <div className="min-h-0 flex-1" data-team-page={page === 'team' || undefined}>{page === 'screens' ? <LiveView /> : view === 'team' ? <TeamView /> : <TeamFlow />}</div>
         </div>
       ) : (
         <WatchView chatId={chatId} tabs={tabs} />
       )}
-      {!beside && page !== 'transcripts' && <div className="lv-box"><Composer /></div>}
+      {!beside && page !== 'team' && <div className="lv-box"><Composer /></div>}
     </div>
   )
 }

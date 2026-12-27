@@ -18,6 +18,7 @@ import { IuiContext, PlaceContext } from './iui/kit'
 import { placeOf } from './iui/keep'
 import { MdTable, scopeOf, TaskBox, TaskScope } from './iui/MdTable'
 import { linked, useCites, type Cites } from './sources/cites'
+import { opensHere, showDoc } from './docs/state'
 import { SourceMark, SourcesLine } from './sources/SourceMark'
 
 const NO_NEXT: string[] = []
@@ -138,6 +139,8 @@ function Link({ href, children, onNote }: { href?: string; children?: ReactNode;
     if (note && onNote) return onNote(decodeURIComponent(href.replace(NOTE, '')))
     if (/^https?:/i.test(href)) return void api.openExternal(href)
     if (!local) return
+    // The place in a document an answer names: it opens here, with the passage marked.
+    if (opensHere(href, chatFolder())) return showDoc(useStore.getState().chatId!, cite?.source?.url || href, cite?.quote || cite?.source?.read?.text || '')
     const act = linkAction(local.path, e.currentTarget.textContent || '')
     if (act === 'view') return viewFrom(e.currentTarget, local.path)
     const s = useStore.getState()

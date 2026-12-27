@@ -2,7 +2,7 @@ import { ArrowRight, ArrowUpFromLine, ArrowUpRight, GitMerge, Inbox, MessageCirc
 import { useStore } from '@/store'
 import { cn, folderLabel, relative } from '@/lib/util'
 import { goWant, openNeeds } from '@/lib/goto'
-import { outWords, wantDetail, type Want, type WantWhy } from '@/lib/travel'
+import { needWords, outWords, wantDetail, type Want, type WantWhy } from '@/lib/travel'
 
 const ICON: Record<WantWhy | 'inbox', typeof Inbox> = {
   ok: ShieldQuestion,
@@ -74,8 +74,8 @@ export function NeedsLine({ count }: { count: number }) {
   return (
     <button type="button" data-needs-line={count} onClick={openNeeds} className="group/line flex w-full items-center gap-3 rounded-[12px] bg-surface px-4 py-3 text-left text-[13px] text-ink-2 shadow-card transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]">
       <ShieldQuestion aria-hidden className="size-4 shrink-0 text-warn" strokeWidth={1.9} />
-      <span className="min-w-0 flex-1">What needs you stands on the start page, to be answered there</span>
-      <span className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-ink">Show {count === 1 ? 'it' : `all ${count}`} <ArrowRight aria-hidden className="size-3.5" /></span>
+      <span className="min-w-0 flex-1"><span className="font-medium text-ink">{needWords(count)}</span></span>
+      <span className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-ink">Show on Home <ArrowRight aria-hidden className="size-3.5" /></span>
     </button>
   )
 }

@@ -53,7 +53,14 @@ export function helperModelEnv(picked: string | null | undefined, running: strin
 }
 
 /** How much of each skill's description an agent begins with (characters). Claude Code's own limit is 1536. */
-const SKILL_LINE = 160
+const SKILL_LINE = 100
+
+/**
+ * Skills that come with Claude Code and that an agent here has no use for by itself: its own settings, timers and plugins,
+ * and reviews the app has buttons for. In 490 recorded conversations hardly one was ever opened by an agent, and their list
+ * is written anew in every chat. The person can still type them.
+ */
+const TYPED_ONLY = Object.fromEntries(['update-config', 'keybindings-help', 'fewer-permission-prompts', 'loop', 'schedule', 'plugin-authoring', 'workflow-authoring', 'claude-approvals', 'eval-builder', 'init', 'run', 'code-review', 'simplify', 'security-review'].map((n) => [n, 'user-invocable-only' as const]))
 
 /** Tools that change files, which is what makes a turn worth an undo point. */
 const EDITING = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
@@ -447,6 +454,7 @@ export class ClaudeRuntime implements AgentRuntime {
       settings: {
         // Every skill keeps its name and what it is for; the rest of its text comes when it is used.
         skillListingMaxDescChars: SKILL_LINE,
+        skillOverrides: TYPED_ONLY,
         ...(o.shelved?.cloud ? { disableClaudeAiConnectors: true } : {}),
         ...(o.shelved?.deny.length ? { deniedMcpServers: o.shelved.deny.map((serverName) => ({ serverName })) } : {}),
       },

@@ -30,7 +30,7 @@ export function StorageNotice() {
         <p role="status" className="min-w-0 flex-1 leading-snug font-medium text-ink">{sizeWords(v.free)} left on {v.name}{v.win ? `, ${sizeWords(v.win)} can be won` : ''}</p>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-1">
-        <Button size="sm" variant="secondary" className="justify-center" onClick={() => openSettingsAt('On this computer')}>Make room</Button>
+        <Button size="sm" variant="secondary" className="justify-center" onClick={() => openSettingsAt('Storage')}>Make room</Button>
         <Button size="sm" variant="ghost" className="justify-center" onClick={() => setGone(v.name + v.level)}>Not now</Button>
       </div>
     </section>

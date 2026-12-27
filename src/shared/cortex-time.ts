@@ -330,7 +330,7 @@ export function originWords(o: TimeOrigin | undefined): string {
   if (o.unsure) return o.kind === 'study' ? 'Learned in a chat' : 'From a chat'
   if (o.kind === 'study') return `Learned: ${o.label}`
   if (o.kind === 'chat') return `Chat: ${o.label || 'Untitled'}${by}`
-  if (o.kind === 'you') return 'You, in Cortex'
+  if (o.kind === 'you') return 'You, in Memory'
   return o.who ? `By ${o.who}` : 'Outside Ensemble'
 }
 
@@ -355,7 +355,7 @@ export function storyOf(time: CortexTime, path: string, links: { path: string; t
   const n = time.notes.find((x) => x.path === path)
   if (!n) return []
   const steps: StoryStep[] = []
-  const made = n.origin?.kind === 'study' ? 'Learned from a study' : n.origin?.kind === 'chat' ? 'Written from a chat' : n.origin?.kind === 'you' ? 'You wrote it in Cortex' : 'Written'
+  const made = n.origin?.kind === 'study' ? 'Learned from a study' : n.origin?.kind === 'chat' ? 'Written from a chat' : n.origin?.kind === 'you' ? 'You wrote it in Memory' : 'Written'
   const how =
     n.bulk !== undefined && time.bulk[n.bulk]
       ? bulkWords(time.bulk[n.bulk])

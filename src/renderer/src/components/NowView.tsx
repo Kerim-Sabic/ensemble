@@ -1,15 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, CheckCheck, ChevronRight, FolderOpen, History, Pause, Play, Plus, Repeat, Search, ShieldQuestion, Square, Target, X } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, FolderOpen, History, Pause, Play, Plus, Repeat, Search, ShieldQuestion, Square, Target, X } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
 import type { Account, AgentState, Chat, Item, Task } from '@shared/types'
-import { adviseModel, budgetOf, hoursLabel, modelForTier, type WindowBudget } from '@shared/budget'
 import { agentKey, isBusy, leadOf, teamOf, useAccounts, useStore } from '@/store'
 import { accentVars, api, cn, duration, folderLabel, relative } from '@/lib/util'
-import { planFrom } from '@/lib/derive'
 import { ActivityLabel } from './ActivityLabel'
-import { Button, IconButton, Segmented, Tip } from './ui'
-import { UsageView } from './UsageView'
-import { Orb, PaceChip } from './Orb'
+import { Button, IconButton, Tip } from './ui'
+import { Orb } from './Orb'
 import { useElapsed } from './chat/Cards'
 import { useNow } from './auto/shared'
 import { plain } from './auto/plain'
@@ -27,89 +24,21 @@ import { ApprovedForYou } from './watches/ApprovedForYou'
 import { groupInbox } from './watches/words'
 import { openWatchEditor, startWatches, useWatches } from './watches/state'
 import { useRepo } from './watches/WatchEditor'
-import { goWant, onInboxAsk, openInbox, takeInboxAsk } from '@/lib/goto'
+import { goWant, onInboxAsk } from '@/lib/goto'
 import { useNeeds, useReady } from './home/needs'
-import { needCount, needWords, wantDetail, type Want } from '@/lib/travel'
+import { needCount, wantDetail, type Want } from '@/lib/travel'
+import { stopEverything } from '@/lib/stop-all'
 import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
 
-// Mission control (9.0): the one place for everything going on. Four tabs: Now (what needs you, each chat at work, the
-// accounts), Inbox (everything that needs you, what is ready to read, what the watches found), Watches, and Usage.
-// "While you were away" opens from here. The views 'now' and 'inbox' are both this page, on the tab the address names.
+// Running (10.0), a page of Home: every chat at work, what goes on by itself (goals, loops, watches), and what went quiet
+// a moment ago. It was Mission control in 9.0, with an Inbox and Watches beside it: the addresses 'now' and 'inbox' both
+// lead here. What each account has left and what it all cost stand in Settings, Team and usage.
 //
-// The headline says what needs the person before what runs. Nothing is said twice on Now: what needs you is in one
-// list at the top and not again in a chat's card; a chat at work has one card (who does what, how far the plan is, what it waits for); a chat that went quiet is one
-// row; an account is one line with the allowance that is closest to running out, and its details open on a click.
-// The drawing of the network lives in the Team view.
+// Nothing is said twice: what needs you is one line that leads to the one list on Home, and is not said again in a chat's
+// card; a chat at work has one card (who does what, how far the plan is, what it waits for); a chat that went quiet is
+// one row.
 
-const EMPTY: Item[] = []
 const NO_TASKS: Task[] = []
-
-/** One account in a line: who, the allowance closest to running out, and whether anything runs on it. Details on a click. */
-function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
-  const usage = useStore((s) => s.usage[account.id])
-  const status = useStore((s) => s.statuses[account.id])
-  const smart = useStore((s) => s.settings.smartModels)
-  const setModal = useStore((s) => s.setModal)
-  // Everything running on this account's sign-in, in any chat.
-  const working = useStore((s) => Object.values(s.agents).filter((a) => isBusy(a) && (a.accountId === account.id || s.members[a.accountId]?.spawned?.base === account.id)).length)
-  const budget = useMemo(() => budgetOf(usage), [usage])
-  const advice = smart && account.provider === 'claude' && !account.model ? adviseModel(budget, lead ? 'lead' : 'worker') : null
-  const out = status?.state === 'signed-out'
-  // The allowance that matters: the one with the least left.
-  const tight = useMemo(() => {
-    const list: { label: string; w: WindowBudget }[] = []
-    if (budget.session) list.push({ label: 'of this session', w: budget.session })
-    if (budget.weekly) list.push({ label: 'of this week', w: budget.weekly })
-    if (budget.top) list.push({ label: budget.top.label === 'Month' ? 'of this month' : `of ${budget.top.label} this week`, w: budget.top })
-    return list.sort((a, b) => a.w.left - b.w.left)[0]
-  }, [budget])
-  const tier = advice ? modelForTier(status?.models || [], advice.tier)?.label || (advice.tier === 'top' ? budget.top?.label || 'its strongest model' : advice.tier === 'strong' ? 'the next model down' : 'its everyday model') : null
-  const runs = tier ? `Runs ${tier}${advice?.effort ? ', high effort' : ''}: ${advice?.why}.` : account.model ? `Set to ${status?.models?.find((m) => m.value === account.model)?.label || account.model}.` : ''
-  // The strongest model's own allowance is gone and the others go on: no reason for red.
-  const spent = tight && tight.w === budget.top && tight.w.pace === 'out' ? budget.top.label : undefined
-  const pct = tight ? Math.round(tight.w.left * 100) : 0
-  return (
-    <button
-      type="button"
-      data-account={account.id}
-      onClick={() => setModal({ kind: 'account', id: account.id })}
-      style={accentVars(account.accent)}
-      title={runs || undefined}
-      aria-label={`${account.name}${lead ? ', lead' : ''}. ${out ? 'Signed out' : tight ? `${pct}% left ${tight.label}` : 'Allowance not known'}. Open its details`}
-      className="group/acc grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)] sm:grid-cols-[minmax(0,210px)_minmax(0,1fr)_auto]"
-    >
-      <span className="flex min-w-0 items-center gap-2.5">
-        <Orb account={account} size={18} live={working > 0} off={out} />
-        <span className="min-w-0 truncate text-[13px] font-medium text-ink">{account.name}</span>
-        {lead && <span className="shrink-0 text-[11px] text-ink-3">Lead</span>}
-      </span>
-      <span className="hidden min-w-0 items-center gap-3 sm:flex">
-        {out ? (
-          <span className="text-[12px] text-warn">Signed out</span>
-        ) : tight ? (
-          <>
-            <span className="block h-[4px] w-[96px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
-              <span className={cn('block h-full rounded-full', tight.w.pace === 'save' ? 'bg-warn' : tight.w.pace === 'out' && !spent ? 'bg-bad' : 'bg-ink-3')} style={{ width: `${Math.max(pct, 2)}%` }} />
-            </span>
-            {/* When it refills stands beside it whole, or not at all: with no room it falls onto a line that is not shown. */}
-            <span className="flex h-[18px] min-w-0 flex-wrap gap-x-1 overflow-hidden text-[12px] leading-[18px] text-ink-3">
-              <span className="max-w-full truncate"><span className="tabular font-medium text-ink-2">{pct}% left</span> {tight.label}</span>
-              {tight.w.hours !== null && <span className="whitespace-nowrap text-ink-4">· refills in {hoursLabel(tight.w.hours)}</span>}
-            </span>
-          </>
-        ) : (
-          <span className="text-[12px] text-ink-4">Allowance not known yet</span>
-        )}
-      </span>
-      <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-3">
-        {/* An account with nothing left does no work: its agents wait until it refills. */}
-        {working > 0 && !(tight && tight.w.pace === 'out' && !spent) && <span className="tabular">{working} working</span>}
-        {!out && tight && (tight.w.pace === 'save' || tight.w.pace === 'out') && <PaceChip pace={tight.w.pace} model={spent} />}
-        <ChevronRight aria-hidden className="size-3.5 text-ink-4 opacity-0 transition-opacity group-hover/acc:opacity-100 group-focus-visible/acc:opacity-100" />
-      </span>
-    </button>
-  )
-}
 
 /** One agent at work, in a line: who, on what, and what it is doing this moment. */
 const AgentLine = memo(function AgentLine({ chatId, account, lead, onOpen }: { chatId: string; account: Account; lead: boolean; onOpen(accountId: string): void }) {
@@ -149,7 +78,7 @@ const AgentLine = memo(function AgentLine({ chatId, account, lead, onOpen }: { c
 const MAX_LINES = 6
 
 /** One chat at work, said once: who does what, how far the plan is, and what it waits for. */
-function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Account[]; leadId: string | undefined; want?: Want }) {
+function ChatCard({ chat, accounts, leadId, want, only }: { chat: Chat; accounts: Account[]; leadId: string | undefined; want?: Want; /** The one chat at work: its Stop is the page's. */ only: boolean }) {
   const openChat = useStore((s) => s.openChat)
   const setView = useStore((s) => s.setView)
   const ensureLoaded = useStore((s) => s.ensureLoaded)
@@ -160,7 +89,6 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
   // Who is busy here, as a string, so the card redraws when that changes and not on every word.
   const sig = useStore((s) => team.map((a) => (isBusy(s.agents[agentKey(chat.id, a.id)]) ? a.id : '')).join('|'))
   const tasks = useStore((s) => s.tasks[chat.id] ?? NO_TASKS)
-  const leadItems = useStore((s) => (lead ? s.items[agentKey(chat.id, lead)] : undefined) ?? EMPTY)
   // When the longest-running reply here began; 0 when nobody is at work.
   const started = useStore((s) => {
     let first = 0
@@ -223,8 +151,9 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         </Tip>
         {working.length > 0 && (
           <Tip label="Stop everyone in this chat" side="top">
-            <button onClick={() => void api.stop(chat.id)} aria-label="Stop everyone in this chat" className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-3 hover:bg-hover hover:text-ink">
+            <button onClick={() => void api.stop(chat.id)} aria-label="Stop everyone in this chat" className={cn('flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[8px] text-[12px] font-medium hover:bg-hover hover:text-ink', only ? 'px-2 text-ink-2' : 'w-7 text-ink-3')}>
               <Square className="size-2.5 fill-current" strokeWidth={0} />
+              {only && 'Stop'}
             </button>
           </Tip>
         )}
@@ -243,7 +172,7 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
           {far.now && <span className="min-w-0 truncate text-ink-3">{far.now}</span>}
           {far.of === 'steps' && open > 0 && (
             <span className="tabular ml-auto shrink-0 text-ink-4">
-              {open} {open === 1 ? 'task' : 'tasks'} out
+              {open} {open === 1 ? 'task' : 'tasks'} handed out
             </span>
           )}
         </div>
@@ -260,7 +189,7 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         )}
         {!working.length && !want && (
           <button onClick={() => go()} className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] text-ink-3 hover:bg-hover hover:text-ink">
-            <span className="min-w-0 flex-1 truncate">{chat.snippet ? plain(chat.snippet) : 'Nobody is working here right now.'}</span>
+            <span className="min-w-0 flex-1 truncate">{(chat.snippet && plain(chat.snippet)) || 'Nobody is working here right now.'}</span>
             <span className="tabular shrink-0 text-[11px] text-ink-4">{relative(chat.updatedAt)}</span>
           </button>
         )}
@@ -272,11 +201,12 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
 /** One chat in a search: where it is, how it stands, when it last changed. Read from the chat list only: no transcript is opened. */
 function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: number }) {
   const openChat = useStore((s) => s.openChat)
+  const stopped = useStore((s) => s.things[chat.id]?.state === 'stopped')
   const home = useStore((s) => s.env.home)
   const folder = useStore((s) => s.folders.find((f) => f.id === chat.folderId)?.name)
   const who = useStore((s) => (want?.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
   const d = want ? wantDetail(want, who) : null
-  const state = d ? d.reason : working ? `${working} ${working === 1 ? 'agent' : 'agents'} working` : chat.snippet ? plain(chat.snippet) : ''
+  const state = d ? d.reason : working ? `${working} ${working === 1 ? 'agent' : 'agents'} working` : stopped ? 'Stopped before it was finished' : chat.snippet ? plain(chat.snippet) || 'Open it to see the answer' : ''
   return (
     <button
       type="button"
@@ -299,7 +229,7 @@ function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: nu
   )
 }
 
-/** The clock Mission control judges "recent" against: once a minute is enough, and nothing redraws in between. */
+/** The clock "recent" is judged against: once a minute is enough, and nothing redraws in between. */
 function useMinute(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -309,32 +239,9 @@ function useMinute(): number {
   return now
 }
 
-/** Mission control's tabs. Now and Usage live at the address 'now', Inbox and Watches at 'inbox'. */
-type Tab = 'now' | 'inbox' | 'watches' | 'usage'
-type Here = 'now' | 'inbox'
-/** The tab each address was left on, for this window. Storage that cannot be used simply forgets it. */
-const TAB_KEY = 'ensemble.now.tab'
-const INBOX_KEY = 'ensemble.inbox.tab'
-function readTab(at: Here): Tab {
-  try {
-    if (at === 'inbox') return sessionStorage.getItem(INBOX_KEY) === 'watches' ? 'watches' : 'inbox'
-    return sessionStorage.getItem(TAB_KEY) === 'usage' ? 'usage' : 'now'
-  } catch {
-    return at
-  }
-}
-function writeTab(tab: Tab): void {
-  try {
-    if (tab === 'inbox' || tab === 'watches') sessionStorage.setItem(INBOX_KEY, tab)
-    else sessionStorage.setItem(TAB_KEY, tab)
-  } catch {
-    /* Remembered only while the page is open. */
-  }
-}
-
 const FOUND_MAX = 40
-/** What is ready to read, on Now: the rest is one click away, in the Inbox. */
-const MOST_READY = 3
+/** Replies that are ready to read: past these, the rest waits behind a button. */
+const MOST_READY = 4
 
 /** One chat that is working towards a goal or running loops by itself, with a quick pause. */
 function AutopilotRow({ chat, now }: { chat: Chat; now: number }) {
@@ -433,8 +340,8 @@ function Autopilot({ chats }: { chats: Chat[] }) {
   )
 }
 
-/** Whether the inbox holds anything that can be marked done. */
-function useInboxOpen(): boolean {
+/** Whether anything the watches found can be marked done. */
+function useFoundOpen(): boolean {
   const items = useWatches((s) => s.inbox)
   return useMemo(() => {
     if (!items) return false
@@ -443,35 +350,80 @@ function useInboxOpen(): boolean {
   }, [items])
 }
 
-/** The Inbox and the Watches, as tabs of Mission control. They read their own small store. */
-function InboxTab({ tab }: { tab: 'inbox' | 'watches' }) {
-  const now = useMinute()
+/** What the team keeps an eye on by itself: what it found, each watch with when it looks next, and the limits of it. */
+function Watches({ now }: { now: number }) {
   const watches = useWatches((s) => s.watches)
+  const items = useWatches((s) => s.inbox)
   const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || s.settings.defaultCwd)
-  const repo = useRepo(cwd, tab === 'watches' && !!watches && !watches.length)
+  const repo = useRepo(cwd, !!watches && !watches.length)
+  const open = useFoundOpen()
   return (
-    <div className="mt-5 w-full" data-inbox-tab={tab}>
-      {tab === 'inbox' ? (
-        <>
-          <InboxList now={now} />
-          <ApprovedForYou />
-        </>
-      ) : (
-        <WatchList now={now} cwd={cwd} repo={repo} />
-      )}
-    </div>
+    <section aria-labelledby="now-watches" className="mt-7 scroll-mt-4" data-watches>
+      <div className="mb-2 flex h-7 items-center gap-1">
+        <h2 id="now-watches" className="flex-1 text-[12px] font-medium text-ink-3">Watches</h2>
+        {open && (
+          <Button size="sm" variant="ghost" onClick={() => items && void markAllDone(items)}>
+            <CheckCheck className="size-3.5" /> Mark all done
+          </Button>
+        )}
+        {!!watches?.length && (
+          <Button size="sm" variant="ghost" onClick={() => openWatchEditor()}>
+            <Plus className="size-3.5" /> New watch
+          </Button>
+        )}
+      </div>
+      <InboxList now={now} />
+      <WatchList now={now} cwd={cwd} repo={repo} />
+    </section>
   )
 }
 
-/** Mission control: what waits for you, every chat the team is working in right now, the watches, and how each account's allowance stands. */
-export function MissionControl({ at }: { at: Here }) {
+/** Finds a chat by its name, project or folder; what it finds takes the place of the recent ones. */
+function FindChat({ query, setQuery, found, all }: { query: string; setQuery(q: string): void; found: number; all: number }) {
+  const searching = query.trim().length > 0
+  return (
+    <span className="flex flex-1 items-center justify-end gap-3" data-find-chat>
+      <span className="tabular text-[12px] text-ink-3" aria-live="polite">{searching ? `${found} of ${all} chats` : ''}</span>
+      <label className="relative flex h-7 w-[min(300px,60%)] items-center">
+        <Search aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-ink-4" />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query) {
+              e.preventDefault()
+              e.stopPropagation()
+              setQuery('')
+            }
+          }}
+          placeholder="Find a chat, project or folder"
+          aria-label="Find a chat by name, project or folder"
+          aria-controls={searching ? 'now-found' : undefined}
+          className="selectable h-7 w-full rounded-[9px] bg-surface pr-8 pl-8 text-[12.5px] shadow-[inset_0_0_0_1px_var(--line-2)] outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1.5px_var(--link)] [&::-webkit-search-cancel-button]:hidden"
+        />
+        {query && (
+          <button type="button" aria-label="Clear the search" onClick={() => setQuery('')} className="absolute right-1.5 flex size-5 items-center justify-center rounded-[5px] text-ink-4 hover:bg-hover hover:text-ink">
+            <X className="size-3" />
+          </button>
+        )}
+      </label>
+    </span>
+  )
+}
+
+/**
+ * Running: every chat at work, what goes on by itself, and what went quiet a moment ago. `at` is the address that led
+ * here: 'inbox' (the Inbox and Watches of 9.0) opens it at the watches.
+ */
+export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
   useEffect(startWatches, [])
+  const page = useRef<HTMLDivElement>(null)
   const chats = useStore((s) => s.chats)
   const folders = useStore((s) => s.folders)
   const accounts = useStore((s) => s.accounts)
   const team = useAccounts()
   const leadId = useStore((s) => leadOf(s, null, true)?.id)
-  const setView = useStore((s) => s.setView)
   // Who is at work in which chat, as a string: the page redraws when that changes, not with each word written.
   // A chat in which everyone waits for an answer is not at work: it is in the list of what waits for you, and only there.
   const workSig = useStore((s) => {
@@ -488,12 +440,17 @@ export function MissionControl({ at }: { at: Here }) {
   const wants = useNeeds()
   const ready = useReady()
   const needs = needCount(wants)
-  const inboxOpen = useInboxOpen()
-  const inboxItems = useWatches((s) => s.inbox)
-  const found = useMemo(() => (inboxItems ? groupInbox(inboxItems).found.length : 0), [inboxItems])
   const wanted = useMemo(() => wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])), [wants])
   const wantOf = useMemo(() => new Map(wants.flatMap((w) => (w.kind === 'chat' ? [[w.chatId, w] as const] : []))), [wants])
-  const activeWatches = useWatches((s) => s.watches?.filter((w) => w.status === 'active').length || 0)
+
+  // Asked for by its old address: at the watches, once they are drawn, and again each time it is asked for.
+  const drawn = useWatches((s) => !!s.watches)
+  useEffect(() => {
+    if (at !== 'inbox' || !drawn) return
+    const show = (): void => page.current?.querySelector('[data-watches]')?.scrollIntoView({ block: 'start' })
+    show()
+    return onInboxAsk(show)
+  }, [at, drawn])
 
   // A chat stays on the board for a while after it goes quiet, so a finished one does not vanish from under you:
   // remembered from the moment it stops, and judged against a clock that moves on.
@@ -513,120 +470,80 @@ export function MissionControl({ at }: { at: Here }) {
   // A chat that needs you, or has a reply to read, is in the lists at the top: not again among the ones that went quiet.
   const quiet = useMemo(() => recent.filter((c) => !wantOf.has(c.id) && !ready.some((w) => w.chatId === c.id)), [recent, wantOf, ready])
 
-  // "See all in the Inbox" opens the Inbox even when this address was left on Watches; the tab the person picks
-  // themselves is the only one remembered.
-  const [tab, setTabState] = useState<Tab>(() => (at === 'inbox' && takeInboxAsk() ? 'inbox' : readTab(at)))
-  const setTab = (t: Tab): void => {
-    writeTab(t)
-    const to: Here = t === 'inbox' || t === 'watches' ? 'inbox' : 'now'
-    // The other address is this same page on that tab.
-    if (to !== at) return setView(to)
-    setTabState(t)
-  }
-  useEffect(() => onInboxAsk(() => at === 'inbox' && takeInboxAsk() && setTabState('inbox')), [at])
-
   const [query, setQuery] = useState('')
   const searching = query.trim().length > 0
   const hits = useMemo(() => (searching ? findChats(chats, query, { folders, wanted, live: liveIds }) : []), [searching, chats, query, folders, wanted, liveIds])
   const operators = team.filter(isOperator)
-  const people = team.filter((a) => !isOperator(a))
 
   const chatsAt = `${live.length} ${live.length === 1 ? 'chat is' : 'chats are'} at work`
-  const title =
-    tab === 'usage' ? 'What the team has used' : tab === 'inbox' ? 'Inbox' : tab === 'watches' ? 'Watches' : needs ? needWords(needs) : live.length ? chatsAt : 'All quiet'
-  const says =
-    tab === 'usage'
-      ? 'Cost and tokens by day, teammate, model and task, with where the month is heading.'
-      : tab === 'inbox'
-        ? `${[needs ? needWords(needs) : 'Nothing needs you', ...(ready.length ? [`${ready.length} ready to read`] : []), ...(found ? [`${found} found by your watches`] : [])].join(', ')}.`
-        : tab === 'watches'
-          ? 'What the team keeps an eye on for you, and tells you about when it changes.'
-          : needs
-            ? live.length
-              ? `${chatsAt}${working > live.length ? `, with ${working} agents` : ''}.`
-              : 'Nobody is at work.'
-            : live.length
-              ? `Nothing needs you. ${working === 1 ? 'One agent is' : `${working} agents are`} on it.`
-              : 'Nothing needs you, and nobody is at work.'
+  const title = live.length ? chatsAt : 'Nobody is at work'
+  const says = live.length
+    ? `${working === 1 ? 'One agent is' : `${working} agents are`} on it${needs ? '' : ', and nothing needs you'}.`
+    : needs ? 'The team waits for you.' : 'Nothing needs you either.'
 
   return (
-    <div className="page-ground h-full overflow-y-auto bg-surface-2" data-mission={tab}>
-      {/* One width for every tab, so the tabs stay where they are when you move between them. */}
-      <div className="mx-auto w-full max-w-[1080px] px-4 pt-5 pb-10 sm:px-6">
-        <header className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <Segmented<Tab>
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'now', label: 'Now' },
-              { value: 'inbox', label: 'Inbox', badge: ready.length + found || undefined },
-              { value: 'watches', label: 'Watches', badge: activeWatches || undefined },
-              { value: 'usage', label: 'Usage' },
-            ]}
-          />
-          <span className="flex-1" />
+    <div ref={page} className="page-ground h-full overflow-y-auto bg-surface-2">
+      <div className="mx-auto w-full max-w-[1080px] px-4 pt-6 pb-10 sm:px-6" data-mission={at}>
+        <header className="flex min-h-[50px] items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[22px] leading-tight font-semibold tracking-[-0.025em]">{title}</h1>
+            <p className="mt-1 truncate text-[13px] text-ink-2">{says}</p>
+          </div>
           <Button variant="ghost" onClick={openAway} data-open-away>
             <History className="size-3.5" /> While you were away
           </Button>
         </header>
-        <div className="mt-6 flex min-h-[50px] items-end gap-4">
-          <div className="min-w-0 flex-1">
-            <h1 data-needs={needs} className="truncate text-[22px] leading-tight font-semibold tracking-[-0.025em]">{title}</h1>
-            <p className="mt-1 truncate text-[13px] text-ink-2">{says}</p>
-          </div>
-          {tab === 'inbox' && inboxOpen && (
-            <Button size="sm" variant="ghost" onClick={() => inboxItems && void markAllDone(inboxItems)}>
-              <CheckCheck className="size-3.5" /> Mark all done
-            </Button>
-          )}
-          {tab === 'watches' && (
-            <Button size="sm" variant="secondary" onClick={() => openWatchEditor()}>
-              <Plus className="size-3.5" /> New watch
-            </Button>
-          )}
-        </div>
 
-        {tab === 'usage' ? (
-          <UsageView />
-        ) : tab === 'inbox' || tab === 'watches' ? (
-          <InboxTab tab={tab} />
-        ) : (
-          <>
-            {chats.length > 3 && (
-              // Within reach at the top: what it finds shows straight under it.
-              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-                <label className="relative flex h-8 min-w-[220px] flex-1 items-center sm:max-w-[420px]">
-                  <Search aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-ink-4" />
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape' && query) {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setQuery('')
-                      }
-                    }}
-                    placeholder="Find a chat by name, project or folder"
-                    aria-label="Find a chat by name, project or folder"
-                    aria-controls={searching ? 'now-found' : undefined}
-                    className="selectable h-8 w-full rounded-[9px] bg-surface pr-8 pl-8 text-[12.5px] shadow-[inset_0_0_0_1px_var(--line-2)] outline-none placeholder:text-ink-4 focus:shadow-[inset_0_0_0_1.5px_var(--link)] [&::-webkit-search-cancel-button]:hidden"
-                  />
-                  {query && (
-                    <button type="button" aria-label="Clear the search" onClick={() => setQuery('')} className="absolute right-1.5 flex size-5 items-center justify-center rounded-[5px] text-ink-4 hover:bg-hover hover:text-ink">
-                      <X className="size-3" />
-                    </button>
-                  )}
-                </label>
-                <span className="tabular text-[12px] text-ink-3" aria-live="polite">
-                  {searching ? `${hits.length} of ${chats.length} chats · Esc clears` : `${chats.length} chats`}
-                </span>
-              </div>
+        {(wants.length > 0 || ready.length > 0) && (
+          <div data-waiting className="mt-5 space-y-5">
+            <NeedsLine count={needs} />
+            {ready.length > 0 && (
+              <section aria-labelledby="now-ready">
+                <h2 id="now-ready" className="mb-2 text-[12px] font-medium text-ink-3">Ready to read</h2>
+                <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
+                  <NeedsYouList wants={ready} limit={MOST_READY} />
+                </div>
+              </section>
             )}
+          </div>
+        )}
 
+        {live.length > 0 && (
+          <section aria-labelledby="now-live" className="mt-6">
+            <div className="mb-2 flex h-7 items-center">
+              <h2 id="now-live" className="flex-1 text-[12px] font-medium text-ink-3">At work</h2>
+              {liveIds.size > 1 && (
+                <Button size="sm" variant="ghost" onClick={stopEverything} data-stop-everything>
+                  <Square className="size-2.5 fill-current" strokeWidth={0} /> Stop everything
+                </Button>
+              )}
+            </div>
+            <div className="grid gap-2.5">
+              {live.map((c) => (
+                <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} only={liveIds.size < 2} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {operators.length > 0 && (
+          <div className="mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-2.5">
+            {operators.map((a) => (
+              <OperatorCard key={a.id} account={a} />
+            ))}
+          </div>
+        )}
+
+        <Autopilot chats={chats} />
+
+        {(quiet.length > 0 || chats.length > 3) && (
+          <section aria-labelledby="now-quiet" className="mt-7">
+            <div className="mb-2 flex h-7 items-center gap-3">
+              <h2 id="now-quiet" className="text-[12px] font-medium text-ink-3">{searching ? 'Chats found' : 'Recent'}</h2>
+              {chats.length > 3 && <FindChat query={query} setQuery={setQuery} found={hits.length} all={chats.length} />}
+            </div>
             {searching ? (
-              <div id="now-found" data-found className="mt-3 rounded-[14px] bg-surface p-1.5 shadow-card">
+              <div id="now-found" data-found className="rounded-[14px] bg-surface p-1.5 shadow-card">
                 {hits.length ? (
                   <ul aria-label="Chats found">
                     {hits.slice(0, FOUND_MAX).map((c) => (
@@ -640,77 +557,23 @@ export function MissionControl({ at }: { at: Here }) {
                 )}
                 {hits.length > FOUND_MAX && <p className="px-3 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
               </div>
+            ) : quiet.length > 0 ? (
+              <ul className="rounded-[14px] bg-surface p-1.5 shadow-card">
+                {quiet.map((c) => (
+                  <li key={c.id}>
+                    <ChatRow chat={c} working={0} />
+                  </li>
+                ))}
+              </ul>
             ) : (
-              <>
-                {(wants.length > 0 || ready.length > 0) && (
-                  <div data-waiting className="mt-5 space-y-5">
-                    <NeedsLine count={needs} />
-                    {ready.length > 0 && (
-                      <section aria-labelledby="now-ready">
-                        <h2 id="now-ready" className="mb-2 text-[12px] font-medium text-ink-3">Ready to read</h2>
-                        <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
-                          <NeedsYouList wants={ready} limit={MOST_READY} more={{ label: `See all ${ready.length} in the Inbox`, onClick: openInbox }} />
-                        </div>
-                      </section>
-                    )}
-                  </div>
-                )}
-
-                {live.length > 0 && (
-                  <section aria-labelledby="now-live" className="mt-6">
-                    <h2 id="now-live" className="mb-2 text-[12px] font-medium text-ink-3">At work</h2>
-                    <div className="grid gap-2.5">
-                      {live.map((c) => (
-                        <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} />
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                <Autopilot chats={chats} />
-
-                {quiet.length > 0 && (
-                  <section aria-labelledby="now-quiet" className="mt-6">
-                    <h2 id="now-quiet" className="mb-2 text-[12px] font-medium text-ink-3">Recent</h2>
-                    <ul className="rounded-[14px] bg-surface p-1.5 shadow-card">
-                      {quiet.map((c) => (
-                        <li key={c.id}>
-                          <ChatRow chat={c} working={0} />
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-
-                {team.length > 0 && (
-                  <section aria-labelledby="now-accounts" className="mt-6" data-accounts>
-                    <h2 id="now-accounts" className="mb-2 text-[12px] font-medium text-ink-3">Accounts</h2>
-                    {people.length > 0 && (
-                      <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
-                        {people.map((a) => (
-                          <AccountLine key={a.id} account={a} lead={a.id === leadId} />
-                        ))}
-                      </div>
-                    )}
-                    {operators.length > 0 && (
-                      <div className="mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-2.5">
-                        {operators.map((a) => (
-                          <OperatorCard key={a.id} account={a} />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
-              </>
+              <p className="px-1 text-[12.5px] text-ink-3">Nothing else was worked on in the last 45 minutes.</p>
             )}
-          </>
+          </section>
         )}
+
+        <Watches now={now} />
+        <ApprovedForYou />
       </div>
     </div>
   )
-}
-
-/** The address 'now': Mission control on Now or Usage. */
-export function NowView() {
-  return <MissionControl at="now" />
 }

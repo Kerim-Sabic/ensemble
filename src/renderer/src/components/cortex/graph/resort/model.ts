@@ -88,7 +88,7 @@ export function resultSentences(report: CortexResortReport, ua: Unassigned | nul
  */
 export function noStrongText(report: CortexResortReport, open: number, bar: number): string {
   const n = `${plural(open, 'link')} ${open === 1 ? 'looks' : 'look'} useful, but none is sure enough to add in one click`
-  if (report.mode === 'words') return `${n}. Search by meaning is not ready, so Cortex could only compare shared words. Add the ones you like below, or Rewire again once it is ready.`
+  if (report.mode === 'words') return `${n}. Search by meaning is not ready, so Ensemble could only compare shared words. Add the ones you like below, or Rewire again once it is ready.`
   return `${n} (every one scores under ${Math.round(bar * 100)}%). Add the ones you like one by one below.`
 }
 

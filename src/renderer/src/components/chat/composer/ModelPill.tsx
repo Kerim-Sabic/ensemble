@@ -56,7 +56,7 @@ export function ModelPill({ account, strongest, row }: { account: Account; stron
   const { plain, persistent, missing } = effortChoices(offered, account.effort)
   const modelName = current?.label.replace(/\s*\(.*\)$/, '') || 'this model'
   const effortNow = missing ? `${effortLabel(missing)} (not offered)` : account.effort ? effortLabel(account.effort) : automatic ? effortLabel(automatic) + ' (auto)' : 'Default'
-  const name = chosen?.label.replace(/\s*\(.*\)$/, '') || top?.label.replace(/\s*\(.*\)$/, '') || prettyModel(account.model === 'default' ? live : account.model || live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : account.provider === 'gemini' ? 'Gemini' : 'Default model')
+  const name = chosen?.label.replace(/\s*\(.*\)$/, '') || top?.label.replace(/\s*\(.*\)$/, '') || prettyModel(account.model === 'default' ? live : account.model || live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : account.provider === 'gemini' ? 'Gemini' : smart && account.provider === 'claude' ? 'Best for the allowance' : 'Default model')
   const set = (patch: { model?: string | null; effort?: string | null }): void => changeModel(account, patch)
 
   const effortPatch = (effort: string) => set({ effort, ...(top && effort === PERSISTENT ? { model: top.value } : {}) })
