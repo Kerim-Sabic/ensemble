@@ -7,7 +7,7 @@ import { DataPlay } from './data'
 import { cp, find, mkdir, mv, placed, rd, removeItem, rm, robocopy, spreadAll, type Play, type Went } from './files'
 import { GitPlay, madeAgain, type Repo, type Stage } from './git'
 import { COMMA, PATTERN, read, Unsure, type Shell } from './read'
-import { fold, Tree, type Node } from './tree'
+import { fold, leadTo, Tree, type Lead, type Node } from './tree'
 import { words, type Loss } from './words'
 
 // One rehearsal from beginning to end. It runs in a thread of its own (worker.ts) and leaves nothing behind but a sentence.
@@ -25,8 +25,9 @@ class Player {
   readonly git: GitPlay
   readonly data: DataPlay
   pushed = false
-  constructor(private readonly job: Given, private readonly go: () => void) {
-    this.tree = new Tree(go)
+  constructor(private readonly job: Given, private readonly go: () => void, lead: Lead | null) {
+    this.tree = new Tree(go, lead)
+    this.before = new Tree(() => this.go(), lead)
     this.git = new GitPlay(this.tree, job.room, go, () => job.until - Date.now())
     this.data = new DataPlay(job.room, go)
   }
@@ -208,7 +209,7 @@ class Player {
   }
 
   /** The world as it is on the disk: nothing was done to that. */
-  private readonly before = new Tree(() => this.go())
+  private readonly before: Tree
   private readonly repos = new Map<string, Promise<Repo | null>>()
   private readonly again = new Map<string, boolean>()
   private anew(dir: string): boolean {
@@ -223,7 +224,7 @@ class Player {
 
   /** Who else has what is lost: a Git that stays, a program that makes it again, the app's own copies, or nobody. */
   private async sort(lost: { was: string; as: 'deleted' | 'over' | 'thrown'; state: boolean }[], histories: string[], l: Loss): Promise<void> {
-    const kept = new Set(this.job.kept.map((f) => fold(path.resolve(f))))
+    const kept = new Set(this.job.kept.map((f) => fold(this.tree.real(path.resolve(f)))))
     const by = new Map<Repo | null, typeof lost>()
     const seen = new Map<string, Repo>()
     for (const f of lost) {
@@ -283,12 +284,13 @@ export async function trial(job: Given, stop: AbortSignal): Promise<Trial> {
     if (stop.aborted) throw new Unsure('it is answered')
     if (Date.now() > job.until) throw new Unsure('the time is over')
   }
-  const player = new Player(job, go)
-  const end = (): void => player.git.stop()
+  let player: Player | undefined
+  const end = (): void => player?.git.stop()
   stop.addEventListener('abort', end)
   try {
+    player = new Player(job, go, leadTo(path.resolve(job.cwd)))
     if ((await player.tree.at(job.cwd))?.kind !== 'dir') throw new Unsure('the folder it starts in')
-    await player.run(job.command, job.shell, job.cwd)
+    await player.run(job.command, job.shell, player.tree.real(path.resolve(job.cwd)))
     const said = words(await player.loss())
     go()
     return { said, ms: Date.now() - start }

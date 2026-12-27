@@ -225,10 +225,12 @@ export async function rehearseMore(c: Ctx): Promise<void> {
       asked: () => '', steps: () => [], keep: () => [], undoOn: () => true, temp: [], rehearse: async (job) => { looked.push(job.command); return 'x' }, ask: async (_w, a) => { asks.push(a); return { decision: 'deny' } },
     })
     const who = { chatId: 'c', agentId: 'a', accountId: 'x', name: 'Claude' }
-    await guard.before(who, { tool: 'Bash', shell: 'sh', input: { command: 'rm -rf //nowhere.invalid/share/notes' }, signal: new AbortController().signal })
-    same('rehearse: a place on another computer is asked about, and not looked at', [asks.length, asks[0]?.would, looked], [1, undefined, []])
+    // Two strokes lead to another computer on Windows. Elsewhere that is a folder like any other.
+    const far = process.platform === 'win32'
+    if (far) await guard.before(who, { tool: 'Bash', shell: 'sh', input: { command: 'rm -rf //nowhere.invalid/share/notes' }, signal: new AbortController().signal })
+    if (far) same('rehearse: a place on another computer is asked about, and not looked at', [asks.length, asks[0]?.would, looked], [1, undefined, []])
     await guard.before(who, { tool: 'Bash', shell: 'sh', input: { command: 'rm -rf ../notes' }, signal: new AbortController().signal })
-    same('rehearse: a place on this one is', [asks.length, await asks[1]?.would, looked], [2, 'x', ['rm -rf ../notes']])
+    same('rehearse: a place on this one is', [asks.length, await asks.at(-1)?.would, looked], [far ? 2 : 1, 'x', ['rm -rf ../notes']])
     const broken = rehearser({ dataDir: path.join(at, 'shop.db') , trial })
     same('rehearse: a folder that cannot be written in means no sentence, not an error', await broken({ command: 'rm -rf ../notes', shell: 'sh', cwd: path.join(at, 'shop') }, () => { throw new Error('x') }, new AbortController().signal), undefined)
   } finally {
@@ -249,8 +251,10 @@ export async function rehearseChat(c: Ctx): Promise<void> {
     hub = (await c.freshHub('rehearse10')).hub
     type Ask = Extract<Item, { kind: 'permission' }>
     const h = hub as unknown as { session(c: Chat, a: unknown): { items: Item[] } } & Hub
-    // The made-up projects lie in the system's temporary folder, where nothing is asked about.
-    ;(hub as unknown as { safe: { temp: string[] } }).safe.temp.length = 0
+    // The made-up projects lie in the system's temporary folder, where nothing is asked about. On Windows that is one inside the home folder, known by its name as well.
+    const { safe } = hub as unknown as { safe: { temp: string[]; host: { home?: string } } }
+    safe.temp.length = 0
+    safe.host.home = path.join(at, 'home')
     const chat = hub.createChat({ cwd: path.join(at, 'shop') })
     const session = h.session(chat, hub.lead(chat) ?? hub.lead())
     const ask = (): Ask | undefined => session.items.findLast((i): i is Ask => i.kind === 'permission' && i.status === 'pending')
