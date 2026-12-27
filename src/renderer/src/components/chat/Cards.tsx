@@ -8,6 +8,7 @@ import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn } from '@shared/tools'
 import type { PlainAsk } from '@shared/plain-ask'
 import { closedNoticeText } from '@shared/asks'
+import { HandoverRow } from './HandoverRow'
 import { RepairRow } from './RepairRow'
 import { HeldAnswers, onePress } from '@shared/details'
 import { reportWords } from '@shared/outcome'
@@ -41,6 +42,7 @@ import { AskThing, AskWords } from './AskWords'
 import { CutAskList } from './CutAsk'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
 import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
+import { NotedLine } from '../memory/NotedLine'
 import './rows.css'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
@@ -1136,49 +1138,6 @@ function useRetry(item: { id: string }, chatId: string, accountId?: string): Of<
 }
 
 /**
- * The lead ran out of usage (or was about to) and a teammate took over by itself: one calm row saying
- * who, why and when the old lead is back. Once it is back, the same row offers to hand back.
- */
-function HandoverRow({ item, chatId }: { item: Of<'notice'>; chatId: string }) {
-  const h = item.handover!
-  const from = useAccountOf(h.from)
-  const to = useAccountOf(h.to)
-  const back = useStore((s) => {
-    const c = s.chats.find((x) => x.id === chatId)?.cover
-    return !!c && c.itemId === item.id && !!c.back
-  })
-  const run = useStore((s) => s.run)
-  const setFocus = useStore((s) => s.setFocus)
-  const [busy, setBusy] = useState(false)
-  return (
-    <div className="my-2.5 flex animate-rise flex-wrap items-center gap-x-2.5 gap-y-2 rounded-[12px] bg-surface-2 px-3 py-2 text-[12.5px] shadow-[inset_0_0_0_1px_var(--line)]">
-      <span className="flex shrink-0 items-center gap-1" aria-hidden>
-        <Orb account={from} size={14} off />
-        <ArrowLeftRight className="size-3 text-ink-3" strokeWidth={2} />
-        <Orb account={to} size={14} />
-      </span>
-      <span className="selectable min-w-0 flex-1 leading-snug text-ink-2">{item.text}</span>
-      {back && from && (
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true)
-            void run(api.setChatLead(chatId, from.id)).then((c) => {
-              setBusy(false)
-              if (c) setFocus(from.id)
-            })
-          }}
-        >
-          <Orb account={from} size={12} /> Hand back to {from.name}
-        </Button>
-      )}
-    </div>
-  )
-}
-
-/**
  * The clips of one of the person's own messages, attached again in one click: for picking a review up again in a chat
  * with no checkpoint (older chats). The engine checks the row is theirs and each file is still there; the files come
  * back unapproved and are approved again for the new message. Nothing is sent.
@@ -1201,6 +1160,7 @@ function ReuseClips({ item, chatId, accountId }: { item: Of<'user'>; chatId: str
 
 export const NoticeRow = memo(function NoticeRow({ item, chatId, accountId }: { item: Of<'notice'>; chatId: string; accountId?: string }) {
   if (item.handover) return <HandoverRow item={item} chatId={chatId} />
+  if (item.noted) return <NotedLine ids={item.noted.ids} earlier={item.noted.earlier} />
   // A native review's checkpoint, when its typed numbers read correctly; otherwise the notice as text, as before.
   if (item.review && reviewProgress(item.review)) return <ReviewCheckpoint item={item} chatId={chatId} accountId={accountId} />
   const older = item.review ? undefined : olderReceipt(item.text)

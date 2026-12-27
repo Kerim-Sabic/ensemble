@@ -214,7 +214,7 @@ Under **Accounts** at the bottom left, **+** adds an account. Open one and choos
 
 ### What it costs
 
-Ensemble has no fee. Work counts toward the plan of the account that does it. Ensemble gives agents less to read at the start and keeps long output out of the conversation: in our tests with made-up jobs the same work used 22 to 42% less allowance, with as many right answers. A larger team and higher effort still use more.
+Ensemble has no fee. Work counts toward the plan of the account that does it. Ensemble gives agents less to read at the start and keeps long output out of the conversation: six made-up jobs used about a quarter less allowance than in 9.0.1 (10 to 52%, depending on the job), with results just as good. A large Claude conversation that rests is kept at hand with one tiny question before the hour is over, at most three times, and only on a plan with room to spare: taking it up later then costs a fraction. A larger team and higher effort still use more.
 
 A dollar figure is what the work would cost at API prices. **Covered by your plan** means it is only for comparison; **extra usage** or **API** means it can add to your bill.
 

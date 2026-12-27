@@ -8,6 +8,7 @@ import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, Vaul
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
 import { isBusy, leadOf, useStore } from '@/store'
+import { useWhile } from '@/lib/while'
 import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
 import { openWork } from './live/open'
@@ -1179,9 +1180,10 @@ function oneEach(hits: SearchHit[]): SearchHit[] {
 export function Palette() {
   const open = useStore((s) => s.modal?.kind === 'palette')
   const setModal = useStore((s) => s.setModal)
-  const chats = useStore((s) => s.chats)
+  // Closed, it follows none of what the team does.
+  const chats = useWhile(open, (s) => s.chats)
   const accounts = useStore((s) => s.accounts)
-  const members = useStore((s) => s.members)
+  const members = useWhile(open, (s) => s.members)
   const dark = useStore((s) => s.dark)
   const home = useStore((s) => s.env.home)
   const openChat = useStore((s) => s.openChat)
@@ -1192,10 +1194,10 @@ export function Palette() {
   const toast = useStore((s) => s.toast)
   const run = useStore((s) => s.run)
   const env = useStore((s) => s.env)
-  const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
+  const chat = useWhile(open, (s) => s.chats.find((c) => c.id === s.chatId))
   const worktreesOn = useStore((s) => s.settings.worktrees !== false)
   const hasResult = useStore((s) => !!s.chatId && !!s.results[s.chatId]?.shown.length)
-  const busyHere = useStore((s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
+  const busyHere = useWhile(open, (s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const seq = useRef(0)

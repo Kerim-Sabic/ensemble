@@ -46,7 +46,7 @@ export function small(dir: string, folder: string): Small {
     gate: () => undefined,
     waitsFor: () => undefined,
     begin: (_c, id) => void s.begun.push(id),
-    storage: () => ({ keeper: () => ({ end() {} }), level: () => s.level }) as never,
+    storage: () => ({ keeper: () => ({ end() {} }), level: () => s.level, untilRoom: async (_: string[], o: { signal?: AbortSignal; say?: (w: string) => void }) => { while (s.level === 'full' && !o.signal?.aborted) { o.say?.('this drive is full'); await new Promise((r) => setTimeout(r, 40)) } } }) as never,
     times: () => ({ usual: (_: string, c: string) => (s.usual.has(c) ? { key: c, label: c, usual: { mid: s.usual.get(c), hi: s.usual.get(c), n: 3 } } : null), record: (_: string, c: string, ms: number) => void s.usual.set(c, ms) }) as never,
   })
   fs.mkdirSync(folder, { recursive: true })

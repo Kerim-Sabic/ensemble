@@ -503,7 +503,7 @@ export async function setAside(c: Copy, hooks: MoveHooks, still: () => string | 
   const putBack = async (why: string, stop = false): Promise<Removal> => {
     try {
       if (fs.existsSync(c.path)) throw new Error('something else is in its place now')
-      await fs.promises.rename(held, c.path)
+      await patiently(() => fs.promises.rename(held, c.path), 12)
       return await never(why, stop)
     } catch (e) {
       // The journal stays: it is tried again, and Settings says where the folder is until then.
@@ -603,13 +603,13 @@ const pointer = async (at: string): Promise<string | null> => {
   return to ? path.resolve(at, to) : null
 }
 
-/** A scanner may hold a new file for a moment. */
-async function patiently(f: () => Promise<void>): Promise<void> {
+/** A scanner may hold a new file for a moment. Twelve tries take three seconds: for a whole folder, right after its program was ended. */
+async function patiently(f: () => Promise<void>, tries = 5): Promise<void> {
   for (let k = 0; ; k++) {
     try {
       return await f()
     } catch (e) {
-      if (k >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code || '')) throw e
+      if (k >= tries || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code || '')) throw e
       await new Promise((r) => setTimeout(r, 40 * (k + 1)))
     }
   }
@@ -939,7 +939,7 @@ export async function recoverStep(j: Journal, stop?: () => boolean, again = fals
     if (j.step === 'moving') {
       if (lies) {
         if (await there(j.path)) return { open: `A work copy was set aside at ${j.held}, and another folder is in its place.` }
-        await fs.promises.rename(j.held, j.path)
+        await patiently(() => fs.promises.rename(j.held, j.path), 12)
       }
       await unpin(j.repo, j.key)
       await clearPlace(j.held)

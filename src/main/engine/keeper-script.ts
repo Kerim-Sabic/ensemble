@@ -47,7 +47,44 @@ sub tree {
   @todo = keys %in; push @todo, $child if $child; while (defined(my $p = shift @todo)) { for (@{$kids{$p} || []}) { push @todo, $_ unless $in{$_}++ } }
   return keys %in;
 }
-sub end_all {
+# On Windows a program of its own (node, an exe) that ends leaves what it started without a way back to it. So its number
+# is noted while it is there, with when that was: what was started by that number in that time, and has no parent any
+# more, belongs to the command too.
+my (%seen, $looked);
+sub note_far {
+  return unless $win && $child; $looked = time();
+  opendir(my $d, '/proc') or return; my @all = grep { /^\d+$/ && $_ != $$ } readdir $d; closedir $d;
+  my (%now, $new);
+  for my $p (@all) {
+    my $s = slurp("/proc/$p/sid"); next unless defined $s; chomp $s; next unless $s eq $child;
+    my $x = slurp("/proc/$p/exename"); next if defined $x && $x =~ m{^/(?:usr|bin)/};
+    my $w = slurp("/proc/$p/winpid"); next unless defined $w; chomp $w; next unless $w;
+    $now{$w} = 1; $new = 1 unless $seen{$w}; $seen{$w} ||= [ms(), 0]; $seen{$w}[1] = 0;
+  }
+  for my $w (keys %seen) { next if $now{$w} || $seen{$w}[1]; $seen{$w}[1] = ms(); $new = 1 }
+  if ($new && open(my $h, '>', "$dir/seen")) { print $h "$_ $seen{$_}[0] $seen{$_}[1]\n" for keys %seen; close $h }
+}
+sub end_orphans {
+  if (!%seen) { for (split /\n/, slurp("$dir/seen") // '') { my ($w, $a, $b) = split ' '; $seen{$w} = [$a, $b] if $b || $a } }
+  return unless $win && %seen;
+  my $root = $ENV{SYSTEMROOT} || 'C:/Windows'; local $ENV{MSYS2_ARG_CONV_EXCL} = '*';
+  open(my $h, '-|', "$root/System32/WindowsPowerShell/v1.0/powershell.exe", '-NoProfile', '-NonInteractive', '-Command',
+    q{Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }}) or return;
+  my %p; while (<$h>) { my ($id, $of, $at) = split ' '; $p{$id} = [$of, $at] if defined $at } close $h;
+  my @ours;
+  for my $id (keys %p) {
+    my ($of, $at) = @{$p{$id}}; my $s = $seen{$of} or next;
+    # The number may belong to somebody else by now: then that one began after this.
+    next if $p{$of} && $p{$of}[1] <= $at;
+    push @ours, $id if $at >= $s->[0] - 2500 && $at <= ($s->[1] || ms()) + 1000;
+  }
+  return unless @ours;
+  my $kid = fork(); defined $kid or return;
+  if (!$kid) { open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null'); exec { "$root/System32/taskkill.exe" } 'taskkill', '/T', '/F', map { ('/PID', $_) } @ours or POSIX::_exit(1) }
+  waitpid $kid, 0;
+}
+sub end_all { note_far(); end_near(); end_orphans() }
+sub end_near {
   for (1 .. 5) {
     my @p = tree() or last; my @far; my $kid;
     if ($win) {
@@ -145,6 +182,8 @@ while (1) {
   if (!defined $code && waitpid($child, WNOHANG) == $child) { $code = WIFSIGNALED($?) ? 128 + WTERMSIG($?) : WEXITSTATUS($?); $quiet = time() }
   # It ended. Something it left behind may still hold its output open: that is not waited for.
   if (defined $code && ($eof || ($ended && !$got) || time() - $quiet > 3)) { finish($code, 'ended') }
+  # Often at first, when a program that only starts another is over quickly.
+  note_far() if $win && !defined $code && time() - ($looked || 0) > ($beat && time() - $^T > 10 ? 2 : 0.4);
   if (time() - $beat >= 2) {
     # Counted, not read off a clock: a computer that slept was not without the app.
     my $t = $beat; $beat = time(); utime undef, undef, "$dir/pid";

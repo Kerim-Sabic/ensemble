@@ -2,7 +2,7 @@ import { expired } from '@shared/project-memory'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { HubEvent, MemoryNote } from '@shared/types'
-import { chooseCore, coreText, rankNotes, scopeKey, type Core, type NoteKind, type NoteSource, type NoteTrust, type NoteVersion } from '@shared/memory'
+import { chooseCore, coreText, flatText, rankNotes, scopeKey, type Core, type NoteKind, type NoteSource, type NoteTrust, type NoteVersion } from '@shared/memory'
 import { logOf, oldLogOf } from './row-log'
 import { readJson, truncate, uid, writeJson } from './util'
 
@@ -24,6 +24,8 @@ export interface SaveInput {
   /** For a waiting note: the note it would change (or retire) when confirmed. */
   replaces?: string
   retires?: boolean
+  /** The person is told of it, once, where they are next. */
+  untold?: MemoryNote['untold']
 }
 
 /**
@@ -88,7 +90,7 @@ export class MemoryStore {
     if (existing && existing.status !== 'forgotten' && !(status === 'waiting' && existing.status === 'active')) {
       if (existing.title === title && existing.body === body && existing.kind === (input.kind || existing.kind)) return existing
       this.snapshot(existing, author === 'you' ? 'edited by you' : 'replaced by a newer note')
-      Object.assign(existing, { title, body, kind: input.kind || existing.kind, scope, trust, status, source, updatedAt: now })
+      Object.assign(existing, { title, body, kind: input.kind || existing.kind, scope, trust, status, source, updatedAt: now, untold: input.untold })
       this.commit()
       return existing
     }
@@ -106,10 +108,59 @@ export class MemoryStore {
       source,
       replaces: input.replaces ?? (existing && status === 'waiting' ? existing.id : undefined),
       retires: input.retires || undefined,
+      untold: input.untold,
     }
     this.notes.push(note)
     this.commit()
     return note
+  }
+
+  /**
+   * A waiting note taken at the person's own word (src/shared/own-words.ts): it becomes their sentence and is used from
+   * now on. One that would have changed another note changes it now, as a yes would have.
+   */
+  adopt(id: string, own: { title: string; body: string }): MemoryNote | null {
+    const n = this.get(id)
+    if (!n || n.status !== 'waiting' || n.retires) return null
+    const now = Date.now()
+    const target = n.replaces ? this.get(n.replaces) : undefined
+    const into = target && target.status === 'active' ? target : n
+    this.snapshot(into, 'now in your own words')
+    Object.assign(into, { ...own, kind: n.kind, trust: 'user' as NoteTrust, status: 'active', source: n.source, updatedAt: now, untold: 'earlier' as const })
+    if (into !== n) {
+      n.status = 'replaced'
+      n.updatedAt = now
+    } else n.replaces = undefined
+    this.commit()
+    return into
+  }
+
+  /** A note in use that says exactly this, here or everywhere. */
+  says(body: string, scope: string | null): MemoryNote | undefined {
+    const want = flatText(body)
+    return this.notes.find((n) => n.status === 'active' && (!n.scope || n.scope === scope) && flatText(n.body) === want)
+  }
+
+  /** The person took a note away that rested on these words of this row. It does not come back from them by itself. */
+  tookAway(itemId: string, said: string): boolean {
+    const words = flatText(said)
+    return this.notes.some((n) => n.status === 'replaced' && n.source?.itemId === itemId && !!n.source.quote && words.includes(flatText(n.source.quote)) && !!n.versions?.some((v) => v.why === 'removed' || v.why === 'you said no'))
+  }
+
+  /** Notes taken at the person's word that they have not been told of yet, oldest first. */
+  untold(): MemoryNote[] {
+    return this.notes.filter((n) => n.untold && n.status === 'active').sort((a, b) => a.updatedAt - b.updatedAt)
+  }
+
+  /** They have been told of these. */
+  told(ids: string[]): void {
+    let any = false
+    for (const n of this.notes) {
+      if (!n.untold || !ids.includes(n.id)) continue
+      delete n.untold
+      any = true
+    }
+    if (any) this.commit()
   }
 
   /** A note that is no longer true: it stops being used, and Undo brings it back. */

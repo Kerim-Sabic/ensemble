@@ -1,0 +1,17 @@
+.rn { flex-shrink: 0; container-type: inline-size; margin: 0 12px 10px; border-radius: 12px; background: var(--lv-card, var(--surface)); box-shadow: 0 0 0 1px var(--line); font-size: 12.5px; }
+.rn-row { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 4px 6px 4px 12px; }
+.rn-row + .rn-row { border-top: 1px solid var(--line); }
+.rn-words { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.rn-words > b { margin-right: 4px; font-weight: 600; color: var(--ink); }
+.rn-time { flex-shrink: 0; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rn-row[data-late] .rn-time { color: var(--warn-ink); }
+.rn-acts { display: flex; flex-shrink: 0; gap: 2px; }
+.rn-dot { width: 6px; height: 6px; margin: 0 5px; border-radius: 3px; background: var(--ink-3); }
+.rn-more { display: block; width: 100%; padding: 7px 12px 8px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; color: var(--ink-3); text-align: left; }
+.rn-more:hover { background: var(--hover); color: var(--ink); }
+/* A narrow column: the words keep a line of their own, time and buttons stand under them. */
+@container (max-width: 520px) {
+  .rn-row { flex-wrap: wrap; row-gap: 0; padding-block: 7px 4px; }
+  .rn-words { flex-basis: calc(100% - 30px); }
+  .rn-time { flex: 1; padding-left: 25px; }
+}

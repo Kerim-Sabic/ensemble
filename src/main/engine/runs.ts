@@ -4,6 +4,7 @@ import { TextDecoder } from 'node:util'
 import { isOver, mayStart, type Job, type JobReply, type RoomView, type Run, type RunCall, type RunsCall, type RunView } from '@shared/job'
 import { incompleteReport, saysDone } from '@shared/outcome'
 import { calledWith, lastLines, lineUp, report, sizeOf, standing, stillGoing, type Said } from '@shared/runs'
+import { goOnWords } from '@shared/running'
 import type { Task } from '@shared/types'
 import type { RuntimeEvent, ToolOutput } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
@@ -78,11 +79,17 @@ interface Live extends Saved {
   /** From before the app was opened. */
   before?: boolean
   pokes: number
+  /** It waits for room on its drive. */
+  room?: AbortController
+  /** The person had its agent go on without it: it holds nothing open any more. */
+  passed?: boolean
   watch?: { place: Place; at: number; text: TextDecoder; busy?: boolean }
 }
 
 const over = (r: Run): boolean => r.state !== 'queued' && r.state !== 'running'
 const whoOf = (chatId: string, agentId: string): Who => ({ chatId, agentId })
+/** A command that only waits: a loop that sleeps, or a sleep of half a minute and more. Not one that speaks of it. */
+const SLEEPS = /^\s*(?:while|until|for)\b[\s\S]*\b(?:do|;)\s[\s\S]*\bsleep\b|(?:^|[;&|({\n]|\bdo\b)\s*(?:sleep\s+(?:[3-9]\d|\d{3,}|\d+m)\b|Start-Sleep\b[^;|]*\b(?:[3-9]\d|\d{3,})\b)/
 const LEVELS = ['ask', 'edits', 'auto', 'full']
 const now = (): number => performance.now()
 
@@ -173,7 +180,7 @@ export class Runs implements RunsPart {
 
   // ───────────── the agents' tools ─────────────
 
-  /** Whether the agent can be given `run` at all, or why not. */
+  /** Whether the agent can be given `run` at all. */
   offered(session: AgentSession): boolean {
     return typeof mayUseShell(session.account, session.chat, session.chat.permission) !== 'string' && !!this.found()
   }
@@ -222,7 +229,9 @@ export class Runs implements RunsPart {
       this.wind()
     }
     const wait = Math.max(0, Math.min(WAIT_MAX_S, Number.isFinite(call.wait) ? Number(call.wait) : WAIT_S))
-    await this.until(x, wait * 1000, signal)
+    x.passed = false
+    // Its end, or the person who has the agent go on without it (pass).
+    await this.until(x, wait * 1000, signal, () => over(x.run) || !!x.passed)
     if (over(x.run) && !signal?.aborted) {
       this.told(x)
       return this.say(x)
@@ -290,6 +299,10 @@ export class Runs implements RunsPart {
     return this.all.get(runId)?.run ?? null
   }
 
+  lined(chatId: string): boolean {
+    return [...this.tasks.values()].some((t) => t.chatId === chatId)
+  }
+
   open(jobId: string): number {
     return [...this.all.values()].filter((x) => x.run.jobId === jobId && !over(x.run)).length
   }
@@ -297,7 +310,30 @@ export class Runs implements RunsPart {
   room(): RoomView {
     const list = [...this.all.values()]
     const queued = list.filter((x) => x.run.state === 'queued').length
-    return { running: list.filter((x) => x.run.state === 'running').length, queued: queued + this.tasks.size, ...(queued && this.why ? { why: this.why } : {}) }
+    const why = this.why ?? list.find((x) => x.run.state === 'queued' && x.why)?.why
+    return { running: list.filter((x) => x.run.state === 'running').length, queued: queued + this.tasks.size, ...(queued && why ? { why } : {}) }
+  }
+
+  list(chatId: string): ReturnType<RunsPart['list']> {
+    return [...this.all.values()].filter((x) => !over(x.run) && this.chatOf(x) === chatId).map((x) => {
+      const u = this.host.times()?.usual(x.run.cwd, x.run.command)?.usual
+      return { run: this.view(x), held: x.held > 0 && !!x.run.by, ...(x.run.state === 'queued' && (x.why ?? this.why) ? { why: x.why ?? this.why } : {}), ...(u ? { usual: { mid: u.mid, hi: u.hi, ...(u.atLeast ? { atLeast: true } : {}) } } : {}) }
+    })
+  }
+
+  pass(runId: string): boolean {
+    const x = this.all.get(runId)
+    if (!x || over(x.run) || !x.run.by) return false
+    x.passed = true
+    if (x.held) {
+      // In the middle of a reply, in its call of `run`: that call comes back now.
+      for (const f of [...x.waiters]) f()
+      return true
+    }
+    const who = whoOf(this.chatOf(x), x.run.by)
+    if (this.host.busy(who)) return true
+    this.host.waitsFor(who, [])
+    return this.host.wake(who, `<command id="${x.run.id}" state="going on">\n${goOnWords(x.run.what)}\n</command>`, { taskId: x.run.taskId })
   }
 
   stop(runId: string): JobReply<RunView> {
@@ -377,7 +413,7 @@ export class Runs implements RunsPart {
       for (const x of mine) if (over(x.run)) this.told(x)
       return false
     }
-    const waits = mine.filter((x) => !over(x.run) || !x.run.told)
+    const waits = mine.filter((x) => (!over(x.run) && !x.passed) || (over(x.run) && !x.run.told))
     if (!waits.length) return false
     this.show(session, ev.status === 'done')
     // After the hub has settled this reply.
@@ -388,7 +424,7 @@ export class Runs implements RunsPart {
   /** Someone who sleeps to wait for a command is told once, in a friendly way, that this is not needed. */
   step(session: AgentSession, ev: RuntimeEvent): void {
     if (this.sleepers.get(session.key) === 'told') return
-    if ((ev.type === 'tool-start' || ev.type === 'tool-input') && /^\s*(?:while|until|for)\b[\s\S]*\bsleep\b|\bsleep\s+(?:[3-9]\d|\d{3,}|\d+m)\b|\bStart-Sleep\b.*\b(?:[3-9]\d|\d{3,})\b/.test(String((ev.input as { command?: unknown } | undefined)?.command ?? ''))) this.sleepers.set(session.key, 'saw')
+    if ((ev.type === 'tool-start' || ev.type === 'tool-input') && SLEEPS.test(String((ev.input as { command?: unknown } | undefined)?.command ?? ''))) this.sleepers.set(session.key, 'saw')
     else if (ev.type === 'tool-end' && this.sleepers.get(session.key) === 'saw' && this.offered(session)) {
       if (session.nudge('A note from the app: you need not sleep or look again and again for a command to end. Start it with the `run` tool and end your reply, or do something else: you are called with the result.')) this.sleepers.set(session.key, 'told')
     }
@@ -396,8 +432,9 @@ export class Runs implements RunsPart {
 
   // ───────────── how many agents ─────────────
 
+  /** How many a chat may have. How many are at work at once is another matter: the rest wait in line (holdTask). */
   agents(): number {
-    return this.computer.agents()
+    return this.computer.live()
   }
 
   private atWork(): number {
@@ -407,12 +444,14 @@ export class Runs implements RunsPart {
 
   holdTask(task: Task, _job: Job | null, note?: string): boolean {
     const key = `${task.chatId}:${task.to}`
+    // Tasks are numbered in each chat: "t3" alone is one in every chat.
+    const mine = `${task.chatId}:${task.id}`
     if (this.atWork() < this.computer.agents()) {
-      this.tasks.delete(task.id)
+      this.tasks.delete(mine)
       this.begun.set(key, now())
       return false
     }
-    this.tasks.set(task.id, { chatId: task.chatId, taskId: task.id, note })
+    this.tasks.set(mine, { chatId: task.chatId, taskId: task.id, note })
     this.wind()
     return true
   }
@@ -476,6 +515,16 @@ export class Runs implements RunsPart {
     if (!shell) return
     x.busy = true
     try {
+      if (x.run.size === 'heavy') {
+        // A full drive is cleaned up first; if that is not enough it waits here, and goes on by itself.
+        const room = (x.room = new AbortController())
+        const no = await this.host.storage().untilRoom([x.run.cwd, this.dir], { signal: room.signal, say: (words) => { x.why = words; this.emit(x) } })
+        x.room = undefined
+        if (over(x.run) || this.closed) return
+        if (no) return this.end(x, no)
+        x.why = undefined
+        if (this.stillMay(x) !== true) return
+      }
       const before = { state: x.run.state, startedAt: x.run.startedAt }
       x.t++
       if (!this.set(x, { state: 'running', startedAt: Date.now(), endedAt: undefined, code: undefined, pid: undefined, born: undefined })) {
@@ -596,6 +645,7 @@ export class Runs implements RunsPart {
     if (why) x.why = why
     if (!over(x.run)) this.set(x, { state: 'stopped', endedAt: Date.now() })
     x.stopAt = now()
+    x.room?.abort()
     if (!ran || !x.t) return this.close(x)
     const dir = this.folder(x)
     // It has not come yet and now never will; or it is asked. Whether it is gone is looked at in the next rounds.
@@ -747,7 +797,7 @@ export class Runs implements RunsPart {
       }
       if (x.run.size === 'heavy') {
         // In their order: a later one does not slip past the one that waits.
-        this.why ??= this.host.storage().level(x.run.cwd) === 'full' ? 'this drive is full' : this.computer.full(heavy)
+        this.why ??= this.computer.full(heavy)
         if (this.why) continue
         heavy++
       }
@@ -756,15 +806,15 @@ export class Runs implements RunsPart {
   }
 
   private beginTasks(): void {
-    for (const [id, t] of this.tasks) {
-      const task = this.host.tasks(t.chatId).find((o) => o.id === id)
+    for (const [key, t] of this.tasks) {
+      const task = this.host.tasks(t.chatId).find((o) => o.id === t.taskId)
       if (task?.status !== 'queued') {
-        this.tasks.delete(id)
+        this.tasks.delete(key)
         continue
       }
       if (this.atWork() >= this.computer.agents()) return
-      this.tasks.delete(id)
-      this.host.begin(t.chatId, id, t.note)
+      this.tasks.delete(key)
+      this.host.begin(t.chatId, t.taskId, t.note)
     }
   }
 
@@ -823,13 +873,13 @@ export class Runs implements RunsPart {
 
   private said(x: Live, lines = TAIL_LINES): Said {
     const dir = this.folder(x)
-    return { run: x.run, tail: x.t ? lastLines(tailOf(dir).text, lines) : '', file: path.join(dir, 'out.log'), why: x.run.state === 'queued' ? this.why : x.why }
+    return { run: x.run, tail: x.t ? lastLines(tailOf(dir).text, lines) : '', file: path.join(dir, 'out.log'), why: x.run.state === 'queued' ? x.why ?? this.why : x.why }
   }
   private say(x: Live, lines?: number): string {
     return report(this.said(x, lines))
   }
   private standingOf(x: Live): string {
-    return standing(x.run, Date.now(), x.run.state === 'queued' ? this.why : x.why)
+    return standing(x.run, Date.now(), x.run.state === 'queued' ? x.why ?? this.why : x.why)
   }
 
   private view(x: Live): RunView {

@@ -964,5 +964,16 @@ export function nativeSocial(account: Pick<Account, 'provider' | 'configDir'>, c
 export function ownConnectors(account: Account): Set<string> {
   if (account.provider !== 'claude') return new Set()
   const file = account.configDir ? path.join(account.configDir, '.claude.json') : path.join(os.homedir(), '.claude.json')
-  return new Set(Object.keys(readJson<{ mcpServers?: Record<string, unknown> }>(file, {}).mcpServers || {}).map(toSlug))
+  // Asked for at every start of every agent, and this file can be megabytes: read again only when it is a different one.
+  let stamp = ''
+  try {
+    const st = fs.statSync(file)
+    stamp = `${st.mtimeMs} ${st.size} ${st.ino}`
+  } catch { /* No file: nothing of its own. */ }
+  const held = ownNames.get(file)
+  if (stamp && held?.stamp === stamp) return new Set(held.names)
+  const names = Object.keys(readJson<{ mcpServers?: Record<string, unknown> }>(file, {}).mcpServers || {}).map(toSlug)
+  if (stamp) ownNames.set(file, { stamp, names })
+  return new Set(names)
 }
+const ownNames = new Map<string, { stamp: string; names: string[] }>()

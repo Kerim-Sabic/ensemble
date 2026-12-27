@@ -9,7 +9,9 @@ import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
 import type { RunView } from '@shared/job'
 import { heldStep } from '@shared/command-times'
-import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { Disk, parted } from './disk'
+import { goesTo } from '@shared/check-id'
+import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, runsAfterCheck, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -86,6 +88,8 @@ export interface TraceHost {
   tasks(chatId: string): Task[]
   /** The last lines of a command the app runs for an agent. */
   output?(runId: string): string
+  /** The folder an agent's commands start in; null where nobody is to look at the disk (the scripted team). */
+  folder?(chatId: string, agent: string): string | null
 }
 
 export interface TurnStart {
@@ -238,6 +242,10 @@ export class Tracer {
   /** Commands of the app that are over and written down. */
   private over = new Set<string>()
   private open = new Map<string, { chatId: string; agent: string; name: string; input: unknown; ts: number; wrote?: number }>()
+  /** What commands did to the files, by the app's own look. */
+  readonly disk = new Disk()
+  /** Where each agent's shell stands, and since when its reply has run commands. */
+  private shells = new Map<string, { dir: string; since: number }>()
   /** The last status written for each task, so only changes are written. */
   private taskSeen = new Map<string, string>()
   /** Writes that failed, for the checks and the log. Tracing never throws. */
@@ -337,11 +345,15 @@ export class Tracer {
 
   /** Everything queued for a chat (or every chat) is on disk. For closing the app, and for checks. */
   async flush(chatId?: string): Promise<void> {
-    if (chatId) await this.lines.get(chatId)
-    else await Promise.all([...this.lines.values()])
+    if (chatId) {
+      await this.disk.settled(chatId)
+      await this.lines.get(chatId)
+    } else await Promise.all([...this.lines.values()])
   }
 
   forget(chatId: string): void {
+    this.disk.forget(chatId)
+    for (const k of this.shells.keys()) if (k.startsWith(`${chatId}:`)) this.shells.delete(k)
     this.lines.delete(chatId)
     this.sizes.delete(chatId)
     this.tips.delete(chatId)
@@ -402,10 +414,13 @@ export class Tracer {
   private item(chatId: string, agent: string, it: Item): void {
     switch (it.kind) {
       case 'tool':
-        if (it.status === 'running') this.open.set(it.id, { chatId, agent, name: it.name, input: it.input, ts: it.ts })
-        else this.tool(chatId, agent, it.id, it.name, it.input, it.status === 'done', it.durationMs, it.output, it.ts, it.wroteMs)
+        if (it.status === 'running') {
+          this.open.set(it.id, { chatId, agent, name: it.name, input: it.input, ts: it.ts })
+          if (SHELL_TOOLS.has(it.name)) this.shell(chatId, agent)
+        } else this.tool(chatId, agent, it.id, it.name, it.input, it.status === 'done', it.durationMs, it.output, it.ts, it.wroteMs)
         return
       case 'turn': {
+        this.shellOver(chatId, agent, it.ts)
         // What it said last, from the rows of this reply.
         const rows = this.host.items(chatId, agent)
         let said = ''
@@ -486,6 +501,59 @@ export class Tracer {
     if (url) rec.url = url
     if (!ok && output) rec.tail = clip(redact(output.slice(-600)).replace(/\s+/g, ' ').trim(), 400)
     this.write(chatId, rec)
+    if (command) this.ranIn(chatId, agent, id, command, String((input as { command?: unknown }).command), ts, rec.ts, !!rec.run)
+  }
+
+  // ----- what commands did to the files (disk.ts) -----
+
+  /** An agent's first command of a reply begins: how the files stand before it. */
+  private shell(chatId: string, agent: string): { dir: string; since: number } | null {
+    const key = `${chatId}:${agent}`
+    const had = this.shells.get(key)
+    if (had) return had
+    const dir = this.host.folder?.(chatId, agent)
+    if (!dir) return null
+    const now = { dir, since: Date.now() }
+    this.shells.set(key, now)
+    // Others may be at work already: then their look before counts, and this one would hide what they did since.
+    if (![...this.shells.keys()].some((k) => k !== key && k.startsWith(`${chatId}:`))) void this.disk.look(chatId, dir, { since: now.since, opening: true })
+    return now
+  }
+
+  /** A command is over. After a check the files are looked at: that is what it has seen. `raw` as it was given: a folder's name may look like a secret. */
+  private ranIn(chatId: string, agent: string, step: string, command: string, raw: string, from: number, ts: number, check: boolean): void {
+    const at = this.shell(chatId, agent)
+    if (!at) return
+    const to = goesTo(raw.slice(0, 4000), process.platform === 'win32')
+    if (to && !/[~$%]/.test(to) && fs.existsSync(path.resolve(at.dir, to))) at.dir = path.resolve(at.dir, to)
+    if (!check) return
+    const after = writesAfterCheck(command)
+    const script = after ? null : runsAfterCheck(command)
+    void this.disk.look(chatId, at.dir, {
+      since: at.since,
+      // What a check that writes nothing by its own words left behind (a report, a bundle) is its own.
+      notFrom: script || mayWrite(command) ? undefined : from,
+      found: (root, files, time) => {
+        const two = script?.ahead ? parted(files, time) : null
+        const behind = two ? two.behind : after || (script && !script.ahead) ? files : []
+        const ahead = files.filter((f) => !behind.includes(f))
+        if (ahead.length) this.files(chatId, agent, root, ahead, ts, { step, before: true })
+        if (behind.length) this.files(chatId, agent, root, behind, ts, {})
+      },
+    })
+  }
+
+  /** The reply is over: what is different now was in no check. */
+  private shellOver(chatId: string, agent: string, ts: number): void {
+    const key = `${chatId}:${agent}`
+    const at = this.shells.get(key)
+    if (!at) return
+    this.shells.delete(key)
+    for (const dir of new Set([at.dir, ...this.disk.of(chatId)])) void this.disk.look(chatId, dir, { since: at.since, found: (root, files) => this.files(chatId, agent, root, files, ts, {}) })
+  }
+
+  private files(chatId: string, agent: string, root: string, files: string[], ts: number, more: { step?: string; before?: boolean }): void {
+    this.write(chatId, { t: 'files', ts, agent, paths: files.slice(0, 60).map((f) => path.join(root, f)), ...more })
   }
 
   /** A short hash of a file as it stands now. null when it is not there, too large or cannot be read. */

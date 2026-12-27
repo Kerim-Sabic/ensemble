@@ -19,7 +19,7 @@ Below, **the team** means the AI accounts you have connected, even if that is on
 - **Mail and messages wait for your OK.** What the team wants to send through a connected service waits in **Going out**, exactly as it will leave. It goes when you press. You can choose to always let one kind go.
 - **Your files are harder to lose.** A command that reaches far beyond the job asks you first. A file that could not be put back is copied before an agent changes it. You can name folders that are always kept.
 - **A full drive is looked after.** When space runs low, Ensemble removes its own used-up working copies so that work can go on. **Settings → On this computer** shows what else can go. Your own files stay until you say so.
-- **Your plan lasts longer.** In our tests with made-up jobs, the same work used 22 to 42% less of the allowance, with as many right answers.
+- **Your plan lasts longer.** Six made-up jobs used about a quarter less of the allowance than in 9.0.1 (10 to 52%, depending on the job), and a blind comparison found the results just as good. A large conversation that rests stays cheap to take up again: on a plan with room to spare, Ensemble asks one tiny question before the hour is over, at most three times.
 - **What you began elsewhere is here.** Conversations from Claude Code, Codex, Gemini and Grok on this computer are listed by project. Choose one and go on. Nothing is changed where it came from.
 
 <!-- open: point and talk (helper on next10-point) · honest about use and time (GraphFix) · two people on one project (Duo) · do it once and keep it as a button (Saver) · much smarter orchestration (Main) · four places instead of eleven and the calm chat (Claude 3) -->
