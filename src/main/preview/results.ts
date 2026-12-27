@@ -252,6 +252,15 @@ export class Results {
     return go().catch(go).catch(() => null)
   }
 
+  /** What the last look at a page said, if it has not changed since. Nothing is opened for this. */
+  lastLook(chatId: string, file: string): 'good' | 'bad' | undefined {
+    const same = (f: string): string => path.resolve(f).toLowerCase()
+    const v = this.store.list(chatId).find((s) => s.kind === 'page' && s.full && same(s.full) === same(file))?.versions?.at(-1)
+    if (!v?.looked || !v.found) return undefined
+    try { if (fs.statSync(file).mtimeMs > v.looked) return undefined } catch { return undefined }
+    return v.found.length ? 'bad' : 'good'
+  }
+
   /** Runs one look after the other. What an agent waits for goes before pictures that only the person will see. */
   private inLine<T>(job: () => Promise<T>, first = false): Promise<T> {
     return new Promise<T>((resolve, reject) => {
