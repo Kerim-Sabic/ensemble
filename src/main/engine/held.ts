@@ -6,14 +6,17 @@ export const isHeld = (e: unknown): boolean => HELD.has((e as NodeJS.ErrnoExcept
 
 const nap = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
-/** At once, and twice more within a few milliseconds: what the app's own thread can do without anybody feeling it. */
-export function briefly<R>(what: () => R, tries = 3, ms = 1): R {
+/**
+ * At once, and twice more without a pause: what the app's own thread can do without anybody feeling it (the shortest
+ * pause takes 15 ms on Windows). `ms`: only while the app starts or closes.
+ */
+export function briefly<R>(what: () => R, tries = 3, ms = 0): R {
   for (let k = 1; ; k++) {
     try {
       return what()
     } catch (e) {
       if (k >= tries || !isHeld(e)) throw e
-      nap(ms)
+      if (ms) nap(ms)
     }
   }
 }

@@ -358,7 +358,7 @@ async function heldFiles(c: Ctx): Promise<void> {
     usual()
     same('engine: a record held while the app starts is waited for, and never taken for "there is none"', [slow.what === 'whole' && slow.journal.value.a, never.what], [2, 'lost'])
     l.close()
-    check('engine: in all of this the app’s own thread never stood still for longer than a few milliseconds', most <= 12, `${most} ms`)
+    check('engine: in all of this the app’s own thread was never made to wait', most === 0, `${most} ms`)
   } finally {
     usual()
     patience.long = long
