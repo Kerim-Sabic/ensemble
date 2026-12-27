@@ -78,7 +78,15 @@ export interface EngineHost {
   /** Starts what was lined up behind a finished task. Asks holdNext() again first. */
   next(chatId: string, taskId: string): void
   /** Sends a finished task back to its author, in their own copy. */
-  sendBack(chatId: string, taskId: string, what: string): Promise<{ ok: boolean; error?: string }>
+  sendBack(chatId: string, taskId: string, what: string, up?: boolean): Promise<{ ok: boolean; error?: string }>
+  /** The checks the app ran itself on a finished task's work say it holds, or that it does not. */
+  proven(task: Task, ok: boolean): void
+  /** The agent is in the middle of a reply, or has one lined up. */
+  busy(who: Who): boolean
+  /** Somebody as good as the task's owner with nothing to do. */
+  free(chat: Chat, task: Task): string | undefined
+  /** Gives a task that has not begun to somebody else, and says so. */
+  moveTo(task: Task, agentId: string): boolean
   /**
    * Brings files into the chat's folder by the app's own hand: a moment of the line of time, with a way back. `work`
    * answers with the files it brought, as full paths, or null.
@@ -199,6 +207,8 @@ export interface RunsPart extends EnginePart {
 
 /** Part C, one result. */
 export interface JoinPart extends EnginePart {
+  /** The commands that prove a joined state of this job. */
+  proofs(job: Job): string[]
   /** "Take it": puts the result on the person's branch. */
   take(job: Job): Promise<JobReply>
 }
@@ -209,6 +219,12 @@ export interface LeadPart extends EnginePart {
   asked(chat: Chat, text: string, read: TaskProfile, room: number): Shape
   /** Somebody hands work on. Words: not now, and why. `after`: behind these tasks. */
   give(chat: Chat, from: Account, work: { title: string; brief: string; to: string }, started?: boolean): { no?: string; after?: string[] }
+  /** The lead was told to spare its own allowance: this one may have the whole of it. */
+  spared(chatId: string, mate: string): void
+  /** Who has worked on these files in this chat. */
+  knows(chatId: string, text: string): string | undefined
+  /** What the app knows and the brief does not say. */
+  brief(task: Task, job: Job | null): string
 }
 
 /** Part D, proof. */

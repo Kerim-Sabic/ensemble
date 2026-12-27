@@ -241,12 +241,26 @@ export class Engine {
 
   /** The person asked for something: the shape of the work, or nothing while the engine is off. */
   shape(chat: Chat, text: string, read: TaskProfile, room: number): Shape | undefined {
-    return this.on && !this.closed ? this.lead?.asked(chat, text, read, room) : undefined
+    if (!this.on || this.closed) return undefined
+    // What the computer has room for, over all chats, with the lead itself at work.
+    const cap = this.each((p) => p.agents?.(chat))
+    return this.lead?.asked(chat, text, read, cap === undefined ? room : Math.max(0, Math.min(room, cap - Math.max(1, this.host.atWork()))))
   }
 
   /** Somebody hands work on. `started`: the helper for it is there already, so only its place in the line is asked. */
   give(chat: Chat, from: Account, work: { title: string; brief: string; to: string }, started = false): { no?: string; after?: string[] } | undefined {
     return this.on && !this.closed ? this.lead?.give(chat, from, work, started) : undefined
+  }
+
+  spared(chatId: string, mate: string): void { if (this.on && !this.closed) this.lead?.spared(chatId, mate) }
+
+  /** Who in the chat has worked on the files these words name. */
+  knows(chatId: string, text: string): string | undefined { return this.on && !this.closed ? this.lead?.knows(chatId, text) : undefined }
+
+  /** What goes with a brief: what the app knows and its writer did not say. */
+  brief(task: Task): string {
+    if (!this.on || this.closed) return ''
+    try { return this.lead?.brief(task, this.jobs.of(task.chatId)) || '' } catch (e) { console.error('[engine]', (e as Error).message); return '' }
   }
 
   copyFrom(chat: Chat, task: Task): Partial<Parameters<typeof createWorktree>[0]> {

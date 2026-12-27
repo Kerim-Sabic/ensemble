@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import { Engine } from '../../src/main/engine'
-import { Join, joinIo, quickChecks } from '../../src/main/engine/join'
+import { Join, quickChecks } from '../../src/main/engine/join'
 import type { EngineHost } from '../../src/main/engine/part'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
@@ -88,7 +88,6 @@ export default async function join10(c: Ctx, only = ''): Promise<void> {
     if (!only || only === 'stop') await stopAndTurns(c)
   } finally {
     console.error = was
-    joinIo.step = () => {}
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }) } catch { /* the next run takes it away */ }
   }
 }
@@ -206,7 +205,7 @@ async function killed(c: Ctx): Promise<void> {
     } as Partial<EngineHost>, { get: (t, k) => (k in t ? t[k as keyof typeof t] : () => undefined) }) as EngineHost
     const boot = (): Join => {
       engine = new Engine(true, host)
-      const join = new Join(engine, () => [])
+      const join = new Join(engine, () => [], io)
       engine.use({ join })
       engine.parts = [join]
       engine.jobs.load()
@@ -214,10 +213,11 @@ async function killed(c: Ctx): Promise<void> {
       return join
     }
     let count = 0
+    const io = { step: (_s: string): void => {} }
     let name = ''
     let ended = false
     let join = boot()
-    joinIo.step = (step) => {
+    io.step = (step) => {
       if (at === 0) steps.push(step)
       if (++count !== at) return
       name = step
@@ -234,7 +234,7 @@ async function killed(c: Ctx): Promise<void> {
       return t
     }
     const quiet = async (): Promise<void> => { while (join['busy'].size) await c.pause(5) }
-    const again = (): void => { engine.jobs.flush(); engine.jobs.dispose(); joinIo.step = () => {}; join = boot(); }
+    const again = (): void => { engine.jobs.flush(); engine.jobs.dispose(); io.step = () => {}; join = boot() }
     let t1: Task | undefined
     try { t1 = await give(1) } catch (e) { if (!(e instanceof Killed)) throw e; again(); t1 = await give(1) }
     const t2 = await give(2)
@@ -264,8 +264,11 @@ async function killed(c: Ctx): Promise<void> {
   }
   await one(0)
   const total = steps.length
-  for (let at = 1; at <= total; at++) if (!(await one(at)).ended) bad.push(`step ${at} was never reached`)
-  joinIo.step = () => {}
+  let at = 0
+  // A few side by side: each has a project of its own.
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let mine = ++at; mine <= total; mine = ++at) if (!(await one(mine)).ended) bad.push(`step ${mine} was never reached`)
+  }))
   c.same(`join: the app ended at each of ${total} moments of making and joining two parts: the branch is whole each time, and both are in once afterwards`, [bad, total >= 14], [[], true])
 }
 

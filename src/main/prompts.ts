@@ -825,7 +825,9 @@ Evidence that counts: ${evidenceFor(p, route)}.
             : 'One head is enough: trace the path it touches, make the change, then run it and the tests that could break. Hand off only if a clearly separate part turns up.'
   } else if (p.kind === 'design') {
     how =
-      route === 'solo-review'
+      route === 'split'
+        ? 'The request lists parts that look independent. Check that they are, settle the look they share first, and hand the independent ones out at once with full briefs. Look at strong references first. Render every part and look at it at a small and a large size, in light and dark, and judge the whole yourself.'
+        : route === 'solo-review'
         ? `Look at strong references first. Where the direction matters, get two or three clearly different directions rather than variants of one, then refine the best. Render it and look at it at a small and a large size, in light and dark, and have ${who} who did not make it judge the rendered screen, once.`
         : p.size === 'small'
           ? 'Look at strong references first, render it, and look at it at a small and a large size, in light and dark, before calling it done.'

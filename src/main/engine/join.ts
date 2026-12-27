@@ -61,7 +61,7 @@ export class Join implements JoinPart {
   private turns = new Map<string, { chatId: string; note?: string }>()
 
   /** `checksOf`: which commands prove a joined state. */
-  constructor(private engine: Engine, private checksOf: (copy: string) => string[] = (copy) => quickChecks(copy, (c) => this.soon(c, copy))) {}
+  constructor(private engine: Engine, private checksOf: (copy: string) => string[] = (copy) => quickChecks(copy, (c) => this.soon(c, copy)), private io = joinIo) {}
 
   private get host(): Engine['host'] { return this.engine.host }
   private soon(command: string, cwd: string): boolean | undefined {
@@ -113,7 +113,7 @@ export class Join implements JoinPart {
     const sha = now ?? repo.head
     const at = placeFor(repo.root, job.id, root)
     if (!now && !(await runGit(repo.root, ['branch', branch, sha])).ok) throw new Error('git could not make a branch for the joined result.')
-    joinIo.step('branch')
+    this.io.step('branch')
     const r = this.engine.jobs.set(job.id, { result: { branch, copy: at, from: repo.branch, base: repo.head, sha } })
     if (!r.ok) throw new Error(r.why)
     return { branch, sha }
@@ -245,9 +245,15 @@ export class Join implements JoinPart {
   private cut = new Set<string>()
 
   start(): void {
-    for (const job of this.engine.jobs.list()) if (!isOver(job.state) && job.parts.some((p) => p.state === 'checking')) {
-      this.cut.add(job.id)
-      this.engine.jobs.set(job.id, { parts: job.parts.map((p) => (p.state === 'checking' ? { ...p, state: 'queued' as const } : p)) })
+    for (const job of this.engine.jobs.list()) {
+      if (isOver(job.state) || !job.parts.length) continue
+      if (job.parts.some((p) => p.state === 'checking')) this.cut.add(job.id)
+      const parts = job.parts.map((p): Part => {
+        // Done, and the app ended before it could be queued or sent back: looked at anew.
+        const again = p.state === 'checking' || (p.state !== 'joined' && this.task_(job, p.taskId)?.status === 'done')
+        return again ? { ...p, state: 'queued' } : p
+      })
+      if (parts.some((p, i) => p !== job.parts[i])) this.engine.jobs.set(job.id, { parts })
     }
   }
 
@@ -285,11 +291,11 @@ export class Join implements JoinPart {
     try {
       if (!this.put(job.id, task.id, { state: 'checking' })) { this.stuck.add(job.id); throw new Error('The job could not be written down.') }
       job = this.engine.jobs.get(job.id)!
-      joinIo.step('checking')
+      this.io.step('checking')
       const tip = await this.tip(repo, branch)
       if (!tip) throw new Error(`The branch ${branch} is gone.`)
       await commitLeftovers(wt, `${task.title} (${task.id})`)
-      joinIo.step('leftovers')
+      this.io.step('leftovers')
       const theirs = await this.tip(repo, wt.branch)
       if (!theirs) throw new Error(`The branch ${wt.branch} is gone.`)
       // It is in already: the app ended between the branch and the note about it. Or there was nothing to bring.
@@ -299,7 +305,7 @@ export class Join implements JoinPart {
       if (!clash.ok) throw new Error('git could not say whether it clashes.')
       const at = await this.copy(job, repo)
       const from = await this.leadsOwn(job, at, tip, repo)
-      joinIo.step('copy')
+      this.io.step('copy')
       const merged = await runGit(at, [...(await this.who(at)), 'merge', '--no-ff', '--no-verify', '-m', this.about(job, task.id), wt.branch])
       if (!merged.ok) {
         await runGit(at, ['merge', '--abort'])
@@ -308,7 +314,8 @@ export class Join implements JoinPart {
         throw new Error(merged.err.trim().split('\n').pop() || 'git refused the join.')
       }
       const sha = (await runGit(at, ['rev-parse', 'HEAD'])).out.trim()
-      joinIo.step('merged')
+      this.io.step('merged')
+      this.green.delete(job.id)
       const red = await this.check(job, at, signal)
       if (signal.aborted || this.closed || typeof this.engine.may(job.id) === 'string') {
         // Stopped meanwhile: the branch has not moved, and does not.
@@ -320,14 +327,14 @@ export class Join implements JoinPart {
         await this.backTo(job, at, from)
         return await this.red(job, task, red)
       }
-      joinIo.step('checked')
+      this.io.step('checked')
       if (!(await runGit(repo, ['update-ref', `refs/heads/${branch}`, sha, from])).ok) {
         // Someone moved the branch by hand: put together once more, from where it is now.
         await this.backTo(job, at, from)
         this.put(job.id, task.id, { state: 'queued' })
         return
       }
-      joinIo.step('moved')
+      this.io.step('moved')
       this.stuck.delete(job.id)
       this.joined(job, task, sha, await this.filesOf(repo, from, sha))
     } catch (e) {
@@ -348,7 +355,9 @@ export class Join implements JoinPart {
 
   private joined(job: Job, task: Task, sha: string, files: string[]): void {
     if (!this.put(job.id, task.id, { state: 'joined', sha, files: files.slice(0, 400) }, { sha })) throw new Error('The join could not be written down.')
-    joinIo.step('noted')
+    this.io.step('noted')
+    // One that came back red counts as what it was, not as what it became.
+    if (this.green.delete(job.id) && !this.reds.has(`${job.id}:${task.id}`)) this.host.proven(task, true)
     this.engine.proof?.joined(this.engine.jobs.get(job.id)!, task.id, files)
     this.host.next(job.chatId, task.id)
     const now = this.engine.jobs.get(job.id)
@@ -366,7 +375,7 @@ export class Join implements JoinPart {
   }
 
   /** The one who knows the later part puts the two together. Gone, or tried often enough: the lead does. */
-  private async back(job: Job, task: Task, state: 'clash' | 'failed', what: string, line: string): Promise<void> {
+  private async back(job: Job, task: Task, state: 'clash' | 'failed', what: string, line: string, up = false): Promise<void> {
     const chat = this.host.chat(job.chatId)
     const lead = chat && this.host.lead(chat)
     const owner = this.host.account(task.to)
@@ -383,8 +392,8 @@ export class Join implements JoinPart {
     }
     if (!this.put(job.id, task.id, { state, owner: task.to })) return
     this.engine.jobs.note(job.id, line)
-    joinIo.step('back')
-    const r = await this.host.sendBack(job.chatId, task.id, what)
+    this.io.step('back')
+    const r = await this.host.sendBack(job.chatId, task.id, what, up)
     if (!r.ok) this.tellLead(job, `“${task.title}” (${task.id}) has to be changed before it fits the joined result, and could not be sent back: ${r.error} ${what}`)
   }
 
@@ -397,13 +406,30 @@ export class Join implements JoinPart {
       `“${task.title}” changes the same places as an earlier part (${names(files)}). ${this.host.account(task.to)?.name || 'Its author'} puts the two together.`)
   }
 
+  /** Parts whose checks failed with everything together, and how often. */
+  private reds = new Map<string, number>()
+
   private red(job: Job, task: Task, red: { command: string; tail: string }): Promise<void> {
+    const key = `${job.id}:${task.id}`
+    const times = (this.reds.get(key) || 0) + 1
+    this.reds.set(key, times)
+    // Once may be how the parts meet. Twice is the work: it goes on one model up, and counts against the one that did it.
+    if (times === 2) this.host.proven(task, false)
     return this.back(job, task, 'failed',
       `Together with the parts that are joined already, \`${red.command}\` fails, so your part is not in the result yet:\n${red.tail.slice(-3000)}\nIn your copy run \`git merge ${job.result!.branch}\`, find the cause, put it right, run \`${red.command}\` until it passes, commit, and report again in a few lines.`,
-      `“${task.title}” goes back: \`${red.command}\` failed with everything together.`)
+      `“${task.title}” goes back: \`${red.command}\` failed with everything together.`, times >= 2)
   }
 
   // ───────────── the checks ─────────────
+
+  proofs(job: Job): string[] {
+    const chat = this.host.chat(job.chatId)
+    const root = chat && gitRoot(chat.cwd)
+    return root ? this.checksOf(root) : []
+  }
+
+  /** Joins whose checks ran to their end and were green: that says something about the work. */
+  private green = new Set<string>()
 
   private async check(job: Job, at: string, signal: AbortSignal): Promise<{ command: string; tail: string } | null> {
     const may = this.engine.may(job.id)
@@ -417,6 +443,7 @@ export class Join implements JoinPart {
         ? await this.engine.runs.check(job, { command, cwd: at, what: 'The quick checks before a part goes in' }, signal).then(({ run, tail }) => ({ code: run.state === 'ended' ? run.code ?? 1 : null, tail }))
         : await runHere(command, at, signal)
       if (signal.aborted) return null
+      if (r.code === 0) this.green.add(job.id)
       // Cut off or never started says nothing about the work.
       if (r.code === null) this.engine.jobs.note(job.id, `\`${command}\` did not come to an end, so this part went in without it.`)
       else if (r.code !== 0) return { command, tail: r.tail }

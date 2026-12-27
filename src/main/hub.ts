@@ -70,7 +70,7 @@ import { describeTool, plainFile } from '@shared/tools'
 import { handoverLine } from '@shared/failover'
 import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, newestAstra, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
 import { resetsForRoster } from '@shared/resets'
-import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
+import { familyOf, kindLabel, kindOf, Learning, PROVEN_POLICY, stakesOf, stakesPlain, type Verdict } from './learning'
 import { placement } from './placement'
 import { offerParallel, parallelTool, type ParallelBatch, type ParallelState } from './parallel-work'
 import { exactReview, inspectParallel, mergeParallel, tidyStage, verifiedCheckout } from './parallel-git'
@@ -755,7 +755,7 @@ export class Hub implements SessionHost {
         if (lead) this.session(chat, lead).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${line} See What I learned.` })
       },
     })
-    this.learning = new Learning(this.dataDir)
+    this.learning = new Learning(this.dataDir, Date.now, host.engine ? PROVEN_POLICY : undefined)
     this.pace = new PaceWatch(new PaceLog(this.dataDir, host.demo ? demoPace : undefined), {
       tasks: (id) => this.tasksOf(id),
       states: (id) => this.sessionsOf(id).map((s) => s.state),
@@ -3410,6 +3410,18 @@ export class Hub implements SessionHost {
     return placement(seats, this.capacity().more > 0)
   }
 
+  /** Somebody as good as a task's owner who has nothing to do: an account of the same provider with room, or, for a started agent's work, another one started by the same hand. */
+  private freeFor(chat: Chat, task: Task): Account | null {
+    const owner = this.accounts.get(task.to)
+    const from = this.accounts.get(task.from)
+    if (!owner || !from || owner.provider === 'operator') return null
+    const idle = (a: Account): boolean => !this.sessions.get(`${chat.id}:${a.id}`)?.busy && !this.tasksOf(chat.id).some((t) => t !== task && t.to === a.id && (t.status === 'running' || (t.status === 'queued' && !t.waitingOn?.length)))
+    const fits = (a: Account): boolean => !task.model || typeof this.runFor(a, task.model, task.effort) !== 'string'
+    if (owner.spawned) return this.agentsOf(chat, from).find((a) => a.id !== owner.id && a.provider === owner.provider && !a.spawned?.parallel && idle(a) && fits(a) && !this.accounts.limitedUntil(a.id)) || null
+    const busy = this.accounts.accounts.filter((a) => !a.spawned && (!idle(a) || !fits(a))).map((a) => a.id)
+    return this.pick(chat, { exclude: [owner.id, task.from, this.accounts.baseId(this.lead(chat)?.id || ''), ...busy], provider: owner.provider, roomy: true })
+  }
+
   private idleAccount(chat: Chat, model?: string, effort?: string): Account | undefined {
     const { next } = this.placementFor(chat, model, effort)
     return next ? this.accounts.get(next) : undefined
@@ -4640,7 +4652,10 @@ ${task.brief}`.slice(0, 3000)
       const plan = big && this.settings.parallelWork === true && !account.spawned && !this.ultraOf(chat) && !session.direct &&
         !this.guard.unattended(chat) && chat.worktrees !== false && this.settings.worktrees !== false && this.inRepo(chat.cwd)
       const spare = big && !plan ? this.spareFor(chat, account) : null
-      if (spare) body = spareNote(spare) + body
+      if (spare) {
+        body = spareNote(spare) + body
+        this.engine.spared(chat.id, spare.mate)
+      }
       if (plan) {
         body = 'For separate coding tasks in this repository use plan_parallel_work to let the person review ownership and sign-ins before any parallel assignment. Give each task distinct files and an acceptance check. Keep coupled work together. Never bypass a refusal with another method.\n\n' + body
       } else if (big && this.settings.idleAccounts && this.teamOf(chat).length > 1) {
@@ -5784,6 +5799,8 @@ ${task.brief}`.slice(0, 3000)
     const from = this.accounts.get(task.from)
     let to = this.accounts.get(task.to)
     if (!chat || !from || !to || this.engine.holdTask(task, note)) return
+    // Somebody free may have taken it over from an owner who is busy.
+    to = this.accounts.get(task.to) || to
     if (task.parallel && (!this.parallelOwnerReady(task,to) || !verifiedCheckout(task))) {
       this.holdHandoff(task,'The approved worker or checkout is unavailable. No substitute was started.')
       return
@@ -5850,7 +5867,7 @@ ${task.brief}`.slice(0, 3000)
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${task.parallel ? '' : this.memberNotes(target, `${task.title}\n${task.brief}`, false)}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
+      text: `${pre.text}${task.parallel ? '' : this.memberNotes(target, `${task.title}\n${task.brief}`, false)}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${note || task.parallel ? '' : untagged(this.engine.brief(task))}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
@@ -6769,6 +6786,21 @@ ${task.brief}`.slice(0, 3000)
     })
   }
 
+  /** The same work came back from the checks again: whoever has it goes on with it one model up, when the app chose the model. */
+  private stepUp(task: Task): boolean {
+    const a = this.accounts.get(task.to)
+    const up = a && !task.escalated && (task.modelWhy || !task.model) && this.settings.smartModels ? this.stronger(a, task.ranOn || task.model) : undefined
+    const pin = tierOfModel(a?.model)
+    const tier = tierOfModel(up?.value)
+    if (!up || (pin && tier && TIER_ORDER.indexOf(tier) < TIER_ORDER.indexOf(pin))) return false
+    task.escalated = true
+    task.model = up.value
+    task.modelLabel = up.label
+    task.modelWhy = `${up.label}. The checks failed on this twice, so it goes on one step up`
+    task.effort = undefined
+    return true
+  }
+
   /** Tries a task again one model up, after the model the app picked for it failed at it. */
   private escalate(task: Task, session: AgentSession): boolean {
     const up = this.stronger(session.account, task.ranOn || task.model)
@@ -7233,7 +7265,10 @@ ${task.brief}`.slice(0, 3000)
       const wantsTop = this.isTop(args.model)
       // An account with room comes first, of either provider, before one that is running low.
       const options = { exclude: [from.id], provider: provider || undefined, wantsTop, spareLead: true }
-      to = this.pick(chat, { ...options, roomy: true }) || this.pick(chat, options)
+      // Whoever knows these files already starts sooner than whoever has the most allowance.
+      const known = this.accounts.get(this.engine.knows(chat.id, `${args.title}\n${args.brief}`) || '')
+      const mine = known && !known.spawned && known.id !== from.id && (!provider || known.provider === provider) && known.enabled && this.engine.mayUse(chat, known) && this.accounts.isReady(known.id) && this.accounts.supply(known.id).state === 'ok' && !this.session(chat, known).busy
+      to = mine ? known : this.pick(chat, { ...options, roomy: true }) || this.pick(chat, options)
       if (!to) return this.spawnRoom(chat, from) > 0 ? 'No other account can take work right now. Start an agent for it with spawn_agent (it works on your account), or do it yourself.' : 'Nobody on the team can take work right now (signed out or out of allowance). Do this yourself, or tell the user.'
     } else {
       to = this.accounts.byName(asked, chat.id)
@@ -7305,7 +7340,8 @@ ${task.brief}`.slice(0, 3000)
     const ahead = !busy ? '' : ' They are busy, so it starts when their current work ends.' +
       (free && !this.session(chat, free).busy ? ` ${free.name} is free now: unless this needs ${to.name}, call it off with cancel_task and hand it to ${free.name}.` : '')
     this.begin(task)
-    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, ${this.settings.holdReports ? 'together with the others once everything you handed out is in' : 'handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn'}. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.`
+    const taken = task.to !== to.id ? this.accounts.get(task.to)?.name : undefined
+    return `Task ${task.id} is with ${taken ? `${taken}, who was free: ${to.name} is busy` : who}.${taken ? '' : ahead} Their report will arrive on its own as a <task-result> message, ${this.settings.holdReports ? 'together with the others once everything you handed out is in' : 'handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn'}. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.`
   }
 
   // ----- starting agents inside a chat -----
@@ -9393,6 +9429,7 @@ ${task.brief}`.slice(0, 3000)
   private worktreeNote(task: Task): string {
     const wt = task.worktree
     if (wt?.state !== 'active') return ''
+    if (this.engine.holdMerge(task)) return `\n\nNote from the app: this task has its own git worktree, a separate checkout on branch \`${wt.branch}\`, made from the job's joined result so far (\`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the app puts it into the joined result by itself once its checks pass there. A new worktree has no installed dependencies: if you will run or test anything, install them there first and read the code while that runs.`
     return `\n\nNote from the app: this task has its own git worktree, a separate checkout of the project on branch \`${wt.branch}\` (made from \`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the user reviews the changes and merges them. A new worktree has no installed dependencies. If you will run or test anything, start installing them there first and read the code while that runs (pnpm and npm reuse what they have downloaded before).`
   }
 
@@ -10044,7 +10081,28 @@ ${task.brief}`.slice(0, 3000)
         const task = this.findTask(chatId, taskId)
         if (task) this.settle(task)
       },
-      sendBack: (chatId, taskId, what) => this.worktreeChanges(chatId, taskId, what, true),
+      sendBack: (chatId, taskId, what, up) => {
+        const task = up ? this.findTask(chatId, taskId) : undefined
+        if (task) this.stepUp(task)
+        return this.worktreeChanges(chatId, taskId, what, true)
+      },
+      proven: (task, ok) => { if (task.ranOn) this.learning.proven(task.ranOn, task, ok) },
+      busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
+      free: (chat, task) => this.freeFor(chat, task)?.id,
+      moveTo: (task, agentId) => {
+        const chat = this.chats.get(task.chatId)
+        const was = this.accounts.get(task.to)
+        const next = this.accounts.get(agentId)
+        const giver = this.accounts.get(task.from)
+        if (!chat || !was || !next || !giver) return false
+        task.to = next.id
+        if (!this.commitTask(task)) { task.to = was.id; return false }
+        const owner = this.session(chat, giver)
+        const card = owner.items.find((i) => i.kind === 'delegate' && i.taskId === task.id)
+        if (card) owner.patch(card.id, { to: next.id })
+        owner.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${was.name} is busy, so ${next.name} takes “${task.title}” now.` })
+        return true
+      },
       bringIn: (chat, about, work) => this.undo.join(chat, about, work, async (files) => files),
       saveTask: (task) => this.commitTask(task),
       judge: (system, prompt, o) => this.askLight(system, prompt, o),
