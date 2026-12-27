@@ -26,6 +26,7 @@ import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, rev
 import { WorkMoves } from './WorkBar'
 import { repairMove } from '@shared/repair'
 import { GoBackUnder } from '../time/GoBackUnder'
+import { MOVE } from '@/lib/motion'
 import './rows.css'
 
 // The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
@@ -269,7 +270,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
       >
         <AnimatePresence initial={false}>
           {open && (
-            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
               <div className="fin-told">
                 {rest && <div className="fin-rest-of"><Markdown text={rest} replyTo={accountId} /></div>}
                 {place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Go back covers what is in your project.'}</p>}
@@ -290,7 +291,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim: o
   const detail = (
     <AnimatePresence initial={false}>
       {open && shown && (
-        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
           <div className={card ? 'fin-detail' : 'end-card'}>
             {card && place && <p className="fin-where">{place.total} files changed: {placeWords(place)}.{place.project > 0 && ' Go back covers what is in your project.'}</p>}
             <EvidenceDetail chatId={chatId} ev={ev} />

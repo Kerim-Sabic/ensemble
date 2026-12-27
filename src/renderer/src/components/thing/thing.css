@@ -51,10 +51,10 @@
 .wb-words { flex: 1; min-width: 0; }
 .wb-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 24px; font-weight: 620; letter-spacing: -0.022em; color: var(--ink); }
 .wb-head p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 1px; font-size: 13px; line-height: 19px; color: var(--ink-2); text-wrap: pretty; }
-.th-step { display: inline-flex; flex: none; align-items: center; height: 32px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 560; white-space: nowrap; color: var(--inverse); background: var(--ink); transition: opacity 0.15s; }
+.th-step { display: inline-flex; flex: none; align-items: center; height: 32px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 560; white-space: nowrap; color: var(--inverse); background: var(--ink); transition: opacity var(--quick); }
 .th-step:hover { opacity: 0.9; }
 .th-step:focus-visible, .th-quiet:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-.th-quiet { display: inline-flex; flex: none; align-items: center; height: 32px; padding: 0 12px; border-radius: 10px; font-size: 13px; font-weight: 540; white-space: nowrap; color: var(--ink-2); transition: background 0.15s, color 0.15s; }
+.th-quiet { display: inline-flex; flex: none; align-items: center; height: 32px; padding: 0 12px; border-radius: 10px; font-size: 13px; font-weight: 540; white-space: nowrap; color: var(--ink-2); transition: background var(--quick), color var(--quick); }
 .th-quiet:hover { background: var(--hover); color: var(--ink); }
 /* One button for one job: while the head offers it, the bar's own is away. Pointing at something, it is the bar's turn. */
 .wb[data-step='change'] [data-rv-point]:not([aria-pressed='true']), .wb[data-step='change'] [data-rv-ask] { display: none; }
@@ -63,7 +63,7 @@
 @media (max-height: 640px) { .wb-head p { -webkit-line-clamp: 1; } }
 /* It has just come: the words settle in once, after the thing. */
 @media (prefers-reduced-motion: no-preference) {
-  .wb-head[data-fresh] .wb-words { animation: wb-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .wb-head[data-fresh] .wb-words { animation: wb-in var(--arrive) cubic-bezier(0.22, 1, 0.36, 1) both; }
   @keyframes wb-in { from { opacity: 0; transform: translateY(5px); } }
 }
 
@@ -113,7 +113,7 @@
 /* A promise, so it is quiet, and there only while it holds. */
 .wb-top { display: flex; align-items: baseline; gap: 4px 16px; min-width: 0; }
 .wb-top h2 { flex: 0 1 auto; min-width: 0; }
-.wb-safe { flex: none; font-size: 13px; color: var(--ink-3); animation: wb-safe 0.4s ease both; }
+.wb-safe { flex: none; font-size: 13px; color: var(--ink-3); animation: wb-safe var(--arrive) ease both; }
 .wb-top .wb-safe { margin-left: auto; }
 .wb-leave { margin-top: 10px; font-size: 13px; color: var(--ink-3); }
 .wb-leave:empty { display: none; }
@@ -135,7 +135,7 @@
 .wb-start li[data-state='done'] b { color: var(--ink-3); font-weight: 500; }
 .wb-start li[data-state='next'] .orb { opacity: 0.5; }
 .wb-part { display: block; width: 190px; margin: 18px 0 14px; text-align: left; }
-.wb-part .th-pic { transition: box-shadow 0.18s; }
+.wb-part .th-pic { transition: box-shadow var(--move); }
 .wb-part:hover .th-pic { box-shadow: 0 0 0 1px var(--line-2), 0 12px 30px -20px rgba(24, 20, 12, 0.45); }
 .wb-part:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 10px; }
 .wb-part small { display: block; margin-top: 7px; font-size: 12.5px; color: var(--ink-3); }
@@ -143,7 +143,7 @@
 .wb-foot { display: flex; align-items: center; gap: 8px; margin-left: -12px; font-size: 13px; color: var(--ink-3); }
 
 /* The window steps back while they work: what is not needed is there again as soon as it is pointed at or reached by key. */
-[data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: opacity 0.25s ease; }
+[data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: opacity var(--move) ease; }
 :is(.wb-calm, .wb-rest) :is([data-sidebar], .agent-strip):not(:hover):not(:focus-within) [data-steps-back],
 :is(.wb-calm, .wb-rest) .ws-chat .prompt-wrap:has(textarea:placeholder-shown):not(:hover):not(:has(button:focus-visible)) [data-steps-back] { opacity: 0; }
 /* The chat's name stands in the list beside it, marked, and in the request itself. */

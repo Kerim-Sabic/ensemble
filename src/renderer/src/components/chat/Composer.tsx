@@ -56,6 +56,7 @@ import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChan
 import { ArrivedLine } from './MoveMessage'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
+import { MOVE } from '@/lib/motion'
 
 /** Lets other parts of the screen put text into the message box. */
 export const composerBus = new EventTarget()
@@ -1261,7 +1262,7 @@ export function Composer() {
               // A typed command overrides the switches: the row stays, faded, until the command goes.
               animate={{ height: 'auto', opacity: command ? 0.45 : 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }}
               className="overflow-hidden"
             >
               <div className="pb-1">

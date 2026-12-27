@@ -303,4 +303,4 @@
 
 /* While a popover is open the cards behind it step out of the way, so no half-cut words show beside it. */
 .cb-root:has(.cp-popbox) .cb-side,
-.cb-root:has(.cp-popbox) .cb-panelslot { opacity: 0; pointer-events: none; transition: opacity 0.12s ease; }
+.cb-root:has(.cp-popbox) .cb-panelslot { opacity: 0; pointer-events: none; transition: opacity var(--quick) ease; }

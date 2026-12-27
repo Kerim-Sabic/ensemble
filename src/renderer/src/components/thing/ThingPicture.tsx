@@ -9,6 +9,13 @@ import './thing.css'
 // of a document, the first rows of a table, a film's first frame. Never the live page: only the stage opens that, so a
 // page gets no more rights by being shown in more places. There is always something to see, never an empty frame.
 
+/** What stands for a thing when it is shown large or goes to its place: the picture or film itself, otherwise how it looked. */
+export const largeOf = (t: Thing, bad = ''): { path?: string; own: boolean } => {
+  const looks = t.looks.filter((l) => l !== bad)
+  const own = t.full && t.full !== bad && ((t.kind === 'picture' && looks.length === 1) || t.kind === 'video') ? t.full : undefined
+  return { path: own || looks[0], own: !!own }
+}
+
 export function Sheet({ lines, className }: { lines: SheetLine[]; className?: string }) {
   return (
     <span className={cn('th-sheet', className)}>
@@ -34,9 +41,7 @@ export function ThingPicture({ thing, size = 'small', className }: { thing: Thin
   const looks = thing.looks.filter((l) => l !== bad).slice(0, size === 'tiny' ? 1 : 4)
   const film = thing.kind === 'video' && thing.full && thing.full !== bad ? thing.full : ''
   const Icon = thing.kind === 'change' || thing.kind === 'answer' ? null : KIND_ICON[thing.kind]
-  // What Space shows large: the picture itself where it is one, otherwise how the thing looked.
-  const own = thing.kind === 'picture' && looks.length === 1 && thing.full && thing.full !== bad ? thing.full : film
-  const large = own || looks[0]
+  const { path: large, own } = largeOf(thing, bad)
   const what = looks.length ? 'look' : film ? 'film' : thing.table ? 'table' : thing.sheet?.length && size !== 'tiny' ? 'sheet' : 'name'
   return (
     <span className={cn('th-pic', className)} data-size={size} data-shows={what} data-kind={thing.kind} data-look-thing={large} data-look-name={large && !own ? (thing.shownId ? thing.name : thing.headline) : undefined} role="img" aria-label={thingWords(thing)}>

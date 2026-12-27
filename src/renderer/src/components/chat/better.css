@@ -1,8 +1,8 @@
 /* One quick line under "make it better". It takes no more than a line, and goes as soon as the message says more. */
-.better { container-type: inline-size; padding: 2px 18px 6px; font-size: 12.5px; color: var(--ink-3); animation: better-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.better { container-type: inline-size; padding: 2px 18px 6px; font-size: 12.5px; color: var(--ink-3); animation: better-in var(--move) cubic-bezier(0.22, 1, 0.36, 1) both; }
 .better > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .better span { margin-right: 2px; }
-.better button { height: 26px; padding: 0 10px; border-radius: 999px; font-weight: 520; color: var(--ink-2); background: var(--surface-2); transition: background 0.15s, color 0.15s; }
+.better button { height: 26px; padding: 0 10px; border-radius: 999px; font-weight: 520; color: var(--ink-2); background: var(--surface-2); transition: background var(--quick), color var(--quick); }
 .better button:hover { background: var(--hover); color: var(--ink); }
 .better button[aria-pressed='true'] { color: var(--inverse); background: var(--ink); }
 .better button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ChevronLeft, ChevronRight, Copy, ExternalLink, FolderOpen, ImageOff, Maximize2, Minus, Plus, Video, X } from 'lucide-react'
 import { mediaKind } from '@shared/tools'
 import { useStore } from '@/store'
+import { MOVE, still } from '@/lib/motion'
 import { api, baseName, cn } from '@/lib/util'
 import { Tip } from './ui'
 
@@ -50,9 +51,8 @@ export function viewFrom(target: Element | null, path: string): void {
 }
 
 const MAX = 8
-const OUT = 170
+const OUT = MOVE * 1000
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
-const still = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** The picture as the page behind the viewer shows it, when it is in view there. */
 function behind(path: string): DOMRect | null {
@@ -153,7 +153,7 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
     const from = origin
     origin = null
     if (from?.path !== path || from.rect.width < 8 || still()) return
-    img.current?.animate([{ transform: placeOn(from.rect), opacity: 0.4 }, { opacity: 1, offset: 0.4 }, { transform: place(view), opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    img.current?.animate([{ transform: placeOn(from.rect), opacity: 0.4 }, { opacity: 1, offset: 0.4 }, { transform: place(view), opacity: 1 }], { duration: MOVE * 1000, easing: 'cubic-bezier(.2,.8,.2,1)' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded])
 
@@ -304,7 +304,7 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
       role="dialog"
       aria-modal="true"
       aria-label={`Viewing ${nameOf(path)}`}
-      className={cn('no-drag fixed inset-0 z-[80] overflow-hidden bg-[rgba(11,11,13,0.96)] text-white outline-none backdrop-blur-xl', closing ? 'animate-[viewer-out_170ms_ease-in_forwards]' : 'animate-[viewer-in_180ms_ease-out]')}
+      className={cn('no-drag fixed inset-0 z-[80] overflow-hidden bg-[rgba(11,11,13,0.96)] text-white outline-none backdrop-blur-xl', closing ? 'animate-[viewer-out_var(--move)_ease-in_forwards]' : 'animate-[viewer-in_var(--move)_ease-out]')}
     >
       {/* the picture or video */}
       <div
@@ -354,7 +354,7 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
               width: nat.w || undefined,
               height: nat.h || undefined,
               transform: place(view),
-              transition: moving || !loaded ? 'none' : 'transform 180ms cubic-bezier(.2,.8,.2,1)',
+              transition: moving || !loaded ? 'none' : 'transform var(--move) cubic-bezier(.2,.8,.2,1)',
               opacity: loaded ? 1 : 0,
               borderRadius: zoomed ? 0 : 8 / view.s,
               imageRendering: view.s > 4 ? 'pixelated' : undefined,

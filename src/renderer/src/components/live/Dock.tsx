@@ -22,6 +22,7 @@ import { Alone, planLine, Together } from './Status'
 import { Clock, useQuiet } from './LoneLine'
 import { useAlone } from './lone'
 import { openWork } from './open'
+import { MOVE } from '@/lib/motion'
 import './live.css'
 
 // The one status line of a chat while several are at work, or someone waits for the person, and the stage beside it shows
@@ -236,8 +237,8 @@ export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId:
           key={seen ? 'card' : 'dock'}
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0, transition: { duration: seen ? 0 : 0.22 } }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          exit={{ height: 0, opacity: 0, transition: { duration: seen ? 0 : MOVE } }}
+          transition={{ duration: MOVE, ease: [0.22, 1, 0.36, 1] }}
           className="ws-side mx-auto w-full max-w-[820px] shrink-0 overflow-hidden px-7"
         >
           {seen ? <OnlyTheCard chatId={chatId} /> : <Dock chatId={chatId} runs={now.length || rests.length || out ? now : last.current} rests={rests} slim={slim} asked={inView} />}

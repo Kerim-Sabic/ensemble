@@ -23,7 +23,7 @@
 .launchpad.calm .welcome.hello h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.022em; text-align: left; }
 .hello p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 20px; margin: 1px 0 0; font-size: 13px; line-height: 20px; color: var(--ink-3); }
 .hello p:empty { display: none; }
-.hello-act { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 13px; border-radius: 10px; font-size: 13px; font-weight: 550; color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); transition: background 0.15s, box-shadow 0.15s; }
+.hello-act { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 13px; border-radius: 10px; font-size: 13px; font-weight: 550; color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); transition: background var(--quick), box-shadow var(--quick); }
 .dark .hello-act { background: #14171d; }
 .hello-act:hover { background: var(--hover); }
 .hello-act:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
@@ -50,7 +50,7 @@
 }
 .dark .overture-mark { filter: drop-shadow(0 4px 21px rgba(126, 94, 255, 0.24)); }
 @media (prefers-reduced-motion: no-preference) {
-  .overture-mark { animation: settle-lights .48s cubic-bezier(.22,.7,.25,1) both; }
+  .overture-mark { animation: settle-lights var(--arrive) cubic-bezier(.22,.7,.25,1) both; }
   @keyframes settle-lights { from { transform: scale(.92) translateY(4px); opacity: .78 } }
 }
 .launchpad.calm .welcome h1 {
@@ -84,7 +84,7 @@
   padding: 0 9px;
   font-size: 12.5px;
   color: var(--ink-3);
-  transition: color 0.15s, background 0.15s;
+  transition: color var(--quick), background var(--quick);
 }
 .lp-quiet:hover, .lp-quiet[aria-expanded='true'], .lp-quiet[data-state='open'] { color: var(--ink); background: var(--hover); }
 .lp-quiet b { font-weight: 550; color: var(--ink-2); }
@@ -127,7 +127,7 @@
   border-radius: 10px;
   padding: 9px 10px;
   text-align: left;
-  transition: background 0.15s;
+  transition: background var(--quick);
 }
 .lp-starters > button:hover { background: var(--hover); }
 .lp-starters svg { margin-top: 2px; flex: none; color: var(--ink-3); }

@@ -9,7 +9,7 @@
 .away-note li[data-opens] { margin-top: 8px; border-top: 1px solid var(--line) }
 
 .away-row { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) var(--hours) 44px; align-items: center; column-gap: 12px; width: 100%; min-height: 34px; padding: 6px 0; text-align: left; outline: none }
-.away-row::before { content: ''; position: absolute; inset: 0 -10px; border-radius: 9px; transition: background-color .15s }
+.away-row::before { content: ''; position: absolute; inset: 0 -10px; border-radius: 9px; transition: background-color var(--quick) }
 .away-row:hover::before { background: var(--hover) }
 .away-row:focus-visible::before { box-shadow: 0 0 0 2px var(--link) }
 .away-row > * { position: relative }
@@ -37,7 +37,7 @@
   .away-tracks, .away-hours { display: none }
 }
 
-.away-offer { animation: away-arrive .42s cubic-bezier(.2, .8, .2, 1) both }
+.away-offer { animation: away-arrive var(--arrive) cubic-bezier(.2, .8, .2, 1) both }
 @keyframes away-arrive { from { opacity: 0; transform: translateY(-10px) scale(.985) } to { opacity: 1; transform: none } }
 @media (prefers-reduced-motion: reduce) {
   .away-offer { animation: none }

@@ -10,6 +10,8 @@ import type { Thing } from '../../src/shared/thing'
 import type { Doubt } from '../../src/shared/trace'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { ARRIVE, MOVE, QUICK } from '../../src/renderer/src/lib/motion'
 import { calmTitle } from '../../src/renderer/src/components/away/words'
 import { needRows } from '../../src/renderer/src/components/watches/words'
 import { needCount, needsPerson, wantDetail, wants, wantSignature, wantWords } from '../../src/renderer/src/lib/travel'
@@ -318,4 +320,13 @@ export default async function calm10(c: Ctx): Promise<void> {
 
   // ───────────── the first version is never bare text ─────────────
   same('page: the style files of its own are known by name', stylesNamed('<link rel="stylesheet" href="pricing.css?v=2"><link href=\'css/a%20b.css\' rel=stylesheet><link rel="icon" href="x.png"><link rel="preload stylesheet" href="p.css"><link rel="stylesheet" href="https://a.example/x.css"><link rel="stylesheet" href="//a.example/y.css"><link rel="stylesheet" href="/top.css"><link rel="stylesheet">'), ['pricing.css', 'css/a b.css', 'p.css'])
+
+  // ───────────── three speeds of motion ─────────────
+  const speeds = (await import(pathToFileURL(path.resolve('scripts/motion-speeds.mjs')).href)) as { SPEEDS: Record<string, number>; css(t: string): string; tsx(t: string): string; left(root: string): string[] }
+  const styles = fs.readFileSync('src/renderer/src/styles/index.css', 'utf8')
+  same('motion: the styles, the components and the script mean the same three speeds', [...styles.matchAll(/--(quick|move|arrive): ([\d.]+)s;/g)].map((m) => [m[1], Number(m[2])]), Object.entries(speeds.SPEEDS))
+  same('motion: and so does lib/motion.ts', { quick: QUICK, move: MOVE, arrive: ARRIVE }, speeds.SPEEDS)
+  same('motion: every short move in the window is on one of the three', speeds.left('src/renderer/src'), [])
+  same('motion: a delay, a light that goes on and a gauge that fills stay as they are, and nothing changes twice', ['a { transition: color 0.15s, top .3s 0.1s; }', 'a { animation: in 220ms cubic-bezier(0.22, 1, 0.36, 1) both, glow 2s infinite; }', 'a { transition: width 0.9s; }', 'a{transition-duration:.2s}'].map((t) => [speeds.css(t), speeds.css(speeds.css(t)) === speeds.css(t)]), [['a { transition: color var(--quick), top var(--arrive) 0.1s; }', true], ['a { animation: in var(--move) cubic-bezier(0.22, 1, 0.36, 1) both, glow 2s infinite; }', true], ['a { transition: width 0.9s; }', true], ['a{transition-duration:var(--move)}', true]])
+  check('motion: where less motion is asked for, styles and components both hold still', /prefers-reduced-motion: reduce\)[^}]*\{\s*\*, \*::before/.test(styles) && /MotionGlobalConfig\.skipAnimations = less\.matches/.test(fs.readFileSync('src/renderer/src/main.tsx', 'utf8')) && /still\(\)/.test(fs.readFileSync('src/renderer/src/components/thing/grow.ts', 'utf8')))
 }

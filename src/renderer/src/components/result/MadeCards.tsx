@@ -6,6 +6,7 @@ import { lookLine } from '@shared/look'
 import { api, cn } from '@/lib/util'
 import { useStore } from '@/store'
 import { useStagePick } from '../stage/Workspace'
+import { growOut } from '../thing/grow'
 import { showThing } from './engine'
 import { CARDS, lookOf, madeIn, madeLine, type MadeThing } from './cards'
 import { askToFix } from './LookChip'
@@ -15,11 +16,14 @@ import './made.css'
 const NOTHING: Shown[] = []
 const NONE: MadeThing[] = []
 
+const lookFile = (m: MadeThing): string | undefined => m.at.look || (m.shown.kind === 'picture' && m.newest ? m.shown.full : '')
+const ownFile = (m: MadeThing): string | undefined => (m.shown.kind === 'picture' && m.newest ? m.shown.full : undefined)
+
 function Look({ m }: { m: MadeThing }) {
   const Icon = KIND_ICON[m.shown.kind]
-  const file = m.at.look || (m.shown.kind === 'picture' && m.newest ? m.shown.full : '')
+  const file = lookFile(m)
   const [bad, setBad] = useState('')
-  const own = m.shown.kind === 'picture' && m.newest ? m.shown.full : undefined
+  const own = ownFile(m)
   return (
     <span className="made-look" data-look={file && bad !== file ? '' : undefined} data-look-thing={file && bad !== file ? own || file : undefined} data-look-name={own ? undefined : m.shown.title}>
       {file && bad !== file
@@ -72,6 +76,7 @@ export function useMade(chatId: string, from: number, to?: number, by?: string):
 export function MadeList({ chatId, things, within, going }: { chatId: string; things: MadeThing[]; within?: boolean; going?: boolean }) {
   const pick = useStagePick()
   const open = (m: MadeThing): void => {
+    growOut(ownFile(m) || lookFile(m))
     showThing(chatId, m.shown.id)
     pick('result')
   }
