@@ -28,9 +28,11 @@ function print(dir: string): string {
 const checks: Checks = async (c) => {
   const { hub, dataDir } = await c.freshHub('elsewhere10')
   const home = path.join(dataDir, 'their-home')
-  const shop = path.join(dataDir, 'work', 'Northwind shop')
-  const site = path.join(dataDir, 'work', 'Harbor site')
-  const copy = path.join(dataDir, 'conductor', 'workspaces', 'northwind', 'oslo')
+  // The other apps note a folder by where it lies; the checks' own may be reached through a link (a Mac's temp folder is).
+  const lies = fs.realpathSync.native(dataDir)
+  const shop = path.join(lies, 'work', 'Northwind shop')
+  const site = path.join(lies, 'work', 'Harbor site')
+  const copy = path.join(lies, 'conductor', 'workspaces', 'northwind', 'oslo')
   for (const d of [path.join(shop, '.git', 'worktrees', 'oslo'), site, copy]) fs.mkdirSync(d, { recursive: true })
   fs.writeFileSync(path.join(copy, '.git'), `gitdir: ${path.join(shop, '.git', 'worktrees', 'oslo')}\n`)
   const now = Date.now()

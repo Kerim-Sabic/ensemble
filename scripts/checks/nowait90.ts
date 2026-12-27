@@ -574,9 +574,10 @@ async function ownWork(c: Ctx): Promise<void> {
   // The lead's own reply.
   b.run(lead).runs()
   const told: string[] = []
-  const host = b.hub['host'] as { notify(title: string): void; isFocused(): boolean }
+  const host = b.hub['host'] as { notify(title: string, body: string): void; isFocused(): boolean }
   const was = { notify: host.notify, isFocused: host.isFocused }
-  host.notify = (title) => { told.push(title) }
+  // The notice of the reply before this one may still be on its way (they wait for the record): it is not counted.
+  host.notify = (_title, body) => { if (body !== 'Out.') told.push(body) }
   host.isFocused = () => false
   try {
     ask(b, 'Now build the whole Northwind site and tell me when it is ready.')
@@ -588,7 +589,8 @@ async function ownWork(c: Ctx): Promise<void> {
     b.run(lead).finish('It is ready.')
     // The notice says what came of it, so it waits a moment for the record of the reply (10.0).
     await c.until('the notice that it has ended', () => told.length > 0, 5000)
-    same('nowait: it has once that has ended and it has said so', [told.length, b.s(lead).state.waitsFor], [1, undefined])
+    await new Promise((r) => setTimeout(r, 900))
+    same('nowait: it has once that has ended and it has said so', [told, b.s(lead).state.waitsFor], [['It is ready.'], undefined])
   } finally {
     Object.assign(host, was)
   }
@@ -782,6 +784,7 @@ async function timeLimit(c: Ctx): Promise<void> {
   b.run(x).finish('Outcome: done. WORDS-1.')
   same('time: the report wakes the lead', b.s(lead).busy, true)
   b.run(lead).finish('All of it is in.')
+  await c.until('the time to be over', () => !!b.box()?.ended, 5000).catch(() => {})
   same('time: delivered after it', [b.box()?.ended, !!b.box()?.endedAt], ['late', true])
 
   // A new time, met; changed on the way; taken off.

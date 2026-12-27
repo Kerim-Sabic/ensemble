@@ -7,6 +7,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { codeFile } from '@shared/trace'
+import { realPath } from './guard'
+import { holds } from './safe/lies'
 import { runGit } from './worktrees'
 
 /** Files looked at per project, and how large one may be to be read; a larger one is told by its size and time. */
@@ -20,7 +22,9 @@ export interface Print { files: Map<string, File>; /** When it was taken. */ tak
 
 /** The folder of the project a folder belongs to: the repository, or the folder itself. Null where a look would read the whole home folder or drive. */
 export function projectOf(dir: string, home = os.homedir()): string | null {
-  const wide = (d: string): boolean => path.dirname(d) === d || !path.relative(d, home).startsWith('..') && !path.isAbsolute(path.relative(d, home))
+  // Where they lie counts: a link to the home folder is the home folder.
+  const at = realPath(home)
+  const wide = (d: string): boolean => path.dirname(d) === d || holds(realPath(d), at)
   const full = path.resolve(dir)
   if (wide(full) || !fs.existsSync(full)) return null
   for (let d = full; !wide(d); d = path.dirname(d)) if (fs.existsSync(path.join(d, '.git'))) return d
