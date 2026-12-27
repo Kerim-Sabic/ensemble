@@ -1,10 +1,13 @@
 /* How a job was understood: one calm line under the message that asked for it (MeantLine.tsx). */
-.meant { max-width: 82%; margin-top: 4px; font-size: 12.5px; line-height: 18px; color: var(--ink-3); animation: meant-in 0.24s ease-out both; }
+.meant { max-width: min(100%, 580px); margin-top: 4px; font-size: 12.5px; line-height: 18px; color: var(--ink-3); animation: meant-in 0.24s ease-out both; }
 .meant-line { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: 26px; }
 .meant-open { display: inline-flex; align-items: center; gap: 4px; min-width: 0; min-height: 26px; padding: 2px 6px; border-radius: 8px; color: inherit; text-align: left; }
 .meant-open:disabled { cursor: default; }
 .meant-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meant-chev { width: 13px; height: 13px; flex: none; transition: transform var(--quick) ease; }
+.meant-open[aria-expanded="true"] .meant-words { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.meant-line:has([aria-expanded="true"]) { align-items: flex-start; }
+.meant-open[aria-expanded="true"] { align-items: flex-start; }
+.meant-chev { margin-top: 1px; width: 13px; height: 13px; flex: none; transition: transform var(--quick) ease; }
 .meant-chev.is-open { transform: rotate(180deg); }
 .meant-act { flex: none; min-height: 26px; padding: 2px 8px; border-radius: 8px; font-weight: 500; color: var(--ink-2); }
 .meant-act.is-main { color: var(--link); }
@@ -13,9 +16,9 @@
 .meant button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 .meant-more { margin: 2px 8px 4px 6px; color: var(--ink-2); }
 .meant-more p { margin: 0; padding: 3px 0; overflow-wrap: anywhere; }
-.meant-edit { width: min(520px, 82%); }
+.meant-edit { width: min(520px, 100%); }
 .meant-label { display: block; margin: 2px 0 4px 2px; }
-.meant-box { display: block; width: 100%; resize: none; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); color: var(--ink); font-size: 13.5px; line-height: 20px; box-shadow: inset 0 0 0 1px var(--line); }
+.meant-box { display: block; width: 100%; resize: none; field-sizing: content; max-height: 200px; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); color: var(--ink); font-size: 13.5px; line-height: 20px; box-shadow: inset 0 0 0 1px var(--line); }
 .meant-box:focus { outline: 2px solid var(--link); outline-offset: -1px; }
 .meant-acts { display: flex; justify-content: flex-end; gap: 2px; margin-top: 4px; }
 @keyframes meant-in { from { opacity: 0; } }
