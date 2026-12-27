@@ -123,10 +123,21 @@ const MORE_TALKS: Talk[] = [
   { title: 'Club shirts', at: day(2026, 5, 27), things: [{ key: 'shirts', kind: 'picture', title: 'Shirts, screen print in two colours', file: 'club/shirts.png', at: day(2026, 5, 27) }, { kind: 'picture', title: 'Shirts, embroidered', file: 'club/shirts-2.png', at: day(2026, 5, 28) }] },
   { title: 'Summer at the hotel', at: day(2026, 6, 15), things: [{ key: 'pool-rules', kind: 'document', title: 'Rules for the pool', file: 'hotel/pool.docx', at: day(2026, 6, 15), note: 'Swimming from seven to nine' }, { kind: 'document', title: 'Rules for the sauna', file: 'hotel/sauna.docx', at: day(2026, 6, 15) }] },
   { title: 'Evening out', at: day(2026, 10, 17), said: [{ key: 'babysitter', user: true, text: 'Write it down for Kim: the number of the baby sitter is on the fridge, she comes at six.' }] },
+  // For the ten that are run once.
+  { title: 'Haus am See', at: day(2026, 7, 14), said: [{ key: 'roof-window', user: true, text: 'Das Fenster im Dach ist undicht, bei Regen steht eine Pfütze im Flur.' }] },
+  { title: 'Fenster putzen', at: day(2026, 11, 3), said: [{ user: true, text: 'Wie oft im Jahr macht man das?' }] },
+  { title: 'Winter is coming', at: day(2026, 10, 25), said: [{ key: 'winter-tyres', user: true, text: 'The tyres for the winter are in the shed, the garage needs them on the ninth.' }] },
+  { title: 'Kinder und Bücher', at: day(2026, 6, 4), things: [{ key: 'colouring', kind: 'picture', title: 'Ein Buch zum Malen für Kinder', file: 'kinder/malen.png', at: day(2026, 6, 4) }] },
+  { title: 'Buch über Vögel', at: day(2026, 9, 6), said: [{ user: true, text: 'Kapitel eins handelt von Amseln.' }] },
+  { title: 'Club room', at: day(2026, 8, 7), said: [{ key: 'door-lock', user: false, text: 'The lock of the door sticks in the cold, a little graphite helps.' }] },
+  { title: 'Doors open at seven', at: day(2026, 10, 2), said: [{ user: true, text: 'Write the invitation for the evening.' }] },
+  { title: 'Arztbesuch', at: day(2026, 5, 12), said: [{ key: 'back-pain', user: true, text: 'Seit zwei Wochen habe ich Schmerzen im Rücken, vor allem morgens.' }] },
 ]
 const MORE_NOTES: typeof FIRST_NOTES = [
   { key: 'birthday-cake', path: 'Kitchen/Cake for a birthday.md', title: 'Cake for a birthday', parts: [['Dough', 'Four eggs, and let it cool before the cream goes on.']] },
   { key: 'apple-cake', path: 'Kitchen/Apple cake.md', title: 'Apple cake', parts: [['Recipe', 'Six sour apples, cinnamon, fifty minutes.']] },
+  { key: 'potato-soup', path: 'Kitchen/Soup with potatoes.md', title: 'Soup with potatoes', parts: [['Recipe', 'A leek, a carrot, and a little nutmeg at the end.']] },
+  { path: 'Kitchen/Soup with lentils.md', title: 'Soup with lentils', parts: [['Recipe', 'Soak them for an hour.']] },
 ]
 const MORE_PAPERS: typeof FIRST_PAPERS = [
   { key: 'garage', path: 'Contracts/Garage.pdf', title: 'Rental contract', name: 'Garage 14', page: 1, text: 'The garage is rented from 1 March for 70 euros a month.' },

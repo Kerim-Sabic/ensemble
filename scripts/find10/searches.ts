@@ -72,3 +72,17 @@ export const joined: Search[] = [
   { q: 'cottage deposit', want: 'doc:cottage' },
   { q: 'babysitter phone number', want: 'said:babysitter' },
 ]
+
+// Ten more of the same sort, written after the twenty were repaired and run once.
+export const once: Search[] = [
+  { q: 'dachfenster', want: 'said:roof-window' },
+  { q: 'winterreifen', want: 'said:winter-tyres' },
+  { q: 'kindermalbuch', want: 'made:colouring' },
+  { q: 'kartoffelsuppe', want: 'note:potato-soup' },
+  { q: 'rückenschmerzen', want: 'said:back-pain' },
+  { q: 'door lock', want: 'said:door-lock' },
+  { q: 'türschloss', want: 'said:door-lock' },
+  { q: 'snow tyres winter', want: 'said:winter-tyres' },
+  { q: 'potato soup', want: 'note:potato-soup' },
+  { q: 'roof window leaking', want: 'said:roof-window' },
+]
