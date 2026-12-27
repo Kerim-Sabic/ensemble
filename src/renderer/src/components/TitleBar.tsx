@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, Maximize2, Minimize2, PanelLeft, PanelRightOpen, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2, X } from 'lucide-react'
 import { agentKey, leadOf, useStore, workingIn } from '@/store'
+import { useDoc } from './docs/state'
 import { onStage } from '@/lib/stage'
 import { HOME_PAGES, homePage, MEMORY_PAGES, memoryPage, PLACES, placeOf, WORK_PAGES, workPage, workStep, type HomePage, type MemoryPage, type WorkPage } from '@/lib/places'
 import { useStage } from './stage/state'
@@ -61,7 +62,9 @@ export function TitleBar() {
   // Which view is open, and stopping, stay in sight for as long as there is any room for them.
   const tiny = space < 640
   const place = placeOf(view, chat?.id || null)
-  const have = has.split(' ')
+  // A document opened from an answer stands where the result does (docs/state.ts).
+  const paper = useDoc((s) => !!s.open[chat?.id || ''])
+  const have = paper ? [...has.split(' '), 'result'] : has.split(' ')
   const permission = chat?.permission || defaultPermission
   const operator = useStore((s) => s.accounts.some((a) => a.provider === 'operator'))
   const setPermission = (p: typeof permission): void => {

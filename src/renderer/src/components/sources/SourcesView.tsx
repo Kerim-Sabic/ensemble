@@ -3,12 +3,12 @@
 // it, then what was opened and not used. It draws from the rows in memory and loads nothing from the web.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ChevronRight, Copy, Search } from 'lucide-react'
-import { angles, clock, find, references, requests, sourcesLine, standing, standingText, type Angle, type ChatSources, type Step, type WebSource } from '@shared/sources'
+import { angles, cites as mayCite, clock, find, isDoc, references, requests, sourcesLine, standing, standingText, type Angle, type ChatSources, type Step, type WebSource } from '@shared/sources'
 import { Menu, MenuItem, Spinner } from '@/components/ui'
 import { cn } from '@/lib/util'
 import { agentKey, isBusy, leadOf, useStore, type State } from '@/store'
 import { chatIndex, citesOf, everyone, haveChecked, nameIn, takeWanted, uiEvents, webCount, type Numbered } from './cites'
-import { about, openPage, Passage, QUIET } from './SourceMark'
+import { about, openSource, Passage, QUIET } from './SourceMark'
 
 /** What is being read this moment, and whether anyone is at work: both decide which of the two pictures shows. */
 const reading = (s: State, chatId: string): number => {
@@ -42,9 +42,9 @@ const uncited = (s: WebSource, n: number): Numbered => ({ n, key: s.key, url: s.
 
 const unreadOf = (c: Numbered): boolean => c.standing === 'listed' || c.standing === 'never'
 
-function Title({ url, children, className }: { url: string; children: ReactNode; className?: string }) {
+function Title({ url, source, quote, children, className }: { url: string; source?: WebSource; quote?: string; children: ReactNode; className?: string }) {
   return (
-    <button onClick={() => openPage(url)} title={url} className={cn('rounded-[4px] text-left break-words hover:underline hover:underline-offset-3', className)}>
+    <button onClick={() => openSource(useStore.getState().chatId || '', url, source, quote)} title={url} className={cn('rounded-[4px] text-left break-words hover:underline hover:underline-offset-3', className)}>
       {children}
     </button>
   )
@@ -71,7 +71,7 @@ function Short({ list, name }: { list: WebSource[]; name(id: string): string }) 
       {list.map((s) => (
         <li key={s.key} className="flex min-w-0 items-start gap-2.5 py-1.5">
           <div className="min-w-0">
-            <Title url={s.url} className="line-clamp-1 text-[13px] text-ink">{titleOf(s, s.key)}</Title>
+            <Title url={s.url} source={s} className="line-clamp-1 text-[13px] text-ink">{titleOf(s, s.key)}</Title>
             <div className="truncate text-[11.5px] text-ink-3">{s.site} · {standingText(s, name)}</div>
           </div>
         </li>
@@ -85,12 +85,12 @@ function Reference({ cite, chatId, name, unnamed }: { cite: Numbered; chatId: st
   const unread = unreadOf(cite)
   const title = s?.title || (s ? titleOf(s, s.key) : cite.label)
   const note = about(s, cite.standing, unnamed, name)
-  const passage = cite.quote ? <Passage quote={cite.quote} by={name(s!.read!.by)} /> : note ? <p className="text-[12px] leading-[1.55] text-ink-3">{note}</p> : null
+  const passage = cite.quote ? <Passage quote={cite.quote} by={name(s!.read!.by)} doc={isDoc(cite.key)} /> : note ? <p className="text-[12px] leading-[1.55] text-ink-3">{note}</p> : null
   return (
     <li data-reference={cite.standing} className="grid grid-cols-[22px_minmax(0,1fr)] gap-x-2.5 border-t border-line py-4 first:border-t-0 @xl:grid-cols-[28px_minmax(0,1fr)] @xl:gap-x-3">
       <span className="pt-[1px] text-right text-[12.5px] font-semibold text-ink-3 tabular-nums">{cite.n}</span>
       <div className="min-w-0">
-        <Title url={s?.url || cite.url} className="text-[14px] leading-[1.4] font-semibold text-ink">{title}</Title>
+        <Title url={s?.url || cite.url} source={s} quote={cite.quote} className="text-[14px] leading-[1.4] font-semibold text-ink">{title}</Title>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-3">
           <span className="max-w-full truncate">{cite.site}</span>
           {s?.date && <span>· {s.date}</span>}
@@ -120,11 +120,11 @@ function Reference({ cite, chatId, name, unnamed }: { cite: Numbered; chatId: st
 
 function PageRow({ step, index }: { step: Step; index: ChatSources }) {
   const s = find(index, step.key!)
-  const url = s?.url || `https://${step.key!.split('~')[0]}`
+  const url = s?.url || (isDoc(step.key!) ? '' : `https://${step.key!.split('~')[0]}`)
   return (
     <li data-page={step.running ? 'reading' : step.failed ? 'failed' : 'read'} className="flex min-w-0 items-start gap-2.5 py-1.5">
       <div className="min-w-0 flex-1">
-        <Title url={url} className={cn('line-clamp-2 text-[13px] leading-[1.4]', step.failed ? 'text-ink-3' : 'text-ink')}>{titleOf(s, step.key!)}</Title>
+        <Title url={url} source={s} className={cn('line-clamp-2 text-[13px] leading-[1.4]', step.failed ? 'text-ink-3' : 'text-ink')}>{titleOf(s, step.key!)}</Title>
         <div className="truncate text-[11.5px] text-ink-3">{siteOfKey(s, step.key!)}</div>
       </div>
       {step.running ? (
@@ -151,7 +151,7 @@ function Board({ list, index, name, busy }: { list: Angle[]; index: ChatSources;
             <h3 className="line-clamp-2 text-[13.5px] leading-[1.4] font-semibold break-words text-ink">{heading}</h3>
             <div className="mt-0.5 text-[11.5px] text-ink-3">
               {name(a.by)}
-              {a.title ? (a.done || !busy ? ' · done' : ' · on it') : queries.length ? ' · searched the web' : ''}
+              {a.title ? (a.done || !busy ? ' · done' : ' · on it') : queries.length ? (a.searches.every((s) => s.docs) ? ' · searched your documents' : ' · searched the web') : ''}
               {searching && ' · searching now'}
             </div>
             {rest.length > 0 && (
@@ -213,7 +213,7 @@ export function SourcesView({ chatId }: { chatId: string }) {
   }, [chatId, loaded, version, running, answers])
 
   const name = useMemo(() => nameIn(chatId), [chatId])
-  const researched = all.filter((r) => r.researched || r.answer?.text.includes('http'))
+  const researched = all.filter((r) => r.researched || mayCite(r.answer?.text || ''))
   const from = wanted.current
   const request = researched.find((r) => r.id === picked) || (from ? all.find((r) => r.answer?.text === from) : undefined) || researched[researched.length - 1]
   const live = busy && !!request && request === all[all.length - 1] && request.researched
@@ -243,7 +243,7 @@ export function SourcesView({ chatId }: { chatId: string }) {
       <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-8 text-center" data-sources="none">
         <BookOpen className="size-5 text-ink-3" strokeWidth={1.6} />
         <p className="text-[13.5px] font-medium text-ink">{busy ? 'No pages yet' : 'No sources yet'}</p>
-        <p className="max-w-[320px] text-[12.5px] leading-[1.55] text-ink-3">{busy ? 'The team is at work. Searches and pages show here as they happen.' : 'When an agent searches the web or opens a page for this chat, you see it here, with who opened it and what it was used for.'}</p>
+        <p className="max-w-[320px] text-[12.5px] leading-[1.55] text-ink-3">{busy ? 'The team is at work. Searches and pages show here as they happen.' : 'When an agent searches the web, opens a page or reads a document for this chat, you see it here, with who opened it and what it was used for.'}</p>
       </div>
     )
   }

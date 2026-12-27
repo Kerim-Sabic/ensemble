@@ -129,6 +129,7 @@ const METHODS = [
   'makeFirstFolder',
   'fileDiff',
   'previewDeliverable',
+  'openDoc',
   'saveDeliverableCopy',
   'videoCapability',
   'clipSizes',

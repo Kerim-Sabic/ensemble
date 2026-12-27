@@ -191,6 +191,7 @@ import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
+import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import night10 from './night10'
 import decide10 from './decide10'
@@ -470,4 +471,8 @@ export const CHECKS: [string, Checks][] = [
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
+  ['folderask10 finds: PDF and Word and tables and talks and mails with the exact place', folderFinds],
+  ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
+  ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
+  ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
 ]

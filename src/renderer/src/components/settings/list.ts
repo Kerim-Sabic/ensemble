@@ -79,7 +79,7 @@ export const SETTINGS: readonly Setting[] = [
   ]),
   ...at('Team and usage', 'How the team works', [
     ['Quick replies', 'slow hi hello fast short chat effort progress light conversation small talk speed faster answers overthink simple questions snappy'],
-    ['Know my projects', 'wrong files code index search files map find context faster start project learn folder layout where things are'],
+    ['Know my projects', 'wrong files code index search files map find context faster start project learn folder layout where things are documents pdf word excel mail'],
     ['Notice when an agent goes in circles', 'loop looping stuck repeat same error failing test step back second look thing over and over endless'],
     ['Ask before work runs side by side', 'review parallel work swarm plan group approval tasks sign-ins branches worktrees at the same time who does what confirm before start together show me'],
     ['Agents one agent may start', 'subagents helpers depth nested fan out limit maximum helper creating more delegate how many'],
