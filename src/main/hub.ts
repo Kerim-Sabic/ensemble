@@ -10741,7 +10741,7 @@ ${task.brief}`.slice(0, 3000)
     asides: (chatId) => this.engine.jobOf(chatId)?.asides || [],
     aside: (chatId, aside) => this.engine.aside(chatId, aside),
     wake: (chatId, agentId, text) => this.engine.host.wake({ chatId, agentId }, text),
-    judge: (system, prompt) => this.askLight(system, prompt, {}),
+    judge: (system, prompt) => this.host.demo ? Promise.resolve('') : this.askLight(system, prompt, { model: 'sonnet', timeoutMs: 45_000 }),
   })
 
   private closing?: Promise<void>
