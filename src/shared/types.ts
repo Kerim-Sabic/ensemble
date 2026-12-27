@@ -385,10 +385,16 @@ export interface Chat {
   /** Whether other people were ever in it; it stays true after sharing stops. Absent: a chat from before this was kept, so nobody knows. */
   everShared?: boolean
   snippet?: string
+  /** "You decide": the app answers questions that can be changed later by itself, and lists what it chose. */
+  youDecide?: true
+  /** "You decide" was on in this chat and was taken back: the agents are told once more that they may ask. */
+  asksAgain?: true
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
   /** Set when the lead changed mid-chat. The new lead is caught up with its next message. */
-  handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[] } | null
+  handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[]; /** Leads before that one whose successor never got to answer, oldest first. */ also?: string[]; /** Nothing of it reached the new lead yet, so theirs is told too. */ again?: true } | null
+  /** The same, from when the new lead was told until its first reply is done: told again if the app ends in between (10.0). */
+  leadIn?: Chat['handoff']
   /** Set when a teammate took over as lead by itself because the lead ran out of usage. */
   cover?: Cover | null
   /**
@@ -429,6 +435,8 @@ export interface Chat {
   worktrees?: boolean
   /** How quickly the team's models answer in this chat. Absent: the providers' standard speed. */
   pace?: Pace
+  /** While work is under way: what is done and left, and what it waits for (src/main/standing.ts). Every screen reads this one. */
+  standing?: import('./standing').Standing
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
   /** What the app sent the lead back for by itself, and how that stands (src/main/repair.ts). */
@@ -743,6 +751,8 @@ export type Item =
   | (ItemBase & {
       kind: 'peer'
       from: string
+      /** Given to a reply that has not ended: a restart gives it again. */
+      awaitingReply?: boolean
       tag: 'message' | 'task' | 'result' | 'question'
       /** The person's messages its sender was at work on (Hub.causeOf). */
       cause?: string[]
@@ -792,6 +802,8 @@ export type Item =
       /** A one-shot review that can only be answered from the desktop social card. */
       social?: import('./social').SocialReview
       status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       /** Asked by the guard in a run nobody is watching: it covers this one call only, "always" is not offered, and it lapses at `expiresAt`. */
       unattended?: boolean
       expiresAt?: number
@@ -807,6 +819,8 @@ export type Item =
       url: string
       why?: string
       status: 'pending' | 'done' | 'skipped' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       cut?: AskCut
     })
   | (ItemBase & {
@@ -815,6 +829,8 @@ export type Item =
       questions: QuestionSpec[]
       parallel?: ParallelPreview
       status: 'pending' | 'answered' | 'expired'
+      /** Nobody answered, and the app did not wait: the choice that can be changed later, or left for the person. */
+      decided?: 'default' | 'set-aside'
       answers?: Record<string, string>
       cut?: AskCut
     })
@@ -940,6 +956,8 @@ export interface Task {
   waitingFor?: string
   /** `after` in plain words for the window, the same way. */
   afterFor?: string
+  /** Its end is on disk and its report not yet in the conversation of whoever gave it: told again after a crash (10.0). */
+  unsaid?: true
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean
   /** The user chose Leave it. Later update restarts must not offer this work again. */
@@ -1516,6 +1534,11 @@ export interface SendRequest {
   first?: true
   /** The person wants this ready in about so many minutes (Chat.timeBox). */
   readyIn?: number
+  /**
+   * What the person typed themselves, without what they pasted or the app added. Set only by a box they write in. It is
+   * the one thing that can switch "You decide" on or off by words (src/main/you-decide.ts).
+   */
+  typed?: string
 }
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
@@ -1677,6 +1700,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   resetLearning(): Promise<void>
   /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
   paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
+  /** Before a big job starts: who has room, and what happens when it runs out. In one line, or null. */
+  roomFor(chatId: string | null, leadId?: string | null): Promise<string | null>
   /** How many finished jobs the time estimates rest on. */
   paceKnown(): Promise<number>
 
@@ -1700,6 +1725,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   usageSpendHistory(action: 'read' | 'cancel'): Promise<import('./spend-types').SpendHistory>
   /** Puts another teammate in charge of a chat and catches them up. `retry` resends your last message to them. */
   setChatLead(id: string, accountId: string, retry?: boolean): Promise<Chat>
+  /** "You decide" for this chat (Chat.youDecide). */
+  setYouDecide(id: string, on: boolean): Promise<Chat>
   /** Takes back a message of yours that is waiting and has not started. False when it already started or is gone. */
   dequeue(chatId: string, accountId: string, itemId: string): Promise<boolean>
   /**
@@ -1732,6 +1759,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   roomLeave(chatId: string): Promise<void>
   /** Adds a note to the shared project memory. Returns a line saying what happened. */
   roomNote(chatId: string, title: string, body: string): Promise<string>
+  /** Two people on one project, carried by its Git remote (src/main/duo): every call goes through this one door. */
+  space<K extends keyof import('./duo').DuoCalls>(what: K, ...args: Parameters<import('./duo').DuoCalls[K]>): ReturnType<import('./duo').DuoCalls[K]>
   /** A chat's execution trace: what the team did, written down as it happened. Oldest first. */
   trace(chatId: string, q?: { agent?: string; since?: number; until?: number; limit?: number }): Promise<import('./trace').TraceRecord[]>
   /** What changed, what ran, what passed and what is still uncertain, for a reply, a task or the chat's goal. */

@@ -18,7 +18,8 @@ import { Running } from '../running/Running'
 import { NeedLine } from './Answer'
 import { goToAsk, useAsk, useAskPlace } from './asks'
 import { useChatThen } from './then'
-import { Alone, OneTime, planLine, Together } from './Status'
+import { useStanding } from '@/lib/standing'
+import { Alone, OneTime, Together } from './Status'
 import { wroteOf } from '@/lib/streams'
 import { hiddenOf, liveOf } from './feed'
 import { RestRow, Stage, Tile, useScene } from './AgentWindow'
@@ -121,8 +122,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
   const reply = useMemo(() => (run && !run.live ? replyOf(replyRows(rows, leadId, run.from, run.to), work.tasks, run.from, run.to) : null), [run, rows, leadId, work.tasks])
-  const leadKey = leadId ? agentKey(chatId, leadId) : ''
-  const plan = useLazyStore((s) => planLine(s.items[leadKey] ?? []), leadKey)
+  const { far, wait } = useStanding(chatId) || {}
   const result = useStore((s) => worthShowing(s.results[chatId], run ? run.from - 2000 : 0))
   const seenResult = useStage((s) => s.seen[chatId] || 0)
   const ready = at === null && offersResult('live', result, seenResult, beside) ? result : undefined
@@ -216,8 +216,10 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           ) : at === null ? (
             <>
               <span className="lv-doing-line">
-                {n > 1 ? (
-                  <Together names={working.map((a) => a.name)} step={plan.split('|')[2] || ''} />
+                {wait && wait.on !== 'person' ? (
+                  <span className="ld-what" title={wait.says} data-waits>{wait.says}</span>
+                ) : n > 1 ? (
+                  <Together names={working.map((a) => a.name)} step={far?.now || ''} />
                 ) : n === 1 && states[working[0].id] ? (
                   <Alone chatId={chatId} run={states[working[0].id]!} account={working[0]} />
                 ) : rests ? (

@@ -89,6 +89,8 @@ export default async function running10(c: Ctx): Promise<void> {
     same('running: "Go on without waiting" goes to its program', [await api.runningPass(chat.id, one[0]!.id), p(claude).asked], [{ ok: true, value: undefined }, ['aside k1']])
     p(claude).say({ type: 'tool-end', id: 'k1', output: 'Running in the background', isError: false })
     p(claude).say({ type: 'background', helpers: [], jobs: [{ id: 'j1', by: 'k1', type: 'local_bash', what: 'All the tests' }] })
+    hub.nowRunning['began'].set('k1', Date.now() - 11_000)
+    same('running: set aside, it stays in the list with the clock it had', (await list()).map((r) => [r.id, r.since <= Date.now() - 11_000]), [['own:j1', true]])
     aged('j1')
     same('running: it runs on behind the reply and holds nobody up', (await list()).map((r) => [r.id, r.waited, r.canPass, r.canStop]), [['own:j1', false, false, true]])
 

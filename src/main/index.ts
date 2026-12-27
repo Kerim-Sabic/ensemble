@@ -47,6 +47,7 @@ import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
 import { updaterSdk } from './lazy'
+import { DUO_CALLS, type DuoCalls } from '@shared/duo'
 import { roomShort, startUpdateChecks, type UpdateRoom } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
@@ -823,6 +824,7 @@ function registerIpc(): void {
     learning: () => hub.learning.list(),
     resetLearning: () => hub.resetLearning(),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
+    roomFor: (chatId: string | null, leadId?: string | null) => hub.roomFor(chatId, leadId),
     paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string, first?: string) => {
@@ -832,7 +834,12 @@ function registerIpc(): void {
     },
     openChatPart: (key: string) => parts.next(key),
     checkActivity: (chatId: string, accountId: string, includeSettled?: boolean) => hub.checkActivity(chatId, accountId, includeSettled === true),
-    updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
+    updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => {
+      const chat = hub.updateChat(id, patch)
+      // The person's own press in the window is the one thing that gives a running job more access.
+      if (patch.permission !== undefined) hub.engine.raised(chat.id)
+      return chat
+    },
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),
     usageLedger: async (days?: number) => hub.usageLedger(typeof days === 'number' ? days : 90),
@@ -855,7 +862,13 @@ function registerIpc(): void {
     },
     usageSpendHistory: async (action: 'read' | 'cancel') => hub.spend.history(action === 'cancel' ? 'cancel' : 'read'),
 
-    setChatLead: (id: string, accountId: string, retry?: boolean) => hub.setChatLead(id, accountId, !!retry),
+    setChatLead: async (id: string, accountId: string, retry?: boolean) => {
+      const chat = await hub.setChatLead(id, accountId, !!retry)
+      // Their own press: whoever they put in charge may work on the job that runs.
+      hub.engine.raised(chat.id, accountId)
+      return chat
+    },
+    setYouDecide: (id: string, on: boolean) => hub.setYouDecide(String(id), on === true),
     dequeue: async (chatId: string, accountId: string, itemId: string) => hub.takeBack(String(chatId), String(accountId), String(itemId)),
     sendNow: async (chatId: string, accountId: string, itemId: string, allowStop?: boolean) => hub.sendNow(String(chatId), String(accountId), String(itemId), allowStop === true),
     remoteInfo: async () => hub.remote.info(),
@@ -871,6 +884,12 @@ function registerIpc(): void {
     roomStop: async (chatId: string) => hub.rooms.stop(String(chatId)),
     roomLeave: async (chatId: string) => hub.rooms.leave(String(chatId)),
     roomNote: async (chatId: string, title: string, body: string) => hub.rooms.addNote(String(chatId), { title: String(title || ''), body: String(body || '') }),
+    space: async (what: string, ...args: unknown[]) => {
+      if (!DUO_CALLS.includes(what as never)) throw new Error('Unknown call.')
+      // A project that arrives goes beside the person's other projects, unless they chose a place.
+      if (what === 'join') args[1] = { into: TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents'), ...(args[1] as object) }
+      return (hub.duo.calls[what as keyof DuoCalls] as (...a: unknown[]) => Promise<unknown>)(...args)
+    },
     trace: (chatId: string, q?: Parameters<typeof hub.trace>[1]) => hub.trace(String(chatId), q),
     evidence: (chatId: string, ref: Parameters<typeof hub.evidence>[1]) => hub.evidence(String(chatId), ref),
     unattendedToday: () => hub.guard.today(),
@@ -1407,7 +1426,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       version: app.getVersion(),
       demo: DEMO,
       // Only to build against: the scripted team, asked for by hand.
-      engine: DEMO && process.env.ENSEMBLE_ENGINE === '1',
+      engine: process.env.ENSEMBLE_ENGINE !== '0',
+      outside: () => ({ ...(process.platform === 'win32' || process.platform === 'darwin' ? { battery: powerMonitor.isOnBatteryPower() } : {}), update: updateStatus?.state === 'ready' }),
       trial: TRIAL,
       mica: MICA,
       emit: send,

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { Attachment, WorkMode } from '@shared/types'
 import { taskProfile } from '@shared/taskfit'
-import { isTight, readsAsWork, tightWords, usualTip, usualWords, wordStep, worthSaying, type Guess, type PaceAsk } from '@shared/pace'
+import { isTight, readsAsWork, tightWords, usualTip, wordStep, worthSaying, type Guess, type PaceAsk } from '@shared/pace'
 import { api } from '@/lib/util'
-import { Tip } from '../../ui'
 
 /**
- * How long a message like the one in the box usually takes, once it reads as work. It is read a moment after the
+ * How long a message like the one in the box usually took, to say so when much less time was given for it (TightLine) and
+ * for nothing else: how long it will take cannot be known before (src/shared/standing.ts). It is read a moment after the
  * typing stops, here in the window: the app is asked with what kind of work it is, never with its words.
  */
 export function useUsual(o: { text: string; files: Attachment[]; way: WorkMode; readyIn: number | null; chatId: string | null; to?: string; cwd: string | null; /** A goal, a loop, or words for work already under way. */ off: boolean }): Guess | null {
@@ -33,17 +33,6 @@ export function useUsual(o: { text: string; files: Attachment[]; way: WorkMode; 
     }
   }, [key])
   return off ? null : guess
-}
-
-/** "Usually 6 to 12 min", beside the way of working. */
-export function UsualTime({ guess, readyIn }: { guess: Guess | null; readyIn: number | null }) {
-  // The time asked for is much shorter: that is said in a line of its own (TightLine).
-  if (!guess || isTight(guess, readyIn)) return null
-  return (
-    <Tip label={usualTip(guess)} side="top">
-      <span tabIndex={0} role="status" className="ml-1.5 min-w-0 shrink animate-fade-in truncate rounded-[4px] text-[12px] text-ink-3 tabular @max-[500px]:hidden">{usualWords(guess)}</span>
-    </Tip>
-  )
 }
 
 /** Said kindly, before it is sent, when much less time was given than such work takes. */

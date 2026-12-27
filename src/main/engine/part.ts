@@ -1,6 +1,8 @@
-import type { Job, JobCall, JobReply, Rights, RoomView, Run, RunCall, RunsCall, RunView } from '@shared/job'
+import type { Aside, Check, Job, JobCall, JobReply, Rights, RoomView, Run, RunCall, RunsCall, RunView } from '@shared/job'
+import type { Shape } from '@shared/shape'
+import type { TaskProfile } from '@shared/taskfit'
 import type { Evidence, EvidenceRef } from '@shared/trace'
-import type { Account, Chat, Item, PermissionDecision, Task } from '@shared/types'
+import type { Account, Chat, Item, PermissionDecision, QuestionSpec, Task } from '@shared/types'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, ToolGate, ToolOutput } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import type { createWorktree } from '../worktrees'
@@ -10,6 +12,37 @@ import type { createWorktree } from '../worktrees'
 
 /** Someone's agent in a chat. */
 export interface Who { chatId: string; agentId: string }
+
+/** Something an agent asks the person, still open. */
+export interface AskNow {
+  requestId: string; itemId: string; agentId: string; taskId?: string; kind: 'question' | 'permission' | 'signin'; what: string; questions?: QuestionSpec[]; at: number
+  /** 'plan': a plan to approve. 'post': what goes out in the person's name. 'parallel': how many work side by side. */
+  about?: 'plan' | 'post' | 'parallel'
+}
+
+/** What is going on in a chat at this moment, read from what is there. */
+export interface ChatNow {
+  /** An agent is at work, or about to be: not one that only waits for an answer. */
+  busy: boolean
+  asks: AskNow[]
+  /** Tasks that are running or lined up, and can go on: not those that wait for allowance or a provider. */
+  open: boolean
+  /** Something waits for allowance, or for a provider that does not answer. */
+  held: boolean
+  /** When the first account the chat may use refills. */
+  refill?: number
+  /** A command an agent started itself still runs. */
+  commands: boolean
+  /** What a check found missing is being put right. */
+  repairing: boolean
+  /** Work the last close cut short has not gone on. */
+  cut: boolean
+  /** The lead has something it was left and has not read, and nothing brings it to them by itself. */
+  unread: boolean
+  /** How the lead's last reply ended. */
+  last?: 'done' | 'interrupted' | 'error'
+  error?: string
+}
 
 /** What the engine can ask of the app. The hub gives it (hub.ts, "the engine"). */
 export interface EngineHost {
@@ -34,8 +67,6 @@ export interface EngineHost {
    * question is open, no command of an agent's own runs. null: something does.
    */
   idle(chat: Chat): Task[] | null
-  /** A word to the person outside the chat, as for finished work. */
-  tell?(chatId: string, title: string, body: string): void
   /** Whether the agent is in the middle of a reply. */
   busy(who: Who): boolean
 
@@ -65,7 +96,18 @@ export interface EngineHost {
   /** Starts what was lined up behind a finished task. Asks holdNext() again first. */
   next(chatId: string, taskId: string): void
   /** Sends a finished task back to its author, in their own copy. */
-  sendBack(chatId: string, taskId: string, what: string): Promise<{ ok: boolean; error?: string }>
+  sendBack(chatId: string, taskId: string, what: string, up?: boolean): Promise<{ ok: boolean; error?: string }>
+  /** The checks the app ran itself on a finished task's work say it holds, or that it does not. */
+  proven(task: Task, ok: boolean): void
+  /** Somebody as good as the task's owner with nothing to do. */
+  free(chat: Chat, task: Task): string | undefined
+  /** Gives a task that has not begun to somebody else, and says so. */
+  moveTo(task: Task, agentId: string): boolean
+  /**
+   * Brings files into the chat's folder by the app's own hand: a moment of the line of time, with a way back. `work`
+   * answers with the files it brought, as full paths, or null.
+   */
+  bringIn(chat: Chat, about: { task: string; agent: string }, work: () => Promise<string[] | null>): Promise<string[] | null>
   /** Writes a changed task down (its work copy, for example). */
   saveTask(task: Task): boolean
 
@@ -78,9 +120,39 @@ export interface EngineHost {
   /** Asked before anything big is written, and where temporary things go. */
   storage(): import('../storage/storage').Storage
   /** How long commands take in a project. */
-  times(): import('../command-times').CommandTimes
+  times(): import('../command-times').CommandTimes | null
   /** The chat's rows of an agent. */
   rows(who: Who): Item[]
+
+  // Going on, and the person who left (resume.ts).
+  now(chat: Chat): ChatNow
+  /** The access changed: the programs that run are told. */
+  relevel(chatId: string): void
+  /** The app's own "restart to update" ended it last time. */
+  updating(): boolean
+  /** The computer was started after this moment. */
+  bootedAfter(at: number): boolean
+  /** Picks up what the last close cut short of these tasks, and a goal. Words: it needs the person. */
+  resume(chatId: string, tasks: string[], pressed: boolean): Promise<string>
+  /** The lead goes on, with what it had not read yet. */
+  takeUp(chat: Chat): void
+  /** Timers that fell due while the computer slept. */
+  overdue(): void
+  /** What waits for allowance or a provider in a chat that was stopped is not sent any more. */
+  dropHeld(chatId: string): void
+  providerName(a: Account): string
+  /** Who else could lead, of another provider first. Only named: nothing is sent to them. */
+  other(chat: Chat): { id: string; name: string } | undefined
+  /** The person asked somebody else: they lead, and get the last request. Words: it was not possible. */
+  hand(chat: Chat, accountId: string): string | undefined
+  leaving(chat: Chat): Promise<Check[]>
+  /** The work is to be finished with nobody here: the lead is told, and sent back until it is. */
+  finish(chat: Chat, until: number | null, job: Job): void
+  /** Ends an open question with an answer of the app's own, marked as such. A plan is the only OK it may give. */
+  answer(ask: AskNow, answers: Record<string, string> | null, how: Aside['how'], note?: string): void
+  tell(chatId: string, title: string, body: string): void
+  /** The person answered what a goal had stopped for: it goes on, and these words go ahead of the answer. */
+  goalAnswered(chat: Chat): string
 }
 
 /** The hooks. Each is optional. Where something comes back, the first part with an answer decides. */
@@ -99,6 +171,8 @@ export interface EnginePart {
   /** The chat goes. Its jobs are stopped and still readable. */
   forget?(chatId: string): void
 
+  /** The job changed, and that is written down. */
+  jobChanged?(job: Job): void
   /** A task was made or changed, and that is written down. */
   task?(task: Task, job: Job | null): void
   /** A task is about to be put in front of its owner. True: not now; the part calls host.begin() later. */
@@ -122,6 +196,8 @@ export interface EnginePart {
    * answer does not count.
    */
   turnEnd?(session: AgentSession, pending: Pending, ev: TurnEnd, job: Job | null): boolean
+  /** A reply failed for no fault of the work. When it is tried again; until then the work is kept. */
+  failed?(session: AgentSession, pending: Pending, ev: TurnEnd, job: Job | null): { at: number; why: string } | undefined
   /** An agent's own shell is about to run a command. Words: it is turned away with them. */
   shell?(session: AgentSession, call: { command: string; background: boolean; timeoutMs?: number }): string | undefined
 
@@ -149,6 +225,8 @@ export interface RunsPart extends EnginePart {
   tail?(runId: string): string
   /** How many of a job's commands are not over. */
   open(jobId: string): number
+  /** A command ended, and its agent is still to hear so. */
+  owed?(jobId: string): boolean
   room(): RoomView
   /** Everything of a chat that is not over, for the window's list. */
   list(chatId: string): { run: RunView; held: boolean; why?: string; usual?: { mid: number; hi: number; atLeast?: boolean } }[]
@@ -161,8 +239,26 @@ export interface RunsPart extends EnginePart {
 
 /** Part C, one result. */
 export interface JoinPart extends EnginePart {
+  /** The commands that prove a joined state of this job. */
+  proofs(job: Job): string[]
   /** "Take it": puts the result on the person's branch. */
   take(job: Job): Promise<JobReply>
+}
+
+/** Who does what (lead.ts). */
+export interface LeadPart extends EnginePart {
+  /** The person asked for something: the shape it gets. */
+  asked(chat: Chat, text: string, read: TaskProfile, room: number): Shape
+  /** Somebody hands work on. Words: not now, and why. `after`: behind these tasks. */
+  give(chat: Chat, from: Account, work: { title: string; brief: string; to: string }, started?: boolean): { no?: string; after?: string[] }
+  /** The lead was told to spare its own allowance: this one may have the whole of it. */
+  spared(chatId: string, mate: string): void
+  /** Who has worked on these files in this chat. */
+  knows(chatId: string, text: string): string | undefined
+  /** The person writes while others are at work: a note on who has what, or nothing. */
+  underway(chat: Chat): string
+  /** What the app knows and the brief does not say. */
+  brief(task: Task, job: Job | null): string
 }
 
 /** Part D, proof. */
@@ -176,6 +272,21 @@ export interface ProofPart extends EnginePart {
 
 /** Part B's own: going on after a restart, and the person who left. */
 export interface AwayPart extends EnginePart {
+  /** The accounts have been looked at after the start. */
+  signedIn(): void
+  /** True: not yet. The job waits to go on after a restart, or the person can still say not now. */
+  holds(job: Job): boolean
+  /** The person wrote in the chat. */
+  spoke(chatId: string): void
+  /** A goal was set. */
+  goal(chat: Chat): void
+  /** An agent asks the person something. */
+  asked(chatId: string): void
+  /** The person allowed something from the list: the next request is shown to them, whatever the chat is set to. */
+  lets(chatId: string): boolean
+  check(chatId: string): Promise<Check[]>
+  pause(job: Job): Promise<JobReply>
+  askOther(job: Job): Promise<JobReply>
   handOver(job: Job, until: number | null): Promise<JobReply>
   handBack(job: Job): Promise<JobReply>
   resume(job: Job): Promise<JobReply>

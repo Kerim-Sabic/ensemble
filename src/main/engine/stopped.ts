@@ -47,7 +47,7 @@ export class Stopped implements EnginePart {
       if (now - at < pause.still) continue
       this.since.delete(job.id)
       const why = this.why(chat, open)
-      if (this.engine.jobs.go(job.id, 'paused', 'engine', { why }).ok) this.host.tell?.(chat.id, 'It stopped', why)
+      if (this.engine.jobs.go(job.id, 'paused', 'engine', { why }).ok) this.host.tell(chat.id, 'It stopped', why)
     }
   }
 

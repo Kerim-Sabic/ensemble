@@ -18,7 +18,9 @@ import { Tile } from './AgentWindow'
 import { AnswerCard } from './Answer'
 import { askLine, goToAsk, useAsk, useAskPlace } from './asks'
 import { useCardInView } from './inview'
-import { Alone, planLine, Together } from './Status'
+import { farShort, farWords, type Far } from '@shared/standing'
+import { useStanding } from '@/lib/standing'
+import { Alone, Together } from './Status'
 import { Clock, useQuiet } from './LoneLine'
 import { useAlone } from './lone'
 import { openWork } from './open'
@@ -56,11 +58,11 @@ function useHeld(on: boolean, ms: number): boolean {
   return on || (!!ms && held)
 }
 
-function Progress({ done, total, of, what }: { done: number; total: number; of: 'tasks' | 'steps'; what: string }) {
+function Progress({ far }: { far: Far }) {
   return (
-    <span className="ld-progress" title={what}>
-      <span className="ld-track" aria-hidden><i style={{ width: `${(100 * done) / Math.max(1, total)}%` }} /></span>
-      <span className="tabular">{done} of {total} {of}</span>
+    <span className="ld-progress" title={farWords(far)}>
+      <span className="ld-track" aria-hidden><i style={{ width: `${(100 * far.done) / far.total}%` }} /></span>
+      <span className="tabular">{farShort(far)}</span>
     </span>
   )
 }
@@ -75,7 +77,7 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
   const tasks = useStore((s) => s.tasks[chatId] ?? NO_TASKS)
   const leadKey = lead ? agentKey(chatId, lead.id) : ''
   const since = useStore((s) => requestStart(s.items[leadKey]))
-  const plan = useLazyStore((s) => planLine(s.items[leadKey] ?? NO_ITEMS), leadKey)
+  const { far, wait } = useStanding(chatId) || {}
   const queuedId = useStore((s) => (runs[0]?.queued ? (s.items[agentKey(chatId, runs[0].accountId)] || []).find((i) => i.kind === 'user' && i.queued)?.id : undefined))
   const setFocus = useStore((s) => s.setFocus)
   const work = useMemo(() => activityFor(tasks, since), [tasks, since])
@@ -104,8 +106,6 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
   const quiet = useQuiet(busy.length === 1 ? first : undefined)
   const taskOf = (r: AgentState): string | undefined => (r.taskId ? tasks.find((t) => t.id === r.taskId)?.title : undefined)
   const who = first && members[first.accountId]
-  const [done, total, step] = plan.split('|')
-  const steps = Number(total) || 0
   const begin = (work.visible.some((t) => t.status === 'running' || t.status === 'queued') || first?.accountId === lead?.id) && since ? since : first?.turnStartedAt
   const waiting = work.visible.find((t) => t.status === 'queued' || t.status === 'running')
   const many = shown.length > 1
@@ -137,6 +137,8 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
               {!card && <span className="ld-what" title={askLine(ask.item)}>{askLine(ask.item)}</span>}
               {ask.more > 0 && <span className="shrink-0">{ask.more} more waiting</span>}
             </>
+          ) : wait && wait.on !== 'person' ? (
+            <span className="ld-what" title={wait.says} data-waits>{wait.says}</span>
           ) : rest ? (
             <>
               <span className="ld-who">{members[rest.accountId]?.name || 'A teammate'}</span>
@@ -145,13 +147,13 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
           ) : !first ? (
             <span className="ld-what">{waiting ? taskLabel(waiting) : 'Nothing under way'}</span>
           ) : many ? (
-            <Together names={names} step={step || (work.issues ? work.headline : '')} />
+            <Together names={names} step={far?.now || (work.issues ? work.headline : '')} />
           ) : (
             <Alone chatId={chatId} run={first} account={who} task={taskOf(first)} />
           )}
         </div>
         {quiet && !ask && <span className="ld-quiet">{quiet}</span>}
-        {rest && !ask && <span className="ld-quiet">Goes on by itself</span>}
+        {rest && !ask && !wait && <span className="ld-quiet">Goes on by itself</span>}
         {ask && !card && (
           <button type="button" className="ld-act" onClick={() => goToAsk(chatId, ask)}>Show</button>
         )}
@@ -161,7 +163,7 @@ function Dock({ chatId, runs, rests, slim, asked }: { chatId: string; runs: Agen
           </button>
         )}
         {/* While someone waits for an answer, how far and how long can wait too. */}
-        {ask ? null : work.count > 1 ? <Progress of="tasks" done={work.done} total={work.count} what={`${work.summary} · tasks handed out`} /> : steps > 1 ? <Progress of="steps" done={Number(done) || 0} total={steps} what="Steps of the plan" /> : null}
+        {ask || !far ? null : <Progress far={far} />}
         {ask ? null : first && begin ? (
           <Clock chatId={chatId} runs={runs} begin={begin} />
         ) : rest?.waitsFor?.[0] ? (

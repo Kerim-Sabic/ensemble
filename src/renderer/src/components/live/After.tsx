@@ -7,8 +7,6 @@ import { accentVars, api, cn, duration } from '@/lib/util'
 import { outcomeOf } from '@/lib/outcome'
 import { within } from '@/lib/scene'
 import { ENDINGS, plainPaths, replyOf, replyRows } from '@/lib/stage'
-import { saidFor } from '@/lib/pace'
-import { estimateLine } from '@shared/pace'
 import { Orb, OrbStack } from '../Orb'
 import { Button, Tip } from '../ui'
 import { Markdown } from '../Markdown'
@@ -81,9 +79,6 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onA
   // The same word and the same time as the card under the answer.
   const reply = useMemo(() => replyOf(replyRows(rows, leadId, from, to), work.tasks, from, to), [rows, leadId, work.tasks, from, to])
   if (!run) return null
-  const estimated = run.live ? undefined : saidFor(chatId, run.from, run.to)
-  // Waiting for the person is no work, and was no part of what was estimated.
-  const waitedForYou = rests.reduce((ms, r) => ms + (/ for you$/.test(r.why || '') ? r.to - r.from : 0), 0)
   const files = out.files.slice(0, 8)
   const plus = out.files.reduce((n, f) => n + f.plus, 0)
   const minus = out.files.reduce((n, f) => n + f.minus, 0)
@@ -102,7 +97,6 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onA
             {run.live ? <>At work for <Since at={run.from} /></> : <>{ENDINGS[reply.ending]} <span className="tabular">{duration(reply.took)}</span></>}
           </h2>
           <p className="truncate">{run.title}</p>
-          {estimated && !run.live && reply.ending === 'done' && <p className="tabular">{estimateLine(estimated, Math.max(0, reply.took - waitedForYou))}</p>}
         </div>
         {out.answer && !run.live && !beside && (
           <Button size="sm" onClick={() => onAnswer(out.answer!.id)}>

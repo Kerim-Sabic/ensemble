@@ -153,7 +153,8 @@ export interface RuntimeHost {
    * `auto` is set when nobody was asked: at Full access the step was decided at once by a second
    * model (src/main/fullaccess.ts). A refusal's reason is then in `note`, written for the agent.
    */
-  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }>
+  /** `auto`: nobody was asked. `left`: turned down because the person wants no questions, and on their list. */
+  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean; left?: boolean }>
   askQuestion(questions: QuestionSpec[], signal: AbortSignal): Promise<Record<string, string> | null>
   /**
    * A foreground shell command is about to run and will be waited for `timeoutMs`. Words back hold it, once

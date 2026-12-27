@@ -45,10 +45,32 @@ function capableGpu(): Promise<boolean> {
   return gpuChecked
 }
 
+/**
+ * What has to be asked before the microphone opens: the first time, which model is downloaded, and once more when this
+ * computer can run a better one than it has. Null: nothing, the right one is here.
+ */
+export async function modelToAsk(): Promise<{ tier: VoiceTier; upgrade: boolean } | null> {
+  const want = await wantedTier()
+  const have = readyTier(localStorage.getItem(VOICE_READY_KEY))
+  return have === want ? null : { tier: want, upgrade: have === 'small' && want === 'large' }
+}
+
+/** Downloads the model the person said yes to. */
+export async function getModel(tier: VoiceTier, progress: (loaded: number, total: number) => void): Promise<void> {
+  if (tier === 'small') chooseModel('small')
+  const got = await loadVoice((loaded, total) => progress(loaded, Math.max(total, loaded)))
+  // The card could not run the large model: the small one is used, and the person is not asked again.
+  if (tier === 'large' && got.tier === 'small') chooseModel('small')
+}
+
+const MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || '')
+
 /** One plain line for each way voice can fail. The box is left as it was. */
 export const VOICE_ERRORS = {
   noMic: 'No microphone was found. Plug one in and try again.',
-  blocked: 'The microphone is blocked. Allow desktop apps to use it in Windows Settings, Privacy and security, Microphone.',
+  blocked: MAC
+    ? 'The microphone is blocked. Allow Ensemble to use it in System Settings, Privacy & Security, Microphone.'
+    : 'The microphone is blocked. Allow desktop apps to use it in Windows Settings, Privacy and security, Microphone.',
   busy: 'The microphone is in use by another app or could not be opened.',
   download: 'The speech model could not be downloaded. Check the internet connection and try again.',
   tampered: 'The downloaded speech runtime did not match the copy Ensemble expects, so voice was not started.',
@@ -173,10 +195,21 @@ export function loadVoice(progress?: (loaded: number, total: number) => void): P
 }
 
 /**
- * Turns 16 kHz mono audio into text. Gives up (and throws the worker away) when it takes far
- * longer than the audio itself, which is what a machine too slow for this looks like.
+ * Turns 16 kHz mono audio into text, one recording after the other: the model reads one at a time, and the last words
+ * said at a result may still be on their way when the message box has some too.
  */
-export async function transcribe(audio: Float32Array, language: string): Promise<Heard> {
+export function transcribe(audio: Float32Array, language: string): Promise<Heard> {
+  const mine = line.then(() => read(audio, language))
+  line = mine.catch(() => undefined)
+  return mine
+}
+let line: Promise<unknown> = Promise.resolve()
+
+/**
+ * Gives up (and throws the worker away) when it takes far longer than the audio itself, which is what a machine too
+ * slow for this looks like.
+ */
+async function read(audio: Float32Array, language: string): Promise<Heard> {
   await loadVoice()
   const w = theWorker()
   const id = ++seq
@@ -204,13 +237,59 @@ export interface Listening {
   cancel(): void
 }
 
-/** Opens the microphone. Levels (0 to 1) arrive as it listens; onQuiet fires after speech, then a pause. */
-export async function listen(opts: { onLevel(level: number): void; onQuiet(): void; onTooLong(): void }): Promise<Listening> {
+// One microphone in the whole app. Whoever opens it takes it over: the one before stops listening and keeps what was
+// said, in this window (the message box, pointing at a result) and in the quick window alike.
+const MICROPHONE = 'ensemble.microphone'
+let letGo: (() => void) | null = null
+let others: BroadcastChannel | null = null
+
+async function takeMicrophone(lost: () => void): Promise<() => void> {
+  letGo?.()
+  const mine = (): void => lost()
+  letGo = mine
+  let release: () => void = () => {}
+  const held = new Promise<void>((r) => { release = r })
+  const over = (): void => {
+    if (letGo === mine) letGo = null
+    release()
+  }
+  if (!navigator.locks || typeof BroadcastChannel === 'undefined') return over
+  if (!others) {
+    others = new BroadcastChannel(MICROPHONE)
+    others.onmessage = () => letGo?.()
+  }
+  others.postMessage('mine')
+  // The other window lets go as soon as it hears that. One that hangs does not keep the microphone from the person.
+  const ask = (how: LockOptions): Promise<void> => new Promise((got, no) => {
+    let had = false
+    navigator.locks.request(MICROPHONE, how, () => { had = true; got(); return held }).catch((e: unknown) => { no(e); if (had && letGo === mine) lost() })
+  })
+  try {
+    await ask({ signal: AbortSignal.timeout(1_500) })
+  } catch {
+    await ask({ steal: true }).catch(() => undefined)
+  }
+  return over
+}
+
+/** Alt+V belongs to the message box, except while the person points at a result: there it is the microphone of the pointing. */
+export const voiceKey = { pointing: false }
+
+/**
+ * Opens the microphone. Levels (0 to 1) arrive as it listens; onQuiet fires after speech, then a pause. onTooLong also
+ * says that the microphone was opened elsewhere. With onSound the sound is handed over as it comes in, and listening
+ * goes on through every pause until it is ended.
+ */
+export async function listen(opts: { onLevel(level: number): void; onQuiet(): void; onTooLong(): void; onSound?(d: Float32Array): void }): Promise<Listening> {
   if (!navigator.mediaDevices?.getUserMedia) throw new VoiceError(VOICE_ERRORS.noMic)
   let stream: MediaStream
+  let early = false
+  let open = false
+  const release = await takeMicrophone(() => { if (open) opts.onTooLong(); else early = true })
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
   } catch (e) {
+    release()
     const name = (e as DOMException)?.name
     if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') throw new VoiceError(VOICE_ERRORS.noMic)
     if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') throw new VoiceError(VOICE_ERRORS.blocked)
@@ -230,7 +309,8 @@ export async function listen(opts: { onLevel(level: number): void; onQuiet(): vo
   proc.onaudioprocess = (e) => {
     if (closed) return
     const d = e.inputBuffer.getChannelData(0)
-    chunks.push(new Float32Array(d))
+    if (opts.onSound) opts.onSound(new Float32Array(d))
+    else chunks.push(new Float32Array(d))
     let sum = 0
     for (let i = 0; i < d.length; i++) sum += d[i] * d[i]
     const rms = Math.sqrt(sum / d.length)
@@ -244,6 +324,7 @@ export async function listen(opts: { onLevel(level: number): void; onQuiet(): vo
       quietFor = 0
     } else quietFor += secs
     opts.onLevel(Math.min(1, rms * 9))
+    if (opts.onSound) return
     if (heard && quietFor > 1.4) opts.onQuiet()
     else if (!heard && total > 10) opts.onQuiet()
     if (total > 120) opts.onTooLong()
@@ -261,7 +342,13 @@ export async function listen(opts: { onLevel(level: number): void; onQuiet(): vo
     }
     for (const t of stream.getTracks()) t.stop()
     void ctx.close().catch(() => {})
+    release()
   }
+  // Pulled out while it listens.
+  if (opts.onSound) for (const t of stream.getTracks()) t.addEventListener('ended', () => !closed && opts.onTooLong())
+  open = true
+  // Opened elsewhere while this one was still opening.
+  if (early) setTimeout(() => !closed && opts.onTooLong(), 0)
   return {
     finish() {
       close()

@@ -1,3 +1,4 @@
+import { OWN_CHOICE } from '@shared/decide'
 import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
@@ -13,6 +14,7 @@ import { clockTime } from '@shared/timebox'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
 import { agentKey, useStore } from '@/store'
+import { useStanding } from '@/lib/standing'
 import { accentVars, api, baseName, cn, duration, runLabel } from '@/lib/util'
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
@@ -111,6 +113,9 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
   }
   const scope = requestScope(item.scope)
   const waiting = item.queued || item.unsent
+  // Why it lies there, when it is not a reply under way that it waits for.
+  const wait = useStanding(chatId || '')?.wait
+  const held = item.queued && wait && wait.on !== 'person' ? wait.says : ''
   const movable = useCanMove(item, chatId, accountId)
   const setModal = useStore((s) => s.setModal)
   if (item.moved) return <MovedRow item={item} />
@@ -165,7 +170,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
       {waiting && (
         <div className="mt-1 flex max-w-[82%] flex-wrap items-center justify-end gap-1 text-[11.5px] text-ink-3" data-waiting={item.unsent ? 'unsent' : 'queued'}>
           {item.unsent ? <CircleAlert className="size-3 text-warn" /> : <Clock className="size-3" />}
-          {item.unsent ? `Not sent: the work was stopped before ${name} read this` : 'Waiting for the current reply to finish'}
+          {item.unsent ? `Not sent: the work was stopped before ${name} read this` : held || 'Waiting for the current reply to finish'}
           {chatId && accountId && (
             <>
               <span className="text-ink-4">·</span>
@@ -800,7 +805,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
       <div className="my-1.5 flex items-center gap-2 text-[13px] text-ink-2">
         {always ? <Check className="size-[15px] shrink-0 text-ok" strokeWidth={2.25} /> : <X className="size-[15px] shrink-0 text-ink-3" strokeWidth={2.25} />}
         <span className="min-w-0 truncate">
-          {always ? (browserChat ? 'You always allow' : 'You chose to always allow this') : 'You declined'}
+          {always ? (browserChat ? 'You always allow' : 'You chose to always allow this') : item.decided ? 'Left for you' : 'You declined'}
           <span className="ml-1.5 text-ink-3">{what}</span>
         </span>
       </div>
@@ -863,7 +868,7 @@ export const SignInCard = memo(function SignInCard({ item, chatId, accountId }: 
     return (
       <div className="my-1.5 flex items-center gap-2 text-[12.5px] text-ink-3">
         <KeyRound className="size-[15px] shrink-0" strokeWidth={1.75} />
-        {item.status === 'done' ? `You signed in to ${item.site}` : item.status === 'skipped' ? `You skipped signing in to ${item.site}` : `The request to sign in to ${item.site} ended`}
+        {item.status === 'done' ? `You signed in to ${item.site}` : item.status === 'skipped' ? (item.decided ? `Signing in to ${item.site} was left for you` : `You skipped signing in to ${item.site}`) : `The request to sign in to ${item.site} ended`}
       </div>
     )
   }
@@ -965,7 +970,8 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
         {item.status === 'answered' && item.answers ? (
           Object.entries(item.answers).map(([q, a]) => (
             <div key={q} className="py-0.5">
-              <span className="text-ink-3">{q}</span> <span className="ml-1 font-medium">{a}</span>
+              <span className="text-ink-3">{q}</span> <span className="ml-1 font-medium">{item.decided === 'set-aside' ? 'Left for you' : a === OWN_CHOICE ? 'Left to the team' : a}</span>
+              {item.decided === 'default' && a !== OWN_CHOICE && <span className="text-ink-3"> · chosen for you</span>}
             </div>
           ))
         ) : (
@@ -1238,6 +1244,9 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
   const [busy, setBusy] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
   const said = friendlyError(item.level === 'error' ? item.text : undefined)
+  // It goes on by itself in a moment, and the line over the message box says so with the same choice.
+  const goesOn = useStore((s) => item.action?.kind === 'resume' && s.jobs[chatId]?.waiting?.on === 'start')
+  if (goesOn && item.action?.kind === 'resume' && !item.action.done && !item.action.asks) return null
   if (item.action?.kind === 'resume') {
     // The app closed in the middle of work. One click puts everyone back on what they were doing.
     const open = !item.action.done

@@ -435,7 +435,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       b.append(el('span', `dot${c.working ? ' work' : ''}`))
       const main = el('span', 'main')
       main.append(el('div', 'title', c.title))
-      if (c.line || c.snippet) main.append(el('div', 'snip', c.working && c.line ? c.line : flat(c.snippet)))
+      if (c.line || c.snippet) main.append(el('div', 'snip', (c.working || c.waits) && c.line ? c.line : flat(c.snippet)))
       const meta = el('div', 'meta')
       if (c.needs) meta.append(el('span', 'tag warn', c.needs === 1 ? 'Needs your answer' : `${c.needs} need your answer`))
       if (c.cut) meta.append(el('span', 'tag warn', 'Cut short'))
@@ -627,7 +627,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
     $('chat-title').textContent = c.title
     $('chat-sub').textContent = c.goal ? `Goal: ${c.goal.line}` : c.folder
     $('chat-dot').className = `dot${c.working ? ' work' : ''}`
-    $('status').textContent = c.working ? c.line || 'Working' : ''
+    $('status').textContent = c.working || c.waits ? c.line || 'Working' : ''
     $('stop').hidden = !c.working
     $('text').placeholder = c.working ? 'Steer the lead while it works' : 'Message the lead'
     const cut = $('cut')

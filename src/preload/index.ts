@@ -74,6 +74,7 @@ const METHODS = [
   'browserForget',
   'resetLearning',
   'paceFor',
+  'roomFor',
   'paceKnown',
   'openChat',
   'openChatPart',
@@ -89,6 +90,7 @@ const METHODS = [
   'usageSpendHistory',
 
   'setChatLead',
+  'setYouDecide',
   'dequeue',
   'sendNow',
   'remoteInfo',
@@ -104,6 +106,7 @@ const METHODS = [
   'roomStop',
   'roomLeave',
   'roomNote',
+  'space',
   'trace',
   'evidence',
   'tracePath',
