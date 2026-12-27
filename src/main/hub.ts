@@ -4640,7 +4640,7 @@ ${task.brief}`.slice(0, 3000)
       const shape = this.engine.shape(chat, text, fit, hands ? Math.max(this.spawnRoom(chat, account), this.teamOf(chat).filter((a) => !a.spawned).length - 1) : 0)
       const auto = autoNote(fit, { route: shape && routeOf(shape, taskRoute(fit, { hands })), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
-      body = auto.note + body
+      body = this.engine.underway(chat) + auto.note + body
     }
     // A small follow-up goes without the team's notes: one line that it needs none.
     else if (followUp) body = LIGHT_NOTE + body

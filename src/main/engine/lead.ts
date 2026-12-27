@@ -14,7 +14,7 @@ import type { LeadPart } from './part'
 /** The person says themselves that more than one is to work on it. */
 const HANDS = /\b(?:agents|sub-?agents|helpers|team ?mates?|the (?:whole )?team|everyone|everybody|all of you|in parallel|side by side|split (?:it|this|the work)|delegate|hand (?:it|this|parts?) (?:out|over|to)|tim(?:u|om)?|agente|agenata|das team|parallel)\b/i
 /** A sentence that only points at a file, or rules it out. */
-const ONLY_LOOK = /\b(?:do(?:n['’]?t| not)|never|without|leave|see|read|look(?:ing)? (?:at|in)|like (?:in|the)|as in|from|uses?|calls?|imports?|reference|example|pattern|belongs? to|owned by|is (?:for|with)|others?)\b/i
+const ONLY_LOOK = /\b(?:do(?:n['’]?t| not)|never|without|leave|see|read|look(?:ing)? (?:at|in)|like (?:in|the)|as in|from|uses|calls|imports|reference|example|pattern|belongs? to|owned by|is (?:for|with)|others?)\b|(?:^|[,;:-]\s*)(?:use|call|import)\b/i
 
 /** The files a brief says are to be changed. */
 export function owns(text: string): string[] {
@@ -25,6 +25,8 @@ export function owns(text: string): string[] {
 
 const cut = (s: string, n: number): string => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t }
 const few = (files: string[], n = 6): string => files.length > n ? `${files.slice(0, n).join(', ')} and ${files.length - n} more` : files.join(', ')
+/** “Yes, do it”, “weiter”, “nastavi”: goes on with what was asked before it. */
+const GO_ON = /^\W*(?:(?:yes|yep|yeah|ok(?:ay)?|sure|fine|good|great|perfect|please|go|continue|carry on|proceed|start|do (?:it|that|so)|sounds good|ja|gut|genau|weiter|mach|los|passt|da|mo[zž]e[sš]?|nastavi|kreni|dobro|uredu|u redu|super|va|oui|si|s[ií]|dale)\b[\s,.!]*)+/i
 /** Two briefs that say the same: this share of their words in common. */
 const TWICE = 0.8
 
@@ -38,6 +40,9 @@ export class Lead implements LeadPart {
   shapeNow(chatId: string): Shape | null { return this.now.get(chatId)?.shape ?? null }
 
   asked(chat: Chat, text: string, read: TaskProfile, room: number): Shape {
+    const last = this.now.get(chat.id)
+    const words = text.trim().split(/\s+/)
+    if (last && words.length <= 10 && GO_ON.test(text) && text.replace(GO_ON, '').trim().split(/\s+/).length <= 5) return last.shape
     const shape = shapeOf(text, { room }, read)
     const mates = [...new Set(this.engine.jobOf(chat.id)?.rights.accounts || [])].map((id) => this.engine.host.account(id)?.name).filter((n): n is string => !!n && n.length > 2)
     const hands = HANDS.test(text) || mates.some((n) => new RegExp(`(?:^|\\W)@?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\W|$)`, 'i').test(text))
@@ -119,6 +124,17 @@ export class Lead implements LeadPart {
       if (shared(mine, files?.length ? files : owns(`${t.title}\n${t.brief}`)).length * 2 >= mine.length) return t.to
     }
     return undefined
+  }
+
+  /** The person adds something while others are at work: who has what, so that only the part it touches changes. */
+  underway(chat: Chat): string {
+    const open = this.engine.host.tasks(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
+    if (!open.length) return ''
+    const list = open.slice(0, 8).map((t) => {
+      const files = owns(`${t.title}\n${t.brief}`)
+      return `${t.id} “${cut(t.title, 60)}” with ${this.engine.host.account(t.to)?.name || 'a teammate'}${files.length ? ` (${few(files, 3)})` : ''}`
+    })
+    return `<note from="Ensemble">\nStill at work: ${list.join('; ')}${open.length > 8 ? `; and ${open.length - 8} more` : ''}. If what the person says now changes one of these, tell only that one with message, or call it off with cancel_task if it is not needed any more. The others go on as they are.\n</note>\n\n`
   }
 
   // ───────────── what a brief does not say ─────────────

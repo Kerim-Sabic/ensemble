@@ -223,6 +223,8 @@ export interface LeadPart extends EnginePart {
   spared(chatId: string, mate: string): void
   /** Who has worked on these files in this chat. */
   knows(chatId: string, text: string): string | undefined
+  /** The person writes while others are at work: a note on who has what, or nothing. */
+  underway(chat: Chat): string
   /** What the app knows and the brief does not say. */
   brief(task: Task, job: Job | null): string
 }

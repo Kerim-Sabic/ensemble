@@ -257,6 +257,8 @@ export class Engine {
   /** Who in the chat has worked on the files these words name. */
   knows(chatId: string, text: string): string | undefined { return this.on && !this.closed ? this.lead?.knows(chatId, text) : undefined }
 
+  underway(chat: Chat): string { return (this.on && !this.closed && this.lead?.underway(chat)) || '' }
+
   /** What goes with a brief: what the app knows and its writer did not say. */
   brief(task: Task): string {
     if (!this.on || this.closed) return ''

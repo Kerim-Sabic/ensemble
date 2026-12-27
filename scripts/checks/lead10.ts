@@ -12,6 +12,7 @@ import type { RunsPart } from '../../src/main/engine/part'
 import type { AgentRuntime, RuntimeHost } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
 import { filesIn, shapeOf, shared } from '../../src/shared/shape'
+import { taskProfile } from '../../src/shared/taskfit'
 import type { Account, Chat, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 import { FRESH } from './lead10-fresh'
@@ -184,6 +185,14 @@ async function through(c: Ctx): Promise<void> {
   check('lead: a brief brings the person’s own words and who is at work on what', told.includes('The person\'s own words: “') && /At work at the same time, leave these to them: “Build the cart” has src\/cart\.ts/.test(told), told.slice(-900))
   const first3 = heard.get(`${files.chat.id}:${list()[0].to}`) || ''
   check('lead: it stays short, and reaches the agent with its task', told.length < 1500 && /<task id="t1"[^]*what it knows of this:[^]*own words/.test(first3), `${told.length} ${first3.slice(-600)}`)
+
+  // The person adds something: the lead sees who has what. A “yes” goes on with what was asked before it.
+  const more = await open(REQUESTS[20].text)
+  more.give({ title: 'The import', brief: 'Build the import in src/import.ts.' })
+  const before = hub.engine.shape(more.chat, 'Ja, mach das bitte.', taskProfile('Ja, mach das bitte.'), 6)
+  const note = hub.engine.underway(more.chat)
+  same('lead: a yes keeps the shape of what it says yes to, a new request gets its own', [before?.kind, hub.engine.shape(more.chat, REQUESTS[2].text, taskProfile(REQUESTS[2].text), 6)?.kind], ['split', 'alone'])
+  check('lead: what is under way goes with the person’s next words, so only the part it touches changes', /Still at work: t1 “The import” with .+ \(src\/import\.ts\)\. If what the person says now changes one of these, tell only that one/.test(note) && note.length < 500, note)
 
   // What was proven decides, not what was said.
   const praise = new Learning(path.join(root, 'praise'), Date.now, PROVEN_POLICY)
