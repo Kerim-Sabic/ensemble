@@ -171,8 +171,8 @@ export interface RuntimeHost {
   shell?(call: { command: string; background: boolean; timeoutMs?: number }): string | undefined
   /** Asked before a command, a file change or a connector's tool, at every access level (src/main/safe/guard.ts). */
   before?(call: BeforeCall): Promise<BeforeAnswer>
-  /** A file was changed. Words for the agent about it (the tests that cover it), or nothing. */
-  edited?(file: string): Promise<string>
+  /** Steps of its own program are done. Words for the agent about them, or '' (src/main/after-step.ts). */
+  after?(calls: import('../after-step').AfterCall[], signal?: AbortSignal): Promise<string>
 }
 
 /** What a tool hands back: words, and sometimes pictures for the model to look at. */

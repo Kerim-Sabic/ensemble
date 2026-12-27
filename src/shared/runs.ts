@@ -60,11 +60,13 @@ export function standing(r: Run, now = Date.now(), why?: string): string {
   }
 }
 
-export interface Said { run: Run; tail: string; file?: string; why?: string }
+/** Ends the words about a check that failed among others and passes alone (src/main/tests). */
+export const NOW_AND_THEN = 'It fails now and then; nothing in this work has to be repaired for it.'
+export interface Said { run: Run; tail: string; file?: string; why?: string; /** What the app adds (src/main/after-step.ts). */ words?: string }
 
 /** One command and what it said, as an agent reads it. */
-export function report({ run, tail, file, why }: Said): string {
-  return `<command id="${run.id}" state="${run.state}">\n${untagged(run.what)}: ${standing(run, Date.now(), why)}\n$ ${untagged(run.command.length > 400 ? `${run.command.slice(0, 400)}…` : run.command)}\n${tail ? `\n${untagged(tail)}\n` : run.state === 'queued' ? '' : '(It printed nothing.)\n'}${tail.startsWith('…') && file ? `\nMore of its output: ${file}\n` : ''}</command>`
+export function report({ run, tail, file, why, words }: Said): string {
+  return `<command id="${run.id}" state="${run.state}">\n${untagged(run.what)}: ${standing(run, Date.now(), why)}\n$ ${untagged(run.command.length > 400 ? `${run.command.slice(0, 400)}…` : run.command)}\n${tail ? `\n${untagged(tail)}\n` : run.state === 'queued' ? '' : '(It printed nothing.)\n'}${tail.startsWith('…') && file ? `\nMore of its output: ${file}\n` : ''}</command>${words ? `\n${words}` : ''}`
 }
 
 /** What wakes an agent when its commands are over. */

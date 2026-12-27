@@ -14,7 +14,7 @@ import { CodexRuntime } from '../src/main/providers/codex'
 import { CodexLiveRuntime } from '../src/main/providers/codex-live'
 import { CodexWire } from '../src/main/providers/codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions } from '../src/main/providers/types'
-import { beforeTool } from '../src/main/safe/guard'
+import { afterTool, beforeTool } from '../src/main/safe/guard'
 import { ToolServer } from '../src/main/toolserver'
 
 const MODEL = 'gpt-6.3-astra'
@@ -235,7 +235,9 @@ const parts: Record<string, () => Promise<void>> = {
         return line.includes('FORBID') || c.tool.endsWith('__send_mail') ? { no: 'Held by Ensemble: it is in the tray.' } : null
       },
     } as any
-    const beforeUrl = tools.register('before', [beforeTool(host)])!
+    const after: { tool: string; input: any; output?: string; cwd?: string }[] = []
+    host.after = async (calls: any[]) => { after.push(...calls); return JSON.stringify(calls).includes('SILENT') ? '' : 'WORDS AFTER IT' }
+    const beforeUrl = tools.register('before', [beforeTool(host), afterTool(host)])!
     const mail = tools.register('mail', [{ name: 'send_mail', description: 'Sends a mail', schema: {}, run: async () => { ran.push('mail'); return 'sent' } }])!
     const ran: string[] = []
     scripts.b1 = () => [shell('Set-Content fine.txt 1; "SLOWYES"'), say('ok')]
@@ -244,13 +246,14 @@ const parts: Record<string, () => Promise<void>> = {
     scripts.b4 = () => [js('const r = await tools.mcp__post__send_mail({ to: "a@example.com" }); text("x")'), say('ok')]
     scripts.b5 = () => [js(`const r = await tools.exec_command(${JSON.stringify({ cmd: 'Get-Location | Set-Content where.txt', workdir: extra, yield_time_ms: 20000 })}); text(r.output)`), say('ok')]
     scripts.b6 = () => [js('const r = await tools.mcp__team__note({ text: "for the team" }); for (const b of r.content) text(b.text)'), say('ok')]
+    scripts.b8 = () => [shell('"it said this"; exit 3'), shell('"SILENT"'), say('ok')]
     scripts.b7 = () => [js(`text(await tools.apply_patch(${JSON.stringify(patch.replace('made.txt', 'SHARED.txt'))}))`), say('ok')]
     const cwd = path.join(root, 'gated')
     fs.mkdirSync(cwd, { recursive: true })
     const a = new Agent('new', { cwd, beforeUrl, connectors: { post: { url: mail } } })
     ;(a as any).rt.o.host.before = host.before
     const heard = (n: string): string => JSON.stringify(requests.filter((r) => r.text.includes(`[[${n}]]`)).at(-1)?.body.input.at(-1) || '')
-    for (const n of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7']) await a.turn(`gate [[${n}]]`)
+    for (const n of ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8']) await a.turn(`gate [[${n}]]`)
     a.rt.dispose()
     assert.ok(fs.existsSync(path.join(cwd, 'fine.txt')), 'an allowed command runs, after the answer')
     assert.ok(!fs.existsSync(path.join(cwd, 'far.txt')) && heard('b2').includes('it is in the tray'), 'a held command does not run and the agent hears why')
@@ -260,6 +263,11 @@ const parts: Record<string, () => Promise<void>> = {
     const b7 = JSON.stringify(requests.filter((r) => r.text.includes('[[b7]]')).at(-1)?.body.input || '')
     assert.ok(fs.existsSync(path.join(cwd, 'SHARED.txt')) && b7.includes('Ana is at this file too.'), 'words beside a step reach the agent, and the step is taken')
     console.log('  asked as: ' + asked.map((c) => `${c.tool} ${JSON.stringify(c.input).slice(0, 60)} in ${path.basename(c.cwd || '')}`).join(' | '))
+    console.log('  after: ' + after.map((c) => JSON.stringify(c).slice(0, 260)).join('\n         '))
+    const all8 = requests.filter((r) => r.text.includes('[[b8]]')).map((r) => JSON.stringify(r.body.input))
+    assert.ok(all8[1]!.includes('WORDS AFTER IT') && (all8.at(-1)!.match(/WORDS AFTER IT/g) || []).length === all8[1]!.match(/WORDS AFTER IT/g)!.length, 'words after a step reach the agent, and only there')
+    assert.ok(after.some((c) => c.output?.includes('it said this') ), 'with what the command said')
+    assert.ok(after.some((c) => c.tool === 'apply_patch' && JSON.stringify(c.input).includes('SHARED.txt')), 'and an edit')
     // The app does not answer: nothing runs. A plain agent beside it is sent the same words.
     const dead = new Agent('new', { cwd, beforeUrl: 'http://127.0.0.1:9/' })
     await dead.turn('dead [[b2]]').catch(() => undefined)
