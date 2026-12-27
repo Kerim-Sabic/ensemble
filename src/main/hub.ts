@@ -10249,6 +10249,10 @@ ${task.brief}`.slice(0, 3000)
           const reader = this.accounts.get(t.from)
           if (reader && !this.session(chat, reader).items.some((i) => i.kind === 'peer' && i.tag === 'result' && i.taskId === t.id)) this.reportBack(t)
         }
+        // The list of who was at work is saved a moment later than what they were given: a reply with no end counts too.
+        this.openChat(chatId)
+        const left = this.sessionsOf(chatId).filter((x) => x.unfinished && !x.busy).map((x) => x.account.id)
+        if (left.some((a) => !chat.recovery?.agents.includes(a))) chat.recovery = { at: chat.recovery?.at ?? chat.updatedAt, tasks: chat.recovery?.tasks || [], agents: [...new Set([...(chat.recovery?.agents || []), ...left])] }
         if (chat.recovery) {
           const mine = chat.recovery.tasks.filter((t) => tasks.includes(t))
           const locked = this.tasksOf(chatId).some((t) => t.handoff && t.status === 'interrupted' && !t.recoveryDismissed)

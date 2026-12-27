@@ -280,7 +280,11 @@ class Script implements AgentRuntime {
       const open = tasks.some((t) => t.title === title && (t.status === 'running' || t.status === 'queued' || t.status === 'interrupted'))
       if (known(title) || open || !after.every(known) || (tasks.some((t) => t.title === title && t.status === 'done'))) continue
       const to = hub.accounts.accounts.filter((a) => a.enabled && a.id !== s.account.id && n.allowed.has(a.id))
-      hub['assign'](n.chat, s.account, { to: to[Math.floor(n.rand() * to.length)].name, title, brief: `${title} for the shop.`, worktree: false })
+      const first = Math.floor(n.rand() * to.length)
+      const has = (): boolean => hub.tasksOf(n.chat.id).some((t) => t.title === title && t.status !== 'cancelled' && t.status !== 'failed')
+      // Refused for one that is out: the next is asked, and with nobody left the lead does it, as the app tells it to.
+      for (let k = 0; k < to.length && !has(); k++) hub['assign'](n.chat, s.account, { to: to[(first + k) % to.length].name, title, brief: `${title} for the shop.`, worktree: false })
+      if (!has()) { n.steps.set(title, STEPS); n.read.set(title, 1); n.tell(`   ${s.account.name} does “${title}” itself`) }
     }
     if (!PLAN.every(([t]) => known(t))) return done('The team is on it.')
     if (n.asked && n.asked !== -1) n.asked = -1
@@ -336,7 +340,11 @@ async function night(seed: number, loud: boolean): Promise<Night> {
     }
   }
   // Nothing more happens to it: it ends, or says what it waits for.
-  await until(() => n.stopped || job()?.state === 'ready' || job()?.state === 'paused' || job()?.waiting?.on === 'person', 30 * HOUR)
+  // As long as something is done it is not stuck, only slow: many of these run beside each other.
+  for (let did = -1; did !== n.total();) {
+    did = n.total()
+    if (await until(() => n.stopped || job()?.state === 'ready' || job()?.state === 'paused' || job()?.waiting?.on === 'person', 30 * HOUR)) break
+  }
   if (n.stopped) await sleep(3 * HOUR)
   // Who left is given two minutes to answer after all; then the default is taken and the work goes on.
   if (n.handed) await until(() => job()?.waiting?.on !== 'person', HOUR)
