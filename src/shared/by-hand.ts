@@ -412,12 +412,15 @@ function wordLessons(d: Diff, before: string, after: string, tongue: { key: stri
   for (const [, p] of put) if (!has(before, p.text)) lessons.push({ slot: p.money === p.n ? 'after-amount' : `with:${p.text.toLowerCase()}`, title: p.money === p.n ? `Amounts with ${quote(p.text)}` : `With ${quote(p.text)}`, body: p.money === p.n ? `${quote(p.text)} stands after every amount.` : `${quote(p.text)} belongs in it.`, plain: p.money === p.n && p.n >= 2, scope: 'project' })
   // Sie or du.
   if (tongue?.key === 'de') {
-    const theirs = /\b(?:sie|ihnen|ihr\w*|du|dir|dich|dein\w*)\b/i
+    const theirs = /\b(?:sie|ihnen|ihr\w*|du|dir|dich|dein\w*|euch|euer|eure\w*)\b/i
     for (let i = lessons.length - 1; i >= 0; i--) if (lessons[i].slot.startsWith('word:') && theirs.test(lessons[i].title)) lessons.splice(i, 1)
     const formal = (t: string): number => (t.match(/(?<![.!?]\s)\b(?:Sie|Ihnen|Ihr|Ihre[nmrs]?)\b/g) || []).length
     const close = (t: string): number => (t.match(/\b(?:du|dir|dich|dein(?:e[nmrs]?)?)\b/gi) || []).length
     const [f0, f1, c0, c1] = [formal(before), formal(after), close(before), close(after)]
     if (f0 >= 2 && !f1 && !c0 && c1 >= 2) lessons.push({ slot: 'address:de', title: 'Du, nicht Sie', body: 'In German, readers are addressed with “du”, not with “Sie”.', plain: true, scope: 'project' })
+    // Several readers: "ihr" alone may be "her", "euch" and "eure" are not.
+    const many = (t: string): number => (t.match(/\b(?:euch|euer|eure[nmrs]?)\b/gi) || []).length
+    if (f0 >= 2 && !f1 && !many(before) && !c1 && many(after) >= 2) lessons.push({ slot: 'address:de', title: 'Ihr, nicht Sie', body: 'In German, several readers are addressed with “ihr”, not with “Sie”.', plain: true, scope: 'project' })
     if (c0 >= 2 && !c1 && !f0 && f1 >= 2) lessons.push({ slot: 'address:de', title: 'Sie, nicht du', body: 'In German, readers are addressed with “Sie”, not with “du”.', plain: true, scope: 'project' })
   }
   return { lessons, unread }
@@ -780,10 +783,12 @@ export function readLook(raw: string): Lesson[] {
   let c: { wish?: unknown; about?: unknown; sure?: unknown } = {}
   try { c = JSON.parse(/\{[\s\S]*\}/.exec(raw)?.[0] || '{}') as typeof c } catch { return [] }
   if (typeof c.wish !== 'string' || !ABOUT.includes(c.about as never)) return []
-  const wish = c.wish.replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim()
-  const count = wish.split(' ').length
-  if (count < 3 || count > 26 || wish.length > 190 || !/^[A-Z]/.test(wish) || /[<>{}\\`|]|[.!?]\s/.test(wish) || [...wish.matchAll(/["“'‘]([^"”'’]+)["”]/g)].some((m) => m[1].split(' ').length > 4)) return []
-  if (NO_WISH.test(wish.replace(/["“][^"”]*["”]/g, ''))) return []
+  const given = c.wish.replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim()
+  const count = given.split(' ').length
+  if (count < 3 || count > 26 || given.length > 190 || !/^[A-Z]/.test(given) || /[<>{}\\`|]|[.!?]\s/.test(given) || [...given.matchAll(/["“'‘]([^"”'’]+)["”]/g)].some((m) => m[1].split(' ').length > 4)) return []
+  if (NO_WISH.test(given.replace(/["“][^"”]*["”]/g, ''))) return []
+  // ":root" is where a style sheet keeps its variables, and no administrator.
+  const wish = given.replace(/ in ["“]?:root["”]?/, '')
   const body = `${wish.replace(/"([^"]*)"/g, '“$1”')}.`
   return clean([{ slot: `wish:${flatWish(wish)}`, title: body.slice(0, -1), body, plain: c.sure === true, scope: 'project' }])
 }

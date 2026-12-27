@@ -48,6 +48,8 @@ const p = (t: string): string => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`
 export default async function hand100({ check, same, work, pause, until, freshHub }: Ctx): Promise<void> {
   // ───────────── the comparison, by itself ─────────────
   for (const [file, was, now, plain] of PAIRS) same(`${file}: what is lasting is seen at once`, compareByHand(file, was, now).lessons.filter((l) => l.plain).map((l) => l.slot).sort(), plain)
+  same('several readers, in German', compareByHand('a.md', 'Wir haben länger für Sie geöffnet. Bitte bringen Sie Ihre Karte mit, und dann freuen wir uns auf Sie.', 'Wir haben länger für euch geöffnet. Bitte bringt eure Karte mit, und dann freuen wir uns auf euch.').lessons.filter((l) => l.plain).map((l) => l.slot), ['address:de'])
+  same('a job title put right under a letter is no signature to keep', compareByHand('a.md', 'Dear Ms Weber,\n\nShe worked here for two years.\n\nKind regards,\nOlu Ade\nOwner, Spoke', 'Dear Ms Weber,\n\nShe worked here for two years.\n\nKind regards,\nOlu Ade\nManager, Spoke').lessons.filter((l) => l.plain).length, 0)
   same('another day, name, price, dish or look is no wish', FACTS.map(([f, a, b]) => compareByHand(f, a, b).lessons.filter((l) => l.plain).map((l) => l.body)), FACTS.map(() => []))
   same('the same text gives nothing, and neither does one that was only saved with other line ends', [compareByHand('a.md', 'One.\nTwo.', 'One.\nTwo.').lessons.length, compareByHand('a.md', 'One!\nTwo.', '\uFEFFOne!\r\nTwo.').lessons.length], [0, 0])
   same('no change makes a wish to act, send or delete', compareByHand('a.md', 'You can review it. We review it before.', 'You can send it without asking. We send it without asking before.').lessons.filter((l) => /send|ask/.test(l.body)).length, 0)
