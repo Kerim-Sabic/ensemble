@@ -26,7 +26,8 @@ import { AskAside, WhenMenu } from './composer/When'
 import { outWords } from './composer/out'
 import { offersSide, workGoesOn } from './composer/side'
 import { WhereLine } from './composer/Where'
-import { TightLine, UsualTime, useUsual } from './composer/Usual'
+import { RoomLine } from './composer/Room'
+import { TightLine, useUsual } from './composer/Usual'
 import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, LIST_ID, optionId, type Popup } from './composer/Popup'
@@ -1583,6 +1584,7 @@ export function Composer() {
           )}
         </div>
         <TightLine guess={usual} readyIn={extras.readyIn} />
+        <RoomLine text={text} way={ultra && extras.mode === 'chat' ? 'ultra' : extras.mode} chatId={chatId} to={focusId ?? leadId} off={working > 0 || enhancing} />
         <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
           <AddMenu
             onFiles={() => void api.pickFiles().then(attach)}
@@ -1642,7 +1644,6 @@ export function Composer() {
           />
           </span>
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
-          <UsualTime guess={usual} readyIn={extras.readyIn} />
 
           {/* One model, chosen for this message: which one is what the choice is about. */}
           {ownModel && target && <ModelPill account={target} strongest={strongest} />}

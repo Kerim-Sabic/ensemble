@@ -14,6 +14,7 @@ import { clockTime } from '@shared/timebox'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
 import { agentKey, useStore } from '@/store'
+import { useStanding } from '@/lib/standing'
 import { accentVars, api, baseName, cn, duration, runLabel } from '@/lib/util'
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
@@ -112,6 +113,9 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
   }
   const scope = requestScope(item.scope)
   const waiting = item.queued || item.unsent
+  // Why it lies there, when it is not a reply under way that it waits for.
+  const wait = useStanding(chatId || '')?.wait
+  const held = item.queued && wait && wait.on !== 'person' ? wait.says : ''
   const movable = useCanMove(item, chatId, accountId)
   const setModal = useStore((s) => s.setModal)
   if (item.moved) return <MovedRow item={item} />
@@ -166,7 +170,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
       {waiting && (
         <div className="mt-1 flex max-w-[82%] flex-wrap items-center justify-end gap-1 text-[11.5px] text-ink-3" data-waiting={item.unsent ? 'unsent' : 'queued'}>
           {item.unsent ? <CircleAlert className="size-3 text-warn" /> : <Clock className="size-3" />}
-          {item.unsent ? `Not sent: the work was stopped before ${name} read this` : 'Waiting for the current reply to finish'}
+          {item.unsent ? `Not sent: the work was stopped before ${name} read this` : held || 'Waiting for the current reply to finish'}
           {chatId && accountId && (
             <>
               <span className="text-ink-4">·</span>
