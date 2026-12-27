@@ -102,6 +102,11 @@ export class Away implements AwayPart {
       if (!mayStart(job.state)) continue
       const chat = this.host.chat(job.chatId)
       if (!chat) continue
+      // A wish goes on only when there is room again, and never because the app was opened.
+      if (job.spare) {
+        this.jobs.go(job.id, 'paused', 'engine', { why: `${ENDED[this.ended]}. It goes on by itself when there is room again.`, rest: true })
+        continue
+      }
       // Nobody was in the middle of anything, only a command ran: there is nothing to go on with that they could stop.
       const only = job.state === 'waiting' && job.waiting?.on === 'command' && !chat.recovery && chat.goal?.status !== 'active'
       const at = Date.now() + (job.away || only || this.ended === 'updated' ? 0 : pace.wait(COUNTDOWN))
@@ -188,6 +193,7 @@ export class Away implements AwayPart {
   spoke(chatId: string): void {
     const job = this.jobs.of(chatId)
     if (!job) return
+    this.theirs(job)
     this.stuck.delete(job.id)
     if (job.state === 'paused' || job.state === 'ready') this.jobs.go(job.id, 'working', 'person')
     this.later(job.id)
@@ -199,7 +205,12 @@ export class Away implements AwayPart {
     return job.waiting?.on === 'start' || this.going.has(job.id)
   }
 
-  private async goOn(id: string, pressed = false): Promise<void> {
+  /** The person set a wish going themselves: from here on it is work like any other, and no longer waits for room. */
+  private theirs(job: Job): void {
+    if (job.spare) this.jobs.set(job.id, { spare: undefined })
+  }
+
+  private async goOn(id: string, pressed = false, room = false): Promise<void> {
     if (this.going.has(id)) return
     const job = this.jobs.get(id)
     const chat = job && this.host.chat(job.chatId)
@@ -208,13 +219,13 @@ export class Away implements AwayPart {
     try {
       const may = this.engine.may(id)
       if (typeof may === 'string') return void this.jobs.go(id, 'paused', 'engine', { why: `${may} Look at it, then press Resume.` })
-      const crash = !pressed && this.ended === 'crashed'
+      const crash = !pressed && !room && this.ended === 'crashed'
       const step = job.did || 0
       const last = job.starts.slice(-3)
       if (crash && last.length === 3 && last.every((s) => s.step === step && s.crash)) {
         return void this.jobs.go(id, 'paused', 'engine', { why: 'Ensemble stopped three times at the same place in this work. Look at what is there, then press Resume.' })
       }
-      const line = pressed ? 'You pressed Resume.' : `${ENDED[this.ended]}. The work went on by itself at ${clock(Date.now())}.`
+      const line = room ? `There is room again. It went on at ${clock(Date.now())}.` : pressed ? 'You pressed Resume.' : `${ENDED[this.ended]}. The work went on by itself at ${clock(Date.now())}.`
       this.jobs.set(id, {
         starts: [...job.starts.slice(-19), { at: Date.now(), step, ...(crash ? { crash: true as const } : {}) }],
         log: [...(job.log || []).slice(-59), { at: Date.now(), text: line }],
@@ -230,7 +241,7 @@ export class Away implements AwayPart {
       const lead = this.host.lead(chat)
       if (lead && !pressed) this.host.notice({ chatId: chat.id, agentId: lead.id }, line)
       this.resumed.add(id)
-      const said = await this.host.resume(chat.id, this.jobs.get(id)!.tasks, pressed)
+      const said = await this.host.resume(chat.id, this.jobs.get(id)!.tasks, pressed || room, room)
       if (said) this.stuck.set(id, { on: 'person', what: said })
     } catch (e) {
       console.error('[going on]', (e as Error).message)
@@ -257,7 +268,7 @@ export class Away implements AwayPart {
     const w = job.waiting
     if (job.state === 'waiting' && w?.on === waiting.on && w.what === waiting.what && w.other?.id === waiting.other?.id && Math.abs((w.until || 0) - (waiting.until || 0)) < 1000) return
     this.jobs.go(job.id, 'waiting', 'engine', { waiting })
-    if (job.away && waiting.on === 'person') this.host.tell(job.chatId, 'Needs you', waiting.what)
+    if (job.away && !job.spare && waiting.on === 'person') this.host.tell(job.chatId, 'Needs you', waiting.what)
   }
 
   private look(id: string): void {
@@ -301,7 +312,8 @@ export class Away implements AwayPart {
     const r = this.jobs.go(id, 'ready', 'engine', { open: { tasks: 0, runs, repairs: f.repairing } })
     if (!r.ok) return wait({ on: 'person', what: r.why })
     this.outages.delete(id)
-    if (job.away) this.host.tell(job.chatId, 'Finished', job.title)
+    // A wish says nothing at night: one line in the morning is enough.
+    if (job.away && !job.spare) this.host.tell(job.chatId, 'Finished', job.title)
   }
 
   step(session: AgentSession, ev: { type: string; isError?: boolean }): void {
@@ -399,6 +411,7 @@ export class Away implements AwayPart {
 
   async resume(job: Job): Promise<JobReply> {
     if (job.state !== 'paused' && !(job.state === 'waiting' && job.waiting?.on === 'start')) return { ok: true, value: undefined }
+    this.theirs(job)
     if (job.state === 'paused') {
       // Pressed by the person, so what it once could not do is asked again from nothing.
       this.jobs.set(job.id, { starts: [] })
@@ -409,6 +422,27 @@ export class Away implements AwayPart {
     await this.goOn(job.id, true)
     const now = this.jobs.get(job.id)
     return now?.state === 'paused' ? { ok: false, why: now.why || 'It could not go on.' } : { ok: true, value: undefined }
+  }
+
+  /** A wish is put aside in the middle, by the app: what runs for it is ended by the caller once this is written. */
+  fresh(job: Job): void {
+    if (this.ready) this.look(job.id)
+  }
+
+  rest(job: Job, why: string): boolean {
+    if (!job.spare || !mayStart(job.state)) return false
+    const r = this.jobs.go(job.id, 'paused', 'engine', { why, rest: true })
+    if (r.ok) this.jobs.note(job.id, `Put aside at ${clock(Date.now())}. ${why}`)
+    return r.ok
+  }
+
+  /** There is room again for a wish the app put aside. False: it is not the app's to go on with. */
+  async goOnAtRest(job: Job): Promise<boolean> {
+    if (!job.spare || !job.rest || !this.ready) return false
+    if (!this.jobs.go(job.id, 'working', 'engine').ok) return false
+    this.stuck.delete(job.id)
+    await this.goOn(job.id, false, true)
+    return this.jobs.get(job.id)?.state !== 'paused'
   }
 
   async pause(job: Job): Promise<JobReply> {
@@ -496,28 +530,33 @@ export class Away implements AwayPart {
     const r = this.jobs.set(job.id, { asides: job.asides.map((a) => (a === it ? { ...a, answer: text, said: true as const } : a)) })
     if (!r.ok) return r
     if (it.kind === 'permission' && text === 'Allow') this.allowed.set(chat.id, Date.now())
+    // The job is taken and over: what comes of the answer is a job of its own, in the chat's own folder.
+    const taken = job.state === 'taken'
+    const now = taken ? this.engine.jobFor(chat.id, job.cause) : job
     this.stuck.delete(job.id)
-    const state = this.jobs.get(job.id)!.state
-    if (state === 'ready' || state === 'paused') this.jobs.go(job.id, 'working', 'person')
+    if (now) this.stuck.delete(now.id)
+    const state = now?.state
+    if (now && (state === 'ready' || state === 'paused')) this.jobs.go(now.id, 'working', 'person')
     // Until the words are with the lead nothing goes on, and a look in between would call the job ready again.
-    this.answering.set(job.id, (this.answering.get(job.id) || 0) + 1)
+    const at = now?.id ?? job.id
+    this.answering.set(at, (this.answering.get(at) || 0) + 1)
     let safe = false
     try {
-      safe = await this.jobs.sure(job.id)
+      safe = !!now && (await this.jobs.sure(job.id)) && (await this.jobs.sure(at))
     } finally {
-      const left = this.answering.get(job.id)! - 1
-      if (left) this.answering.set(job.id, left)
-      else this.answering.delete(job.id)
+      const left = this.answering.get(at)! - 1
+      if (left) this.answering.set(at, left)
+      else this.answering.delete(at)
     }
-    const goal = chat.goal?.id === itemId ? this.host.goalAnswered(chat) : ''
-    const told = safe && this.host.wake({ chatId: chat.id, agentId: lead.id }, `${goal}<answer>\nThe person has now answered something that was ${it.how === 'default' ? 'chosen for them' : 'left for them'} earlier.\nWhat it was: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen then: ${it.answer}\n` : ''}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}\n</answer>`)
+    const goal = !taken && chat.goal?.id === itemId ? this.host.goalAnswered(chat) : ''
+    const told = safe && this.host.wake({ chatId: chat.id, agentId: lead.id }, `${goal}<answer>\nThe person has now answered something that was ${it.how === 'default' ? 'chosen for them' : 'left for them'} earlier.\nWhat it was: ${it.question}\n${it.how === 'default' && it.answer ? `What was chosen then: ${it.answer}\n` : ''}Their answer: ${text}\n${it.kind === 'permission' ? 'If they allow it, do it now; the app may ask them once more.' : 'Change what depended on it, and only that.'}${taken ? '\nThey have taken the finished work since: what you change now goes into the project as it is.' : ''}\n</answer>`)
     // Never "answered" on the list when nobody heard it.
     if (!told) {
       this.jobs.set(job.id, { asides: this.jobs.get(job.id)!.asides.map((a) => (a.itemId === itemId ? it : a)) })
-      this.later(job.id)
+      this.later(at)
       return { ok: false, why: 'The team cannot take your answer right now. Try again in a moment.' }
     }
-    this.later(job.id)
+    this.later(at)
     return { ok: true, value: undefined }
   }
 

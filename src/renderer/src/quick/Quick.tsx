@@ -9,6 +9,7 @@ import { attachmentsFrom } from '@/components/chat/composer/files'
 import { joinDictation } from '@/components/chat/composer/voice-commands'
 import { Orb } from '@/components/Orb'
 import { Button, IconButton, Kbd, Spinner } from '@/components/ui'
+import { canWait, putOff, saysLater } from '@/components/wishes/state'
 import { planFrom } from '@/lib/derive'
 import { api, baseName, cn, errorText } from '@/lib/util'
 import { focusOf, useStore } from '@/store'
@@ -278,6 +279,13 @@ export function Quick() {
     const attachments = files.filter((a) => !screens.current.has(a.path) || screenAllowed(chat, words))
     const leftOut = attachments.length < files.length ? 'The picture of your screen was left out: this stays offline.' : ''
     if (!words && !clip && !attachments.length) return setNote(leftOut)
+    // "Later: …" goes on the list of what can wait, here as in the big window.
+    const later = !clip && saysLater(words)
+    if (later && canWait()) {
+      if (!(await putOff(later, { chatId, files: attachments.length, quiet: true }))) return
+      setText('')
+      return setNote(useStore.getState().wishes?.on ? 'On your list, for when there is room.' : 'On your list. Switch it on in Ensemble, under When there is room.')
+    }
     // The box is free at once: only what goes is taken out of it, and a letter typed from here on stays.
     setSending(true)
     setText('')

@@ -118,6 +118,14 @@ const VIDEO = /youtube|vimeo|tiktok|instagram|facebook|linkedin|twitch/i
 /** Pages of a browser are on this computer alone. */
 const BROWSER = /chrome|browser|playwright|puppeteer|devtools|selenium/i
 
+/** Whether a tool of a service only looks, by its name. What is not plainly that counts as more. */
+export function onlyLooks(service: string, tool: string): boolean {
+  const words = parts(tool)
+  const mine = new Set(parts(service))
+  while (words.length > 1 && mine.has(words[0])) words.shift()
+  return READS.has(words[0]) && !words.some((w) => WRITES.has(w) || LEAVES.some(([is]) => is.test(w)))
+}
+
 const fields = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const HARD = (w: OutWhat | null): boolean => w === 'money' || w === 'delete'
 

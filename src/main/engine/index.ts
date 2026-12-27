@@ -185,6 +185,8 @@ export class Engine {
 
   /** Whether an account may be brought into the chat's work by the app. The person can always do it themselves. */
   mayUse(chat: Chat, account: Account): boolean {
+    // A wish uses the one account that has something to lose, and nobody goes on with it when that is over.
+    if (chat.wish) return this.host.lead(chat)?.id === account.id
     const job = this.jobOf(chat.id)
     return !job || job.rights.accounts.includes(this.host.baseOf(account.id))
   }
@@ -233,6 +235,34 @@ export class Engine {
     // Also when it was paused: its commands were still running.
     const now = this.jobs.get(job.id)!
     this.all((p) => p.stopped?.(now))
+  }
+
+  /** The chat's work is a wish from the person's list: worked on only while there is room (src/main/wishes). */
+  spare(chatId: string): boolean {
+    const job = this.jobFor(chatId)
+    return !!job && this.jobs.set(job.id, { spare: true }).ok
+  }
+
+  /** Puts such a job aside in the middle. False: there is none at work, or it is the person's own now. */
+  rest(chatId: string, why: string): boolean {
+    const job = this.jobOf(chatId)
+    if (!job || !this.away?.rest(job, why)) return false
+    const now = this.jobs.get(job.id)!
+    this.all((p) => p.rested?.(now))
+    return true
+  }
+
+  /** The chat's last job as it stands at this moment: an answer given a second ago is no longer waited for. */
+  standsAt(chatId: string): Job | null {
+    const job = this.jobOf(chatId)
+    if (job) this.away?.fresh(job)
+    return this.jobs.lastOf(chatId) ?? null
+  }
+
+  /** Goes on with it. */
+  async goOnAtRest(chatId: string): Promise<boolean> {
+    const job = this.jobOf(chatId)
+    return !!job && !!(await this.away?.goOnAtRest(job))
   }
 
   async forget(chatId: string): Promise<void> {
@@ -374,7 +404,10 @@ export class Engine {
         return { ok: true, value: undefined }
       }),
     jobTake: (id) =>
-      this.press(id, (job) => {
+      this.press(id, async (job) => {
+        // A wish was worked on in a copy: it goes into the project the way that copy does.
+        const own = await this.host.take?.(job.chatId)
+        if (own) return own
         if (this.join && job.result) return this.join.take(job)
         // Nothing to bring in: the work was done where the person works.
         const r = this.jobs.go(job.id, 'taken', 'person')
