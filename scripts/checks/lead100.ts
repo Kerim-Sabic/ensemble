@@ -3,6 +3,8 @@
 import { runsAfterCheck, writesAfterCheck } from '../../src/shared/trace'
 import fs from 'node:fs'
 import path from 'node:path'
+import { crc32, deflateSync, inflateSync } from 'node:zlib'
+import { Pictures, pngSize, smaller } from '../../src/main/saver/pictures'
 import { Disk, parted } from '../../src/main/disk'
 import { easyStart, outgrown, startsPay } from '../../src/shared/lead-model'
 import { tierOfModel } from '../../src/shared/budget'
@@ -11,6 +13,23 @@ import type { Ctx } from './ctx'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any
+
+/** A PNG with a colour for every point, its lines written in all five ways a PNG knows. */
+function png(w: number, h: number, n: 3 | 4, colour: (x: number, y: number) => number[]): Buffer {
+  const row = w * n, px = Buffer.alloc(row * h), out = Buffer.alloc((row + 1) * h)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) Buffer.from(colour(x, y)).copy(px, y * row + x * n)
+  for (let y = 0; y < h; y++) {
+    out[y * (row + 1)] = y % 5
+    for (let i = 0; i < row; i++) {
+      const a = i < n ? 0 : px[y * row + i - n], b = y ? px[(y - 1) * row + i] : 0, c = i < n || !y ? 0 : px[(y - 1) * row + i - n]
+      const p = a + b - c, near = [a, b, c].reduce((best, v) => (Math.abs(p - v) < Math.abs(p - best) ? v : best))
+      out[y * (row + 1) + 1 + i] = px[y * row + i] - [0, a, b, (a + b) >> 1, near][y % 5]
+    }
+  }
+  const part = (kind: string, body: Buffer): Buffer => { const x = Buffer.concat([Buffer.from(kind, 'latin1'), body]), s = Buffer.alloc(8); s.writeUInt32BE(body.length); s.writeUInt32BE(crc32(x), 4); return Buffer.concat([s.subarray(0, 4), x, s.subarray(4)]) }
+  const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = n === 3 ? 2 : 6
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', deflateSync(out)), part('IEND', Buffer.alloc(0))])
+}
 
 export default async function lead100(c: Ctx): Promise<void> {
   const { check, same } = c
@@ -94,6 +113,31 @@ export default async function lead100(c: Ctx): Promise<void> {
   } finally {
     hub.dispose()
   }
+
+  // ───────────── pictures an agent made itself ─────────────
+  for (const n of [3, 4] as const) {
+    const colour = (x: number, y: number): number[] => [x < 40 ? 200 : 20, (y >> 1) * 5, 90, 128].slice(0, n)
+    const half = await smaller(png(80, 60, n, colour), 0.5)
+    const s = pngSize(half!)
+    const at = half!.indexOf('IDAT'), px = inflateSync(half!.subarray(at + 4, at + 4 + half!.readUInt32BE(at - 4)))
+    const point = (x: number, y: number): number[] => [...px.subarray(y * (40 * n + 1) + 1 + x * n, y * (40 * n + 1) + 1 + (x + 1) * n)]
+    same(`lead100: a picture at half its size keeps its colours in their places (${n} bytes a point)`, [s, point(0, 0), point(19, 7), point(20, 29)], [{ w: 40, h: 30, n }, colour(0, 0), colour(38, 14), colour(40, 58)])
+    same('lead100: and is a whole file any program can read', crc32(half!.subarray(at, at + 4 + half!.readUInt32BE(at - 4))), half!.readUInt32BE(at + 4 + half!.readUInt32BE(at - 4)))
+  }
+  same('lead100: what is no plain PNG is left alone', [await smaller(Buffer.from('GIF89a'), 0.5), pngSize(Buffer.alloc(40))], [null, null])
+  const shots = path.join(c.work, 'lead100-shots')
+  fs.mkdirSync(shots, { recursive: true })
+  const put = (name: string, w: number, h: number): string => { const f = path.join(shots, name); fs.writeFileSync(f, png(w, h, 3, () => [250, 250, 250])); return f }
+  const old = put('photo.png', 1500, 1500)
+  fs.utimesSync(old, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+  const pics = new Pictures(path.join(shots, 'less'), Date.now() - 5000)
+  const [full, phone] = [put('full.png', 1425, 2542), put('phone.png', 390, 2300)]
+  const first = await pics.instead(full)
+  const got = first && pngSize(fs.readFileSync(first.file))!
+  check('lead100: a large picture it has just made is given smaller, with a word that it is', !!got && got.w * got.h < 1.62e6 && got.w * got.h > 1.5e6 && /shown at 66 % .*Open it again/.test(first!.note), first)
+  same('lead100: opened again it comes in full; a phone shot, an older picture and what is not there are left as they are', [await pics.instead(full), await pics.instead(phone), await pics.instead(old), await pics.instead(path.join(shots, 'none.png'))], [null, null, null, null])
+  fs.writeFileSync(full, png(1425, 2542, 3, () => [1, 2, 3]))
+  check('lead100: taken anew, it is a new picture', !!(await pics.instead(full)))
 
   // ───────────── no alarm over nothing ─────────────
   same('lead100: files only copied to or taken from a temporary folder behind a check do not make it old', [
