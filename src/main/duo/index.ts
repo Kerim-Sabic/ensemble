@@ -11,7 +11,7 @@ import { cleanName, cleanText, searchNotes, wrapIncoming, wrapNotes, type ChatSh
 import type { TeamTool } from '../providers/types'
 import { readJson, uid, writeJson } from '../util'
 import { randomBytes } from 'node:crypto'
-import { Box, git, projectAt, remoteTrouble } from './git'
+import { Box, clear, git, projectAt, remoteTrouble } from './git'
 import { newKeys, newSpaceKey, personId, readBody, readHead, unbox } from './seal'
 import { Space, type Body, type Saved, type SpaceHost, type Tuning } from './space'
 
@@ -143,7 +143,7 @@ export class Duo {
       if (!safeRemote(plainRemote(r.url)) || !safeRemote(plainRemote(r.push))) return { ok: false, noRemote: true, why: `Ensemble does not send anything to ${remoteLabel(r.url)}: it is not an address that is sealed on the way (https or SSH) or a folder.`, ...out }
       return { ok: true, remote: remoteLabel(r.push), ...out }
     } finally {
-      fs.rmSync(probe, { recursive: true, force: true })
+      await clear(probe)
     }
   }
 
@@ -202,7 +202,7 @@ export class Duo {
     } catch (e) {
       this.spaces.delete(id)
       await s.stop()
-      fs.rmSync(s.home, { recursive: true, force: true })
+      await clear(s.home)
       this.host.markShared(chatId, null)
       throw e
     }
@@ -254,17 +254,17 @@ export class Duo {
       a.folder ||= old.s.folder
     }
     const oldChat = old?.s.chatId
-    if (a.part) fs.rmSync(a.part, { recursive: true, force: true })
-    const fail = (why: string, keep = false): never => {
-      if (a.part) fs.rmSync(a.part, { recursive: true, force: true })
+    if (a.part) await clear(a.part)
+    const fail = async (why: string, keep = false): Promise<never> => {
+      if (a.part) await clear(a.part)
       // Not reachable on a start of the app: it is tried again at the next one. Anything else is over.
       if (!keep || asked) {
         if (old) this.spaces.set(code.p, old)
-        else fs.rmSync(home, { recursive: true, force: true })
+        else await clear(home)
       }
       throw new Error(why)
     }
-    if (!old) fs.rmSync(path.join(home, 'box.git'), { recursive: true, force: true })
+    if (!old) await clear(path.join(home, 'box.git'))
     fs.mkdirSync(home, { recursive: true })
     writeJson(file, a)
     const project = a.folder ? await projectAt(a.folder) : null
@@ -278,7 +278,7 @@ export class Duo {
     for (const way of this.ways(code.u)) {
       let got = await box.fetch(way, code.p, env, asked)
       if (!got.ok && /object format|mismatched algorithms/i.test(got.err)) {
-        fs.rmSync(box.dir, { recursive: true, force: true })
+        await clear(box.dir)
         await box.make('sha256')
         got = await box.fetch(way, code.p, env, asked)
       }
@@ -316,7 +316,7 @@ export class Duo {
       if (!folder) {
         a.part = `${a.dest}.part-${code.p.slice(0, 6)}`
         writeJson(file, a)
-        fs.rmSync(a.part, { recursive: true, force: true })
+        await clear(a.part)
         const branch = /^[A-Za-z0-9][\w./+-]*$/.test(host.space.branch || '') && !/\.\./.test(host.space.branch!) ? host.space.branch! : ''
         const has = branch && (await git(home, ['ls-remote', '--exit-code', '--heads', '--', url, `refs/heads/${branch}`], { env, asked })).ok
         const c = await git(into, ['clone', '-q', '--no-recurse-submodules', ...(has ? ['--branch', branch] : []), '--', url, a.part], { env, asked, timeout: 1_800_000 })

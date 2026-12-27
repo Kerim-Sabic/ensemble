@@ -404,7 +404,7 @@ export function RoomsDialogs() {
   const close = (): void => setOpen(null)
   return (
     <>
-      <Modal open={open?.kind === 'share'} onClose={close} width={680} title={name || 'Work on this with somebody'} description={name ? undefined : 'You and one more person, each with your own team and accounts, on your own computers.'}>
+      <Modal open={open?.kind === 'share'} onClose={close} width={680} title={name || 'Work on this with somebody'} description={name ? undefined : 'You and somebody else, each with your own team and accounts, on your own computers.'}>
         {open?.kind === 'share' && <Shared key={open.chatId} chatId={open.chatId} onClose={close} />}
       </Modal>
       <Modal open={open?.kind === 'join'} onClose={close} width={600} title="Join a shared project" description="Paste the code the other person sent you.">
@@ -434,7 +434,7 @@ export function SharedBadge({ chat, compact }: { chat: { id: string; shared?: Ch
 function SpaceBadge({ id, s, compact }: { id: string; s: ChatShared; compact?: boolean }) {
   const here = s.online || []
   const words = s.arrived ? `${s.arrived} to look at` : s.people.length ? s.people.join(', ') : 'Nobody has joined yet'
-  const tip = !s.connected ? `"${s.name}" cannot be reached right now. What you do is kept and goes out later.` : `"${s.name}"${s.people.length ? ` with ${s.people.join(', ')}` : ''}. ${here.length ? `${here.join(', ')} ${here.length === 1 ? 'is' : 'are'} here now.` : s.people.length ? 'Nobody else is here right now.' : 'Send the code to somebody.'}`
+  const tip = !s.connected ? `"${s.name}" cannot be reached right now. What you do is kept and goes out later.` : `"${s.name}"${s.people.length ? ` with ${s.people.join(', ')}` : ''}. ${here.length ? `${here.join(', ')} ${here.length === 1 ? 'was' : 'were'} here in the last minutes.` : s.people.length ? 'Nobody else is here right now.' : 'Send the code to somebody.'}`
   return (
     <Tip label={tip}>
       <button onClick={() => openShare(id)} aria-label={tip} className={cn('no-drag flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover', s.connected ? 'text-ink-2' : 'text-warn')}>

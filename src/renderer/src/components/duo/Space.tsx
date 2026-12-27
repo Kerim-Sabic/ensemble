@@ -372,7 +372,7 @@ function People({ info, onRemove }: { info: DuoInfo; onRemove(id: string, name: 
           <span className={cn('size-2 shrink-0 rounded-full', p.online ? 'bg-ok' : 'bg-ink-4')} />
           <span className="font-medium">{p.name}</span>
           <span className="min-w-0 flex-1 truncate text-ink-3">
-            {p.online ? 'here now' : `last here ${ago(p.seen)}`}
+            {p.online ? `here ${ago(p.seen)}` : `last here ${ago(p.seen)}`}
             {p.doing.length > 0 ? `, on ${namesOf(p.doing.slice(0, 2))}` : p.touching.length > 0 ? `, ${count(p.touching.length, 'file')} in progress` : ''}
           </span>
           {info.role === 'host' && !over(info) && (

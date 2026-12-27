@@ -81,6 +81,25 @@ const need = async (r: Promise<GitRun>, what: string): Promise<GitRun> => {
 }
 const zlist = (text: string): string[] => text.split('\0').filter(Boolean)
 
+/**
+ * A folder of ours is taken away with everything in it. Git writes its objects read-only, and inside
+ * the app Node's own recursive delete stops at those on Windows: they are made writable first. Links are
+ * removed, never followed. False when something is still held.
+ */
+export async function clear(dir: string): Promise<boolean> {
+  const gone = (): Promise<boolean> => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 2 }).then(() => true, () => false)
+  if (await gone()) return true
+  const free = async (d: string): Promise<void> => {
+    for (const e of await fs.promises.readdir(d, { withFileTypes: true }).catch(() => [])) {
+      const at = path.join(d, e.name)
+      if (e.isDirectory()) await free(at)
+      else if (e.isFile()) await fs.promises.chmod(at, 0o600).catch(() => {})
+    }
+  }
+  await free(dir)
+  return gone()
+}
+
 export interface Project {
   /** The checkout's top folder, and the part of it the chat works in ("" for all of it). */
   top: string

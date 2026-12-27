@@ -37,6 +37,7 @@ put(his, 'deploy.pem', '-----BEGIN PRIVATE KEY-----\nx\n')
 let failed = 0
 const check = (name, ok, detail = '') => {
   if (!ok) failed++
+  if (!ok) process.exitCode = 1
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `\n     ${String(detail).slice(0, 600)}`}`)
 }
 
@@ -81,11 +82,18 @@ const say = (key, js, more = {}) => ({ js: `const v = await (async () => { ${js}
 
 // 1. Kerim: one press, one code. Then his computer goes off.
 const a1 = await run('kerim', 'a1', [
-  say('chat', `const c = await window.ensemble.createChat({ cwd: ${JSON.stringify(his)}, title: 'Website' }); await window.__ensemble.getState().openChat(c.id); window.chat = c.id; rooms({ kind: 'share', chatId: c.id }); await till(() => box(/Kerim/)); write(box(/Kerim/), 'Kerim'); return document.querySelector('[role=dialog]').innerText`, { wait: 600, shot: 'duo-1-agree.png' }),
+  say('chat', `const c = await window.ensemble.createChat({ cwd: ${JSON.stringify(his)}, title: 'Website' }); await window.__ensemble.getState().openChat(c.id); window.chat = c.id; rooms({ kind: 'share', chatId: c.id }); if (!(await till(() => box(/Kerim/), 20000))) return document.querySelector('[role=dialog]').innerText; write(box(/Kerim/), 'Kerim'); return document.querySelector('[role=dialog]').innerText`, { wait: 600, shot: 'duo-1-agree.png' }),
   say('code', `press(/Agree and get the code/); const i = await till(async () => { const i = await mine(); return i && i.code && !i.waiting ? i : null }); return i && i.code`, { wait: 1200 }),
 ])
 check('Kerim reads what goes and what stays before anything is sent', /Goes to/.test(a1.chat) && /deploy\.pem/.test(a1.chat) && /1 file you changed/.test(a1.chat), a1.chat)
 check('one press gives one code', /^ensemble-join:/.test(a1.code || ''), a1.code)
+
+const stop = () => {
+  if (!failed) return
+  console.log('Stopped: the next steps stand on this one.')
+  process.exit(1)
+}
+stop()
 
 // 2. Ana, while Kerim is off.
 let hers = ''
@@ -111,6 +119,7 @@ check('Ana sees where it goes before she joins', /Goes to/.test(b1.ask) && /star
 check('with Kerim off, the project is with her, as it stood with him', b1.joined && fs.readFileSync(path.join(hers, 'src/header.js'), 'utf8').includes('Kerim, not pushed'), JSON.stringify(b1))
 check('his keys are not', hers && fs.readFileSync(path.join(hers, '.env'), 'utf8').includes('her-own') && !fs.existsSync(path.join(hers, 'deploy.pem')))
 check('she handed over two pieces and wrote', b1.handed && b1.said?.length === 4, JSON.stringify(b1.said))
+stop()
 
 // 3. He changed the same line meanwhile, and comes back while she is off.
 put(his, 'src/pricing.js', fs.readFileSync(path.join(his, 'src/pricing.js'), 'utf8').replace('row10 = 10', 'row10 = 9 // cheaper'))
@@ -128,6 +137,7 @@ if (a2.self) console.log(`     ${a2.self.ms} ms after the window was ready`)
 check('the clash is said in plain words, and nothing was written', /You and Ana changed the same lines in src\/pricing\.js/.test(a2.panel || '') && fs.readFileSync(path.join(his, 'src/pricing.js'), 'utf8').includes('cheaper'), a2.panel)
 check('one press takes what fits', a2.took && fs.existsSync(path.join(his, 'src/contact.js')))
 check('who does what names her and her part', /Checkout page/.test(a2.work || '') && /Ana/.test(a2.work || ''), a2.work)
+stop()
 
 // 4. Both on at the same time, nobody presses anything.
 let wrote = 0
