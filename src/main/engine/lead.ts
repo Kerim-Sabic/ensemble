@@ -23,9 +23,11 @@ const THEIRS = /\b(?!(?:you|and|or|that|which|it|this)\b)[\p{L}\d]+ (?:owns|hand
 /** The brief draws the line itself: "touch only these files: …", "your files, the only ones you may change: …". */
 const MINE = /\b(?:(?:touch|change|create|edit|write(?: to)?|modify|work (?:in|on)) (?:only|nothing (?:but|except))|only (?:touch|change|create|edit|write(?: to)?|modify|work (?:in|on))|(?:only|just) (?:these|the following|those|your) files?|your (?:own )?files?(?: are)?\b(?=[^.\n]{0,60}:)|you own|(?:only|sole) (?:ones?|files?) (?:that )?you (?:may|can|should) (?:touch|change|edit))\b/i
 
-/** The files a brief says are to be changed. */
-export function owns(text: string): string[] {
-  const lines = text.split(/\n|(?<=[a-z)`'"*][.;!?])\s+/)
+const linesOf = (text: string): string[] => text.split(/\n|(?<=[a-z)`'"*][.;!?])\s+/)
+
+/** The files a brief draws a line around: “touch only these”. Empty where it draws none. */
+export function drawn(text: string): string[] {
+  const lines = linesOf(text)
   const mine = new Set<string>()
   for (const [i, line] of lines.entries()) {
     const at = MINE.exec(line)
@@ -34,9 +36,15 @@ export function owns(text: string): string[] {
     // The list stands below it.
     if (/:\s*$/.test(line)) for (const l of lines.slice(i + 1)) { if (!/^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/.test(l)) break; for (const f of filesIn(l)) mine.add(f) }
   }
-  if (mine.size) return [...mine]
+  return [...mine]
+}
+
+/** The files a brief says are to be changed. */
+export function owns(text: string): string[] {
+  const mine = drawn(text)
+  if (mine.length) return mine
   const out = new Set<string>()
-  for (const line of lines) if (!ONLY_LOOK.test(line) && !THEIRS.test(line)) for (const f of filesIn(line)) out.add(f)
+  for (const line of linesOf(text)) if (!ONLY_LOOK.test(line) && !THEIRS.test(line)) for (const f of filesIn(line)) out.add(f)
   return [...out]
 }
 
