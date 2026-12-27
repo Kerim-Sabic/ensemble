@@ -152,6 +152,16 @@ const WHY: Record<string, string> = {
   large: 'This file is too large to show here.', kind: 'This kind of file opens in its own program.', empty: 'This document is empty.',
 }
 
+/** The store of a folder, and in it the words of the picture or page the person opens, also when nobody has read it yet. */
+async function readFirst(root: string, rel: string, page: number, words: string): Promise<Store> {
+  const s = of(root)
+  if (!words.trim() || !s.photos || (page ? s.isScanned(rel, page) === false : !!marksOn(s, rel, 0, ''))) return s
+  const found = await list(root)
+  if (found) await within(s.look(false, found), 8000)
+  await s.photos.first(rel, page || undefined, 6000)
+  return s
+}
+
 async function open(m: Extract<ToDocs, { op: 'open' }>): Promise<{ doc: OpenedDoc; bytes?: Buffer }> {
   const at = docAt(m.href)
   const no = (error: string, p = '', full?: string): { doc: OpenedDoc } => ({ doc: { kind: 'error', path: p, full, error } })
@@ -163,14 +173,14 @@ async function open(m: Extract<ToDocs, { op: 'open' }>): Promise<{ doc: OpenedDo
   if (!b) return no('This document is not there any more, or it is too large to show here.', at.path)
   if (/\.pdf$/i.test(at.path)) {
     try {
-      const s = of(m.root), n = at.place.page || 1, seen = marksOn(s, at.path, n, s.toMark(at.path, n, m.words))
+      const n = at.place.page || 1, s = await readFirst(m.root, at.path, n, m.words), seen = marksOn(s, at.path, n, s.toMark(at.path, n, m.words))
       const x = mark(b, n, m.words, seen?.quads)
       if (x.of) return { doc: { kind: 'pdf', path: at.path, full, url: x.top === undefined ? '' : String(x.top), page: x.page, of: x.of, marked: x.marked, words: m.words }, bytes: x.bytes }
     } catch (e) { if ((e as Error).message === 'locked') return no(WHY.locked, at.path, full) }
     return no(WHY.broken, at.path, full)
   }
   if (at.place.picture) {
-    const s = of(m.root), known = marksOn(s, at.path, 0, s.toMark(at.path, 0, m.words))
+    const s = await readFirst(m.root, at.path, 0, m.words), known = marksOn(s, at.path, 0, s.toMark(at.path, 0, m.words))
     // What the window cannot draw is drawn anew by the system.
     const shown = /\.(?:tiff?|hei[cf])$/i.test(at.path) ? await reader()?.picture(full) : b
     return { doc: { kind: 'picture', path: at.path, full, url: '', w: known?.w || 0, h: known?.h || 0, marks: known?.quads || [], words: m.words, ...(shown ? {} : { text: s.passages(at.path)?.list.map((p) => p.text).join('\n\n') || '' }) }, ...(shown ? { bytes: shown } : {}) }

@@ -16,6 +16,8 @@ import { lackWords, Tongues, unreadable } from '../../src/main/docs/see/langs'
 import { marksOn, pack, Photos, PHOTOS_MAX, unpack } from '../../src/main/docs/see/photos'
 import { join, pageText, placeIn, type Word } from '../../src/main/docs/see/rows'
 import { Store } from '../../src/main/docs/store'
+import { FindDesk } from '../../src/main/find'
+import { opensAt } from '../../src/shared/find'
 import type { Ctx } from './ctx'
 import { pdfOf } from './folderask10'
 
@@ -138,6 +140,14 @@ export async function photosFound({ check, same }: Ctx): Promise<void> {
     check('photos10: what lies in the cloud is left there and said so', /1 picture \(in the cloud and not on this computer\)/.test(none), none)
     const st = s.state.photos!
     check('photos10: how many there are and how many have words', st.words === 3 && st.read === st.all - 1 && st.away === 1, JSON.stringify(st))
+
+    // The one search on Ctrl+K reads the same store.
+    const desk = new FindDesk({ dataDir: path.join(tmp, 'desk'), worker: true, chats: () => [{ id: 'c1', title: 'Papers', cwd: root, at: Date.now(), snippet: '' }], names: async () => [], fresh: async () => {}, notes: () => null, papers: () => path.join(tmp, 'store'), read: () => {} })
+    try {
+      await desk.open([], 'c1')
+      const hit = (await desk.ask('rabies vaccination'))?.hits.find((h) => h.kind === 'doc'), to = hit && opensAt(hit, 'rabies vaccination')
+      check('photos10: Ctrl+K finds the photo and opens it at the words', to?.href === 'Photos/IMG_1.jpg#picture=1' && !!marksOn(s, 'Photos/IMG_1.jpg', 0, to.words)?.quads.length, JSON.stringify([hit, to]))
+    } finally { desk.close() }
 
     // Once read, never again; changed and gone pictures are followed.
     const times = eye.asked.length
@@ -277,6 +287,14 @@ export async function photosHere({ check, pause }: Ctx): Promise<void> {
       const on = d.kind === 'picture' ? truth[file][0].filter((w) => says.test(w.t) && d.marks.some((m) => { const x = (w.q[0] + w.q[4]) / 2, y = (w.q[1] + w.q[5]) / 2; return x > Math.min(m[0], m[6]) - 0.01 && x < Math.max(m[2], m[4]) + 0.01 && y > Math.min(m[1], m[3]) - 0.01 && y < Math.max(m[5], m[7]) + 0.01 })) : []
       check('photos10: and opens with the mark on those words', d.kind === 'picture' && /^media:\/\/doc\/\w+\/IMG_/.test(d.url) && on.length > 0, JSON.stringify({ ...d, marks: d.kind === 'picture' ? d.marks : [] }))
     }
+    // A link from an older chat: what is known of the folder may be gone by then.
+    const later = new FolderDocs({ dataDir: path.join(tmp, 'data2'), enabled: () => true })
+    try {
+      const d = await later.show(root, 'IMG_20260328_145050.jpg#picture=1', 'Triangular sling')
+      check('photos10: a picture nobody has read yet is read when it is opened', d.kind === 'picture' && d.marks.length > 0, JSON.stringify(d))
+      const p = await later.show(root, 'School.pdf#page=2', 'Host family')
+      check('photos10: and so is a scanned page', p.kind === 'pdf' && p.marked, JSON.stringify(p))
+    } finally { later.close() }
     const s = await docs.show(root, 'School.pdf#page=2', '')
     check('photos10: a scan opens as the PDF it is', s.kind === 'pdf' && s.page === 2 && s.of === 2, JSON.stringify(s))
   } finally { docs.close(); await pause(600); await clear(tmp) }

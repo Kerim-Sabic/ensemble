@@ -117,7 +117,7 @@ function Words({ doc }: { doc: Extract<OpenedDoc, { kind: 'text' }> }) {
 
 type Picture = Extract<OpenedDoc, { kind: 'picture' }>
 /** How high a marked row should at least be on the screen, and how much closer a picture is taken for it at most. */
-const ROW = 21, CLOSER = 3.2
+const ROW = 20, LEAST = 14, CLOSER = 3.2
 
 /** A picture whose words were read, with the row that counts marked on it. It opens close enough to read that row. */
 function Photo({ doc, whole }: { doc: Picture; whole: boolean }) {
@@ -134,16 +134,20 @@ function Photo({ doc, whole }: { doc: Picture; whole: boolean }) {
   }, [])
   const fit = size && wide ? Math.min(wide - 32, size.w) : 0
   const row = size ? Math.max(0, ...doc.marks.map((q) => Math.hypot((q[6] - q[0]) * size.w, (q[7] - q[1]) * size.h))) : 0
-  const closer = size && fit && row ? Math.min(CLOSER, Math.max(1, (ROW * size.w) / (row * fit))) : 1
+  const ends = doc.marks.flatMap((q) => [q[0], q[2], q[4], q[6]]), broad = ends.length ? Math.max(...ends) - Math.min(...ends) : 0
+  const zoomed = (high: number): number => (size && fit && row ? (high * size.w) / (row * fit) : 1)
+  // As close as the row reads well; a little less when all of the mark is in sight then.
+  const closer = Math.min(CLOSER, Math.max(1, Math.min(zoomed(ROW), Math.max(zoomed(LEAST), broad && fit ? (wide - 40) / (broad * fit) : 1))))
   const width = Math.round(fit * (whole ? 1 : closer))
   useEffect(() => {
     const el = box.current
     if (!el || !size || !width) return
-    const xs = doc.marks.flatMap((q) => [q[0], q[2], q[4], q[6]]), ys = doc.marks.flatMap((q) => [q[1], q[3], q[5], q[7]])
+    const all = Math.max(...ends) * width - Math.min(...ends) * width < el.clientWidth - 24
+    // What does not fit begins with its first row.
+    const xs = (all ? doc.marks : doc.marks.slice(0, 1)).flatMap((q) => [q[0], q[2], q[4], q[6]]), ys = doc.marks.flatMap((q) => [q[1], q[3], q[5], q[7]])
     if (!xs.length) return
     const high = (width * size.h) / size.w, left = Math.min(...xs) * width, right = Math.max(...xs) * width
     el.scrollTop = Math.min(...ys) * high - el.clientHeight * 0.35
-    // The row as a whole where it fits, or else from its beginning.
     el.scrollLeft = right - left < el.clientWidth - 40 ? (left + right) / 2 + 16 - el.clientWidth / 2 : left - 4
   }, [doc, size, width])
   if (broken) return <div className="grid flex-1 place-items-center px-8 text-center"><p className="max-w-[340px] text-[13.5px] leading-[1.55] text-ink-2">This picture could not be shown here. It opens in its own program.</p></div>

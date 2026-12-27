@@ -23,3 +23,23 @@ window marks the same when a whole passage is opened (`toMark` in store.ts).
 To run it: `python pages.py <folder>` makes the open half; both halves are copied into one folder; `run.ts` is built like the
 checks and run as `node photos-proof.mjs <folder> <work folder> <truth.json>+<questions.json> ...`. `ten.py` makes the ten
 small pages that every computer reads in the checks (`photos10 here`), GitHub's Mac among them.
+
+## What came out (27 December 2026, Windows 11, 32 cores, recognition for English)
+
+First run of the sealed half together with the open one, commit "It reads what was photographed": the tool alone, no model.
+
+| | open half | sealed half | both |
+|---|---|---|---|
+| right picture among the first five | 30 of 30 | 30 of 30 | **60 of 60** (54 needed) |
+| mark on the right place | 30 of 30 | 24 of 30 | **54 of 60 = 90.0 %** (90 % needed: exactly at the limit) |
+| "not in there" | 5 of 5 | 5 of 5 | **10 of 10** |
+| words read rightly and in their place | 98.9 % | 97.4 % | |
+
+120 pages in 95 s with the computer 98 % busy; longest pause of the app's thread 52 ms (a program that read nothing had 57 ms
+at the same time). The helper had no network connection in 44 looks while it read. A photo without any words takes about half a second.
+
+The six marks that missed lie on the right picture, on the row that names the matter and not on the one that answers: a
+date asked for as "which day", a bus time in a table, "still to pay" for "balance", where a key lies in a chat.
+
+It is strict with "not in there": 17 of the 60 answers that it did find it handed over as "not in these words, the nearest
+passages". The passage was the right one in each; an agent reads it, but may ask a second time.

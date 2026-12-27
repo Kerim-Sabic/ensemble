@@ -265,6 +265,12 @@ export class Store {
   /** A page whose words were read off a picture. */
   isScan(doc: number, page: number): boolean { return this.db.prepare<[number, number], number>('select 1 from seen where note_id = ? and page = ?').pluck().get(doc, page) === 1 }
 
+  /** Whether a page of a known PDF is still to be read off its picture. Undefined: the file is not known yet. */
+  isScanned(rel: string, page: number): boolean | undefined {
+    const r = this.db.prepare<[string], { blank: string | null }>("select json_extract(props, '$.blank') as blank from notes where lpath = ?").get(rel.toLowerCase())
+    return r && (JSON.parse(r.blank || '[]') as number[]).includes(page)
+  }
+
   passage(id: number): Passage {
     const r = this.db.prepare<[number], { note_id: number; text: string; place: string }>('select c.note_id, c.text, p.place from chunks c join places p on p.id = c.id where c.id = ?').get(id)!
     return { ...(JSON.parse(r.place) as Place), id, doc: r.note_id, text: r.text }

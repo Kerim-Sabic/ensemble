@@ -84,6 +84,16 @@ export class Photos {
     this.state = { ...this.state, words, read: Math.max(0, this.state.all - this.left - this.state.away) }
   }
 
+  /** One of them before all others: the person has opened it. */
+  async first(rel: string, page: number | undefined, ms: number): Promise<void> {
+    const i = this.queue.findIndex((t) => t.p.toLowerCase() === rel.toLowerCase() && t.page === page)
+    if (i < 0) return
+    const [t] = this.queue.splice(i, 1), key = keyOf(t), until = Date.now() + ms
+    this.queue.unshift(t)
+    this.store.hurry++
+    try { void this.run(); while (Date.now() < until && !this.store.closed && !this.state.none && (this.now === key || this.queue.some((x) => keyOf(x) === key && !x.again))) await wait(30) } finally { this.store.hurry-- }
+  }
+
   /** Reads what is left. Several askers share one run. */
   run(): Promise<void> {
     if (!this.queue.length || this.state.none) return this.going ?? Promise.resolve()
