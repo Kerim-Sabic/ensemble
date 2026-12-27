@@ -45,6 +45,11 @@ export class Recall {
     this.chats.warm()
   }
 
+  /** The index has what was said until now (the search for everything reads it beside this thread). */
+  fresh(): Promise<void> {
+    return this.chats.sync()
+  }
+
   /** Kept for callers from before the index was on disk: there is nothing in memory to drop now. */
   tidy(_now?: number): void {}
 

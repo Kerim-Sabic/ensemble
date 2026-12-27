@@ -219,6 +219,8 @@ import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { PACK_WAIT_MS, ProjectMap } from './code/map'
 import { carry } from './code/carry'
 import { FolderDocs } from './docs/folder'
+import { FindDesk } from './find'
+import { fileNames } from './box-files'
 import { CommandTimes, DemoTimes } from './command-times'
 import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
@@ -10801,6 +10803,7 @@ ${task.brief}`.slice(0, 3000)
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.
     this.history.reset()
+    this.finds.forget()
     this.vault?.purge()
   }
 
@@ -10851,6 +10854,23 @@ ${task.brief}`.slice(0, 3000)
       .slice(0, 40)
       .map(({ score: _score, ...h }) => h)
   }
+
+  /** The search for everything on Ctrl+K (src/main/find). It is made with the first look. */
+  get finds(): FindDesk {
+    const map = (): boolean => !!this.host.projectMap && this.settings.projectMap !== false
+    return (this.everything ??= new FindDesk({
+      dataDir: this.dataDir,
+      worker: true,
+      chats: () => [...this.chats.values()].map((c) => ({ id: c.id, title: c.title, cwd: c.cwd || '', at: c.updatedAt, begun: c.createdAt, snippet: c.snippet })),
+      names: fileNames,
+      fresh: () => this.history.fresh(),
+      notes: () => this.vaultEngine()?.indexDir ?? null,
+      papers: () => (map() ? this.docs.dir : null),
+      read: (root) => void this.docs.ask(root, 'documents').catch(() => null),
+      log: (line) => console.error(line),
+    }))
+  }
+  private everything?: FindDesk
 
   /** Old work copies: what is there, the clean-up and what can come back (src/main/copies.ts). */
   get copies(): WorkCopies {
@@ -11415,6 +11435,7 @@ ${task.brief}`.slice(0, 3000)
     this.failover.dispose()
     this.map.close()
     this.docs.close()
+    this.everything?.close()
     this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()

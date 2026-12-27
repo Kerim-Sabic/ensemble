@@ -1,3 +1,4 @@
+import type { OwnDoc } from '@shared/find'
 import { cannotOpen, closedEarly, opening, START_CHECK } from './first-start'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
 import { spawnSync } from 'node:child_process'
@@ -856,6 +857,8 @@ function registerIpc(): void {
     },
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),
+    findOpen: (own: OwnDoc[], chatId?: string | null) => hub.finds.open(Array.isArray(own) ? own : [], chatId),
+    findAll: (typed: string, chatId?: string | null) => hub.finds.ask(String(typed || ''), chatId),
     usageLedger: async (days?: number) => hub.usageLedger(typeof days === 'number' ? days : 90),
     // What everything cost (src/main/spend.ts).
     usageSpend: async (opts?: { days?: number | 'all' }) => hub.spend.report(spendOptions(opts)),

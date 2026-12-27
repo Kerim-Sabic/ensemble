@@ -83,7 +83,8 @@ export type Modal =
   | { kind: 'browser-setup' }
   | { kind: 'add-account' }
   | { kind: 'account'; id: string }
-  | { kind: 'palette' }
+  /** The search for everything, with words already in it when it was asked for from another search. */
+  | { kind: 'palette'; words?: string }
   | { kind: 'history'; chatId: string }
   | { kind: 'deliverables'; chatId: string }
   | { kind: 'studio'; chatId: string; path?: string }

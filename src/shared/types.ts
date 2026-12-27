@@ -1735,6 +1735,10 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   /** Sends home an agent that was started inside a chat. What it did stays readable. */
   removeAgent(chatId: string, agentId: string): Promise<void>
   searchChats(query: string): Promise<SearchHit[]>
+  /** The search for everything is about to be used: it takes in what there is now, and the window's own commands and settings. */
+  findOpen(own: import('./find').OwnDoc[], chatId?: string | null): Promise<void>
+  /** Everything that fits what was typed, best first. Null: a newer letter took its place. */
+  findAll(typed: string, chatId?: string | null): Promise<import('./find').FindAnswer | null>
   /** Every turn that reported usage in the last `days` days (at most 400), oldest first, for the usage page. */
   usageLedger(days?: number): Promise<import('./usage-report').LedgerRow[]>
   /**

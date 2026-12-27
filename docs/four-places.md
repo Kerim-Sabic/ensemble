@@ -72,7 +72,7 @@ over the app, `memory:` a tab Cortex had, `key:` a key, `tab:` a tab of Mission 
 | Sources | The work, Sources | `key:Ctrl+5` | `[data-view="sources"]` |
 | New chat | Home, Today | `key:Ctrl+N` | `[data-page="today"]` |
 | Settings | Settings | `key:Ctrl+,` | `[data-settings-page]` |
-| Search and commands (in Cortex: its own search) | Search and commands (in Memory: its own search) | `key:Ctrl+K` | `[cmdk-root]` |
+| Search and commands (in Cortex: its own search) | The search for everything (in Memory: its own search, whose last line and a second Ctrl+K lead on to it) | `key:Ctrl+K` | `[cmdk-root]` |
 
 ## Commands
 

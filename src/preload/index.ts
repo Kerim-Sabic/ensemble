@@ -86,6 +86,8 @@ const METHODS = [
   'updateChat',
   'deleteChat',
   'searchChats',
+  'findOpen',
+  'findAll',
   'usageLedger',
   'usageSpend',
   'approvedForYou',

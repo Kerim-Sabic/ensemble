@@ -67,13 +67,14 @@ export function CortexView() {
     }
   }, [info?.path, info?.indexedAt, rev])
 
-  // Ctrl+K inside Cortex searches Cortex. The app's palette stays one key away (Ctrl+Shift+K).
+  // Ctrl+K inside Cortex searches Cortex; pressed again it goes on to the search for everything (Search.tsx), as does Ctrl+Shift+K.
   // Ctrl+O opens a note by name (Obsidian's quick switcher), Ctrl+P runs a command (Obsidian's command palette).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || useStore.getState().view !== 'memory' || useStore.getState().modal) return
       const k = e.key.toLowerCase()
       if (k === 'k') {
+        if (useCortex.getState().searchOpen) return
         e.preventDefault()
         e.stopImmediatePropagation()
         useCortex.getState().setSwitcher(null)
