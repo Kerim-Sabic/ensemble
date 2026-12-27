@@ -2,6 +2,7 @@ import type { TurnUsage, UsageTotal } from './usage'
 import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { JobApi, JobEvent } from './job'
+import type { WishApi } from './wishes'
 import type { RunningApi, RunningEvent } from './running'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
@@ -372,6 +373,8 @@ export interface Chat {
   videoOffline?: boolean
   /** Set on a chat a watch started for a finding: the work in it is unattended. */
   watchId?: string
+  /** The wish from the person's list this chat works on, until they take it or throw it away (src/shared/wishes.ts). */
+  wish?: string
   titleLocked?: boolean
   cwd: string
   createdAt: number
@@ -379,6 +382,8 @@ export interface Chat {
   /** When the person last wrote in it: its place in the list. What agents do meanwhile moves nothing. */
   askedAt?: number
   permission: PermissionLevel
+  /** Where the lead started when its model was left to the app, and whether it stepped up since (src/shared/lead-model.ts). */
+  leadOn?: import('./lead-model').LeadStart
   /** Why nothing in its folder can be put back as a whole, once the person has been told (src/main/safe). */
   noWayBack?: string
   pinned?: boolean
@@ -1488,6 +1493,7 @@ export type HubEvent =
   | { type: 'connectors' }
   /** What is known of old work copies changed (Settings asks again). */
   | { type: 'copies' }
+  | { type: 'wishes' }
   | { type: 'storage' }
   /** The window was brought up from the tray or the global shortcut. */
   | { type: 'summon'; fresh?: boolean }
@@ -1601,7 +1607,7 @@ export interface RemoteInfo {
 }
 
 /** The typed bridge exposed on window.ensemble. */
-export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
+export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 
@@ -1824,6 +1830,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   makeFirstFolder(): Promise<string>
   fileDiff(id: string, path: string): Promise<string>
   previewDeliverable(id: string, path: string): Promise<FilePreview>
+  /** A document of the chat's folder, at the place its link names, with these words marked (src/shared/docs.ts). */
+  openDoc(id: string, href: string, words: string): Promise<import('./docs').OpenedDoc>
   saveDeliverableCopy(id: string, folder: string, name: string, text: string): Promise<{ file: string; relative?: string } | null>
   videoCapability(accountId: string): Promise<'ready' | 'unavailable' | 'unknown'>
   /** Sizes of MP4 or WebM files already attached in the message box, for native video readiness: one local stat each, in order, never a path back. */
@@ -1841,7 +1849,7 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   outboxSend(presses: import('./outbox').OutPress[]): Promise<{ sent: number; not: number }>
   outboxDrop(ids: string[]): Promise<void>
   outboxAllow(press: import('./outbox').OutPress): Promise<boolean>
-  outboxForbid(service: string, tool: string): Promise<void>
+  outboxForbid(service: string, tool: string, accountId?: string, what?: string): Promise<void>
   outboxClear(): Promise<void>
   /** Copies of files outside a chat's folder, newest first. */
   keptList(chatId?: string): Promise<import('./safe').KeptCopy[]>

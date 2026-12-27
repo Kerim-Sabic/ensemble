@@ -38,7 +38,7 @@ export interface AwayHost {
   /** Where presence is kept. */
   dataDir: string
   now?(): number
-  /** The chats the window lists, no others: what Mission control may show, this page may show. */
+  /** The chats the window lists, no others: what Running may show, this page may show. */
   chats(): Chat[]
   tasks(chatId: string): Task[]
   lead(chat: Chat): string | undefined
@@ -53,8 +53,9 @@ export interface AwayHost {
 }
 
 /** A chat whose work waits for the person's own decision. */
+/** What was cut short in a wish's chat goes on by itself. */
 export const waitsForPerson = (chat: Chat, waiting: number, tasks: Task[]): boolean =>
-  waiting > 0 || !!chat.recovery || chat.goal?.status === 'blocked' || !!reviewsIn(tasks)
+  waiting > 0 || (!!chat.recovery && !chat.wish) || chat.goal?.status === 'blocked' || !!reviewsIn(tasks)
 
 export class Away {
   private presence: Presence
@@ -105,6 +106,11 @@ export class Away {
     if (this.closed) return
     this.save()
     this.closed = true
+  }
+
+  /** The person's last own touch of this computer. */
+  get inputAt(): number {
+    return this.presence.inputAt
   }
 
   current(): AwayOffer | null {

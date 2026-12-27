@@ -52,7 +52,7 @@ export default async function checks(c: Ctx): Promise<void> {
   same('packages: a question that names none gets nothing', [await packagesIn(root, 'where is the total worked out'), await packagesIn(root, 'the painting of the wall')], ['', ''])
   check('packages: named and not installed is said', /gone is named in package\.json and not installed/.test(await packagesIn(root, 'how do we call gone')))
   const tool = findCodeTool({ usable: () => true, find: async () => '' } as never, () => root)
-  check('packages: the tool says a package can be asked, and is no longer for it', /package/.test(JSON.stringify((tool.schema.about as { description?: string }).description)) && ((tool.schema.about as { description?: string }).description || '').length <= 61)
+  check('packages: the tool says a package can be asked, and is no longer for it', /package/.test(JSON.stringify((tool.schema.about as { description?: string }).description)) && ((tool.schema.about as { description?: string }).description || '').length <= 118)
 
   // ───────────── an error ─────────────
   const js = async (file: string, text: string, error: (at: string) => string): Promise<string[]> => namesFor(root, error(put(file, text)))

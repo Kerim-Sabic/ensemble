@@ -36,6 +36,15 @@ export function sh(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@localhost', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
+/** The address of the made-up repository between the two. */
+export const FAR = 'shop@far.example:site.git'
+/** Stands in for SSH: `ssh <host> "git-upload-pack 'site.git'"` is run in `dir`. Nothing reaches a network. */
+export function farAway(dir: string): string {
+  const file = path.join(dir, 'far.sh').replace(/\\/g, '/')
+  fs.writeFileSync(file, `#!/bin/sh\nshift\ncd "${dir.replace(/\\/g, '/')}" || exit 1\ncase "$1" in git-upload-pack*|git-receive-pack*) eval "git \${1#git-}" ;; *) exit 1 ;; esac\n`, { mode: 0o755 })
+  return `sh "${file}"`
+}
+
 export interface World {
   dir: string
   remote: string
@@ -57,6 +66,11 @@ export async function world(c: Ctx, name: string): Promise<World> {
   const had = process.env.GIT_CONFIG_GLOBAL
   process.env.GIT_CONFIG_GLOBAL = path.join(dir, 'gitconfig')
   const remote = path.join(dir, 'site.git')
+  // The repository on the network, without a network: what Git would ask a server over SSH is done in this folder.
+  const hadSsh = process.env.GIT_SSH_COMMAND
+  const hadKind = process.env.GIT_SSH_VARIANT
+  process.env.GIT_SSH_COMMAND = farAway(dir)
+  process.env.GIT_SSH_VARIANT = 'simple'
   sh(dir, 'init', '-q', '--bare', '-b', 'main', remote)
   const project = path.join(dir, 'kerim-site')
   sh(dir, 'init', '-q', '-b', 'main', project)
@@ -71,7 +85,7 @@ export async function world(c: Ctx, name: string): Promise<World> {
   put('.gitignore', '.env\nnode_modules/\n')
   sh(project, 'add', '-A')
   sh(project, 'commit', '-qm', 'Begin')
-  sh(project, 'remote', 'add', 'origin', remote)
+  sh(project, 'remote', 'add', 'origin', FAR)
   sh(project, 'push', '-q', '-u', 'origin', 'main')
   const hubs: Hub[] = []
   return {
@@ -130,6 +144,10 @@ export async function world(c: Ctx, name: string): Promise<World> {
       for (const h of hubs) await h.dispose().catch(() => {})
       if (had === undefined) delete process.env.GIT_CONFIG_GLOBAL
       else process.env.GIT_CONFIG_GLOBAL = had
+      if (hadSsh === undefined) delete process.env.GIT_SSH_COMMAND
+      else process.env.GIT_SSH_COMMAND = hadSsh
+      if (hadKind === undefined) delete process.env.GIT_SSH_VARIANT
+      else process.env.GIT_SSH_VARIANT = hadKind
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
     },
   }

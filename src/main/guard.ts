@@ -80,6 +80,11 @@ export interface GuardHost {
   /** A line for the chat's execution trace. */
   trace(chatId: string, rec: Record<string, unknown>): void
   /**
+   * What would leave through a connected service waits in the tray “Going out” (src/main/safe/outbox.ts). Words: it was
+   * put there. Null: it leaves, and the person said yes to it. Undefined: nothing in it says that it leaves.
+   */
+  tray?(step: { chatId: string; agentId: string; tool: string; input: unknown }): string | null | undefined
+  /**
    * At Full access: decides at once what would have waited for the user (src/main/fullaccess.ts).
    * Without it, Full access asks like every other level.
    */
@@ -108,6 +113,14 @@ export function realPath(given: string): string {
     }
   }
   return path.join(p, ...tail)
+}
+/**
+ * The other computer and its shared folder a path names ("//nas/work/"), in lower case; empty for a place on this one.
+ * Such a path is not even looked at before somebody allowed it: that alone shows the other side who is signed in here.
+ */
+export function shareOf(p: string): string {
+  const root = path.parse(path.resolve(p)).root.toLowerCase().replace(/\\/g, '/')
+  return /^\/\/(?![?.]\/[a-z]:)/.test(root) ? root : ''
 }
 const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
@@ -383,7 +396,9 @@ export class Guard implements UnattendedGate {
     for (const k of ['file_path', 'path', 'notebook_path', 'filePath']) {
       const v = i[k]
       if (typeof v !== 'string' || !v) continue
-      i[k] = realPath(path.resolve(cwd, v))
+      const full = path.resolve(cwd, v)
+      const share = shareOf(full)
+      i[k] = share && share !== shareOf(cwd) ? full : realPath(full)
     }
     return i
   }
@@ -419,7 +434,18 @@ export class Guard implements UnattendedGate {
     const level = this.host.fullAccess ? chat.permission : undefined
     const d = decide(s, run, this.where(chat, agentId), { level })
     if (d.verdict === 'judge' && this.host.fullAccess) {
-      // Full access: nothing waits for the user. A second model checks the step against the request at once.
+      // What sends, posts, pays or deletes comes first: no second model says yes to that for the person.
+      const held = this.host.tray?.({ chatId, agentId, tool, input })
+      if (held) {
+        note('denied', s.cls, 'It waits in the tray “Going out” for the user.')
+        return { allow: false, message: held }
+      }
+      if (held === null) {
+        this.mark(chatId, s)
+        note('allowed', s.cls, 'The user allowed it in the tray “Going out”.')
+        return { allow: true }
+      }
+      // Full access: nothing else waits for the user. A second model checks the step against the request at once.
       const r = await this.host.fullAccess({ chatId, agentId, tool, summary: s.summary, input: this.trim(input), unattended: true })
       if (r.allow) this.mark(chatId, s)
       return r

@@ -19,6 +19,9 @@
 .home-count { font-weight: 450; font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .home-part[data-part='needs']:focus { outline: none; }
 .home-more { display: inline-flex; align-items: center; height: 28px; margin: 4px 0 0 4px; padding: 0 8px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.home-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.home-head .home-label { margin-bottom: 0 !important; }
+.home-head .home-more { margin: 0; }
 .home-more:hover { background: var(--hover); color: var(--ink); }
 .home-parts button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 
@@ -64,6 +67,8 @@
 .home-step-main:hover .home-step-act { color: var(--ink); }
 .home-step-x { position: absolute; right: 8px; top: 50%; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-top: -13px; border-radius: 7px; color: var(--ink-4); opacity: 0; transition: opacity var(--quick), background var(--quick); }
 .home-step:hover .home-step-x, .home-step:focus-within .home-step-x { opacity: 1; }
+.home-step-room { right: 36px; }
+.home-step:has(.home-step-room) .home-step-main { padding-right: 68px; }
 .home-step-x:hover { background: var(--active, var(--hover)); color: var(--ink); }
 @media (hover: none) { .home-step-x { opacity: 1; } }
 

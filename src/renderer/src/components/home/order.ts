@@ -40,10 +40,11 @@ type Wanted = { kind: 'chat'; chatId: string; why: string } | { kind: 'inbox' }
 
 /**
  * Replies nobody has read, from chats at rest. A chat that is still at work is shown as at work, and will write more
- * before it is done. So no chat is said twice.
+ * before it is done. So no chat is said twice. What the person stopped is no reply either: its last words were about
+ * work that does not go on.
  */
-export function readyToRead<W extends Wanted>(wants: W[], atWork: ReadonlySet<string>): Extract<W, { kind: 'chat' }>[] {
-  return wants.filter((w): w is Extract<W, { kind: 'chat' }> => w.kind === 'chat' && w.why === 'reply' && !atWork.has(w.chatId))
+export function readyToRead<W extends Wanted>(wants: W[], atWork: ReadonlySet<string>, stopped: ReadonlySet<string> = new Set()): Extract<W, { kind: 'chat' }>[] {
+  return wants.filter((w): w is Extract<W, { kind: 'chat' }> => w.kind === 'chat' && w.why === 'reply' && !atWork.has(w.chatId) && !stopped.has(w.chatId))
 }
 
 /** The first-time page: nothing has happened yet, so the ways to start take the place of all four parts. */

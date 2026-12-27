@@ -1,4 +1,4 @@
-// Mission control › Usage: what everything cost (the Spend section, usage/Spend.tsx, from investors'
+// What it cost, in full (Settings, Team and usage): what everything cost (the Spend section, usage/Spend.tsx, from investors'
 // usageSpend() report), the plan resets, and the most expensive tasks (src/shared/usage-report.ts).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'

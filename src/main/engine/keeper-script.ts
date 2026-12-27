@@ -12,12 +12,14 @@
 //   out.log   what it said. Past the first part: out.1, out.2 …, of which the last are kept and added at the end
 //   stop      the app wants it ended, with everything it started
 //   group     written by the command's side before it begins, except on Windows: the number of the group all of it is in
+//   near      on a Mac only: what the command started, by number and beginning, as long as it could be followed
 //   sweeping  another keeper clears up after one that was killed: touched as long as it is at it
 //   swept     it is done with that
 //   exit      written last, by a rename: "<code> <ended, ms> <ended|stopped|left>"
 export const KEEPER = String.raw`use strict; use warnings; use POSIX qw(:sys_wait_h setsid); use Fcntl; use Time::HiRes qw(time);
 my $dir = $ENV{ENSEMBLE_RUN_DIR} or exit 2; delete $ENV{ENSEMBLE_RUN_DIR};
 my $win = $^O =~ /^(msys|cygwin)$/;
+my $bare = !$win && !-d '/proc';
 chdir '/'; $SIG{HUP} = $SIG{INT} = $SIG{TERM} = 'IGNORE'; $SIG{PIPE} = 'IGNORE';
 sub slurp { my ($f) = @_; open(my $h, '<', $f) or return undef; binmode $h; local $/; my $t = <$h>; close $h; $t }
 sub ms { int(time() * 1000) }
@@ -33,10 +35,17 @@ sub marked {
   my $e = slurp("/proc/$p/environ"); if (!defined $e || index($e, '=') < 0) { $mute{$who}++; at_it(); return 0 }
   return $said{$who} = index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 ? 1 : 0;
 }
+# A Mac shows nobody the mark of another program. What the command started is noted there while it can still be followed,
+# by its number and its beginning: one whose own parent has ended since is known by both.
+my (%near, $nearer);
+sub note_near {
+  $nearer = time(); my $had = keys %near; tree(1); return if $had == keys %near;
+  if (open(my $h, '>', "$dir/near")) { print $h "$_ $near{$_}\n" for keys %near; close $h }
+}
 # Everything of the command: what carries its mark or is in a session of what does, and what those started (on Windows by
 # the system's own list, for programs that are not the shell's own).
 sub tree {
-  my (%in, %sid); $sid{$child} = 1 if $child;
+  my ($note) = @_; my (%in, %sid); $sid{$child} = 1 if $child;
   if ($win) {
     opendir(my $d, '/proc') or return; my @all = grep { /^\d+$/ && $_ != $$ } readdir $d; closedir $d;
     my %of; for my $p (@all) { my $s = slurp("/proc/$p/sid"); next unless defined $s; chomp $s; $of{$p} = $s }
@@ -51,12 +60,17 @@ sub tree {
     for my $p (keys %of) { $in{$p} = 1 if $sid{$of{$p}} }
     return keys %in;
   }
-  my %kids; my @todo;
+  my (%kids, %born, @todo);
+  if (!%near) { for (split /\n/, slurp("$dir/near") // '') { my ($p, $at) = split ' ', $_, 2; $near{$p} = $at if $at } }
   # Without a number of ours nothing is looked for by group: 0 is the system's own, and the whole computer is below it.
-  for (split /\n/, ${"`"}ps -A -o pid=,ppid=,pgid=${"`"}) { my ($p, $pp, $g) = split ' '; push @{$kids{$pp}}, $p; $in{$p} = 1 if $child > 1 && $g == $child }
+  for (split /\n/, ${"`"}LC_ALL=C ps -A -o pid=,ppid=,pgid=,lstart=${"`"}) {
+    my ($p, $pp, $g, $at) = split ' ', $_, 4; next unless defined $g; push @{$kids{$pp}}, $p; $in{$p} = 1 if $child > 1 && $g == $child;
+    $at = join ' ', split ' ', $at // ''; $born{$p} = $at; $in{$p} = 1 if $at && ($near{$p} // '') eq $at;
+  }
   if (opendir(my $d, '/proc')) { for my $p (grep { /^\d+$/ && $_ != $$ } readdir $d) { my $e = slurp("/proc/$p/environ"); $in{$p} = 1 if defined $e && index("\0$e", "\0ENSEMBLE_RUN=$mark\0") >= 0 } closedir $d }
   @todo = keys %in; push @todo, $child if $child > 1; while (defined(my $p = shift @todo)) { for (@{$kids{$p} || []}) { push @todo, $_ unless $in{$_}++ } }
   delete @in{0, 1, $$};
+  if ($note) { $near{$_} = $born{$_} for grep { $born{$_} } keys %in }
   return keys %in;
 }
 # For a keeper that clears up after another: the group of its command. The number may be somebody else's by now (a restart
@@ -209,6 +223,7 @@ while (1) {
   if (defined $code && ($eof || ($ended && !$got) || time() - $quiet > 3)) { finish($code, 'ended') }
   # Often at first, when a program that only starts another is over quickly.
   note_far() if $win && !defined $code && time() - ($looked || 0) > ($beat && time() - $^T > 10 ? 2 : 0.4);
+  note_near() if $bare && !defined $code && time() - ($nearer || 0) > ($beat && time() - $^T > 10 ? 2 : 0.4);
   if (time() - $beat >= 2) {
     # Counted, not read off a clock: a computer that slept was not without the app.
     my $t = $beat; $beat = time(); utime undef, undef, "$dir/pid";

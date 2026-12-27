@@ -580,7 +580,9 @@ export class AgentSession implements RuntimeHost {
   // Read the actual queued user item, never infer authority from text inside a report.
   get coding(): boolean {
     const turn = this.current ?? this.drafting
-    return turn?.kind === 'user' && !!turn.coding
+    // A turn of the app's own (a check to run again, a teammate's result) goes on with the briefing the conversation
+    // has: another one would start the program anew and send all of it once more.
+    return turn?.kind === 'user' ? !!turn.coding : !!turn && this.hasCodingRuntime
   }
 
   get hasCodingRuntime(): boolean {

@@ -1,20 +1,21 @@
-// find_code, the team tool: where the code for something is, in one answer.
+// find_code, the team tool: where the code for something is, or the passage in a document, in one answer.
 import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
 import type { TeamTool } from '../providers/types'
+import type { FolderDocs } from '../docs/folder'
 import type { ProjectMap } from './map'
 
-/** `folder` is the chat's own, or the work copy of the task at hand. */
-export function findCodeTool(map: ProjectMap, folder: () => string): TeamTool {
+/** `folder` is the chat's own, or the work copy of the task at hand. `docs`: the documents in it (src/main/docs). */
+export function findCodeTool(map: ProjectMap, folder: () => string, docs?: Pick<FolderDocs, 'usable' | 'ask'>): TeamTool {
   return {
     name: 'find_code',
     description:
-      'Find the code for what you are about to do. Use it first, before grep, glob or listing folders: say in plain words what you are looking for, with any names, file names or words from the screen you know, and get the best passages of several files in one answer, with paths and line numbers. ' +
+      'Find the code for what you are about to do, or the passages in documents (PDF, Word, Excel, PowerPoint, mail, notes) that answer a question. Use it first, before grep, glob or listing folders: say in plain words what you are looking for, with any names, file names or words from the screen you know, and get the best passages of several files in one answer, with paths and line numbers, or with the page and a link to cite. ' +
       'With `about`, a file or the name of a function, class or component: where it is declared, who uses it, what it uses and which tests cover it. It reads the files as they are now and changes nothing.',
     schema: {
       question: z.string().optional().describe('What to find, for example "where the retry delay after a failed upload is set"'),
-      about: z.string().optional().describe('A file, name or package: src/api.ts, createChat, zod.string'),
+      about: z.string().optional().describe('A file, name or package: src/api.ts, createChat, zod.string, or a document and its place: Contracts/Lease.pdf#page=2'),
       folder: z.string().optional().describe("Only to look in another project inside this chat's folder: its path"),
     },
     run: async (a) => {
@@ -35,7 +36,12 @@ export function findCodeTool(map: ProjectMap, folder: () => string): TeamTool {
         }
       }
       if (!map.usable(root) && root === base) return 'This chat works in a folder of many things. Say in `folder` which project inside it to look in, or use your own search.'
-      return map.find(root, question, about)
+      if (!docs?.usable(root)) return map.find(root, question, about)
+      // Both are asked at once: a folder of papers has no code to wait for, and code never waits for papers it does not have.
+      const code = map.find(root, question, about)
+      const said = await docs.ask(root, question, about, path.relative(base, root).split(path.sep).join('/'))
+      if (!said?.text) return code
+      return said.source && !(about && !question) ? `${await code}\n\n${said.text}` : said.text
     },
   }
 }

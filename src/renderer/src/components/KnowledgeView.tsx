@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, CornerLeftUp, ExternalLink, FileText, LibraryBig, Search } from 'lucide-react'
 import type { VaultHit, VaultNote } from '@shared/types'
 import { useStore } from '@/store'
+import { openSettingsAt } from './settings/at'
 import { api, cn } from '@/lib/util'
 import { Button, Segmented, Spinner } from './ui'
 import { Markdown } from './Markdown'
@@ -187,7 +188,7 @@ function NoVault() {
       <p className="mt-1.5 max-w-[420px] text-[13px] leading-relaxed text-ink-2">
         Point Ensemble at a folder of notes, such as an Obsidian vault. The team looks there before it researches or builds, and records what it learns so the next piece of work starts from it.
       </p>
-      <Button variant="primary" className="mt-5" onClick={() => setModal({ kind: 'settings' })}>
+      <Button variant="primary" className="mt-5" onClick={() => openSettingsAt('Knowledge')}>
         Choose a vault <ArrowUpRight className="size-3.5" />
       </Button>
     </div>

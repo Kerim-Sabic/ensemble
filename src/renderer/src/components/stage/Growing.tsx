@@ -2,6 +2,7 @@
 // version on, the thing itself, with one line over it that says who is at work on what. Everything else is in Live.
 import { useEffect, useMemo, useState } from 'react'
 import { Check } from 'lucide-react'
+import type { DraftPage } from '@shared/preview'
 import { beingMade, type Thing } from '@shared/thing'
 import { supplyNow } from '@shared/failover'
 import { baseOf, type Account, type Task } from '@shared/types'
@@ -11,6 +12,7 @@ import { safeToLeave } from '@/lib/leave'
 import { useStanding } from '@/lib/standing'
 import { useNeeds } from '../home/needs'
 import { Orb } from '../Orb'
+import { engine } from '../result/engine'
 import { ThingPicture } from '../thing/ThingPicture'
 import { openThing } from '../thing/act'
 import { OneTime } from '../live/Status'
@@ -115,6 +117,23 @@ export const useRequest = (chatId: string): string =>
     const it = lead && s.items[agentKey(chatId, lead.id)]?.findLast((i) => i.kind === 'user' && !i.steered && !i.queued && !i.withdrawn)
     return it?.kind === 'user' ? it.text : ''
   }, chatId)
+
+/** The first version while it is still being written: the page itself, growing from the top. */
+export function Drawing({ chatId, draft, request }: { chatId: string; draft: DraftPage; request: string }) {
+  const title = beingMade(request)
+  return (
+    <div className="wb wb-drawing" data-wb-drawing={draft.id}>
+      <header className="wb-head" data-wb-head>
+        <div className="wb-words" role="status">
+          <h2>{title || 'The first version'}</h2>
+          <Crew chatId={chatId} />
+        </div>
+      </header>
+      {/* It cannot be used yet: what it does comes with its last lines. */}
+      <iframe key={draft.src} data-preview={draft.id} src={draft.src} title="The page while it is being written" sandbox={engine().sandbox} referrerPolicy="no-referrer" tabIndex={-1} className="wb-draft" />
+    </div>
+  )
+}
 
 /** Nothing to see yet: what will stand here, and who has begun on it. `part`: something made on the way there, a picture for the page. */
 export function Start({ chatId, request, part }: { chatId: string; request: string; part: Thing | null }) {

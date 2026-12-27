@@ -3,6 +3,7 @@
 // never sends twice and never hides that something may have gone.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { goesOut, outName, outShown, heldWords, type OutboxView, type OutItem, type OutPiece, type OutPress, type OutRule, type OutWhat } from '@shared/outbox'
 import { readJson, uid, writeJson } from '../util'
@@ -34,22 +35,70 @@ const sha = (b: string | Buffer): string => createHash('sha256').update(b).diges
 const sorted = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v
 
-/** The files a thing names. They go with it, so what is in them is part of what was pressed. */
-function filesIn(v: unknown, cwd: string, out = new Map<string, { path: string; size: number; hash: string }>(), depth = 0): { path: string; size: number; hash: string }[] {
-  if (typeof v === 'string' && v.length > 2 && v.length < 1000 && !/[\n\r\0]|^[a-z][a-z0-9+.-]+:\/\/(?!\/)/i.test(v) && /[\\/.]/.test(v) && out.size < 20) {
-    try {
-      const full = path.resolve(cwd, v.replace(/^file:\/\/\/?/i, ''))
-      const s = fs.statSync(full)
-      // Never read through a device or a pipe, and a very large file is known by its size and time instead.
-      if (s.isFile() && !out.has(full)) out.set(full, { path: full, size: s.size, hash: s.size > MAX_FILE ? `${s.size}-${s.mtimeMs}` : sha(fs.readFileSync(full)) })
-    } catch { /* not a file */ }
-  } else if (v && typeof v === 'object' && depth < 8) for (const x of Object.values(v)) filesIn(x, cwd, out, depth + 1)
-  return [...out.values()]
+type OutFile = { path: string; size: number; hash: string }
+/** More than anybody looks through before pressing. */
+const MOST_FILES = 100
+/** Read altogether for one thing. Past this, and for a very large file, a file is known by its size and times. */
+const MAX_READ = 512 * 1024 * 1024
+
+/** A file as it is now. Never read through a device or a pipe. */
+function fileAt(full: string, times = false): OutFile | null {
+  try {
+    const s = fs.statSync(full)
+    if (!s.isFile()) return null
+    return { path: full, size: s.size, hash: times || s.size > MAX_FILE ? `t:${s.size}-${s.mtimeMs}-${s.ctimeMs}` : sha(fs.readFileSync(full)) }
+  } catch { return null }
+}
+const folder = (full: string): boolean => { try { return fs.statSync(full).isDirectory() } catch { return false } }
+const far = (p: string): boolean => /^[\\/]{2}/.test(p)
+/** Fields that name files: also a name without a dot, and several in one line. */
+const NAMES = /attach|files?(?:$|_|[A-Z])|path|upload|media|image|photo|video|document/i
+
+/**
+ * The files a thing names. They go with it, so what is in them is part of what was pressed. Words: they cannot all be
+ * named beside it, so it is not put before the person at all.
+ */
+function filesIn(input: unknown, cwd: string): OutFile[] | string {
+  const out = new Map<string, OutFile>()
+  let read = 0
+  const look = (v: string, key: string): string | null => {
+    const named = NAMES.test(key)
+    if (v.length < 3 || v.length > (named ? 20_000 : 1000) || /\0/.test(v)) return null
+    const one = (x: string): string | boolean => {
+      const name = x.trim().replace(/^file:\/\/\/?/i, '').replace(/^~(?=[\\/])/, os.homedir())
+      if (!name || name.length > 1000 || /[\n\r]|^[a-z][a-z0-9+.-]+:\/\//i.test(name)) return false
+      const full = path.resolve(cwd, name)
+      // Only to look at a file on another computer tells that computer who is signed in here.
+      if (far(full) && !(far(cwd) && path.parse(full).root === path.parse(path.resolve(cwd)).root)) return named && 'it names a file on another computer'
+      if (out.has(full)) return true
+      const f = fileAt(full, read > MAX_READ)
+      if (!f) return /attach|files?$|upload/i.test(key) && folder(full) && 'it names a whole folder. Name each file in it, or pack them into one'
+      if (out.size >= MOST_FILES) return `more than ${MOST_FILES} files go along with it. Pack them into one file, or send less at once`
+      out.set(full, f)
+      if (!f.hash.startsWith('t:')) read += f.size
+      return true
+    }
+    if (!named && !/[\\/.]/.test(v)) return null
+    const whole = one(v)
+    if (typeof whole === 'string') return whole
+    if (!whole && named) for (const x of v.split(/[,;|\n\r]+/)) { const r = one(x); if (typeof r === 'string') return r }
+    return null
+  }
+  const walk = (v: unknown, key: string, depth: number): string | null => {
+    if (typeof v === 'string') return look(v, key)
+    if (!v || typeof v !== 'object') return null
+    if (depth > 40) return 'it is packed too deep to be shown'
+    for (const [k, x] of Object.entries(v)) { const no = walk(x, Array.isArray(v) ? key : k, depth + 1); if (no) return no }
+    return null
+  }
+  return walk(input, '', 0) ?? [...out.values()]
 }
 
 const digestOf = (i: Pick<OutItem, 'service' | 'tool' | 'payload' | 'by' | 'rev' | 'files' | 'piece' | 'accountId'>): string =>
   sha(JSON.stringify([i.accountId, i.service, i.tool, sorted(JSON.parse(i.payload)), i.by, i.rev ?? null, (i.files || []).map((f) => [f.path, f.hash]), ...(i.piece ? [i.piece.space, i.piece.from, i.piece.to, i.piece.state] : [])]))
 
+/** Kinds nobody can allow for good. */
+const NEVER = /^(?:money|delete)$/
 const CHANGED = 'The connection or a file changed after this was put here, so it was not sent. Ask for it again if you still want it.'
 const NEWER = 'The files or the people changed after this was put here, so nothing was sent. This is how it stands now: look again, then press Send.'
 const LOST = 'Ensemble closed while this was being sent. It may have gone out: look at the service before you send it again.'
@@ -62,7 +111,7 @@ export class Outbox {
   constructor(private readonly host: OutHost) {
     const kept = readJson<Partial<OutboxView>>(host.file, {})
     this.items = Array.isArray(kept.items) ? kept.items.filter((i) => i && typeof i.id === 'string' && typeof i.payload === 'string' && typeof i.digest === 'string') : []
-    this.rules = Array.isArray(kept.rules) ? kept.rules.filter((r) => r && typeof r.service === 'string' && typeof r.tool === 'string') : []
+    this.rules = Array.isArray(kept.rules) ? kept.rules.filter((r) => r && [r.service, r.tool, r.what, r.accountId].every((x) => typeof x === 'string') && !NEVER.test(r.what)) : []
     let was = false
     for (const i of this.items) {
       if (i.state === 'sending') { i.state = 'unsure'; i.done = this.now; i.note = LOST; was = true }
@@ -85,8 +134,8 @@ export class Outbox {
     return ok
   }
 
-  private rule(service: string, tool: string): OutRule | undefined {
-    return this.rules.find((r) => r.service === service && r.tool === tool)
+  private rule(i: Pick<OutRule, 'service' | 'tool' | 'accountId' | 'what'>): OutRule | undefined {
+    return NEVER.test(i.what) ? undefined : this.rules.find((r) => r.service === i.service && r.tool === i.tool && r.accountId === i.accountId && r.what === i.what)
   }
 
   /** A step is about to leave. Words: it was put in the tray, and the agent hears them. Null: it may go now. */
@@ -104,6 +153,7 @@ export class Outbox {
     if (payload.length > MAX_PAYLOAD) return 'Not sent: this is too large to show to the person first (256 KB at most). Send less at once, or give a link.'
     const at = this.now
     const files = call.piece ? [] : filesIn(JSON.parse(payload), call.cwd)
+    if (typeof files === 'string') return `Not sent, and not put in the tray: ${files}.`
     const base = { accountId: call.accountId, service: call.service, tool: call.tool, payload, by: call.by, rev: call.rev, ...(files.length ? { files } : {}), ...(call.piece ? { piece: call.piece } : {}) }
     const digest = digestOf(base)
     const mine = this.items.find((i) => i.digest === digest && i.chatId === call.chatId && /^(?:waiting|sending|granted)$/.test(i.state))
@@ -125,7 +175,7 @@ export class Outbox {
       return 'The newer one could not be written down; the earlier one still waits. Tell the person that the drive may be full.'
     }
     const item: OutItem = { id: uid('o'), chatId: call.chatId, agentId: call.agentId, at, serviceName: call.serviceName, what: call.what, ...base, digest, state: 'waiting' }
-    if (call.by !== 'social' && call.by !== 'duo' && this.rule(call.service, call.tool)) {
+    if (call.by !== 'social' && call.by !== 'duo' && this.rule(call)) {
       Object.assign(item, { state: 'sent', done: at, standing: true, note: 'You allowed this kind for good.' })
       this.items.push(item)
       this.save()
@@ -167,7 +217,7 @@ export class Outbox {
     if (i.state !== 'waiting') return false
     const linked = i.by === 'app' || i.by === 'social'
     const link = i.by === 'app' || i.by === 'social' ? this.host.link(i.service, i.accountId, i.by) : null
-    const files = (i.files || []).map((f) => filesIn(f.path, path.dirname(f.path))[0])
+    const files = (i.files || []).map((f) => fileAt(f.path, f.hash.startsWith('t:')))
     if ((linked && (!link || link.rev !== i.rev)) || files.some((f, n) => f?.hash !== i.files![n].hash) || digestOf(i) !== i.digest) return end('failed', CHANGED)
     if (i.by === 'agent') return end('granted', 'The agent may send exactly this, once.')
     Object.assign(i, { state: 'sending', done: this.now })
@@ -200,16 +250,17 @@ export class Outbox {
     this.save()
   }
 
-  /** This kind may go for good, from the thing in front of the person. It opens nothing for other tools or services. */
+  /** This kind may go for good, from the thing in front of the person. It opens nothing for another kind, tool, service or account. */
   allow(press: OutPress): boolean {
     const i = this.items.find((x) => x.id === press?.id && x.digest === press.digest)
-    if (!i || i.by === 'social' || i.by === 'duo' || i.what === 'money' || i.what === 'delete') return false
-    if (!this.rule(i.service, i.tool)) this.rules.push({ service: i.service, serviceName: i.serviceName, tool: i.tool, what: i.what, at: this.now })
+    if (!i || i.by === 'social' || i.by === 'duo' || NEVER.test(i.what)) return false
+    if (!this.rule(i)) this.rules.push({ service: i.service, serviceName: i.serviceName, accountId: i.accountId, tool: i.tool, what: i.what, at: this.now })
     return this.save()
   }
 
-  forbid(service: string, tool: string): void {
-    this.rules = this.rules.filter((r) => r.service !== service || r.tool !== tool)
+  /** Taken back: for one account and kind, or for all of this tool. */
+  forbid(service: string, tool: string, accountId?: string, what?: string): void {
+    this.rules = this.rules.filter((r) => r.service !== service || r.tool !== tool || (accountId !== undefined && r.accountId !== accountId) || (what !== undefined && r.what !== what))
     this.save()
   }
 

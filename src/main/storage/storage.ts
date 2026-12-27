@@ -3,16 +3,17 @@ import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, fullNoteWords, heldWords, noRoomWords, stillFullWords, thingsWords, tidyName, tightAt, tightWords, waitsWords,
-  type Freed, type Kept, type Level, type PlaceAsk, type Placed, type Room, type RoomAsk,
+  budgetOf, cleanedWords, DESK_DAYS, driveName, floorOf, goesFirst, homeIn, levelOf, movedWords, nextLook, fullNoteWords, heldWords, noRoomWords, stillFullWords, thingsWords, tidyName, tightAt, tightWords, trueUntil, waitsWords,
+  type Freed, type Jump, type Kept, type Level, type PlaceAsk, type Placed, type Promised, type Room, type RoomAsk,
 } from '@shared/storage'
 import type { Writer } from '@shared/disk-map'
 import { finish, keyOf, there, warmKeys, within } from '../copy-base'
+import { sizeWords } from '@shared/work-copies'
 import { believe, countTime, isBelieved, isCounted, surely, type Believed, type Counted } from '../sure-time'
 import { readJson, saveIo, writeJson } from '../util'
 import { Needs } from '../worktree-clean'
 import { carry, carryFile, recoverCarry, recoverFile, type Carried, type Carry, type FileCarry } from './carry'
-import { clearFolder, clearLeft, leftIn, lostIn, makeFolder, openArea, putRight, wellFormed, wrapperOf } from './desk'
+import { clearFolder, clearLeft, leftIn, lostIn, makeFolder, NOTE, openArea, putRight, wellFormed, wrapperOf } from './desk'
 import { systemDrives, Watch, type DriveIo, type Space } from './drives'
 import { see } from './guard'
 import { clearPart, closeTemp, makeTemp, partsOf, rightPart, seePart, tempArea, tempId, TEMP_NAME, type Part } from './temp'
@@ -87,9 +88,11 @@ export interface Keeping {
 
 interface Entry { id: string; dir: string; name: string; kind: 'temporary' | 'big' | 'temp'; chatId?: string; taskId?: string; at: number; days: number; bytes?: number; /** What lies in the temp folder of a chat's commands. */ parts?: Part[]; mark?: string; /** Why it stays although its time is over. */ why?: string; aged?: number; trusted?: number; step?: 'aside' | 'deleting' }
 interface Left { dir: string; mark: string; aged?: number; trusted?: number }
+/** An empty project folder somebody may still write to. */
+interface Begun { dir: string; at: number; aged?: number; trusted?: number }
 /** What a clean-up of its own came to. */
 export interface Did { at: number; bytes: number; words: string }
-interface Saved { did?: Did[]; v: 1; clock?: Counted; date?: Believed; desk: Entry[]; left: Left[]; moves: Carry[]; files?: FileCarry[]; begun?: { dir: string; at: number }[]; areas: string[] }
+interface Saved { did?: Did[]; v: 1; clock?: Counted; date?: Believed; jumps?: Jump[]; desk: Entry[]; left: Left[]; moves: Carry[]; files?: FileCarry[]; begun?: Begun[]; areas: string[] }
 
 const list = <T>(x: unknown, ok: (v: T) => boolean): T[] => (Array.isArray(x) ? (x as T[]).filter((v) => !!v && ok(v)) : [])
 /** The answer, or null once it is late: what goes on by itself is not waited for. */
@@ -107,6 +110,8 @@ export class Storage {
   private readonly owner: string
   private readonly watch = new Watch()
   private readonly levels = new Map<string, Level>()
+  /** By drive: what stays there only because of its promised days, as last seen. */
+  private readonly staying = new Map<string, Promised[]>()
   /** Which drive the root of a path is, as last seen. */
   private readonly roots = new Map<string, string>()
   private readonly listeners = new Set<(level: Level, drive: string) => void>()
@@ -137,7 +142,8 @@ export class Storage {
       moves: list<Carry>(raw.moves, (m) => [m.key, m.from, m.to].every((x) => typeof x === 'string')),
       areas: list<string>(raw.areas, (a) => typeof a === 'string'),
       did: list<Did>(raw.did, (d) => [d.at, d.bytes].every(Number.isFinite) && typeof d.words === 'string'),
-      begun: list<{ dir: string; at: number }>(raw.begun, (b) => typeof b.dir === 'string' && Number.isFinite(b.at)),
+      begun: list<Begun>(raw.begun, (b) => typeof b.dir === 'string' && Number.isFinite(b.at)),
+      jumps: list<Jump>(raw.jumps, (j) => [j.from, j.to].every(Number.isFinite)),
       files: list<FileCarry>(raw.files, (m) => [m.key, m.from, m.to].every((x) => typeof x === 'string')),
     }
   }
@@ -263,7 +269,7 @@ export class Storage {
       // One sentence for the person, however many commands wait.
       if (!this.saidFull.has(full.s.id)) {
         this.saidFull.add(full.s.id)
-        this.host.toast('warn', heldWords(full.at, full.s.free))
+        this.host.toast('warn', heldWords(full.at, full.s.free, await this.waiting(full.s.id)))
       }
       // A little more than the least, so it does not stop again at the next write.
       spare = 1.2
@@ -363,7 +369,7 @@ export class Storage {
     const steps: (() => Promise<number>)[] = [
       () => (this.host.demo ? Promise.resolve(0) : this.leftovers(tight, out)),
       () => (tight ? this.shed(id, ['yes'], asked, out) : Promise.resolve(0)),
-      () => this.tidy(id, tight, asked, out),
+      () => this.tidy(id, asked, out),
       () => this.tidyTemps(id, tight, asked, out),
       () => (tight ? this.shed(id, ['costly', 'no'], asked, out) : Promise.resolve(0)),
       async () => {
@@ -479,12 +485,49 @@ export class Storage {
     return n
   }
 
-  /** How long nothing may have changed in it before it can go. Null: it cannot. */
-  private quiet(e: Entry, tight: boolean): number | null {
-    const owner = this.host.owner(e)
-    if (owner === 'working') return null
-    if (!tight) return e.days * DAY
-    return owner === 'ended' ? HOUR : Math.min(DAY, e.days * DAY)
+  /** How long nothing may have changed in it before it can go: what was said when it was made, on a tight drive too. Null: it cannot. */
+  private quiet(e: Entry): number | null {
+    return this.host.owner(e) === 'working' ? null : e.days * DAY
+  }
+
+  /** What only its days hold back, the largest first. A person can let it go sooner; the app does not. */
+  private async waiting(id: string): Promise<Promised[]> {
+    const out: Promised[] = []
+    for (const e of this.saved.desk) {
+      const ms = e.kind === 'temp' || e.step || e.why || !e.mark ? null : this.quiet(e)
+      if (ms === null || surely(e, ms) || (await this.io.space(e.dir))?.id !== id || !(await there(e.dir))) continue
+      out.push({ id: e.id, dir: e.dir, name: e.name, bytes: e.bytes || 0, days: Math.max(1, Math.ceil((ms - (e.aged || 0) + (e.trusted || 0)) / DAY)) })
+    }
+    out.sort((a, b) => b.bytes - a.bytes)
+    this.staying.set(id, out)
+    return out
+  }
+
+  /** The person lets one of them go before its time: into the bin, never for good. */
+  toBin(id: string, trash: (at: string) => Promise<void>): Promise<{ ok: boolean; words: string }> {
+    return this.alone(async () => {
+      const no = (words: string): { ok: false; words: string } => ({ ok: false, words })
+      const e = this.saved.desk.find((x) => x.id === id && x.kind !== 'temp' && !x.step)
+      if (!e || !wellFormed(e.dir, this.areas()) || !(await there(e.dir))) return no('It is not there any more.')
+      await warmKeys(this.host.uses().map((u) => u.dir))
+      const busy = (): string | null => (this.host.owner(e) === 'working' ? 'somebody works with it' : this.useOf(e.dir))
+      const why = busy() ?? (!(await this.note(e)) ? 'something in it changed just now' : e.why) ?? (await this.usedBy(e, this.needs())) ?? busy()
+      this.save()
+      if (why) return no(`It stays: ${why}.`)
+      try {
+        await trash(e.dir)
+      } catch {
+        return no('It was left where it is: the recycle bin could not take it. A program may have it open, or it is too large for the bin.')
+      }
+      if (await there(e.dir)) return no('It is still there: the recycle bin did not take it.')
+      const wrapper = wrapperOf(e.dir)
+      await fsp.unlink(path.join(wrapper, NOTE)).then(() => fsp.rmdir(wrapper)).catch(() => undefined)
+      this.forget(e)
+      this.total = null
+      for (const [drive, list] of this.staying) this.staying.set(drive, list.filter((x) => x.id !== id))
+      this.host.changed?.()
+      return { ok: true, words: `“${e.name}” is in the recycle bin. The ${sizeWords(e.bytes || 0)} are free once you empty it.` }
+    })
   }
 
   private useOf(dir: string): string | null {
@@ -504,17 +547,17 @@ export class Storage {
   }
 
   /** a2: the desk. */
-  private async tidy(id: string | null, tight: boolean, enough: () => Promise<boolean>, out: Freed): Promise<number> {
+  private async tidy(id: string | null, enough: () => Promise<boolean>, out: Freed): Promise<number> {
     let n = 0
     await warmKeys(this.host.uses().map((u) => u.dir))
     const may = (e: Entry): boolean => {
-      const ms = this.quiet(e, tight)
+      const ms = this.quiet(e)
       return ms !== null && !!e.mark && surely(e, ms)
     }
     const ripe = this.saved.desk.filter((e) => !e.step && may(e)).sort((a, b) => (b.bytes || 0) - (a.bytes || 0))
     if (!ripe.length) return 0
     // Something else may lead into one of them: a project that borrows its installed packages.
-    const needs = new Needs({ main: '', common: '', worktrees: [] }, { tasks: [], uses: this.host.uses(), folders: this.host.folders(), days: 0, now: 0 }, this.saved.desk.map((e) => e.dir))
+    const needs = this.needs()
     for (const e of ripe) {
       if (await enough()) break
       if (id && (await this.io.space(e.dir))?.id !== id) continue
@@ -532,6 +575,16 @@ export class Storage {
     return n
   }
 
+  private needs(): Needs {
+    return new Needs({ main: '', common: '', worktrees: [] }, { tasks: [], uses: this.host.uses(), folders: this.host.folders(), days: 0, now: 0 }, this.saved.desk.map((e) => e.dir))
+  }
+  /** Something else that leads into it: a project that borrows its installed packages. */
+  private async usedBy(e: Entry, needs: Needs): Promise<string | null> {
+    const at = { path: e.dir } as Parameters<Needs['of']>[0]
+    const slow = new Promise<string>((r) => setTimeout(() => r('it could not be found out in time whether something else uses it'), 20_000).unref())
+    return Promise.race([needs.of(at).then(async (x) => x ?? (await needs.now(at))).then((x) => (x ? `${x} uses files in it` : null)), slow])
+  }
+
   private async clear(e: Entry, may: () => string | null, needs: Needs): Promise<string | null> {
     if (!wellFormed(e.dir, this.areas())) return 'it is not a folder of the desk'
     if (!(await there(e.dir))) {
@@ -540,9 +593,7 @@ export class Storage {
     }
     if (!(await this.note(e))) return 'something in it changed, so its days start again'
     if (e.why) return e.why
-    const at = { path: e.dir } as Parameters<Needs['of']>[0]
-    const slow = new Promise<string>((r) => setTimeout(() => r('it could not be found out in time whether something else uses it'), 20_000).unref())
-    const by = await Promise.race([needs.of(at).then(async (x) => x ?? (await needs.now(at))).then((x) => (x ? `${x} uses files in it` : null)), slow])
+    const by = await this.usedBy(e, needs)
     if (by) return by
     const r = await clearFolder(e.dir, this.owner, e.mark!, {
       still: () => (this.closed ? 'the app is closing' : (may() ?? this.useOf(e.dir))),
@@ -618,7 +669,7 @@ export class Storage {
     const ripe = this.temps().flatMap((e) => (e.parts || []).filter((p) => !p.step && !p.why && p.mark && surely(p, this.tempQuiet(e, tight))).map((p) => ({ e, p }))).sort((a, b) => (b.p.bytes || 0) - (a.p.bytes || 0))
     if (!ripe.length) return 0
     let n = 0
-    const needs = new Needs({ main: '', common: '', worktrees: [] }, { tasks: [], uses: this.host.uses(), folders: this.host.folders(), days: 0, now: 0 }, this.saved.desk.map((e) => e.dir))
+    const needs = this.needs()
     for (const { e, p } of ripe) {
       if (await enough()) break
       if (id && (await this.io.space(e.dir))?.id !== id) continue
@@ -725,7 +776,8 @@ export class Storage {
     let n = 0
     let last = 0
     this.count()
-    for (const x of goesFirst(await this.held(), this.saved.date?.now ?? 0)) {
+    const jumps = this.saved.jumps || []
+    for (const x of goesFirst((await this.held()).map((k) => ({ ...k, until: trueUntil(k, jumps) })), this.saved.date?.now ?? 0)) {
       if (!again.includes(x.again)) continue
       if (this.closed || !(await more(last))) break
       last = 0
@@ -776,7 +828,8 @@ export class Storage {
         await fsp.mkdir(home, { recursive: true })
         await fsp.mkdir(dir)
         if (ask.draft) {
-          this.saved.begun = [...(this.saved.begun || []), { dir, at: this.now() }].slice(-50)
+          this.count()
+          this.saved.begun = [...(this.saved.begun || []), { dir, at: this.now(), aged: 0 }].slice(-50)
           this.save()
         }
         return { ok: true as const, dir, existed: false }
@@ -796,7 +849,7 @@ export class Storage {
     const left = []
     for (const b of begun) {
       if (used.has(finish(b.dir))) continue
-      if (this.now() - b.at < DAY) {
+      if (!surely(b, DAY)) {
         left.push(b)
         continue
       }
@@ -918,8 +971,11 @@ export class Storage {
 
   private count(): void {
     const [wall, up] = [this.now(), this.up()]
-    this.saved.clock = countTime(this.saved.clock, wall, up, [...this.saved.desk, ...this.saved.desk.flatMap((e) => e.parts || []), ...this.saved.left])
-    this.saved.date = believe(this.saved.date, wall, up)
+    this.saved.clock = countTime(this.saved.clock, wall, up, [...this.saved.desk, ...this.saved.desk.flatMap((e) => e.parts || []), ...this.saved.left, ...(this.saved.begun || [])])
+    const was = this.saved.date
+    this.saved.date = believe(was, wall, up)
+    // The clock had been behind and is believed again: what was kept under the old date keeps all of its time.
+    if (was && up >= was.up && this.saved.date.now - was.now > up - was.up + HOUR) this.saved.jumps = [...(this.saved.jumps || []), { from: was.now + (up - was.up), to: this.saved.date.now }].slice(-20)
   }
 
   recover(): Promise<void> {
@@ -1009,12 +1065,16 @@ export class Storage {
       const rate = this.watch.rate(s.id, this.up())
       if (busy) wait = Math.min(wait, nextLook(s.free, s.size, rate))
       const is = this.level(at)
-      if (is === 'ok') continue
+      if (is === 'ok') {
+        this.staying.delete(s.id)
+        continue
+      }
       const f = await this.make(s.id, tightAt(s.size) + rate)
       if (f.bytes > 0) this.host.toast('info', cleanedWords(at, f))
       const after = await this.space(at)
+      await this.waiting(s.id)
       // Said once, when it gets that far, not at every look.
-      if (after && ['tight', 'full'].includes(this.level(at)) && was !== is && !(was === 'full' && is === 'tight')) this.host.toast('warn', tightWords(at, after.free, rate, after.size) + (await this.writerWords()))
+      if (after && ['tight', 'full'].includes(this.level(at)) && was !== is && !(was === 'full' && is === 'tight')) this.host.toast('warn', tightWords(at, after.free, rate, after.size, await this.waiting(s.id)) + (await this.writerWords()))
     }
     await this.alone(() => this.endTemps())
     await this.unused()
@@ -1048,8 +1108,8 @@ export class Storage {
   }
 
   /** For the window and for checks. */
-  view(): { did: readonly Did[]; desk: readonly Entry[]; moves: readonly Carry[]; drives: { at: string; name: string; free: number; size: number; level: Level; perHour: number }[] } {
-    return { did: this.saved.did || [], desk: this.saved.desk, moves: this.saved.moves, drives: this.watch.all().map((d) => ({ at: d.at, name: driveName(d.at), free: d.free, size: d.size, level: this.levels.get(d.id) ?? 'ok', perHour: this.watch.rate(d.id, this.up()) })) }
+  view(): { did: readonly Did[]; desk: readonly Entry[]; moves: readonly Carry[]; drives: { at: string; name: string; free: number; size: number; level: Level; perHour: number; kept: readonly Promised[] }[] } {
+    return { did: this.saved.did || [], desk: this.saved.desk, moves: this.saved.moves, drives: this.watch.all().map((d) => ({ at: d.at, name: driveName(d.at), free: d.free, size: d.size, level: this.levels.get(d.id) ?? 'ok', perHour: this.watch.rate(d.id, this.up()), kept: this.staying.get(d.id) ?? [] })) }
   }
 
   async dispose(): Promise<void> {

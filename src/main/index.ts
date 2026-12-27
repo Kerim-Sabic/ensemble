@@ -9,6 +9,7 @@ import originalFs from 'original-fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { WISH_METHODS } from '@shared/wishes'
 import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
 import type { Attachment, BraveStatus, HubEvent, UpdateStatus, UpdateWait, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
@@ -718,6 +719,8 @@ function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...hub.engine.api,
     ...hub.nowRunning.api,
+    // The list of wishes: made when first asked for.
+    ...Object.fromEntries(WISH_METHODS.map((m) => [m, (...a: never[]) => (hub.wishes[m] as (this: unknown, ...a: never[]) => unknown).call(hub.wishes, ...a)])),
     ...cortexApi({
       skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,
@@ -920,6 +923,7 @@ function registerIpc(): void {
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
     previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),
+    openDoc: (id: string, href: string, words: string) => hub.openDoc(String(id), String(href), String(words || '')),
     saveDeliverableCopy: async (id: string, folder: string, name: string, text: string) => {
       const file = await savePreviewCopy(name, text, async (filename, ext) => {
         if (!win) return null
@@ -968,7 +972,7 @@ function registerIpc(): void {
     outboxSend: (presses: Parameters<typeof hub.outbox.send>[0]) => hub.outbox.send(presses),
     outboxDrop: (ids: string[]) => hub.outbox.drop(Array.isArray(ids) ? ids.map(String) : []),
     outboxAllow: (press: Parameters<typeof hub.outbox.allow>[0]) => hub.outbox.allow(press),
-    outboxForbid: (service: string, tool: string) => hub.outbox.forbid(String(service), String(tool)),
+    outboxForbid: (service: string, tool: string, accountId?: string, what?: string) => hub.outbox.forbid(String(service), String(tool), typeof accountId === 'string' ? accountId : undefined, typeof what === 'string' ? what : undefined),
     outboxClear: () => hub.outbox.clear(),
     keptList: (chatId?: string) => hub.kept.view(chatId ? String(chatId) : undefined),
     keptBack: (id: string) => hub.kept.putBack(String(id)),
@@ -1175,7 +1179,7 @@ function registerIpc(): void {
       send: (channel, payload) => toWindow(channel, payload),
       pickFolder: async () => {
         if (!win) return null
-        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your Cortex library' })
+        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your notes' })
         return r.canceled ? null : r.filePaths[0]
       },
       // Build the words-only index of the new library now, so it opens fast later. Never fails the transfer.
@@ -1195,7 +1199,7 @@ function registerIpc(): void {
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
     if (PREVIEW_CALLS.has(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
-    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
+    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'openDoc', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
     // A press that sends counts only in the app's own window: never from a page shown inside it.
@@ -1416,6 +1420,11 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     protocol.handle('media', async (req) => {
       try {
         const u = new URL(req.url)
+        if (u.host === 'doc') {
+          // A copy of a PDF with a passage marked (src/main/docs/folder.ts). It may do nothing but be looked at.
+          const bytes = hub.docs.copy(u.pathname.split('/')[1] || '')
+          return new Response(bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>]) : 'Not found', { status: bytes ? 200 : 404, headers: { 'Content-Type': bytes ? 'application/pdf' : 'text/plain', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+        }
         const p = decodeURIComponent(u.pathname.replace(/^\//, ''))
         if (!MEDIA_EXT.test(p) || !path.isAbsolute(p)) return new Response('Not found', { status: 404 })
         if (IMAGE_EXT.test(p)) return net.fetch(pathToFileURL(p).toString())
@@ -1521,7 +1530,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     win?.on('focus', () => win?.flashFrame(false))
     powerMonitor.on('resume', () => hub.engine.woke())
     // A scripted or hidden run has nobody at the keyboard to come back.
-    if (win && !TESTING) watchPresence(win, (l) => void (hub.pace.sleep(l.slept), hub.away.see(l)).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
+    if (win && !TESTING) watchPresence(win, (l) => (void (hub.pace.sleep(l.slept), hub.away.see(l)).catch((e) => note('away', e)), void hub.seeWishes()), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
   }).catch((e) => { note('unhandled', e); cannotOpen() })
 
   app.on('window-all-closed', () => {

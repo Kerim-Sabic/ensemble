@@ -262,6 +262,7 @@ export function sheetOf(text: string, most = 14, room = 1100): SheetLine[] {
   const out: SheetLine[] = []
   let left = room
   let fence = false
+  let drawn = false
   let para = ''
   const put = (t: SheetLine['t'], raw: string): void => {
     const s = t === 'code' ? raw.slice(0, 120) : unmarked(raw)
@@ -280,10 +281,12 @@ export function sheetOf(text: string, most = 14, room = 1100): SheetLine[] {
     if (/^\s*(```|~~~)/.test(line)) {
       end()
       fence = !fence
+      // A chart or a form is drawn in the answer: its data is nothing to read.
+      drawn = fence && /^\s*(```|~~~)\s*(ui|app)\b/.test(line)
       continue
     }
     if (fence) {
-      if (line.trim()) put('code', line)
+      if (line.trim() && !drawn) put('code', line)
       continue
     }
     const h = /^\s{0,3}#{1,6}\s+(.*?)\s*#*$/.exec(line)
@@ -350,6 +353,8 @@ const wrongLine = (found: Finding[]): string => {
 }
 
 /** The app tried to repair what failed, and it still fails: whatever was made, the work is not done. */
+/** Of something that is there, though the work on it was stopped: the last words were about what no longer goes on. */
+const STOPPED = 'The work was stopped before it was finished.'
 const UNMET = new Set<Repair['how']>(['stuck', 'blocked', 'stopped', 'closed', 'time'])
 
 /** The next step after the app tried a repair of its own: what is left for the person, or no more than any other work. */
@@ -412,7 +417,9 @@ export function thingOf(f: ThingFacts): Thing | null {
             ? pick.note
             : earlier || f.busy
               ? (f.busy && earlier ? '' : pick.note || '')
-              : saidLine(f.said)
+              : state === 'stopped'
+                ? STOPPED
+                : saidLine(f.said)
     const name = calledFor(pick.title, pick.kind)
     return {
       ...base,
@@ -443,7 +450,7 @@ export function thingOf(f: ThingFacts): Thing | null {
       ...base,
       kind: 'change',
       name: f.chat,
-      headline: titled(done) || (state === 'stopped' ? 'Stopped before it was finished' : `${count(names.length, 'file')} changed`),
+      headline: (state !== 'stopped' && titled(done)) || (state === 'stopped' ? 'Stopped before it was finished' : `${count(names.length, 'file')} changed`),
       line: f.asked || [checked, `${count(names.length, 'file')} changed`].filter(Boolean).join('. ') + '.',
       at: f.ended || f.since,
       files: names.slice(0, 6),
@@ -460,8 +467,8 @@ export function thingOf(f: ThingFacts): Thing | null {
     ...base,
     kind: 'answer',
     name: f.chat,
-    headline: titled(first) || f.chat,
-    line: f.asked && f.asked !== first ? f.asked : then,
+    headline: state === 'stopped' ? 'Stopped before anything was made' : titled(first) || f.chat,
+    line: f.asked && f.asked !== first ? f.asked : state === 'stopped' ? '' : then,
     at: f.ended || f.since,
     sheet: sheetOf(f.said),
     more: 0,

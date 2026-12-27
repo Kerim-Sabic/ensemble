@@ -30,9 +30,16 @@ export function useNeeds(): Want[] {
 /** The number of it, the same everywhere. */
 export const useNeedCount = (): number => needCount(useWants())
 
+/** The chats whose last job was stopped before it was finished, as far as the window knows. */
+export function useStopped(): ReadonlySet<string> {
+  const sig = useStore((s) => Object.values(s.things).filter((t) => t?.state === 'stopped').map((t) => t!.chatId).sort().join('\u0001'))
+  return useMemo(() => new Set(sig ? sig.split('\u0001') : []), [sig])
+}
+
 /** Replies nobody has read yet, from chats at rest. */
 export function useReady(): Extract<Want, { kind: 'chat' }>[] {
   const wants = useWants()
   const on = useAtWork()
-  return useMemo(() => readyToRead(wants, new Set(on)), [wants, on])
+  const stopped = useStopped()
+  return useMemo(() => readyToRead(wants, new Set(on), stopped), [wants, on, stopped])
 }
