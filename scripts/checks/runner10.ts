@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import { claim, findShell, launch, lifeOf, prepare } from '../../src/main/engine/keeper'
+import { KEEPER } from '../../src/main/engine/keeper-script'
 import { limitsFor, Room } from '../../src/main/engine/room'
 import type { Runs } from '../../src/main/engine/runs'
 import { mayUseShell, shellRules } from '../../src/main/engine/shell-rights'
@@ -27,6 +28,7 @@ const fresh = (name: string): string => {
   fs.mkdirSync(dir, { recursive: true })
   return dir
 }
+const WIN = process.platform === 'win32'
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const slash = (p: string): string => p.replace(/\\/g, '/')
 const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
@@ -63,6 +65,41 @@ async function clean(work: (c: Ctx) => Promise<void>, c: Ctx): Promise<void> {
     }
   }
   if (first) throw first.error
+}
+
+/**
+ * What a killed keeper left running is ended by another keeper. Everywhere but on Windows it is found by its group, and
+ * once a missing number stood for group 0, which on some systems holds everything a person has open. So: the keeper's own
+ * text, a list of processes made up for it, and a kill that only prints. Nothing is ended here.
+ */
+export async function sweeps(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const shell = findShell()
+  check('runner: this computer has a shell for a sweep', !!shell)
+  if (!shell) return
+  const dir = fresh('sweeps')
+  const bin = path.join(dir, 'bin')
+  const run = path.join(dir, 'c1', 't1')
+  for (const d of [bin, run]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\ncase "$3" in pid=*) cat "$ENSEMBLE_LIST/tree" ;; *) cat "$ENSEMBLE_LIST/ages" ;; esac\n', { mode: 0o755 })
+  const own = 'my $win = $^O =~ /^(msys|cygwin)$/;'
+  const script = path.join(dir, 'keeper.pl')
+  fs.writeFileSync(script, `BEGIN { no warnings; *CORE::GLOBAL::kill = sub { my ($s, @p) = @_; print STDOUT "$_\\n" for @p; scalar @p } }\n${KEEPER.replace(own, 'my $win = 0;').replaceAll("'/proc'", "'/not-here'")}`)
+  check('runner: the keeper’s text is the one meant here', KEEPER.includes(own) && KEEPER.includes('sub group_left'))
+  // The system, the start of everything, somebody's shell with a program in it, and a command: its shell, a child, and one that made a group of its own.
+  fs.writeFileSync(path.join(dir, 'tree'), '0 0 0\n1 0 1\n2 1 0\n300 2 300\n301 300 301\n500 1 500\n501 500 500\n502 501 502\n')
+  const sweep = (group: string | null, age: string): number[] => {
+    for (const f of ['group', 'swept']) fs.rmSync(path.join(run, f), { force: true })
+    if (group !== null) fs.writeFileSync(path.join(run, 'group'), group)
+    fs.writeFileSync(path.join(run, 'pid'), '1 499 1000\n')
+    fs.utimesSync(path.join(run, 'pid'), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+    fs.writeFileSync(path.join(dir, 'ages'), `0 9-01:00:00\n1 9-01:00:00\n300 02:11:09\n301 02:11:00\n500 ${age}\n500 00:04\n502 00:03\n`)
+    const out = execFileSync(shell.perl, [script], { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: { ...process.env, PATH: `${bin}${path.delimiter}${WIN ? `${path.dirname(shell.perl)}${path.delimiter}` : ''}${process.env.PATH}`, ENSEMBLE_LIST: slash(dir), ENSEMBLE_RUN_DIR: slash(run), ENSEMBLE_RUN_SWEEP: '1' } })
+    return fs.existsSync(path.join(run, 'swept')) ? [...new Set(out.split('\n').filter(Boolean).map(Number))].sort((a, b) => a - b) : [-1]
+  }
+  same('runner: after a killed keeper its command is found with all it started, and nothing else is touched', sweep('500\n', '05:00'), [500, 501, 502])
+  same('runner: without the number of its group nothing at all is ended', [sweep(null, '05:00'), sweep('', '05:00'), sweep('0\n', '05:00'), sweep('1\n', '05:00')], [[], [], [], []])
+  same('runner: a number that belongs to somebody else since then is left alone', sweep('500\n', '00:20'), [])
 }
 
 export async function rules(c: Ctx): Promise<void> {
@@ -158,7 +195,8 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   const cut = put(s, 'echo one; while true; do echo x >> on.txt; sleep 0.1; done')
   const twice = put(s, 'echo x >> twice.txt; [ $(wc -l < twice.txt) -ge 2 ] && exit 0; sleep 60', { again: true })
   await until('both run', () => !!get(cut).pid && !!get(twice).pid && lines(path.join(work, 'twice.txt')) === 1, 15_000)
-  for (const id of [cut, twice]) endTree(get(id).pid)
+  // Windows ends what it knows to be below the keeper, and the shell's programs are not. Elsewhere only the keeper goes, so that something is left as well.
+  for (const id of [cut, twice]) if (WIN) endTree(get(id).pid!); else process.kill(get(id).pid!, 'SIGKILL')
   await until('both are noticed', () => over(s, cut) && over(s, twice), 20_000)
   same('runner: cut off means lost, and only what does no harm twice is started again by itself', [get(cut).state, s.runs['all'].get(cut)!.t, get(twice).state, get(twice).code, lines(path.join(work, 'twice.txt'))], ['lost', 1, 'ended', 0, 2])
   const on = lines(path.join(work, 'on.txt'))
@@ -167,6 +205,49 @@ export const commands = (c: Ctx): Promise<void> => clean(async ({ check, same, u
   await until('told of it', () => s.woken.some((w) => w.text.includes(cut)))
   check('runner: the agent hears that part of it may have happened', /look before you repeat/i.test(s.woken.find((w) => w.text.includes(cut))!.text))
   s.engine.dispose()
+}, c)
+
+/** A program stands still in the middle of what it did, as one that hangs, and gives no answer to anybody. */
+function hang(pids: number[]): void {
+  if (process.platform !== 'win32') return pids.forEach((pid) => process.kill(pid, 'SIGSTOP'))
+  const call = `$n = Add-Type -PassThru -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'; foreach ($p in ${pids.join(',')}) { [void]$n::NtSuspendProcess((Get-Process -Id $p).Handle) }`
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', call], { stdio: 'ignore' })
+}
+
+/** Shells of somebody else that hang, on a computer where many are open: a Stop is as quick as without them. */
+export const hung = (c: Ctx): Promise<void> => clean(async ({ check, same, until }) => {
+  const work = fresh('work')
+  const shell = findShell()!
+  const others: number[] = []
+  const more = (count: number): void => {
+    const next = Array.from({ length: count }, () => spawn(shell.perl, ['-e', 'sleep 300'], { stdio: 'ignore', windowsHide: true }).pid!)
+    others.push(...next)
+    // Each has to be a program of the shell's own by then.
+    execFileSync(shell.perl, ['-e', 'select undef, undef, undef, 1'])
+    hang(next)
+  }
+  try {
+    more(3)
+    // What began in the last seconds before a command is asked all the same.
+    await wait(11_000)
+    const s = small(fresh('data'), work)
+    const never = put(s, 'while true; do echo tick >> ticks.txt; sleep 0.2; done')
+    const twice = put(s, 'echo x >> twice.txt; [ $(wc -l < twice.txt) -ge 2 ] && exit 0; sleep 60', { again: true })
+    await until('both run', () => !!s.runs.get(never)!.pid && lines(path.join(work, 'ticks.txt')) > 0 && lines(path.join(work, 'twice.txt')) === 1, 20_000)
+    more(1)
+    const pid = s.runs.get(never)!.pid!
+    const began = Date.now()
+    s.runs.stop(never)
+    await until('it is gone', () => over(s, never) && !there(pid), 30_000)
+    const took = Date.now() - began
+    check('runner: Stop does not wait for programs of others that hang', took < 8000, `${took} ms`)
+    endTree(s.runs.get(twice)!.pid!)
+    await until('it is noticed', () => over(s, twice), 40_000)
+    same('runner: nor does what is started again after it was cut off', [s.runs.get(twice)!.state, lines(path.join(work, 'twice.txt'))], ['ended', 2])
+    s.engine.dispose()
+  } finally {
+    for (const pid of others) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+  }
 }, c)
 
 export const limits = (c: Ctx): Promise<void> => clean(async ({ same, check, until }) => {
@@ -521,8 +602,9 @@ export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, unti
 /** What ended while the app was closed is told once: at once, after the countdown, or when the person lets it go on. */
 export const closed = (c: Ctx): Promise<void> => clean(async ({ same, check, until, work }) => {
   const was = pace.wait
-  // The countdown of a minute, here long enough to do something in it.
-  const COUNT = 5000
+  // It counts until the check says that the minute is over: what happens meanwhile is judged by its order, not by how
+  // fast this computer is.
+  const COUNT = 600_000
   pace.wait = (ms) => (ms === 60_000 ? COUNT : ms)
   try {
     const dir = fresh('app')
@@ -558,17 +640,22 @@ export const closed = (c: Ctx): Promise<void> => clean(async ({ same, check, unt
     const b = await app(dir)
     await b.accounts.refresh()
     const at = (r: typeof cut): string => { const j = b.engine.jobs.lastOf(r.chat.id)!; return j.waiting?.on === 'start' ? 'start' : j.state }
-    await until('told', () => rests.told(ids[0]) > 0, COUNT)
+    await until('told', () => rests.told(ids[0]) > 0, 30_000)
     same('closed: only a command ran, so its end is told at once and nothing counts down for it', [/Built one/.test(rests.p().heard.at(-1)!), at(rests), at(cut)], [true, 'working', 'start'])
     // Somebody writes while it counts: what the agent then asks for does not wait for the countdown.
     b.send({ chatId: cut.chat.id, to: cut.lead.id, text: 'How far is it?' })
+    await until('the agent has their message', () => cut.p().heard.some((h) => h.includes('How far is it?')), 30_000)
     const now_ = await cut.start(b, 'echo "Looked"')
-    await until('what is asked for meanwhile runs at once', () => b.engine.runs!.get(now_)!.state === 'ended', COUNT)
-    await until('what was cut off is looked at', () => b.engine.runs!.get(ids[3])!.state !== 'running', COUNT)
-    same('closed: a reply was cut, so it counts down; what is asked for meanwhile runs, and nobody is woken with the rest', [at(cut), at(no), at(off), cut.told(ids[1]), no.told(ids[2]), off.told(ids[3])], ['start', 'start', 'start', 0, 0, 0])
+    await until('what is asked for meanwhile runs at once', () => b.engine.runs!.get(now_)!.state === 'ended', 60_000)
+    await until('what was cut off is looked at', () => b.engine.runs!.get(ids[3])!.state !== 'running', 60_000)
+    same('closed: a reply was cut, so it counts down; whoever writes is answered and what is asked for then runs, all before the minute is over, and nobody is woken with the rest', [at(cut), at(no), at(off), cut.told(ids[1]), no.told(ids[2]), off.told(ids[3])], ['start', 'start', 'start', 0, 0, 0])
     same('closed: what may run twice and was cut off waits in its place, it is not lost', [b.engine.runs!.get(ids[3])!.state, lines(`${mark}/count`)], ['queued', 1])
     await b.engine.api.jobPause(b.engine.jobOf(no.chat.id)!.id)
-    await until('the others go on', () => at(cut) !== 'start' && at(off) !== 'start', COUNT + 3000)
+    for (const r of [cut, off]) {
+      const j = b.engine.jobOf(r.chat.id)!
+      b.engine.jobs.go(j.id, 'waiting', 'engine', { waiting: { ...j.waiting!, until: Date.now() } })
+    }
+    await until('the others go on', () => at(cut) !== 'start' && at(off) !== 'start', 30_000)
     await until('it runs again', () => lines(`${mark}/count`) === 2, 10_000)
     cut.p().finish('I look at the build.')
     await wait(100)

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import type { TeamTool, ToolOutput } from '../providers/types'
 import { uid, writeJson } from '../util'
+import { below } from './lies'
 
 export interface Change { path: string; old?: string; new: string; all?: boolean }
 export type Changed = { ok: true; files: string[]; diff: string } | { ok: false; error: string }
@@ -21,9 +22,9 @@ const inside = (root: string, full: string): string | null => { const r = path.r
 
 /** Where a file really is, its links followed: it may not lead out of the folder. */
 function placeOf(root: string, file: string): { full: string; rel: string } | string {
-  const full = path.resolve(root, file)
-  const rel = inside(root, full)
+  const rel = below(root, file)
   if (!rel) return `${file} is not in the folder you work in. Use your own edit tool for it.`
+  const full = path.join(root, rel)
   if (APART.test(rel)) return `${file} is a settings or key file. Use your own edit tool for it.`
   let dir = full
   for (;;) {

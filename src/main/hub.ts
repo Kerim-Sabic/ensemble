@@ -5035,7 +5035,7 @@ ${task.brief}`.slice(0, 3000)
       const told = this.methodsTold.get(session) || new Set<string>()
       const hands = this.teamOf(chat).length > 1 || this.spawnRoom(chat, account) > 0
       const shape = this.engine.shape(chat, text, fit, hands ? Math.max(this.spawnRoom(chat, account), this.teamOf(chat).filter((a) => !a.spawned).length - 1) : 0)
-      const auto = autoNote(fit, { route: shape && routeOf(shape, taskRoute(fit, { hands })), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
+      const auto = autoNote(fit, { route: shape && routeOf(shape, taskRoute(fit, { hands })), split: shape?.kind === 'split' ? { parts: shape.parts.map((x) => x.name), mates: this.teamOf(chat).filter((a) => a.id !== account.id && !a.spawned?.gone && a.enabled).map((a) => a.name) } : undefined, team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = this.engine.underway(chat) + auto.note + body
     }
@@ -7180,10 +7180,15 @@ ${task.brief}`.slice(0, 3000)
     const ownNews = byGoal || mending || pending.auto?.of === 'loop'
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && !mending && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn || (mending && ev.status === 'done'))
-    // "You decide": the end of the work is news, not each reply of the lead while others are still at it.
+    // The end of the work is news, not each reply of the lead while others are still at it. Without "You decide" the
+    // answer to something the person wrote in between is news too, and so is work that waits hours for its allowance.
     // Several parts on their way into one result count as well: the lead hears of the whole when the last one is in.
-    const parts = this.engine.jobOf(chat.id)?.parts || []
-    const more = !!chat.youDecide && ev.status === 'done' && (this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued') || (parts.length > 1 && parts.some((p) => p.state !== 'joined' && p.state !== 'failed')))
+    const job = this.engine.jobOf(chat.id)
+    const parts = job?.parts || []
+    const out = this.tasksOf(chat.id)
+    const answer = pending.kind === 'user' && !out.some((t) => t.cause?.some((id) => pending.cause?.includes(id)))
+    const more = ev.status === 'done' && (!!chat.youDecide || (!!job && !answer)) &&
+      (out.some((t) => t.status === 'running' || (t.status === 'queued' && (!!chat.youDecide || !t.parkedUntil))) || (parts.length > 1 && parts.some((p) => p.state !== 'joined' && p.state !== 'failed')))
     const worthTelling = !ownNews && !handed && !goesOn && !more && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) this.sayEnded(session, ev)
   }
@@ -10174,6 +10179,8 @@ ${task.brief}`.slice(0, 3000)
   async worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return null
+    // A part of a job that is over is shown against the person's branch, where it goes now.
+    if (!task.parallel) this.engine.holdMerge(task)
     if (task.parallel && task.worktree.state !== 'merged' && !(task.worktree.accepting && task.worktree.state === 'active') && !verifiedCheckout(task,true)) return null
     if (!task.parallel || task.worktree.state !== 'active') return reviewWorktree(task.worktree)
     const before = await inspectParallel(task)

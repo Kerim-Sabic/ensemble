@@ -16,6 +16,17 @@ export const samePlace = (a: string, b: string): boolean => flat(a) === flat(b)
 /** Whether the second lies in the first, or is it. Of a path a step names, give the followed one (realPath). */
 export const holds = (dir: string, p: string): boolean => { const d = flat(dir); const x = flat(p); return x === d || x.startsWith(d.endsWith('/') ? d : `${d}/`) }
 
+/** Where a path lies below a folder, with forward slashes, whichever of its names either was given by; null when it does not. */
+export function below(dir: string, p: string): string | null {
+  const full = path.resolve(dir, p)
+  const from = (d: string, x: string): string | null => {
+    const rel = path.relative(d, x)
+    return rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : null
+  }
+  // The disk is only asked when the names alone do not say it.
+  return from(path.resolve(dir), full) ?? from(realPath(dir), realPath(full))
+}
+
 /**
  * A folder as it was given, and where it lies. With `seen` that is looked up once: an agent that swaps its own folder
  * for a link to another one does not make that one its own.

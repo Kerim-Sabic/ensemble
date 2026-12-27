@@ -2,7 +2,7 @@ import { expired } from '@shared/project-memory'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { HubEvent, MemoryNote } from '@shared/types'
-import { chooseCore, coreText, flatText, rankNotes, scopeKey, type Core, type NoteKind, type NoteSource, type NoteTrust, type NoteVersion } from '@shared/memory'
+import { chooseCore, coreText, flatText, rankNotes, scopeKey, words, type Core, type NoteKind, type NoteSource, type NoteTrust, type NoteVersion } from '@shared/memory'
 import { logOf, oldLogOf } from './row-log'
 import { readJson, truncate, uid, writeJson } from './util'
 
@@ -124,7 +124,9 @@ export class MemoryStore {
     if (!n || n.status !== 'waiting' || n.retires) return null
     const now = Date.now()
     const target = n.replaces ? this.get(n.replaces) : undefined
-    const into = target && target.status === 'active' ? target : n
+    // The same short name alone does not make two wishes one: without a word in common the other stays as it is.
+    const had = new Set(words(target?.body || ''))
+    const into = target && target.status === 'active' && words(own.body).some((w) => had.has(w)) ? target : n
     this.snapshot(into, 'now in your own words')
     Object.assign(into, { ...own, kind: n.kind, trust: 'user' as NoteTrust, status: 'active', source: n.source, updatedAt: now, untold: 'earlier' as const })
     if (into !== n) {

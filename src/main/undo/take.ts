@@ -65,8 +65,10 @@ const HEAVY = new Set(['node_modules', '.venv', 'venv', '__pycache__', '.gradle'
 
 const low = (p: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p)
 
-/** Why this folder can never have a way back, or null.
- *  `own`: folders for a person's projects that lie within the app's data. Only the demo has any: its Documents. */
+/**
+ * Why this folder can never have a way back, or null.
+ * `own`: folders for a person's projects that lie within the app's data. Only the demo has any: its Documents.
+ */
 export function refused(root: string, data: string, home = os.homedir(), own: string[] = []): string | null {
   // Where they lie, their links followed: a link to the home folder is the home folder.
   const full = realPath(root)
