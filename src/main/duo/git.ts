@@ -90,44 +90,60 @@ export interface Project {
   format: string
   head: string | null
   branch: string | null
+  remote: { name: string; url: string; push: string } | null
+  /** How this project signs in at its remote, when it has settings of its own for that: handed on by environment, never written anywhere. */
+  signIn: Record<string, string>
 }
 
+/** A project as it is right now. Three short questions to Git, side by side. */
 export async function projectAt(folder: string): Promise<Project | null> {
   if (!folder || !fs.existsSync(folder)) return null
-  const r = await git(folder, ['rev-parse', '--show-toplevel', '--show-prefix', '--show-object-format'])
-  if (!r.ok) return null
-  const [top, prefix, format] = r.text.split('\n')
-  const at = await need(git(folder, ['rev-parse', '--path-format=absolute', '--git-path', 'objects', '--git-path', 'index']), 'Reading the project')
-  const [objects, index] = at.text.split('\n')
-  const head = await git(folder, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'])
-  const branch = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'])
-  return { top: path.resolve(top), prefix: (prefix || '').replace(/\/$/, ''), objects: path.resolve(objects), index: path.resolve(index), format: format || 'sha1', head: head.ok ? head.text.trim() : null, branch: branch.ok ? branch.text.trim() : null }
-}
-
-/** The remote a project is shared over: its branch's own, else origin, else the only one. */
-export async function remoteOf(p: Project): Promise<{ name: string; url: string; push: string } | null> {
-  const all = (await git(p.top, ['remote'])).text.split('\n').filter(Boolean)
-  if (!all.length) return null
-  const own = p.branch ? (await git(p.top, ['config', '--get', `branch.${p.branch}.remote`])).text.trim() : ''
-  const name = all.includes(own) ? own : all.includes('origin') ? 'origin' : all[0]
-  const url = (await git(p.top, ['remote', 'get-url', '--', name])).text.trim()
-  const push = (await git(p.top, ['remote', 'get-url', '--push', '--', name])).text.trim() || url
-  const full = (u: string): string => (/^\.{1,2}([\\/]|$)/.test(u) ? path.resolve(p.top, u) : /^file:\/\/\//i.test(u) ? u.replace(/^file:\/\/\/(?=[A-Za-z]:)/i, '').replace(/^file:\/\//i, '') : u)
-  return url ? { name, url: full(url), push: full(push) } : null
-}
-
-/** How this project signs in at its remote, when it has settings of its own for that: handed on by environment, never written anywhere. */
-export async function signInOf(p: Project): Promise<Record<string, string>> {
-  const r = await git(p.top, ['config', '--local', '-z', '--get-regexp', '^(credential\\.|http\\.|core\\.sshcommand$|ssh\\.variant$)'])
-  const env: Record<string, string> = {}
+  const [r, conf, name] = await Promise.all([
+    // The last two have no answer in a project without a commit; what stands before them is printed all the same.
+    git(folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--show-prefix', '--show-object-format', '--git-path', 'objects', '--git-path', 'index', '--verify', '-q', 'HEAD^{commit}']),
+    git(folder, ['config', '-z', '--show-scope', '--get-regexp', '^(remote\\..*\\.(url|pushurl)|branch\\..*\\.remote|credential\\..*|http\\..*|url\\..*|core\\.sshcommand|ssh\\.variant)$']),
+    git(folder, ['symbolic-ref', '-q', '--short', 'HEAD']),
+  ])
+  const [top, prefix, format, objects, index, head] = r.text.split('\n')
+  if (!top || !index) return null
+  const branch = name.ok ? name.text.trim() : null
+  const words = conf.text.split('\0')
+  const urls = new Map<string, { url?: string; push?: string }>()
+  const signIn: Record<string, string> = {}
+  let own = ''
   let n = 0
-  for (const row of zlist(r.text)) {
-    const cut = row.indexOf('\n')
-    env[`GIT_CONFIG_KEY_${n}`] = cut < 0 ? row : row.slice(0, cut)
-    env[`GIT_CONFIG_VALUE_${n++}`] = cut < 0 ? 'true' : row.slice(cut + 1)
+  for (let i = 0; i + 1 < words.length; i += 2) {
+    const cut = words[i + 1].indexOf('\n')
+    const [key, value] = cut < 0 ? [words[i + 1], 'true'] : [words[i + 1].slice(0, cut), words[i + 1].slice(cut + 1)]
+    const m = /^remote\.([\s\S]+)\.(url|pushurl)$/i.exec(key)
+    if (m) {
+      const u = urls.get(m[1]) || {}
+      if (m[2].toLowerCase() === 'url') u.url ??= value
+      else u.push ??= value
+      urls.set(m[1], u)
+    } else if (branch && key === `branch.${branch}.remote`) own = value
+    else if (words[i] === 'local' && !/^(branch|remote)\./i.test(key)) {
+      signIn[`GIT_CONFIG_KEY_${n}`] = key
+      signIn[`GIT_CONFIG_VALUE_${n++}`] = value
+    }
   }
-  if (n) env.GIT_CONFIG_COUNT = String(n)
-  return env
+  if (n) signIn.GIT_CONFIG_COUNT = String(n)
+  const root = path.resolve(top)
+  const full = (u: string): string => (/^\.{1,2}([\\/]|$)/.test(u) ? path.resolve(root, u) : /^file:\/\//i.test(u) ? u.replace(/^file:\/\/\/(?=[A-Za-z]:)/i, '').replace(/^file:\/\//i, '') : u)
+  // The branch's own remote, else origin, else the first there is.
+  const pick = [own, 'origin', ...urls.keys()].find((k) => urls.get(k)?.url)
+  const at = pick ? urls.get(pick)! : null
+  return {
+    top: root,
+    prefix: (prefix || '').replace(/\/$/, ''),
+    objects: path.resolve(objects),
+    index: path.resolve(index),
+    format: format || 'sha1',
+    head: /^[0-9a-f]{40,64}$/.test(head || '') ? head : null,
+    branch,
+    remote: at ? { name: pick!, url: full(at.url!), push: full(at.push || at.url!) } : null,
+    signIn,
+  }
 }
 
 export interface Entry {
@@ -184,7 +200,11 @@ export class Box {
     if (!fs.existsSync(this.index) && fs.existsSync(p.index)) fs.copyFileSync(p.index, this.index)
     const spec = p.prefix ? [`:(top,literal)${p.prefix}`] : [':(top)']
     // What is new here: keys and very large files are not even read into the box.
-    const fresh = zlist((await need(this.inside(['ls-files', '-z', '-o', '--exclude-standard', '--full-name', '--', ...spec]), 'Reading the project')).text)
+const [others, ignoredHere] = await Promise.all([
+      need(this.inside(['ls-files', '-z', '-o', '--exclude-standard', '--full-name', '--', ...spec]), 'Reading the project'),
+      this.inside(['ls-files', '-z', '-c', '-i', '--exclude-standard', '--full-name', '--', ':(top)']),
+    ])
+    const fresh = zlist(others.text)
     const out: string[] = []
     for (const f of fresh) {
       let why: LeftOut['why'] | null = secretName(f) ? 'secret' : null
@@ -206,7 +226,7 @@ export class Box {
     fs.writeFileSync(not, [...spec, ...out.map((f) => `:(top,exclude,literal)${f}`)].join('\0'))
     await need(this.inside(['add', '-A', '--ignore-errors', `--pathspec-from-file=${not}`, '--pathspec-file-nul'], { timeout: 300_000 }), 'Reading the project')
     // Taken out of the person's own Git and ignored since: it stays here from now on.
-    const ignored = zlist((await this.inside(['ls-files', '-z', '-c', '-i', '--exclude-standard', '--full-name', '--', ':(top)'])).text)
+    const ignored = zlist(ignoredHere.text)
     if (ignored.length) {
       const own = new Set(zlist((await git(p.top, ['ls-files', '-z', '-c', '-i', '--exclude-standard', '--full-name', '--', ':(top)'])).text))
       const drop = ignored.filter((f) => !own.has(f))
@@ -285,16 +305,41 @@ export class Box {
     const r = await need(this.run(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { input: `${oids.join('\n')}\n` }), 'Reading a state')
     return new Map(r.text.split('\n').filter(Boolean).map((l) => { const [o, , s] = l.split(' '); return [o, Number(s)] }))
   }
+  /** Many files in one go, in blocks that fit in memory. */
+  async each(oids: string[], sizes: Map<string, number>, look: (oid: string, data: Buffer) => void): Promise<void> {
+    for (let i = 0; i < oids.length; ) {
+      const part: string[] = []
+      for (let sum = 0; i < oids.length && (!part.length || sum + (sizes.get(oids[i]) || 0) < 64 * 1024 * 1024); i++) {
+        sum += sizes.get(oids[i]) || 0
+        part.push(oids[i])
+      }
+      const out = (await need(this.run(['cat-file', '--batch'], { input: `${part.join('\n')}\n` }), 'Reading a state')).out
+      for (let at = 0; at < out.length; ) {
+        const line = out.indexOf(10, at)
+        const [oid, , size] = out.subarray(at, line).toString('utf8').split(' ')
+        if (size === undefined) {
+          at = line + 1
+          continue
+        }
+        look(oid, out.subarray(line + 1, line + 1 + Number(size)))
+        at = line + 2 + Number(size)
+      }
+    }
+  }
   async keep(data: Buffer): Promise<string> {
     return (await need(this.run(['hash-object', '-w', '--stdin'], { input: data }), 'Writing')).text.trim()
   }
 
+  /** Which contents hold a key: the same content is not read twice. */
+  private keyed = new Map<string, boolean>()
   /** The changes that may travel, and the ones that never do. */
   async allowed(all: Change[]): Promise<{ go: Change[]; left: LeftOut[] }> {
     const prefix = this.project?.prefix || ''
     const go: Change[] = []
     const left: LeftOut[] = []
-    const sizes = all.length ? await this.sizes(all.filter((c) => c.how !== 'gone' && !/^1[26]0000$/.test(c.to.mode)).map((c) => c.to.oid)) : new Map<string, number>()
+    const unknown = [...new Set(all.filter((c) => c.how !== 'gone' && !/^1[26]0000$/.test(c.to.mode) && !secretName(c.path) && !this.keyed.has(c.to.oid)).map((c) => c.to.oid))]
+    const sizes = unknown.length ? await this.sizes(unknown) : new Map<string, number>()
+    await this.each(unknown.filter((o) => (sizes.get(o) ?? Infinity) <= DUO_LIMITS.fileBytes), sizes, (oid, data) => void this.keyed.set(oid, secretText(data.toString('latin1'))))
     for (const c of all) {
       if (badPath(c.path, prefix)) continue
       if (c.how === 'gone') {
@@ -304,12 +349,9 @@ export class Box {
       }
       if (secretName(c.path)) left.push({ path: c.path, why: 'secret' })
       else if (/^1[26]0000$/.test(c.to.mode)) left.push({ path: c.path, why: 'link' })
-      else if ((sizes.get(c.to.oid) ?? Infinity) > DUO_LIMITS.fileBytes) left.push({ path: c.path, why: 'large' })
-      else {
-        const b = await this.blob(c.to.oid)
-        if (!b || secretText(b.toString('latin1'))) left.push({ path: c.path, why: 'secret' })
-        else go.push(c)
-      }
+      else if (!this.keyed.has(c.to.oid)) left.push({ path: c.path, why: 'large' })
+      else if (this.keyed.get(c.to.oid)) left.push({ path: c.path, why: 'secret' })
+      else go.push(c)
     }
     return { go, left }
   }
@@ -356,11 +398,20 @@ export class Box {
 
   /** Everything of this space on the remote, into refs/in/ of the box. */
   fetch(url: string, space: string, env: Record<string, string>, asked = false): Promise<GitRun> {
+    this.refs = null
     return this.run(['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--prune', '--refmap=', '--', url, `+refs/ensemble/${space}/*:refs/in/*`], { env, asked, timeout: 180_000 })
   }
+  private refs: Map<string, string> | null = null
   async arrived(): Promise<Map<string, string>> {
+    if (this.refs) return new Map(this.refs)
     const r = await this.run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/in/'])
-    return new Map(r.text.split('\n').filter(Boolean).map((l) => { const [n, o] = l.split(' '); return [n.slice('refs/in/'.length), o] }))
+    this.refs = new Map(r.text.split('\n').filter(Boolean).map((l) => { const [n, o] = l.split(' '); return [n.slice('refs/in/'.length), o] }))
+    return new Map(this.refs)
+  }
+  /** What we just did there ourselves, without asking again. */
+  async know(person: string, to: string | null): Promise<void> {
+    this.refs = null
+    await this.run(to ? ['update-ref', `refs/in/${person}`, to] : ['update-ref', '-d', `refs/in/${person}`])
   }
   /** One write of our own ref (or its removal), only when it still is what we last saw there. */
   push(url: string, moves: { ref: string; to: string | null; was: string | null }[], env: Record<string, string>, asked = false): Promise<GitRun> {

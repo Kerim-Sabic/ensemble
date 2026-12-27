@@ -96,6 +96,11 @@ export interface ChatShared {
   name: string
   people: string[]
   connected: boolean
+  /** A space on the project's own Git remote (src/shared/duo.ts), not a direct line. */
+  space?: true
+  /** In a space: who is here now, and how many finished pieces wait to be looked at. */
+  online?: string[]
+  arrived?: number
 }
 
 /** What the join code carries: everything the other computer needs to find this one and prove it was invited. */

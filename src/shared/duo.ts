@@ -139,6 +139,8 @@ export interface DuoInfo {
   notes: RoomNote[]
   parts: DuoPart[]
   pieces: PieceView[]
+  /** What was written to each other, oldest first. */
+  messages: { id: string; from: string; mine: boolean; agent?: string; text: string; at: number }[]
   /** Changes here that were not handed over yet, and what will stay here whatever happens. */
   pending: { path: string; how: 'new' | 'changed' | 'gone' }[]
   leftOut: LeftOut[]

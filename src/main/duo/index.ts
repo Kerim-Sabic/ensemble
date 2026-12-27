@@ -11,7 +11,7 @@ import { cleanName, cleanText, searchNotes, wrapIncoming, wrapNotes, type ChatSh
 import type { TeamTool } from '../providers/types'
 import { readJson, uid, writeJson } from '../util'
 import { randomBytes } from 'node:crypto'
-import { Box, git, projectAt, remoteOf, remoteTrouble, signInOf } from './git'
+import { Box, git, projectAt, remoteTrouble } from './git'
 import { newKeys, newSpaceKey, personId, readBody, readHead, unbox } from './seal'
 import { Space, type Body, type Saved, type SpaceHost, type Tuning } from './space'
 
@@ -111,7 +111,7 @@ export class Duo {
   private mark(s: Space): void {
     if (this.disposed || !this.host.chat(s.s.chatId)) return
     const people = Object.values(s.s.others).map((o) => o.body.name)
-    this.host.markShared(s.s.chatId, s.live ? { projectId: s.s.id, role: s.isHost ? 'host' : 'member', name: s.s.name, people, connected: s.s.state === 'connected' || s.s.state === 'connecting' } : null)
+    this.host.markShared(s.s.chatId, s.live ? { projectId: s.s.id, role: s.isHost ? 'host' : 'member', name: s.s.name, people, connected: s.s.state === 'connected' || s.s.state === 'connecting', space: true, online: s.people().filter((p) => p.online && !p.me).map((p) => p.name), arrived: s.pieces.filter((p) => p.state === 'fits' || p.state === 'clash').length } : null)
   }
   private need(chatId: string): Space {
     const s = this.of(chatId)
@@ -129,7 +129,7 @@ export class Duo {
     const p = await projectAt(chat.cwd)
     if (!p) return { ok: false, why: 'This folder has no history yet (it is not a Git repository), so there is nothing two people could work on without overwriting each other. Ask your team to "put this project under Git", then come back.' }
     if (path.resolve(p.top) === path.resolve(os.homedir())) return { ok: false, why: 'This chat works in your whole home folder. Open a chat in the project itself.' }
-    const r = await remoteOf(p)
+    const r = p.remote
     const name = path.basename(p.prefix || p.top)
     const probe = path.join(this.host.dataDir(), 'spaces', `look-${uid('x')}`)
     try {
@@ -179,7 +179,7 @@ export class Duo {
       url = path.join(o.folder, `${name.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+/, '') || 'project'}.ensemble.git`)
       if (!fs.existsSync(url) && !(await git(o.folder, ['init', '-q', '--bare', '--template=', `--object-format=${p.format}`, url])).ok) throw new Error('Nothing could be written in that folder.')
     } else {
-      const r = await remoteOf(p)
+      const r = p.remote
       if (!r) throw new Error((await this.look(chatId)).why)
       if (!safeRemote(plainRemote(r.url)) || !safeRemote(plainRemote(r.push))) throw new Error((await this.look(chatId)).why)
       url = plainRemote(r.url)
@@ -189,7 +189,7 @@ export class Duo {
     const s = new Space(path.join(this.root, id), saved, this.spaceHost(), this.tuning)
     try {
       await s.open()
-      const r = own ? null : await remoteOf(p)
+      const r = own ? null : p.remote
       saved.root = r ? await s.box.root(r.name) : null
       saved.mark = saved.root ? await s.box.treeOf(saved.root) : await s.box.empty()
       saved.body.space = { name, members: [], prefix: p.prefix, branch: p.branch, root: saved.root }
@@ -274,7 +274,7 @@ export class Duo {
     // 1. Is this code still good?
     let url = ''
     let last = { why: 'other', said: '' }
-    const env = project ? await signInOf(project) : {}
+    const env = project ? project.signIn : {}
     for (const way of this.ways(code.u)) {
       let got = await box.fetch(way, code.p, env, asked)
       if (!got.ok && /object format|mismatched algorithms/i.test(got.err)) {
@@ -338,12 +338,13 @@ export class Duo {
     fs.mkdirSync(cwd, { recursive: true })
     // 3. The space here, with a chat of its own.
     const chatId = oldChat && this.host.chat(oldChat) ? oldChat : this.host.newChat(name, cwd)
-    const own = !(await (async () => { const p = await projectAt(cwd); return p && remoteOf(p) })())
+    const here = await projectAt(cwd)
+    const own = !here?.remote
     const saved = this.blank(code.p, { chatId, name, me: a.me, host: code.o, secret: code.s, epoch: code.e, url, own, folder: cwd })
     const s = new Space(home, saved, this.spaceHost(), this.tuning)
-    s.box.project = await projectAt(cwd)
-    if (!s.box.project) return fail('The project could not be opened after it arrived.')
-    const r = await remoteOf(s.box.project)
+    s.box.project = here
+    if (!here) return fail('The project could not be opened after it arrived.')
+    const r = here.remote
     saved.root = r ? await s.box.root(r.name) : null
     saved.mark = saved.root ? await s.box.treeOf(saved.root) : await s.box.empty()
     // What was said before this person came is theirs to ask about, not to be told all at once.

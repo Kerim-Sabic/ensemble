@@ -184,7 +184,7 @@ export function TitleBar() {
                 Go back to an earlier moment
               </MenuItem>
               <MenuItem icon={<Link2 className="size-3.5" />} onSelect={() => openShare(chat.id)}>
-                {chat.shared ? 'Shared project…' : 'Share this project…'}
+                {chat.shared ? 'Shared project…' : 'Work on this with somebody…'}
               </MenuItem>
               <MenuSeparator />
               <MenuItem

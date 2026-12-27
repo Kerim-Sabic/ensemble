@@ -7,7 +7,7 @@ import path from 'node:path'
 import { DUO_LIMITS, badPath, cleanPath, clashWords, makeDuoCode, plainRemote, remoteLabel, secretName, startsThings, type DuoClash, type DuoInfo, type DuoPart, type DuoPiece, type DuoState, type LeftOut, type PieceView } from '@shared/duo'
 import { cleanName, cleanText, wrapIncoming, type RoomNote } from '@shared/rooms'
 import { readJson, uid, writeJson } from '../util'
-import { Box, projectAt, remoteOf, remoteTrouble, signInOf, type Change, type Entry } from './git'
+import { Box, projectAt, remoteTrouble, type Change, type Entry } from './git'
 import { boxFor, newSpaceKey, openBytes, openText, personId, readBody, readHead, sealBytes, sealText, sumOf, unbox, writeRecord, type Head, type Keys } from './seal'
 
 /** What a person's record holds. */
@@ -107,7 +107,7 @@ export class Space {
   /** Files, pieces and who is where, as at the last look. */
   private pending: DuoInfo['pending'] = []
   private leftOut: LeftOut[] = []
-  private pieces: PieceView[] = []
+  pieces: PieceView[] = []
   private line: Promise<unknown> = Promise.resolve()
   private timer: NodeJS.Timeout | null = null
   private fails = 0
@@ -195,8 +195,7 @@ export class Space {
   private async carrier(): Promise<{ from: string; to: string; env: Record<string, string> } | null> {
     if (this.s.own) return { from: this.s.url, to: this.s.url, env: {} }
     const p = this.box.project
-    const r = p && (await remoteOf(p))
-    return p && r ? { from: r.url, to: r.push, env: await signInOf(p) } : null
+    return p?.remote ? { from: p.remote.url, to: p.remote.push, env: p.signIn } : null
   }
 
   /** Everything once: hear, look at the folder, say. */
@@ -209,6 +208,9 @@ export class Space {
     if (!this.box.project) return this.pause('The project folder is not where it was. Put it back, and it goes on by itself.')
     const c = await this.carrier()
     if (!c) return this.pause('The project has no Git remote any more, and that is what carries this space.')
+    // Hearing and reading the folder do not touch each other: side by side.
+    const files = s.taking ? null : this.box.snapshot()
+    files?.catch(() => {})
     const got = await this.box.fetch(c.from, s.id, c.env, asked)
     if (!got.ok) {
       const t = remoteTrouble(got.err, c.from)
@@ -221,9 +223,12 @@ export class Space {
       s.state = 'connected'
       s.detail = undefined
       await this.hear()
-      if (!this.live) return this.end()
+      if (!this.live) {
+        await files?.catch(() => null)
+        return this.end()
+      }
     }
-    await this.look()
+    await this.look(files)
     if (got.ok && this.live && (s.state as DuoState) !== 'paused') await this.say(c, asked)
     this.save()
     this.host.changed(this)
@@ -238,9 +243,7 @@ export class Space {
   // ----- hearing -----
 
   private async record(person: string, oid: string): Promise<{ head: Head; box: Buffer } | null> {
-    const size = await this.box.run(['cat-file', '-s', `${oid}:record`])
-    if (!size.ok || Number(size.text) > DUO_LIMITS.recordBytes) return null
-    const r = await this.box.run(['cat-file', 'blob', `${oid}:record`])
+    const r = await this.box.run(['cat-file', 'blob', `${oid}:record`], { max: DUO_LIMITS.recordBytes })
     return r.ok ? readHead(this.s.id, person, r.out) : null
   }
 
@@ -250,9 +253,12 @@ export class Space {
     // The one who began it speaks first: who is in, and which key counts.
     if (!this.isHost) {
       const oid = there.get(s.host)
-      const got = oid ? await this.record(s.host, oid) : null
       const known = s.others[s.host]
-      if (!got || (known && got.head.n < known.n)) {
+      const unchanged = !!oid && known?.oid === oid
+      const got = oid && !unchanged ? await this.record(s.host, oid) : null
+      if (unchanged) {
+        /* heard before */
+      } else if (!got || (known && got.head.n < known.n)) {
         s.detail = 'The space is not complete on the remote at the moment. It comes back when the one who began it is online.'
       } else {
         if (got.head.gone === 'ended') return this.over('ended')
@@ -386,7 +392,7 @@ export class Space {
   // ----- the folder here -----
 
   /** What stands here, what was not handed over, and how every piece of the others would go together with it. */
-  async look(): Promise<string | null> {
+  async look(read: Promise<{ tree: string; left: LeftOut[] }> | null = null): Promise<string | null> {
     const s = this.s
     const p = this.box.project
     if (!p) return null
@@ -397,12 +403,14 @@ export class Space {
       if (!r.ok) this.host.deliver(s.chatId, `Ensemble stopped while a piece was being put in place, and it could not be finished: ${r.said} Files already written are on the line of time.`)
       s.taking = undefined
     }
-    if (!(await this.standsRight())) {
+    const right = await this.standsRight()
+    const files = await (read || this.box.snapshot())
+    if (!right) {
       this.pause('This folder is on another line of the project than when you began working together. Go back to it, and everything goes on by itself.')
       return null
     }
     if (s.state === 'paused') s.state = 'connected'
-    const { tree, left } = await this.box.snapshot()
+    const { tree, left } = files
     const { go, left: more } = await this.box.allowed(await this.box.changes(s.mark, tree))
     this.pending = go.map((c) => ({ path: c.path, how: c.how }))
     this.leftOut = [...new Map([...left, ...more].map((l) => [l.path, l])).values()]
@@ -421,8 +429,7 @@ export class Space {
     const s = this.s
     const p = this.box.project!
     if (s.own && !s.root) return true
-    const r = await remoteOf(p)
-    const now = r ? await this.box.root(r.name) : null
+    const now = p.remote ? await this.box.root(p.remote.name) : null
     if (now === s.root || !now) return now === s.root || !s.root
     if (s.root) {
       if ((await this.box.run(['merge-base', '--is-ancestor', now, s.root])).ok) return true
@@ -489,10 +496,9 @@ export class Space {
       const secret = this.key(piece.epoch)
       if (!secret) return no('It is sealed with a key this computer never had.')
       const at = `${s.others[from]?.oid}:p-${piece.id}`
-      const size = await this.box.run(['cat-file', '-s', at])
-      if (!size.ok) return { ...no('It is not on the remote any more.'), needs: true, tried: this.host.now() }
-      if (Number(size.text) > DUO_LIMITS.pieceBytes + 64) return no('It is larger than Ensemble takes.')
-      const sealed = (await this.box.run(['cat-file', 'blob', at])).out
+      const file = await this.box.run(['cat-file', 'blob', at], { max: DUO_LIMITS.pieceBytes + 64 })
+      if (!file.ok) return file.code === -1 ? no('It is larger than Ensemble takes.') : { ...no('It is not on the remote any more.'), needs: true, tried: this.host.now() }
+      const sealed = file.out
       if (sumOf(sealed) !== piece.sum) return no('It was changed on the way.')
       const pack = openBytes(secret, s.id, `${from}:${piece.id}`, sealed)
       if (!pack) return no('It was changed on the way.')
@@ -761,6 +767,8 @@ export class Space {
     for (const y of f.chain.slice(0, -1)) now = (await this.box.together(now, y.piece.base, y.piece.head)).tree
     const zero = '0'.repeat(tree.length)
     const mine = (await this.box.entries(now, [file])).get(file)
+    // Line ends as Git keeps them for this file: on Windows an agent reads the file with others than its history has.
+    if (text !== null && mine && /\r\n/.test(text) && !(await this.box.blob(mine.oid))?.includes('\r\n')) text = text.replace(/\r\n/g, '\n')
     const theirs = (await this.box.entries(x.piece.head, [file])).get(file)
     ;(s.solved[id] ||= {})[file] = { oid: text === null ? null : await this.box.keep(Buffer.from(text, 'utf8')), mode: mine?.mode || theirs?.mode || '100644', mine: mine?.oid || zero, theirs: theirs?.oid || zero }
     this.save()
@@ -828,7 +836,7 @@ export class Space {
       s.pushed = commit
       s.pushedBody = words
       s.pushedAt = now
-      await this.box.run(['update-ref', `refs/in/${this.myId}`, commit])
+      await this.box.know(this.myId, commit)
       for (const v of this.pieces) if (v.mine) v.state = 'sent'
       return
     }
@@ -863,7 +871,7 @@ export class Space {
     const was = (await this.box.arrived()).get(id)
     if (c && was) {
       const r = await this.box.push(c.to, [{ ref: refOf(s.id, id), to: null, was }], c.env, true)
-      if (r.ok) await this.box.run(['update-ref', '-d', `refs/in/${id}`])
+      if (r.ok) await this.box.know(id, null)
     }
   }
 
@@ -912,7 +920,14 @@ export class Space {
   }
   info(): DuoInfo {
     const s = this.s
-    return { space: s.id, chatId: s.chatId, name: s.name, role: this.isHost ? 'host' : 'member', state: s.state, detail: s.detail, code: this.code(), remote: remoteLabel(s.url), folder: s.folder, people: this.people(), notes: this.notes(), parts: this.parts(), pieces: this.pieces, pending: this.pending, leftOut: this.leftOut, both: this.live ? this.bothNow() : [], waiting: this.live && this.changedBody(), lastSync: s.lastSync }
+    return { space: s.id, chatId: s.chatId, name: s.name, role: this.isHost ? 'host' : 'member', state: s.state, detail: s.detail, code: this.code(), remote: remoteLabel(s.url), folder: s.folder, people: this.people(), notes: this.notes(), parts: this.parts(), messages: this.messages(), pieces: this.pieces, pending: this.pending, leftOut: this.leftOut, both: this.live ? this.bothNow() : [], waiting: this.live && this.changedBody(), lastSync: s.lastSync }
+  }
+  private messages(): DuoInfo['messages'] {
+    const s = this.s
+    const mine = s.body.messages.map((m) => ({ id: m.id, from: s.me, mine: true, agent: m.agent, text: m.text, at: m.at }))
+    // Only what was passed on here: a flood shows no more than the chat does.
+    const theirs = Object.values(s.others).flatMap((o) => o.body.messages.filter((m) => s.told.messages.includes(m.id)).map((m) => ({ id: m.id, from: o.body.name, mine: false, agent: m.agent, text: m.text, at: m.at })))
+    return [...mine, ...theirs].sort((a, b) => a.at - b.at).slice(-100)
   }
   /** Before a file is changed here: who else is at it. One sentence, or nothing. */
   about(file: string): string | null {
