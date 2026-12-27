@@ -353,7 +353,7 @@ export class Undo {
     const moments = lineOf(past.filter((r) => r.root === root)).moments.filter((m) => !m.aside && !m.gap).flatMap((m) => {
       const way = wayTo(past, m.id)
       // Something in it was never kept: not a state to put together again.
-      return !way || way.files.some((f) => f.notKept) ? [] : [{ at: m.at, title: title(m), files: new Map(way.files.map((f) => [f.path, f.to])) }]
+      return !way || way.files.some((f) => f.notKept) ? [] : [{ at: m.at, title: title(m), files: new Map(way.files.map((f) => [f.path, f.to])), others: past.find((r) => r.id === m.id)?.files.filter((f) => f.doubt === 'other' || f.doubt === 'between').map((f) => f.path) }]
     })
     return {
       root, moments, bytes: (id) => store.get(id),

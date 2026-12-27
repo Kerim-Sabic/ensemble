@@ -62,6 +62,7 @@ export async function culprit10reading(c: Ctx): Promise<void> {
   const note = culpritNote(found)
   check('culprit10: two lines for the agent, with what it was and what it is, and no tag of ours in them', note.split('\n').length === 2 && /src\/basket\.js, line 12/.test(note) && /base \+ 1/.test(note) && /base \+ 2/.test(note) && !/<\/repair>/.test(note) && !/only one/.test(note), note)
   check('culprit10: and it says when it is not the only one, or which of several', /not the only one/.test(culpritNote({ ...found, alone: false })) && /one of these changes/.test(culpritNote({ ...found, places: [found.places[0], { ...found.places[0], file: 'b.js' }] })) && /belong together/.test(culpritNote({ ...found, together: true, places: [found.places[0], { ...found.places[0], file: 'b.js' }] })))
+  check('culprit10: what no step of the chat is known to have made is put down to no request', /may be the person’s own/.test(culpritNote({ ...found, outside: true })) && !/from the request/.test(culpritNote({ ...found, outside: true })))
   same('culprit10: one quiet line for the person', culpritWords(found), 'It broke with a change in basket.js, line 12')
 
   const cwd = c.work
@@ -142,6 +143,29 @@ export async function culprit10real(c: Ctx): Promise<void> {
     const { r, touched, left } = await look(at, o)
     return ['no' in r, touched, left]
   }
+  /** A request, then somebody else breaks it by hand, then the next request. */
+  const byHand = async (): Promise<unknown> => {
+    const at = path.join(root, 'hand')
+    write(at, base.start)
+    await wait(150)
+    const undo = new Undo({ dataDir: `${at}-undo`, workerFile: null, enabled: () => true, changed: () => {}, titleOf: () => 'Write the notes', quietMs: 300 } as Any)
+    const starts = async (row: string): Promise<void> => {
+      undo.starting({ id: 'c1', cwd: at } as Chat, { row, fresh: true, gather: () => ({ work: [], others: [], shared: false, turnIds: [] }) as never })
+      await undo.settled()
+      await wait(60)
+    }
+    await starts('0')
+    write(at, { 'NOTES.md': 'Notes\n' })
+    await wait(60)
+    const passedAt = Date.now()
+    undo.turnOver('c1', () => true)
+    write(at, { [base.file]: base.changes.findLast((x) => x.files[base.file])!.files[base.file]! })
+    await wait(600)
+    await undo.settled()
+    await starts('1')
+    const { r } = await look(at, { passedAt, kept: undo.states('c1') })
+    return 'no' in r ? r.no : [r.places[0].file, r.outside, r.request]
+  }
   const old: Planted = { ...base, start: { ...base.start, [base.file]: `${base.start[base.file]}\nthrow new Error('from the start')\n` }, changes: base.changes.map((x) => ({ ...x, files: Object.fromEntries(Object.entries(x.files).filter(([f]) => f !== base.file)) })) }
   const luck = `import test from 'node:test'\nimport fs from 'node:fs'\nconst f = ${JSON.stringify(path.join(root, 'luck').replace(/\\/g, '/'))}\ntest('luck', () => { const n = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').length : 0; fs.appendFileSync(f, 'x'); if (n % 2 === 0) throw new Error('no luck') })\n`
   const got = await Promise.all([
@@ -150,9 +174,11 @@ export async function culprit10real(c: Ctx): Promise<void> {
     quiet('turns', base, {}, (at) => write(at, { [base.file]: base.start[base.file], 'test/luck.test.js': luck })),
     quiet('slow', base, { took: 600_000 }),
     quiet('stopped', base, { signal: AbortSignal.timeout(300) }),
+    byHand(),
   ])
   same('culprit10: right in a line of commits, among thirty places that are not committed, and without Git; the folder untouched and no copy left', got.slice(0, 3), picked.map((p) => [p.name, p.file, true, true, false, false]))
-  same('culprit10: silent when it failed from the start, comes and goes, takes too long, or is stopped', got.slice(3), Array(4).fill([true, false, false]))
+  same('culprit10: silent when it failed from the start, comes and goes, takes too long, or is stopped', got.slice(3, 7), Array(4).fill([true, false, false]))
+  same('culprit10: what somebody else changed after a request is not put down to that request', got[7], [base.file, true, undefined])
   clearInterval(awake)
   s.engine.dispose()
   await wait(500)

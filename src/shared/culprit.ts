@@ -326,6 +326,8 @@ export interface Culprit {
   together?: boolean
   /** The request it came with, and the commit. */
   request?: string
+  /** No step of this chat is known to have made it: the person did, or something else. */
+  outside?: boolean
   commit?: { sha: string; subject: string }
   runs: number
   ms: number
@@ -343,7 +345,7 @@ export function culpritNote(c: Culprit): string {
   const shown = c.places.slice(0, 4)
   const more = c.places.length - shown.length
   const names = `${shown.map(where).join('; ')}${more ? `; and ${more} more` : ''}`
-  const from = [c.request ? `from the request ${quoted(c.request, 90)}` : '', c.commit ? `in commit ${c.commit.sha.slice(0, 9)} ${quoted(c.commit.subject, 80)}` : ''].filter(Boolean).join(', ')
+  const from = [c.outside ? 'which no step of this chat is known to have made, so it may be the person’s own' : c.request ? `from the request ${quoted(c.request, 90)}` : '', c.commit ? `in commit ${c.commit.sha.slice(0, 9)} ${quoted(c.commit.subject, 80)}` : ''].filter(Boolean).join(', ')
   const one = c.places.length === 1
   const head = one ? `It is this change: ${names}` : c.together ? `It is these changes, which belong together: ${names}` : `It is one of these changes: ${names}`
   const p = c.places[0]
