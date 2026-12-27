@@ -868,7 +868,7 @@ async function team(c: Ctx): Promise<void> {
       const on = [...hub.sessions.values()].some((x) => x.busy) || hub.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')
       still = on ? 0 : still + 1
       return still > 12 && hub.openChat(chat.id).items[lead.id]?.some((r) => r.kind === 'turn' && r.status === 'done')
-    })
+    }, 120_000)
     const back = await hub.away.see({ now: Date.now() + 2 * H, idle: 0, focusedAt: Date.now() + 2 * H - 5000 })
     const d = await hub.away.digest()
     const s = d.stories.find((x) => x.chatId === chat.id)

@@ -204,6 +204,7 @@ import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
+import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
 import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
@@ -602,6 +603,7 @@ export class Hub implements SessionHost {
   readonly away: Away
   /** What each chat has to show beside the conversation (src/main/preview). */
   readonly results: Results
+  readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
   /** How long commands take in each project (src/main/command-times.ts). */
@@ -808,6 +810,18 @@ export class Hub implements SessionHost {
         const chat = this.chats.get(id)
         return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
       },
+    })
+    this.things = new Things({
+      dataDir: this.dataDir,
+      emit: (ev) => this.emit(ev),
+      chats: () => this.chatList(),
+      chat: (id) => this.chats.get(id),
+      busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy) || this.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'),
+      lead: (chat) => this.lead(chat) || undefined,
+      rows: (id, accountId) => this.sessions.get(`${id}:${accountId}`)?.items,
+      records: (id, from, budget) => this.tracer.recent(id, from, budget).then((r) => r.recs),
+      writtenAt: (id) => this.tracer.writtenAt(id),
+      made: (id) => this.results.made(id),
     })
     this.away = new Away({
       dataDir: this.dataDir,
@@ -1136,6 +1150,7 @@ export class Hub implements SessionHost {
     this.remote.onEvent(ev)
     this.watches?.observe(ev)
     this.results?.observe(ev)
+    this.things?.observe(ev)
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
@@ -1762,6 +1777,7 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
+    this.things.forget(id)
     await this.engine.forget(id)
     this.undo.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
@@ -6931,6 +6947,19 @@ ${task.brief}`.slice(0, 3000)
   }
 
   // Save pending writes without tearing down live sessions if the installer cannot start.
+  /** What a restart now would cut short, for one that waits until nothing is (update-quiet.ts). */
+  underWayNow(): { agents: number; asks: number; errand: boolean } {
+    let agents = 0
+    let asks = 0
+    for (const s of this.sessions.values()) {
+      if (!s.busy && !s.state.queued && !s.state.waitsFor?.length && !this.waits(s)) continue
+      agents++
+      if (s.state.phase === 'waiting') asks++
+    }
+    const { errand, queue } = this.operator.view()
+    return { agents, asks, errand: queue.length > 0 || (!!errand && !['done', 'failed', 'stopped'].includes(errand.status)) }
+  }
+
   flushBeforeUpdate(): void {
     for (const session of this.sessions.values()) session.flush(true)
     this.saveRunning.flush()
@@ -9475,12 +9504,25 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
+  /** What a merge holds while it runs: the whole project for parallel work, the task's own copy otherwise. */
+  private reviewKey(task: Task): string {
+    return task.parallel ? task.parallel.repo : `task:${task.id}`
+  }
+
   /** Brings a task's work in from its copy. It is a moment of the chat's line of time, with a way back. */
   async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
     const chat = this.chats.get(chatId)
     const task = this.worktreeTask(chatId, taskId)
     if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
-    return this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+    // Taken with the press itself, before anything is waited for: sending back, discarding or merging again wait for it.
+    const key = this.reviewKey(task)
+    if (this.parallelReviews.has(key)) return { ok: false, error: task.parallel ? 'Another review is changing this project. Check again when it finishes.' : 'It is being merged already.' }
+    this.parallelReviews.add(key)
+    try {
+      return await this.undo.join(chat, { task: task.id, agent: this.accounts.get(task.to)?.name || '' }, () => this.mergeCopy(chatId, taskId, stamp), async (r) => (r.ok && task.worktree.mergeSha ? broughtIn(chat.cwd, task.worktree.mergeSha) : null))
+    } finally {
+      this.parallelReviews.delete(key)
+    }
   }
 
   private async mergeCopy(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
@@ -9493,49 +9535,43 @@ ${task.brief}`.slice(0, 3000)
     if (held) return { ok: false, error: held }
     if (task.parallel) {
       const key = task.parallel.repo
-      if (this.parallelReviews.has(key)) return { ok:false,error:'Another review is changing this project. Check again when it finishes.' }
-      this.parallelReviews.add(key)
-      try {
-        // Saving a failed acknowledgement as a worker interruption could wake
-        // the worker a second time. Keep the report and the original checkout.
-        const file=path.join(this.dataDir,'chats',chatId,'tasks.json')
-        const save = () => !!task.handoff && this.tasks.get(chatId)?.includes(task) &&
-          this.chats.has(chatId) && this.saveHandoff(file,this.tasksOf(chatId),[task])
-        const r = await mergeParallel(task,stamp, intent=>{
-          wt.accepting=intent
-          if (save()) return true
-          delete wt.accepting
-          return false
-        })
-        if (!r.ok) {
-          if (wt.accepting) this.emit({type:'task',task})
-          return {ok:false,error:r.error}
-        }
-        const intent=wt.accepting
-        wt.state = 'merged'
-        wt.closedAt = Date.now()
-        wt.mergeSha = r.sha
+      // Saving a failed acknowledgement as a worker interruption could wake
+      // the worker a second time. Keep the report and the original checkout.
+      const file=path.join(this.dataDir,'chats',chatId,'tasks.json')
+      const save = () => !!task.handoff && this.tasks.get(chatId)?.includes(task) &&
+        this.chats.has(chatId) && this.saveHandoff(file,this.tasksOf(chatId),[task])
+      const r = await mergeParallel(task,stamp, intent=>{
+        wt.accepting=intent
+        if (save()) return true
         delete wt.accepting
-        if (!save()) {
-          wt.state='active'
-          wt.accepting=intent
-          delete wt.closedAt
-          delete wt.mergeSha
-          this.emit({type:'task',task})
-          return {ok:false,error:'Git merged the changes. Check storage and reopen this review to record the existing merge.'}
-        }
-        this.emit({type:'task',task})
-        this.countReviews(chatId)
-        if (r.recovered) {
-          this.worktreeTold(task,'Recorded existing merge '+r.sha.slice(0,12)+' on '+wt.base+'. The branch and worktree were left untouched.')
-          return {ok:true}
-        }
-        const removed = await tidyStage(wt,r.tip,key).catch(()=>false)
-        this.worktreeTold(task,'Merged the reviewed changes into '+wt.base+'.'+(removed ? '' : ' Check the remaining worktree or branch '+wt.branch+'.'))
-        return { ok:true }
-      } finally {
-        this.parallelReviews.delete(key)
+        return false
+      })
+      if (!r.ok) {
+        if (wt.accepting) this.emit({type:'task',task})
+        return {ok:false,error:r.error}
       }
+      const intent=wt.accepting
+      wt.state = 'merged'
+      wt.closedAt = Date.now()
+      wt.mergeSha = r.sha
+      delete wt.accepting
+      if (!save()) {
+        wt.state='active'
+        wt.accepting=intent
+        delete wt.closedAt
+        delete wt.mergeSha
+        this.emit({type:'task',task})
+        return {ok:false,error:'Git merged the changes. Check storage and reopen this review to record the existing merge.'}
+      }
+      this.emit({type:'task',task})
+      this.countReviews(chatId)
+      if (r.recovered) {
+        this.worktreeTold(task,'Recorded existing merge '+r.sha.slice(0,12)+' on '+wt.base+'. The branch and worktree were left untouched.')
+        return {ok:true}
+      }
+      const removed = await tidyStage(wt,r.tip,key).catch(()=>false)
+      this.worktreeTold(task,'Merged the reviewed changes into '+wt.base+'.'+(removed ? '' : ' Check the remaining worktree or branch '+wt.branch+'.'))
+      return { ok:true }
     }
     const r = await mergeWorktree(wt, `Merge ${wt.branch}: ${task.title} (${task.id})`)
     if (!r.ok) return { ok: false, error: r.error, conflicts: r.conflicts }
@@ -9554,7 +9590,7 @@ ${task.brief}`.slice(0, 3000)
   async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && task.worktree.accepting) return {ok:false,error:'Check the earlier merge before starting any more work.'}
-    if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
+    if (task && this.parallelReviews.has(this.reviewKey(task))) return {ok:false,error:'Wait for the current review to finish.'}
     const words = String(feedback || '').trim()
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (!words) return { ok: false, error: 'Say what should change.' }
@@ -9582,7 +9618,7 @@ ${task.brief}`.slice(0, 3000)
   /** `stamp`: what the person was shown (worktreeLoss). Anything else, or anything new, and nothing is discarded. */
   async worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: Loss; aside?: string }> {
     const task = this.worktreeTask(chatId, taskId)
-    if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
+    if (task && this.parallelReviews.has(this.reviewKey(task))) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
@@ -10089,6 +10125,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
+    this.things.dispose()
     await this.results.dispose()
     await this.copies.dispose()
     await this.diskOf?.dispose()

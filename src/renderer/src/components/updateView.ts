@@ -1,10 +1,10 @@
 // What the update UI says and offers in each state, without React: the logo's ring, the sidebar card and
 // the Settings row all read from here, so they never disagree. Pure: scripts/checks/updateui60.ts.
 
-import type { UpdateFailure, UpdateStatus } from '@shared/types'
+import type { UpdateFailure, UpdateStatus, UpdateWait } from '@shared/types'
 
 export type UpdateTone = 'quiet' | 'busy' | 'ready' | 'problem'
-export type UpdateAction = 'check' | 'restart' | 'later' | 'releases'
+export type UpdateAction = 'check' | 'restart' | 'quiet' | 'stay' | 'later' | 'releases'
 
 export interface UpdateView {
   tone: UpdateTone
@@ -42,7 +42,15 @@ const mb = (bytes: number): string => (bytes >= 1024 ** 3 ? gb(bytes) : `${(byte
 const left = (s: number): string => (s < 5 ? '' : s < 55 ? ` · about ${Math.ceil(s / 5) * 5} s left` : ` · about ${Math.round(s / 60)} min left`)
 const gb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`
 
-export function updateView(u: UpdateStatus | null | undefined, opts: { later?: string | null } = {}): UpdateView {
+/** What a restart at the next quiet moment still waits for. */
+function waitWords(w: UpdateWait): string {
+  if (w.for === 'you') return w.agents === 1 ? 'Restarts once you have answered the agent that is waiting for you.' : `Restarts once you have answered the ${w.agents} agents that are waiting for you.`
+  if (w.for === 'agents') return w.agents < 1 ? 'Restarts when the team is done.' : w.agents === 1 ? 'Restarts when the agent at work is done.' : `Restarts when the ${w.agents} agents at work are done.`
+  return w.for === 'errand' ? 'Restarts when the Operator’s errand is done.' : 'Everything is done. Restarts as soon as you pause for a moment.'
+}
+
+/** `working`: agents at work now, in every chat. */
+export function updateView(u: UpdateStatus | null | undefined, opts: { later?: string | null; working?: number } = {}): UpdateView {
   const quiet: UpdateView = { tone: 'quiet', title: 'Ensemble is up to date', detail: '', actions: ['check'], card: false, mark: 'none' }
   if (!u || u.state === 'current') return quiet
   switch (u.state) {
@@ -70,7 +78,9 @@ export function updateView(u: UpdateStatus | null | undefined, opts: { later?: s
       return { tone: 'busy', title: `Installing Ensemble ${u.version}`, detail: u.quick ? 'Ensemble closes and opens again in a few seconds.' : 'Ensemble closes, the installer shows its progress, then Ensemble opens again by itself.', actions: [], card: true, mark: 'ring', percent: null }
     case 'ready': {
       // "Later" puts the card away for this version; the logo keeps its dot and the menu keeps the restart.
+      if (u.wait) return { tone: 'ready', title: `Ensemble ${u.version} is ready`, detail: waitWords(u.wait), actions: ['restart', 'stay'], card: true, mark: 'ready' }
       const deferred = opts.later === u.version
+      if (opts.working) return { tone: 'ready', title: `Ensemble ${u.version} is ready`, detail: deferred ? 'It installs when you quit.' : `The team is at work. Ensemble can restart by itself when it is done${u.quick ? ', which takes a few seconds' : ''}.`, actions: ['quiet', 'restart', 'later', 'releases'], card: !deferred, mark: 'ready' }
       return { tone: 'ready', title: `Ensemble ${u.version} is ready`, detail: deferred ? 'It installs when you quit.' : u.quick ? 'A restart takes a few seconds. Or it installs when you quit.' : 'Restart now, or it installs when you quit.', actions: ['restart', 'later', 'releases'], card: !deferred, mark: 'ready' }
     }
     case 'retry': {
@@ -99,4 +109,4 @@ export function markLabel(v: UpdateView, version?: string): string {
 }
 
 /** The words on each action. */
-export const ACTION_LABEL: Record<UpdateAction, string> = { check: 'Try again', restart: 'Restart now', later: 'Later', releases: 'Release notes' }
+export const ACTION_LABEL: Record<UpdateAction, string> = { check: 'Try again', restart: 'Restart now', quiet: 'When the team is done', stay: 'Don’t restart', later: 'Later', releases: 'Release notes' }

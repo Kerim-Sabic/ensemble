@@ -49,6 +49,7 @@ import gemini86 from './gemini86'
 import grok91 from './grok91'
 import colab86 from './colab86'
 import update86 from './update86'
+import setup100 from './setup100'
 import handoff8 from './handoff8'
 import live90 from './live90'
 import stage90 from './stage90'
@@ -56,6 +57,8 @@ import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
 import look90 from './look90'
+import phone10 from './phone10'
+import thing10 from './thing10'
 import versions90 from './versions90'
 import made90 from './made90'
 import scene90 from './scene90'
@@ -216,6 +219,7 @@ export const CHECKS: [string, Checks][] = [
   ['Grok as a team member: turn, sign-in, accounts (grok91)', grok91],
   ['Google Colab, one notebook for the whole team', colab86],
   ['Updates made ready before the restart (update86)', update86],
+  ['Installer and updater: a restart that waits for the team (setup100)', setup100],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
   ['Native video repair of separate timestamped picture and sound gaps', mediaIntervals8],
   ['Connector browser sign-in and cancellation', signin65],
@@ -266,6 +270,8 @@ export const CHECKS: [string, Checks][] = [
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
   ['the result beside the chat: versions, their pictures and the card under an answer (made90)', made90],
   ['the result beside the chat: the app opens every page itself and says what is broken (look90)', look90],
+  ['what a job made: one answer for every job (thing10)', thing10],
+  ['the phone shows what a job made and never asks for an OK without it (phone10)', phone10],
   ['the result beside the chat: every version within reach, and brought back (versions90)', versions90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],

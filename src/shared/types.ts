@@ -1275,7 +1275,11 @@ export type UpdateStatus =
   | { state: 'failed'; reason: UpdateFailure; background?: boolean; /** reason 'start', 'undone', 'files' and 'held': the version that is not installed. */ version?: string; /** reason 'space' before a restart: the drive, its free bytes and the bytes the update needs. */ drive?: string; free?: number; needed?: number }
   | { state: 'downloading'; version: string; percent?: number; /** Bytes so far and in all, and the seconds left at the speed of now. */ done?: number; total?: number; left?: number }
   /** `preparing` (Windows): unpacked and tried beside the running version. `quick`: that is done, the restart takes seconds. */
-  | { state: 'verifying' | 'preparing' | 'ready' | 'installing'; version: string; quick?: boolean }
+  /** `wait`: the person asked for a restart once the team is done, and this is what it still waits for. */
+  | { state: 'verifying' | 'preparing' | 'ready' | 'installing'; version: string; quick?: boolean; wait?: UpdateWait }
+
+/** What a restart at the next quiet moment waits for: an answer from the person, agents at work, the Operator, or only for calm. */
+export type UpdateWait = { for: 'you' | 'agents'; agents: number } | { for: 'errand' | 'moment' }
 
 /** `start`: the new version did not start when it was tried. `undone`: it was installed, did not open, and the one before came back. */
 export type UpdateFailure = 'space' | 'check' | 'download' | 'verification' | 'install' | 'start' | 'undone' | 'files' | 'held'
@@ -1420,6 +1424,8 @@ export type HubEvent =
   | { type: 'summon'; fresh?: boolean }
   /** What a chat has to show beside the conversation changed (src/shared/preview.ts). */
   | { type: 'result'; result: import('./preview').ResultState }
+  /** What a job made, as the one thing to put in front of the person (shared/thing.ts). Null: nothing to show yet. */
+  | { type: 'thing'; chatId: string; thing: import('./thing').Thing | null }
   /** A question on the side, its answer as it is written, or its thread cleared (src/shared/side.ts). */
   | import('./side').SideEvent
   /** What the app knows of a project's files moved on, or likely places went along with a request (src/shared/code-map.ts). */
@@ -1693,6 +1699,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   dismissRecovery(id: string): Promise<void>
   /** What the start page shows for a folder: good next steps and what was finished lately (src/shared/next-steps.ts). Read from this computer only. */
   homeFacts(cwd: string, recent?: string[]): Promise<import('./next-steps').HomeFacts>
+  /** What these chats' jobs made, one thing each (shared/thing.ts); of the newest chats when none is named. */
+  things(chatIds?: string[]): Promise<import('./thing').Thing[]>
   /** Not this step again, as it stands. */
   dismissNextStep(id: string): Promise<void>
   /**
@@ -1994,8 +2002,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi {
   quickClip(): Promise<string>
   quickMain(chatId: string): Promise<void>
   quickTell(chatId: string): Promise<void>
-  /** Restarts Ensemble on the downloaded version. */
-  installUpdate(): Promise<void>
+  /** Restarts Ensemble on the downloaded version: now, once the team is done, or (`stay`) not after all. */
+  installUpdate(when?: 'now' | 'quiet' | 'stay'): Promise<void>
   /** The person's own browser through the Ensemble extension (src/main/hands/brave). */
   braveStatus(): Promise<BraveStatus>
   /** A one-time code the person types into the extension to pair it. Valid for ten minutes. */
