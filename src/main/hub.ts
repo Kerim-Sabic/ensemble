@@ -5011,7 +5011,7 @@ ${task.brief}`.slice(0, 3000)
       const told = this.methodsTold.get(session) || new Set<string>()
       const hands = this.teamOf(chat).length > 1 || this.spawnRoom(chat, account) > 0
       const shape = this.engine.shape(chat, text, fit, hands ? Math.max(this.spawnRoom(chat, account), this.teamOf(chat).filter((a) => !a.spawned).length - 1) : 0)
-      const auto = autoNote(fit, { route: shape && routeOf(shape, taskRoute(fit, { hands })), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
+      const auto = autoNote(fit, { route: shape && routeOf(shape, taskRoute(fit, { hands })), split: shape?.kind === 'split' ? { parts: shape.parts.map((x) => x.name), mates: this.teamOf(chat).filter((a) => a.id !== account.id && !a.spawned?.gone && a.enabled).map((a) => a.name) } : undefined, team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = this.engine.underway(chat) + auto.note + body
     }
@@ -10135,6 +10135,8 @@ ${task.brief}`.slice(0, 3000)
   async worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return null
+    // A part of a job that is over is shown against the person's branch, where it goes now.
+    if (!task.parallel) this.engine.holdMerge(task)
     if (task.parallel && task.worktree.state !== 'merged' && !(task.worktree.accepting && task.worktree.state === 'active') && !verifiedCheckout(task,true)) return null
     if (!task.parallel || task.worktree.state !== 'active') return reviewWorktree(task.worktree)
     const before = await inspectParallel(task)

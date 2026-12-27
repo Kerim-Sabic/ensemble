@@ -1,5 +1,5 @@
 import type { Job } from '@shared/job'
-import { filesIn, shapeOf, shared, type Shape } from '@shared/shape'
+import { ANSWER, filesIn, shapeOf, shared, type Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
 import type { Account, Chat, Task } from '@shared/types'
 import { kindOf, wordsOf } from '../learning'
@@ -13,13 +13,30 @@ import type { LeadPart } from './part'
 
 /** The person says themselves that more than one is to work on it. */
 const HANDS = /\b(?:agents|sub-?agents|helpers|team ?mates?|the (?:whole )?team|everyone|everybody|all of you|in parallel|side by side|split (?:it|this|the work)|delegate|hand (?:it|this|parts?) (?:out|over|to)|tim(?:u|om)?|agente|agenata|das team|parallel)\b/i
+/** Not only allowed, but asked for: several at once. Read together with the names of the team. */
+const AT_ONCE = /\b(?:split (?:it|this|the work|them)(?: up)?|in parallel|side by side|at the same time as (?:you|each other)|(?:several|two|three|four|all) (?:of you |agents |of them )?(?:at once|at the same time)|parallel|gleichzeitig|istovremeno)\b/i
 /** A sentence that only points at a file, or rules it out. */
 const ONLY_LOOK = /\b(?:do(?:n['’]?t| not)|never|without|leave|see|read|look(?:ing)? (?:at|in)|like (?:in|the)|as in|from|uses|calls|imports|reference|example|pattern|belongs? to|owned by|is (?:for|with)|others?)\b|(?:^|[,;:-]\s*)(?:use|call|import)\b/i
 
+/** What somebody else has: "Lead owns a.js", "Mira is changing b.js". */
+const THEIRS = /\b(?!(?:you|and|or|that|which|it|this)\b)[\p{L}\d]+ (?:owns|handles|edits|is (?:changing|editing|working|writing)|are (?:changing|editing|working|writing))\b/iu
+/** The brief draws the line itself: "touch only these files: …", "your files, the only ones you may change: …". */
+const MINE = /\b(?:(?:touch|change|edit|write(?: to)?|modify|work (?:in|on)) (?:only|nothing (?:but|except))|only (?:touch|change|edit|write(?: to)?|modify|work (?:in|on))|(?:only|just) (?:these|the following|those|your) files?|your (?:own )?files?(?: are)?\b(?=[^.\n]{0,60}:)|you own|(?:only|sole) (?:ones?|files?) (?:that )?you (?:may|can|should) (?:touch|change|edit))\b/i
+
 /** The files a brief says are to be changed. */
 export function owns(text: string): string[] {
+  const lines = text.split(/\n|(?<=[a-z)`'"*][.;!?])\s+/)
+  const mine = new Set<string>()
+  for (const [i, line] of lines.entries()) {
+    const at = MINE.exec(line)
+    if (!at || (THEIRS.test(line) && line.search(THEIRS) < at.index)) continue
+    for (const f of filesIn(line.slice(at.index))) mine.add(f)
+    // The list stands below it.
+    if (/:\s*$/.test(line)) for (const l of lines.slice(i + 1)) { if (!/^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/.test(l)) break; for (const f of filesIn(l)) mine.add(f) }
+  }
+  if (mine.size) return [...mine]
   const out = new Set<string>()
-  for (const line of text.split(/\n|(?<=[a-z)`'"][.;!?])\s+/)) if (!ONLY_LOOK.test(line)) for (const f of filesIn(line)) out.add(f)
+  for (const line of lines) if (!ONLY_LOOK.test(line) && !THEIRS.test(line)) for (const f of filesIn(line)) out.add(f)
   return [...out]
 }
 
@@ -53,9 +70,11 @@ export class Lead implements LeadPart {
     const last = this.now.get(chat.id)
     const words = text.trim().split(/\s+/)
     if (last && words.length <= 10 && GO_ON.test(text) && text.replace(GO_ON, '').trim().split(/\s+/).length <= 5) return last.shape
-    const shape = shapeOf(text, { room }, read)
+    let shape = shapeOf(text, { room }, read)
     const mates = [...new Set(this.engine.jobOf(chat.id)?.rights.accounts || [])].map((id) => this.engine.host.account(id)?.name).filter((n): n is string => !!n && n.length > 2)
     const hands = HANDS.test(text) || mates.some((n) => new RegExp(`(?:^|\\W)@?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\W|$)`, 'i').test(text))
+    // The person decides: what the app would have done stays unsaid.
+    if (hands && shape.kind !== 'split' && room > 0 && AT_ONCE.test(text) && shape.why !== ANSWER) shape = { kind: 'split', atOnce: Math.min(room, Math.max(1, mates.length - 1)) + 1, parts: [], why: 'Several side by side, because you ask for it.' }
     this.now.set(chat.id, { shape, text, hands, turned: false })
     const lead = this.engine.host.lead(chat)
     // Said only where it is more than the usual one.
@@ -81,8 +100,8 @@ export class Lead implements LeadPart {
       asked.turned = true
       return {
         no: asked.shape.kind === 'checked'
-          ? 'Not handed out. This reads as one piece of work with a check at the end: do the work yourself, then hand its review to somebody who did none of it. If you have found a part with files of its own that is worth more than ten minutes, hand it out again and it goes through.'
-          : 'Not handed out. This reads as one piece of work: you have it done sooner than a brief, a start from nothing and a report take. If you have found a part with files of its own that is worth more than ten minutes, hand it out again and it goes through.',
+          ? 'Not handed out. This reads as one piece of work with a check at the end: do the work yourself, then hand its review to somebody who did none of it. If you have found a large part with files of its own (some 400 lines or 4,000 words), hand it out again and it goes through.'
+          : 'Not handed out. This reads as one piece of work: you have it done sooner than a brief, a start from nothing and a report take. If you have found a large part with files of its own (some 400 lines or 4,000 words), hand it out again and it goes through.',
       }
     }
     if (kind !== 'code') return {}

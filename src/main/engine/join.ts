@@ -491,8 +491,22 @@ export class Join implements JoinPart {
 
   holdMerge(task: Task, job: Job | null): string | undefined {
     const part = this.partOf(job, task.id)
-    if (!part) return undefined
+    if (!part || isOver(job!.state)) { this.onItsOwn(task); return undefined }
     return part.state === 'joined' ? 'This is already in the joined result. Press “Take it” to have all of it.' : 'This goes into the joined result by itself. Press “Take it” there when it is ready.'
+  }
+
+  /**
+   * Its job is over and nobody will press "Take it" any more: from here on it is a copy like any other, and merging it
+   * goes into the person's branch. Before, it went into the job's own branch, which nobody would ever have seen.
+   */
+  private onItsOwn(task: Task): void {
+    const wt = task.worktree
+    if (wt?.state !== 'active') return
+    const job = this.engine.jobs.list().find((j) => j.chatId === task.chatId && j.result?.branch === wt.base)
+    if (!job?.result || !isOver(job.state)) return
+    wt.base = job.result.from
+    wt.baseSha = job.result.base
+    this.host.saveTask(task)
   }
 
   async take(job: Job): Promise<JobReply> {
@@ -572,7 +586,11 @@ export class Join implements JoinPart {
 
   // ───────────── ends ─────────────
 
-  stopped(job: Job): void { this.busy.get(job.id)?.abort() }
+  stopped(job: Job): void {
+    this.busy.get(job.id)?.abort()
+    // Its parts wait for the person one by one from now on. One whose copy is only being made is seen to by holdMerge.
+    for (const t of this.host.tasks(job.chatId)) this.onItsOwn(t)
+  }
   forget(chatId: string): void {
     for (const j of this.engine.jobs.list()) if (j.chatId === chatId) this.busy.get(j.id)?.abort()
     for (const [key, t] of this.turns) if (t.chatId === chatId) this.turns.delete(key)
