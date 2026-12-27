@@ -110,7 +110,14 @@ export class RunningNow {
     // The nearer moment wins; each look finds the next one by itself.
     if (before && before.at <= at) return
     if (before) clearTimeout(before.timer)
-    const timer = setTimeout(() => this.tell(chatId), ms)
+    const timer = setTimeout(() => {
+      // A list on the screen must never take the app with it.
+      try {
+        this.tell(chatId)
+      } catch (e) {
+        console.error('[running]', (e as Error).message)
+      }
+    }, ms)
     timer.unref()
     this.timers.set(chatId, { at, timer })
   }
