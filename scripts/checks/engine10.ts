@@ -6,7 +6,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
-import { Journal, journalIo } from '../../src/main/engine/journal'
+import { engineHost } from './engine-host'
+import { Engine } from '../../src/main/engine'
+import { Journal, journalIo, patience } from '../../src/main/engine/journal'
 import { FROM_BEFORE, Jobs } from '../../src/main/engine/jobs'
 import type { EnginePart, JoinPart, ProofPart, RunsPart } from '../../src/main/engine/part'
 import { NOT_READY } from '../../src/main/engine/tools'
@@ -45,6 +47,7 @@ export default async function engine10(c: Ctx): Promise<void> {
     await hushed(() => record(c))
     await hushed(() => stopping(c))
     await killedForReal(c)
+  await heldFiles(c)
     await fromBefore(c)
     await off(c)
     await hooks(c)
@@ -216,6 +219,159 @@ function record(c: Ctx): void {
   same('engine: a job that cannot be written is not made, and leaves nothing', [no.ok, jobs.list().length, fs.existsSync(jobs.dir) ? fs.readdirSync(jobs.dir).length : 0], [false, 0, 0])
   usual()
   jobs.dispose()
+}
+
+/** A scanner, the search index or a backup holds a file: for a moment, for seconds, for ever. */
+async function heldFiles(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const held = (): never => { throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }) }
+  /** What a start after a crash at this moment would find. */
+  const crash = (dir: string): { what: string; rec: Rec | null; files: string[] } => {
+    const copy = fresh('crash')
+    fs.cpSync(dir, copy, { recursive: true })
+    const now = { ...journalIo }
+    usual()
+    const f = Journal.open<Rec>(copy)
+    const found = f.what === 'whole' || f.what === 'gap' ? f.journal : null
+    found?.close()
+    Object.assign(journalIo, now)
+    return { what: f.what, rec: found?.value ?? null, files: fs.readdirSync(copy).sort() }
+  }
+  // How long the app's own thread is made to stand still, whatever this computer is doing.
+  const nap = Atomics.wait
+  let slept = 0
+  let most = 0
+  const calls = (what: () => void): void => { slept = 0; what(); most = Math.max(most, slept) }
+  Atomics.wait = ((a: Int32Array, i: number, v: number, ms = 0) => { slept += ms; return nap(a, i, v, ms) }) as typeof Atomics.wait
+  const long = patience.long
+  try {
+    // Every rename fails for five seconds, from before the job is made.
+    const free = Date.now() + 5000
+    let failed = 0
+    journalIo.rename = (from, to) => (Date.now() < free ? (failed++, held()) : real.rename(from, to))
+    const dir = fresh('held')
+    let j!: Journal<Rec>
+    calls(() => { j = Journal.create<Rec>(dir, { a: 0, list: [] }) })
+    const list: string[] = []
+    let wrong = 0
+    for (let a = 1; Date.now() < free - 300; a++) {
+      list.push(`${a}`)
+      calls(() => j.change({ a, list: [...list] }))
+      // Long enough to be made short: at once in the first half, beside the app in the second.
+      ;(j as unknown as { bytes: number }).bytes = 1e9
+      if (Date.now() < free - 2800) calls(() => j.save())
+      if (a % 10 === 0) {
+        const got = crash(dir)
+        if (got.what !== 'whole' || got.rec?.a !== a || got.rec.list.length !== a) wrong++
+      }
+      await wait(25)
+    }
+    same('engine: every rename fails for five seconds: nothing throws, and a crash at any moment of it loses nothing', [failed > 10, wrong, list.length > 20, await j.sure()], [true, 0, true, true])
+    await c.until('it is tidied up', () => !fs.readdirSync(dir).some((f) => /\.(?:tmp|new)$/.test(f)) && fs.existsSync(path.join(dir, 'job.json')) && fs.readFileSync(path.join(dir, 'steps.log'), 'utf8').trim().split(/\n+/).length < list.length, 15_000)
+    check('engine: once it is let go the log is short again and job.json is there', true)
+    j.close()
+    same('engine: and it reads back whole', [crash(dir).what, crash(dir).rec?.list.length], ['whole', list.length])
+    usual()
+
+    // The log itself is held and nothing else.
+    const one = fresh('held')
+    const k = Journal.create<Rec>(one, { a: 0, list: [] })
+    const log = fs.statSync(path.join(one, 'steps.log')).ino
+    journalIo.write = (fd, text) => (fs.fstatSync(fd).ino === log ? held() : real.write(fd, text))
+    calls(() => k.change({ a: 1 }))
+    calls(() => k.change({ a: 2, list: ['x'] }))
+    const second = crash(one)
+    same('engine: the log is held: the change is on the disk all the same, a crash loses nothing, and one file is left after the next start', [k.written, second.what, second.rec, second.files], [true, 'whole', { a: 2, list: ['x'] }, ['job.json', 'steps.log', 'stop']])
+    usual()
+    k.change({ a: 3 })
+    same('engine: let go, it goes on in the first file, in the right order', crash(one).rec?.a, 3)
+    k.close()
+
+    // Nothing in the folder can be written for a while.
+    const all = fresh('held')
+    const m = Journal.create<Rec>(all, { a: 0, list: [] })
+    journalIo.write = held
+    calls(() => m.change({ a: 1 }))
+    calls(() => m.change({ a: 2, list: ['y'] }))
+    let sure: boolean | null = null
+    void m.sure().then((x) => (sure = x))
+    await wait(150)
+    same('engine: nothing can be written: it counts, but whoever has to be sure waits, and a crash finds the state before', [m.value.a, m.written, sure, crash(all).rec?.a], [2, false, null, 0])
+    usual()
+    await c.until('it is written', () => sure !== null, 5000)
+    same('engine: let go, all of it is written by itself, in the right order', [sure, crash(all).what, crash(all).rec], [true, 'whole', { a: 2, list: ['y'] }])
+    m.close()
+
+    // And for ever. The job says so, nothing new starts, Stop holds, and it goes on once the disk is back.
+    patience.long = 400
+    const heard: (string | undefined)[] = []
+    const chat = { id: 'c1', cwd: root, title: 'Shop', permission: 'auto', agents: [], sessions: {} } as never
+    const engine = new Engine(true, engineHost({ dataDir: fresh('for-ever'), chat: () => chat, chats: () => [chat], rights: () => RIGHTS, emit: (ev) => { if (ev.type === 'job') heard.push(ev.job?.unsaved) } }))
+    engine.start()
+    const job = engine.jobFor('c1')!
+    journalIo.write = held
+    const before = engine.jobs.set(job.id, { did: 1 }).ok
+    await c.until('it says so', () => heard.some(Boolean), 5000)
+    const now = await engine.api.jobOf('c1')
+    same('engine: held for ever: the first change still counts, then none, nothing new may start, and the job says it in plain words', [before, engine.jobs.set(job.id, { did: 2 }).ok, typeof engine.may(job.id), await engine.jobs.sure(job.id), /cannot be written down/.test(now?.unsaved || '')], [true, false, 'string', false, true])
+    const ok = engine.jobs.stop(job.id, 'You stopped it.')
+    same('engine: Stop holds even then', [ok, engine.jobs.get(job.id)?.state], [false, 'stopped'])
+    usual()
+    await c.until('it is written', () => engine.jobs.written(job.id) && !engine.jobs.stuck(job.id), 8000)
+    await c.until('and said', () => heard.at(-1) === undefined, 5000)
+    // The very moment something is written again, not two seconds later.
+    const later = Journal.open<{ state: string; did: number }>(path.join(engine.jobs.dir, job.id))
+    same('engine: the disk is back: what was decided is on it, and the sentence is gone', later.what === 'whole' && [later.journal.value.state, later.journal.value.did], ['stopped', 1])
+    engine.dispose()
+    patience.long = long
+
+    // What a crash leaves beside the log.
+    const src = fresh('left')
+    const l = Journal.create<Rec>(src, { a: 0, list: [] })
+    const old = fs.readFileSync(path.join(src, 'steps.log'), 'utf8')
+    l.change({ a: 1 })
+    l.change({ a: 2 })
+    l.flush()
+    const left = (what: (dir: string) => void): [string, number | undefined, string[]] => {
+      const at = fresh('left')
+      fs.cpSync(src, at, { recursive: true })
+      what(at)
+      const r = crash(at)
+      return [r.what, r.rec?.a, r.files.filter((f) => /tmp|new|more/.test(f))]
+    }
+    const damaged = (at: string): void => { fs.writeFileSync(path.join(at, 'steps.log'), 'x'); fs.rmSync(path.join(at, 'job.json')) }
+    const whole = fs.readFileSync(path.join(crashed(src), 'steps.log'), 'utf8')
+    same('engine: a start with something left beside the log: an older one changes nothing, a half one neither, a whole one stands in for a damaged log', [
+      left((at) => fs.writeFileSync(path.join(at, 'steps.log.new'), old)),
+      left((at) => fs.writeFileSync(path.join(at, 'steps.log.tmp'), whole.slice(0, 40))),
+      left((at) => { damaged(at); fs.writeFileSync(path.join(at, 'steps.log.new'), whole) }),
+      left((at) => { damaged(at); fs.writeFileSync(path.join(at, 'steps.log.tmp'), whole) }),
+      left((at) => { fs.rmSync(path.join(at, 'job.json')); fs.renameSync(path.join(at, 'steps.log'), path.join(at, 'steps.log.tmp')) })[0],
+    ], [['whole', 2, []], ['whole', 2, []], ['whole', 2, []], ['whole', 2, []], 'none'])
+    // Held while the app starts: "not there" would lose the job without a word.
+    let tries = 0
+    journalIo.read = (file) => (/steps\.log$/.test(file) && ++tries < 5 ? held() : real.read(file))
+    const slow = Journal.open<Rec>(src)
+    journalIo.read = held
+    const never = Journal.open<Rec>(src)
+    usual()
+    same('engine: a record held while the app starts is waited for, and never taken for "there is none"', [slow.what === 'whole' && slow.journal.value.a, never.what], [2, 'lost'])
+    l.close()
+    check('engine: in all of this the app’s own thread never stood still for longer than a few milliseconds', most <= 12, `${most} ms`)
+  } finally {
+    usual()
+    patience.long = long
+    Atomics.wait = nap
+  }
+}
+/** The folder as a start leaves it: one whole line. */
+function crashed(dir: string): string {
+  const copy = fresh('one')
+  fs.cpSync(dir, copy, { recursive: true })
+  const f = Journal.open<Rec>(copy)
+  if (f.what === 'whole') f.journal.close()
+  return copy
 }
 
 /** A process of its own, ended by the system while it writes: twelve times, and each goes on where the last one was cut. */

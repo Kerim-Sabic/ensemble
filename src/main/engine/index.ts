@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { isOver, jobView, lowerLevel, mayStart, rightsNow, type Aside, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
+import { UNSAVED, isOver, jobView, lowerLevel, mayStart, rightsNow, type Aside, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
 import type { Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
 import type { Account, Chat, PermissionLevel, Task } from '@shared/types'
@@ -170,6 +170,7 @@ export class Engine {
     const job = this.on ? this.jobs.get(jobId) : null
     const chat = job && this.host.chat(job.chatId)
     if (!job || !chat) return 'There is no such job.'
+    if (this.jobs.stuck(jobId)) return UNSAVED
     if (!mayStart(job.state)) return job.why || (job.state === 'paused' ? 'This job is paused.' : 'This job is over.')
     return rightsNow(job.rights, this.host.rights(chat))
   }
@@ -191,6 +192,10 @@ export class Engine {
     this.all((p) => p.jobChanged?.(job))
   }
 
+  private view(job: Job): JobView {
+    return { ...jobView(job), ...(this.jobs.stuck(job.id) ? { unsaved: UNSAVED } : {}) }
+  }
+
   /** Tells the window: at once, then at most once a second. */
   private tell(job: Job): void {
     if (this.closed) return
@@ -201,7 +206,7 @@ export class Engine {
       t.at = Date.now()
       t.timer = undefined
       const last = this.jobs.lastOf(job.chatId)
-      this.host.emit({ type: 'job', chatId: job.chatId, job: last && jobView(last) })
+      this.host.emit({ type: 'job', chatId: job.chatId, job: last && this.view(last) })
     }
     const due = t.at + 1000 - Date.now()
     if (due <= 0) return say()
@@ -347,7 +352,7 @@ export class Engine {
   readonly api: JobApi = {
     jobOf: async (chatId) => {
       const job = this.on ? this.jobs.lastOf(String(chatId)) : null
-      return job && jobView(job)
+      return job && this.view(job)
     },
     jobCheck: async (chatId) => (this.on && (await this.away?.check(String(chatId)))) || [],
     jobHandOver: (id, until) => {
@@ -386,7 +391,7 @@ export class Engine {
     if (!job) return { ok: false, why: 'There is no such job.' }
     const r = (await what(job)) ?? WAIT
     if (!r.ok) return r
-    return { ok: true, value: jobView(this.jobs.get(job.id) ?? job) }
+    return { ok: true, value: this.view(this.jobs.get(job.id) ?? job) }
   }
 }
 

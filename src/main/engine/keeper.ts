@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { cleanEnv, exists } from '../util'
+import { gently, isHeld } from './held'
 import { KEEPER } from './keeper-script'
 
 // Starting a command that outlives the app, and finding out what became of it. What the files mean: keeper-script.ts.
@@ -56,15 +57,18 @@ export async function prepare(dir: string, o: { command: string; cwd: string; al
 
 /** Starts the keeper of a prepared folder. `jobs`: where its script lies. Rejects when not even that could be started. */
 export async function launch(dir: string, jobs: string, shell: Shell, sweep = false): Promise<void> {
-  const name = `keeper-${createHash('sha256').update(KEEPER).digest('hex').slice(0, 8)}.pl`
-  const script = path.join(jobs, name)
+  let name = `keeper-${createHash('sha256').update(KEEPER).digest('hex').slice(0, 8)}.pl`
+  let script = path.join(jobs, name)
   if (!exists(script)) {
     // Several commands may be the first at the same moment: each writes one of its own, and any of them will do.
     const own = `${script}.${path.basename(path.dirname(dir))}.tmp`
-    await fsp.writeFile(own, KEEPER)
-    await fsp.rename(own, script).catch(async (e: unknown) => {
-      await fsp.rm(own, { force: true })
-      if (!exists(script)) throw e
+    await gently(() => fsp.writeFile(own, KEEPER), 3000)
+    await gently(() => fsp.rename(own, script), 3000, () => !exists(script)).catch(async (e: unknown) => {
+      if (exists(script)) return fsp.rm(own, { force: true }).catch(() => undefined)
+      if (!isHeld(e)) throw e
+      // Still being looked at by somebody. It can be read all the same, so it runs from where it lies.
+      name = path.basename(own)
+      script = own
     })
   }
   const env = cleanEnv({ ...shell.env, ENSEMBLE_RUN_DIR: slash(dir), ENSEMBLE_PERL: shell.perl, ...(sweep ? { ENSEMBLE_RUN_SWEEP: '1' } : {}) })

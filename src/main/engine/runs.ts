@@ -31,6 +31,8 @@ const COME_MS = 15_000
 const STILL_MS = 30_000
 /** The keeper ends everything within a second. After this the app does it itself. */
 const STOP_MS = 8000
+/** A round waits this long for a look at a command that takes its time. */
+const LOOK_MS = 400
 const TELL_AFTER_MS = 30 * 60_000
 const KEEP_OUTPUT_MS = 7 * 24 * 3600_000
 /** Started again by itself this often, when the agent said that it does no harm. */
@@ -680,7 +682,7 @@ export class Runs implements RunsPart {
     const open = [...this.all.values()].filter((x) => !x.closed)
     this.touch()
     this.computer.look()
-    await Promise.all(open.map(async (x) => {
+    const looks = Promise.all(open.map(async (x) => {
       if (x.unsaved) this.save(x)
       // Taken or stopped, whoever did it: nothing of it runs on.
       const job = this.engine.jobs.get(x.run.jobId)
@@ -688,6 +690,12 @@ export class Runs implements RunsPart {
       await this.follow(x)
       await this.lookIn(x)
     }))
+    // Asking the system about one that has gone silent can take many seconds. The others do not wait for that: whoever is
+    // still being looked at is left out until it is done (busy).
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([looks, new Promise((r) => { timer = setTimeout(r, LOOK_MS) })])
+    clearTimeout(timer)
+    looks.catch((e: unknown) => { if (!this.closed) console.error('[run]', (e as Error).message) })
     if (this.closed) return
     this.startNext()
     this.beginTasks()
@@ -731,7 +739,8 @@ export class Runs implements RunsPart {
     let heavy = [...this.all.values()].filter((x) => x.run.size === 'heavy' && (x.run.state === 'running' || (over(x.run) && !x.closed))).length
     for (const { x } of line) {
       const may = this.stillMay(x)
-      if (may === 'later') continue
+      // Its job must know of it first: after a crash nobody would look for a command that is in no record.
+      if (may === 'later' || !this.engine.jobs.written(x.run.jobId)) continue
       if (may !== true) {
         this.end(x, may)
         continue

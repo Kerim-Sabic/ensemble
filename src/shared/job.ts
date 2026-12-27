@@ -224,9 +224,14 @@ export interface JobView {
   result?: { branch: string; from: string }
   /** How often it went on after a restart. */
   restarts: number
+  /** Its record cannot be written: a sentence for the person. */
+  unsaved?: string
   /** What it came through, a line each. */
   log: { at: number; text: string }[]
 }
+
+/** Said while a job's record cannot be written for a long time. */
+export const UNSAVED = 'This work cannot be written down: its drive is full, not there, or another program holds it. Nothing new starts until that works again, then it goes on by itself.'
 
 export function jobView(j: Job): JobView {
   const { id, chatId, title, state, waiting, why, createdAt, endedAt, away, points, parts, asides, tasks, runs } = j

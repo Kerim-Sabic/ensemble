@@ -122,6 +122,7 @@ function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void;
   )
   const back = job.away && button('Take it back', () => act(press(api.jobHandBack(job.id))), 'ghost')
   const w = job.waiting
+  if (job.unsaved && job.state !== 'stopped' && job.state !== 'taken') return { title: 'Not saved.', says: job.unsaved, buttons: button('Stop', () => act(press(api.jobStop(job.id))), 'ghost') }
   if (job.state === 'paused') return { title: 'Paused.', says: job.why, buttons: <>{button('Stop', () => act(press(api.jobStop(job.id))), 'ghost')}{button('Resume', () => act(press(api.jobResume(job.id))), 'soft', 'Alt+Enter')}</> }
   if (job.state === 'waiting' && w?.on === 'start') {
     const left = Math.max(0, Math.ceil(((w.until || 0) - now) / 1000))
