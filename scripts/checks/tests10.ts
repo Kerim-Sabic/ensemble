@@ -49,11 +49,13 @@ export default async function checks(c: Ctx): Promise<void> {
   // ───────────── beside the work ─────────────
   const set = (root: string, covers: Record<string, string[]>, o: { may?: boolean; full?: string } = {}) => {
     const book = new TestBook(path.join(tmp, 'data', path.basename(root)))
-    const b = new BesideTests({ book: () => book, may: () => o.may !== false, covers: async (_r, f) => covers[path.relative(root, f).split(path.sep).join('/')] || [], full: () => o.full, node: process.execPath, quietMs: 60, restMs: 150, free: () => 8 * 2 ** 30, hands: 2, log: (l) => console.log(l) })
+    let asked = 0
+    const b = new BesideTests({ book: () => book, may: () => o.may !== false, covers: async (_r, f) => covers[path.relative(root, f).split(path.sep).join('/')] || [], full: () => { asked++; return o.full }, node: process.execPath, quietMs: 60, restMs: 150, free: () => 8 * 2 ** 30, hands: 2, log: (l) => console.log(l) })
     const step = (edits: string[], commands: { command: string; output: string; failed?: boolean }[] = []) => b.say({ chatId: 'c', agentId: 'a', root, turn: {}, team: false, edits: edits.map((f) => path.join(root, f)), commands: commands.map((x) => ({ cwd: root, ...x })) }, new AbortController().signal) as Promise<string[]>
     const edit = (f: string, text: string): Promise<string[]> => { fs.writeFileSync(path.join(root, f), text); return step([f]) }
-    const next = async (ms: number, want = true): Promise<string[]> => { const out: string[] = []; for (const end = Date.now() + ms; Date.now() < end;) { await new Promise((r) => setTimeout(r, 60)); out.push(...await step([], [{ command: 'ls', output: '' }])); if (want && out.length) break } return out }
-    return { b, book, step, edit, next }
+    /** What is said once everything begun is over, however long this computer takes for it. */
+    const rest = async (): Promise<string[]> => { await c.until('the tests beside the work are over', () => b.resting, 120_000); return step([], [{ command: 'ls', output: '' }]) }
+    return { b, book, step, edit, rest, asked: () => asked }
   }
   const T = "import test from 'node:test'\nimport assert from 'node:assert/strict'\n"
   const shop = make('shop', {
@@ -64,34 +66,34 @@ export default async function checks(c: Ctx): Promise<void> {
   })
   let s = set(shop, { 'src/price.mjs': ['test/price.test.mjs'], 'src/tax.mjs': ['test/old.test.mjs'] })
   await s.edit('src/price.mjs', 'export const sum = (a, b) => b + a\n')
-  same('beside: nothing is said of green ones', (await s.next(1500, false)), [])
+  same('beside: nothing is said of green ones', (await s.rest()), [])
   const start = Date.now()
   await s.edit('src/price.mjs', 'export const sum = (a, b) => a - b\n')
-  let w = await s.next(8000)
+  let w = await s.rest()
   check('beside: a planted fault is told, with its test and that it is new', w.length === 1 && /^test\/price\.test\.mjs fails since this change: "adds": .*tried twice/.test(w[0]!), w, Date.now() - start)
-  same('beside: and told once', await s.next(700, false), [])
+  same('beside: and told once', await s.rest(), [])
   await s.edit('src/price.mjs', 'export const sum = (a, b) => a + b\n')
-  same('beside: mended, it is quiet, also of the one that was red before', await s.next(1800, false), [])
+  same('beside: mended, it is quiet, also of the one that was red before', await s.rest(), [])
   await s.edit('src/price.mjs', 'export const sum = (a, b) => (a === 2 ? 0 : a + b)\n')
-  w = await s.next(8000)
+  w = await s.rest()
   check('beside: a fault that only the rest of the tests see is told after them', w.length === 1 && /far\.test\.mjs fails since/.test(w[0]!), w)
   same('beside: what went red goes first the next time', s.book.of(shop).went['src/price.mjs'], ['test/far.test.mjs', 'test/price.test.mjs'])
   // Many edits: only the last state is judged.
   await s.edit('src/price.mjs', 'export const sum = (\n')
   await s.edit('src/price.mjs', 'export const sum = (a, b) => a - 1 + b\n')
   await s.edit('src/price.mjs', 'export const sum = (a, b) => a + b\n')
-  same('beside: a state in between is not judged', await s.next(1500, false), [])
+  same('beside: a state in between is not judged', await s.rest(), [])
   s.b.before(shop, "sed -i 's/a + b/a * b/' src/price.mjs")
   fs.writeFileSync(path.join(shop, 'src/price.mjs'), 'export const sum = (a, b) => a * b\n')
   await s.step([], [{ command: "sed -i 's/a + b/a * b/' src/price.mjs", output: '', failed: false }])
-  w = await s.next(8000)
+  w = await s.rest()
   check('beside: a file changed by a command is a change', w.length === 1 && /price\.test\.mjs fails/.test(w[0]!), w)
   await s.edit('src/price.mjs', 'export const sum = (a, b) => a + b\n')
-  same('beside: and mended it is quiet', await s.next(1500, false), [])
+  same('beside: and mended it is quiet', await s.rest(), [])
   s.b.close()
   s = set(shop, { 'src/price.mjs': ['test/price.test.mjs'] }, { may: false })
   await s.edit('src/price.mjs', 'export const sum = () => 9\n')
-  same('beside: never before the project was tested here', [await s.next(900, false), fs.existsSync(path.join(tmp, 'data', 'shop2'))], [[], false])
+  same('beside: never before the project was tested here', [await s.rest(), fs.existsSync(path.join(tmp, 'data', 'shop2'))], [[], false])
   s.b.close()
 
   // Now and then: it fails when a file from the run before is there, that is every other time.
@@ -99,23 +101,24 @@ export default async function checks(c: Ctx): Promise<void> {
   const odd = make('odd', { 'package.json': pkg('node --test'), 'src/a.mjs': 'export const a = 1\n', 'test/a.test.mjs': `${T}import fs from 'node:fs'\ntest('by turns', () => { const was = fs.existsSync(${JSON.stringify(flag)}); if (was) fs.rmSync(${JSON.stringify(flag)}); else fs.writeFileSync(${JSON.stringify(flag)}, ''); assert.ok(was) })\n` })
   s = set(odd, { 'src/a.mjs': ['test/a.test.mjs'] })
   await s.edit('src/a.mjs', 'export const a = 2\n')
-  same('beside: one that passes alone is not told, and is known by name', [await s.next(1800, false), s.book.of(odd).sometimes.map((x) => [x.file, x.name, x.times])], [[], [['test/a.test.mjs', 'by turns', 1]]])
+  same('beside: one that passes alone is not told, and is known by name', [await s.rest(), s.book.of(odd).sometimes.map((x) => [x.file, x.name, x.times])], [[], [['test/a.test.mjs', 'by turns', 1]]])
   const said = `test at test${path.sep}a.test.mjs:4:1\n✖ by turns (1.2ms)\n`
   // The agent's own run fails in it.
   fs.writeFileSync(flag, '')
   w = await s.step([], [{ command: 'npm test', output: said, failed: true }])
-  if (!w.length) w = await s.next(6000)
+  if (!w.length) w = await s.rest()
   check('beside: somebody’s own red run is looked at alone', false === fs.existsSync(flag) && /by turns.*passes alone.*nothing in this work has to be repaired/.test(w.join()) , w)
   same('beside: and nobody is sent back for it', [await s.b.luck(odd, 'npm test '), await s.b.luck(odd, 'npm run other')], [true, false])
   s.b.close()
   same('beside: what is known stays for the next start', new TestBook(path.join(tmp, 'data', 'odd')).of(odd).sometimes.length, 1)
   const real = set(shop, { 'src/price.mjs': ['test/price.test.mjs'] })
   await real.step([], [{ command: 'npm test', output: `test at test${path.sep}price.test.mjs:4:1\n✖ adds (1ms)\n`, failed: true }])
-  same('beside: a real one is no luck', [await real.b.luck(shop, 'npm test'), await real.next(300, false)], [false, []])
+  same('beside: a real one is no luck', [await real.b.luck(shop, 'npm test'), await real.rest()], [false, []])
   real.b.close()
   const full = set(shop, { 'src/price.mjs': ['test/price.test.mjs'] }, { full: 'the processor is busy' })
   await full.edit('src/price.mjs', 'export const sum = () => 8\n')
-  same('beside: a busy computer is left alone', await full.next(800, false), [])
+  await c.until('it was looked at whether there is room', () => full.asked() > 0, 60_000)
+  same('beside: a busy computer is left alone', [await full.step([], [{ command: 'ls', output: '' }]), Object.keys(full.book.of(shop).ms)], [[], []])
   full.b.close()
 
   // ───────────── vitest and pytest, the real ones ─────────────
@@ -126,7 +129,7 @@ export default async function checks(c: Ctx): Promise<void> {
     fs.symlinkSync(fs.realpathSync(mods), path.join(v, 'node_modules'), 'junction')
     const s = set(v, { 'src/a.ts': ['test/a.test.ts'] })
     await s.edit('src/a.ts', 'export const twice = (n: number) => n * 3\n')
-    const w = await s.next(40_000)
+    const w = await s.rest()
     check('beside: vitest', w.length === 1 && /^test\/a\.test\.ts fails: "twice": .*6.*4/.test(w[0]!), w)
     s.b.close()
     fs.rmSync(path.join(v, 'node_modules'))
@@ -136,7 +139,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const p = make('py', { 'pyproject.toml': '[tool.pytest.ini_options]\n', 'shop/__init__.py': '', 'shop/price.py': 'def total(a):\n    return sum(a)\n', 'tests/test_price.py': 'import sys, os\nsys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))\nfrom shop.price import total\n\n\nclass TestPrice:\n    def test_total(self):\n        assert total([1, 2]) == 3\n' })
     const s = set(p, { 'shop/price.py': ['tests/test_price.py'] })
     await s.edit('shop/price.py', 'def total(a):\n    return sum(a) + 1\n')
-    const w = await s.next(30_000)
+    const w = await s.rest()
     // A computer without pytest: nothing is said.
     check('beside: pytest', !w.length || /^tests\/test_price\.py fails: "test_total": .*assert 4 == 3/.test(w[0]!), w)
     if (!w.length) console.log('   (no pytest here)')

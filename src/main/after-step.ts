@@ -1,6 +1,8 @@
 // What the app adds to the answer of an edit or a command: one list, so that however many parts have something to say,
 // the agent reads at most a few short lines, the most important first.
 //
+// Read with the first step, not at the app's start: import from here only types, or with `import()`.
+//
 // A part of your own: a function from a step to a line for each finding ('' or [] for none), added in hub.ts with its
 // place in ORDER and a time limit. It is called after every edit and command of every agent, so it answers from what
 // it already knows, loads what it needs when first needed, and works off the app's own thread. One that is late or
@@ -138,13 +140,4 @@ export function stepOf(calls: AfterCall[], root: string): Pick<Step, 'edits' | '
     }
   }
   return { edits: [...edits], commands }
-}
-
-/** The text in a tool's answer, whatever shape the program gives it. */
-export function textOf(answer: unknown, depth = 0): string {
-  if (typeof answer === 'string') return answer
-  if (!answer || typeof answer !== 'object' || depth > 4) return ''
-  if (Array.isArray(answer)) return answer.map((x) => textOf(x, depth + 1)).filter(Boolean).join('\n')
-  const o = answer as Record<string, unknown>
-  return ['stdout', 'stderr', 'output', 'text', 'content', 'error'].map((k) => textOf(o[k], depth + 1)).filter(Boolean).join('\n')
 }

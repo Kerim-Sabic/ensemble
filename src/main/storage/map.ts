@@ -14,7 +14,6 @@ import { precious } from './guard'
 import type { FromMapWorker, MapJob } from './map-worker'
 import type { Storage } from './storage'
 import { fileId, nothingFound, walk, type Big, type Found, type Root } from './walk'
-import { writer } from './writers'
 
 // What fills the drives, in piles a person knows, each with what it costs to get back; and the presses that follow from
 // it. Three rules: a program's cache goes by that program's own command; a file of the person's goes only when they said
@@ -286,7 +285,7 @@ export class DiskMap {
   private async asking(): Promise<void> {
     if (performance.now() - this.whoAt < 60_000 || (this.host.demo && !this.host.writer)) return
     this.whoAt = performance.now()
-    this.who = await (this.host.writer ?? writer)().catch(() => null)
+    this.who = await (this.host.writer ?? (await import('./writers')).writer)().catch(() => null)
     this.host.changed()
   }
 

@@ -77,7 +77,17 @@ export class BesideTests {
   /** Files a command may write, as they were before it. */
   private readonly written = new Map<string, Map<string, string>>()
   private closed = false
+  /** Work begun and not over. */
+  private under = 0
   constructor(private readonly o: BesideOptions) {}
+
+  /** Everything begun is over and nothing is due. */
+  get resting(): boolean { return !this.under && ![...this.places.values()].some((p) => p?.timer || p?.rest) }
+
+  private async during<T>(work: Promise<T>): Promise<T | undefined> {
+    this.under++
+    try { return await work } catch (e) { this.o.log?.(`[tests] ${(e as Error).message}`); return undefined } finally { this.under-- }
+  }
 
   private async place(root: string): Promise<Place | null> {
     const key = path.resolve(root)
@@ -114,7 +124,7 @@ export class BesideTests {
     const edits = [...step.edits, ...[...(was || [])].filter(([f, s]) => stamp(f) !== s).map(([f]) => f)]
     if (edits.length) {
       // A project that was never tested here is left alone; whether it has tests is then not even looked at.
-      if (this.o.may(step.chatId, root)) void this.edited(root, edits).catch((e) => this.o.log?.(`[tests] ${(e as Error).message}`))
+      if (this.o.may(step.chatId, root)) void this.during(this.edited(root, edits))
     }
     let words: string[] = []
     const ran = step.commands.filter((c) => TESTING.test(c.command))
@@ -128,6 +138,7 @@ export class BesideTests {
           this.green(p, c.command)
         } else if (c.output) {
           const job = this.again(p, c.command.trim(), c.output)
+          if (job) void this.during(job)
           if (job) words.push(await Promise.race([job, new Promise<string>((r) => setTimeout(() => r(''), 1300))]))
         }
       }
@@ -155,19 +166,24 @@ export class BesideTests {
     }
     this.halt(p)
     const quiet = this.o.quietMs ?? QUIET_MS
-    p.timer = setTimeout(() => void this.first(p).catch((e) => this.o.log?.(`[tests] ${(e as Error).message}`)), quiet)
+    p.timer = setTimeout(() => this.begin(p), quiet)
   }
   private halt(p: Place): void {
-    if (p.timer) clearTimeout(p.timer)
-    if (p.rest) clearTimeout(p.rest)
+    clearTimeout(p.timer)
+    clearTimeout(p.rest)
+    p.timer = p.rest = undefined
     p.stop?.abort()
     p.stop = undefined
+  }
+  private begin(p: Place): void {
+    p.timer = undefined
+    void this.during(this.first(p))
   }
 
   /** The tests of what was changed since they were last all green. */
   private async first(p: Place): Promise<void> {
     if (p.theirs || this.closed || !p.changed.size || (this.o.whole?.(p.root) ?? QUICK_MS) < QUICK_MS) return
-    if (this.busy()) { p.timer = setTimeout(() => void this.first(p), 5000); return }
+    if (this.busy()) { p.timer = setTimeout(() => this.begin(p), 5000); return }
     const at = p.edits, stop = (p.stop = new AbortController())
     const known = this.o.book().of(p.tool.dir)
     const changed = [...p.changed].slice(0, 20)
@@ -186,11 +202,12 @@ export class BesideTests {
     // A runner of the project's own may stand for hours of work: only what was asked of it.
     if (red || !rest.length || all > REST_MOST_MS || p.tool.kind === 'own') return
     p.rest = setTimeout(() => {
+      p.rest = undefined
       if (p.edits !== at || p.theirs || this.busy()) return
       const stop = (p.stop = new AbortController())
       // How long a file takes is not known the first time.
       const most = setTimeout(() => stop.abort(), REST_MOST_MS)
-      void this.try(p, rest, at, stop.signal, changed, false).catch((e) => this.o.log?.(`[tests] ${(e as Error).message}`)).finally(() => clearTimeout(most))
+      void this.during(this.try(p, rest, at, stop.signal, changed, false)).finally(() => clearTimeout(most))
     }, this.o.restMs ?? REST_MS)
   }
   /** `src/price.ts` and `test/price.test.ts` belong together, also where the map does not see it. */

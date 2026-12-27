@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { cleanEnv, exists } from '../util'
 import { gently, isHeld } from './held'
-import { KEEPER } from './keeper-script'
 
 // Starting a command that outlives the app, and finding out what became of it. What the files mean: keeper-script.ts.
 //
@@ -57,6 +56,7 @@ export async function prepare(dir: string, o: { command: string; cwd: string; al
 
 /** Starts the keeper of a prepared folder. `jobs`: where its script lies. Rejects when not even that could be started. */
 export async function launch(dir: string, jobs: string, shell: Shell, sweep = false): Promise<void> {
+  const { KEEPER } = await import('./keeper-script')
   let name = `keeper-${createHash('sha256').update(KEEPER).digest('hex').slice(0, 8)}.pl`
   let script = path.join(jobs, name)
   if (!exists(script)) {

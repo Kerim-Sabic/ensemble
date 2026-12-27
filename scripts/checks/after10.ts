@@ -1,7 +1,8 @@
 // The one list of what the app adds to the answer of an edit or a command (src/main/after-step.ts).
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { AfterStep, MOST_CHARS, ORDER, stepOf, textOf, type AfterPart, type Step } from '../../src/main/after-step'
+import { AfterStep, MOST_CHARS, ORDER, stepOf, type AfterPart, type Step } from '../../src/main/after-step'
+import { textOf } from '../../src/main/tool-text'
 import { tellAfter } from '../../src/main/providers/claude'
 import { report } from '../../src/shared/runs'
 

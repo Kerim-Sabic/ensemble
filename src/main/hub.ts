@@ -208,7 +208,6 @@ import { Storage, type Keeping, type StorageHost } from './storage/storage'
 import { docAt, docHref, type OpenedDoc } from '@shared/docs'
 import { DiskMap, type MapHost } from './storage/map'
 import { newFolderTool } from './storage/tool'
-import { writer } from './storage/writers'
 import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
@@ -222,9 +221,8 @@ import { FolderDocs } from './docs/folder'
 import { FindDesk } from './find'
 import { fileNames } from './box-files'
 import { CommandTimes, DemoTimes } from './command-times'
-import { AfterStep, ORDER, stepOf, type AfterCall } from './after-step'
-import { testsOf, testsPart } from './code/covers'
-import { BesideTests, TestBook } from './tests'
+import type { AfterCall, AfterStep } from './after-step'
+import type { BesideTests, TestBook } from './tests'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { costOf } from '@shared/prices'
@@ -1251,7 +1249,7 @@ export class Hub implements SessionHost {
       loopRun: (a, model) => this.loopRun(a, model),
     })
     this.repairs = new Repairs({
-      luck: (chat, command) => this.beside.luck(chat.cwd, command),
+      luck: async (chat, command) => !!await this.beside?.luck(chat.cwd, command),
       demo: host.demo,
       settings: () => this.settings,
       chats: () => this.chats.values(),
@@ -1581,7 +1579,7 @@ export class Hub implements SessionHost {
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
     if (before.keepUndo !== false && this.settings.keepUndo === false) void this.undo.off()
-    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.docs.forget(); this.times.forget(); (this.testBook ??= new TestBook(this.dataDir)).forget() }
+    if (before.projectMap !== false && this.settings.projectMap === false) { this.map.forget(); this.docs.forget(); this.times.forget(); void this.forgetTests() }
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
     }
@@ -9168,8 +9166,9 @@ ${task.brief}`.slice(0, 3000)
     const far = chat.wish && wishFence(this.wishOf(chat), { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: new AbortController().signal })
     if (far) return far
     const session = this.sessions.get(`${chatId}:${agentId}`)
-    this.beside.before(session ? this.folderOf(session) : cwd, command, cwd)
+    const noted = this.beforeCommand(session ? this.folderOf(session) : cwd, command, cwd)
     const r = await this.safe.before({ chatId, agentId, accountId: this.accounts.baseId(a.id), name: a.name }, { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: this.sessions.get(`${chatId}:${agentId}`)?.turnSignal ?? new AbortController().signal })
+    await noted
     return r?.no ?? null
   }
 
@@ -9177,14 +9176,16 @@ ${task.brief}`.slice(0, 3000)
   stepsEnded(session: AgentSession): void { this.safe.ended(session.chat.id, session.account.id) }
 
   /** Before a step of an agent's own program (RuntimeHost.before). */
-  before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
+  async before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
     const { chat, account } = session
-    if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return Promise.resolve(null)
+    if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return null
     const no = chat.wish && wishFence(this.wishOf(chat), call)
-    if (no) return Promise.resolve({ no })
+    if (no) return { no }
     const { command } = (call.input || {}) as { command?: unknown }
-    if (typeof command === 'string' && !changedBy(call.tool, call.input).length) this.beside.before(this.folderOf(session), command, call.cwd || chat.cwd)
-    return this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
+    const noted = typeof command === 'string' && !changedBy(call.tool, call.input).length && this.beforeCommand(this.folderOf(session), command, call.cwd || chat.cwd)
+    const r = await this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
+    await noted
+    return r
   }
 
   /** Where it works: the work copy of the task at hand, or the chat's folder. */
@@ -9218,28 +9219,56 @@ ${task.brief}`.slice(0, 3000)
     return stop.aborted ? 'This work was stopped.' : null
   }
 
-  /** The tests of a change run beside the work (src/main/tests), once the project's own were run here by an agent or the person. */
+  /** The tests of a change run beside the work (src/main/tests), once the project's own were run here by an agent or the person: read then, not at the start. */
+  private beside: BesideTests | null = null
   private testBook: TestBook | null = null
-  private readonly beside = new BesideTests({
-    book: () => (this.testBook ??= new TestBook(this.dataDir)),
-    may: (_chat, root) => !this.host.demo && this.settings.projectMap !== false && this.times.known(root).some((k) => k.check && /test|jest|pytest/i.test(k.label)),
-    covers: async (root, file) => {
-      const rel = below(root, file)
-      return rel && this.map.usable(root) ? testsOf(this.map, root, rel) : []
-    },
-    whole: (root) => { const all = this.times.known(root).filter((k) => k.check && !k.narrow && /test|jest|pytest/i.test(k.label)); return all.length ? Math.max(...all.map((k) => k.usual.mid)) : undefined },
-    full: () => this.engine?.runs?.crowded?.(),
-    log: (line) => console.error(line),
-  })
-  /** What the app adds to the answer of an edit or a command. Each part has its own file and its place in ORDER. */
-  private readonly afterStep = new AfterStep((line) => console.error(line)).add(
-    { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
-    { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
-    { name: 'beside', order: ORDER.beside, on: 'both', ms: 1600, say: (s) => this.beside.say(s) },
-  )
-  after(session: AgentSession, calls: AfterCall[], turn: object, signal?: AbortSignal, team = false): Promise<string> {
+  private async besideFor(root: string): Promise<BesideTests | null> {
+    const may = (at: string): boolean => !this.host.demo && this.settings.projectMap !== false && this.times.known(at).some((k) => k.check && /test|jest|pytest/i.test(k.label))
+    if (!may(root)) return null
+    try {
+      const [{ BesideTests, TestBook }, { testsOf }] = await Promise.all([import('./tests'), import('./code/covers')])
+      if (this.closing) return null
+      return (this.beside ??= new BesideTests({
+        book: () => (this.testBook ??= new TestBook(this.dataDir)),
+        may: (_chat, at) => may(at),
+        covers: async (at, file) => {
+          const rel = below(at, file)
+          return rel && this.map.usable(at) ? testsOf(this.map, at, rel) : []
+        },
+        whole: (at) => { const all = this.times.known(at).filter((k) => k.check && !k.narrow && /test|jest|pytest/i.test(k.label)); return all.length ? Math.max(...all.map((k) => k.usual.mid)) : undefined },
+        full: () => this.engine?.runs?.crowded?.(),
+        log: (line) => console.error(line),
+      }))
+    } catch (e) {
+      // Nobody's step waits or fails for it.
+      console.error('[tests]', (e as Error).message)
+      return null
+    }
+  }
+  /** What a command may write is noted before it starts, and no test run of ours goes on beside one of theirs. */
+  private async beforeCommand(root: string, command: string, cwd: string): Promise<void> {
+    try { (await this.besideFor(root))?.before(root, command, cwd) } catch (e) { console.error('[tests]', (e as Error).message) }
+  }
+  private async forgetTests(): Promise<void> {
+    const { TestBook } = await import('./tests')
+    ;(this.testBook ??= new TestBook(this.dataDir)).forget()
+  }
+
+  /** What the app adds to the answer of an edit or a command. Each part has its own file and its place in ORDER; read with the first step. */
+  private afterStep: Promise<{ list: AfterStep; stepOf: typeof import('./after-step').stepOf }> | null = null
+  private async afterParts(): Promise<{ list: AfterStep; stepOf: typeof import('./after-step').stepOf }> {
+    const [{ AfterStep, ORDER, stepOf }, { testsPart }] = await Promise.all([import('./after-step'), import('./code/covers')])
+    const list = new AfterStep((line) => console.error(line)).add(
+      { name: 'others', order: ORDER.others, on: 'edits', ms: 200, say: (s) => (s.team ? this.safe.others(s, s.edits) : '') }, // An edit of its own hears it before (SafeGuard).
+      { name: 'tests', order: ORDER.tests, on: 'edits', ms: 1500, say: testsPart(() => this.map) },
+      { name: 'beside', order: ORDER.beside, on: 'both', ms: 1600, say: async (s) => (await this.besideFor(s.root))?.say(s) ?? '' },
+    )
+    return { list, stepOf }
+  }
+  async after(session: AgentSession, calls: AfterCall[], turn: object, signal?: AbortSignal, team = false): Promise<string> {
     const root = this.folderOf(session)
-    return this.afterStep.words({ chatId: session.chat.id, agentId: session.account.id, root, turn, team, ...stepOf(calls, root) }, signal)
+    const { list, stepOf } = await (this.afterStep ??= this.afterParts())
+    return list.words({ chatId: session.chat.id, agentId: session.account.id, root, turn, team, ...stepOf(calls, root) }, signal)
   }
 
   private undoQuiet(chatId: string): boolean {
@@ -11090,7 +11119,7 @@ ${task.brief}`.slice(0, 3000)
       busy: () => [...this.sessions.values()].some((s) => s.busy) || [...this.tasks.values()].flat().some((t) => t.status === 'running'),
       toast: (level, text) => this.emit({ type: 'toast', level, text }),
       copies: (enough) => this.copies.forRoom(enough),
-      writer: this.host.demo ? undefined : writer,
+      writer: this.host.demo ? undefined : async () => (await import('./storage/writers')).writer(),
       after: (short) => this.disk.tick(short),
       changed: () => this.emit({ type: 'storage' }),
       ...this.storageWith,
@@ -11601,7 +11630,7 @@ ${task.brief}`.slice(0, 3000)
     this.resources.dispose()
     this.failover.dispose()
     this.map.close()
-    this.beside.close()
+    this.beside?.close()
     this.docs.close()
     this.everything?.close()
     this.times.flush()
