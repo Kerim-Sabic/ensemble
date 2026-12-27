@@ -75,6 +75,8 @@ const COSTLY: { re: RegExp; plain: string }[] = [
   { re: /\b(?:production|live (?:site|system|database)|customers? (?:table|data|records)|data loss|losing (?:any )?data|migrat\w+[^.\n]{0,50}\b(?:data|table|database|customers?|users?|records)|(?:delete|drop|purge|overwrite)\w*[^.\n]{0,30}\b(?:data|table|database|records?|accounts?|users?|files)|backups?)\b/i, plain: 'a mistake here is hard to take back' },
   { re: /\b(?:legal(?:ly)?|contracts?|gdpr|privacy|compliance|lawsuit|court|medical|medicines?|dos(?:e|es|age)|patients?|diagnos[ie]s\b(?! of (?:the )?(?:bug|error))|ugovor\w*|vertrag\w*)\b/i, plain: 'a mistake here could do real harm' },
 ]
+/** A mistake in it costs money, access, data or a right, whatever else it is. */
+export const costlyWork = (text: string): boolean => COSTLY.some((c) => c.re.test(own(String(text || '').slice(0, 20_000))))
 /** Faults that hide: a second pair of eyes tries to bring them back. */
 const HIDDEN = /\b(?:race(?: conditions?)?|deadlock|concurren\w+|at the same (?:moment|time|second)|simultaneous\w*|intermittent\w*|flaky|every (?:tenth|few|other|so many) \w*|once in a while|(?:sometimes|now and then)[^.\n]{0,80}\b(?:wrong|fail\w*|twice|same|lost|crash\w*|missing)|tried everything|nobody knows|still (?:fails|happens|broken)|keeps (?:failing|happening|crashing|coming back)|memory leak|root cause)\b/i
 

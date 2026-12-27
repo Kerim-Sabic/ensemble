@@ -114,6 +114,14 @@ export function realPath(given: string): string {
   }
   return path.join(p, ...tail)
 }
+/**
+ * The other computer and its shared folder a path names ("//nas/work/"), in lower case; empty for a place on this one.
+ * Such a path is not even looked at before somebody allowed it: that alone shows the other side who is signed in here.
+ */
+export function shareOf(p: string): string {
+  const root = path.parse(path.resolve(p)).root.toLowerCase().replace(/\\/g, '/')
+  return /^\/\/(?![?.]\/[a-z]:)/.test(root) ? root : ''
+}
 const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 export class Guard implements UnattendedGate {
@@ -388,7 +396,9 @@ export class Guard implements UnattendedGate {
     for (const k of ['file_path', 'path', 'notebook_path', 'filePath']) {
       const v = i[k]
       if (typeof v !== 'string' || !v) continue
-      i[k] = realPath(path.resolve(cwd, v))
+      const full = path.resolve(cwd, v)
+      const share = shareOf(full)
+      i[k] = share && share !== shareOf(cwd) ? full : realPath(full)
     }
     return i
   }

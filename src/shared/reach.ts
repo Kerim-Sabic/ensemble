@@ -54,6 +54,8 @@ export interface ReachFacts {
   keep?: string[]
   /** Told every path it would delete, move away or write over, so that a copy can be made first. */
   touches?(path: string): void
+  /** Told every command in it, one by one, also those inside another: its words, and the folder it starts in when that is known. */
+  each?(words: string[], at: string | null): void
 }
 
 // ----- reading a command line -----
@@ -689,6 +691,7 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   const args = words.slice(1)
   const low = args.map((a) => a.toLowerCase())
   const line = words.join(' ')
+  w.each?.([name, ...args], w.at)
   const add = (kind: ReachKind, does: string, what?: string): void => void w.found.push({ kind, does: w.host && !does.includes(w.host) ? `${does} on ${w.host}` : does, what })
 
   if (c.shell === 'ps' && low.includes('-whatif')) return
@@ -824,9 +827,11 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
     if (to) writing(to, w)
     return
   }
-  if (name === 'rsync' || name === 'robocopy') {
+  if (name === 'rsync' || name === 'robocopy' || name === 'xcopy') {
     const of = plain(args)
-    const to = name === 'rsync' ? of.at(-1) : of.filter((a) => !a.startsWith('/'))[1]
+    const to = name === 'rsync' ? of.at(-1) : of.filter((a) => !/^\/(?!\/)/.test(a))[1]
+    // Straight into a folder of another computer (\\\\name\\share).
+    if (to && !w.host && /^[\\/]{2}[^\\/?.]/.test(to)) w.touches?.(slash(to))
     const away = name === 'rsync' && to ? (/^rsync:\/\/(?:[^/@]+@)?([\w.-]+)/.exec(to) ?? /^(?:[^/\\@]+@)?([\w.-]{2,}):/.exec(to))?.[1] : null
     if (away && !LOCAL.test(away) && !(w.asked || '').toLowerCase().includes(away.toLowerCase())) for (const x of of.slice(0, -1)) sent(x, away, w, add)
     if (to && (low.some((a) => a.startsWith('--delete')) || low.includes('/mir') || low.includes('/purge'))) {

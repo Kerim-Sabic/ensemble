@@ -915,17 +915,19 @@ export function TaskDialog() {
           <div className="mt-4 flex items-center gap-2 rounded-[12px] bg-surface-2 px-3.5 py-2.5 text-[12.5px] shadow-[inset_0_0_0_1px_var(--line)]">
             <GitBranch className="size-3.5 shrink-0 text-ink-3" />
             <span className="min-w-0 flex-1 truncate">
-              <span className="font-mono text-[12px]">{task.worktree.branch}</span>
+              {task.worktree.plain ? <span>A copy of the folder</span> : <span className="font-mono text-[12px]">{task.worktree.branch}</span>}
               <span className="ml-2 text-ink-3">
                 {task.worktree.state === 'merged'
-                  ? 'added to your project'
+                  ? task.worktree.plain ? 'what changed in it is in your folder' : 'added to your project'
                   : task.worktree.state === 'discarded'
                     ? 'discarded'
                     : task.worktree.state === 'kept'
                       ? task.worktree.cleanedAt ? 'cleaned up, its work is kept' : 'set aside, with all its files'
                     : awaitsReview(task)
                       ? 'waits for your review before it goes into your project'
-                      : 'works in a copy of its own'}
+                      : task.worktree.plain
+                        ? task.status === 'done' ? 'goes into your folder by itself as soon as it fits' : 'what changes in it goes into your folder by itself'
+                        : 'works in a copy of its own'}
               </span>
             </span>
           </div>

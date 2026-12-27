@@ -8,6 +8,8 @@ import { lookLine } from '@shared/look'
 import { api, cn } from '@/lib/util'
 import { intoMessage } from '../chat/into'
 import { Menu, MenuItem, MenuSeparator, Tip } from '../ui'
+import { AsOf } from '../stay/AsOf'
+import { startStays, stayOf, useStays } from '../stay/state'
 import { LookChip } from './LookChip'
 import { ago, versionLine, versionsOf, whoWhen, type SizeKey } from './logic'
 import { KIND_ICON } from './Views'
@@ -56,10 +58,12 @@ export function Bar({
   onStop(): void
 }) {
   const site: boolean = pageish(current)
+  startStays()
+  const stay = useStays((s) => stayOf(s.stays, current.full))
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-1.5" data-rv-bar>
       <Title result={result} current={current} old={old} tiny={tiny} onPick={onPick} />
-      {said ? <span key={said} role="status" className="rv-line min-w-0 truncate px-1 text-[12.5px] font-medium text-ink" title={said} data-rv-line>{said}</span> : !narrow && !old && <span className="min-w-0 shrink-[4] truncate px-1 text-[12.5px] text-ink-3" title={current.note}>{whoWhen(current, Date.now())}</span>}
+      {said ? <span key={said} role="status" className="rv-line min-w-0 truncate px-1 text-[12.5px] font-medium text-ink" title={said} data-rv-line>{said}</span> : !old && stay ? <AsOf card={stay} short={tiny} className="rv-focus no-drag flex h-7 max-w-[164px] min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] text-ink-2 hover:bg-hover" /> : !narrow && !old && <span className="min-w-0 shrink-[4] truncate px-1 text-[12.5px] text-ink-3" title={current.note}>{whoWhen(current, Date.now())}</span>}
       <span className="min-w-0 flex-1" />
       {site && !old && <LookChip key={current.id} chatId={current.chatId} shown={current} short={narrow} onPhone={() => onSize('phone')} />}
       {site && <Size size={size} scale={scale} narrow={narrow} onSize={onSize} />}

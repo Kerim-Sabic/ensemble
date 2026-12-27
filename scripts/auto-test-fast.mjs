@@ -54,7 +54,7 @@ const worker = (kind, alone) => new Promise((resolve) => {
     now = ''
     if (m.failed.length && !alone && m.name) {
       retry.push([m.name, m.failed])
-      console.log(`  ?    ${name}: ${m.failed.length} failed beside the others, to be tried alone`)
+      console.log(`  ?    ${name}: ${m.failed.length} failed beside the others, to be tried alone${process.env.ENSEMBLE_SAY ? `\n${m.failed.map((f) => `       ${f}`).join('\n')}` : ''}`)
       return
     }
     passed += m.passed
