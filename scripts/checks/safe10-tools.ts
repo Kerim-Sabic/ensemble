@@ -208,7 +208,12 @@ export async function safe10chat(c: Ctx): Promise<void> {
     check('app: what an agent wants to send waits in the tray, at Full access too', !!held && 'no' in held && !!item && item.chatId === chat.id, JSON.stringify(held))
     hub.outbox.drop([item!.id])
     check('app: “Don’t send” stands in the chat, and the agent hears of it with its next message', session.items.some((i) => i.kind === 'notice' && /Not sent, as you wished/.test(i.text)) && (hub['outNews'].get(session.key) || []).length === 1)
+    const said = (): string[] => session.items.flatMap((i) => (i.kind === 'notice' && /put back|way back/.test(i.text) ? [i.text] : []))
     await hub['saySafe'](session)
-    check('app: a folder without a way back is named before the first step', session.items.some((i) => i.kind === 'notice' && /Git|put back|copies/i.test(i.text)) && !!hub.chats.get(chat.id)!.noWayBack)
+    const quiet = said().length
+    hub.updateSettings({ keepUndo: false })
+    await hub['saySafe'](session)
+    await hub['saySafe'](session)
+    same('app: a folder that can be put back needs no word; one that cannot is named, once', [quiet, said().length, /switched off/.test(said()[0] || '')], [0, 1, true])
   } finally { await hub.dispose(); fs.rmSync(shop, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }

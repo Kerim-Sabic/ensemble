@@ -120,7 +120,7 @@ export function OutTray() {
   }
   return (
     <Modal open onClose={() => setModal(null)} title="Going out" width={640} tall
-      description={left.length ? 'This is exactly what leaves. Nothing goes before you press.' : 'Nothing waits. What the team wants to send, post or publish comes here first.'}>
+      description={left.length ? 'This is exactly what leaves. Nothing here goes before you press.' : 'Nothing waits. What the team wants to send, post or publish comes here first.'}>
       <div className="min-h-0 overflow-y-auto px-6 pt-3 pb-5" data-out-tray>
         {here.length > 0 && <ul className="space-y-2.5" aria-label="Waiting to go out">{here.map((i) => (
           <Thing key={i.id} item={i} live={live} busy={busy} act={{
