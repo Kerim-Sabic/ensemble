@@ -20,10 +20,11 @@ export function Cost({ onMore }: { onMore(): void }) {
     }
   }, [])
   const m = all?.thisMonth
+  const month = m ? new Date(m.start).toLocaleDateString([], { month: 'long' }) : ''
   const figures = m
     ? [
-        { label: `${new Date(m.start).toLocaleDateString([], { month: 'long' })} so far`, value: usd(m.usd) },
-        { label: 'By the end of it, at this pace', value: m.projectedUsd !== null ? usd(m.projectedUsd) : 'Too early to say' },
+        { label: `${month} so far`, value: usd(m.usd) },
+        { label: `${month}, at this pace`, value: m.projectedUsd !== null ? usd(m.projectedUsd) : 'Too early to say' },
         { label: 'All time', value: usd(all.allTime.usd) },
       ]
     : []

@@ -90,7 +90,7 @@ export function CortexSearch() {
   }, [q, openState, folder])
 
   const rows = useMemo<Row[]>(() => {
-    const a: Row[] = (notes || []).map((h) => ({ key: 'n:' + h.path, kind: 'note', title: h.title.replace(/^\d{4}-\d{2}-\d{2} /, ''), where: h.folder.replace(/\//g, ' › ') || 'Library', detail: h.heading?.replace(/ > /g, ' › '), snippet: h.snippet, date: h.updated, path: h.path }))
+    const a: Row[] = (notes || []).map((h) => ({ key: 'n:' + h.path, kind: 'note', title: h.title.replace(/^\d{4}-\d{2}-\d{2} /, ''), where: h.folder.replace(/\//g, ' › ') || 'Top folder', detail: h.heading?.replace(/ > /g, ' › '), snippet: h.snippet, date: h.updated, path: h.path }))
     const c: Row[] = chats.map((h) => ({ key: 'c:' + h.chatId, kind: 'chat', title: h.title, where: 'Chat', snippet: h.snippet, chatId: h.chatId, accountId: h.accountId }))
     return scope === 'notes' ? a : scope === 'chats' ? c : [...a.slice(0, 12), ...c.slice(0, 3)]
   }, [notes, chats, scope])

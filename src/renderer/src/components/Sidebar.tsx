@@ -894,8 +894,9 @@ export function Sidebar() {
           <ChatList />
         </div>
 
-        <div className="shrink-0 border-t border-line" data-steps-back>
-          <TeamDock />
+        <div className="shrink-0">
+          {/* The accounts step back while they work. Settings is one of the four places, and stays where it is looked for. */}
+          <div className="border-t border-line" data-steps-back><TeamDock /></div>
           <div className="px-2 pt-1 pb-2" data-sidebar-foot>
             <Tip label="Settings" kbd="Ctrl ," side="top">
               <Place icon={Settings2} label={PLACES.settings} onClick={() => setModal({ kind: 'settings' })} data-place="settings" />

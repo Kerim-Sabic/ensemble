@@ -663,7 +663,7 @@ export function ConnectorsPanel() {
                       setQuery('')
                     }
                   }}
-                  placeholder="Search tasks, services or paste an MCP URL"
+                  placeholder="Search for an app or a task, or paste an MCP address"
                   aria-label="Search connected apps, their tools and the catalog"
                   className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-4"
                 />
@@ -776,7 +776,7 @@ export function ConnectorsPanel() {
                       <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{e.name}</span>
                       {list.some(c => c.catalogId === e.id) ? <span className="text-[11px] text-link">Manage</span> : <Plus className="size-3.5 text-ink-3 group-hover/c:text-link"/>}
                     </span>
-                    <span className="mt-1 line-clamp-3 flex-1 text-[11.5px] leading-snug text-ink-3">{e.blurb}</span>
+                    <span className="mt-1 line-clamp-3 flex-1 text-[11.5px] leading-snug text-ink-3">{e.blurb.replace(/^([^.]+)\.$/, '$1')}</span>
                     <span className="mt-2 text-[11px] font-medium text-ink-3">{e.access === 'browser' ? 'Browser sign-in' : e.access === 'google' ? 'Google · Read only' : e.access === 'review' ? 'Gemini API key' : e.access === 'read' ? 'Key · Read only' : e.fields.some(f=>f.secret) ? 'API key' : e.needs ? 'Local program' : e.group}</span>
                   </button>
                 ))}

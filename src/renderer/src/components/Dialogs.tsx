@@ -408,7 +408,7 @@ function Section({ title, bare, quiet, children }: { title: string; bare?: boole
   const page = useContext(PageCtx)
   return (
     <section id={`settings-${slug(title)}`} data-title={title} data-part={title} className="mt-7 scroll-mt-4 first:mt-0" style={q ? { order: order(title) } : undefined}>
-      {(q || !quiet) && <h3 className="mb-2 px-1 text-[12px] font-medium text-ink-3">{!q || title === page ? title : quiet ? page : `${page} › ${title}`}</h3>}
+      {(q || !quiet) && <h3 className="mb-2 text-[12px] font-medium text-ink-3">{!q || title === page ? title : quiet ? page : `${page} › ${title}`}</h3>}
       <div className={bare ? undefined : 'divide-y divide-line rounded-[14px] bg-surface px-4 shadow-[inset_0_0_0_1px_var(--line)]'}>{children}</div>
     </section>
   )
@@ -425,7 +425,7 @@ function More({ children }: { children: ReactNode }) {
   if (q) return <>{children}</>
   return (
     <div className="mt-6">
-      <button type="button" data-st-more aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
+      <button type="button" data-st-more aria-expanded={open} onClick={() => setOpen(!open)} className="-ml-2 flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
         <ChevronRight aria-hidden className={cn('size-3.5 text-ink-3 transition-transform', open && 'rotate-90')} />
         More
       </button>
@@ -495,6 +495,7 @@ export function SettingsDialog() {
   const open = !!modal
   const vault = useStore((s) => s.vault)
   const settings = useStore((s) => s.settings)
+  const chatHere = useStore((s) => s.chatId)
   const accounts = useStore((s) => s.accounts)
   const lead = useStore((s) => leadOf(s))
   const env = useStore((s) => s.env)
@@ -752,7 +753,7 @@ export function SettingsDialog() {
               <SRow label="Team lead" hint="Who you talk to. The lead plans and hands work to the others.">
                 <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
               </SRow>
-              <SRow wide label="Use idle accounts"
+              <SRow wide={!!chatHere} label="Use idle accounts"
                 hint="Gives work to accounts that are free, to save the lead’s allowance.">
                 <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
               </SRow>
@@ -802,8 +803,8 @@ export function SettingsDialog() {
                   settings.economy === 'quality'
                     ? 'Every agent runs the strongest model it can afford. Uses allowance fastest.'
                     : settings.economy === 'saver'
-                      ? 'Texts to write and changes that tests cover start on the mid-sized model and step up when that is not enough. For the rest the lead keeps the strongest, agents it hands work to run the mid-sized one, their helpers the smallest.'
-                      : 'Texts to write and changes that tests cover start on the mid-sized model and step up when that is not enough. For the rest the lead runs the strongest, agents it hands work to a step below. Ensemble adjusts that as it learns.'
+                      ? 'Simple work starts on a mid-sized model and steps up when that is not enough. Only the lead keeps the strongest. Uses the least allowance.'
+                      : 'Simple work starts on a mid-sized model and steps up when that is not enough. For the rest the lead runs the strongest, and Ensemble learns what each job needs.'
                 }
               >
                 <Segmented<Settings['economy']>

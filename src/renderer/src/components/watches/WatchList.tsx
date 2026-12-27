@@ -127,7 +127,7 @@ function Limits() {
       <div className="flex min-h-7 items-center gap-3 text-[12px] leading-snug text-ink-3">
         {/* The engine's own count when it gives one; otherwise the looks that needed a model, from the watches' runs. */}
         <div className="min-w-0 flex-1">
-          <span className="text-ink-2">Daily limits:</span> {capsLine(caps)}. <span className="tabular whitespace-nowrap">{used} of {caps.runsPerDay} looks used today.</span>
+          {capsLine(caps)}. <span className="tabular whitespace-nowrap text-ink-2">{used ? `${used} so far today.` : 'None yet today.'}</span>
         </div>
         {!edit && (
           <Button size="sm" variant="ghost" onClick={() => setEdit(caps)}>
@@ -192,7 +192,8 @@ export function WatchList({ now, repo, cwd }: { now: number; repo?: string | nul
           </div>
         </div>
       )}
-      <Limits />
+      {/* With nothing watched there is nothing to limit. */}
+      {sorted.length > 0 && <Limits />}
     </div>
   )
 }

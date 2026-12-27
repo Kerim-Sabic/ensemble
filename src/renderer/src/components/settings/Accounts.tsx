@@ -42,7 +42,7 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
       style={accentVars(account.accent)}
       title={runs || undefined}
       aria-label={`${account.name}${lead ? ', lead' : ''}. ${out ? 'Signed out' : tight ? `${pct}% left ${tight.label}` : 'Allowance not known'}. Open its details`}
-      className="group/acc grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)] sm:grid-cols-[minmax(0,210px)_minmax(0,1fr)_auto]"
+      className="group/acc grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)] sm:grid-cols-[minmax(0,160px)_minmax(0,1fr)_auto]"
     >
       <span className="flex min-w-0 items-center gap-2.5">
         <Orb account={account} size={18} live={working > 0} off={out} />
@@ -54,7 +54,7 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
           <span className="text-[12px] text-warn">Signed out</span>
         ) : tight ? (
           <>
-            <span className="block h-[4px] w-[96px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
+            <span className="block h-[4px] w-[80px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
               <span className={cn('block h-full rounded-full', tight.w.pace === 'save' ? 'bg-warn' : tight.w.pace === 'out' && !spent ? 'bg-bad' : 'bg-ink-3')} style={{ width: `${Math.max(pct, 2)}%` }} />
             </span>
             {/* When it refills stands beside it whole, or not at all: with no room it falls onto a line that is not shown. */}

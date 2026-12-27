@@ -121,7 +121,7 @@ export function CortexView() {
         )}
         {info && <>
         <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3" title={info.path} data-cortex-library>
-          {info.name} · {info.notes.toLocaleString()} notes · indexed {ago(info.indexedAt)}
+          {info.name} · {info.notes.toLocaleString()} notes · checked {ago(info.indexedAt)}
         </span>
         <button data-cortex-search-button aria-label="Search the notes"
           onClick={() => setSearch(true)}

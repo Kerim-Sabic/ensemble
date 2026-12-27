@@ -160,11 +160,11 @@ export function behindWords(facts: readonly string[], split: Pick<Split, 'rest' 
   const out: string[] = []
   const files = facts.map((f) => /^(\d+) files? changed$/.exec(f)?.[1]).find(Boolean)
   if (files) out.push(files === '1' ? '1 file' : `${files} files`)
+  if (split.code) out.push('the code')
   const passed = facts.filter((f) => / passed$/.test(f))
   if (passed.length) out.push(passed.length === 1 ? passed[0] : 'checks passed')
   const by = facts.find((f) => f.startsWith('reviewed by '))
   if (by) out.push(by)
-  if (split.code) out.push('the code')
   if (!out.length && facts.length) out.push(facts[0])
   const t = out.length ? out.join(', ') : split.rest ? 'How it was done' : ''
   return t.charAt(0).toUpperCase() + t.slice(1)
