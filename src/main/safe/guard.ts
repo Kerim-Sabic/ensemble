@@ -28,6 +28,8 @@ export interface SafeHost {
   /** Folders the person always wants kept. */
   keep(): string[]
   undoOn(): boolean
+  /** The system's temporary folders, unless a check says otherwise. */
+  temp?: string[]
   ask(who: SafeWho, ask: PermissionAsk): Promise<{ decision: string; note?: string }>
 }
 
@@ -82,7 +84,10 @@ export class SafeGuard {
   private readonly copies = new Map<string, { at: number; list: string[] }>()
   /** What the person said no to a moment ago: asked again by the agent, the answer is still no. */
   private readonly refusals = new Map<string, number>()
-  constructor(private readonly host: SafeHost) {}
+  private readonly temp: string[]
+  constructor(private readonly host: SafeHost) {
+    this.temp = host.temp ?? [...new Set([os.tmpdir(), real(os.tmpdir())])]
+  }
 
   /** Whether this folder as a whole can be put back. Looks once every few minutes. */
   wayBack(cwd: string): Promise<WayBack> {
@@ -141,7 +146,7 @@ export class SafeGuard {
     }
     return {
       cwd, own: p.own, home: this.host.home || os.homedir(), windows: process.platform === 'win32',
-      temp: [...new Set([os.tmpdir(), real(os.tmpdir())])], asked: this.host.asked(chatId), back, keep: this.host.keep(), real,
+      temp: this.temp, asked: this.host.asked(chatId), back, keep: this.host.keep(), real,
       // There since this chat began, and named by a step of it: the job made it.
       made: (full) => {
         if (!/[*?]/.test(path.basename(full))) return born(full)
@@ -167,8 +172,10 @@ export class SafeGuard {
     if (this.host.keep().some((d) => within(d, full))) return true
     let st: fs.Stats
     try { st = fs.lstatSync(full) } catch { return false }
-    if (within(os.tmpdir(), full) || /[\\/](?:node_modules|dist|build|out|target|coverage|\.cache|__pycache__)(?:[\\/]|$)/i.test(full)) return false
-    const mine = this.own(chatId)?.own.some((d) => within(d, full) && low(d) !== low(full))
+    if (this.temp.some((d) => within(d, full))) return false
+    const mine = this.own(chatId)?.own.find((d) => within(d, full) && low(d) !== low(full))
+    // Made again by itself: judged by where it lies in the project, not by what the folders above are called.
+    if (/(?:^|[\\/])(?:node_modules|\.cache|__pycache__)(?:[\\/]|$)/i.test(full) || (mine && /(?:^|[\\/])(?:dist|build|out|target|coverage)(?:[\\/]|$)/i.test(path.relative(mine, full)))) return false
     return !mine || !back || !this.host.undoOn() || (st.isFile() && st.size > MAX_FILE)
   }
 
@@ -190,14 +197,15 @@ export class SafeGuard {
     const cwd = path.resolve(place.cwd, call.cwd || '.')
     const { back } = await this.wayBack(place.cwd)
     const touched: string[] = edits.map((f) => path.resolve(cwd, f))
-    const list = command ? reachOf(command, this.facts(who.chatId, cwd, back, touched), call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
+    const facts = this.facts(who.chatId, cwd, back, touched)
+    const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
     let asked = false
     if (list.length) {
       const no = await this.person(who, call, command, cwd, list)
       if (no) return { no }
       asked = true
     }
-    const { left } = this.host.kept.take(who.chatId, touched.filter((f) => !f.includes('\u0001') && this.bare(who.chatId, f, back)))
+    const { left } = this.host.kept.take(who.chatId, touched.filter((f) => !f.includes('\u0001') && !(command && facts.made!(f)) && this.bare(who.chatId, f, back)))
     if (left.length && !asked) {
       const r = await this.host.ask(who, {
         toolName: call.tool, title: `${who.name} wants to change ${left.length === 1 ? left[0] : `${left.length} files or folders, such as ${left[0]}`}, and no copy of ${left.length === 1 ? 'it' : 'them'} could be kept first`,

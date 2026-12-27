@@ -416,9 +416,10 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
     if (how.deep || (star && how.deep)) w.found.push({ kind: 'whole', does: `${verb} everything in this chat’s folder`, what: p })
     return
   }
-  if (own.some((d) => under(p, d))) {
+  const mine = own.find((d) => under(p, d))
+  if (mine !== undefined) {
     if (/\/\.git$/.test(p) && how.deep) w.found.push({ kind: 'history', does: `${verb} the project’s whole history (.git)`, what: p })
-    else if (w.back === false && how.deep && !MADE.test(p)) w.found.push({ kind: 'whole', does: `${verb} the folder ${shown(p.split('/').pop()!)}, and nothing in this folder can be put back`, what: p })
+    else if (w.back === false && how.deep && !MADE.test(p.slice(mine.length))) w.found.push({ kind: 'whole', does: `${verb} the folder ${shown(p.split('/').pop()!)}, and nothing in this folder can be put back`, what: p })
     return
   }
   const home = place(w.home, { ...w, at: w.cwd }) || ''
