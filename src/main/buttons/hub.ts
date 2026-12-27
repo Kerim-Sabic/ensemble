@@ -59,17 +59,20 @@ export function buttonsHost(n: Needs): ButtonsHost {
       return far.length ? `${command.split(' ').pop()} would ${far[0].does}. A button only makes new files here.` : null
     },
     // The same rule as for the agent's own commands: where the chat asks before a command, it asks before this one.
-    allowed: async (chatId, agentId, commands, signal) => {
+    // An address is only ever opened by the person: at every level, and never by a second model.
+    allowed: async (chatId, agentId, { steps, commands, reaches }, signal) => {
       const s = n.session(chatId, agentId)
       if (!s) return 'The agent is not in the chat any more.'
       if (n.unattended(s.chat)) return 'Nobody is watching this chat, so the steps were not tried.'
-      if (s.chat.permission === 'auto') return null
+      if (s.chat.permission === 'auto' && !reaches.length) return null
+      const to = reaches.join(', ')
       const r = await s.askPermission({
         toolName: 'keep_button',
-        title: 'Try the saved steps once, to see whether they repeat your result?',
-        detail: 'They read the project and work in a folder of their own. Nothing in the project is changed.',
-        input: { command: commands.map((c) => `# ${c.command}\n${c.text}`).join('\n\n') },
+        title: reaches.length ? `May this button fetch from ${to}, now and every time it runs?` : 'Try the saved steps once, to see whether they repeat your result?',
+        detail: `They read the project and work in a folder of their own. Nothing in the project is changed.${reaches.length ? ` They could also carry something of the project to ${to}. No other address is open to them.` : ''}`,
+        input: { command: `# What runs, in this order\n${steps.join('\n')}\n\n${commands.map((c) => `# ${c.command}\n${c.text}`).join('\n\n')}` },
         canRemember: false,
+        ...(reaches.length ? { personOnly: true } : {}),
         signal,
       })
       if (r.left) return 'Trying the steps needs your OK, so they were not tried. It is on the list in the chat.'

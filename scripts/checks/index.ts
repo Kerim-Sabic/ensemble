@@ -2,7 +2,7 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
-import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
+import { held as buttonHeld, rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
 import details10 from './details10'
 import codexsave100 from './codexsave100'
 import known100 from './known100'
@@ -423,6 +423,7 @@ export const CHECKS: [string, Checks][] = [
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
   ['button100: the form, the numbers, the offer and the words', buttonRules],
   ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
+  ['button100: a step reaches nothing, starts nothing and changes nothing of the project', buttonHeld],
   ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
   ['points100: a larger job is held to points that are proven', points100],
   ['repair100: a failed check repairs itself and done means proven', repair100],
