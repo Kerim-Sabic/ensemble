@@ -2,7 +2,7 @@ import type { Aside, Check, Job, JobCall, JobReply, Rights, RoomView, Run, RunCa
 import type { Shape } from '@shared/shape'
 import type { TaskProfile } from '@shared/taskfit'
 import type { Evidence, EvidenceRef } from '@shared/trace'
-import type { Account, Chat, Item, PermissionDecision, QuestionSpec, Task } from '@shared/types'
+import type { Account, Chat, Item, PermissionDecision, QuestionSpec, Task, TaskWorktree } from '@shared/types'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, ToolGate, ToolOutput } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import type { createWorktree } from '../worktrees'
@@ -75,6 +75,8 @@ export interface EngineHost {
    * stays open meanwhile. False: it is not to be woken (stopped, gone, or the job may not go on).
    */
   wake(who: Who, text: string, more?: { taskId?: string; cause?: string[] }): boolean
+  /** The shape that proved better for this person's work of its kind (src/main/tuner.ts), or the same. */
+  tuned?(chat: Chat, text: string, shape: import('@shared/shape').Shape): import('@shared/shape').Shape
   /** One quiet line in the agent's transcript. */
   notice(who: Who, text: string, level?: 'info' | 'warn'): void
   /** Asks the person exactly as the agent's own shell would, Full access and its second model included. */
@@ -110,6 +112,12 @@ export interface EngineHost {
    * answers with the files it brought, as full paths, or null.
    */
   bringIn(chat: Chat, about: { task: string; agent: string }, work: () => Promise<string[] | null>): Promise<string[] | null>
+  /** Alone in the project a folder belongs to (src/main/folder-line.ts). */
+  alone<T>(dir: string, who: string, work: () => Promise<T>): Promise<T>
+  /** Whether what this task brought in since then is a moment in the line of time. */
+  noted(chatId: string, task: string, since: number): Promise<boolean>
+  /** Tasks of this chat may work in copies: not switched off, and somebody watches. */
+  copies(chat: Chat): boolean
   /** Writes a changed task down (its work copy, for example). */
   saveTask(task: Task): boolean
 
@@ -187,6 +195,10 @@ export interface EnginePart {
   holdNext?(task: Task, job: Job | null): boolean
   /** Where a task's own copy is made from. */
   copyFrom?(chat: Chat, task: Task, job: Job | null): Partial<Parameters<typeof createWorktree>[0]> | undefined
+  /** A folder without git: whether this task may have a copy of it all the same. */
+  mayCopy?(chat: Chat, task: Task): boolean
+  /** Makes that copy. Words: there is none, and why. */
+  ownCopy?(chat: Chat, task: Task): Promise<TaskWorktree | string>
   /** The person presses Merge on one task. A sentence: not on its own. */
   holdMerge?(task: Task, job: Job | null): string | undefined
   /** Folders that are in use and not to be cleaned up. */
@@ -251,6 +263,13 @@ export interface JoinPart extends EnginePart {
   proofs(job: Job): string[]
   /** "Take it": puts the result on the person's branch. */
   take(job: Job): Promise<JobReply>
+  /** Several are about to work in this chat: what takes long is made ready. */
+  warm(chat: Chat): void
+  /** A folder without git whose tasks get copies all the same. */
+  gives(chat: Chat): boolean
+  /** One copy of a folder without git, by the person's own press: into the folder, or away. */
+  bringOne(task: Task): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
+  dropOne(task: Task): Promise<{ ok: boolean; error?: string }>
 }
 
 /** Who does what (lead.ts). */

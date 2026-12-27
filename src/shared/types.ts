@@ -1033,6 +1033,8 @@ export interface TaskWorktree {
   accepting?: ParallelAcceptance
   /** Rounds of "ask for changes" so far. */
   rounds?: number
+  /** A copy of a folder without git: `repo` is the app's own store for it, and the work goes into the folder by itself (src/main/engine/plain.ts). */
+  plain?: true
 }
 
 export interface WorktreeCommit {
@@ -1448,6 +1450,8 @@ export type HubEvent =
   | { type: 'watches'; watches: import('./watches').Watch[] }
   /** The kept buttons: made, pressed, at a step, done (src/shared/button.ts). */
   | { type: 'buttons'; buttons: import('./button').ButtonCard[] }
+  /** What is kept up to date: made anew, stopped, current (src/shared/stay.ts). */
+  | { type: 'stays'; stays: import('./stay').StayCard[] }
   /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
   | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
@@ -1716,6 +1720,9 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   /** What the team has learned about its models, and forgetting it. */
   learning(): Promise<ModelRecord[]>
   resetLearning(): Promise<void>
+  /** What it learned of the ways of working, in plain sentences, and forgetting one of them. */
+  tuned(): Promise<{ id: string; text: string }[]>
+  forgetTuned(id: string): Promise<void>
   /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
   paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
   /** Before a big job starts: who has room, and what happens when it runs out. In one line, or null. */
@@ -1728,6 +1735,10 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   /** Sends home an agent that was started inside a chat. What it did stays readable. */
   removeAgent(chatId: string, agentId: string): Promise<void>
   searchChats(query: string): Promise<SearchHit[]>
+  /** The search for everything is about to be used: it takes in what there is now, and the window's own commands and settings. */
+  findOpen(own: import('./find').OwnDoc[], chatId?: string | null): Promise<void>
+  /** Everything that fits what was typed, best first. Null: a newer letter took its place. */
+  findAll(typed: string, chatId?: string | null): Promise<import('./find').FindAnswer | null>
   /** Every turn that reported usage in the last `days` days (at most 400), oldest first, for the usage page. */
   usageLedger(days?: number): Promise<import('./usage-report').LedgerRow[]>
   /**
@@ -2053,6 +2064,14 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */
   githubItem(q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }): Promise<import('./github').GhItem>
+  /** Pages and tables kept up to date. Each change also arrives as a `stays` event. */
+  stays(): Promise<import('./stay').StayCard[]>
+  /** What a finished job read and made, when it can be kept up to date. */
+  stayOffer(o: { chatId: string; turnId: string; made: string[] }): Promise<{ reads: import('./stay').StaySource[]; made: string[] } | null>
+  keepCurrent(o: { chatId: string; accountId: string; turnId: string; made: string[] }): Promise<{ ok: true; id: string } | { ok: false; why: string }>
+  checkStay(id: string): Promise<void>
+  repairStay(id: string): Promise<{ ok: true } | { ok: false; why: string }>
+  removeStay(id: string): Promise<void>
   /** Jobs kept as a button. Each change also arrives as a `buttons` event. */
   buttons(): Promise<import('./button').ButtonCard[]>
   /** Asks the agent that did a finished job for its steps. `replaces`: the button this one takes the place of. */

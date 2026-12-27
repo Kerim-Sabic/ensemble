@@ -12,9 +12,10 @@ import type { BeforeAnswer, BeforeCall, PermissionAsk, RuntimeHost, TeamTool } f
 import { textOf } from '../after-step'
 import { realPath, shareOf } from '../guard'
 import { inGit, MAX_FILE, PLAIN_BYTES, PLAIN_FILES, refused } from '../undo/take'
-import type { KeptCopies } from './kept'
+import { KEPT_FILE, type KeptCopies, STEP_BYTES, STEP_FILES } from './kept'
 import { here, holds, lies, samePlace, tempFolders } from './lies'
 import type { Outbox } from './outbox'
+import { OwnFiles } from './ownfiles'
 
 export interface SafeWho { chatId: string; agentId: string; accountId: string; name: string }
 export interface SafeHost {
@@ -69,6 +70,37 @@ export function copiesOf(folder: string): string[] {
   return []
 }
 
+/** The plain files behind these paths, a star in the last part worked out. What is too much to keep a copy of is left out as a whole. */
+function behind(paths: string[]): string[] {
+  const out: string[] = []
+  let bytes = 0
+  for (const p of paths) {
+    const todo = [p]
+    if (/[*?]/.test(path.basename(p))) {
+      todo.pop()
+      const is = named(path.basename(p))
+      try { todo.push(...fs.readdirSync(path.dirname(p)).filter((n) => is.test(n.toLowerCase())).map((n) => path.join(path.dirname(p), n))) } catch { /* gone */ }
+    }
+    const files: string[] = []
+    let size = 0
+    let looked = 0
+    while (todo.length && size <= STEP_BYTES && ++looked <= 2 * STEP_FILES) {
+      const at = todo.pop()!
+      try {
+        const s = fs.lstatSync(at)
+        if (s.isDirectory()) { if (!/^(?:node_modules|\.git)$/i.test(path.basename(at))) todo.push(...fs.readdirSync(at).map((n) => path.join(at, n))) }
+        else if (s.isFile()) { files.push(at); size += s.size > KEPT_FILE ? Infinity : s.size }
+      } catch { /* gone */ }
+    }
+    if (todo.length || size + bytes > STEP_BYTES || files.length + out.length > STEP_FILES) continue
+    out.push(...files)
+    bytes += size
+  }
+  return out
+}
+/** What a star or a question mark in a name stands for. */
+const named = (name: string): RegExp => new RegExp(`^${name.toLowerCase().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+
 export class SafeGuard {
   private readonly ways = new Map<string, { at: number; way: Promise<WayBack> }>()
   private readonly copies = new Map<string, { at: number; list: string[] }>()
@@ -76,6 +108,10 @@ export class SafeGuard {
   private readonly roots = new Map<string, { at: number; there: boolean }>()
   private readonly refusals = new Map<string, number>()
   private readonly told = new Map<string, number>()
+  /** Commands that did not run, by chat, as the record writes them: to have named a file in one is not to have made it. */
+  private readonly held = new Map<string, Set<string>>()
+  /** What each agent made itself. */
+  private readonly made = new OwnFiles()
   private readonly temp: string[]
   private readonly seen = new Map<string, string>()
   /** Every folder something is compared with goes through here: the names it has, a link followed as it was first seen. */
@@ -164,10 +200,12 @@ export class SafeGuard {
     return !!share && ![p.cwd, ...p.own].some((d) => shareOf(d) === share)
   }
 
-  private facts(chatId: string, cwd: string, back: boolean, touched: string[], silent: string[] = []): ReachFacts {
+  private facts(who: SafeWho, cwd: string, back: boolean, touched: string[], fresh: string[], silent: string[] = []): ReachFacts {
+    const { chatId } = who
     const p = this.own(chatId)!
     let steps: string[] | undefined
-    const said = (name: string): boolean => (steps ??= this.host.steps(chatId)).some((s) => s.includes(name))
+    const held = [...(this.held.get(chatId) || [])]
+    const said = (name: string): boolean => (steps ??= this.host.steps(chatId).filter((s) => !held.some((h) => s.includes(h)))).some((s) => s.includes(name))
     const born = (full: string): boolean => {
       const name = path.basename(full).toLowerCase()
       if (name.length < 3 || !said(name)) return false
@@ -180,12 +218,14 @@ export class SafeGuard {
       // There since this chat began, and named by a step of it: the job made it.
       made: (full) => {
         if (!/[*?]/.test(path.basename(full))) return born(full)
-        const is = new RegExp(`^${path.basename(full).toLowerCase().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+        const is = named(path.basename(full))
         try {
           const hit = fs.readdirSync(path.dirname(full)).filter((n) => is.test(n.toLowerCase()))
           return hit.length > 0 && hit.length < 500 && hit.every((n) => born(path.join(path.dirname(full), n)))
         } catch { return false }
       },
+      mine: (file) => !far(file) && this.made.has(chatId, who.agentId, file),
+      bears: (file) => { fresh.push(file) },
       none: (file) => {
         if (far(file)) return false
         try { fs.lstatSync(file); return false } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
@@ -241,6 +281,9 @@ export class SafeGuard {
     return out.size ? `From Ensemble, for information and no reason to stop: ${[...out].join(' ')}` : ''
   }
 
+  /** The steps of this agent have ended, and none of them is under way. */
+  ended(chatId: string, agentId: string): void { this.made.ended(chatId, agentId) }
+
   /** Null: the step may go on as it always did. */
   async before(who: SafeWho, call: BeforeCall): Promise<BeforeAnswer> {
     const mcp = /^mcp__(.+?)__(.+)$/.exec(call.tool)
@@ -259,12 +302,19 @@ export class SafeGuard {
     const cwd = path.resolve(place.cwd, call.cwd || '.')
     const { back } = await this.wayBack(place.cwd)
     const touched: string[] = edits.map((f) => path.resolve(cwd, f)).map((f) => (this.elsewhere(place, f) ? f : realPath(f)))
-    const facts = this.facts(who.chatId, cwd, back, touched, command ? await this.silent(command) : [])
+    const born: string[] = edits.length ? touched.filter((f) => !this.elsewhere(place, f)) : []
+    const facts = this.facts(who, cwd, back, touched, born, command ? await this.silent(command) : [])
     const list = command ? reachOf(command, facts, call.shell || (/^bash$/i.test(call.tool) || process.platform !== 'win32' ? 'sh' : 'ps')) : []
     let asked: true | undefined
     if (list.length) {
       const no = await this.person(who, call, command, cwd, list)
-      if (no) return { no }
+      if (no) {
+        const held = this.held.get(who.chatId) || new Set<string>()
+        // The record keeps the first 2,000 characters of a long command.
+        this.held.set(who.chatId, held.add(JSON.stringify(String(Array.isArray(input.command) ? input.command.at(-1) : command).slice(0, 1900)).slice(1, -1).toLowerCase()))
+        if (held.size > 100) held.delete(held.values().next().value!)
+        return { no }
+      }
       asked = true
     }
     // What is written on another computer has left this one. A place the person named themselves needs no question.
@@ -280,7 +330,11 @@ export class SafeGuard {
       if (r.decision === 'deny') return { no: `Not done. ${unsaid[0]} is on another computer${r.left ? `. ${r.note || ''}`.trimEnd() : `, and the person did not want it written there${r.note ? `. They said: ${r.note}` : ''}.`} Work in this chat’s folder, or say in your report what should go there.` }
       asked = true
     }
-    const { left } = this.host.kept.take(who.chatId, touched.filter((f) => !f.includes('\u0001') && !(command && facts.made!(f)) && this.bare(who.chatId, f, back)))
+    const real = [...new Set(touched)].filter((f) => !f.includes('\u0001') && !(command && facts.mine!(f)))
+    const jobs = new Set(command ? real.filter((f) => facts.made!(f)) : [])
+    // What the job made goes without a question. Somebody may have written in it since, so a copy is kept where one can be.
+    if (jobs.size) this.host.kept.take(who.chatId, behind([...jobs]).filter((f) => !facts.mine!(f) && this.bare(who.chatId, f, back)))
+    const { left } = this.host.kept.take(who.chatId, real.filter((f) => !jobs.has(f) && this.bare(who.chatId, f, back)))
     if (left.length && !asked) {
       const r = await this.host.ask(who, {
         toolName: call.tool, title: `${who.name} wants to change ${left.length === 1 ? left[0] : `${left.length} files or folders, such as ${left[0]}`}, and no copy of ${left.length === 1 ? 'it' : 'them'} could be kept first`,
@@ -290,6 +344,7 @@ export class SafeGuard {
       if (r.decision === 'deny') return { no: `Not done. No copy of ${left[0]} could be kept, and the person did not want it changed without one${r.note ? `. They said: ${r.note}` : ''}.` }
       asked = true
     }
+    this.made.begins(who.chatId, who.agentId, born, command || edits.join('\n'))
     const tell = this.others(who, touched)
     return asked || tell ? { ...(asked ? { asked } : {}), ...(tell ? { tell } : {}) } : null
   }

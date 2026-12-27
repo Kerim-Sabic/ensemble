@@ -1,3 +1,4 @@
+import type { OwnDoc } from '@shared/find'
 import { cannotOpen, closedEarly, opening, START_CHECK } from './first-start'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
 import { spawnSync } from 'node:child_process'
@@ -834,6 +835,8 @@ function registerIpc(): void {
     },
     learning: () => hub.learning.list(),
     resetLearning: () => hub.resetLearning(),
+    tuned: () => hub.tuner.lines(),
+    forgetTuned: (id: string) => hub.tuner.forget(String(id)),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
     roomFor: (chatId: string | null, leadId?: string | null) => hub.roomFor(chatId, leadId),
     waysFor: (chatId: string | null, cwd: string | null) => hub.waysFor(chatId, cwd),
@@ -854,6 +857,8 @@ function registerIpc(): void {
     },
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),
+    findOpen: (own: OwnDoc[], chatId?: string | null) => hub.finds.open(Array.isArray(own) ? own : [], chatId),
+    findAll: (typed: string, chatId?: string | null) => hub.finds.ask(String(typed || ''), chatId),
     usageLedger: async (days?: number) => hub.usageLedger(typeof days === 'number' ? days : 90),
     // What everything cost (src/main/spend.ts).
     usageSpend: async (opts?: { days?: number | 'all' }) => hub.spend.report(spendOptions(opts)),
@@ -1075,6 +1080,12 @@ function registerIpc(): void {
     buttonSteps: (id: string) => hub.buttons.steps(String(id)),
     renameButton: (id: string, name: string) => hub.buttons.rename(String(id), String(name)),
     removeButton: (id: string) => hub.buttons.remove(String(id)),
+    stays: () => hub.stay.list(),
+    stayOffer: (o: { chatId: string; turnId: string; made: string[] }) => hub.stayOffer(o),
+    keepCurrent: (o: { chatId: string; accountId: string; turnId: string; made: string[] }) => hub.keepCurrent(o),
+    checkStay: (id: string) => hub.stay.check(String(id)),
+    repairStay: (id: string) => hub.stay.repair(String(id)),
+    removeStay: (id: string) => hub.stay.remove(String(id)),
     watches: () => hub.watches.list(),
     saveWatch: (input: Parameters<typeof hub.watches.saveWatch>[0]) => hub.watches.saveWatch(input, 'user'),
     removeWatch: (id: string) => hub.watches.remove(String(id)),

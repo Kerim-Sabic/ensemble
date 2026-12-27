@@ -42,6 +42,8 @@ export interface RepairHost {
   held?(chat: Chat): boolean
   /** Nothing fails. What the lead goes back with for its points, 'wait' while somebody checks them, null when all is settled. */
   points?(chat: Chat): Promise<{ send: string } | 'wait' | null>
+  /** The app has looked over what was made, and nothing more is under way. */
+  rested?(chatId: string): void
   /** The request is over: what follows from that, and the word to the person. */
   over(session: AgentSession, title: string, body: string): void
 }
@@ -100,6 +102,12 @@ export class Repairs {
 
   private wait(ms: number): number {
     return demoTime(ms, this.host.demo)
+  }
+
+  /** The look is over. Where nothing was wrong no word of the chat follows, and what is said of it still has to change. */
+  private looked(chatId: string): void {
+    this.looking.delete(chatId)
+    setImmediate(() => { if (!this.busy(chatId)) this.host.rested?.(chatId) })
   }
 
   /** The chat is not finished though nobody may be at work this instant. */
@@ -202,7 +210,7 @@ export class Repairs {
     void this.see(chat, due.from).then(
       (look) => {
         if (!still()) return
-        this.looking.delete(chatId)
+        this.looked(chatId)
         // Something new came in while the app was looking: it goes first, and the end of it is looked at instead.
         const now = this.host.lead(chat)
         if (!now || !this.host.quiet(chat, now)) {
@@ -214,7 +222,7 @@ export class Repairs {
       (e) => {
         console.error('[repair]', (e as Error).message)
         if (!still()) return
-        this.looking.delete(chatId)
+        this.looked(chatId)
         if (chat.repair?.state === 'active') this.forget(chat)
         this.over(chat, lead, due.ev)
       },
@@ -247,7 +255,7 @@ export class Repairs {
       }
       return 'Nothing the app has seen fails now.'
     } finally {
-      if (this.seq.get(chatId) === n) this.looking.delete(chatId)
+      if (this.seq.get(chatId) === n) this.looked(chatId)
     }
   }
 
@@ -436,7 +444,7 @@ export class Repairs {
     this.looking.add(chat.id)
     void this.host.points(chat).then((next) => {
       if (this.seq.get(chat.id) !== n || !this.host.chat(chat.id)) return
-      this.looking.delete(chat.id)
+      this.looked(chat.id)
       const now = this.host.lead(chat)
       if (next === 'wait' || !now) return
       if (!next) return this.done(chat, now, ev)
@@ -446,7 +454,7 @@ export class Repairs {
     }, (e) => {
       console.error('[points]', (e as Error).message)
       if (this.seq.get(chat.id) !== n) return
-      this.looking.delete(chat.id)
+      this.looked(chat.id)
       this.done(chat, lead, ev)
     })
   }

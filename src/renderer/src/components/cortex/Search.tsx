@@ -106,11 +106,31 @@ export function CortexSearch() {
       void openChat(r.chatId, r.accountId)
     }
   }
+  /** The words typed go along to the search for everything. */
+  const everywhere = (): void => {
+    setSearch(false)
+    useStore.getState().setModal({ kind: 'palette', words: q.trim() })
+  }
   const onKey = (e: React.KeyboardEvent): void => {
     if (e.key === 'ArrowDown') (e.preventDefault(), setSel((s) => Math.max(0, Math.min(rows.length - 1, s + 1))))
     else if (e.key === 'ArrowUp') (e.preventDefault(), setSel((s) => Math.max(0, s - 1)))
     else if (e.key === 'Enter') (e.preventDefault(), go(rows[sel]))
   }
+
+  const further = useRef(everywhere)
+  further.current = everywhere
+  // Ctrl+K once more: from the notes on to everything.
+  useEffect(() => {
+    if (!openState) return
+    const on = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'k') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      further.current()
+    }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [openState])
 
   const back = useKeysBack(openState)
   return (
@@ -161,8 +181,8 @@ export function CortexSearch() {
             <span className="flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
             <span className="flex items-center gap-1.5"><Kbd>Enter</Kbd> open</span>
             <span className="flex items-center gap-1.5"><Kbd>Tab</Kbd> controls</span>
-            <span className="flex-1" />
-            <span>Searches by words; adds meaning when vectors are available</span>
+            <span className="min-w-0 flex-1 truncate text-right" title="Searches by words; adds meaning when vectors are available">By words and meaning</span>
+            <button type="button" data-everything onClick={() => everywhere()} className="flex shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 py-1 whitespace-nowrap text-ink-2 hover:bg-hover">Search everything <Kbd className="whitespace-nowrap">Ctrl K</Kbd></button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

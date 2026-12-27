@@ -133,6 +133,7 @@ import { planFrom } from '@shared/plan'
 import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
+import { Tuner, demoTuned } from './tuner'
 import { Standings } from './standing'
 import { roomLine } from '@shared/standing'
 import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
@@ -218,6 +219,8 @@ import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { PACK_WAIT_MS, ProjectMap } from './code/map'
 import { carry } from './code/carry'
 import { FolderDocs } from './docs/folder'
+import { FindDesk } from './find'
+import { fileNames } from './box-files'
 import { CommandTimes, DemoTimes } from './command-times'
 import { AfterStep, ORDER, stepOf, type AfterCall } from './after-step'
 import { namesPart, testsOf, testsPart, usersIn } from './code/covers'
@@ -235,6 +238,9 @@ import { Wishes } from './wishes'
 import { wishFence, wishHost, wishTools } from './wishes/hub'
 import { Buttons } from './buttons'
 import { buttonsHost, pressByClock } from './buttons/hub'
+import type { StaySource } from '../shared/stay'
+import { Stay } from './stay'
+import { stayFrom, stayHost } from './stay/hub'
 import { noteSections, type NotesInput } from './saver/notes'
 import { askCopy, keptSince, KeepWarm, LARGE as LARGE_REST } from './saver/warm'
 import { demoSpendHistory, Spend } from './spend'
@@ -518,6 +524,9 @@ export function boundedReport(text: string, limit: number): string {
 
 export { incompleteReport, saysDone }
 
+/** The tools an agent changes files with. */
+const EDITS = /^(?:Edit|Write|MultiEdit|NotebookEdit|FileChange|mcp__team__change_files)$/
+
 /** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
 const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
 
@@ -730,6 +739,8 @@ export class Hub implements SessionHost {
   readonly saver: HubSaver
   /** Finished jobs kept as a button (src/main/buttons). */
   readonly buttons: Buttons
+  /** Pages and tables that are made anew when their source changes (src/main/stay). */
+  readonly stay: Stay
   /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
@@ -889,6 +900,18 @@ export class Hub implements SessionHost {
       },
     })
     this.learning = new Learning(this.dataDir, Date.now, host.engine ? PROVEN_POLICY : undefined)
+    this.tuner = new Tuner(this.dataDir, {
+      chats: () => this.chats.values(),
+      tasks: (id) => this.tasksOf(id),
+      model: (chat) => {
+        const a = this.lead(chat)
+        return (a && (this.sessions.get(`${chat.id}:${a.id}`)?.state.model || (chat.leadOn?.on !== 'mid' && this.pace.modelOf.get(a.id)))) || ''
+      },
+      lead: (chat) => this.lead(chat)?.id,
+      unattended: (chat) => this.guard.unattended(chat),
+      edited: (id, since) => this.sessionsOf(id).some((s) => s.items.some((i) => i.kind === 'tool' && i.ts >= since && i.status !== 'error' && EDITS.test(i.name))),
+      evidence: (id, from) => this.evidence(id, { kind: 'since', from }),
+    }, undefined, host.demo ? demoTuned() : undefined)
     this.standings = new Standings({
       chat: (id) => this.chats.get(id),
       agents: (id) => this.sessionsOf(id).map((s) => ({ id: s.account.id, name: s.account.name, state: s.state, items: s.items })),
@@ -919,6 +942,7 @@ export class Hub implements SessionHost {
         const row = this.sessions.get(`${chat.id}:${id}`)?.items.findLast((i) => i.id === item)
         return row?.kind === 'user' && !!row.queued
       },
+      over: (chat, ms, waited, more, cut) => this.tuner.end(chat, ms, waited, more, cut),
       changed: (chat) => {
         if (!this.chats.has(chat.id)) return
         this.saveChats()
@@ -1066,7 +1090,7 @@ export class Hub implements SessionHost {
       trace: (chatId, rec) => this.tracer.guard(chatId, rec as Parameters<Tracer['guard']>[1]),
     })
     this.watchGate = fallbackGate({ file: this.file('watch-caps.json'), now: () => Date.now(), accounts: () => this.watchAccounts() })
-    this.buttons = new Buttons(buttonsHost({
+    const kept = buttonsHost({
       hub: this,
       dataDir: this.dataDir,
       demo: host.demo,
@@ -1080,6 +1104,23 @@ export class Hub implements SessionHost {
       unattended: (chat) => this.guard.unattended(chat),
       items: (id) => this.sessionsOf(id).flatMap((s) => s.items),
       emit: (ev) => this.emit(ev),
+    })
+    this.buttons = new Buttons({ ...kept, other: (chatId, agentId, button, files) => this.stay.take(chatId, agentId, button, files) })
+    this.stay = new Stay(stayHost({
+      kept,
+      emit: (ev) => this.emit(ev),
+      ended: (chatId, agentId, said) => this.stay.turnEnded(chatId, agentId, said),
+      session: (chatId, agentId) => {
+        const chat = this.chats.get(chatId)
+        const a = this.accounts.get(agentId)
+        return chat && a && !a.spawned?.gone && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) ? this.session(chat, a) : undefined
+      },
+      wants: (session) => this.wants(session, 'keep_button'),
+      remade: (chatId, file) => void this.results.remade(chatId, file).then(() => this.things.again(chatId)).catch(() => undefined),
+      say: (title, body, chatId) => {
+        if (this.host.isFocused()) this.emit({ type: 'toast', level: 'info', text: `${title}. ${body}` })
+        else if (this.settings.notifications) this.host.notify(title, body, { chatId })
+      },
     }))
     this.watches = new Watches({
       dataDir: this.dataDir,
@@ -1240,6 +1281,7 @@ export class Hub implements SessionHost {
       },
       held: (chat) => this.points.open(chat.id),
       points: (chat) => this.points.next(chat),
+      rested: (chatId) => this.things.again(chatId),
       over: (session, title, body) => {
         this.clockwork.turnEnd(session, true)
         this.pace.turnEnd(session.chat, session.account.id, 'done', false)
@@ -2634,6 +2676,7 @@ export class Hub implements SessionHost {
       skills: this.skills.count() ? this.skills.index(`${this.aboutOf(chat)}\n${chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' ')}`) : null,
       cwd: chat.cwd,
       worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && this.inRepo(chat.cwd),
+      copies: this.engine.givesCopies(chat),
       // Private notes are not loaded into a shared project: it has a memory of its own.
       memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? [this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }), this.claudeNotes(chat) ? this.saver.ownNotesLine(this.memory, chat.cwd) : ''].filter(Boolean).join('\n') : null,
       hasTools,
@@ -2806,7 +2849,10 @@ export class Hub implements SessionHost {
   }
 
   /** The lead's model where it was left to the app. */
+  /** Whether several hands and a checker pay for this person's work, by kind (src/main/tuner.ts). */
+  readonly tuner: Tuner
   readonly leadStarts = new LeadStarts({
+    since: () => this.tuner.leadSince,
     settings: () => this.settings,
     chats: () => this.chats.values(),
     held: (chat) => !!this.ultraOf(chat) || !!chat.watchId || chat.goal?.status === 'active' || this.guard.unattended(chat),
@@ -5032,6 +5078,7 @@ ${task.brief}`.slice(0, 3000)
     }
     if (!control) this.studies.movedOn(chat.id)
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
+    if (!words && CORRECTION.test(text)) this.tuner.corrected(chat.id)
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
     // app's record of that job (src/shared/work.ts): this chat's only, read now, never sent by itself.
@@ -5074,6 +5121,7 @@ ${task.brief}`.slice(0, 3000)
       // The person was told the same as they wrote: what matters most comes first.
       if (guess && toLead && isTight(guess, req.readyIn)) body = body.replace('\n</time-limit>', () => ` ${tightLead(guess)}\n</time-limit>`)
     }
+    if (toLead) this.tuner.begin(chat.id)
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
@@ -5085,6 +5133,7 @@ ${task.brief}`.slice(0, 3000)
     // How the user wants this one handled comes right before their words.
     if (mode && !brief && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
+      if (ultra && toLead) this.engine.warm(chat)
       body =
         modeNote(mode, {
           task: mode === 'ultra' ? fit : undefined,
@@ -5317,6 +5366,18 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.need(o.chatId)
     if (this.guard.unattended(chat)) return { ok: false, why: 'Nobody is watching this chat, so no button is made in it.' }
     return this.buttons.keep({ chatId: chat.id, agentId: o.accountId, turnId: o.turnId, cwd: chat.cwd, name: chat.title, replaces: o.replaces })
+  }
+
+  /** What a finished job could be kept up to date from: what it read and what it made. Null where there is nothing. */
+  stayOffer(o: { chatId: string; turnId: string; made: string[] }): { reads: StaySource[]; made: string[] } | null {
+    const chat = this.need(o.chatId)
+    return this.guard.unattended(chat) ? null : stayFrom(this.sessionsOf(chat.id).flatMap((s) => s.items), o.turnId, chat.cwd, o.made)
+  }
+
+  keepCurrent(o: { chatId: string; accountId: string; turnId: string; made: string[] }): { ok: true; id: string } | { ok: false; why: string } {
+    const from = this.stayOffer(o)
+    if (!from) return { ok: false, why: 'What it was made from is not known any more.' }
+    return this.stay.keep({ chatId: o.chatId, agentId: o.accountId, turnId: o.turnId, cwd: this.need(o.chatId).cwd, ...from })
   }
 
   /** A finding handed to the team: a new chat in Verified, with a goal kept small (3 rounds, 30 minutes). */
@@ -6813,6 +6874,7 @@ ${task.brief}`.slice(0, 3000)
   /** "Start over" in Settings: what it learned of models, and of how long work takes. */
   async resetLearning(): Promise<void> {
     this.learning.reset()
+    this.tuner.reset()
     await this.pace.log.reset()
   }
 
@@ -7029,6 +7091,7 @@ ${task.brief}`.slice(0, 3000)
     set?.delete(session.account.id)
     if (set && !set.size) this.running.delete(chat.id)
     this.saveRunning()
+    this.tuner.turn(chat.id, session.account.id, session.state.model, ev.durationMs, ev.usage)
     // What the turn used, added to its chat and its task (src/shared/usage.ts).
     if (ev.usage) {
       chat.usage = addUsage(chat.usage, ev.usage)
@@ -8986,6 +9049,9 @@ ${task.brief}`.slice(0, 3000)
     return r?.no ?? null
   }
 
+  /** No step of this agent is under way: what it wrote itself is as it left it (src/main/safe/ownfiles.ts). */
+  stepsEnded(session: AgentSession): void { this.safe.ended(session.chat.id, session.account.id) }
+
   /** Before a step of an agent's own program (RuntimeHost.before). */
   before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
     const { chat, account } = session
@@ -10196,13 +10262,25 @@ ${task.brief}`.slice(0, 3000)
     if (this.settings.worktrees === false || chat.worktrees === false || this.guard.unattended(chat)) return false
     // Outside a repository the task starts at once, exactly as it did before worktrees.
     const wanted = task.worktreeWanted === true || (task.kind || kindOf(task.title, task.brief)) === 'code'
-    return wanted && this.inRepo(chat.cwd, true)
+    // In a folder without git the app has a way of its own, while the engine is on (engine/plain.ts).
+    return wanted && (this.inRepo(chat.cwd, true) || this.engine.mayCopy(chat, task))
   }
 
   /** Makes a task's worktree and then starts the task, in it when that worked and in the project folder when not. */
   private async prepareWorktree(chat: Chat, task: Task, note?: string): Promise<void> {
     this.wtTried.add(`${chat.id}:${task.id}`)
     let room: Room | undefined
+    if (!gitRoot(chat.cwd)) {
+      const own = await this.engine.ownCopy(chat, task).catch((e: unknown) => (e as Error).message)
+      // Without one it takes its turn in the folder, and says so there when it has to wait (engine/join.ts).
+      if (own && typeof own !== 'string') {
+        task.worktree = own
+        this.commitTask(task)
+        this.sessions.get(`${chat.id}:${task.to}`)?.recycle()
+      }
+      if (task.status === 'queued') this.begin(task, note)
+      return
+    }
     try {
       // Room first (storage/): the app's own finished things go, or it is made on a drive with more room.
       room = await this.storage.room({ at: this.settings.worktreeRoot || path.dirname(chat.cwd), bytes: await copyNeeds(chat.cwd), what: `the work copy of “${truncate(task.title, 60)}”`, elsewhere: 'copies' })
@@ -10231,6 +10309,7 @@ ${task.brief}`.slice(0, 3000)
   private worktreeNote(task: Task): string {
     const wt = task.worktree
     if (wt?.state !== 'active') return ''
+    if (wt.plain) return `\n\nNote from the app: others write in this project at the same time, so this task has a copy of the project folder of its own, at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). When you report, the app puts what you changed into the project folder by itself; do not copy anything there yourself. Name files by their place in the project. The copy is under git for the app's sake only: nothing has to be committed. What is installed (node_modules and the like) and what a build makes is not in the copy and is not brought back: if you will run or test anything, install it there first.`
     if (this.engine.holdMerge(task)) return `\n\nNote from the app: this task has its own git worktree, a separate checkout on branch \`${wt.branch}\`, made from the job's joined result so far (\`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the app puts it into the joined result by itself once its checks pass there. A new worktree has no installed dependencies: if you will run or test anything, install them there first and read the code while that runs.`
     return `\n\nNote from the app: this task has its own git worktree, a separate checkout of the project on branch \`${wt.branch}\` (made from \`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the user reviews the changes and merges them. A new worktree has no installed dependencies. If you will run or test anything, start installing them there first and read the code while that runs (pnpm and npm reuse what they have downloaded before).`
   }
@@ -10246,6 +10325,13 @@ ${task.brief}`.slice(0, 3000)
   private worktreeDone(task: Task): void {
     const wt = task.worktree
     if (!wt) return
+    if (wt.plain) {
+      const folder = this.chats.get(task.chatId)?.cwd
+      // The copy goes away again: what the report names is where it will be.
+      if (folder) task.result = (task.result || '').replaceAll(wt.path, folder).replaceAll(wt.path.replace(/\\/g, '/'), folder.replace(/\\/g, '/'))
+      task.result = `${task.result || ''}\n\nNote from the app: this was made in a copy of the project folder and goes into the folder by itself as soon as it fits.`
+      return
+    }
     // Part of one joined result: nobody merges it, and nobody has to.
     if (this.engine.holdMerge(task)) task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` and goes into the joined result by itself once its checks pass. Do not merge it.`
     else task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
@@ -10356,6 +10442,17 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(chatId)
     const task = this.worktreeTask(chatId, taskId)
     if (!chat || !task || task.worktree.state !== 'active') return this.mergeCopy(chatId, taskId, stamp)
+    if (task.worktree.plain) {
+      if (task.status === 'running' || task.status === 'queued') return { ok: false, error: `${this.accounts.get(task.to)?.name || 'The teammate'} is still working on it.` }
+      const held = this.engine.holdMerge(task)
+      if (held || !this.engine.join) return { ok: false, error: held || 'This is not ready yet.' }
+      const key = this.reviewKey(task)
+      if (this.parallelReviews.has(key)) return { ok: false, error: 'It is being put in already.' }
+      this.parallelReviews.add(key)
+      const r = await this.engine.join.bringOne(task).finally(() => this.parallelReviews.delete(key))
+      if (r.ok) this.worktreeTold(task, `You put "${task.title}" into your folder.`)
+      return r
+    }
     // Taken with the press itself, before anything is waited for: sending back, discarding or merging again wait for it.
     const key = this.reviewKey(task)
     const repo = task.parallel?.repo
@@ -10464,6 +10561,10 @@ ${task.brief}`.slice(0, 3000)
   /** What is only in a task's copy, to show before the person discards it. */
   async worktreeLoss(chatId: string, taskId: string): Promise<Loss | null> {
     const task = this.worktreeTask(chatId, taskId)
+    if (task?.worktree.plain && task.worktree.state === 'active') {
+      const v = await reviewWorktree(task.worktree)
+      return { exists: v.exists, uncommitted: v.files.map((f) => f.path), files: [], commits: 0, forGood: true, stamp: JSON.stringify(v.files) }
+    }
     return task && !task.parallel && task.worktree.state === 'active' ? this.copies.loss(task.worktree) : null
   }
 
@@ -10474,6 +10575,15 @@ ${task.brief}`.slice(0, 3000)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
+    if (task.worktree.plain) {
+      const held = this.engine.holdMerge(task)
+      if (held || !this.engine.join) return { ok: false, error: held || 'This is not ready yet.' }
+      const now = await this.worktreeLoss(chatId, taskId)
+      if (now && now.stamp !== stamp) return { ok: false, error: 'It changed since you looked.', loss: now }
+      const r = await this.engine.join.dropOne(task)
+      if (r.ok) this.worktreeTold(task, `You discarded "${task.title}". Your folder is as it was.`)
+      return r
+    }
     if (task.parallel) {
       // For protected work this action releases the claim only. Never
       // force-remove an uncertain result or erase its ignored files.
@@ -10729,6 +10839,7 @@ ${task.brief}`.slice(0, 3000)
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.
     this.history.reset()
+    this.finds.forget()
     this.vault?.purge()
   }
 
@@ -10780,6 +10891,23 @@ ${task.brief}`.slice(0, 3000)
       .map(({ score: _score, ...h }) => h)
   }
 
+  /** The search for everything on Ctrl+K (src/main/find). It is made with the first look. */
+  get finds(): FindDesk {
+    const map = (): boolean => !!this.host.projectMap && this.settings.projectMap !== false
+    return (this.everything ??= new FindDesk({
+      dataDir: this.dataDir,
+      worker: true,
+      chats: () => [...this.chats.values()].map((c) => ({ id: c.id, title: c.title, cwd: c.cwd || '', at: c.updatedAt, begun: c.createdAt, snippet: c.snippet })),
+      names: fileNames,
+      fresh: () => this.history.fresh(),
+      notes: () => this.vaultEngine()?.indexDir ?? null,
+      papers: () => (map() ? this.docs.dir : null),
+      read: (root) => void this.docs.ask(root, 'documents').catch(() => null),
+      log: (line) => console.error(line),
+    }))
+  }
+  private everything?: FindDesk
+
   /** Old work copies: what is there, the clean-up and what can come back (src/main/copies.ts). */
   get copies(): WorkCopies {
     return (this.workCopies ??= this.makeCopies())
@@ -10800,7 +10928,7 @@ ${task.brief}`.slice(0, 3000)
     },
     folders: () => this.copyFolders(),
     known: () => {
-      const tasks = [...this.chats.values()].flatMap((chat) => this.tasksOf(chat.id).filter((t) => t.worktree).map((t) => ({
+      const tasks = [...this.chats.values()].flatMap((chat) => this.tasksOf(chat.id).filter((t) => t.worktree && !t.worktree.plain).map((t) => ({
         chatId: chat.id, taskId: t.id, title: t.title, status: t.status, parallel: !!t.parallel, recovering: !!chat.recovery?.tasks.includes(t.id),
         finishedAt: t.finishedAt, worktree: t.worktree!,
       })))
@@ -10888,7 +11016,7 @@ ${task.brief}`.slice(0, 3000)
     const out = new Set<string>()
     for (const c of this.chats.values()) {
       if (c.cwd) out.add(c.cwd)
-      for (const t of this.tasksOf(c.id)) if (t.worktree?.repo) out.add(t.worktree.repo)
+      for (const t of this.tasksOf(c.id)) if (t.worktree?.repo && !t.worktree.plain) out.add(t.worktree.repo)
     }
     // The scripted team never looks at a real project.
     return [...out].filter((d) => !this.host.demo || this.throwaway(d))
@@ -10995,6 +11123,7 @@ ${task.brief}`.slice(0, 3000)
         if (task) this.stepUp(task)
         return this.worktreeChanges(chatId, taskId, what, true)
       },
+      tuned: (chat, text, shape) => this.tuner.shape(chat, text, shape),
       proven: (task, ok) => { if (task.ranOn) this.learning.proven(task.ranOn, task, ok) },
       free: (chat, task) => this.freeFor(chat, task)?.id,
       moveTo: (task, agentId) => {
@@ -11012,6 +11141,9 @@ ${task.brief}`.slice(0, 3000)
         return true
       },
       bringIn: (chat, about, work) => this.undo.join(chat, about, work, async (files) => files),
+      alone: (dir, who, work) => this.folderLine.turn(dir, who, work),
+      noted: (chatId, task, since) => this.undo.noted(chatId, task, since),
+      copies: (chat) => this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && (!this.host.demo || this.throwaway(chat.cwd)),
       saveTask: (task) => this.commitTask(task),
       judge: (system, prompt, o) => this.askLight(system, prompt, o),
       evidence: (chatId, ref) => this.evidence(chatId, ref),
@@ -11335,6 +11467,7 @@ ${task.brief}`.slice(0, 3000)
     this.reviewer.dispose()
     this.watches.dispose()
     this.buttons.dispose()
+    this.stay.dispose()
     this.own.dispose()
     this.nowRunning.dispose()
     this.clockwork.dispose()
@@ -11344,6 +11477,7 @@ ${task.brief}`.slice(0, 3000)
     this.faults.close()
     this.beside.close()
     this.docs.close()
+    this.everything?.close()
     this.times.flush()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()

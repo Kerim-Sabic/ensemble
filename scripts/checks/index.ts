@@ -3,11 +3,13 @@
 import type { Checks } from './ctx'
 import integrity from './integrity'
 import { held as buttonHeld, rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
+import { rules as stayRules, engine as stayEngine, whole as stayWhole } from './stay100'
 import details10 from './details10'
 import codexsave100 from './codexsave100'
 import known100 from './known100'
 import warm100 from './warm100'
 import lead100 from './lead100'
+import tune10 from './tune10'
 import { kept as saverKept, outside as saverOutside, sums as saverSums } from './saver100'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
@@ -132,6 +134,7 @@ import after10 from './after10'
 import faults10 from './faults10'
 import packages10 from './packages10'
 import tests10 from './tests10'
+import ownfile10 from './ownfile10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
 import four10 from './four10'
@@ -199,6 +202,8 @@ import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
+import nogit10 from './nogit10'
+import { findFinds, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
 import lead10 from './lead10'
 import night10 from './night10'
@@ -331,6 +336,7 @@ export const CHECKS: [string, Checks][] = [
   ['faults10: what an edit has just broken comes back with it', faults10],
   ['packages10: the package that is really installed', packages10],
   ['tests10: the tests of a change run beside the work', tests10],
+  ['ownfile10: an agent takes its own helper file away without a question, and nothing else', ownfile10],
   ['attack10 the tray', attackTray],
   ['attack10 rights and own words', attackRights],
   ['attack10 commands', attackCommands],
@@ -442,6 +448,9 @@ export const CHECKS: [string, Checks][] = [
   ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
   ['button100: a step reaches nothing, starts nothing and changes nothing of the project', buttonHeld],
   ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
+  ['stay100: what a page was made from, and what is unlike the last time', stayRules],
+  ['stay100: made anew when the source changes, and never a wrong page that says it is current', stayEngine],
+  ['stay100: from a finished job to a page that stays true, a source that changed, and the repair', stayWhole],
   ['points100: a larger job is held to points that are proven', points100],
   ['repair100: a failed check repairs itself and done means proven', repair100],
   ['proof100: the self-repair as real models met it and a hand-over in one line', proof100],
@@ -461,7 +470,14 @@ export const CHECKS: [string, Checks][] = [
   ['join10: the app ends at every moment of a join', (c) => join10(c, 'killed')],
   ['join10: Stop and taking turns without git', (c) => join10(c, 'stop')],
   ['join10: checks that fail twice take a part one model up', (c) => join10(c, 'twice')],
+  ['nogit10: four at once in a folder without Git', (c) => nogit10(c, 'hands')],
+  ['nogit10: where the parts still take turns', (c) => nogit10(c, 'turns')],
+  ['nogit10: files and links and somebody at the same file', (c) => nogit10(c, 'files')],
+  ['nogit10: the checks of the project before a part goes in', (c) => nogit10(c, 'red')],
+  ['nogit10: the app ends at every moment of putting a part in', (c) => nogit10(c, 'ended')],
+  ['nogit10: the app ends at every moment and the person goes on working', (c) => nogit10(c, 'at work')],
   ['lead10: the right number of hands for a request', lead10],
+  ['tune10: it tunes itself to this person’s work', tune10],
   ['decide10: “You decide” and nobody is asked anything', decide10],
   ['decide10 hands: “You decide” with several at work whose parts join by themselves', decide10hands],
   ['away10: a job handed over and taken back in the morning', away10],
@@ -500,6 +516,8 @@ export const CHECKS: [string, Checks][] = [
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
+  ['find10 reads: days and kinds and small words, and the order of the list', findReads],
+  ['find10 finds: everything in one list, nothing that is gone, and away again', findFinds],
   ['folderask10 finds: PDF and Word and tables and talks and mails with the exact place', folderFinds],
   ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],

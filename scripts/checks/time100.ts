@@ -369,6 +369,8 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const [clock, up] = [Date.now(), os.uptime() * 1000]
       for (let i = 1; i <= 4; i++) {
         ids.push(await request(thin, 't', old, { 'a.txt': `${i}\n`, [`f${i}.txt`]: `${i}\n` }))
+        // On a slow computer the folder is still read in the background, and a sweep waits for that.
+        await thin.warmed()
         if (i !== 2) continue
         // Its time begins once it was seen: the first two are older than the last two by all of it.
         thin.sweep()
@@ -389,6 +391,7 @@ export default async function (c: Ctx, part: 'moments' | 'order' = 'moments'): P
       const full = folder('room', { 'a.txt': '0\n' })
       const tight = engineIn('room', { cap: 1 })
       await request(tight, 'r', full, { 'a.txt': '1\n' })
+      await tight.warmed()
       tight.sweep()
       same('no room for it, and it stays all the same: its three days are not over', tight.line('r').moments.length, 2)
       const base = os.uptime() * 1000

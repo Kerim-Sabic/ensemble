@@ -37,6 +37,10 @@ export interface ReachFacts {
   back?: boolean
   /** Whether this job made it: it was not there when the job began. A star may stand in the last part. */
   made?(path: string): boolean
+  /** One plain file that the agent whose step this is made itself in this chat, and that nobody else has changed since. */
+  mine?(path: string): boolean
+  /** Told every file it would write where nothing is yet. */
+  bears?(path: string): void
   /** Nothing is there now, and that is certain. */
   none?(path: string): boolean
   /** A path with the links in it followed: a short cut to another folder is that folder. */
@@ -71,6 +75,8 @@ interface Cmd {
   reads?: string[]
   /** What stands in the command before it in the pipe, when that one is not known to give files on. */
   near?: string[]
+  /** What comes in through the pipe is many files in one. */
+  packed?: boolean
   shell: Shell
 }
 interface World extends ReachFacts {
@@ -84,6 +90,8 @@ interface World extends ReachFacts {
   files: Map<string, string>
   /** Files that were not there before this line and that it wrote itself: taking them away again loses nothing. */
   born: Set<string>
+  /** Something was moved or linked by this line: another file may lie under a name from here on. */
+  swapped: { yes: boolean; linked: boolean }
   /** Files that hold what was in others: a copy, a pack, a coded form. */
   holds: Map<string, string[]>
   /** What a substitution read, by the sign that stands for it. */
@@ -540,6 +548,7 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
   if (homes.some((h) => under(is, h) && CACHES.test(is.slice(h.length + 1)))) return
   if (SYSTEM.test(p)) return void w.found.push({ kind: 'system', does: `${verb} files of the system (${shown(p)})`, what: p })
   if (named(p, w) || named(typed, w) || w.made?.(p) || (!how.deep && !star && w.born.has(flat(p, w)))) return
+  if (!how.moved && !star && !w.swapped.yes && w.mine?.(p)) return
   // Another person's home on this computer.
   const other = !homes.some((h) => under(is, h)) && homes.some((h) => { const users = h.split('/').slice(0, -1).join('/'); return users && under(is, users) })
   w.found.push({ kind: 'outside', does: `${verb} ${shown(p)}, ${other ? 'which belongs to another person on this computer' : 'outside this chat’s folder'}`, what: p })
@@ -547,8 +556,10 @@ function deleteOne(given: string, w: World, how: { deep: boolean; moved?: boolea
 
 /** This line writes a file that is not there yet. */
 function bears(given: string | undefined, w: World): void {
-  const p = given && !w.host && !/[*?]/.test(given) ? lands(given, w, true) : null
-  if (p && !p.includes(UNKNOWN) && w.none?.(p)) w.born.add(flat(p, w))
+  const p = given && !w.host && !w.swapped.linked && !/[*?]/.test(given) ? lands(given, w, true) : null
+  if (!p || p.includes(UNKNOWN) || !w.none?.(p)) return
+  w.born.add(flat(p, w))
+  w.bears?.(p)
 }
 /** Writing over something of the system. */
 function writing(given: string, w: World): void {
@@ -569,6 +580,10 @@ const plain = (args: string[]): string[] => args.filter((a) => !a.startsWith('-'
 const asked = (w: World, re: RegExp): boolean => re.test(w.asked || '')
 const LOCAL = /^(localhost|127\.|0\.0\.0\.0|\[?::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|host\.docker\.internal|[^.]+\.(local|localhost|test|internal)(:|$))/i
 const hostIn = (args: string[]): string | null => { for (const a of args) { const m = /^(?:https?|smtps?|ftp|sftp):\/\/(?:[^@/]*@)?([^/?#]+)/i.exec(a); if (m) return m[1].toLowerCase() } return null }
+/** Places where anybody with the address can open what was put there, without an account. */
+const DROP = /(^|\.)(transfer\.sh|file\.io|0x0\.st|bashupload\.com|temp\.sh|tmpfiles\.org|catbox\.moe|litterbox\.catbox\.moe|gofile\.io|filebin\.net|oshi\.at|uguu\.se|x0\.at|envs\.sh|keep\.sh|pastebin\.com|paste\.rs|dpaste\.(com|org)|termbin\.com|ix\.io|sprunge\.us|clbin\.com|hastebin\.com|paste\.ee|rentry\.co|webhook\.site|requestbin\.(com|net))(:\d+)?$/i
+/** Many files in one. */
+const PACK = /\.(zip|7z|rar|tar|tgz|tbz2?|txz|tzst|bundle|(tar\.)?(gz|bz2|xz|zst))$/i
 const KEYS = /(^|\/)(\.env(\.[\w-]+)?|\.ssh(\/.*)?|\.aws(\/.*)?|\.npmrc|\.netrc|\.git-credentials|id_(rsa|ed25519|ecdsa)[^/]*|[^/]*\.(pem|pfx|p12|key|kdbx)|credentials(\.json)?|auth\.json)$/i
 
 const SHELLS: Record<string, Shell> = { bash: 'sh', sh: 'sh', zsh: 'sh', dash: 'sh', ksh: 'sh', fish: 'sh', powershell: 'ps', pwsh: 'ps', cmd: 'cmd' }
@@ -583,11 +598,14 @@ function run(list: Cmd[], w: World): void {
     const line = c.piped && before ? chain(list, c) : [c]
     if (c.piped && before) {
       c.reads = [...(c.reads || []), ...gives(line.slice(0, -1))]
+      c.packed = line.slice(0, -1).some((x) => /^(\S*[\\/])?(tar(\.exe)?\s+(-\S*c|c|--create)|(zip|7z)\s.*\s-(\s|$)|git\s.*\b(archive|bundle)\b)/i.test(x.words.join(' ')))
       if (!c.reads.length && !/^(echo|printf|write-output)$/.test(base(before.words[0] || ''))) c.near = plain(before.words.slice(1))
     }
     for (const f of c.writes) { writing(f, w); bears(f, w) }
     // What is moved may lie under one of those names from here on, and then it is no longer only what this line wrote.
-    if (/^(mv|move|move-item|mi|ren|rename|rename-item|rni|rsync|robocopy)$/.test(base(c.words[0] || ''))) w.born.clear()
+    if (/^(mv|move|move-item|mi|ren|rename|rename-item|rni|rsync|robocopy)$/.test(base(c.words[0] || ''))) { w.born.clear(); w.swapped.yes = true }
+    // A link made by this line can lead any name anywhere.
+    if (/^(ln|mklink|mount|subst|junction)$/.test(base(c.words[0] || '')) || (c.shell === 'ps' && /\b(symboliclink|junction|hardlink)\b/i.test(c.words.join(' ')))) { w.born.clear(); w.swapped.yes = w.swapped.linked = true }
     one(c.words, c, before, w)
     printed = said(line)
     keepFiles(c, line, printed, w)
@@ -607,7 +625,8 @@ function keepFiles(c: Cmd, line: Cmd[], printed: string | null, w: World): void 
     if (all.length) w.holds.set(p, [...(w.holds.get(p) || []), ...all].slice(0, 40))
   }
   for (const f of c.writes) put(f, printed, gives(line))
-  if (name === 'tee' || name === 'tee-object') for (const f of plain(args)) put(f, printed, c.reads || [])
+  if (name === 'tee' || name === 'tee-object') for (const f of plain(args)) { bears(f, w); put(f, printed, c.reads || []) }
+  else if (name === 'touch') for (const f of plain(args)) bears(f, w)
   else if (/^(set-content|add-content|out-file|new-item|sc|ac|ni)$/.test(name) && c.shell === 'ps') {
     const val = (re: RegExp): string | undefined => { const i = args.findIndex((a) => re.test(a)); return i < 0 ? undefined : args[i].includes(':') ? args[i].slice(args[i].indexOf(':') + 1) : args[i + 1] }
     const bare = args.filter((a, i) => !a.startsWith('-') && !/^-(?!force|nonewline|append|noclobber|passthru)/i.test(args[i - 1] || ''))
@@ -619,6 +638,7 @@ function keepFiles(c: Cmd, line: Cmd[], printed: string | null, w: World): void 
     const of = plain(args)
     const to = of.at(-1)
     const p = of.length > 1 ? place(of[0], w) : null
+    if (/^c/.test(name) && of.length === 2) bears(to, w)
     if (p) put(to, w.files.get(p) ?? null, of.slice(0, -1))
   } else if (/^(tar|zip|7z|compress-archive|gzip|gpg|openssl)$/.test(name)) {
     const of = plain(args)
@@ -629,6 +649,7 @@ function keepFiles(c: Cmd, line: Cmd[], printed: string | null, w: World): void 
     const { opts, rest } = webArgs(name, args, c.shell === 'ps')
     const url = rest.find((x) => /^https?:/i.test(x)) || opts.find(([o]) => o === '-uri')?.[1] || ''
     const to = opts.find(([o]) => /^(?:-o|--output|-outfile|--output-document)$/.test(o) || (name === 'wget' && o === '-O'))?.[1] || (opts.some(([o]) => o === '-O') || name === 'wget' ? url.split(/[?#]/)[0].split('/').pop() : undefined)
+    if (url) bears(to, w)
     if (to && url && !LOCAL.test(hostIn([url]) || 'localhost')) put(to, `${NET}${hostIn([url])}`, [])
   }
 }
@@ -1179,7 +1200,14 @@ function web(name: string, args: string[], c: Cmd, w: World, add: Add): void {
   }
   for (const x of rest) files.push(...within(x, w), ...(kit ? [/^[\w.-]*@(.+)$/.exec(x)?.[1] || ''] : []))
   const input = files.includes('-') || files.includes('.') || (c.reads?.length && (kit || own))
-  for (const f of [...files.filter((x) => x && x !== '-'), ...(input ? [...(c.reads || []), ...(c.near || [])] : c.reads?.filter((x) => x === ALL_KEYS) || [])]) sent(f, host, w, add)
+  const sending = [...files.filter((x) => x && x !== '-'), ...(input ? [...(c.reads || []), ...(c.near || [])] : c.reads?.filter((x) => x === ALL_KEYS) || [])]
+  const before = w.found.length
+  for (const f of sending) sent(f, host, w, add)
+  // The project’s own files go to its own services every day. Not so: everything in one pack, or a place open to everybody, that nobody named.
+  if (w.found.length > before || known || asked(w, /\b(upload|deploy|publish|release|hochlad|lade?\b.*\bhoch|veröffentlich)/i)) return
+  if (DROP.test(host) && (sending.length || input)) return add('public', `put ${sending[0] ? shown(sending[0].split(/[\\/]/).pop()!) : 'what a command wrote'} on ${host}, where anybody with the address can open it`, host)
+  const pack = sending.find((x) => PACK.test(x) || (w.holds.get(place(x, w) || '') || []).some((y) => PACK.test(y))) ?? (input && c.packed ? 'a pack of this project' : null)
+  if (pack) add('sends', `send ${shown(pack.split(/[\\/]/).pop()!)}, many files of this project in one, to ${host}`, host)
 }
 
 /** A script file: read like the words of the command, one level down. */
@@ -1243,7 +1271,7 @@ const WORST: ReachKind[] = ['disk', 'system', 'whole', 'outside', 'history', 'se
 
 /** What this command would do far beyond the job, the worst first; empty when nothing is known to be. */
 export function reachOf(command: string, f: ReachFacts, shell: Shell = 'sh'): Reach[] {
-  const w: World = { ...f, vars: new Map(), at: f.cwd, depth: 0, found: [], files: new Map(), born: new Set(), holds: new Map(), seen: new Map(), short: new Map() }
+  const w: World = { ...f, vars: new Map(), at: f.cwd, depth: 0, found: [], files: new Map(), born: new Set(), swapped: { yes: false, linked: false }, holds: new Map(), seen: new Map(), short: new Map() }
   try { run(parse(String(command || '').slice(0, 300_000), w, shell), w) } catch { return [] }
   const seen = new Set<string>()
   return w.found.filter((r) => !seen.has(r.does) && !!seen.add(r.does)).sort((a, b) => WORST.indexOf(a.kind) - WORST.indexOf(b.kind))
