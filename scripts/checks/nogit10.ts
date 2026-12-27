@@ -393,6 +393,18 @@ async function files(c: Ctx): Promise<void> {
   same('files: what comes back is what the part left, to the byte, files git would leave out included', [outcome(await bring(a)), all(bytes)], ['in', want])
   same('files: a part that is in already, or changed nothing, changes nothing', [outcome(await bring(a)), outcome(await bring(await part(bytes)))], ['in', 'in'])
 
+  // One that was not cut off writes the part down in the moment the app, begun again, does the same.
+  const twice = await part(bytes)
+  put(twice.path, 'twice.txt', 'written down twice\n')
+  const hooks = path.join(root, 'files-hooks')
+  put(hooks, 'prepare-commit-msg', '#!/bin/sh\n[ -f "$0.done" ] && exit 0\n: > "$0.done"\ngit update-ref HEAD "$(git commit-tree "$(git write-tree)" -p HEAD -m other)"\n')
+  fs.chmodSync(path.join(hooks, 'prepare-commit-msg'), 0o755)
+  const setHooks = (to: string): void => void execFileSync('git', ['config', 'core.hooksPath', to], { cwd: twice.repo })
+  setHooks(hooks)
+  const wrote = await bring(twice).then(outcome, (e: Error) => e.message)
+  setHooks('no-hooks')
+  same('files: a part that another git writes down in the same moment goes in all the same', [wrote, has(hooks, 'prepare-commit-msg.done'), read(bytes, 'twice.txt')], ['in', true, 'written down twice\n'])
+
   // A git that was cut off together with the app leaves a lock behind, which would stand there for good.
   const locked = await part(bytes)
   put(locked.path, 'after.txt', 'after the lock\n')

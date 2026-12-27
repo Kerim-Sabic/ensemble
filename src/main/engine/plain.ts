@@ -420,7 +420,10 @@ export class Plain {
     if (w.why) throw new Error(`its copy cannot be read: ${w.why}`)
     // Left standing for the next look, the memory of a copy would outlive it.
     this.seen.delete(wt.path)
-    const r = await git(wt.path, ['commit', '--no-verify', '-m', about.replace(/\s+/g, ' ').slice(0, 200) || 'A part'])
+    const commit = (): Promise<Ran> => git(wt.path, ['commit', '--no-verify', '-m', about.replace(/\s+/g, ' ').slice(0, 200) || 'A part'])
+    let r = await commit()
+    // A git the app left behind when it was ended wrote the same thing down in this very moment.
+    if (!r.ok && /cannot lock ref/.test(r.err)) r = await commit()
     if (!r.ok && !/nothing (?:added )?to commit|working tree clean/.test(r.out)) throw new Error('its work could not be written down.')
     const head = await this.tip(wt.repo, `refs/heads/${wt.branch}`)
     if (!head) throw new Error('its copy is on no branch of the app any more.')

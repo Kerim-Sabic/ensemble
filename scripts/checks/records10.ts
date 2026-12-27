@@ -253,7 +253,8 @@ async function month(c: Ctx): Promise<void> {
   same('records: byte for byte, its helpers and its undo files too', all(w.home), before)
   check('records: with 30 days before it again', Date.now() - fs.statSync(claude(w, 1)).mtimeMs < DAY)
   await r.back(idOf(2))
-  same('records: with its own record there the copy just goes', [copies(), all(w.home), fs.statSync(claude(w, 2)).mtimeMs], [[9], before, new Date(ago(21)).getTime()])
+  // A Mac gives the time back a thousandth of a millisecond short.
+  same('records: with its own record there the copy just goes', [copies(), all(w.home), Math.round(fs.statSync(claude(w, 2)).mtimeMs)], [[9], before, Math.round(ago(21))])
   fs.appendFileSync(at(9, '.claude-two'), 'it went on\n')
   await r.back(idOf(9))
   check('records: one that went on by itself is not touched', fs.readFileSync(at(9, '.claude-two'), 'utf8').endsWith('it went on\n') && !copies().length)
