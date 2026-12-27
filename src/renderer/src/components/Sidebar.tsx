@@ -535,7 +535,7 @@ function ChatList() {
 
       <div>
         <div className="flex h-6 items-center justify-between pr-1 pl-2.5">
-          <span className="text-[11px] font-medium text-ink-3">Folders</span>
+          <span className="text-[11px] font-medium text-ink-3" data-steps-back={folders.length ? undefined : ''}>Folders</span>
           <span className="flex items-center" data-steps-back>
             <IconButton label="Bring in from other apps" side="top" className="size-6" onClick={() => setModal({ kind: 'import' })}>
               <FolderInput className="size-3.5" />
@@ -872,7 +872,7 @@ export function Sidebar() {
           >
             <SquarePen className="size-[15px] text-ink-2" />
             <span className="flex-1 text-left">New chat</span>
-            <Kbd className="bg-transparent">Ctrl N</Kbd>
+            <span data-steps-back><Kbd className="bg-transparent">Ctrl N</Kbd></span>
           </button>
           <NowButton />
           <UpdateCard />

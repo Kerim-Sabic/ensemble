@@ -132,4 +132,8 @@
 [data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: opacity 0.25s ease; }
 .wb-calm :is([data-sidebar], .agent-strip):not(:hover):not(:focus-within) [data-steps-back],
 .wb-calm .ws-chat .prompt-wrap:has(textarea:placeholder-shown):not(:hover):not(:has(button:focus-visible)) [data-steps-back] { opacity: 0; }
+/* The chat's name stands in the list beside it, marked, and in the request itself. */
+.wb-calm [data-top-names]:not(:hover):not(:focus-within) [data-steps-back] { opacity: 0; }
+/* Who joined, who works on what, what is growing and what was thought: the bench beside the chat says it, so the chat does not say it again until the work ends. */
+.wb-calm .ws-chat [data-on-bench]:not(:focus-within) { display: none; }
 @media (prefers-reduced-motion: reduce) { [data-steps-back], .ws-chat .prompt-wrap [data-steps-back] { transition: none; } }
