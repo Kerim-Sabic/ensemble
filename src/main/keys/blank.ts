@@ -9,7 +9,7 @@ import { gunzipSync, inflateRawSync, inflateSync, brotliDecompressSync } from 'n
 
 export interface Secret { name: string; value: string }
 /** A place in the text that belongs to a key: from here, up to there. */
-export interface Mark { from: number; to: number; name: string }
+export interface Mark { from: number; to: number; name: string; open?: boolean }
 
 // ───────────── what of a value is secret ─────────────
 
@@ -18,13 +18,6 @@ export const signOf = (value: string): string => {
   const sign = /^(?:(?:[a-z]{2,12}|[A-Z][a-z]{1,11}|[A-Z]{2,12})[_-](?:(?:live|test|prod|proj|api\d*|ant|admin|svcacct|pat|bot|v\d)[_-]?)*(?:api\d\d-)?|AKIA|ASIA|AIza|ya29\.|SG\.)/.exec(value)?.[0] ?? ''
   return sign && wordy(value.slice(sign.length)) ? '' : sign
 }
-
-/** What is the same in every private key of a kind: its first bytes, and the name of the curve. */
-const COMMON = [
-  'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ', 'MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQ', 'MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQ', 'MIIJQgIBADANBgkqhkiG9w0BAQEFAASCCSwwggkoAgEAAoICAQ',
-  'MIIEpAIBAAKCAQEA', 'MIIEowIBAAKCAQEA', 'MIIEogIBAAKCAQEA', 'MIIJKQIBAAKCAgEA', 'MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg', 'MHcCAQEEI', 'oAoGCCqGSM49AwEHoUQDQgAE', 'MC4CAQAwBQYDK2VwBCIEI',
-  'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACA', 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABlwAAAAdzc2gtcnNhAAAAAwEAAQAAAYEA', 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQ',
-].map((s) => s.toLowerCase())
 
 const squeeze = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
 
@@ -51,37 +44,116 @@ function anyWriting(t: string): RegExp {
 }
 
 /** One text to look for. `run`: so many characters in a row are enough; 0: all of it. */
-interface Core { text: string; run: number }
+interface Core {
+  text: string
+  run: number
+  /** No secret by itself: the public half of a private key, what a token says. Beside the secret part it goes with it. */
+  open?: boolean
+  /** Only all of it, in every writing. */
+  whole?: boolean
+  /** Only as it stands, and only runs that end from here on, up to there. */
+  from?: number
+  upto?: number
+}
 /** Signs at the start and the end of a value: they go with it where they stand beside it. */
 const ends = (s: string): [string, string] => [/^[^A-Za-z0-9]*/.exec(s)![0], /[^A-Za-z0-9]*$/.exec(s)![0]]
 
-/** A private key's own parts: what is the same in all of its kind is left out. */
-function ownParts(body: string): string[] {
-  let parts = [body]
-  for (const c of COMMON) parts = parts.flatMap((p) => { const i = p.toLowerCase().indexOf(c); return i < 0 ? [p] : [p.slice(0, i), p.slice(i + c.length)] })
-  return parts.filter((p) => p.length >= 16)
+/** The long numbers in a private key: where they stand in its bytes, and which its public half shows too. Null: not written the usual way. */
+function numbersOf(b: Buffer): { from: number; to: number; open: boolean }[] | null {
+  const out: { from: number; to: number; open: boolean }[] = []
+  const put = (from: number, to: number, open: boolean): void => { if (to - from >= 24) out.push({ from, to, open }) }
+  /** What stands at a place: its kind, and from where to where. */
+  const item = (i: number, end: number): [number, number, number] => {
+    let [len, at] = [b[i + 1]!, i + 2]
+    if (len & 128) { const n = len & 127; if (!n || n > 4) throw new Error('length'); len = b.readUIntBE(at, n); at += n }
+    if (!(at + len <= end)) throw new Error('short')
+    return [b[i]!, at, at + len]
+  }
+  const nested = (from: number, to: number): boolean => { try { return (b[from] === 48 || b[from] === 4) && item(from, to)[2] === to } catch { return false } }
+  const walk = (from: number, to: number): void => {
+    const here: [number, number, number][] = []
+    for (let i = from; i < to; i = here.at(-1)![2]) here.push(item(i, to))
+    // What kind of key it is and how it is locked: no secret in there.
+    if (here[0]?.[0] === 6) return
+    // RSA: version, the public number, and then seven that are nobody's business.
+    const rsa = here.length >= 9 && here.every((x) => x[0] === 2)
+    here.forEach(([kind, at, end], k) => {
+      if (kind & 32 || (kind === 4 && nested(at, end))) walk(at, end)
+      else if (kind === 2 || kind === 4) put(b[at] ? at : at + 1, end, rsa && k === 1)
+      else if (kind === 3 || kind === 129) put(at + 1, end, true)
+    })
+  }
+  try {
+    if (b.toString('latin1', 0, 14) === 'openssh-key-v1') {
+      let at = 15
+      const next = (): [number, number] => { const from = at + 4; at = from + b.readUInt32BE(at); if (at > b.length) throw new Error('short'); return [from, at] }
+      const locked = b.toString('latin1', ...next()) !== 'none'
+      next(); next(); at += 4
+      const shown = next()
+      const rest = next()
+      at = shown[0]
+      while (at < shown[1]) put(...next(), true)
+      if (locked) put(...rest, false)
+      else {
+        at = rest[0] + 8
+        const kind = b.toString('latin1', ...next())
+        for (let n = /ed25519/.test(kind) ? 2 : /rsa/.test(kind) ? 6 : 3; n > 0; n--) {
+          const [from, to] = next()
+          // Ed25519: the secret half, and the public one once more behind it.
+          if (/ed25519/.test(kind) && to - from === 64) { put(from, from + 32, false); put(from + 32, to, true) } else put(from, to, b.subarray(...shown).includes(b.subarray(from, to)))
+        }
+      }
+    } else walk(0, b.length)
+  } catch { return null }
+  return out.some((x) => !x.open) ? out : null
+}
+
+/** What all private keys of a kind begin with: for one that is not written the usual way, or only made up. */
+const HEAD = /^(?:MII[\w+/]{3}IBADANBgkqhkiG9w0BAQEFAASC(?:[\w+/]{3}wgg[\w+/]{2}(?:AgEAAo[\w+/]{4})?)?|MII[\w+/]{3}IBAAKC[\w+/]{4}|MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg|MHcCAQEEI|MC4CAQAwBQYDK2V[uw]BCIEI|b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB(?:AAAAMwAAAAtzc2gtZWQyNTUxOQAAACA|AAA[\w+/]{3}AAAAdzc2gtcnNhAAAAAwEAAQAAA[\w+/]{3}|AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQ)?)/
+
+/** A private key's own parts. What is the same in all of its kind is no part of it, and its public half only beside the secret one. */
+function keyParts(body: string): Core[] {
+  const all = numbersOf(Buffer.from(body, 'base64'))
+  if (!all) {
+    const head = HEAD.exec(body)?.[0].length ?? 0
+    const rest = body.slice(head).split('oAoGCCqGSM49AwEHoUQDQgAE').filter((s) => s.length >= 12).map((text) => ({ text, run: 12 }))
+    return head ? [...rest, { text: body.slice(0, head + 60), run: 48, from: squeeze(body.slice(0, head)).length + 12 }] : rest
+  }
+  const text = body.replace(/=+$/, '')
+  const parts: { from: number; to: number; open: boolean }[] = []
+  for (const { from, to, open } of all) {
+    const [a, z] = [Math.ceil((from * 4) / 3), Math.min(text.length, Math.ceil((to * 4) / 3) + 2 >= text.length ? text.length : Math.floor((to * 4) / 3))]
+    const last = parts.at(-1)
+    if (last && !last.open && !open && a - last.to < 12) last.to = z
+    else parts.push({ from: a, to: z, open })
+  }
+  const first = parts[0]!
+  return [
+    ...parts.map(({ from, to, open }) => ({ text: text.slice(from, to), run: 12, open })),
+    { text: text.slice(0, Math.min(first.to, first.from + 60)), run: 48, open: first.open, from: squeeze(text.slice(0, first.from)).length + 12 },
+  ]
+}
+
+/** A token of three parts: what kind it is, what it says, and the sign under it. Only the sign, all of what it says, or whose it is are its own. */
+function tokenParts(head: string, body: string, sign: string): Core[] {
+  const out: Core[] = [{ text: sign, run: 8 }, { text: body, run: 0, whole: true }, { text: head, run: 12, open: true }, { text: body, run: 12, open: true }]
+  try {
+    const plain = Buffer.from(body, 'base64url')
+    const [, own] = Object.entries(JSON.parse(plain.toString('utf8')) as Record<string, unknown>).find(([k, v]) => /^(?:sub|jti|sid|uid|uuid|oid|id|email|nonce|user_?id|session(?:_?id)?)$/i.test(k) && String(v).length >= 6) ?? []
+    const at = own === undefined ? -1 : plain.indexOf(typeof own === 'string' ? JSON.stringify(own).slice(1, -1) : String(own))
+    if (at >= 0) {
+      const place = (n: number): number => squeeze(head).length + squeeze(body.slice(0, n)).length
+      const [a, z] = [place(Math.ceil((at * 4) / 3)), place(Math.floor(((at + Buffer.byteLength(String(own))) * 4) / 3))]
+      const need = Math.min(z - a, 16)
+      out.push({ text: `${head}.${body}`, run: 48, from: a + need - 1, upto: z - need + 47 })
+    }
+  } catch { /* it says something else */ }
+  return out
 }
 
 function coresOf(value: string): Core[] {
   const v = value.trim()
   const random = (s: string, run = 0): Core => ({ text: s, run: wordy(s) ? 0 : run || (/^[0-9a-f-]+$/i.test(s) ? 10 : 8) })
-  const pem = /-----BEGIN [^-]+-----([\s\S]+?)(?:-----END|$)/.exec(v)
-  if (pem) return ownParts(pem[1]!.replace(/^\s*(?:[\w-]+:.*\r?\n)+/, '').replace(/\s+/g, '')).map((text) => ({ text, run: 12 }))
-  const jwt = /^(?:Bearer\s+)?(eyJ[\w-]+)\.([\w-]+)\.([\w-]+)$/.exec(v)
-  // Its first part is the same in most, and its second is plain words in base64: only a long piece of that is its own.
-  if (jwt) return [{ text: jwt[2]!, run: 32 }, { text: jwt[3]!, run: 8 }]
-  const address = /^[a-z][\w+.-]*:\/\/([^/?#]*)@/i.exec(v)
-  if (address) {
-    const pass = address[1]!.includes(':') ? address[1]!.slice(address[1]!.indexOf(':') + 1) : address[1]!
-    let plain = pass
-    try { plain = decodeURIComponent(pass) } catch { /* not written that way */ }
-    return [...new Set([pass, plain])].filter(Boolean).map((s) => random(s))
-  }
-  const query = /^https?:\/\/[^?#]+[?&](?:[\w-]*(?:key|token|secret|sig|signature|password)[\w-]*)=([^&#]{8,})/i.exec(v)
-  if (query) return [random(query[1]!)]
-  // A webhook's address is a secret in itself: its last parts are.
-  const hook = /^https?:\/\/[^/]+\/(.{16,})$/i.exec(v)
-  if (hook) return hook[1]!.split(/[/?&=]/).filter((p) => p.length >= 12 && !wordy(p)).map((p) => random(p))
   // A service account's file: the parts of it that are secret.
   if (/^\s*\{/.test(v)) {
     try {
@@ -94,6 +166,24 @@ function coresOf(value: string): Core[] {
       if (out.length) return out
     } catch { /* no JSON after all */ }
   }
+  const blocks = [...v.matchAll(/-----BEGIN ([^-]+)-----([\s\S]+?)(?:-----END|$)/g)].map((m) => ({ kind: m[1]!, body: m[2]!.replace(/\\[rn]/g, '\n').replace(/^\s*(?:[\w-]+:.*\r?\n)+/, '').replace(/\s+/g, '') }))
+  if (blocks.length) { const own = blocks.filter((b) => /PRIVATE/.test(b.kind)); return own.length ? own.flatMap((b) => keyParts(b.body)) : blocks.map((b) => ({ text: b.body, run: 24 })) }
+  const token = /^(?:Bearer\s+)?(eyJ[\w-]+)\.([\w-]+)\.([\w-]+)$/.exec(v)
+  if (token) return tokenParts(token[1]!, token[2]!, token[3]!)
+  // The same files once more in base64, as a build server likes them.
+  if (/^(?:eyJ|ewo|ewog|LS0tLS1)[\w+/-]{40,}=*$/.test(v)) { const inner = Buffer.from(v, 'base64').toString('utf8'); if (/^\s*\{[^]*\}\s*$|-----BEGIN [^-]*PRIVATE/.test(inner)) return [...coresOf(inner), { text: v, run: 0, whole: true }] }
+  const address = /^[a-z][\w+.-]*:\/\/([^/?#]*)@/i.exec(v)
+  if (address) {
+    const pass = address[1]!.includes(':') ? address[1]!.slice(address[1]!.indexOf(':') + 1) : address[1]!
+    let plain = pass
+    try { plain = decodeURIComponent(pass) } catch { /* not written that way */ }
+    return [...new Set([pass, plain])].filter(Boolean).map((s) => random(s))
+  }
+  const query = /^https?:\/\/[^?#]+[?&](?:[\w-]*(?:key|token|secret|sig|signature|password)[\w-]*)=([^&#]{8,})/i.exec(v)
+  if (query) return [random(query[1]!)]
+  // A webhook's address is a secret in itself: its last parts are.
+  const hook = /^https?:\/\/[^/]+\/(.{16,})$/i.exec(v)
+  if (hook) return hook[1]!.split(/[/?&=]/).filter((p) => p.length >= 12 && !wordy(p)).map((p) => random(p))
   const sign = signOf(v)
   return [random(v.slice(sign.length) || v)]
 }
@@ -144,7 +234,7 @@ function writings(core: Core, few: boolean): { text: string; run: number }[] {
   const long = t.length > LONG
   const out: { text: string; run: number }[] = []
   // Plain words are only a secret as a whole. In another writing twelve characters of them are as sure as any.
-  const other = run || (t.length >= 12 ? 12 : 0)
+  const other = core.whole ? 0 : run || (t.length >= 12 ? 12 : 0)
   /** `per`: how many characters of this writing stand for one of the text. */
   const add = (s: string, per: number, least = 0): void => {
     const text = squeeze(s)
@@ -254,14 +344,14 @@ interface Runs { len: number; top: number; rough: Uint8Array; at: Map<number, nu
 export class Blank {
   private readonly runs = new Map<number, Runs>()
   /** The writings the runs are of; one number says which and where in it. */
-  private readonly texts: { text: string; name: string }[] = []
+  private readonly texts: { text: string; name: string; open?: boolean }[] = []
   private readonly wholes: { text: string; name: string }[] = []
   private readonly cores: { name: string; text: string; run: number }[] = []
   /** For what stands beside a key that was found: the key itself and its hex, and how many characters of it are no chance. */
   private readonly beside = new Map<string, { text: string; least: number }[]>()
   private readonly exact: { name: string; text: string; any: RegExp }[] = []
-  /** What lies between each two neighbours of a key: by number and by bits. */
-  private readonly steps: { name: string; by: [string, string][] }[] = []
+  /** What lies between each two neighbours of a key: by bits and by number, and the first of them. */
+  private readonly steps: { name: string; by: [string, string, number][] }[] = []
   private readonly spoken: { name: string; words: string[]; all: RegExp }[] = []
   private readonly signs = new Map<string, string>()
   private readonly ends = new Map<string, [string, string][]>()
@@ -272,21 +362,25 @@ export class Blank {
     const all = new Set<string>()
     for (const { name, value } of secrets) {
       this.signs.set(name, signOf(value.trim()))
-      // What is the same in every token and every private key says nothing. With the beginning of what is not, it goes too.
-      const v = value.trim()
-      const head = /^(?:Bearer\s+)?(eyJ[\w-]+)\.[\w-]+\./.exec(v)?.[1]
-      const body = /-----BEGIN [^-]+-----([\s\S]+?)(?:-----END|$)/.exec(v)?.[1]
-      if (head) this.addRuns(squeeze(v), 48, name, 1, squeeze(head).length + 12)
-      else if (body) { const s = squeeze(body); const c = COMMON.map((x) => s.indexOf(squeeze(x)) === 0 ? squeeze(x).length : 0).reduce((a, x) => Math.max(a, x), 0); if (c) this.addRuns(s.slice(0, c + 60), 48, name, 1, c + 12) }
       for (const core of coresOf(value)) {
         const own = squeeze(core.text)
+        if (core.from !== undefined) { this.addRuns(own, core.run, name, 1, core); all.add(own); continue }
+        if (core.whole || core.open) {
+          for (const w of writings(core, few || !!core.whole)) {
+            if (w.run && w.run <= w.text.length) this.addRuns(w.text, w.run, name, own.length > LONG ? 4 : 1, core)
+            else if (core.whole && w.text.length >= 16) this.wholes.push({ text: w.text, name })
+            else continue
+            all.add(w.text)
+          }
+          continue
+        }
         if (ends(core.text).join('')) this.ends.set(name, [...(this.ends.get(name) ?? []), ends(core.text)])
         if (own.length <= LONG) this.cores.push({ name, text: own, run: core.run })
         if (own.length >= 12) this.beside.set(name, [...(this.beside.get(name) ?? []), { text: own, least: own.length > LONG ? 8 : /^[0-9a-f]+$/.test(own) ? 5 : 4 }, { text: bytes(core.text).toString('hex'), least: own.length > LONG ? 16 : 8 }])
         const words = core.run ? [] : core.text.toLowerCase().match(/[a-z0-9]+/g) ?? []
         if (!few && words.length > 2 && own.length >= 10) this.spoken.push({ name, words, all: new RegExp(words.join('[^]{1,60}?'), 'gi') })
         const b = bytes(core.text)
-        if (!few && b.length >= 12 && b.length <= LONG) { const [x, y] = [apart(b, true), apart(b, false)]; this.steps.push({ name, by: Array.from({ length: Math.ceil((x.length - 10) / 5) + 1 }, (_, i) => [x.slice(i * 5, i * 5 + 10), y.slice(i * 5, i * 5 + 10)] as [string, string]).filter(([a, z]) => a.length === 10 && new Set(a).size > 3 && new Set(z).size > 3) }) }
+        if (!few && b.length >= 12 && b.length <= LONG) { const [x, y] = [apart(b, true), apart(b, false)]; this.steps.push({ name, by: Array.from({ length: Math.ceil((x.length - 10) / 5) + 1 }, (_, i) => [x.slice(i * 5, i * 5 + 10), y.slice(i * 5, i * 5 + 10), b[i * 5]!] as [string, string, number]).filter(([a, z]) => a.length === 10 && new Set(a).size > 3 && new Set(z).size > 3) }) }
         // Too short to be looked for without its signs.
         const tiny = !core.run && own.length < 8
         if (tiny && core.text.length >= 3) this.exact.push({ name, text: core.text, any: anyWriting(core.text) })
@@ -303,26 +397,27 @@ export class Blank {
   }
 
   /** `step`: of a long text only every so many: a few more characters in a row are needed then. */
-  private addRuns(text: string, len: number, name: string, step: number, least = 0): void {
+  private addRuns(text: string, len: number, name: string, step: number, { open, from: least = 0, upto = Infinity }: Partial<Core> = {}): void {
     let r = this.runs.get(len)
     if (!r) {
       let top = 1
       for (let i = 0; i < len; i++) top = Math.imul(top, MUL)
       this.runs.set(len, (r = { len, top, rough: new Uint8Array(BITS >> 3), at: new Map() }))
     }
-    const k = this.texts.push({ text, name }) - 1
+    const k = this.texts.push({ text, name, open }) - 1
+    const known = (x: number, from: number): boolean => this.same(x, text, from, len) && (open || !this.texts[Math.floor(x / WIDE)]!.open)
     let h = 0
     for (let i = 0; i < text.length; i++) {
       h = (Math.imul(h, MUL) + text.charCodeAt(i) - (i >= len ? Math.imul(text.charCodeAt(i - len), r.top) : 0)) | 0
       const from = i - len + 1
-      if (from < 0 || i < least || (from % step && i < text.length - 1) || poor(text.slice(from, i + 1))) continue
+      if (from < 0 || i < least || i > upto || (from % step && i < text.length - 1) || poor(text.slice(from, i + 1))) continue
       const bit = (h ^ (h >>> 13)) & (BITS - 1)
       r.rough[bit >> 3]! |= 1 << (bit & 7)
       const place = k * WIDE + from
       const had = r.at.get(h)
       if (had === undefined) r.at.set(h, place)
-      else if (typeof had === 'number') { if (!this.same(had, text, from, len)) r.at.set(h, [had, place]) }
-      else if (!had.some((x) => this.same(x, text, from, len))) had.push(place)
+      else if (typeof had === 'number') { if (!known(had, from)) r.at.set(h, [had, place]) }
+      else if (!had.some((x) => known(x, from))) had.push(place)
     }
   }
   private same(place: number, text: string, from: number, len: number): boolean {
@@ -354,7 +449,7 @@ export class Blank {
   }
 
   private look({ n, code, at, to }: Bare, found: Mark[]): void {
-    const put = (i: number, len: number, name: string): void => { found.push({ from: at[i]!, to: to === at ? at[i + len - 1]! + 1 : to[i + len - 1]!, name }) }
+    const put = (i: number, len: number, name: string, open?: boolean): void => { found.push({ from: at[i]!, to: to === at ? at[i + len - 1]! + 1 : to[i + len - 1]!, name, ...(open && { open }) }) }
     for (const { len, top, rough, at: runs } of this.runs.values()) {
       if (n < len) continue
       let h = 0
@@ -366,13 +461,15 @@ export class Blank {
         const hit = runs.get(h)
         if (hit === undefined) continue
         const from = i - len + 1
+        let best: { name: string; open?: boolean } | undefined
         for (const place of typeof hit === 'number' ? [hit] : hit) {
           const t = this.texts[Math.floor(place / WIDE)]!
           const p = place % WIDE
           let same = true
           for (let k = 0; k < len; k++) if (code[from + k] !== t.text.charCodeAt(p + k)) { same = false; break }
-          if (same) { put(from, len, t.name); break }
+          if (same) { best = t; if (!t.open) break }
         }
+        if (best) put(from, len, best.name, best.open)
       }
     }
     if (this.wholes.length && n >= 8) {
@@ -383,6 +480,7 @@ export class Blank {
 
   private joined(text: string, found: Mark[]): Mark[] {
     found.sort((a, b) => a.from - b.from || b.to - a.to)
+    if (found.some((m) => m.open)) found = this.withPublic(text, found)
     const out: Mark[] = []
     for (const m of found) {
       const last = out.at(-1)
@@ -402,6 +500,24 @@ export class Blank {
     }
     const more = this.near(text, out)
     return more.length ? [...out, ...more].sort((a, b) => a.from - b.from) : out
+  }
+
+  /** The public half of a private key, and what a token says: only where the secret part stands beside it, or where its file begins. */
+  private withPublic(text: string, found: Mark[]): Mark[] {
+    const last = new Map<string, number>()
+    for (const m of found) {
+      const by = last.get(m.name)
+      if (m.open && by !== undefined && m.from - by < 320) { m.open = false; m.from = Math.min(m.from, by) }
+      else if (m.open && /PRIVATE KEY-----[^A-Za-z0-9]{0,4}(?:\\*[rn][^A-Za-z0-9]{0,4}){0,2}$/.test(text.slice(Math.max(0, m.from - 40), m.from))) m.open = false
+      if (!m.open) last.set(m.name, Math.max(m.to, by ?? 0))
+    }
+    last.clear()
+    for (const m of [...found].reverse()) {
+      const by = last.get(m.name)
+      if (m.open && by !== undefined && by - m.to < 320) { m.open = false; m.to = Math.max(m.to, by) }
+      if (!m.open) last.set(m.name, Math.min(m.from, by ?? Infinity))
+    }
+    return found.filter((m) => !m.open).sort((a, b) => a.from - b.from || b.to - a.to)
   }
 
   /** Beside a key that was found a few more of its characters may stand alone: where a table, a dump or a narrow screen broke it. */
@@ -493,13 +609,21 @@ export class Blank {
     return s
   }
 
-  /** The words of a password one by one, in their order, with little between them: what a shell makes of one without quotes. */
+  /**
+   * The words of a password one by one, in their order: what a shell makes of one without quotes. Such words stand near
+   * each other in any text, so what lies between each two has to be the same: "word: Sunny", "word: Harbor".
+   */
   private words(text: string, seen?: Set<string>): string {
     if (text.length > 200_000) return text
     for (const { name, words, all } of this.spoken) text = text.replace(all, (was) => {
+      const places: number[] = []
+      for (const w of words) places.push(was.toLowerCase().indexOf(w, places.length ? places.at(-1)! + words[places.length - 1]!.length : 0))
+      const between = places.slice(1).map((p, i) => [...new Set(was.slice(places[i]! + words[i]!.length, p).toLowerCase().match(/[^\W\d_]+/g) ?? [])].sort().join(' '))
+      if (new Set(between).size > 1) return was
+      // Far apart they are names in a list, unless each ends its line.
+      if (places.slice(1).some((p, i) => { const gap = was.slice(places[i]! + words[i]!.length, p); return gap.length > 24 && !/^\r?\n/.test(gap) })) return was
       seen?.add(name)
-      let at = 0
-      for (const w of words) { const i = was.toLowerCase().indexOf(w, at); was = `${was.slice(0, i)}${'*'.repeat(w.length)}${was.slice(i + w.length)}`; at = i + w.length }
+      for (const [i, p] of places.entries()) was = `${was.slice(0, p)}${'*'.repeat(words[i]!.length)}${was.slice(p + words[i]!.length)}`
       return was
     })
     return text
@@ -510,7 +634,8 @@ export class Blank {
     const known = (b: Buffer): string => {
       if (b.length < 12) return ''
       const [x, y] = [apart(b, true), apart(b, false)]
-      return this.steps.find((s) => s.by.some((d) => x.includes(d[0]) || y.includes(d[1])))?.name ?? ''
+      // Moved by nothing it is a piece of the text itself, and that was looked for already.
+      return this.steps.find((s) => s.by.some(([bits, step, first]) => { const [p, q] = [x.indexOf(bits), y.indexOf(step)]; return (p >= 0 && b[p] !== first) || (q >= 0 && b[q] !== first) }))?.name ?? ''
     }
     return text
       .replace(/(?:\d{1,3}[^\w\n]{1,3}){11,}\d{1,3}/g, (list) => { const n = list.split(/\D+/).filter(Boolean).map(Number); return n.every((v) => v < 256) ? as(known(Buffer.from(n)), list) : list })
@@ -573,9 +698,9 @@ export class Blank {
     const all = Buffer.from(b.code.buffer, 0, b.n).toString('latin1')
     let out = text
     for (const c of this.cores) for (const own of [c.text, [...c.text].reverse().join('')]) {
-      if (own.length < 12) continue
-      // Words a person strings together also stand near each other by chance: of those it has to be nearly all.
-      const [need, least] = c.run ? [0.65, 3] : [0.9, 4]
+      // Words a person strings together also stand near each other in any text: pieces of those say nothing.
+      if (own.length < 12 || !c.run) continue
+      const [need, least] = [0.65, 3]
       for (let first = all.indexOf(own.slice(0, least)); first >= 0; first = all.indexOf(own.slice(0, least), first + 1)) {
         const got: [number, number][] = []
         let covered = 0
