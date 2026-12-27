@@ -6,6 +6,7 @@
 // strictly checked entries do better). So every note carries where it came from and how much it can
 // be trusted, only what the person said or a run proved goes into the part of a prompt that reads as
 // instructions, and that part has a small fixed budget chosen by relevance, not by date.
+import { readSeen, type Seen } from './own-tongues'
 
 /** What a note is. */
 export type NoteKind = 'preference' | 'fact' | 'decision' | 'lesson'
@@ -373,6 +374,8 @@ export interface Proposal {
   body: string
   /** 'project' keeps it to this chat's folder; 'everywhere' is for the person's general preferences. */
   scope: 'project' | 'everywhere'
+  /** What the model says about the sentence those words are in (src/shared/own-tongues.ts). */
+  seen?: Seen | null
   /** The exact words it rests on, and the row they are in (the label the review was shown, such as r12). */
   quote: string
   row: string
@@ -391,7 +394,7 @@ export function readProposals(raw: string): Proposal[] {
   const list = (data as { proposals?: unknown }).proposals
   if (!Array.isArray(list)) return []
   const out: Proposal[] = []
-  for (const p of list.slice(0, 12)) {
+  for (const p of list.slice(0, 20)) {
     if (!p || typeof p !== 'object') continue
     const o = p as Record<string, unknown>
     const action = o.action === 'update' || o.action === 'retire' ? o.action : o.action === 'add' ? 'add' : null
@@ -402,7 +405,7 @@ export function readProposals(raw: string): Proposal[] {
     const row = typeof o.row === 'string' ? o.row.trim() : ''
     if (!action || !quote || !row || (action !== 'retire' && (!title || !body))) continue
     if ((action === 'update' || action === 'retire') && typeof o.id !== 'string') continue
-    out.push({ action, id: typeof o.id === 'string' ? o.id : undefined, kind, title, body, scope: o.scope === 'everywhere' ? 'everywhere' : 'project', quote, row })
+    out.push({ action, id: typeof o.id === 'string' ? o.id : undefined, kind, title, body, scope: o.scope === 'everywhere' ? 'everywhere' : 'project', quote, row, seen: readSeen(o) })
   }
   return out
 }

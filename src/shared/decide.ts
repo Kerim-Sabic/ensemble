@@ -41,8 +41,8 @@ export function whyFor(q: AskedOf, answer: string, by: string): string {
 // ───────────── the person's own words ─────────────
 
 /** Small letters without their marks, so that "Entscheide für mich" and "entscheide fur mich" are one. */
-const plain = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC').replace(/[’‘`´]/g, "'").replace(/ı/g, 'i').replace(/ł/g, 'l').replace(/đ/g, 'd').replace(/ß/g, 'ss')
-const fold = (s: string): string => plain(s.toLowerCase())
+export const plain = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC').replace(/[’‘`´]/g, "'").replace(/ı/g, 'i').replace(/ł/g, 'l').replace(/đ/g, 'd').replace(/ß/g, 'ss')
+export const fold = (s: string): string => plain(s.toLowerCase())
 
 /** Every pattern is the whole of a clause: what comes before or after it in the sentence changes what it means. */
 const whole = (parts: string[]): RegExp => new RegExp(`^(?:${parts.map(plain).join('|')})$`, 'u')
