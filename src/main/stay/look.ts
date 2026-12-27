@@ -18,21 +18,7 @@ export function rowsOf(text: string, mark: string): string[][] {
   let row: string[] = []
   let cell = ''
   let quoted = false
-  let quote = text.indexOf('"')
   for (let i = 0; i < text.length; i++) {
-    if (!row.length && !cell && !quoted) {
-      // A line without a quote is only cut.
-      const nl = text.indexOf('\n', i)
-      const end = nl < 0 ? text.length : nl
-      if (quote >= 0 && quote < i) quote = text.indexOf('"', i)
-      if (quote < 0 || quote > end) {
-        const line = text.slice(i, text[end - 1] === '\r' && end > i ? end - 1 : end)
-        const cut = line.split(mark)
-        if (cut.length > 1 || line.trim()) out.push(cut)
-        i = end
-        continue
-      }
-    }
     const c = text[i]
     if (quoted) {
       if (c !== '"') cell += c
