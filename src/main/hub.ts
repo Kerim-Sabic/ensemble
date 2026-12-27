@@ -200,6 +200,11 @@ import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
+import { FigureReader } from './figures'
+import { forkLine } from '@shared/fork'
+import { stillAnswer } from '@shared/iui-still'
+import { Forks } from './forks'
+import { alongNote, readAlong } from '@shared/along'
 import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
 import { demoSiteDir } from './providers/demo-site'
@@ -597,6 +602,10 @@ export class Hub implements SessionHost {
   readonly away: Away
   /** What each chat has to show beside the conversation (src/main/preview). */
   readonly results: Results
+  /** Figures a live answer names a file for (src/main/figures.ts). */
+  readonly figures: FigureReader
+  /** Choices offered while the work goes on (src/main/forks.ts). */
+  readonly forks: Forks
   readonly things: Things
   /** Which files of a project a request is about (src/main/code). */
   readonly map: ProjectMap
@@ -786,6 +795,10 @@ export class Hub implements SessionHost {
       tasks: (chatId) => this.tasks.get(chatId) || [],
     })
     this.moves = Moves.in(this.dataDir)
+    const folders = (id: string): string[] | null => {
+      const chat = this.chats.get(id)
+      return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
+    }
     this.results = new Results({
       dataDir: this.dataDir,
       emit: (ev) => this.emit(ev),
@@ -796,10 +809,17 @@ export class Hub implements SessionHost {
       },
       busy: (id) => [...this.sessions.values()].some((s) => s.chat.id === id && s.busy),
       rows: (id) => { this.openChat(id); return this.sessionsOf(id).flatMap((s) => s.items) },
-      folders: (id) => {
-        const chat = this.chats.get(id)
-        return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
-      },
+      folders,
+    })
+    this.figures = new FigureReader(folders)
+    this.forks = new Forks({
+      id: () => uid('f'),
+      folders,
+      sessions: (id) => { this.openChat(id); return this.sessionsOf(id) },
+      tell: (chat, account, text) => this.tellFork(chat, account, text),
+      alone: (chat) => this.guard.unattended(chat),
+      decided: (chat, item) => this.engineAside(chat, item),
+      esc,
     })
     this.things = new Things({
       dataDir: this.dataDir,
@@ -4067,9 +4087,10 @@ ${task.brief}`.slice(0, 3000)
       return 'sent'
     }
     const spots = this.results.noteOf(req.marks)
-    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
+    const along = readAlong(req.along)
+    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`) + alongNote(along)
     const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? markPictures(req.marks!) : [])]
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), ...(along.length ? { along } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : this.memberNotes(session, text, true)
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
@@ -4504,7 +4525,9 @@ ${task.brief}`.slice(0, 3000)
     if (goalWay && (!mode || mode === 'ultra')) mode = goalWay
     // What the person pointed at in the page beside the chat goes with their words (src/main/preview/marks.ts).
     const spots = control ? '' : this.results.noteOf(req.marks)
-    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
+    // What they set in live answers since they last wrote goes along too (src/shared/along.ts).
+    const along = readAlong(req.along)
+    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`) + alongNote(along)
     if (loopIn) {
       const prompt = videoContext(attachments, text) + (loopIn.prompt?.trim() || text) + files
       this.auto.addLoop(chat, { ...loopIn, prompt, to: loopIn.to || account.id })
@@ -4530,7 +4553,7 @@ ${task.brief}`.slice(0, 3000)
         this.warmed = null
       }
     }
-    const eligible = !spots && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
+    const eligible = !spots && !along.length && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
@@ -4554,6 +4577,7 @@ ${task.brief}`.slice(0, 3000)
       ...(scope ? { scope } : {}),
       attachments: attachments.length ? attachments.map(plainFile) : undefined,
       ...(spots ? { marks: req.marks } : {}),
+      ...(along.length ? { along } : {}),
       ...(req.moves?.length ? { movedIn: req.moves } : {}),
       queued: session.busy,
       control: control || undefined,
@@ -5932,6 +5956,19 @@ ${task.brief}`.slice(0, 3000)
     list.push(entry)
     this.waiting.set(key, list)
     if (ms !== false && (this.waitDue.get(key) ?? Infinity) > Date.now() + this.wait(ms)) this.wakeIn(chat, account, this.wait(ms))
+  }
+
+  /** A pick at a fork: into the work under way when it can take it, else as a turn of its own. */
+  private tellFork(chat: Chat, account: Account, text: string): void {
+    // An agent that was sent home cannot act on it any more: whoever leads can.
+    const to = this.accounts.get(account.id) && !account.spawned?.gone ? account : this.lead(chat)
+    if (to && !this.session(chat, to).nudge(text)) this.hold(chat, to, { text, itemIds: [] })
+  }
+
+  /** "You decide": the choice goes on the list at the end, where the job engine keeps one. */
+  private engineAside(chat: Chat, item: Extract<Item, { kind: 'fork' }>): boolean {
+    const engine = this.engine as { aside?(chatId: string, a: object): boolean }
+    return !!engine.aside?.(chat.id, { at: item.ts, question: item.question, answer: item.options[item.favourite].label, options: item.options.map((o) => o.label), itemId: item.id, how: 'default', kind: 'fork' })
   }
 
   /** Delivers what is waiting for an agent after `ms`, or once its allowance refills if it has none left by then. */
@@ -9224,6 +9261,7 @@ ${task.brief}`.slice(0, 3000)
     if (service) tools.push(service)
     tools.push(...this.rooms.tools(session.chat, session.account))
     tools.push(this.results.tool(chat.id, me.name))
+    if (isLead && !this.guard.unattended(chat)) tools.push(this.forks.tool(session))
     if (isLead && !session.direct && !me.spawned && this.settings.parallelWork === true &&
         chat.worktrees !== false && this.settings.worktrees !== false && !this.guard.unattended(chat) && !this.ultraOf(chat)) {
       tools.push(parallelTool((payload,signal) => this.proposeParallel(session,payload,signal)))
@@ -9727,7 +9765,8 @@ ${task.brief}`.slice(0, 3000)
       if (order.length > 1) out.push(`## ${name(id)}${id === lead?.id ? ' (lead)' : ''}`, '')
       for (const it of items) {
         if (it.kind === 'user' && it.text.trim()) out.push(`**You:** ${it.text.trim()}`, '', ...(it.moved ? [`> Moved to ${it.moved.title}`, ''] : []))
-        else if (it.kind === 'assistant' && it.text.trim()) out.push(it.text.trim(), '')
+        else if (it.kind === 'assistant' && it.text.trim()) out.push(stillAnswer(it.text.trim(), 'md', (src) => this.figures.have(chatId, src)), '')
+        else if (it.kind === 'fork') out.push(`> ${forkLine(it)}`, '')
         else if (it.kind === 'delegate') out.push(`> Handed to ${name(it.to)}: **${it.title}**`, '')
         else if (it.kind === 'auto') out.push(`> ${it.title}${it.text ? `: ${it.text.replace(/\s+/g, ' ')}` : ''}`, '')
         else if (it.kind === 'peer') {

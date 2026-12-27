@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { takeAlong } from '@/lib/along'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { reviewKey, reviewPaths } from './components/studio/review'
@@ -902,6 +903,7 @@ export const useStore = create<State>((set, get) => {
         s.toast('Add an account first.', 'warn')
         return false
       }
+      let along: ReturnType<typeof takeAlong> | undefined
       try {
         let chatId = s.chatId
         if (!chatId) {
@@ -946,6 +948,11 @@ export const useStore = create<State>((set, get) => {
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope
+        // What they set in live answers since they last wrote (lib/along.ts). An app command is no message to the team.
+        if (req.fromControl || !/^\s*\//.test(text)) {
+          along = takeAlong(chatId)
+          if (along.lines.length) req.along = along.lines
+        }
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
         if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview && !req.scope) {
           if (opts.liveGemini) req.liveGemini = true
@@ -965,6 +972,7 @@ export const useStore = create<State>((set, get) => {
         if (!opts?.fromControl) uiBus.dispatchEvent(new CustomEvent('sent', { detail: key(chatId, target) }))
         return true
       } catch (e) {
+        along?.back()
         s.toast(errorText(e), 'error')
         return false
       }

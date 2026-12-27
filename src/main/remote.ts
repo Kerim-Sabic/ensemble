@@ -21,6 +21,7 @@ import { Tailscale } from './tailscale'
 import { callOf, type InboxItem } from '@shared/watches'
 import type { RemoteReach, RemoteReachPatch } from '@shared/types'
 import type { Sealer } from './connectors'
+import { stillAnswer } from '@shared/iui-still'
 
 /** What a job made, for the phone. */
 export interface RemoteThing {
@@ -53,6 +54,10 @@ export interface RemoteHub {
   respondQuestion(requestId: string, answers: Record<string, string> | null): void
   resumeChat(chatId: string): Promise<string>
   createChat(input: { cwd?: string | null; folderId?: string | null }): Chat
+  /** Figures live answers name a file for, as last read (src/main/figures.ts). */
+  figures?: { have(chatId: string, source: string): string | null; settled?(): Promise<boolean> }
+  /** Choices while the work goes on (src/main/forks.ts). */
+  forks?: { pick(chatId: string, itemId: string, option: number): 'same' | 'told' | 'gone' }
   /** What a chat's job made (src/main/preview/things.ts), the one thing to put in front of the person. */
   things?: { one(chatId: string): Promise<Thing | null> }
   /** The inbox (src/main/watches.ts): what needs the user and what watches found, newest first. */
@@ -147,8 +152,8 @@ interface Sink {
 /** One piece of a chat as the phone shows it. Short keys: it travels over Wi-Fi a lot. */
 export interface RemoteRow {
   id: string
-  /** user, assistant, step (one line), approval, question, notice */
-  k: 'user' | 'assistant' | 'step' | 'approval' | 'question' | 'notice'
+  /** user, assistant, step (one line), approval, question, notice, fork (a choice while the work goes on) */
+  k: 'user' | 'assistant' | 'step' | 'approval' | 'question' | 'notice' | 'fork'
   ts: number
   text?: string
   /** Whose row it is, when it is not the lead's. */
@@ -157,6 +162,9 @@ export interface RemoteRow {
   st?: string
   requestId?: string
   detail?: string
+  /** A fork: the ways, and which one is in work now. */
+  options?: { label: string; detail?: string }[]
+  now?: number
   /** An approval asked by the guard in a run nobody is watching: when it lapses, and why it asks (a line each). */
   exp?: number
   risk?: string[]
@@ -255,8 +263,6 @@ const same = (a: string, b: string): boolean => {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}…` : s)
-/** Interactive blocks are for the computer's window; the phone shows where they were. */
-const plain = (text: string): string => text.replace(/```(?:ui|app)[^\n]*\n[\s\S]*?(?:```|$)/g, '[A live block: open the chat on your computer to use it]')
 
 export class RemoteServer {
   /** Where the server listens. Tests and demos set ENSEMBLE_REMOTE_BIND=127.0.0.1 to stay off the network. */
@@ -901,12 +907,16 @@ export class RemoteServer {
       this.say(chat, text)
       return ok({ chat: this.summary(chat) })
     }
-    const m = /^\/chat\/([\w-]{1,40})(?:\/(send|stop|resume|answer|thing))?$/.exec(p)
+    const m = /^\/chat\/([\w-]{1,40})(?:\/(send|stop|resume|answer|pick|thing))?$/.exec(p)
     if (!m) throw new Refused(404, 'Not found.')
     const chat = this.hub.chats.get(m[1])
     if (!chat) throw new Refused(404, 'That chat no longer exists.')
     const action = m[2]
-    if (get && !action) return ok(this.detail(chat))
+    if (get && !action) {
+      const first = this.detail(chat)
+      // Figures from a file that was not read yet: they are there a moment later.
+      return ok((await this.hub.figures?.settled?.()) ? this.detail(chat) : first)
+    }
     if (get && action === 'thing') return ok({ thing: await this.thing(chat.id) })
     if (action === 'thing') throw new Refused(405, 'Not supported.')
     if (get || !action) throw new Refused(405, 'Not supported.')
@@ -923,6 +933,11 @@ export class RemoteServer {
       if (!chat.recovery) throw new Refused(409, 'Nothing was cut short in this chat.')
       const said = await this.hub.resumeChat(chat.id)
       return ok({ ok: true, said: clip(String(said || ''), 400) })
+    }
+    if (action === 'pick') {
+      const said = this.hub.forks?.pick(chat.id, String(body.id || ''), Number(body.option)) ?? 'gone'
+      if (said === 'gone') throw new Refused(409, 'That choice is not there any more.')
+      return ok({ ok: true })
     }
     // An approval or a question: only one that is really waiting in this chat, and never "always".
     const requestId = String(body.requestId || '')
@@ -1050,13 +1065,18 @@ export class RemoteServer {
   }
 
   /** One transcript row as the phone shows it, or null for what it leaves out (thinking, bookkeeping). */
-  private row(it: Item, who?: string): RemoteRow | null {
+  /** An agent's words as the phone draws them: live answers as bars, tables and buttons it knows (src/shared/iui-still.ts). */
+  private words(chatId: string, text: string): string {
+    return stillAnswer(text, 'phone', (source) => this.hub.figures?.have(chatId, source) ?? null)
+  }
+
+  private row(chatId: string, it: Item, who?: string): RemoteRow | null {
     const base = { id: it.id, ts: it.ts, ...(who ? { who } : {}) }
     switch (it.kind) {
       case 'user':
         return it.withdrawn ? null : { ...base, k: 'user', text: clip(it.text, REMOTE_LIMITS.text), st: it.queued ? 'queued' : undefined }
       case 'assistant':
-        return { ...base, k: 'assistant', text: clip(plain(it.text), 30_000), st: it.streaming ? 'streaming' : undefined }
+        return { ...base, k: 'assistant', text: clip(this.words(chatId, it.text), 30_000), st: it.streaming ? 'streaming' : undefined }
       case 'tool':
         return it.parentId ? null : { ...base, k: 'step', text: clip(toolLine(it.name, it.input, it.status === 'running'), 160), st: it.status }
       case 'delegate':
@@ -1084,6 +1104,8 @@ export class RemoteServer {
         }
       case 'question':
         return { ...base, k: 'question', requestId: it.requestId, st: it.status, questions: it.questions.slice(0, 6).map((q) => ({ question: clip(q.question, 400), header: q.header, multiSelect: q.multiSelect, options: (q.options || []).slice(0, 8).map((o) => ({ label: clip(o.label, 120), description: o.description ? clip(o.description, 240) : undefined })) })) }
+      case 'fork':
+        return { ...base, k: 'fork', text: clip(it.question, 300), st: it.picked != null ? 'picked' : it.own ? 'own' : undefined, now: it.picked ?? it.favourite, options: it.options.map((o) => ({ label: o.label, detail: o.detail })) }
       case 'signin':
         return { ...base, k: 'notice', text: `Needs you at the computer: sign in to ${it.site}.`, st: it.status === 'pending' ? 'warn' : 'info' }
       default:
@@ -1134,7 +1156,7 @@ export class RemoteServer {
     const snap = this.hub.openChat(chat.id)
     const rows: RemoteRow[] = []
     for (const it of (lead && snap.items[lead.id]) || []) {
-      const r = this.row(it)
+      const r = this.row(chat.id, it)
       if (r) rows.push(r)
     }
     // Cards from teammates: an approval or a question can come from anyone on the team.
@@ -1144,7 +1166,7 @@ export class RemoteServer {
         if ((it.kind !== 'permission' && it.kind !== 'question') || it.status !== 'pending') continue
         open.add(it.id)
         if (who === lead?.id) continue
-        const r = this.row(it, this.nameOf(who))
+        const r = this.row(chat.id, it, this.nameOf(who))
         if (r) rows.push(r)
       }
     }
@@ -1270,7 +1292,7 @@ export class RemoteServer {
           this.push(null, { t: 'chat', chat: this.summary(chat) })
         }
         if (!lead && !ask) return
-        const r = this.row(it, lead ? undefined : this.nameOf(ev.accountId))
+        const r = this.row(ev.chatId, it, lead ? undefined : this.nameOf(ev.accountId))
         if (r) this.push(ev.chatId, { t: 'row', chatId: ev.chatId, row: r })
         return
       }
@@ -1285,7 +1307,13 @@ export class RemoteServer {
         }
         if (!ask && this.hub.lead(chat)?.id !== ev.accountId) return
         const patch: Record<string, unknown> = {}
-        if (typeof ev.patch.text === 'string') patch.text = clip(plain(ev.patch.text), 30_000)
+        if (typeof ev.patch.text === 'string') patch.text = clip(this.words(ev.chatId, ev.patch.text), 30_000)
+        // Its words came piece by piece, as the agent wrote them: once it is whole, a live answer in it is drawn.
+        else if (ev.patch.streaming === false) {
+          const it = this.hub.openChat(ev.chatId).items[ev.accountId]?.find((i) => i.id === ev.id)
+          if (it?.kind === 'assistant' && /`{3}|~{3}/.test(it.text)) patch.text = clip(this.words(ev.chatId, it.text), 30_000)
+        }
+        if (typeof ev.patch.picked === 'number') Object.assign(patch, { now: ev.patch.picked, st: 'picked' })
         if ('streaming' in ev.patch) patch.st = ev.patch.streaming ? 'streaming' : ''
         if ('queued' in ev.patch) patch.st = ev.patch.queued ? 'queued' : ''
         if (typeof ev.patch.status === 'string') patch.st = ev.patch.status === 'always' ? 'allowed' : ev.patch.status

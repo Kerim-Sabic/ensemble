@@ -321,9 +321,13 @@ Agents can include charts, tables, comparisons and controls in their replies. Us
 - **Set what matters.** A scored comparison puts the highest first. When it is scored row by row, say how much each row matters to you and the options change places. **Undo** goes back to the agent's own scores.
 - **Answer a question.** Pick an option, then select **Send**. Picking alone sends nothing.
 - **Change an answer.** What you type in a form is kept until you send it, also through a restart. If one answer is too long to keep, the form says which. After sending, **Change answers** sends only what you changed.
+- **Go on in one press.** The buttons under an answer are the next messages you may want to send. What a button says is exactly what is sent.
+- **Figures that stay true.** A chart from a file in your project says which file and when it last changed. When the file changes, **Bring up to date** reads it again and says what is different. For figures from a command or a page, **Ask for fresh figures** asks the agent.
+- **What you change is known.** Move a slider, tick a list or set what matters, and **Goes along** above the message box shows what your next message tells the team. The **x** leaves it out. Nothing is sent before you send.
+- **Choices while it works.** When a job could go two ways, a small card shows both and which one the team goes on with. It never waits for you. Pick the other one now or later, and the team changes what rests on it.
 - **Take it along.** The **...** menu copies a chart or a comparison as a picture, and any chart, comparison or table as rows for a spreadsheet. Charts and tables can also be saved as files.
 
-Only a **Send** button sends anything. Missing figures and scales that do not start at zero are said under the chart. A figure that can be read two ways, such as "1.200", is shown as the agent wrote it and is not drawn, ranked or sorted.
+Only a **Send** button, a next step you press or a **Go with** link sends anything. Missing figures and scales that do not start at zero are said under the chart. A figure that can be read two ways, such as "1.200", is shown as the agent wrote it and is not drawn, ranked or sorted.
 
 For anything else (a small game, a simulation, a one-off tool) an agent writes a **mini app**. It runs in a locked box with no network, no files and no access to the app or your computer. It can offer you a message to send, but never sends one itself. You see the whole message first, with line breaks and hidden characters marked, and can send it once you have reached its end. Try the [Northwind demo](../README.md#try-the-films-demo) to see how a page works inside the reply.
 

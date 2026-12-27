@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, Search } from 'lucide-react'
 import { num, showCell, type Cell, type TableBlock, type TableColumn } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { tableCsv, fileName, toTsv } from '@shared/iui-live'
-import { copyText, Foot, Notes, saveFile, Sheet, Take, Writing } from './kit'
+import { copyText, Do, Foot, Notes, saveFile, Sheet, Take, Writing } from './kit'
 
 const show = showCell
 /** A column whose cells cannot be put in order: they can be read two ways, or are in different currencies. */
@@ -20,6 +20,9 @@ function compare(a: Cell, b: Cell, c: TableColumn): number {
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' })
 }
 
+/** From here on a table is something to work with elsewhere, so its file is one press away. */
+const LONG = 8
+
 export function Table({ block, notes, arriving }: { block: TableBlock; notes?: string[]; arriving?: boolean }) {
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null)
   const [query, setQuery] = useState('')
@@ -34,6 +37,7 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
     return out
   }, [block, sort, query])
 
+  const save = (): void => saveFile(fileName(block.title, 'csv'), new Blob(['\ufeff' + tableCsv(block, rows)], { type: 'text/csv' }))
   const cycle = (key: string): void =>
     setSort((s) => (!s || s.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null))
 
@@ -54,7 +58,7 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
               what={block.title || 'this table'}
               items={[
                 { label: query ? 'Copy the rows shown' : 'Copy the table', run: () => void copyText(toTsv(tableCsv(block, rows)), 'Copied. Paste into a sheet or a message.') },
-                { label: query ? 'Save the rows shown (CSV)' : 'Save as CSV', save: true, run: () => saveFile(fileName(block.title, 'csv'), new Blob(['\ufeff' + tableCsv(block, rows)], { type: 'text/csv' })) },
+                { label: query ? 'Save the rows shown (CSV)' : 'Save as CSV', save: true, run: save },
               ]}
             />
           </span>
@@ -113,7 +117,12 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
           </span>
         </Foot>
       ) : (
-        <Notes facts={[query ? `${rows.length} of ${block.rows.length} rows` : block.rows.length > 12 ? `${block.rows.length} rows` : undefined, ...(notes || [])]} />
+        <>
+          {block.rows.length >= LONG && (
+            <Foot action={<span data-nopic><Do onClick={save} title="Opens in Excel, Numbers or Sheets">Save as a file</Do></span>}>{query ? `${rows.length} of ${block.rows.length} rows` : `${block.rows.length} rows`}</Foot>
+          )}
+          <Notes facts={[query && block.rows.length < LONG ? `${rows.length} of ${block.rows.length} rows` : undefined, ...(notes || [])]} />
+        </>
       )}
     </Sheet>
   )

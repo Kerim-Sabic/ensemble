@@ -10,6 +10,7 @@ import side90 from './side90'
 import ask901 from './ask901'
 import speed90 from './speed90'
 import circles90 from './circles90'
+import answers100 from './answers100'
 import away85 from './away85'
 import codexlive90 from './codexlive90'
 import code90, { code90chat } from './code90'
@@ -330,6 +331,7 @@ export const CHECKS: [string, Checks][] = [
   ['Every agent starts light and knows its current role (light10)', light10],
   ['elsewhere10: what was begun in another app goes on here, and nothing changes there', elsewhere10],
   ['disk901: all transcripts together write little and nothing is less safe', disk901],
+  ['answers100: live answers put right, tied to their file, known to the team, and choices while it works', answers100],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],
