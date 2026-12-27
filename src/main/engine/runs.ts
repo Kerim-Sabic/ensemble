@@ -71,6 +71,10 @@ interface Live extends Saved {
   held: number
   /** A reply about its end is on its way. */
   called?: boolean
+  /** Its agent could not be told: gone, or stopped. It is tried again, but nothing else waits for that. */
+  deaf?: boolean
+  /** From before the app was opened. */
+  before?: boolean
   pokes: number
   watch?: { place: Place; at: number; text: TextDecoder; busy?: boolean }
 }
@@ -116,7 +120,7 @@ export class Runs implements RunsPart {
         const saved = readJson<Saved | null>(path.join(this.dir, job.id, 'runs', id, 'run.json'), null)
         // Not written before the app ended: then it was never started either.
         if (!saved?.run || saved.run.id !== id) continue
-        const x: Live = { ...saved, waiters: new Set(), held: 0, pokes: 0 }
+        const x: Live = { ...saved, waiters: new Set(), held: 0, pokes: 0, before: true }
         this.all.set(id, x)
         if (x.run.state === 'ended' || x.run.state === 'lost') x.closed = true
         x.launched = now()
@@ -569,7 +573,8 @@ export class Runs implements RunsPart {
     x.sweepAt = undefined
     if (over(x.run)) return this.close(x)
     x.cut++
-    if (x.run.again && x.cut <= AGAIN_MAX && this.stillMay(x) === true) return void this.set(x, { state: 'queued', startedAt: undefined, pid: undefined, born: undefined })
+    // While the person can still say "Not now" it waits in its place: cut off is not lost.
+    if (x.run.again && x.cut <= AGAIN_MAX && (this.stillMay(x) === true || this.counting(x))) return void this.set(x, { state: 'queued', startedAt: undefined, pid: undefined, born: undefined })
     this.set(x, { state: 'lost', endedAt: at || Date.now() })
     this.close(x)
   }
@@ -606,8 +611,21 @@ export class Runs implements RunsPart {
     if (typeof may === 'string') return 'later'
     if (LEVELS.indexOf(may.permission) < LEVELS.indexOf(x.level)) return 'this chat may do less now than when it was asked for'
     if (x.run.by && this.host.gate(whoOf(job.chatId, x.run.by))) return 'later'
-    const holds = (this.engine.away as { holds?(job: Job): boolean } | undefined)?.holds?.(job)
-    return holds ? 'later' : true
+    return x.before && this.counting(x) ? 'later' : true
+  }
+
+  /**
+   * The job goes on in a moment, unless the person says not now. Until then nothing from before the start begins by
+   * itself and nobody is woken. What somebody at work asks for now is not held: the person set them to it.
+   */
+  private counting(x: Live): boolean {
+    const job = this.engine.jobs.get(x.run.jobId)
+    return !!job && !!this.engine.away?.holds(job)
+  }
+
+  /** Something ended and the agent who asked for it has not heard so yet, but will: the job is not over before that. */
+  owed(jobId: string): boolean {
+    return [...this.all.values()].some((x) => x.run.jobId === jobId && !!x.run.by && over(x.run) && !x.run.told && !x.deaf && this.canCall(x))
   }
 
   private until(x: Live, ms: number, signal?: AbortSignal, enough = (): boolean => over(x.run)): Promise<void> {
@@ -754,7 +772,7 @@ export class Runs implements RunsPart {
   private callThem(): void {
     const groups = new Map<string, Live[]>()
     for (const x of this.all.values()) {
-      if (!x.run.by || x.called || x.held || x.run.told || (!over(x.run) && !this.lingers(x)) || !this.canCall(x)) continue
+      if (!x.run.by || x.called || x.held || x.run.told || (!over(x.run) && !this.lingers(x)) || !this.canCall(x) || this.counting(x)) continue
       const key = `${this.chatOf(x)}|${x.run.by}|${x.run.taskId || ''}`
       groups.set(key, [...(groups.get(key) || []), x])
     }
@@ -771,8 +789,11 @@ export class Runs implements RunsPart {
       // Before the call: the reply may begin within it.
       for (const x of now_) x.called = true
       if (this.host.wake(who, text, { taskId })) {
-        for (const x of now_) if (!over(x.run)) { x.pokes++; x.called = false }
-      } else for (const x of now_) x.called = false
+        for (const x of now_) {
+          x.deaf = false
+          if (!over(x.run)) { x.pokes++; x.called = false }
+        }
+      } else for (const x of now_) { x.called = false; x.deaf = true }
     }
   }
 

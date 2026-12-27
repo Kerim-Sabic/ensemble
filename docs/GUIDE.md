@@ -115,7 +115,7 @@ Press **Change something**, then click a spot or drag over an area, and say what
 
 A page loads only its own files unless you allow the web for it in its menu. The same menu opens it in your browser or shows the file in its folder.
 
-<!-- open: point and talk: say what should change, by voice too -->
+**Point and talk.** While you point, press **Speak** (**Alt+V**), click one thing after the other and say what should change. What you say after a click belongs to that thing, and you can correct it by typing. **Escape** switches the microphone off. Nothing is sent until you press **Send**, and your voice never leaves this computer.
 
 <a id="take-back-what-a-request-changed"></a>
 

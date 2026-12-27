@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Moon } from 'lucide-react'
 import type { Check, JobView } from '@shared/job'
-import { useStore } from '@/store'
+import { leadOf, useStore } from '@/store'
+import { useStanding } from '@/lib/standing'
 import { api, cn } from '@/lib/util'
 import { useNow } from '../auto/shared'
 import { Button, Modal } from '../ui'
@@ -15,7 +16,15 @@ const EASE = [0.22, 1, 0.36, 1] as const
 /** Work that is over within this time never offers to be handed over. */
 const SHORT = 2 * 60_000
 
-const time = (at: number): string => new Date(at).toLocaleString([], Math.abs(at - Date.now()) > 20 * 3600e3 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
+/** How many choices of a job were on screen when the list was closed: it opens by itself only for new ones. */
+const seen = new Map<string, number>()
+
+/** "4 chosen for you, 2 waiting for you." */
+function counted(job: JobView): string {
+  const waits = waitsFor(job).length
+  const chose = job.asides.length - waits
+  return `${[chose && `${chose} chosen for you`, waits && `${waits} waiting for you`].filter(Boolean).join(', ')}.`
+}
 
 export function JobLine({ chatId }: { chatId: string }) {
   const job = useJob(chatId)
@@ -23,6 +32,10 @@ export function JobLine({ chatId }: { chatId: string }) {
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
   const decides = useStore((s) => !!s.chats.find((c) => c.id === chatId)?.youDecide)
+  // The chat's own sentence for it (src/shared/standing.ts), the same everywhere. A message of the person's that waits
+  // for the same thing already says it, right above this line.
+  const wait = useStanding(chatId)?.wait
+  const said = useStore((s) => !!wait && wait.on !== 'person' && !!s.items[`${chatId}:${leadOf(s, chatId)?.id}`]?.slice(-20).some((i) => i.kind === 'user' && i.queued))
   const live = !!job && (job.state === 'working' || job.state === 'waiting')
   const now = useNow(live && (job.waiting?.on === 'start' || (!job.away && Date.now() - job.createdAt < SHORT)))
   const act = (what: Promise<unknown>): void => {
@@ -53,12 +66,25 @@ export function JobLine({ chatId }: { chatId: string }) {
     return () => window.removeEventListener('keydown', key)
   })
 
-  const row = job && line(job, now, { act, leave, take, busy })
-  const morning = !!job?.away && (job.asides.length > 0 || job.log.length > 1)
+  // Not handed over, but things were chosen for them: at any time behind a press, and open by itself when the work ends.
+  const list = job && !job.away && job.asides.length > 0 && job.state !== 'taken' && job.state !== 'stopped' ? job : null
+  const chosen = !!list
+  const news = list?.state === 'ready' && seen.get(list.id) !== list.asides.length
+  // In this order: work that is over when it first comes on screen opens its list too.
+  useEffect(() => setOpen(false), [job?.id])
+  useEffect(() => { if (news) setOpen(true) }, [news, job?.id])
+  const flip = (): void => {
+    if (open && job) seen.set(job.id, job.asides.length)
+    setOpen((o) => !o)
+  }
+
+  const plain = job && line(job, now, { act, leave, take, busy, wait: said ? '' : wait?.says || job.waiting?.what || '' })
+  const row: Row | null = list && (!plain || plain.quiet) ? { says: counted(list), buttons: plain?.buttons } : plain || null
+  const morning = chosen || (!!job?.away && (job.asides.length > 0 || job.log.length > 1))
   return (
     <div className="ws-side mx-auto w-full max-w-[780px] px-7">
       <AnimatePresence initial={false}>
-        {row && (
+        {job && row && (
           <motion.div key="job" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: EASE }} className="-mx-1.5 -mt-1.5 overflow-hidden px-1.5 pt-1.5">
             <section aria-label="This work" data-job={job.state} className={cn('mb-2 rounded-[12px]', row.quiet ? 'text-ink-3' : 'bg-surface shadow-card')}>
               <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5', row.quiet ? 'justify-end px-1' : 'py-2 pr-2 pl-3')}>
@@ -70,14 +96,14 @@ export function JobLine({ chatId }: { chatId: string }) {
                 </p>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {morning && (
-                    <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-                      {waitsFor(job).length ? `${waitsFor(job).length} for you` : 'What happened'} <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-200', open && 'rotate-180')} />
+                    <Button size="sm" variant="ghost" aria-expanded={open} onClick={flip}>
+                      {chosen ? (open ? 'Close' : 'Show') : waitsFor(job).length ? `${waitsFor(job).length} for you` : 'What happened'} <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-200', open && 'rotate-180')} />
                     </Button>
                   )}
                   {row.buttons}
                 </div>
               </div>
-              {morning && open && <div className="max-h-[38vh] overflow-y-auto border-t border-line px-3 py-3 [scrollbar-width:thin]"><JobMorning chatId={chatId} bare /></div>}
+              {morning && open && <div className="max-h-[38vh] overflow-y-auto border-t border-line px-3 py-3"><JobMorning chatId={chatId} bare brief={chosen} /></div>}
             </section>
           </motion.div>
         )}
@@ -89,7 +115,7 @@ export function JobLine({ chatId }: { chatId: string }) {
 
 interface Row { title?: string; says?: string; buttons?: ReactNode; /** No frame: an offer, not news. */ quiet?: boolean }
 
-function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void; leave(): void; take(): void; busy: boolean }): Row | null {
+function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void; leave(): void; take(): void; busy: boolean; /** What it waits for, and what ends that. */ wait: string }): Row | null {
   const { act, busy } = o
   const button = (label: string, run: () => void, variant: 'soft' | 'ghost' | 'primary' = 'soft', kbd?: string): ReactNode => (
     <Button key={label} size="sm" variant={variant} disabled={busy} onClick={run} aria-keyshortcuts={kbd} title={kbd?.replace('+', ' ')}>{label}</Button>
@@ -102,14 +128,11 @@ function line(job: JobView, now: number, o: { act(what: Promise<unknown>): void;
     return { says: w.what, title: left ? `Going on in ${left} s.` : 'Going on.', buttons: <>{button('Not now', () => act(press(api.jobPause(job.id))), 'ghost')}{button('Go on now', () => act(press(api.jobResume(job.id))))}</> }
   }
   const other = w?.other && button(`Ask ${w.other.name} instead`, () => act(press(api.jobAskOther(job.id))))
-  if (job.state === 'waiting' && (w?.on === 'refill' || w?.on === 'outage')) {
-    const at = w.until && w.until > now ? ` ${w.on === 'refill' ? 'Goes on' : 'Next try'} at ${time(w.until)}.` : ''
-    return { title: w.on === 'refill' ? 'Waits for allowance.' : w.what, says: at.trim(), buttons: <>{back}{other}</> }
-  }
+  if (job.state === 'waiting' && (w?.on === 'refill' || w?.on === 'outage')) return o.wait || job.away || other ? { title: job.away ? 'Handed over.' : undefined, says: o.wait, buttons: <>{back}{other}</> } : null
   // A question or an OK stands in the chat itself; a line that says so again is one too many, unless they come back to it.
-  if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { title: 'Needs you.', says: w.what, buttons: <>{back}{other}</> }
+  if (job.state === 'waiting' && w?.on === 'person' && (job.away || w.other)) return { title: 'Needs you.', says: o.wait, buttons: <>{back}{other}</> }
   if (job.away && job.state === 'ready') return { title: 'Finished.', says: waitsFor(job).length ? 'A few things were left for you.' : undefined, buttons: button('Take it', o.take, 'primary', 'Alt+Enter') }
-  if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? w.what : 'You can leave. It goes on by itself.', buttons: back }
+  if (job.away && (job.state === 'working' || job.state === 'waiting')) return { title: 'Handed over.', says: job.state === 'waiting' && w ? o.wait : 'You can leave. It goes on by itself.', buttons: back }
   if (job.state === 'working' && now - job.createdAt > SHORT) return { quiet: true, buttons: button('Hand it over', o.leave, 'ghost') }
   return null
 }
