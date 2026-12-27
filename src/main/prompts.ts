@@ -692,6 +692,8 @@ export interface FitContext {
   browser?: boolean
   /** The methods this conversation was already given in full ('build', 'research'): each is given once. */
   told?: ReadonlySet<string>
+  /** How it is to be gone about, when that is settled already (shared/shape.ts). */
+  route?: TaskRoute
 }
 
 /**
@@ -757,7 +759,7 @@ function evidenceFor(p: TaskProfile, route: TaskRoute): string {
  */
 export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; method?: 'build' | 'research' } {
   const hands = ctx.team || ctx.spawn
-  const route = taskRoute(p, { hands })
+  const route = ctx.route ?? taskRoute(p, { hands })
   const scope = answerScope(p, hands)
   if (scope && (p.noEdit || route !== 'answer')) return { note: '<way-of-working mode="auto">\n' + scope + '\n</way-of-working>\n\n' }
   if (p.skipRun) return { note: '<way-of-working mode="auto">\n' + staticCheck(p, hands) + '\n</way-of-working>\n\n' }

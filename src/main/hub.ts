@@ -181,6 +181,7 @@ import { Storage, type StorageHost } from './storage/storage'
 import type { Room } from '@shared/storage'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
+import { routeOf } from '@shared/shape'
 import { handsOver } from '@shared/job'
 import { asideWords, reviewsIn, awaitsReview } from '@shared/work-copies'
 import { ProjectMap } from './code/map'
@@ -4623,7 +4624,9 @@ ${task.brief}`.slice(0, 3000)
     // Auto: an ordinary message to the lead. What it reads as, and the check that fits, go ahead of the user's words, which stay as written.
     else if (fit && toLead && !mode && !jsonOnly) {
       const told = this.methodsTold.get(session) || new Set<string>()
-      const auto = autoNote(fit, { team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
+      const hands = this.teamOf(chat).length > 1 || this.spawnRoom(chat, account) > 0
+      const shape = this.engine.shape(chat, text, fit, hands ? Math.max(this.spawnRoom(chat, account), this.teamOf(chat).filter((a) => !a.spawned).length - 1) : 0)
+      const auto = autoNote(fit, { route: shape && routeOf(shape, taskRoute(fit, { hands })), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = auto.note + body
     }
@@ -7207,7 +7210,7 @@ ${task.brief}`.slice(0, 3000)
     if (args.requestKey !== undefined) return 'Protect handoffs is off. This new keyed request was not started.'
   }
 
-  private assign(chat: Chat, from: Account, args: Assignment, admitted?: Task['handoff']): string {
+  private assign(chat: Chat, from: Account, args: Assignment, admitted?: Task['handoff'], asSpawned = false): string {
     const brief = (args.brief || '').trim()
     if (!brief) return 'The brief is empty. Describe the work.'
     const handoff = admitted ?? this.admission(chat, from, args)
@@ -7259,6 +7262,10 @@ ${task.brief}`.slice(0, 3000)
       if (dep.status === 'interrupted') return `Task ${id} was interrupted. Resume it before lining up work behind it.`
       if (dep.status === 'failed' || dep.status === 'cancelled') return `Task ${id} did not finish (${dep.status}), so nothing can be lined up behind it. Hand it out again first, or give this task without waiting for it.`
     }
+    // Work that is one piece is not handed on, and two do not change the same files at once (engine/lead.ts).
+    const shaped = admitted || this.ultraOf(chat) || chat.goal?.mode ? undefined : this.engine.give(chat, from, { title: args.title, brief, to: to.id }, asSpawned)
+    if (shaped?.no) return shaped.no
+    for (const id of shaped?.after || []) if (!after.includes(id)) after.push(id)
     const waitingOn = after.filter((id) => list.find((t) => t.id === id)?.status !== 'done')
     const task: Task = {
       id: `t${list.length + 1}`,
@@ -7341,6 +7348,10 @@ ${task.brief}`.slice(0, 3000)
     }
     const role = truncate((args.role || '').trim().replace(/\s+/g, ' '), 160)
     if (!role) return 'Say what the agent is for in role, in a few words: it is what the rest of the team knows it by.'
+
+    // Before anybody is started for it: work that is one piece is not handed on.
+    const no = args.brief?.trim() && !this.ultraOf(chat) && !chat.goal?.mode ? this.engine.give(chat, by, { title: args.title || role, brief: args.brief, to: '' })?.no : undefined
+    if (no) return no
 
     // Whose sign-in it works on: the account named, or the one with the most allowance to spare.
     const asked = (args.account || '').trim()
@@ -7428,7 +7439,7 @@ ${task.brief}`.slice(0, 3000)
     const started = `${name} has joined the chat, working on ${where}.${moved ? ` (${moved}'s account already carries more of this chat's agents, so this one was placed on another to keep the whole team working. Leave account out and the app spreads them for you.)` : ''}`
     const brief = (args.brief || '').trim()
     if (!brief) return `${started} Hand them work with assign_task (to: "${name}"). They know nothing yet about what you are doing.`
-    const handed = this.assign(chat, by, { to: name, title: args.title || role, brief, model: args.model, effort: args.effort, after: args.after }, admitted)
+    const handed = this.assign(chat, by, { to: name, title: args.title || role, brief, model: args.model, effort: args.effort, after: args.after }, admitted, true)
     return `${started} ${handed}`
   }
 
@@ -9396,9 +9407,11 @@ ${task.brief}`.slice(0, 3000)
   private worktreeDone(task: Task): void {
     const wt = task.worktree
     if (!wt) return
-    task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
+    // Part of one joined result: nobody merges it, and nobody has to.
+    if (this.engine.holdMerge(task)) task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` and goes into the joined result by itself once its checks pass. Do not merge it.`
+    else task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
     // The scripted team edits nothing: in the demo, its work is written into the worktree here, so the review has something real to show.
-    if (this.host.demo && !task.parallel) void demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
+    if (this.host.demo && !task.parallel && !this.engine.holdMerge(task)) void demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
   }
 
   /** The team's speed in this chat. An agent in the middle of a reply changes with its next one. */
@@ -9550,7 +9563,8 @@ ${task.brief}`.slice(0, 3000)
     return { ok: true, kept, aside: gone.ok ? asideWords(gone.held, gone.due) : undefined }
   }
 
-  async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
+  /** `byApp`: the joined result sends it back, not the person (engine/join.ts). */
+  async worktreeChanges(chatId: string, taskId: string, feedback: string, byApp = false): Promise<{ ok: boolean; error?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && task.worktree.accepting) return {ok:false,error:'Check the earlier merge before starting any more work.'}
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
@@ -9567,6 +9581,11 @@ ${task.brief}`.slice(0, 3000)
     }
     task.worktree.rounds = (task.worktree.rounds || 0) + 1
     if (!this.setTask(task, 'queued') && task.parallel) return {ok:false,error:'Could not save the request. No changes were started.'}
+    if (byApp) {
+      this.worktreeTold(task, `"${task.title}" goes back to ${this.accounts.get(task.to)?.name || 'its teammate'}: it does not fit the joined result yet.`)
+      this.begin(task, words)
+      return { ok: true }
+    }
     this.worktreeTold(task, `You sent "${task.title}" back to ${this.accounts.get(task.to)?.name || 'its teammate'} with changes to make.`)
     this.begin(task, `The user reviewed your work in the worktree and asks for changes:\n${words}\nMake them in the same worktree, on the same branch, commit them, and report again.`)
     return { ok: true }
@@ -10025,7 +10044,8 @@ ${task.brief}`.slice(0, 3000)
         const task = this.findTask(chatId, taskId)
         if (task) this.settle(task)
       },
-      sendBack: (chatId, taskId, what) => this.worktreeChanges(chatId, taskId, what),
+      sendBack: (chatId, taskId, what) => this.worktreeChanges(chatId, taskId, what, true),
+      bringIn: (chat, about, work) => this.undo.join(chat, about, work, async (files) => files),
       saveTask: (task) => this.commitTask(task),
       judge: (system, prompt, o) => this.askLight(system, prompt, o),
       evidence: (chatId, ref) => this.evidence(chatId, ref),

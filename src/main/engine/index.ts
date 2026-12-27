@@ -1,11 +1,15 @@
 import path from 'node:path'
 import { isOver, jobView, lowerLevel, mayStart, rightsNow, type Job, type JobApi, type JobReply, type JobView, type Rights } from '@shared/job'
+import type { Shape } from '@shared/shape'
+import type { TaskProfile } from '@shared/taskfit'
 import type { Account, Chat, PermissionLevel, Task } from '@shared/types'
 import type { RuntimeEvent, TeamTool } from '../providers/types'
 import type { AgentSession, Pending, TurnEnd } from '../session'
 import type { createWorktree } from '../worktrees'
 import { Jobs } from './jobs'
-import type { AwayPart, EngineHost, EnginePart, JoinPart, ProofPart, RunsPart } from './part'
+import { Join } from './join'
+import { Lead } from './lead'
+import type { AwayPart, EngineHost, EnginePart, JoinPart, LeadPart, ProofPart, RunsPart } from './part'
 import { Away } from './resume'
 import { jobTools } from './tools'
 
@@ -29,18 +33,19 @@ export class Engine {
   join?: JoinPart
   proof?: ProofPart
   away?: AwayPart
+  lead?: LeadPart
   /** When the window was last told of a chat's job, and what is still to be said. */
   private told = new Map<string, { at: number; timer?: NodeJS.Timeout }>()
   private closed = false
 
   constructor(readonly on: boolean, readonly host: EngineHost) {
-    this.jobs = new Jobs(path.join(host.dataDir, 'jobs'), (job) => this.tell(job))
-    if (on) this.use({ away: new Away(this) })
+    this.jobs = new Jobs(path.join(host.dataDir, 'jobs'), (job) => this.changed(job))
+    if (on) this.use({ away: new Away(this), join: new Join(this), lead: new Lead(this) })
   }
 
-  use(parts: { runs?: RunsPart; join?: JoinPart; proof?: ProofPart; away?: AwayPart }): void {
+  use(parts: { runs?: RunsPart; join?: JoinPart; proof?: ProofPart; away?: AwayPart; lead?: LeadPart }): void {
     Object.assign(this, parts)
-    this.parts = [this.away, this.runs, this.join, this.proof].filter((p): p is NonNullable<typeof p> => !!p)
+    this.parts = [this.away, this.lead, this.runs, this.join, this.proof].filter((p): p is NonNullable<typeof p> => !!p)
   }
 
   /** One part that throws must not take the reply, or the other parts, with it. */
@@ -168,6 +173,11 @@ export class Engine {
     return !job || job.rights.accounts.includes(this.host.baseOf(account.id))
   }
 
+  private changed(job: Job): void {
+    this.tell(job)
+    this.all((p) => p.jobChanged?.(job))
+  }
+
   /** Tells the window: at once, then at most once a second. */
   private tell(job: Job): void {
     if (this.closed) return
@@ -227,6 +237,16 @@ export class Engine {
   /** True: what waits for this task does not start yet. */
   holdNext(task: Task): boolean {
     return !!this.each((p) => p.holdNext?.(task, this.jobs.of(task.chatId)))
+  }
+
+  /** The person asked for something: the shape of the work, or nothing while the engine is off. */
+  shape(chat: Chat, text: string, read: TaskProfile, room: number): Shape | undefined {
+    return this.on && !this.closed ? this.lead?.asked(chat, text, read, room) : undefined
+  }
+
+  /** Somebody hands work on. `started`: the helper for it is there already, so only its place in the line is asked. */
+  give(chat: Chat, from: Account, work: { title: string; brief: string; to: string }, started = false): { no?: string; after?: string[] } | undefined {
+    return this.on && !this.closed ? this.lead?.give(chat, from, work, started) : undefined
   }
 
   copyFrom(chat: Chat, task: Task): Partial<Parameters<typeof createWorktree>[0]> {

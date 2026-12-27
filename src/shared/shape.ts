@@ -119,7 +119,7 @@ export function partsIn(text: string): string[] {
 export function nameOf(part: string): string {
   const files = filesIn(part)
   let t = part.includes(': ') ? part.slice(part.lastIndexOf(': ') + 2) : part
-  const into = /\binto (\w+)$/.exec(t)
+  const into = /\binto ([A-Z]\w+)$/.exec(t)
   if (into) return `the ${into[1]} version`
   t = t.replace(/^(?:please|then|and|also|i need|we need)\s+/i, '').replace(/^(?:build|create|make|write|add|fix|implement|develop|design|set up|draw|research|translate|test|document)\s+(?:me |us )?/i, '').replace(/^that\s+/i, '')
   const cut = t.split(/\s+(?:that|which|with|from|for|by|so|when|because|is|are|in|on|to|creates?|cuts?|of (?:ten|\d+))\s+|[,;:(.]\s/i)[0].trim().split(/\s+/).slice(0, 6).join(' ')
@@ -153,13 +153,15 @@ export function shapeOf(text: string, facts: ShapeFacts = { room: 6 }, read?: Ta
 
   const listed = all.slice(0, all.length - requirements(all))
   const parts: ShapePart[] = listed.length > 1
-    ? listed.map((t) => ({ text: t, name: nameOf(t), files: / into \w+$/.test(t) ? [] : filesIn(t.slice(t.lastIndexOf(': ') + 1)), big: isBig(t, said, p), unknown: UNKNOWN.test(t) || (FAULT.test(t) && p.kind === 'bug') }))
+    ? listed.map((t) => ({ text: t, name: nameOf(t), files: / into [A-Z]\w+$/.test(t) ? [] : filesIn(t.slice(t.lastIndexOf(': ') + 1)), big: isBig(t, said, p), unknown: UNKNOWN.test(t) || (FAULT.test(t) && p.kind === 'bug') }))
     : []
+  // "Port the drivers in lcd/, audio/ and touch/": they are told apart by where they are.
+  if (parts.length && parts.every((x) => x.files.length === 1) && parts.some((x) => x.name === x.files[0])) for (const x of parts) x.name = x.files[0]
   let kept = ''
   if (parts.length > 1) {
     const same = parts.some((a, i) => parts.slice(i + 1).some((b) => shared(a.files, b.files).length))
     const named = parts.every((x) => x.files.length)
-    const subjects = parts.every((x) => / into \w+$|: \S/.test(x.text))
+    const subjects = parts.every((x) => / into [A-Z]\w+$|: \S/.test(x.text))
     const tied = same || p.film || STEPS.test(said) || (!APART.test(said) && !named && !subjects && !!coupling(listed))
     const big = parts.filter((x) => x.big)
     if (same) kept = 'the parts change the same files'

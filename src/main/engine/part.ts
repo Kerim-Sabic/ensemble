@@ -1,4 +1,6 @@
 import type { Aside, Check, Job, JobCall, JobReply, Rights, RoomView, Run, RunCall, RunsCall, RunView } from '@shared/job'
+import type { Shape } from '@shared/shape'
+import type { TaskProfile } from '@shared/taskfit'
 import type { Evidence, EvidenceRef } from '@shared/trace'
 import type { Account, Chat, Item, PermissionDecision, QuestionSpec, Task } from '@shared/types'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, ToolGate, ToolOutput } from '../providers/types'
@@ -77,6 +79,11 @@ export interface EngineHost {
   next(chatId: string, taskId: string): void
   /** Sends a finished task back to its author, in their own copy. */
   sendBack(chatId: string, taskId: string, what: string): Promise<{ ok: boolean; error?: string }>
+  /**
+   * Brings files into the chat's folder by the app's own hand: a moment of the line of time, with a way back. `work`
+   * answers with the files it brought, as full paths, or null.
+   */
+  bringIn(chat: Chat, about: { task: string; agent: string }, work: () => Promise<string[] | null>): Promise<string[] | null>
   /** Writes a changed task down (its work copy, for example). */
   saveTask(task: Task): boolean
 
@@ -134,6 +141,8 @@ export interface EnginePart {
   /** The chat goes. Its jobs are stopped and still readable. */
   forget?(chatId: string): void
 
+  /** The job changed, and that is written down. */
+  jobChanged?(job: Job): void
   /** A task was made or changed, and that is written down. */
   task?(task: Task, job: Job | null): void
   /** A task is about to be put in front of its owner. True: not now; the part calls host.begin() later. */
@@ -192,6 +201,14 @@ export interface RunsPart extends EnginePart {
 export interface JoinPart extends EnginePart {
   /** "Take it": puts the result on the person's branch. */
   take(job: Job): Promise<JobReply>
+}
+
+/** Who does what (lead.ts). */
+export interface LeadPart extends EnginePart {
+  /** The person asked for something: the shape it gets. */
+  asked(chat: Chat, text: string, read: TaskProfile, room: number): Shape
+  /** Somebody hands work on. Words: not now, and why. `after`: behind these tasks. */
+  give(chat: Chat, from: Account, work: { title: string; brief: string; to: string }, started?: boolean): { no?: string; after?: string[] }
 }
 
 /** Part D, proof. */
