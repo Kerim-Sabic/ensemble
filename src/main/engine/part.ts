@@ -197,6 +197,8 @@ export interface RunsPart extends EnginePart {
   tail?(runId: string): string
   /** How many of a job's commands are not over. */
   open(jobId: string): number
+  /** A command ended, and its agent is still to hear so. */
+  owed?(jobId: string): boolean
   room(): RoomView
   stop(runId: string): JobReply<RunView>
   first(runId: string): JobReply<RunView>

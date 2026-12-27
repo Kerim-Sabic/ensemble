@@ -34,21 +34,32 @@ const there = (pid: number): boolean => { try { process.kill(pid, 0); return tru
 const over = (s: Small, id: string): boolean => !!s.runs['all'].get(id)?.closed
 const node = `"${slash(process.execPath)}"`
 
+/** The apps a check has open: closed after it, also when a step fails. */
+const opened: Array<() => Promise<unknown>> = []
+
 async function clean(work: (c: Ctx) => Promise<void>, c: Ctx): Promise<void> {
+  let first: { error: unknown } | null = null
   try {
     await work(c)
-  } finally {
-    // What a check that failed left running ends when its folder goes (keeper-script.ts).
-    for (let i = 0; ; i++) {
-      try {
-        await fs.promises.rm(root, { recursive: true, force: true })
+  } catch (error) {
+    first = { error }
+  }
+  // An app a step left open would hold its files: the first fault is what counts, not a folder that cannot go.
+  for (const close of opened.splice(0)) await close().catch(() => {})
+  // What a check that failed left running ends when its folder goes (keeper-script.ts).
+  for (let i = 0; ; i++) {
+    try {
+      await fs.promises.rm(root, { recursive: true, force: true })
+      break
+    } catch (e) {
+      if (i > 60) {
+        first ??= { error: e }
         break
-      } catch (e) {
-        if (i > 60) throw e
-        await wait(250)
       }
+      await wait(250)
     }
   }
+  if (first) throw first.error
 }
 
 export async function rules(c: Ctx): Promise<void> {
@@ -345,6 +356,7 @@ export const inApp = (c: Ctx): Promise<void> => clean(async ({ same, check, unti
   const open = async (): Promise<Hub> => {
     const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: (ev) => void events.push(ev), engine: true })
     hub.buildRuntime = (s: AgentSession) => new Fake(s)
+    opened.push(() => hub.dispose())
     ;(hub.engine.runs as Runs).times.tick = 150
     await hub.start()
     return hub
