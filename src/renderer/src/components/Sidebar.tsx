@@ -472,7 +472,8 @@ function useStands(): AllStand {
 
 function ChatList() {
   const chats = useStore((s) => s.chats)
-  const chatId = useStore((s) => s.chatId)
+  // One place is marked as the one you are in: on Memory or Home that is not the chat you came from.
+  const chatId = useStore((s) => (isGlobalView(s.view) ? null : s.chatId))
   const members = useStore((s) => s.members)
   const folders = useStore((s) => s.folders)
   const setModal = useStore((s) => s.setModal)

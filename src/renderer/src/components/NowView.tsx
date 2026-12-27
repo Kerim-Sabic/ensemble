@@ -121,7 +121,7 @@ function ChatCard({ chat, accounts, leadId, want, only }: { chat: Chat; accounts
   }
 
   return (
-    <section data-chat-card={chat.id} className="flex min-w-0 flex-col rounded-[16px] bg-surface px-3.5 pt-3 pb-2.5 shadow-card">
+    <section data-chat-card={chat.id} className="flex min-w-0 flex-col rounded-[14px] bg-surface px-3.5 pt-3 pb-2.5 shadow-card">
       <header className="flex items-start gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
@@ -213,7 +213,7 @@ function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: nu
       type="button"
       data-found-row={chat.id}
       onClick={() => (want ? goWant(want) : void openChat(chat.id).then(() => useStore.getState().setView('chat')))}
-      className="group/row grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[10px] px-3 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]"
+      className="group/row grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[10px] px-2 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]"
     >
       <span className="min-w-0">
         <span className="flex min-w-0 items-baseline gap-2">
@@ -554,9 +554,9 @@ export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
                     ))}
                   </ul>
                 ) : (
-                  <p className="px-3 py-3 text-[12.5px] text-ink-3">No chat matches “{query.trim()}”.</p>
+                  <p className="px-2 py-3 text-[12.5px] text-ink-3">No chat matches “{query.trim()}”.</p>
                 )}
-                {hits.length > FOUND_MAX && <p className="px-3 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
+                {hits.length > FOUND_MAX && <p className="px-2 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
               </div>
             ) : quiet.length > 0 ? (
               <ul className="rounded-[14px] bg-surface p-1.5 shadow-card">

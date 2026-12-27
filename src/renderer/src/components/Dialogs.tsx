@@ -753,7 +753,7 @@ export function SettingsDialog() {
               <SRow label="Team lead" hint="Who you talk to. The lead plans and hands work to the others.">
                 <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
               </SRow>
-              <SRow wide={!!chatHere} label="Use idle accounts"
+              <SRow label="Use idle accounts" wide={!!chatHere}
                 hint="Gives work to accounts that are free, to save the lead’s allowance.">
                 <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
               </SRow>
