@@ -12,6 +12,9 @@ const data = join(os.tmpdir(), `ensemble-demo-${name}`)
 rmSync(data, { recursive: true, force: true })
 const shop = join(data, 'Projects', 'Hafen bakery')
 for (const d of [dir, shop]) mkdirSync(d, { recursive: true })
+// Made-up use of the last days, some of it with long output left out: the one line under Spend.
+const day = 86_400_000
+writeFileSync(join(data, 'usage.jsonl'), Array.from({ length: 12 }, (_, i) => JSON.stringify({ ts: Date.now() - (i + 1) * day / 3, chatId: 'made-up', chat: 'Oven timer', accountId: 'made-up', account: 'Main', provider: 'claude', model: 'claude-opus-5-6', taskId: `t${i}`, task: 'Oven timer', usage: { input: 0, cacheWrite: 90_000, cacheWrite1h: 90_000, cacheRead: 2_400_000, output: 14_000 }, ctx: { steps: 20, keptOut: 26_000, notReread: 520_000 } })).join('\n') + '\n')
 const js = (fn, ...args) => `return await (${fn})(${args.map((a) => JSON.stringify(a)).join(',')})`
 const start = async (shop) => {
   window.nap = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -61,6 +64,18 @@ const choose = async (shop, file) => {
 const run = async () => { btn(/^Run/, win()).click(); const r = await until(() => win().querySelector('[role=status]')); await nap(600); return typeof r === 'string' ? r : r.textContent }
 const home = async (shop) => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await nap(500); st().newChat?.(); st().setDraftCwd?.(shop); await until(() => document.querySelector('[data-button]')); await nap(1500); return document.querySelector('[data-part=buttons]')?.textContent || 'TIMED OUT waiting for Home' }
 const fromHome = async () => { document.querySelector('[data-button]').click(); await until(() => win()); await nap(600); return win().textContent.slice(0, 120) }
+const use = async () => {
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await nap(500)
+  btn(/^Mission control/).click()
+  const tab = await until(() => [...document.querySelectorAll('button,[role=radio],[role=tab]')].find((b) => b.textContent.trim() === 'Usage'))
+  if (typeof tab === 'string') return tab
+  tab.click()
+  const line = await until(() => document.querySelector('[data-part=saved]'))
+  if (typeof line !== 'string') line.scrollIntoView({ block: 'center' })
+  await nap(900)
+  return typeof line === 'string' ? line : line.textContent
+}
 const steps = [
   { size: [1280, 860], theme: 'light', wait: 1200 },
   { js: js(start, shop), shot: '1-offer.png' },
@@ -72,6 +87,8 @@ const steps = [
   { js: js(home, shop), shot: '6-home.png' },
   { js: js(fromHome), shot: '7-again.png' },
   { size: [900, 640], theme: 'dark', wait: 600, shot: '8-small-dark.png' },
+  { size: [1280, 860], theme: 'light', wait: 400 },
+  { js: js(use), shot: '9-saved.png' },
 ]
 const file = resolve(dir, 'steps.json')
 writeFileSync(file, JSON.stringify(steps))
