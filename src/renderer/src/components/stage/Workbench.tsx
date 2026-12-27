@@ -11,7 +11,7 @@ import { usePins } from '../result/engine'
 import { ResultView, type Says } from '../result/ResultView'
 import { takeStep } from '../thing/act'
 import { Sheet } from '../thing/ThingPicture'
-import { Crew, SafeToLeave, Start, useRequest, useSince } from './Growing'
+import { Crew, Drawing, SafeToLeave, Start, useRequest, useSince } from './Growing'
 import { useUnnamed, useWorking } from './opens'
 import { useStage } from './state'
 import { useTakenLine, useWaysOnStage } from '../ways/state'
@@ -101,6 +101,7 @@ function Plain({ thing, others, onOthers }: { thing: Thing; others: number; onOt
 export function Workbench({ chatId }: { chatId: string }) {
   const thing = useStore((s) => s.things[chatId]) || null
   const others = useStore((s) => s.results[chatId]?.shown.length || 0)
+  const draft = useStore((s) => s.results[chatId]?.draft)
   const want = usePins((s) => (s.want?.chatId === chatId ? s.want : null))
   const plain = !!thing && !thing.shownId
   // Over as soon as the engine says so; the window itself waits a moment longer, for the gap between two agents.
@@ -146,7 +147,7 @@ export function Workbench({ chatId }: { chatId: string }) {
 
   const ways = useWaysOnStage(chatId, over && thing?.shownId ? thing.at : 0)
   if (ways) return <WaysStage key={ways.item.id} chatId={chatId} item={ways.item} />
-  if (working && (!thing?.shownId || onTheWay) && (!key || other !== key) && !want) return <Start chatId={chatId} request={request} part={onTheWay ? thing : null} />
+  if (working && (!thing?.shownId || onTheWay) && (!key || other !== key) && !want) return draft ? <Drawing chatId={chatId} draft={draft} request={request} /> : <Start chatId={chatId} request={request} part={onTheWay ? thing : null} />
   if (plain && !working && other !== key) return <Plain key={key} thing={thing} others={others} onOthers={() => setOther(key)} />
   // Something else of the chat is looked at: the sentence is not about that one.
   const grows = !over

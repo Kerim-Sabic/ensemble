@@ -29,6 +29,8 @@ export interface Site {
   kept?: Map<string, string>
   /** As it was at a moment: the bytes of the files that were otherwise, by their place, lower case. Null: not there then. */
   then?: Map<string, () => Buffer | null>
+  /** The page is still being written: what is there of it, through `start`, and then the rest as it comes. */
+  draft?: (start: (html: string) => string) => ReadableStream<Uint8Array>
 }
 
 /** What a page is made of. Anything else in the folder is not the page's business. */
@@ -140,10 +142,14 @@ try{navigation.addEventListener('navigate',e=>{try{const u=new URL(e.destination
 document.currentScript.remove()})()</script>`.replace(/\n/g, '')
 
 /** Our script goes first in the page, after its doctype so the page keeps its layout mode (shared/page-start.ts). */
-export function withPrelude(html: string): string {
+export function withPrelude(html: string, more = ''): string {
   const { at } = pageStart(html)
-  return html.slice(0, at) + PRELUDE + html.slice(at)
+  return html.slice(0, at) + PRELUDE + more + html.slice(at)
 }
+
+// A page often brings its parts in with a script at its very end. While it is being written that script is not there yet,
+// and what waits for it would stay unseen: such parts are shown. The script leaves with the rest of the page.
+const GROWS = `<script>(()=>{const see=()=>{for(const e of document.querySelectorAll('body *'))if(getComputedStyle(e).opacity<0.05&&!e.getAnimations().length&&e.textContent.trim()){e.style.setProperty('opacity','1','important');e.style.setProperty('transform','none','important')}},t=setInterval(see,300);addEventListener('DOMContentLoaded',()=>clearInterval(t));document.currentScript.remove()})()</script>`
 
 const words = (status: number, text: string): Response =>
   new Response(`<!doctype html><meta charset="utf-8"><title>${text}</title><style>body{font:14px/1.5 system-ui,sans-serif;color:#6b7280;display:grid;place-items:center;height:100vh;margin:0}</style><p>${text}</p>`, {
@@ -192,6 +198,10 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
   if (req.method !== 'GET' && req.method !== 'HEAD') return words(405, 'Not available here')
   const parts = siteParts(u.pathname)
   if (!parts) return words(404, 'This is not part of the page')
+  if (site.draft && parts.join('/') === site.page) {
+    const headers = { ...HEADERS, 'Content-Type': TYPES.html, 'Content-Security-Policy': siteCsp(false), 'Connection-Allowlist': REACH }
+    return new Response(req.method === 'HEAD' ? null : site.draft((html) => withPrelude(html, GROWS)), { status: 200, headers })
+  }
   let past: Buffer | null = null
   const find = async (at: string[]): ReturnType<typeof locate> => {
     const was = site.then?.get(at.join('/').toLowerCase())

@@ -972,7 +972,7 @@ function registerIpc(): void {
     outboxSend: (presses: Parameters<typeof hub.outbox.send>[0]) => hub.outbox.send(presses),
     outboxDrop: (ids: string[]) => hub.outbox.drop(Array.isArray(ids) ? ids.map(String) : []),
     outboxAllow: (press: Parameters<typeof hub.outbox.allow>[0]) => hub.outbox.allow(press),
-    outboxForbid: (service: string, tool: string) => hub.outbox.forbid(String(service), String(tool)),
+    outboxForbid: (service: string, tool: string, accountId?: string, what?: string) => hub.outbox.forbid(String(service), String(tool), typeof accountId === 'string' ? accountId : undefined, typeof what === 'string' ? what : undefined),
     outboxClear: () => hub.outbox.clear(),
     keptList: (chatId?: string) => hub.kept.view(chatId ? String(chatId) : undefined),
     keptBack: (id: string) => hub.kept.putBack(String(id)),

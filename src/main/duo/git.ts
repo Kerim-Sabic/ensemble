@@ -4,11 +4,14 @@
 //     careful checkout, which stops rather than write over anything it did not expect.
 //   - the box: a bare repository of ours in the app's data. Every object we make or fetch lives here,
 //     and it reads the project's objects beside its own.
-// Nothing here runs a program of the project: hooks, file watchers and foreign transports are off.
+// Nothing here runs a program of the project: hooks, file watchers and foreign transports are off. Git goes to other
+// places over https and SSH only. A folder others can write to is never opened as a repository: see folder.ts.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { DUO_LIMITS, badPath, plainRemote, secretName, secretText, type ClashWhy, type LeftOut } from '@shared/duo'
+import { DUO_LIMITS, badPath, folderRemote, plainRemote, secretName, secretText, type ClashWhy, type LeftOut } from '@shared/duo'
+import { readJson, writeJson } from '../util'
+import { Folder, type Lying } from './folder'
 
 export interface GitRun {
   ok: boolean
@@ -26,7 +29,7 @@ interface Opts {
   asked?: boolean
 }
 
-const NEVER = ['core.hooksPath=/dev/null/none', 'core.fsmonitor=false', 'core.quotepath=false', 'core.longpaths=true', 'gc.auto=0', 'maintenance.auto=false', 'commit.gpgsign=false', 'protocol.ext.allow=never', 'protocol.git.allow=never', 'protocol.http.allow=never', 'submodule.recurse=false', 'fetch.recurseSubmodules=false', 'push.gpgSign=false', 'advice.detachedHead=false', 'merge.renames=false', 'diff.renames=false']
+const NEVER = ['core.hooksPath=/dev/null/none', 'core.fsmonitor=false', 'core.quotepath=false', 'core.longpaths=true', 'gc.auto=0', 'maintenance.auto=false', 'commit.gpgsign=false', 'protocol.allow=never', 'protocol.https.allow=always', 'protocol.ssh.allow=always', 'submodule.recurse=false', 'fetch.recurseSubmodules=false', 'push.gpgSign=false', 'advice.detachedHead=false', 'merge.renames=false', 'diff.renames=false']
 const FLAGS = NEVER.flatMap((c) => ['-c', c])
 
 function environment(o: Opts): NodeJS.ProcessEnv {
@@ -178,6 +181,9 @@ export interface Change {
 }
 const NONE = /^0+$/
 
+/** An answer in Git's shape where Git was not asked. */
+const said = (err = ''): GitRun => ({ ok: !err, code: err ? 1 : 0, out: Buffer.alloc(0), text: '', err })
+
 export class Box {
   readonly dir: string
   constructor(
@@ -187,7 +193,9 @@ export class Box {
     this.dir = path.join(home, 'box.git')
   }
 
+  format = 'sha1'
   async make(format = this.project?.format || 'sha1'): Promise<void> {
+    this.format = format
     if (fs.existsSync(path.join(this.dir, 'HEAD'))) return
     fs.mkdirSync(this.home, { recursive: true })
     // What `git init --bare` writes, without starting a program for it. HEAD last: with it, the box is whole.
@@ -222,12 +230,14 @@ export class Box {
     if (!fs.existsSync(this.index) && fs.existsSync(p.index)) fs.copyFileSync(p.index, this.index)
     const spec = p.prefix ? [`:(top,literal)${p.prefix}`] : [':(top)']
     // What is new here: keys and very large files are not even read into the box.
-    const [others, known, ignoredHere] = await Promise.all([
+    const [others, known, ignoredHere, ignoredNow] = await Promise.all([
       need(this.inside(['ls-files', '-z', '-o', '--exclude-standard', '--full-name', '--', ...spec]), 'Reading the project'),
       need(this.inside(['ls-files', '-z', '-c', '--full-name', '--', ...spec]), 'Reading the project'),
       this.inside(['ls-files', '-z', '-c', '-i', '--exclude-standard', '--full-name', '--', ':(top)']),
+      need(this.inside(['ls-files', '-z', '-o', '-i', '--exclude-standard', '--directory', '--full-name', '--', ':(top)']), 'Reading the project'),
     ])
     const fresh = zlist(others.text)
+    const stay = await this.held(fresh, zlist(ignoredNow.text))
     const out: string[] = []
     // Git on Windows walks through linked folders (junctions) as if they were the project's own. What is behind
     // one is not in the project: it is neither read nor taken for a change.
@@ -247,7 +257,7 @@ export class Box {
     }
     for (const f of fresh) {
       if (behind(f)) continue
-      let why: LeftOut['why'] | null = secretName(f) ? 'secret' : null
+      let why: LeftOut['why'] | null = secretName(f) ? 'secret' : stay.has(f) ? 'ignored' : null
       if (!why) {
         try {
           const st = fs.lstatSync(path.join(p.top, f))
@@ -273,6 +283,69 @@ export class Box {
       if (drop.length) await need(this.inside(['update-index', '-z', '--force-remove', '--stdin'], { input: drop.join('\0') }), 'Reading the project')
     }
     return { tree: (await need(this.inside(['write-tree']), 'Reading the project')).text.trim(), left }
+  }
+
+  // ----- what Git ignored here once -----
+
+  private get staysFile(): string {
+    return path.join(this.home, 'stays.json')
+  }
+  private stays(): { held: string[]; may: string[]; rules: string[] } {
+    const s = readJson<Partial<{ held: string[]; may: string[]; rules: string[] }> | null>(this.staysFile, null)
+    return { held: s?.held || [], may: s?.may || [], rules: s?.rules || [] }
+  }
+  /**
+   * Which of these new files stay here because Git ignored them when sharing began, or at any look since. A .gitignore
+   * is a file like any other: the other side can change it, and that must not send something the person kept to themselves.
+   */
+  private async held(fresh: string[], ignored: string[]): Promise<Set<string>> {
+    const s = this.stays()
+    const low = (f: string): string => f.toLowerCase()
+    const held = new Set(s.held)
+    const inHeld = (f: string): boolean => {
+      if (held.has(f)) return true
+      for (let i = f.indexOf('/'); i >= 0; i = f.indexOf('/', i + 1)) if (held.has(f.slice(0, i + 1))) return true
+      return false
+    }
+    const more = ignored.map(low).filter((f) => !inHeld(f))
+    if (more.length) {
+      for (const f of more) held.add(f)
+      writeJson(this.staysFile, { ...s, held: [...held] })
+    }
+    const out = new Set(fresh.filter((f) => inHeld(low(f))))
+    for (const [i, text] of s.rules.entries()) {
+      const file = path.join(this.home, `rules-${i}`)
+      fs.writeFileSync(file, text)
+      const hit = new Set(zlist((await need(this.inside(['ls-files', '-z', '-o', '-i', `--exclude-from=${file}`, '--full-name', '--', ':(top)']), 'Reading the project')).text))
+      for (const f of fresh) if (hit.has(f)) out.add(f)
+    }
+    for (const f of [...out]) if (s.may.includes(low(f))) out.delete(f)
+    // What the person put into the project's own Git is no secret of theirs any more.
+    if (out.size) for (const f of zlist((await git(this.project!.top, ['ls-files', '-z', '-c', '--full-name', '--', ':(top)'])).text)) out.delete(f)
+    return out
+  }
+  /** The person's yes for one file. */
+  letGo(file: string): void {
+    const s = this.stays()
+    writeJson(this.staysFile, { ...s, may: [...new Set([...s.may, file.toLowerCase()])] })
+  }
+  /** Before a piece changes what Git ignores: the rules as they were go on holding here, also for files that come later. */
+  async keepRules(tree: string): Promise<void> {
+    const files = zlist((await need(this.run(['ls-tree', '-r', '-z', '--name-only', '--full-tree', tree]), 'Reading a state')).text).filter((f) => /(^|\/)\.gitignore$/.test(f)).sort((a, b) => a.split('/').length - b.split('/').length)
+    const at = await this.entries(tree, files)
+    const lines: string[] = []
+    for (const f of files) {
+      const dir = f.slice(0, -'.gitignore'.length)
+      for (const l of ((await this.blob(at.get(f)!.oid, 1024 * 1024))?.toString('utf8') || '').split(/\r?\n/)) {
+        if (!l.trim() || l.startsWith('#')) continue
+        const [not, rule] = l.startsWith('!') ? ['!', l.slice(1)] : ['', l]
+        // A rule with a slash in it counts from its own folder, one without anywhere below it.
+        lines.push(!dir ? l : /\/(?=.*\S)/.test(rule.replace(/\/\s*$/, '')) ? `${not}/${dir}${rule.replace(/^\//, '')}` : `${not}/${dir}**/${rule}`)
+      }
+    }
+    const s = this.stays()
+    const text = `${lines.join('\n')}\n`
+    if (lines.length && !s.rules.includes(text)) writeJson(this.staysFile, { ...s, rules: [...s.rules, text].slice(-20) })
   }
 
   /** Puts `to` where `from` stands, in the person's folder. Git refuses the whole step when a file is not as `from` has it. */
@@ -439,7 +512,59 @@ export class Box {
   /** Everything of this space on the remote, into refs/in/ of the box. */
   fetch(url: string, space: string, env: Record<string, string>, asked = false): Promise<GitRun> {
     this.refs = null
+    if (folderRemote(url)) return this.fromFolder(new Folder(url, space))
     return this.run(['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--prune', '--refmap=', '--', url, `+refs/ensemble/${space}/*:refs/in/*`], { env, asked, timeout: 180_000 })
+  }
+  /** What lies in a shared folder, as if it had been fetched: read as bytes, and made into states in our own box. */
+  private async fromFolder(f: Folder): Promise<GitRun> {
+    if (!f.there) return said('no such file or directory')
+    try {
+      const had = await this.arrived()
+      for (const one of await f.read()) {
+        const now = await this.stateOf(f, one)
+        if (had.get(one.person) !== now) await this.run(['update-ref', `refs/in/${one.person}`, now])
+        had.delete(one.person)
+      }
+      for (const gone of had.keys()) await this.run(['update-ref', '-d', `refs/in/${gone}`])
+      this.refs = null
+      return said()
+    } catch (e) {
+      return said((e as Error).message)
+    }
+  }
+  private lay = new Map<string, string>()
+  private async stateOf(f: Folder, one: Lying): Promise<string> {
+    const rows = [`100644 blob ${await this.keep(one.record)}\trecord`]
+    for (const p of one.pieces) {
+      let oid = this.lay.get(p.mark)
+      if (!oid) {
+        const data = await f.piece(one.person, p.name)
+        if (!data) continue
+        this.lay.set(p.mark, (oid = await this.keep(data)))
+      }
+      rows.push(`100644 blob ${oid}\t${p.name}`)
+    }
+    return this.commit((await need(this.run(['mktree'], { input: `${rows.join('\n')}\n` }), 'Making a state')).text.trim())
+  }
+  private async toFolder(f: Folder, moves: { ref: string; to: string | null; was: string | null }[]): Promise<GitRun> {
+    if (!f.there) return said('no such file or directory')
+    try {
+      for (const m of moves) {
+        const person = m.ref.split('/').pop()!
+        const lies = await f.person(person)
+        if ((lies && (await this.stateOf(f, lies))) !== m.was) return said('stale info')
+        if (!m.to) {
+          await f.remove(person)
+          continue
+        }
+        const rows = zlist((await need(this.run(['ls-tree', '-z', m.to]), 'Reading a state')).text).map((r) => /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(r)!)
+        const here = new Set(lies?.pieces.map((p) => `${this.lay.get(p.mark)} ${p.name}`))
+        await f.write(person, rows.map(([, oid, name]) => ({ name, data: () => this.blob(oid), have: here.has(`${oid} ${name}`) })))
+      }
+      return said()
+    } catch (e) {
+      return said((e as Error).message)
+    }
   }
   private refs: Map<string, string> | null = null
   async arrived(): Promise<Map<string, string>> {
@@ -455,6 +580,7 @@ export class Box {
   }
   /** One write of our own ref (or its removal), only when it still is what we last saw there. */
   push(url: string, moves: { ref: string; to: string | null; was: string | null }[], env: Record<string, string>, asked = false): Promise<GitRun> {
+    if (folderRemote(url)) return this.toFolder(new Folder(url, moves[0].ref.split('/')[2]), moves)
     return this.run(['push', '-q', '--no-verify', '--porcelain', ...moves.map((m) => `--force-with-lease=${m.ref}:${m.was || ''}`), '--', url, ...moves.map((m) => `${m.to || ''}:${m.ref}`)], { env, asked, timeout: 300_000 })
   }
   /** A commit the other side stands on and this computer does not have yet. It is asked for by name, from the project's own remote. */
@@ -470,6 +596,10 @@ export class Box {
 /** Git's own words about a remote, turned into something a person can act on. */
 export function remoteTrouble(err: string, url: string): { why: 'offline' | 'denied' | 'missing' | 'refused' | 'other'; said: string } {
   const at = plainRemote(url).replace(/^https?:\/\//, '')
+  if (folderRemote(url)) {
+    if (/no such file/i.test(err)) return { why: 'offline', said: `The folder ${at} is not there on this computer right now. Ensemble keeps trying; what you do here is kept.` }
+    return { why: 'denied', said: `Nothing could be written or read in ${at}: ${err.trim().split('\n').pop()?.slice(0, 160)}` }
+  }
   if (/could not resolve|timed out|took too long|unable to access.*(connect|resolve|timed)|connection (was |refused|reset)|network is unreachable|could not connect|early EOF|unexpected disconnect|hung up/i.test(err) && !/permission denied|authentication failed|repository not found/i.test(err)) return { why: 'offline', said: `${at} cannot be reached right now. Ensemble keeps trying; what you do here is kept.` }
   if (/permission.*denied|authentication failed|could not read (username|password)|403|401|access denied|publickey|not allowed to|terminal prompts disabled|user interaction/i.test(err)) return { why: 'denied', said: `${at} did not let this computer in. Whoever owns the project there has to give you the right to write, and Git on this computer has to be signed in.` }
   if (/not found|does not appear to be a git repository|no such file|does not exist/i.test(err)) return { why: 'missing', said: `Nothing was found at ${at}. Either the project moved, or you were not given access to it there.` }

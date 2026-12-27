@@ -145,6 +145,15 @@ const ENHANCE_MIN = 12
 /** What Esc is for before the work: anything open over it. */
 const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]'
 
+/** One for the message box, wherever it is shown next: going to another view and back does not make a pasted text a typed one. */
+const boxWords = new Typed()
+const seenSlots = new Set<string>()
+/** A draft from before this start may have been pasted: nobody knows any more. One short line is the person's own, as always. */
+const fromBefore = (slot: string, text: string | undefined): void => {
+  if (text && !seenSlots.has(slot)) boxWords.add(text)
+  seenSlots.add(slot)
+}
+
 export function Composer() {
   began('Composer')
   rendered('Composer')
@@ -191,7 +200,7 @@ export function Composer() {
   const chatPace = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.pace ?? null)
   const chatDecides = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.youDecide)
   /** What in the box was typed, and what came from somewhere else: only their own words can say "you decide". */
-  const typed = useRef(new Typed())
+  const typed = useRef(boxWords)
   const speeds = useSpeeds()
   const storeUltra = useStore((s) => s.setUltra)
   const settings = useStore((s) => s.settings)
@@ -208,6 +217,7 @@ export function Composer() {
   const carry = useStore((s) => s.draftCarry)
   const slot = chatId || newSlot(draftCwd, windows)
   const [text, setText] = useState(() => drafts.load(slot, chatId ? undefined : draftCwd)?.text || '')
+  useEffect(() => fromBefore(slot, drafts.get(slot)?.text), [slot])
   const [attachments, setAttachments] = useState<Attachment[]>(() => drafts.get(slot)?.attachments || [])
   const [extras, setExtras] = useState<Extras>(() => drafts.get(slot)?.extras || NO_EXTRAS)
   // Ultra belongs to the chat and stays on until turned off. Before the chat exists, the draft keeps it.

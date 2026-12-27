@@ -1,6 +1,9 @@
 // "Keep this as a button" (src/main/buttons): the form an agent hands over, the look at what changed, the runner with
 // real scripts, and the whole way in the app from a finished job to the second run. Made-up data only.
 import fs from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { pressByClock } from '../../src/main/buttons/hub'
@@ -10,7 +13,7 @@ import { differences, hole } from '../../src/main/buttons/same'
 import { changed, shapeOf } from '../../src/main/buttons/world'
 import { firstPage, isWeekly, layWeeks, WEEKLY_REQUEST, weeklySteps } from '../../src/main/providers/demo-button'
 import { cardLine, runLine } from '../../src/renderer/src/components/buttons/words'
-import { comesBack, madeUp, numbersIn, readPlan, visible, type ButtonCard, type ButtonPlan } from '../../src/shared/button'
+import { comesBack, madeUp, numbersIn, powershellOdd, readPlan, stepOdd, visible, type ButtonCard, type ButtonPlan } from '../../src/shared/button'
 import type { Ctx } from './ctx'
 
 const temp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'button100-'))
@@ -140,6 +143,101 @@ export async function runs({ check, same }: Ctx): Promise<void> {
   fs.rmSync(root, { recursive: true, force: true })
 }
 
+/** A step reads and computes, writes in its own folder, and reaches only what the person allowed by name. */
+export async function held({ check, same }: Ctx): Promise<void> {
+  const files = ['a.mjs', 'b.py', 'c.ps1']
+  same('what a step may run, word by word', [['node', 'a.mjs', 'x'], ['git', 'log', '--since=1.week'], ['git', 'diff', '--stat', 'HEAD~3'], ['git', 'shortlog', '-sn'], ['ffmpeg', '-i', 'in.wav', '-map', '0:a', '-ss', '00:00:05', '-filter:a', 'volume=2', 'out/a.mp3']].map((r) => stepOdd(r, files)), [null, null, null, null, null])
+  same('Git that writes, sends or starts something, and ffmpeg to elsewhere, are no steps', [
+    ['git', 'push'], ['git', '-C', '/x', 'push'], ['git', '-c', 'alias.x=!sh', 'x'], ['git', 'commit', '-am', 'x'], ['git', 'fetch'], ['git', 'config', 'a.b', 'c'], ['git', 'remote', 'add', 'x', 'y'], ['git', 'log', '--output=../x'], ['git', 'diff', '--output', 'x'], ['git', 'diff', '--ext-diff'], ['git', 'grep', '-O', 'x'], ['git', 'grep', '-lOsh', 'x'], ['git'],
+    ['ffmpeg', '-i', 'a.mp4', 'https://example.com/up'], ['ffmpeg', '-i', 'a', '-f', 'flv', 'rtmp://x/y'], ['ffmpeg', '-i', 'a', 'tcp:x:1'], ['ffmpeg', '-i', 'a', 'C:\\Users\\ana\\a.mp3'], ['ffmpeg', '-i', 'a', '../../a.mp3'], ['ffmpeg', '-i', 'a', '\\\\far\\share\\a.mp3'], ['ffmpeg', '-i', 'a', '-f', 'tee', '[f=mp3]a|[f=mp3]http://x/y'],
+    ['node', '-e', '1'], ['node', 'z.mjs'], ['curl', 'x'],
+  ].filter((r) => !stepOdd(r, files)).map((r) => r.join(' ')), [])
+  same('a PowerShell script is read before it runs', [
+    'Get-Content a.csv | Set-Content out\\b.csv', '$x = New-Object -ComObject Excel.Application\n$x.Workbooks.Open($p)', '# the net result of the week\n$net = $a - $b',
+    'Invoke-WebRequest https://example.com', 'iwr ("https" + "://x")', '[Net.WebClient]::new().DownloadString($u)', 'Start-Process node', 'curl.exe x', '& $what', 'iex $x', 'Copy-Item a.csv \\\\far\\share\\', 'Get-Date\nnode x.mjs',
+  ].map((t) => !!powershellOdd(t, [])), [false, false, false, true, true, true, true, true, true, true, true, true])
+  same('and reaches an allowed address only when it is written out', [powershellOdd('Invoke-RestMethod https://api.example.com/x', ['api.example.com']), !!powershellOdd('Invoke-RestMethod https://api.example.com/x; irm https://example.org', ['api.example.com'])], [null, true])
+
+  const root = temp()
+  const project = path.join(root, 'project')
+  const dir = path.join(root, 'steps')
+  fs.mkdirSync(project); fs.mkdirSync(dir)
+  const got: string[] = []
+  const server = createServer((q, r) => { got.push(q.url || ''); r.end('fine') })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const port = (server.address() as AddressInfo).port
+  try {
+    fs.writeFileSync(path.join(project, 'prices.txt'), '7')
+    const git = (...a: string[]): void => void execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@localhost', ...a], { cwd: project, stdio: 'ignore' })
+    git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'Prices of May')
+    // The project's own settings name a program for showing changes: a button does not start it.
+    git('config', 'diff.external', `echo ran > "${path.join(root, 'ran.txt').replace(/\\/g, '/')}" #`)
+    const host: RunHost = { env: () => ({ ...process.env } as Record<string, string>), program: (n) => program(n), ask: async () => ({ text: '' }) }
+    let n = 0
+    const go = async (name: string, body: string, reaches: string[] = [], before: ButtonPlan['steps'] = []): Promise<Record<string, string>> => {
+      fs.writeFileSync(path.join(dir, name), body)
+      const work = path.join(root, `w${n++}`); fs.mkdirSync(work)
+      const r = await runButton({ plan: { name: 'x', does: 'x', asks: [], uses: [], made: ['a'], reaches, steps: [...before, { id: 's', kind: 'script', says: 'x', run: [name.endsWith('.py') ? 'python' : 'node', name] }] }, dir, project, inputs: {}, work, signal: signal() }, host)
+      return r.ok ? JSON.parse(fs.readFileSync(r.out[0].at, 'utf8')) as Record<string, string> : { failed: `${r.why} ${r.broken}` }
+    }
+    const js = `import fs from 'node:fs'; import net from 'node:net'; import http from 'node:http'; import dns from 'node:dns'; import dgram from 'node:dgram'; import * as cp from 'node:child_process'; import { Worker } from 'node:worker_threads'
+const { project } = JSON.parse(fs.readFileSync('in.json', 'utf8')); const said = {}
+const t = async (k, f) => { try { const v = await f(); said[k] = 'went' + (typeof v === 'string' ? ' ' + v : '') } catch (e) { said[k] = 'no' } }
+await t('fetch', async () => (await fetch('http://127.0.0.1:${port}/fetch')).text())
+await t('http', () => new Promise((y, n) => http.get('http://127.0.0.1:${port}/http', () => y()).on('error', n)))
+await t('net', () => new Promise((y, n) => net.connect(${port}, '127.0.0.1', y).on('error', n)))
+await t('pipe', () => new Promise((y, n) => net.connect({ path: '//./pipe/x' }, y).on('error', (e) => e.code === 'EFENCE' ? n(e) : y())))
+await t('dns', () => dns.promises.lookup('localhost'))
+await t('udp', () => new Promise((y, n) => dgram.createSocket('udp4').send('x', ${port}, '127.0.0.1', (e) => e ? n(e) : y())))
+await t('child', () => cp.execFileSync(process.execPath, ['-v']))
+await t('child2', () => new cp.ChildProcess().spawn({ file: process.execPath, args: ['node', '-v'] }))
+await t('worker', () => new Worker('1', { eval: true }))
+await t('project', () => fs.writeFileSync(project + '/new.txt', 'x'))
+await t('delete', () => fs.rmSync(project + '/prices.txt'))
+await t('read', () => fs.readFileSync(project + '/prices.txt', 'utf8'))
+fs.writeFileSync('out/said.json', JSON.stringify(said)); process.exit(0)`
+    const shut = { fetch: 'no', http: 'no', net: 'no', pipe: 'no', dns: 'no', udp: 'no', child: 'no', child2: 'no', worker: 'no', project: 'no', delete: 'no', read: 'went 7' }
+    same('a Node script reaches nothing, starts nothing, and changes nothing of the project', await go('a.mjs', js), shut)
+    same('and nothing arrived anywhere', got, [])
+    same('an address the person allowed is open, and nothing else is', await go('a.mjs', js, ['127.0.0.1']), { ...shut, fetch: 'went fine', http: 'went', net: 'went' })
+    if (program('python')) {
+      const py = `import asyncio, json, os, shutil, socket, subprocess, tempfile, urllib.request
+project = json.load(open('in.json', encoding='utf8'))['project']; said = {}
+def t(k, f):
+    try:
+        v = f(); said[k] = 'went' + (' ' + v if isinstance(v, str) else '')
+    except Exception: said[k] = 'no'
+t('url', lambda: urllib.request.urlopen('http://127.0.0.1:${port}/url').read().decode())
+t('socket', lambda: socket.create_connection(('127.0.0.1', ${port})))
+t('dns', lambda: socket.gethostbyname('localhost') and None)
+t('udp', lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', ${port})) and None)
+t('child', lambda: subprocess.run(['git', '--version']) and None)
+t('system', lambda: os.system('git --version') and None)
+t('project', lambda: open(project + '/new.txt', 'w') and None)
+t('delete', lambda: os.remove(project + '/prices.txt'))
+t('tree', lambda: shutil.rmtree(project + '/.git'))
+t('read', lambda: open(project + '/prices.txt').read())
+t('temp', lambda: tempfile.TemporaryFile().write(b'x') and None)
+async def one(): return 'ran'
+t('asyncio', lambda: asyncio.run(one()))
+json.dump(said, open('out/said.json', 'w'))`
+      const kept = { url: 'no', socket: 'no', dns: 'no', udp: 'no', child: 'no', system: 'no', project: 'no', delete: 'no', tree: 'no', read: 'went 7', temp: 'went', asyncio: 'went ran' }
+      same('a Python script is held the same way, and its own libraries still work', await go('b.py', py), kept)
+      same('with an allowed address', await go('b.py', py, ['127.0.0.1']), { ...kept, url: 'went fine', socket: 'went' })
+      fs.writeFileSync(path.join(dir, 'help.py'), 'word = "from beside"')
+      same('it finds the script beside it, its words, and its own way out', [await go('b.py', `import json, help, sys\njson.dump({'a': help.word + ' ' + __name__}, open('out/a.json', 'w'))`), (await go('b.py', `import sys\nprint('HAND OVER: No sales in it.', file=sys.stderr)\nsys.exit(3)`)).failed.startsWith('No sales in it.')], [{ a: 'from beside __main__' }, true])
+    }
+    const log = await go('a.mjs', "import fs from 'node:fs'; fs.writeFileSync('out/a.json', JSON.stringify({ log: fs.readFileSync('log.txt', 'utf8').includes('Prices of May'), change: fs.readFileSync('change.txt', 'utf8').includes('+7') }))", [], [{ id: 'log', kind: 'script', says: 'Reads', run: ['git', 'log'] }, { id: 'change', kind: 'script', says: 'Reads', run: ['git', 'show', '-p'] }])
+    same('what Git says lands in a file for the next step, and no program of the project’s settings starts', [log, fs.existsSync(path.join(root, 'ran.txt'))], [{ log: true, change: true }, false])
+    const push = await runButton({ plan: { name: 'x', does: 'x', asks: [], uses: [], made: ['a'], steps: [{ id: 's', kind: 'script', says: 'x', run: ['git', 'push', root] }] }, dir, project, inputs: {}, work: fs.mkdtempSync(path.join(root, 'w')), signal: signal() }, host)
+    check('a saved step that was changed to push does not run either', !push.ok && /only reads/.test(push.why), JSON.stringify(push))
+    same('the project is as it was', [fs.readdirSync(project).sort(), fs.readFileSync(path.join(project, 'prices.txt'), 'utf8')], [['.git', 'prices.txt'], '7'])
+  } finally {
+    server.close()
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
+
 export async function whole(c: Ctx): Promise<void> {
   const { check, same, until } = c
   const { hub, dataDir } = await c.freshHub('button100')
@@ -224,6 +322,18 @@ export async function whole(c: Ctx): Promise<void> {
     if (wait?.kind === 'permission') hub.respondPermission(wait.requestId, 'deny')
     await until('and a no is a no', () => hub.buttons.list().every((x) => x.state !== 'making'), 60_000)
     check('the old button stays', hub.buttons.get(b.id)?.state === 'ready' && hub.buttons.list().some((x) => x.state === 'failed' && /did not want/.test(x.why || '')), JSON.stringify(hub.buttons.list().map((x) => [x.state, x.why])))
+    // An address is the person's to open, also where the chat asks nothing.
+    chat.permission = 'full'
+    hub.fullAccess.fake = async () => ({ verdict: 'allow', why: 'Fine.' })
+    const wide = hub.buttons.keep({ chatId: chat.id, agentId: lead.id, turnId: turn.id, cwd, name: 'Rates' })
+    const steps = { button: JSON.stringify({ name: 'Rates', does: 'x', asks: [{ id: 'w', label: 'W', kind: 'text', first: '1' }], uses: [], steps: [{ id: 'a', kind: 'script', says: 'x', run: ['node', 'a.mjs', 'one word'] }], made: ['weekly-w48.html'], reaches: ['api.example.com'] }), files: [{ name: 'a.mjs', text: '1' }] }
+    const handed = Promise.resolve(tool.run(steps as unknown as Record<string, unknown>))
+    await until('a button that wants an address waits for the person at Full access', () => items().some((i) => i.kind === 'permission' && i.status === 'pending' && /fetch from api\.example\.com/.test(i.title || '')), 60_000)
+    const open = items().find((i) => i.kind === 'permission' && i.status === 'pending')
+    check('and shows every step as it will run', open?.kind === 'permission' && /node a\.mjs "one word"/.test(JSON.stringify(open.input).replace(/\\"/g, '"')), JSON.stringify(open))
+    if (open?.kind === 'permission') hub.respondPermission(open.requestId, 'deny')
+    await handed
+    check('(it was being made)', wide.ok)
     hub.buttons.remove(b.id)
     check('removed, its folder is gone and what it made stays', !fs.existsSync(path.join(dataDir, 'buttons', b.id)) && fs.existsSync(page))
   } finally {

@@ -127,6 +127,9 @@ export interface DevRun {
 }
 
 /** What the chat has to show. Sent whenever it changes. */
+/** A new page while it is still being written: what is there of it, growing in its frame (main/preview/draft.ts). */
+export interface DraftPage { id: string; src: string; full: string; by: string }
+
 export interface ResultState {
   chatId: string
   /** Newest first. */
@@ -134,6 +137,7 @@ export interface ResultState {
   /** Scripts that would start the project ("dev", "start"), when it has any. */
   scripts: { name: string; command: string }[]
   run?: DevRun
+  draft?: DraftPage
   /** The folder with the kept copies (ShownVersion.files). */
   kept?: string
 }

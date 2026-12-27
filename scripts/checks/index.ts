@@ -2,7 +2,7 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
-import { rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
+import { held as buttonHeld, rules as buttonRules, runs as buttonRuns, whole as buttonWhole } from './button100'
 import details10 from './details10'
 import codexsave100 from './codexsave100'
 import known100 from './known100'
@@ -26,7 +26,7 @@ import trace from './trace'
 import remote from './remote'
 import rooms from './rooms'
 import { duoApart, duoBeside, duoClashes, duoCutGiving, duoCutHalf, duoCutTaking, duoJoinCut, duoLine, duoPieces, duoTogether } from './duo10'
-import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoWithout, duoWords } from './duo10-attack'
+import { duoAttack, duoCodes, duoEnds, duoLinks, duoNames, duoRemoved, duoStays, duoWithout, duoWords } from './duo10-attack'
 import { duoOneLock, duoTray, duoTrayRestart } from './duo10-tray'
 import platform from './platform'
 import voice, { voiceModels } from './voice'
@@ -125,6 +125,7 @@ import effortui57 from './effortui57'
 import watches from './watches'
 import guard from './guard'
 import fullaccess from './fullaccess'
+import { attackButton, attackCommands, attackDuo, attackDuoIgnored, attackRights, attackTray } from './attack10-out'
 import safe10 from './safe10'
 import swift100 from './swift100'
 import safe10tools, { safe10chat } from './safe10-tools'
@@ -184,9 +185,12 @@ import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
 import proof100 from './proof100'
+import soon100 from './soon100'
 import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
+import { storage as attackStorage, time as attackTime } from './attack10-files'
+import { storage as keepsafeStorage, time as keepsafeTime } from './keepsafe10'
 import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
@@ -238,6 +242,7 @@ export const CHECKS: [string, Checks][] = [
   ['duo10 somebody removed', duoRemoved],
   ['duo10 leaving and ending', duoEnds],
   ['duo10 without a remote', duoWithout],
+  ['duo10 what stays here', duoStays],
   ['duo10 waits for the press', duoTray],
   ['duo10 waits over a restart', duoTrayRestart],
   ['duo10 one hand in the folder', duoOneLock],
@@ -318,6 +323,12 @@ export const CHECKS: [string, Checks][] = [
   ['safe10: nothing leaves and nothing is lost without the person knowing', safe10],
   ['safe10 tools: several changes at once and the tests named and a result that still holds', safe10tools],
   ['safe10 in the app: the tray and the new tools in a chat', safe10chat],
+  ['attack10 the tray', attackTray],
+  ['attack10 rights and own words', attackRights],
+  ['attack10 commands', attackCommands],
+  ['attack10 a saved button', attackButton],
+  ['attack10 two people', attackDuo],
+  ['attack10 what is ignored here', attackDuoIgnored],
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
@@ -421,6 +432,7 @@ export const CHECKS: [string, Checks][] = [
   ['undo90: what a whole request changed is taken back, byte for byte', undo90],
   ['button100: the form, the numbers, the offer and the words', buttonRules],
   ['button100: real scripts: a right result or a hand-over, never a wrong one', buttonRuns],
+  ['button100: a step reaches nothing, starts nothing and changes nothing of the project', buttonHeld],
   ['button100: from a finished job to the second run, by the clock, and what does not fit', buttonWhole],
   ['points100: a larger job is held to points that are proven', points100],
   ['repair100: a failed check repairs itself and done means proven', repair100],
@@ -471,6 +483,10 @@ export const CHECKS: [string, Checks][] = [
   ['storage10 own: the person’s files go one at a time and survive every interruption', storageOwn],
   ['storage10 tasks: only the rows that changed are written and a crash finds them all', tasks10],
   ['storage10 attack: ended in the middle or changed or linked or locked: nothing is lost', storageAttack],
+  ['attack10: the storage page never talks a person out of a file', attackStorage],
+  ['attack10: the line of time never costs what it promised to keep', attackTime],
+  ['keepsafe10: the storage page and the kept copies, the sisters of the ten', keepsafeStorage],
+  ['keepsafe10: a way back whose drive is away, and files from outside', keepsafeTime],
   ['first100: the first start asks one thing and ends with something real', first100],
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
@@ -480,4 +496,5 @@ export const CHECKS: [string, Checks][] = [
   ['folderask10 hostile: keys stay out and a document can order nobody about', folderHostile],
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
   ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
+  ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
 ]

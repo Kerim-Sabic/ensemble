@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import type { Account, Chat } from '@shared/types'
-import { DUO_LIMITS, cleanPath, namesOf, plainRemote, readDuoCode, remoteLabel, safeRemote, solveAsk, type DuoCalls, type DuoCode, type DuoInfo, type DuoLook, type PartState } from '@shared/duo'
+import { DUO_LIMITS, cleanPath, folderRemote, namesOf, plainRemote, readDuoCode, remoteLabel, solveAsk, webRemote, type DuoCalls, type DuoCode, type DuoInfo, type DuoLook, type PartState } from '@shared/duo'
 import { cleanName, cleanText, searchNotes, wrapIncoming, wrapNotes, type ChatShared } from '@shared/rooms'
 import { realPath } from '../guard'
 import type { TeamTool } from '../providers/types'
@@ -37,6 +37,8 @@ interface Arriving {
   me: string
   into?: string
   folder?: string
+  /** The shared folder as it is called on this computer, when a folder carries it. */
+  through?: string
   /** Where it is being copied to first, and where it goes when it is whole. */
   part?: string
   dest?: string
@@ -160,7 +162,10 @@ export class Duo {
       const { go, left: more } = await box.allowed(await box.changes(from, tree))
       const out = { name, files: go.length, leftOut: [...left, ...more].filter((l) => l.why !== 'link') }
       if (!r) return { ok: false, noRemote: true, why: 'This project has no place on the internet yet that you both reach (a Git remote, for example on GitHub). Give it one, choose a folder both of you can open, or share notes and messages over one network.', ...out }
-      if (!safeRemote(plainRemote(r.url)) || !safeRemote(plainRemote(r.push))) return { ok: false, noRemote: true, why: `Ensemble does not send anything to ${remoteLabel(r.url)}: it is not an address that is sealed on the way (https or SSH) or a folder.`, ...out }
+      if (!webRemote(plainRemote(r.url)) || !webRemote(plainRemote(r.push))) {
+        const folder = folderRemote(r.url) || /^[\\/]{2}/.test(r.url)
+        return { ok: false, noRemote: true, why: folder ? `This project’s Git remote is a folder (${remoteLabel(r.url)}). Whoever can write there could make Git start a program on your computer, so Ensemble runs no Git in it. Choose a folder both of you can open: the project goes there as closed files. Or give it a remote on GitHub, GitLab or over SSH.` : `Ensemble does not send anything to ${remoteLabel(r.url)}: it is not an address that is sealed on the way (https or SSH).`, ...out }
+      }
       return { ok: true, remote: remoteLabel(r.push), ...out }
     } finally {
       void clear(probe)
@@ -195,12 +200,18 @@ export class Duo {
     if (o.folder) {
       if (!path.isAbsolute(o.folder) || !fs.existsSync(o.folder)) throw new Error('That folder cannot be opened.')
       if (holds(realPath(p.top), realPath(o.folder))) throw new Error('Choose a folder outside the project, one you both can open.')
-      url = path.join(o.folder, `${name.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+/, '') || 'project'}.ensemble.git`)
-      if (!fs.existsSync(url) && !(await git(o.folder, ['init', '-q', '--bare', '--template=', `--object-format=${p.format}`, url])).ok) throw new Error('Nothing could be written in that folder.')
+      if (!folderRemote(o.folder)) throw new Error('Choose the folder by a drive letter (connect the network folder as a drive first), not as \\\\server\\share: opening such an address tells that computer who is signed in here.')
+      // Closed files only: nobody's Git runs in there (folder.ts).
+      url = path.join(o.folder, `${name.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+/, '') || 'project'}.ensemble`)
+      try {
+        fs.mkdirSync(url, { recursive: true })
+      } catch {
+        throw new Error('Nothing could be written in that folder.')
+      }
     } else {
       const r = p.remote
       if (!r) throw new Error((await this.look(chatId)).why)
-      if (!safeRemote(plainRemote(r.url)) || !safeRemote(plainRemote(r.push))) throw new Error((await this.look(chatId)).why)
+      if (!webRemote(plainRemote(r.url)) || !webRemote(plainRemote(r.push))) throw new Error((await this.look(chatId)).why)
       url = plainRemote(r.url)
     }
     const id = randomBytes(10).toString('hex')
@@ -233,7 +244,7 @@ export class Duo {
 
   // ----- coming in -----
 
-  async join(text: string, o: { me: string; agreed: boolean; into?: string; folder?: string }): Promise<DuoInfo> {
+  async join(text: string, o: { me: string; agreed: boolean; into?: string; folder?: string; through?: string }): Promise<DuoInfo> {
     const read = readDuoCode(text)
     if (!read.ok) throw new Error(read.reason)
     if (!o.agreed) throw new Error('Say yes first to what Ensemble puts on the remote.')
@@ -242,7 +253,7 @@ export class Duo {
     const had = this.spaces.get(read.code.p)
     if (had?.isHost) throw new Error('That is a project you share from this computer yourself.')
     if (had?.live) throw new Error('You are in this project already.')
-    return this.bringIn({ code: text, me: o.me, into: o.into, folder: o.folder }, true)
+    return this.bringIn({ code: text, me: o.me, into: o.into, folder: o.folder, through: o.through }, true)
   }
 
   private bringIn(a: Arriving, asked: boolean): Promise<DuoInfo> {
@@ -262,6 +273,14 @@ export class Duo {
     if (ssh) return [url, `https://${ssh[1]}/${ssh[2]}`]
     const web = /^https:\/\/(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)\/(.+)$/.exec(url)
     return web ? [url, `git@${web[1]}:${web[2]}`] : [url]
+  }
+
+  /** The shared folder on this computer: where the code says, or the one the person chose (it, or the folder it lies in). */
+  private carriedBy(code: DuoCode, through?: string): string {
+    if (!through) return code.u
+    if (!folderRemote(through)) throw new Error('Choose the shared folder by a drive letter, not as \\\\server\\share.')
+    const name = code.u.split(/[\\/]/).pop()!
+    return [through, path.join(through, name)].find((d) => fs.existsSync(path.join(d, code.p))) || through
   }
 
   private async arrive(code: DuoCode, a: Arriving, asked: boolean): Promise<DuoInfo> {
@@ -296,7 +315,8 @@ export class Duo {
     let url = ''
     let last = { why: 'other', said: '' }
     const env = project ? project.signIn : {}
-    for (const way of this.ways(code.u)) {
+    const carried = folderRemote(code.u) ? this.carriedBy(code, a.through) : ''
+    for (const way of carried ? [carried] : this.ways(code.u)) {
       let got = await box.fetch(way, code.p, env, asked)
       if (!got.ok && /object format|mismatched algorithms/i.test(got.err)) {
         await clear(box.dir)
@@ -310,7 +330,7 @@ export class Duo {
       const t = remoteTrouble(got.err, way)
       if (!last.said || t.why !== 'other') last = last.said && last.why === 'denied' ? last : t
     }
-    if (!url) return fail(last.said, last.why === 'offline')
+    if (!url) return fail(carried && last.why === 'offline' ? `Nothing was found at ${carried}. If the folder you share lies elsewhere on this computer, choose it there.` : last.said, last.why === 'offline')
     const there = await box.arrived()
     const oid = there.get(code.o)
     if (!oid) return fail('That project is not shared any more, or the code is for another place. Ask for the current one.')
@@ -319,6 +339,12 @@ export class Duo {
     if (got?.head.gone) return fail('That project is not being shared any more.')
     const host = got && got.head.e === code.e ? readBody<Body>(code.s, code.p, code.o, got.head.n, got.box, DUO_LIMITS.recordBytes) : null
     if (!got || !host?.space) return fail('That code is no longer valid. Ask for the current one.')
+    // The code's first piece says how this project's Git names things; a folder does not.
+    if (carried && host.pieces?.some((x) => String(x?.head).length === 64) && !project) {
+      await clear(box.dir)
+      await box.make('sha256')
+      await box.fetch(url, code.p, env, asked)
+    }
     this.cut?.('known')
     const name = cleanName(String(host.space.name), 80) || code.n
     // 2. The project itself: beside what is there, never into a folder that holds something.
@@ -339,8 +365,9 @@ export class Duo {
         writeJson(file, a)
         await clear(a.part)
         const branch = /^[A-Za-z0-9][\w./+-]*$/.test(host.space.branch || '') && !/\.\./.test(host.space.branch!) ? host.space.branch! : ''
-        const has = branch && (await git(home, ['ls-remote', '--exit-code', '--heads', '--', url, `refs/heads/${branch}`], { env, asked })).ok
-        const c = await git(into, ['clone', '-q', '--no-recurse-submodules', ...(has ? ['--branch', branch] : []), '--', url, a.part], { env, asked, timeout: 1_800_000 })
+        const has = !carried && branch && (await git(home, ['ls-remote', '--exit-code', '--heads', '--', url, `refs/heads/${branch}`], { env, asked })).ok
+        // Out of a folder the project comes as a finished piece; Git gets an empty place for it here.
+        const c = carried ? await git(into, ['init', '-q', '--template=', `--object-format=${box.format}`, '-b', branch || 'main', a.part]) : await git(into, ['clone', '-q', '--no-recurse-submodules', ...(has ? ['--branch', branch] : []), '--', url, a.part], { env, asked, timeout: 1_800_000 })
         if (!c.ok) {
           const t = remoteTrouble(c.err, url)
           return fail(t.said, t.why === 'offline')
@@ -360,12 +387,12 @@ export class Duo {
     // 3. The space here, with a chat of its own.
     const chatId = oldChat && this.host.chat(oldChat) ? oldChat : this.host.newChat(name, cwd)
     const here = await projectAt(cwd)
-    const own = !here?.remote
+    const own = !!carried || !here?.remote || !webRemote(plainRemote(here.remote.url))
     const saved = this.blank(code.p, { chatId, name, me: a.me, host: code.o, secret: code.s, epoch: code.e, url, own, folder: cwd })
     const s = new Space(home, saved, this.spaceHost(), this.tuning)
     s.box.project = here
     if (!here) return fail('The project could not be opened after it arrived.')
-    const r = here.remote
+    const r = carried ? null : here.remote
     saved.root = r ? await s.box.root(r.name) : null
     saved.mark = saved.root ? await s.box.treeOf(saved.root) : await s.box.empty()
     // What was said before this person came is theirs to ask about, not to be told all at once.
@@ -446,6 +473,16 @@ export class Duo {
       if (!v || !open.length) return 'There is nothing to work out in this piece.'
       this.host.deliver(chatId, `You asked for a version of "${v.title}" that keeps what both of you wanted.`, solveAsk(piece), 'Shared project')
       return 'Your lead is working it out. Nothing changes in your files until you take it.'
+    },
+    letGo: async (chatId, file) => {
+      const s = this.need(chatId)
+      await s.inTurn(async () => {
+        await s.ready()
+        if (s.info().leftOut.some((l) => l.path === file && l.why === 'ignored')) s.box.letGo(file)
+        await s.look()
+      })
+      s.soon()
+      return s.info()
     },
     part: async (chatId, p) => this.part(chatId, p),
     note: async (chatId, title, body) => this.note(chatId, { title, body }),

@@ -1849,7 +1849,7 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   outboxSend(presses: import('./outbox').OutPress[]): Promise<{ sent: number; not: number }>
   outboxDrop(ids: string[]): Promise<void>
   outboxAllow(press: import('./outbox').OutPress): Promise<boolean>
-  outboxForbid(service: string, tool: string): Promise<void>
+  outboxForbid(service: string, tool: string, accountId?: string, what?: string): Promise<void>
   outboxClear(): Promise<void>
   /** Copies of files outside a chat's folder, newest first. */
   keptList(chatId?: string): Promise<import('./safe').KeptCopy[]>

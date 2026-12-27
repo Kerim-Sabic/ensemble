@@ -16,9 +16,10 @@ import { DAY, engine, HOUR, link, MB, pass, picture, put, used, type Clocked, ty
 const GB = 1024 ** 3
 const yard = (name: string): string => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `ensemble-storage10-${name}-`)))
 const clear = (dir: string): void => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+const QUIET = 4 * DAY
 const start = (): Clocked => ({ wall: Date.now(), up: 5 * DAY })
 
-/** A drive of 100 MB with a data folder and one finished folder of the desk, seen and quiet for two hours. */
+/** A drive of 100 MB with a data folder and one finished folder of the desk, seen and quiet for longer than the three days it was promised. */
 async function tight(root: string, name: string, o: { bytes?: number; size?: number; more?: (dir: string) => void; over?: Parameters<typeof engine>[3]; quiet?: number } = {}) {
   const drive = path.join(root, name)
   const drives: Fake[] = [{ root: drive, size: o.size ?? 100 * MB }]
@@ -30,7 +31,7 @@ async function tight(root: string, name: string, o: { bytes?: number; size?: num
   put(p.dir, 'frames/one.bin', o.bytes ?? 40 * MB)
   o.more?.(p.dir)
   await e.s.tick()
-  pass(clock, o.quiet ?? 2 * HOUR)
+  pass(clock, o.quiet ?? QUIET)
   return { ...e, drive, drives, clock, data, dir: p.dir }
 }
 
@@ -86,9 +87,9 @@ export async function room(c: Ctx): Promise<void> {
       same('four jobs at once and room for two: two go on, two are told', [all.filter((r) => r.ok).length, all.filter((r) => !r.ok).length], [2, 2])
       await t.s.dispose()
     }
-    for (const [what, over] of [['its task is at work', { owner: () => 'working' as const }], ['somebody works in it', {}], ['it was quiet for only half an hour', {}], ['its chat is open and was quiet for two hours', { owner: () => 'open' as const }]] as const) {
+    for (const [what, over] of [['its task is at work', { owner: () => 'working' as const }], ['somebody works in it', {}], ['it was quiet for only two of its three days', {}], ['its chat is open and it was quiet for two days', { owner: () => 'open' as const }]] as const) {
       const uses: { dir: string; why: string }[] = []
-      const t = await tight(root, what.replace(/\W/g, ''), { over: { ...over, uses: () => uses }, quiet: what.includes('half') ? HOUR / 2 : undefined })
+      const t = await tight(root, what.replace(/\W/g, ''), { over: { ...over, uses: () => uses }, quiet: what.includes('quiet') ? 2 * DAY : undefined })
       if (what.startsWith('somebody')) uses.push({ dir: path.join(t.dir, 'frames'), why: 'the chat “Poster”' })
       put(t.drive, 'others/film.bin', 50 * MB)
       const r = await t.s.room({ at: t.drive, bytes: 30 * MB, what: 'the render' })
@@ -358,8 +359,8 @@ export async function attack(c: Ctx): Promise<void> {
         const at = path.join(path.dirname(t.dir), 'about.json')
         fs.writeFileSync(at, JSON.stringify({ ...JSON.parse(fs.readFileSync(at, 'utf8')), owner: 'somebody' }))
       }, /does not say/),
-      await keeps('the clock set a year ahead', 'ahead', (t) => { t.clock.up -= 2 * HOUR - 60_000; t.clock.wall += 365 * DAY }),
-      await keeps('the clock set back', 'behind', (t) => { t.clock.up -= 2 * HOUR - 60_000; t.clock.wall -= 365 * DAY }),
+      await keeps('the clock set a year ahead', 'ahead', (t) => { t.clock.up -= QUIET - 60_000; t.clock.wall += 365 * DAY }),
+      await keeps('the clock set back', 'behind', (t) => { t.clock.up -= QUIET - 60_000; t.clock.wall -= 365 * DAY }),
     ]
     if (process.platform === 'win32') {
       let fd = -1
@@ -486,7 +487,7 @@ export async function inApp(c: Ctx): Promise<void> {
     if (!old.ok) throw new Error(old.why)
     put(old.dir, 'out.bin', 40 * MB)
     await hub.storage.tick()
-    pass(clock, 2 * HOUR)
+    pass(clock, QUIET)
     size = nearUsed() + 12 * MB
 
     const lead = hub.accounts.accounts.find((a) => a.enabled && !a.spawned)!
@@ -518,6 +519,7 @@ export async function inApp(c: Ctx): Promise<void> {
     check('with no room anywhere the task is done in the project folder, and it is said why', t3.status === 'done' && !t3.worktree && /works in the project folder: Only \d+ MB is free on .* needs about 26 MB, so it was not made\.$/.test(notices()[2] || ''), JSON.stringify([t3.status, t3.worktree, notices()]))
   } finally {
     await hub.dispose()
-    clear(root)
+    // The picture after the last task may still be looking through the project: git has the folder open for a moment.
+    await c.until('the project folder is let go', () => { try { clear(root) } catch { /* not yet */ } return !fs.existsSync(root) }, 10_000)
   }
 }

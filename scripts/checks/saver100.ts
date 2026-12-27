@@ -125,7 +125,11 @@ export async function outside({ check, same }: Ctx): Promise<void> {
   same('on a full drive nothing is written, and so nothing is shortened', outsideOf('Bash', { command: 'pnpm build' }, bash, full.keepFor('c', 'a')), null)
   same('the budget can delete one', [budget?.id, await budget?.drop('c/a/x.txt')], ['outside', true])
   same('nothing recent is tidied away', await store.tidyUp(), 0)
-  same('a clock that jumps a year ahead takes at most half', await store.tidyUp(Date.now() + 365 * 86_400_000), 1)
+  const [year, up] = [365 * 86_400_000, os.uptime() * 1000]
+  same('a clock that jumps a year ahead takes nothing', await store.tidyUp(Date.now() + year, undefined, up), 0)
+  same('nor does a full folder take what is promised to stay three days', await store.tidyUp(Date.now(), 1, up + 2 * 86_400_000), 0)
+  const all = (await store.list()).length
+  same('after a week that surely passed all of it goes', await store.tidyUp(Date.now(), undefined, up + 8 * 86_400_000), all)
   await store.forget('c1')
   same('a deleted chat takes its texts with it', (await store.list()).length, 0)
   check('and nothing outside the folder', fs.existsSync(big))

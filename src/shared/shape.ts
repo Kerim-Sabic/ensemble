@@ -3,7 +3,7 @@
 // for nothing. The default is one. Every further agent costs a brief, a start from nothing and a report, so a second
 // one has to pay: a part with files of its own, worth more than about ten minutes, on a computer that has room.
 import { coupling, listedParts, requirements } from './outcome-fit'
-import { taskProfile, type TaskProfile, type TaskRoute } from './taskfit'
+import { harmless, taskProfile, type TaskProfile, type TaskRoute } from './taskfit'
 
 export type ShapeKind = 'alone' | 'checked' | 'split'
 export interface ShapePart {
@@ -179,7 +179,7 @@ export function shapeOf(text: string, facts: ShapeFacts = { room: 6 }, read?: Ta
       return { kind: 'split', atOnce: n, parts: order, why: `${COUNT[n] ?? n} can work side by side: ${how}.` }
     }
   }
-  const costly = COSTLY.find((c) => c.re.test(said))
+  const costly = harmless(said) ? undefined : COSTLY.find((c) => c.re.test(said))
   const small = p.size === 'small' && TINY.test(said)
   const prose = p.kind === 'writing' && PROSE.test(said)
   if (costly && !small && !prose) return { kind: 'checked', atOnce: 1, parts: [], why: `One at work, and one who checks it afterwards: ${costly.plain}.` }

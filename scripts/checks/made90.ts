@@ -1,5 +1,6 @@
 // What an answer made: which version belongs to which stretch of work, the card under the answer, and the small
 // pictures kept of each version. No window here: the side that draws is handed in.
+import { toolText } from '../../src/main/providers/types'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -89,7 +90,7 @@ const made90: Checks = async (c) => {
     const put = (f: string, s: string): void => fs.writeFileSync(path.join(work, f), s)
     put('look.html', '<title>Look</title><p>1</p>')
     put('blank.html', '<title>Blank</title>')
-    const say = (p: string): Promise<string> => r.show('c1', 'Ada', { title: p, path: p })
+    const say = async (p: string): Promise<string> => toolText(await r.show('c1', 'Ada', { title: p, path: p }))
     await Promise.all([say('look.html'), say('blank.html')])
     const lookOf = async (p: string): Promise<ShownVersion[]> => (await r.state('c1')).shown.find((s) => s.path === p)?.versions || []
     for (let i = 0; i < 60 && !(await lookOf('look.html')).at(-1)?.look; i++) await c.pause(100)

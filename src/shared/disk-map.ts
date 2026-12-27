@@ -1,6 +1,7 @@
 /** What fills the drives, for the window: a handful of piles in plain words, never a tree of folders. */
 
 import type { Level } from './storage'
+import { sizeWords } from './work-copies'
 
 /** Who may decide. `ours`: Ensemble itself. `again`: a program can make it again. `yours`: only the person. `rest`: nothing to win here. */
 export type PileClass = 'ours' | 'again' | 'yours' | 'rest'
@@ -17,6 +18,10 @@ export interface Piece {
   twin?: string
   /** Offered for the recycle bin or another drive. */
   offer?: boolean
+  /** A folder: it can go into the bin, not to another drive. */
+  folder?: boolean
+  /** Why it is still there. */
+  stays?: string
 }
 
 export interface Pile {
@@ -54,7 +59,13 @@ export interface DiskView {
 }
 
 /** The one line outside Settings, while a drive is short. */
-export interface StorageLine { name: string; free: number; level: Level; win: number }
+export interface StorageLine { name: string; free: number; level: Level; win: number; /** The largest folder that stays only because its days are not over, and how many more there are. */ kept?: { name: string; bytes: number; days: number; others: number } }
+
+export const keptFor = (days: number): string => `Kept for ${days === 1 ? 'one more day' : `${days} more days`}, as promised`
+export function lineWords(v: StorageLine): string {
+  const k = v.kept
+  return `${sizeWords(v.free)} left on ${v.name}${v.win ? `, ${sizeWords(v.win)} can be won` : ''}${k ? `. “${k.name}” (${sizeWords(k.bytes)})${k.others ? ` and ${k.others} more are` : ' is'} kept for ${k.days === 1 ? 'one more day' : `${k.days} more days`}.` : ''}`
+}
 
 /** What can be won with one press each. */
 export const winnable = (v: Pick<DiskView, 'piles'>): number => v.piles.filter((p) => p.clean && !p.clean.waits).reduce((n, p) => n + p.bytes, 0)
