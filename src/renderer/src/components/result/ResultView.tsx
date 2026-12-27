@@ -18,7 +18,17 @@ import './result.css'
 
 const SIZE_KEY = 'ensemble.result.size'
 
-export function ResultView({ chatId, onShows }: { chatId: string; /** Which thing is on show, when that changes. */ onShows?(id: string): void }) {
+/** What the thing on show has to say for a moment. `came`: only that a new version is there. */
+export type Says = { text: string; id: number; came?: true } | null
+
+export function ResultView({ chatId, onShows, heard, onSays }: {
+  chatId: string
+  /** Which thing is on show, when that changes. */
+  onShows?(id: string): void
+  /** The head over it says what it has to say; else its own bar does. */
+  heard?: boolean
+  onSays?(says: Says): void
+}) {
   const [result, setResult] = useState<ResultState | null>(null)
   const [wanted, setWanted] = useState<string | null>(null)
   const [size, setSize] = useState<SizeKey>(() => {
@@ -35,7 +45,7 @@ export function ResultView({ chatId, onShows }: { chatId: string; /** Which thin
   const [open, setOpen] = useState<OpenPreview | { error: string } | null>(null)
   const [nonce, setNonce] = useState(0)
   const [again, setAgain] = useState(0)
-  const [line, setLine] = useState<{ text: string; id: number } | null>(null)
+  const [line, setLine] = useState<Says>(null)
   const [chip, setChip] = useState<{ text: string; shownId: string; other: boolean } | null>(null)
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const [stageRef, stage] = useArea()
@@ -49,6 +59,7 @@ export function ResultView({ chatId, onShows }: { chatId: string; /** Which thin
   const current = result ? pick(result.shown, wanted) : null
   const showing = current?.id || ''
   useEffect(() => onShows?.(showing), [showing, onShows])
+  useEffect(() => onSays?.(line), [line, onSays])
   // The thing as it was: at the moment on show, or while B is held at the last one it was different.
   const then = useThen(chatId, current, moment, peek)
   const old = !!moment
@@ -70,7 +81,7 @@ export function ResultView({ chatId, onShows }: { chatId: string; /** Which thin
       if (what.other) { setWanted(null); setPointing(false); setNow() }
       s.id = what.shownId
       s.version = r.shown.find((x) => x.id === what.shownId)?.version || s.version
-      setLine({ text: what.line, id: Date.now() })
+      setLine({ text: what.line, id: Date.now(), came: true })
     } else if (what.kind === 'wait') {
       // Nothing is swapped while the person is pointing: what they look at stays, and the newer one waits.
       if (what.other) setWanted((w) => w || s.id)
@@ -192,7 +203,7 @@ export function ResultView({ chatId, onShows }: { chatId: string; /** Which thin
     <div ref={rootRef} className="rv flex h-full min-h-0 min-w-0 flex-col" data-chat={chatId} data-rv>
       {current && result && (
         <Bar
-          result={result} current={current} old={old} size={size} scale={pageish(current) ? f.scale : 1} page={page}
+          result={result} current={current} said={heard ? '' : line?.text || ''} old={old} size={size} scale={pageish(current) ? f.scale : 1} page={page}
           pointing={pointing} narrow={narrow} tiny={tiny}
           onPick={(id) => { setWanted(id); setChip(null); setPointing(false) }}
           onSize={setSize}
@@ -230,12 +241,12 @@ export function ResultView({ chatId, onShows }: { chatId: string; /** Which thin
           ) : then && !then.thing?.same ? <FileThen chatId={chatId} shown={current} then={then} beside={beside} stage={stage} />
           : <FileStage chatId={chatId} shown={current} />}
 
-        {line && (
+        {line && !current && (
           <div key={line.id} role="status" className="rv-line pointer-events-none absolute top-3 left-1/2 z-40 -translate-x-1/2 max-w-[calc(100%-24px)] truncate rounded-full bg-ink px-3 py-1 text-[12px] font-medium text-inverse shadow-float" data-rv-line>
             {line.text}
           </div>
         )}
-        {chip && !line && (
+        {chip && (
           <div className="rv-line absolute top-3 left-1/2 z-40 -translate-x-1/2 flex h-7 max-w-[calc(100%-24px)] items-center rounded-full bg-raised pr-1 pl-1 shadow-float" data-rv-chip>
             <button onClick={acceptChip} className="rv-focus flex h-6 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] font-medium text-ink hover:bg-hover">
               <span className="size-1.5 shrink-0 rounded-full bg-[var(--rv-mark)]" />
