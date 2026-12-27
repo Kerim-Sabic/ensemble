@@ -1,6 +1,6 @@
-import { taskProfile } from '@shared/taskfit'
-import { craftNote, craftOf, type CraftKind } from '@shared/craft'
-import { autoNote } from '@main/prompts'
+import { taskProfile } from '../../src/shared/taskfit'
+import { craftNote, craftOf, type CraftKind } from '../../src/shared/craft'
+import { autoNote } from '../../src/main/prompts'
 import type { Checks } from './harness'
 
 /**
@@ -21,13 +21,13 @@ const ASKED: [string, string | undefined][] = [
 
 export async function better100(c: Checks): Promise<void> {
   const wrong = ASKED.map(([t, w]) => [t, w, craftOf(t, taskProfile(t))]).filter(([, w, g]) => w !== g)
-  c.ok(`the kind of thing asked for is read right in ${ASKED.length} requests, half of them none`, !wrong.length, wrong)
+  c.check(`the kind of thing asked for is read right in ${ASKED.length} requests, half of them none`, !wrong.length, wrong)
   const kinds: CraftKind[] = ['page', 'deck', 'paper', 'report', 'letter', 'tool', 'plan', 'advice']
-  c.ok('every guide is short', kinds.every((k) => craftNote(k).length < 1_800), kinds.map((k) => [k, craftNote(k).length]))
+  c.check('every guide is short', kinds.every((k) => craftNote(k).length < 1_800), kinds.map((k) => [k, craftNote(k).length]))
   const text = 'Can you make me a website for my dog salon?', p = taskProfile(text), ctx = { team: true, spawn: true, vault: null, browser: true, craft: craftOf(text, p) }
   const first = autoNote(p, { ...ctx, told: new Set() }), again = autoNote(p, { ...ctx, told: new Set(['craft:page']) })
-  c.ok('the first page of a conversation brings the guide, ahead of the words and behind them in rank', first.method === 'craft:page' && first.note.includes(craftNote('page')) && /What the person wrote comes before/.test(first.note), first)
-  c.ok('the second one does not bring it again', !again.note.includes(craftNote('page')) && again.method !== 'craft:page', again)
+  c.check('the first page of a conversation brings the guide, ahead of the words and behind them in rank', first.method === 'craft:page' && first.note.includes(craftNote('page')) && /What the person wrote comes before/.test(first.note), first)
+  c.check('the second one does not bring it again', !again.note.includes(craftNote('page')) && again.method !== 'craft:page', again)
   const code = taskProfile('Add tags to the notes API and update the README')
-  c.ok('work on code gets the software method as before', !/one a person keeps/.test(autoNote(code, { ...ctx, craft: craftOf('Add tags to the notes API and update the README', code), told: new Set() }).note))
+  c.check('work on code gets the software method as before', !/one a person keeps/.test(autoNote(code, { ...ctx, craft: craftOf('Add tags to the notes API and update the README', code), told: new Set() }).note))
 }
