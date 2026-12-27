@@ -435,7 +435,9 @@ export class ClaudeRuntime implements AgentRuntime {
       includePartialMessages: true,
       permissionMode: MODE[this.level],
       allowDangerouslySkipPermissions: this.level === 'full',
-      systemPrompt: { type: 'preset', preset: 'claude_code', ...(o.briefing ? { append: o.briefing } : {}) },
+      // The folder, its notes and its git state come with the first message instead: a system prompt that names them is another one
+      // in every folder, and all of it, the briefing included, is then written anew where it could be read again for a fortieth.
+      systemPrompt: { type: 'preset', preset: 'claude_code', excludeDynamicSections: true, ...(o.briefing ? { append: o.briefing } : {}) },
       thinking: { type: 'adaptive', display: 'summarized' },
       enableFileCheckpointing: true,
       promptSuggestions: !!o.suggestions,

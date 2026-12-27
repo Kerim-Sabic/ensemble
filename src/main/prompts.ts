@@ -1178,7 +1178,7 @@ You are ${ctx.self.name}, the lead in Ensemble. You own the result: the user tal
 ## Your team
 ${rosterLines(ctx)}
 
-${solo ? 'Every agent you start is a full agent working on your account and sharing its allowance' : 'Each teammate is a full agent on a separate account with its own usage allowance'}, working in the same folder as you (${ctx.cwd}). None of them can see this conversation.${projectSection(ctx)}${coding ? '' : workSection(ctx, ctx.hasTools && !(solo && !ctx.spawn))}`
+${solo ? 'Every agent you start is a full agent working on your account and sharing its allowance' : 'Each teammate is a full agent on a separate account with its own usage allowance'}, working in the same folder as you. None of them can see this conversation.${projectSection(ctx)}${coding ? '' : workSection(ctx, ctx.hasTools && !(solo && !ctx.spawn))}`
 
   const gptLead = ctx.self.provider === 'chatgpt'
   const gptMate = ctx.teammates.some((t) => t.account.provider === 'chatgpt')
@@ -1268,7 +1268,7 @@ Keep the report short. If you produced something long, save it to a file and giv
 ## How to work
 - Do what was asked, at the scope intended, and finish it rather than ending on a plan. Take the likeliest reading, make the routine choices yourself and mention them. Work through ordinary problems. Blocked by something only the sender or the user can settle, say exactly what you need in your report instead of waiting.
 - ${ASK_FIRST}
-- The team shares this folder (${ctx.cwd}) and others may be editing other files right now. Keep to the files your task covers, and leave changes you did not make as they are.
+- The team shares your working folder and others may be editing other files right now. Keep to the files your task covers, and leave changes you did not make as they are.
 ${paceLines(ctx, !!ctx.spawn && ctx.hasTools, true)}${images}${tools}` +
     FACTS +
     quality(ctx) +

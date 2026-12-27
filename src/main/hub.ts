@@ -222,6 +222,7 @@ import { betterFresh, HubSaver } from './saver'
 import { Buttons } from './buttons'
 import { buttonsHost, pressByClock } from './buttons/hub'
 import { noteSections, type NotesInput } from './saver/notes'
+import { askCopy, keptSince, KeepWarm, LARGE as LARGE_REST } from './saver/warm'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
 import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
@@ -1281,6 +1282,7 @@ export class Hub implements SessionHost {
     this.storage.start()
     void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
+    if (!this.host.demo && !process.env.ENSEMBLE_NO_SAVER) this.warm.start()
     if (!this.host.demo) this.resources.start(() => [...this.sessions.values()].some((x) => x.busy))
     if (this.host.trial && this.host.demo) await this.setUpTrial()
     // The demo team's memory has receipts to show (the trial, or a screenshot run that asks for it).
@@ -9161,6 +9163,25 @@ ${task.brief}`.slice(0, 3000)
     return !!chat.sessions[a.id]?.providerSessionId
   }
 
+  /** Large Claude conversations at rest are kept at hand, so that the next message need not write them anew (src/main/saver/warm.ts). */
+  private readonly warm = new KeepWarm({
+    resting: () => [...this.sessions.values()].flatMap((s) => (this.mayRest(s) ? [{ key: s.key, last: keptSince(s.items), tokens: s.state.context?.used || 0 }] : [])).filter((r) => r.last),
+    ask: async (key) => {
+      const s = this.sessions.get(key)
+      return s ? askCopy(s.chat, s.account, (chat, of, host) => this.sideRuntime(chat, of, host, true, `warm:${key}`), (ev, model) => this.sideUsed(s.chat, s.account, ev, model, true)) : null
+    },
+  })
+
+  private mayRest(s: AgentSession): boolean {
+    const a = s.account
+    if (a.provider !== 'claude' || s.busy || s.state.queued || (s.state.context?.used || 0) < LARGE_REST || !this.chats.has(s.chat.id) || a.spawned?.gone || !this.mayCopy(s.chat, a)) return false
+    // Another model was chosen since: it knows nothing of what is kept, and would write it all anew.
+    if (a.model && this.convChosen.get(s.key) !== a.model) return false
+    const base = this.accounts.baseId(a.id)
+    // Running low, the allowance is for the work.
+    return this.accounts.isReady(base) && !this.accounts.limitedUntil(base) && this.accounts.supply(base).state === 'ok'
+  }
+
   private readonly asides = new Asides({
     runtime: (chat, of, host, key) => this.sideRuntime(chat, of, host, true, key),
     closed: (key) => this.toolServer.unregister(key),
@@ -10970,6 +10991,7 @@ ${task.brief}`.slice(0, 3000)
     this.side.dispose()
     this.dropAsks()
     this.asides.dispose()
+    this.warm.stop()
     this.away.dispose()
     this.spare.drop()
     for (const s of this.sessions.values()) {
