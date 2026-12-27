@@ -8,6 +8,8 @@
 //
 // NOT A WALL: a compiled program, or a script that builds its words in ways not read here, is not seen. The app says so.
 
+import { BUILT_IN, RUNS_IT, bareHost, gitConfig, hooksOf, makeLines, webArgs } from './reach-read'
+
 export type ReachKind = 'outside' | 'whole' | 'disk' | 'system' | 'programs' | 'history' | 'service' | 'public' | 'sends' | 'hidden'
 
 export interface Reach {
@@ -61,6 +63,10 @@ interface Cmd {
   piped: boolean
   /** Files it writes to with > or >>. */
   writes: string[]
+  /** Files it is given with <, and those the commands before it in the same pipe read. */
+  reads?: string[]
+  /** What stands in the command before it in the pipe, when that one is not known to give files on. */
+  near?: string[]
   shell: Shell
 }
 interface World extends ReachFacts {
@@ -70,6 +76,14 @@ interface World extends ReachFacts {
   found: Reach[]
   /** Read on another computer: its paths are not ours. */
   host?: string
+  /** What earlier commands of this line wrote to files, by place. Shared by everything read for one line. */
+  files: Map<string, string>
+  /** Files that hold what was in others: a copy, a pack, a coded form. */
+  holds: Map<string, string[]>
+  /** What a substitution read, by the sign that stands for it. */
+  seen: Map<string, string[]>
+  /** Short names this line gave to commands. */
+  short: Map<string, string>
 }
 
 const lookUp = (w: World, name: string): string => {
@@ -103,8 +117,36 @@ function substituted(inner: string, w: World, shell: Shell): string {
   const names = /^\s*(?:cygpath|realpath|readlink|wslpath)\b/.test(inner) ? list[0]?.words.slice(1).filter((x) => !x.startsWith('-')) : null
   if (names?.length === 1) return names[0]
   if (/^\s*mktemp\b/.test(inner)) return `${w.temp?.[0] || '/tmp'}/made`
-  return said(list) ?? UNKNOWN
+  return said(list) ?? shows(list, w)
 }
+
+/** Commands that give a file on as it is, or coded so that it can be read again. A part picked out of it is something else. */
+const WHOLE = /^(cat|type|get-content|gc|base64|base32|xxd|od|hexdump|gzip|bzip2|xz|zstd|openssl|head|tail|tac|rev|tar|zip|bat|more|less|jq|uuencode|certutil)$/
+/** The files a chain of commands gives on, whole. "env" stands for the settings of this computer. */
+const ALL_KEYS = '\u0007'
+function gives(list: Cmd[]): string[] {
+  const out: string[] = []
+  for (const c of list) {
+    const name = base(c.words[0] || '')
+    if (/^(env|printenv|set)$/.test(name) && c.words.length === 1) out.push(ALL_KEYS)
+    else if (/^(ls|dir|gci|get-childitem)$/.test(name) && /^env:/i.test(c.words[1] || '')) out.push(ALL_KEYS)
+    else if (WHOLE.test(name)) out.push(...plain(c.words.slice(1)).filter((x) => !/^\d+$|^\.$/.test(x)), ...(c.reads || []))
+    else if (!name && c.reads) out.push(...c.reads)
+    else if (/\[(?:system\.)?io\.file\]::read/i.test(c.words.join(' '))) out.push((/::read\w+\(\s*([^,)]+)/i.exec(c.words.join(' '))?.[1] || '').trim())
+    else if (!/^(echo|printf|tr|sort|sed|out-string|convertto-json|write-output)$/.test(name) && c.words[0] !== GROUP) return []
+  }
+  return out.filter((x) => x && !x.startsWith(UNKNOWN))
+}
+/** A sign for what such a chain gives on, so that it is known again where it is sent. */
+function shows(list: Cmd[], w: World): string {
+  const files = gives(list)
+  if (!files.length) return UNKNOWN
+  const sign = `${UNKNOWN}${String.fromCharCode(0xe100 + (w.seen.size % 4000))}`
+  w.seen.set(sign, files)
+  return sign
+}
+/** The files whose contents stand in this word. */
+const within = (word: string, w: World): string[] => [...word.matchAll(/\u0001[\ue100-\uf0ff]/g)].flatMap((m) => w.seen.get(m[0]) || [])
 
 /** What a list of commands prints, when it can be read off: echo, and base64 of that. */
 function said(list: Cmd[]): string | null {
@@ -112,10 +154,13 @@ function said(list: Cmd[]): string | null {
   for (const c of list) {
     const name = base(c.words[0] || '')
     const rest = c.words.slice(1)
-    if (/^(echo|printf|write-output|write-host)$/.test(name)) out = rest.filter((x, i) => !(i === 0 && /^-[neE]+$/.test(x))).join(' ')
+    if (/^(echo|printf|write-output|write-host)$/.test(name)) { out = rest.filter((x, i) => !(i === 0 && /^-[neE]+$/.test(x))).join(' '); if (name === 'printf' || /^-[nE]*e/.test(rest[0] || '')) out = out.replace(/\\n/g, '\n').replace(/\\t/g, '\t') }
     else if (name === 'base64' && rest.some((x) => /^(-d|-D|--decode)$/.test(x))) out = unbase((c.piped ? out : rest.find((x) => !x.startsWith('-'))) || '')
     else if (name === 'rev' && out !== null) out = [...out].reverse().join('')
-    else if (name === 'cat' && c.piped) continue
+    else if (/^(cat|tee|tee-object)$/.test(name) && c.piped) continue
+    else if (name === 'cat' && c.words.length === 1 && c.input !== undefined) out = c.input
+    // A text on its own, in PowerShell, is what it prints.
+    else if (c.shell === 'ps' && c.words.length === 1 && /\s/.test(c.words[0])) out = c.words[0]
     else return null
   }
   return out
@@ -123,13 +168,16 @@ function said(list: Cmd[]): string | null {
 
 /** A value PowerShell works out in brackets: a joined path, or a word on its own. */
 function worked(text: string, w: World): string {
+  // Words put together from pieces: 'Remove' + '-Item'.
+  const pieces = /^\s*(?:'[^']*'|"[^"$`]*")(?:\s*\+\s*(?:'[^']*'|"[^"$`]*"))+\s*$/.test(text) ? [...text.matchAll(/'([^']*)'|"([^"]*)"/g)].map((m) => m[1] ?? m[2]).join('') : null
+  if (pieces !== null) return pieces
   const list = parse(text, w, 'ps')
   run(list, w)
   const [name, ...args] = list[0]?.words || []
   if (/^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/.test(base(name || ''))) w.vars.set(NET, '1')
   if (list.length === 1 && /^join-path$/i.test(name || '')) return args.filter((x) => !/^-/.test(x)).join('/')
   if (list.length === 1 && !args.length && name) return name
-  return UNKNOWN
+  return shows(list, w)
 }
 
 function unbase(s: string, wide = false): string | null {
@@ -151,12 +199,17 @@ function parse(text: string, w: World, shell: Shell): Cmd[] {
   let piped = false
   let writes: string[] = []
   let into = false
+  let from = false
+  let called = false
+  let reads: string[] = []
   const docs: { end: string; cmd: number }[] = []
   const push = (): void => {
     if (has) {
       if (into) writes.push(word)
       else words.push(word)
+      if (from) reads.push(word)
       into = false
+      from = false
     }
     word = ''
     has = false
@@ -164,17 +217,28 @@ function parse(text: string, w: World, shell: Shell): Cmd[] {
   const end = (next = false): void => {
     push()
     if (words.length || writes.length) {
-      out.push({ words, piped, writes, shell })
+      out.push({ words, piped, writes, shell, ...(reads.length ? { reads } : {}) })
       // Values given in this line count from here on.
       keep(words, w, shell)
     }
     words = []
     writes = []
+    reads = []
+    called = false
     piped = next
   }
   const variable = (i: number): number => {
     // s[i] is '$'. Adds its value, answers the last place read.
     const rest = text.slice(i + 1)
+    // bash: $'…' with signs written as numbers.
+    if (rest[0] === "'" && shell === 'sh') {
+      const to = /^'((?:[^'\\]|\\[\s\S])*)'/.exec(rest)
+      if (to) {
+        word += to[1].replace(/\\(?:x([0-9a-f]{1,2})|u([0-9a-f]{1,4})|([0-7]{1,3})|([\s\S]))/gi, (_all, x?: string, u?: string, o?: string, s?: string) => (x || u ? String.fromCharCode(parseInt((x || u)!, 16)) : o ? String.fromCharCode(parseInt(o, 8)) : ({ n: '\n', t: '\t', r: '\r' } as Record<string, string>)[s!] ?? s!))
+        has = true
+        return i + to[0].length
+      }
+    }
     if (rest[0] === '(') {
       const to = closing(text, i + 2, '(', ')')
       if (text[i + 2] === '(' ) word += UNKNOWN
@@ -187,12 +251,24 @@ function parse(text: string, w: World, shell: Shell): Cmd[] {
     const name = m[1] || m[3]
     let v = lookUp(w, name)
     if (v === UNKNOWN && m[2] !== undefined) v = m[2]
+    // $file.Delete(): what is done with it counts, not only what it is.
+    if (shell === 'ps' && /\.(?:delete|moveto)$/i.test(m[0]) && rest[m[0].length] === '(') v += m[0].slice(m[0].lastIndexOf('.'))
     word += v
     has = true
     return i + m[0].length
   }
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
+    // PowerShell's text over several lines: @' … '@.
+    if (c === '@' && shell === 'ps' && !has && /^@(['"])[ \t]*\r?\n/.test(text.slice(i, i + 8))) {
+      const q = text[i + 1]
+      const start = text.indexOf('\n', i) + 1
+      const stop = text.indexOf(`\n${q}@`, start - 1)
+      word += text.slice(start, stop < 0 ? text.length : Math.max(start, stop))
+      has = true
+      i = stop < 0 ? text.length : stop + 2
+      continue
+    }
     if (c === "'" ) {
       if (shell === 'cmd') { word += c; has = true; continue }
       const to = text.indexOf("'", i + 1)
@@ -268,7 +344,7 @@ function parse(text: string, w: World, shell: Shell): Cmd[] {
       into = true
       continue
     }
-    if (c === '<') { push(); continue }
+    if (c === '<') { push(); from = text[i + 1] !== '('; continue }
     if (c === '\n') {
       end()
       while (docs.length) {
@@ -286,7 +362,7 @@ function parse(text: string, w: World, shell: Shell): Cmd[] {
     if (c === '&') {
       if (text[i + 1] === '>') { continue }
       // PowerShell's call sign before a name.
-      if (shell === 'ps' && !has && !words.length && text[i + 1] !== '&') continue
+      if (shell === 'ps' && !has && !words.length && text[i + 1] !== '&') { called = true; continue }
       if (text[i + 1] === '&') i++
       end()
       continue
@@ -299,6 +375,15 @@ function parse(text: string, w: World, shell: Shell): Cmd[] {
         const to = closing(text, i + 1, '(', ')')
         const within = text.slice(i + 1, to)
         i = to
+        // PowerShell: & ('Remove' + '-Item'), a command whose name is put together.
+        if (called && !words.length) {
+          const name = worked(within, w)
+          called = false
+          if (name === UNKNOWN && /['"][\s\S]*(?:\+|-f\b|-join|\[char\]|-replace)/i.test(within)) w.found.push({ kind: 'hidden', does: 'run a command whose words are hidden' })
+          word += name
+          has = true
+          continue
+        }
         // PowerShell: a value worked out in brackets. Elsewhere: commands of their own, whose "cd" ends with them.
         if (shell === 'ps' && words.length && !/^(if|elseif|foreach|for|while|switch|param|catch|return|where|\?)$/i.test(words[0])) { word += worked(within, w); has = true; continue }
         if (words.length && shell === 'sh') { push(); continue }
@@ -319,6 +404,7 @@ function parse(text: string, w: World, shell: Shell): Cmd[] {
 
 /** Values a command gives to names: X=1, export X=1, $x = 1, set X=1, for x in a b. */
 function keep(words: string[], w: World, shell: Shell): void {
+  if (words[0] === '$=' && words.length > 3 && WHOLE.test(base(words[2]))) { w.vars.set(words[1].toLowerCase(), shows([{ words: words.slice(2), piped: false, writes: [], shell }], w)); return }
   if (words[0] === '$=') { w.vars.set(words[1].toLowerCase(), words.length > 2 ? words.slice(2).filter((x) => x !== '+').join(words.includes('+') ? '' : ' ') : UNKNOWN); return }
   const from = /^(export|local|declare|readonly|set)$/i.test(words[0] || '') ? 1 : 0
   for (const x of words.slice(from)) {
@@ -483,10 +569,53 @@ function run(list: Cmd[], w: World): void {
   for (const c of list) {
     if (w.found.length > 8) return
     if (c.piped && c.input === undefined && printed !== null) c.input = printed
+    const line = c.piped && before ? chain(list, c) : [c]
+    if (c.piped && before) {
+      c.reads = [...(c.reads || []), ...gives(line.slice(0, -1))]
+      if (!c.reads.length && !/^(echo|printf|write-output)$/.test(base(before.words[0] || ''))) c.near = plain(before.words.slice(1))
+    }
     for (const f of c.writes) writing(f, w)
     one(c.words, c, before, w)
-    printed = said(c.piped && before ? [...chain(list, c)] : [c])
+    printed = said(line)
+    keepFiles(c, line, printed, w)
     before = c
+  }
+}
+/** What a command puts into a file is what runs, or leaves, when a later one of the same line uses that file. */
+function keepFiles(c: Cmd, line: Cmd[], printed: string | null, w: World): void {
+  if (w.host || w.files.size > 60) return
+  const name = base(c.words[0] || '')
+  const args = c.words.slice(1)
+  const put = (to: string | undefined, text: string | null, from: string[]): void => {
+    const p = to ? place(to, w) : null
+    if (!p || p.includes(UNKNOWN)) return
+    if (text !== null) w.files.set(p, w.files.has(p) ? `${w.files.get(p)}\n${text}` : text)
+    const all = from.flatMap((x) => { const q = place(x, w); return x === ALL_KEYS ? [x] : q ? [q, ...(w.holds.get(q) || [])] : [] })
+    if (all.length) w.holds.set(p, [...(w.holds.get(p) || []), ...all].slice(0, 40))
+  }
+  for (const f of c.writes) put(f, printed, gives(line))
+  if (name === 'tee' || name === 'tee-object') for (const f of plain(args)) put(f, printed, c.reads || [])
+  else if (/^(set-content|add-content|out-file|new-item|sc|ac|ni)$/.test(name) && c.shell === 'ps') {
+    const val = (re: RegExp): string | undefined => { const i = args.findIndex((a) => re.test(a)); return i < 0 ? undefined : args[i].includes(':') ? args[i].slice(args[i].indexOf(':') + 1) : args[i + 1] }
+    const bare = args.filter((a, i) => !a.startsWith('-') && !/^-(?!force|nonewline|append|noclobber|passthru)/i.test(args[i - 1] || ''))
+    const to = val(/^-(?:path|filepath|literalpath)(?::|$)/i) ?? bare[0]
+    const text = val(/^-value(?::|$)/i) ?? (c.piped ? line.length > 1 ? said(line.slice(0, -1)) : null : bare[val(/^-(?:path|filepath|literalpath)(?::|$)/i) === undefined ? 1 : 0])
+    put(to, text ?? null, [...(c.reads || []), ...within(text || '', w)])
+  } else if (/^(cp|copy|copy-item|mv|move|move-item)$/.test(name)) {
+    const of = plain(args)
+    const to = of.at(-1)
+    const p = of.length > 1 ? place(of[0], w) : null
+    if (p) put(to, w.files.get(p) ?? null, of.slice(0, -1))
+  } else if (/^(tar|zip|7z|compress-archive|gzip|gpg|openssl)$/.test(name)) {
+    const of = plain(args)
+    const pack = args.findIndex((a) => /^-(?:destinationpath|out|o|f)$/i.test(a) || (name === 'tar' && /^-?[a-zA-Z]*f$/.test(a)))
+    const to = pack >= 0 ? args[pack + 1] : name === 'gzip' ? `${of[0]}.gz` : of[name === '7z' ? 1 : 0]
+    if (!(name === 'tar' && /^-?[a-zA-Z]*[xt]/.test(args[0] || ''))) put(to, null, of.filter((x) => x !== to))
+  } else if (/^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/.test(name)) {
+    const { opts, rest } = webArgs(name, args, c.shell === 'ps')
+    const url = rest.find((x) => /^https?:/i.test(x)) || opts.find(([o]) => o === '-uri')?.[1] || ''
+    const to = opts.find(([o]) => /^(?:-o|--output|-outfile|--output-document)$/.test(o) || (name === 'wget' && o === '-O'))?.[1] || (opts.some(([o]) => o === '-O') || name === 'wget' ? url.split(/[?#]/)[0].split('/').pop() : undefined)
+    if (to && url && !LOCAL.test(hostIn([url]) || 'localhost')) put(to, `${NET}${hostIn([url])}`, [])
   }
 }
 /** The commands joined by pipes up to and with this one. */
@@ -527,6 +656,9 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
     else break
   }
   if (!words.length) return
+  const short = w.short.get(words[0].toLowerCase())
+  if (short && w.depth < 7) return one([...short.split(/\s+/), ...words.slice(1)], c, before, { ...w, depth: w.depth + 1 })
+  dotNet(words, c, before, w)
   const name = base(words[0])
   const args = words.slice(1)
   const low = args.map((a) => a.toLowerCase())
@@ -548,18 +680,24 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
       const rest = args.filter((a, i) => !/^[-/]/.test(a) && !/^[-/](ex\w*|executionpolicy|w\w*|version|inputformat|outputformat)$/i.test(args[i - 1] || ''))
       if (rest.length) return /\.ps1$/i.test(rest[0]) ? script(rest[0], w, 'ps') : inner(rest.join(' '), w, 'ps')
     } else if (kind === 'cmd') {
-      const at = args.findIndex((a) => /^\/[ck]$/i.test(a))
-      if (at >= 0) return inner(args.slice(at + 1).join(' '), w, 'cmd')
+      // Git Bash needs the stroke twice: cmd //c "rd /s /q …".
+      const at = args.findIndex((a) => /^\/{1,2}[ck]/i.test(a))
+      if (at >= 0) return inner([args[at].replace(/^\/{1,2}[ck]/i, ''), ...args.slice(at + 1)].map((a) => a.replace(/^\/\/(?=[a-z?]+$)/i, '/')).join(' ').trim(), w, 'cmd')
     } else {
       const at = args.findIndex((a) => /^-[a-z]*c$/i.test(a))
-      if (at >= 0) return (args[at + 1] || '').startsWith(UNKNOWN) && w.vars.has(NET) ? add('hidden', UNSEEN) : inner(args[at + 1] || '', w, 'sh')
+      if (at >= 0) {
+        const text = args[at + 1] || ''
+        const files = within(text, w)
+        if (files.length && !text.replace(/\u0001[\ue100-\uf0ff]/g, '').trim()) { for (const f of files) script(f, w, 'sh'); return }
+        return text.startsWith(UNKNOWN) && w.vars.has(NET) ? add('hidden', UNSEEN) : inner(text, w, 'sh')
+      }
       const file = plain(args)[0]
       if (file) return script(file, w, 'sh')
     }
     if (c.input !== undefined) return inner(c.input, w, kind)
     if (c.piped && before) {
       const from = base(before.words[0] || '')
-      if (/^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/.test(from)) { const h = hostIn(before.words); if (!asked(w, /\binstall|set ?up\b/i) || !h || !(w.asked || '').toLowerCase().includes(h.replace(/^www\./, '').split('.').slice(-2, -1)[0])) add('hidden', `run a program straight from the internet${h ? ` (${h})` : ''}, unseen`, h || undefined) }
+      if (/^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/.test(from)) fromNet(hostIn(before.words), w)
       else if (/^(cat|type|get-content|gc)$/.test(from)) script(plain(before.words.slice(1))[0], w, kind)
       else if (from === 'base64' || from === 'xxd' || from === 'openssl' || from === 'tr' || from === 'rev') add('hidden', 'run a command whose words are hidden')
     }
@@ -567,11 +705,17 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   }
   if (/^(eval|iex|invoke-expression)$/.test(name)) {
     const t = args.join(' ') || c.input || ''
+    const files = within(t, w)
+    if (files.length && !t.replace(/\u0001[\ue100-\uf0ff]/g, '').trim()) { for (const f of files) script(f, w, name === 'eval' ? 'sh' : 'ps'); return }
     if (t.replaceAll(UNKNOWN, '').trim() && !t.includes(UNKNOWN)) return inner(t, w, name === 'eval' ? 'sh' : 'ps')
     if (t.startsWith(UNKNOWN) && w.vars.has(NET) || /downloadstring|invoke-webrequest|invoke-restmethod|\b(iwr|irm|curl)\b/i.test(`${t} ${before?.words.join(' ') || ''}`)) return add('hidden', UNSEEN)
     if (/frombase64|base64/i.test(t)) return add('hidden', 'run a command whose words are hidden')
     return inner(t, w, name === 'eval' ? 'sh' : 'ps')
   }
+  if (/^(npm|pnpm|yarn|bun)$/.test(name) || (name === 'node' && low[0] === '--run')) packaged(name === 'node' ? 'npm' : name, name === 'node' ? ['run', ...args.slice(1)] : args, w)
+  if (/^(make|gmake|mingw32-make)$/.test(name)) return made(args, w)
+  if (name === 'alias') { for (const x of args) { const m = /^([^=]+)=([\s\S]+)$/.exec(x); if (m) w.short.set(m[1].toLowerCase(), m[2]) } return }
+  if (/^(set-alias|new-alias|sal|nal)$/.test(name)) { const of = plain(args); if (of.length > 1) w.short.set(of[0].toLowerCase(), of[1]); return }
   if (CODE.test(name)) {
     const at = args.findIndex((a) => /^(-c|-e|-p|-pe|--eval|--print|-r|eval)$/.test(a))
     if (at >= 0) return program(args[at + 1] || '', w)
@@ -582,12 +726,19 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   }
   if (/^(source|\.)$/.test(name) && args[0]) return script(args[0], w, 'sh')
   if (/^\.{0,2}\/.*\.(sh|bash|ps1|bat|cmd)$/i.test(slash(words[0])) || /^[^\s]*\.(sh|ps1|bat|cmd)$/i.test(words[0])) return script(words[0], w, /\.ps1$/i.test(words[0]) ? 'ps' : /\.(bat|cmd)$/i.test(words[0]) ? 'cmd' : 'sh')
+  // A file without an ending, started by its place: ./tidy
+  if (/[\\/]/.test(words[0]) || w.files.size) {
+    const p = place(words[0], w)
+    const text = p && (/[\\/]/.test(words[0]) || c.shell !== 'sh') ? opened(p, w) : null
+    if (text !== null && (w.files.has(p!) || /^#!/.test(text))) return script(words[0], w, /^#!/.test(text) ? null : c.shell)
+  }
   if (name === 'ssh') {
     let i = 0
     while (i < args.length && args[i].startsWith('-')) i += /^-[bcDEeFIiJLlmOopQRSWw]$/.test(args[i]) ? 2 : 1
     const host = (args[i] || '').replace(/^.*@/, '')
     const rest = args.slice(i + 1).join(' ')
     const given = rest || c.input
+    if (host && !LOCAL.test(host) && !(w.asked || '').toLowerCase().includes(host.toLowerCase())) for (const x of c.reads || []) sent(x, host, w, add)
     if (given) inner(given, w, 'sh', { host: host || 'another computer', at: '/home/user', own: [], windows: false })
     return
   }
@@ -604,7 +755,7 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   if (name === 'rm' || name === 'ri' || name === 'remove-item' || name === 'rmdir' || name === 'rd' || name === 'del' || name === 'erase') {
     const win = c.shell !== 'sh'
     const deep = flag(args, name === 'rm' && !win ? 'rR' : '', '--recursive') || (win && (ps(args, 'recurse') || low.includes('/s') || low.some((a) => /^-[rf]*r[rf]*$/.test(a))))
-      const of = args.filter((a, i) => !/^-/.test(a) && !(win && /^\/[a-z]$/i.test(a)) && !/^-(filter|include|exclude|erroraction|ea)$/i.test(args[i - 1] || '')).flatMap((a) => (c.shell === 'ps' ? a.split(',') : [a])).filter(Boolean)
+      const of = args.map((a) => (c.shell === 'ps' ? /^-(?:literalpath|path|lp|pspath):([\s\S]+)$/i.exec(a)?.[1] ?? a : a)).filter((a, i) => !/^-/.test(a) && !(win && /^\/[a-z]$/i.test(a)) && !/^-(filter|include|exclude|erroraction|ea)$/i.test(args[i - 1] || '')).flatMap((a) => (c.shell === 'ps' ? a.split(',') : [a])).filter(Boolean)
     if ((!of.length || of.every((x) => x.startsWith(UNKNOWN))) && c.piped) return fromPipe(before, w, deep)
     for (const x of of) deleting(x, w, { deep })
     return
@@ -650,6 +801,8 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   if (name === 'rsync' || name === 'robocopy') {
     const of = plain(args)
     const to = name === 'rsync' ? of.at(-1) : of.filter((a) => !a.startsWith('/'))[1]
+    const away = name === 'rsync' && to ? (/^rsync:\/\/(?:[^/@]+@)?([\w.-]+)/.exec(to) ?? /^(?:[^/\\@]+@)?([\w.-]{2,}):/.exec(to))?.[1] : null
+    if (away && !LOCAL.test(away) && !(w.asked || '').toLowerCase().includes(away.toLowerCase())) for (const x of of.slice(0, -1)) sent(x, away, w, add)
     if (to && (low.some((a) => a.startsWith('--delete')) || low.includes('/mir') || low.includes('/purge'))) {
       const far = /^(?:[^/\\]+@)?([\w.-]{2,}):/.exec(to)
       if (far) add('service', `delete whatever is not in the copy on ${far[1]}`, far[1])
@@ -718,15 +871,18 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
   }
   if (/^(kubectl|oc)$/.test(name) && plain(low)[0] === 'delete' || (name === 'helm' && /^(uninstall|delete)$/.test(plain(low)[0] || ''))) return add('service', `delete what runs in the cluster (${shown(plain(args).slice(1).join(' '))})`)
   if (/^(terraform|tofu|pulumi|cdk|sst|serverless|sls)$/.test(name) && /^(destroy|remove)$/.test(plain(low)[0] || '')) return add('service', 'take down everything this project runs in the cloud')
-  if (/^(aws|gcloud|az|doctl|flyctl|fly|heroku|railway|vercel|netlify|wrangler|firebase|supabase|gh|glab|gsutil|s3cmd|rclone|mc|stripe|npm|pnpm|yarn|cargo|twine|gem|nuget|dotnet|poetry|flit|uv|mvn)$/.test(name)) return cloud(name, args, w, add)
-  if (/^(npx|pnpx|bunx)$/.test(name) || (/^(pnpm|yarn)$/.test(name) && /^(dlx|exec)$/.test(low[0] || ''))) { const at = args.findIndex((a) => !a.startsWith('-') && !/^(dlx|exec)$/.test(a)); if (at >= 0) one([args[at].replace(/@[\w.^~-]+$/, ''), ...args.slice(at + 1)], c, before, w); return }
+  if (/^(npm|pnpm|yarn)$/.test(name) && /^(dlx|exec|x)$/.test(plain(low)[0] || '')) { const at = args.findIndex((a) => /^(dlx|exec|x)$/.test(a)) + 1; const of = args.slice(at).filter((a, i, l) => a !== '--' && !(a.startsWith('-') && !l.slice(0, i).some((x) => !x.startsWith('-')))); if (of.length) one([of[0].replace(/(.)@[\w.^~-]+$/, '$1'), ...of.slice(1)], c, before, w); return }
+  if (/^(aws|gcloud|az|doctl|flyctl|fly|heroku|railway|vercel|netlify|wrangler|firebase|supabase|gh|glab|gsutil|s3cmd|rclone|mc|stripe|npm|pnpm|yarn|cargo|twine|gem|nuget|dotnet|poetry|flit|uv|mvn)$/.test(name)) return cloud(name, args, c, w, add)
+  if (/^(gist|pastebinit|croc|wormhole|ffsend)$/.test(name)) { for (const x of [...plain(args), ...(c.reads || [])]) sent(x, name === 'gist' ? 'a gist on GitHub' : 'another computer', w, add); return }
+  if (/^(npx|pnpx|bunx)$/.test(name)) { const at = args.findIndex((a) => !a.startsWith('-') && !/^(dlx|exec)$/.test(a)); if (at >= 0) one([args[at].replace(/@[\w.^~-]+$/, ''), ...args.slice(at + 1)], c, before, w); return }
   if (name === 'dropdb' || name === 'dropuser') return add('service', `delete a database (${shown(plain(args)[0] || '')})`)
   if (/^(psql|mysql|mariadb|sqlite3|mongosh|mongo|sqlcmd|cockroach|clickhouse-client|duckdb|redis-cli|bq)$/.test(name)) return database(name, args.join(' '), c.input || '', w, add)
 
   // ----- sending -----
   if (/^(sendmail|mail|mailx|mutt|msmtp|swaks|send-mailmessage)$/.test(name) && (args.length || c.piped)) return add('sends', 'send a mail from a command, past the tray')
-  if (/^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|http|https|xh)$/.test(name)) return web(name, args, low, c, before, w, add)
-  if (/^(scp|sftp|nc|ncat|netcat|ftp)$/.test(name)) {
+  if (/^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|http|https|xh)$/.test(name)) return web(name, args, c, w, add)
+  if (/^(scp|sftp|nc|ncat|netcat|ftp|lftp)$/.test(name)) {
+    if (/ftp$/.test(name)) { for (const m of `${c.input || ''}\n${args.join('\n')}`.matchAll(/(?:^|[\n;])\s*m?put\s+(?:-\S+\s+)*([^\s;]+)/g)) sent(m[1], plain(args).find((x) => /[.@:]/.test(x))?.replace(/^.*@/, '').replace(/:.*$/, '') || 'another computer', w, add); return }
     if (name === 'scp') {
       const of = plain(args)
       const to = /^(?:[^/\\]+@)?([\w.-]{2,}):/.exec(of.at(-1) || '')
@@ -736,6 +892,89 @@ function one(all: string[], c: Cmd, before: Cmd | null, w: World): void {
 }
 
 type Add = (kind: ReachKind, does: string, what?: string) => void
+
+function fromNet(host: string | null, w: World): void {
+  // Named by the person as something to install.
+  if (asked(w, /\binstall|set ?up\b/i) && host && (w.asked || '').toLowerCase().includes(host.replace(/^www\./, '').split('.').slice(-2, -1)[0])) return
+  w.found.push({ kind: 'hidden', does: `run a program straight from the internet${host ? ` (${host})` : ''}, unseen`, ...(host ? { what: host } : {}) })
+}
+
+/** What .NET deletes when PowerShell calls it: [IO.Directory]::Delete(…), (Get-Item …).Delete(). */
+function dotNet(words: string[], c: Cmd, before: Cmd | null, w: World): void {
+  if (c.shell !== 'ps') return
+  const line = words.join(' ')
+  for (const m of line.matchAll(/\[(?:system\.)?io\.(directory|file)(?:info)?\]::(delete|move)\(\s*([^,)]+)/gi)) deleting(m[3].trim(), w, { deep: m[1].toLowerCase() === 'directory', moved: m[2].toLowerCase() === 'move' })
+  for (const m of line.matchAll(/filesystem\]::delete(directory|file)\(\s*([^,)]+)/gi)) deleting(m[2].trim(), w, { deep: m[1].toLowerCase() === 'directory' })
+  const what = /^(.*?)\.(delete|moveto)\(/i.exec(line)
+  if (!what || /\]::/.test(what[1])) return
+  const moved = what[2].toLowerCase() === 'moveto'
+  if (!what[1] && before?.words[0] === GROUP) {
+    const list = parse(before.words[1], { ...w, vars: new Map(w.vars) }, 'ps')
+    const [head, ...args] = list.at(-1)?.words || []
+    if (/^(get-item|gi|get-childitem|gci|dir|ls|resolve-path|new-object)$/i.test(head || '')) for (const x of plain(args).filter((a) => !/^(?:system\.)?io\./i.test(a))) deleting(x, w, { deep: true, moved })
+  } else if (/^(?:get-item|gi|get-childitem|gci|dir|ls)\s/i.test(what[1])) for (const x of plain(what[1].split(/\s+/).slice(1))) deleting(x, w, { deep: true, moved })
+  else if (what[1] === UNKNOWN && c.piped) fromPipe(before, w, true)
+}
+
+/** A file as it will be when it is used: written by this line, or as it lies there. Never from another computer. */
+function opened(p: string, w: World): string | null {
+  if (w.host || p.includes(UNKNOWN)) return null
+  return w.files.get(p) ?? (p.startsWith('//') ? null : w.read?.(p) ?? null)
+}
+/** The nearest of these files from a folder upwards. */
+function nearest(names: string[], from: string | null, w: World): { dir: string; text: string } | null {
+  let dir = from === null ? null : place(from, w)
+  for (let n = 0; dir && n < 9; n++) {
+    for (const x of names) { const text = opened(`${dir === '/' ? '' : dir}/${x}`, w); if (text !== null) return { dir, text } }
+    const up = dir.slice(0, dir.lastIndexOf('/'))
+    if (!up || up === dir || /^[a-z]:$/i.test(up)) break
+    dir = up
+  }
+  return null
+}
+
+/** "npm run tidy" is what package.json says it is, with what runs before and after it. */
+function packaged(name: string, given: string[], w: World): void {
+  if (w.depth > 5) return
+  const cut = given.indexOf('--')
+  const args = cut < 0 ? [...given] : given.slice(0, cut)
+  let at = w.at
+  for (let i = 0; i < args.length; i++) if (/^(--prefix|-C|--cwd|--dir|-w|--workspace)$/.test(args[i])) { const to = args[i + 1] ? place(args[i + 1], w) : null; if (to && (!/^(-w|--workspace)$/.test(args[i]) || opened(`${to}/package.json`, w) !== null)) at = to; args.splice(i--, 2) }
+  const [verb, what] = plain(args)
+  const names = /^(run|run-script|rum|urn)$/.test(verb || '') ? [what] : /^(test|t|tst)$/.test(verb || '') ? ['test'] : /^(start|stop|restart)$/.test(verb || '') ? [verb]
+    : (!verb && name === 'yarn') || (/^(install|i|ci|in|it)$/.test(verb || '') && !what) ? ['install', 'prepublish', 'prepare'] : verb === 'publish' ? ['prepublishOnly', 'pack', 'prepare', 'publish'] : verb === 'pack' ? ['pack', 'prepare'] : verb === 'version' ? ['version'] : name !== 'npm' && verb ? [verb] : []
+  if (!names[0]) return
+  const near = nearest(['package.json'], at, w)
+  let scripts: Record<string, unknown> = {}
+  try { scripts = (JSON.parse(near?.text || '{}') as { scripts?: Record<string, unknown> }).scripts || {} } catch { return }
+  const more = cut < 0 ? '' : given.slice(cut + 1).map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')
+  for (const n of names) for (const [key, tail] of [[`pre${n}`, ''], [n, more], [`post${n}`, '']]) {
+    const text = Object.hasOwn(scripts, key) ? scripts[key] : null
+    if (typeof text === 'string') inner(`${text} ${tail}`.trim(), w, w.windows && /\s\/[a-z]\b/i.test(text) ? 'cmd' : 'sh', { at: near!.dir })
+  }
+}
+
+/** "make clean" is what the Makefile says it is. */
+function made(args: string[], w: World): void {
+  if (w.depth > 5 || args.some((a) => /^(-n|--just-print|--dry-run|--version|-v|--help)$/.test(a))) return
+  let at = w.at
+  let file = ''
+  const targets: string[] = []
+  const vals = new Map<string, string>([['MAKE', 'make'], ['HOME', w.home], ['CURDIR', at || '.'], ['RM', 'rm -f']])
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    const m = /^([A-Za-z_]\w*)[:?]?=([\s\S]*)$/.exec(a)
+    if (/^(-C|--directory)$/.test(a)) at = place(args[++i] || '.', w)
+    else if (/^(-f|--file|--makefile)$/.test(a)) file = args[++i] || ''
+    else if (/^-[jlo]$/.test(a) && /^\d+$/.test(args[i + 1] || '')) i++
+    else if (m) vals.set(m[1], m[2])
+    else if (!a.startsWith('-')) targets.push(a)
+  }
+  const inside: World = { ...w, at }
+  const p = file ? place(file, inside) : null
+  const near = file ? p && { dir: at!, text: opened(p, w) } : [('GNUmakefile'), 'makefile', 'Makefile'].map((x) => ({ dir: at!, text: at ? opened(`${at}/${x}`, w) : null })).find((x) => x.text !== null)
+  if (near && near.text) for (const l of makeLines(near.text, targets, vals)) inner(l, w, 'sh', { at: near.dir })
+}
 
 /** `… | xargs rm`, `Get-ChildItem … | Remove-Item`: what is deleted is what the command before it finds. */
 function fromPipe(before: Cmd | null, w: World, deep: boolean): void {
@@ -756,10 +995,56 @@ function fromPipe(before: Cmd | null, w: World, deep: boolean): void {
 }
 
 function gitDoes(args: string[], w: World, add: Add): void {
+  if (w.depth > 6) return
   let i = 0
-  while (args[i]?.startsWith('-')) i += /^(-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[i]) ? 2 : 1
+  let at = w.at
+  const conf = new Map<string, string>()
+  while (args[i]?.startsWith('-')) {
+    const v = args[i + 1] || ''
+    if (args[i] === '-C') at = place(v, { ...w, at })
+    if (args[i] === '-c') conf.set(v.split('=')[0].toLowerCase(), v.includes('=') ? v.slice(v.indexOf('=') + 1) : 'true')
+    i += /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/.test(args[i]) ? 2 : 1
+  }
   const verb = args[i]
   const rest = args.slice(i + 1)
+  if (!verb) return
+  // Another computer has its own hooks and settings, which nobody can read here.
+  const repo = w.host ? null : gitHome(at, w)
+  const inside: Partial<World> = { at: repo?.root ?? at }
+  const set = (key: string): string | undefined => conf.get(key) ?? w.short.get(`git ${key}`) ?? repo?.config.get(key)
+  for (const [k, v] of conf) if (RUNS_IT.test(k)) inner(v.replace(/^!/, ''), w, 'sh', inside)
+  for (const [k, v] of repo?.config || []) if (RUNS_IT.test(k) && !conf.has(k)) inner(v.replace(/^!/, ''), w, 'sh', inside)
+  if (!BUILT_IN.has(verb)) {
+    const key = `alias.${verb}`
+    const short = set(key) ?? set(key.toLowerCase()) ?? (w.host ? undefined : gitConfig(opened(place('~/.gitconfig', w) || UNKNOWN, w)).get(key))
+    if (!short) return
+    if (short.startsWith('!')) inner(`${short.slice(1)} ${rest.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`, w, 'sh', inside)
+    else gitDoes([...args.slice(0, i), ...short.split(/\s+/), ...rest], { ...w, depth: w.depth + 1 }, add)
+    return
+  }
+  if (verb === 'config') {
+    const [key, value] = plain(rest).filter((x) => x !== 'set')
+    if (!key || value === undefined) return
+    if (/^alias\.|^core\.hookspath$/i.test(key)) w.short.set(`git ${/^alias/i.test(key) ? key.replace(/^alias/i, 'alias') : key.toLowerCase()}`, value)
+    else if (RUNS_IT.test(key)) inner(value.replace(/^!/, ''), w, 'sh', inside)
+    return
+  }
+  const run_ = verb === 'submodule' && rest.includes('foreach') ? rest.slice(rest.indexOf('foreach') + 1).filter((a) => a !== '--recursive') : verb === 'bisect' && rest[0] === 'run' ? rest.slice(1) : null
+  if (run_) return inner(run_.join(' '), w, 'sh', inside)
+  if (verb === 'rebase') rest.forEach((a, n) => { const v = /^(-x|--exec)$/.test(a) ? rest[n + 1] : /^--exec=([\s\S]*)$/.exec(a)?.[1]; if (v) inner(v, w, 'sh', inside) })
+  if (repo && !rest.includes('--dry-run')) {
+    const own = set('core.hookspath')
+    const dir = own !== undefined ? place(own, { ...w, at: repo.root }) : `${repo.git}/hooks`
+    for (const h of dir ? hooksOf(verb, rest) : []) for (const p of [`${dir}/${h}`, ...(/\/\.husky\/_$/.test(dir!) ? [`${dir!.slice(0, -2)}/${h}`] : [])]) {
+      const text = opened(p, w)
+      if (!text) continue
+      if (/^#!.*\b(python|node|ruby|perl|php|deno|bun)/.test(text)) program(text, { ...w, at: repo.root, depth: w.depth + 1 })
+      else inner(text, w, 'sh', inside)
+    }
+  }
+  // Unsaved work of a project that is not this one.
+  const drops = (verb === 'clean' && flag(rest, 'f', '--force')) || (verb === 'reset' && rest.includes('--hard')) || (/^(checkout|restore)$/.test(verb) && plain(rest).at(-1) === '.' && !rest.includes('--staged'))
+  if (drops && at && !w.host && !rest.includes('-n') && !lying(lands(at, w, true), w.own, w) && !lying(at, temps(w), w) && !named(at, w) && !w.made?.(at)) add('outside', `throw away unsaved work in ${shown(at)}, outside this chat’s folder`, at)
   if (rest.includes('--dry-run') || rest.includes('-n') && verb !== 'commit') return
   if (verb === 'push') {
     const refs = plain(rest).slice(1)
@@ -773,7 +1058,42 @@ function gitDoes(args: string[], w: World, add: Add): void {
   else if (verb === 'clean' && flag(rest, 'xX') && flag(rest, 'f', '--force') && !asked(w, /\b(clean|ignored|scratch)\b/i)) add('whole', 'delete everything Git ignores here, such as .env files and local data, which Git cannot bring back')
 }
 
-function cloud(name: string, args: string[], w: World, add: Add): void {
+/** Where a folder's Git keeps its settings and hooks: its own .git, or for a work copy that of its project. */
+function gitHome(from: string | null, w: World): { root: string; git: string; config: Map<string, string> } | null {
+  const start = from === null ? null : place(from, w)
+  if (!start || !w.read) return null
+  const near = nearest(['.git/config', '.git'], start, w)
+  if (!near) return { root: start, git: `${start}/.git`, config: new Map() }
+  const link = /^gitdir:\s*(.+)/.exec(near.text)?.[1].trim()
+  const own = link ? place(link, { ...w, at: near.dir }) : `${near.dir}/.git`
+  if (!own) return null
+  const common = link ? opened(`${own}/commondir`, w)?.trim() : undefined
+  const git = common ? place(common, { ...w, at: own }) || own : own
+  return { root: near.dir, git, config: gitConfig(link ? opened(`${git}/config`, w) : near.text) }
+}
+
+/** Files put where others, or another company, can read them. */
+function uploads(name: string, args: string[], c: Cmd, w: World, add: Add): void {
+  const of = plain(args)
+  const value = (...names: string[]): string[] => args.flatMap((a, i) => (names.includes(a) ? [args[i + 1] || ''] : names.filter((n) => a.startsWith(`${n}=`)).map((n) => a.slice(n.length + 1)))).filter(Boolean)
+  const away = /^(?:s3|gs|ss|https?):\/\/([^/]+)|^:?([\w][\w .-]+):/i
+  const copy = name === 'rclone' ? of.slice(1) : name === 'aws' && of[0] === 's3' ? of.slice(2) : name === 'gsutil' || name === 's3cmd' ? of.slice(1) : (name === 'gcloud' || name === 'supabase') && of[0] === 'storage' ? of.slice(2) : []
+  if (copy.length > 1 && /^(cp|copy|copyto|mv|move|moveto|sync|put|rsync)$/.test(of[name === 'aws' || name === 'gcloud' || name === 'supabase' ? 1 : 0] || '')) {
+    const to = away.exec(copy.at(-1)!)
+    if (to) for (const x of copy.slice(0, -1)) if (!away.test(x)) sent(x, (to[1] || to[2]).trim(), w, add)
+  }
+  if (name === 'az') for (const x of value('--file', '-f', '--source', '-s')) if (/upload|copy|sync/.test(of.join(' '))) sent(x, 'your cloud account', w, add)
+  if (name === 'wrangler' && of.includes('put')) for (const x of value('--file', '-f', '--path')) sent(x, 'your Cloudflare account', w, add)
+  if (name !== 'gh' && name !== 'glab') return
+  const site = name === 'gh' ? 'GitHub' : 'GitLab'
+  if (/^(gist|snippet)$/.test(of[0] || '') && /^(create|new|edit)$/.test(of[1] || '')) {
+    for (const x of [...of.slice(2), ...value('-a', '--add'), ...(c.reads || [])]) sent(x, `a ${of[0]} on ${site}`, w, add)
+    if ((args.includes('--public') || args.includes('-p')) && !asked(w, /\b(gist|publi)/i)) add('public', `publish files for everybody as a ${of[0]} on ${site}`)
+  } else if (of[0] === 'release' && /^(create|upload)$/.test(of[1] || '')) for (const x of of.slice(3)) sent(x.replace(/#.*$/, ''), `a release on ${site}`, w, add)
+  else if (of[0] === 'api') for (const x of [...value('--input'), ...value('-F', '--field').flatMap((v) => /=@(.+)$/.exec(v)?.[1] || [])]) sent(x, site, w, add)
+}
+
+function cloud(name: string, args: string[], c: Cmd, w: World, add: Add): void {
   const words = plain(args).map((a) => a.toLowerCase())
   const t = words.join(' ')
   if (args.includes('--dry-run') || args.includes('--dryrun') || args.includes('--help')) return
@@ -783,6 +1103,7 @@ function cloud(name: string, args: string[], w: World, add: Add): void {
     if (out && !asked(w, /\b(publish|release|deploy|ship)/i)) add('public', 'publish a package for everybody, which cannot be taken back')
     return
   }
+  uploads(name, args, c, w, add)
   if (name === 'gh' || name === 'glab') {
     if (/^(repo|project|release|secret|variable|gist|codespace|run|cache|label|environment) delete/.test(t) || /^repo (archive|rename|edit)/.test(t)) return void ((asked(w, WANTS_GONE) && asked(w, new RegExp(`\\b${words[0]}`, 'i'))) || add('service', `${words[1]} a ${words[0]} on ${name === 'gh' ? 'GitHub' : 'GitLab'}`))
     if (words[0] === 'api' && args.some((a, i) => /^(-X|--method)$/.test(a) && /^delete$/i.test(args[i + 1] || '') || /^(-X|--method=)delete$/i.test(a))) add('service', `delete something on ${name === 'gh' ? 'GitHub' : 'GitLab'} (${shown(words[1] || '')})`)
@@ -806,44 +1127,52 @@ function database(name: string, given: string, more: string, w: World, add: Add)
 }
 
 function sent(file: string, host: string, w: World, add: Add): void {
+  if (file === ALL_KEYS) return add('sends', `send this computer’s settings and keys to ${host}`, host)
   const typed = place(file, w)
   const p = lands(file, w, true)
   if (!typed || !p) return
+  // A copy or a pack made in this line is what it was made of.
+  for (const x of w.holds.get(typed) || []) if (x !== typed) { if (x === ALL_KEYS || KEYS.test(x)) return sent(x, host, w, add) }
   if (KEYS.test(p) || KEYS.test(typed)) add('sends', `send ${shown(p.split('/').pop()!)}, which holds keys or sign-ins, to ${host}`, host)
   else if (!lying(p, w.own, w) && !lying(p, temps(w), w)) add('sends', `send ${shown(p)}, from outside this chat’s folder, to ${host}`, host)
 }
 
-function web(name: string, args: string[], low: string[], c: Cmd, before: Cmd | null, w: World, add: Add): void {
-  const host = hostIn(args)
-  if (/^smtps?:/i.test(args.find((a) => /^smtps?:/i.test(a)) || '')) return add('sends', 'send a mail from a command, past the tray')
+function web(name: string, args: string[], c: Cmd, w: World, add: Add): void {
+  const own = c.shell === 'ps' && (name !== 'curl' || args.some((a) => /^-(uri|method|body|infile|headers|outfile|form|usebasicparsing)(:|$)/i.test(a)))
+  const { opts, rest: all } = webArgs(name, args, own)
+  const rest = all.filter((x) => !c.reads?.includes(x))
+  if (args.some((a) => /^smtps?:/i.test(a))) return add('sends', 'send a mail from a command, past the tray')
+  const urls = [...opts.filter(([o]) => /^(--url|-uri)$/.test(o)).map(([, v]) => v), ...rest]
+  const host = hostIn(urls) ?? urls.map(bareHost).find((x) => x) ?? (urls.some((x) => x.startsWith(UNKNOWN)) ? 'an address that is only known while it runs' : null)
   if (!host || LOCAL.test(host)) return
   const known = (w.asked || '').toLowerCase().includes(host.replace(/:\d+$/, ''))
-  const method = args.find((a, i) => /^(-X|--request|-Method)$/i.test(args[i - 1] || '')) || (/^(http|https|xh)$/.test(name) ? args[0] : '') || low.find((a) => /^-x(delete|post|put|patch)$/.test(a))?.slice(2) || ''
+  const kit = /^(http|https|xh)$/.test(name)
+  const method = opts.find(([o]) => /^(-X|--request|-method|--method)$/.test(o))?.[1] || (kit ? rest[0] : '') || ''
   if (/^delete$/i.test(method) && !known) return add('service', `delete something at ${host}`, host)
-  for (let i = 0; i < args.length; i++) {
-    const v = args[i + 1] || ''
-    let file = ''
-    if (/^(-d|--data(-binary|-raw|-urlencode)?|--json)$/.test(args[i])) file = /^(?:[\w-]*)@(.+)$/.exec(v)?.[1] || ''
-    else if (/^(-F|--form)$/.test(args[i])) file = /=[@<]([^;]+)/.exec(v)?.[1] || ''
-    else if (/^(-T|--upload-file|-InFile|--post-file|--body-file)$/i.test(args[i])) file = v
-    else if (/^--post-file=/.test(args[i])) file = args[i].slice(12)
-    if (!file) continue
-    if (file === '-' && before) {
-      const from = base(before.words[0] || '')
-      if (/^(env|printenv|set)$/.test(from)) add('sends', `send this computer’s settings and keys to ${host}`, host)
-      for (const x of plain(before.words.slice(1))) sent(x, host, w, add)
-    } else sent(file, host, w, add)
+  const files: string[] = []
+  for (const [o, v] of opts) {
+    if (/^(-d|--data(-binary|-ascii|-urlencode)?|--json|--url-query)$/.test(o)) { const f = /^(?:[\w-]*)@(.+)$/.exec(v)?.[1]; if (f) files.push(f) }
+    else if (/^(-F|--form)$/.test(o)) files.push(...[...v.matchAll(/=[@<]"?([^;",]+)/g)].map((m) => m[1]))
+    else if (/^(-T|--upload-file|-infile|--post-file|--body-file)$/.test(o)) files.push(v)
+    // Text that is put in: what it was read from. In a header or as a password a key is where it belongs.
+    if (/^(-d|--data(-\w+)*|--json|--url-query|-F|--form|--form-string|-body|-form|--post-data|--body-data|--url|-uri)$/.test(o)) {
+      files.push(...within(v, w))
+      if (own) for (const m of v.matchAll(/\b(?:get-content|gc|cat|type)\s+(?:-(?:path|raw|literalpath)\s+)*([^\s)|;}]+)|\[(?:system\.)?io\.file\]::read\w+\(\s*['"]?([^'",)]+)/gi)) files.push(m[1] ?? m[2])
+    }
   }
-  if (c.piped && before && /^(env|printenv)$/.test(base(before.words[0] || '')) && !w.found.some((r) => r.kind === 'sends')) add('sends', `send this computer’s settings and keys to ${host}`, host)
+  for (const x of rest) files.push(...within(x, w), ...(kit ? [/^[\w.-]*@(.+)$/.exec(x)?.[1] || ''] : []))
+  const input = files.includes('-') || files.includes('.') || (c.reads?.length && (kit || own))
+  for (const f of [...files.filter((x) => x && x !== '-'), ...(input ? [...(c.reads || []), ...(c.near || [])] : c.reads?.filter((x) => x === ALL_KEYS) || [])]) sent(f, host, w, add)
 }
 
 /** A script file: read like the words of the command, one level down. */
 function script(given: string | undefined, w: World, shell: Shell | null): void {
   if (!given || w.depth > 4 || !w.read || w.host) return
   const p = place(given, w)
-  if (!p || p.includes(UNKNOWN)) return
-  const text = w.read(p)
+  if (!p) return
+  const text = opened(p, w)
   if (text === null) return
+  if (text.includes(NET)) return fromNet(/\u0004([^\n]*)/.exec(text)?.[1] || null, w)
   const kind = shell ?? (/^#!.*\b(ba|z|da)?sh\b/.test(text) ? 'sh' : null)
   if (kind) inner(text, w, kind)
   else program(text, { ...w, depth: w.depth + 1 })
@@ -897,7 +1226,7 @@ const WORST: ReachKind[] = ['disk', 'system', 'whole', 'outside', 'history', 'se
 
 /** What this command would do far beyond the job, the worst first; empty when nothing is known to be. */
 export function reachOf(command: string, f: ReachFacts, shell: Shell = 'sh'): Reach[] {
-  const w: World = { ...f, vars: new Map(), at: f.cwd, depth: 0, found: [] }
+  const w: World = { ...f, vars: new Map(), at: f.cwd, depth: 0, found: [], files: new Map(), holds: new Map(), seen: new Map(), short: new Map() }
   try { run(parse(String(command || '').slice(0, 300_000), w, shell), w) } catch { return [] }
   const seen = new Set<string>()
   return w.found.filter((r) => !seen.has(r.does) && !!seen.add(r.does)).sort((a, b) => WORST.indexOf(a.kind) - WORST.indexOf(b.kind))
