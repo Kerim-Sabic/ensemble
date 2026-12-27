@@ -1,6 +1,7 @@
 // The parts of the result view that are plain arithmetic and words: how a page sits in the stage, where an outline,
 // a pin and a bubble go, which version is on show and what is said about it, and what a set of pins becomes when it
 // is sent. Nothing here touches the window, so all of it is checked in scripts/checks/result90.ts.
+import { joinDictation } from '../chat/composer/voice-commands'
 import { MARK_LIMITS, pointedWords, quoted, type Box, type DevRun, type PageMark, type PageMarks, type PointedAt, type Shown, type ShownVersion, type TriedStyle } from '@shared/preview'
 
 // ───────────── how a page sits in the stage ─────────────
@@ -161,6 +162,12 @@ export interface Pin {
   /** A drawn area: where it is from the top left corner of `at`, so it goes with the page. */
   area?: Box
   text: string
+  /** Words being said about it at this moment: they join `text` once they are final. */
+  hearing?: string
+  /** Something was said about it that is still being turned into words. */
+  due?: boolean
+  /** Some of its words were spoken: they stand beside its number, to be read before they are sent. */
+  spoken?: boolean
   /** Looks tried on the page: property → value. */
   tried: Record<string, string>
   /** Words typed in place of the element's own. */
@@ -188,12 +195,19 @@ export const areaNow = (p: Pin): Box | null => (p.area && p.box ? { x: p.box.x +
 /** What the pin's outline goes around: its area when it has one, else its element. */
 export const outlineOf = (p: Pin): Box | null => areaNow(p) || p.box
 
-export const empty = (p: Pin): boolean => !p.text.trim() && !p.swap && !cropped(p.crop) && !Object.keys(p.tried).length && (p.words === undefined || p.words === (p.at?.text || ''))
+/** All its words: what is there for good, and what is being said now. */
+export const said = (p: Pick<Pin, 'text' | 'hearing'>): string => (p.hearing ? joinDictation(p.text, p.hearing) : p.text)
 
-/** Draft pins are numbered 1, 2, 3 in the order they were placed. */
+export const empty = (p: Pin): boolean => !said(p).trim() && !p.swap && !cropped(p.crop) && !Object.keys(p.tried).length && (p.words === undefined || p.words === (p.at?.text || ''))
+
+/** Draft pins are numbered 1, 2, 3 in the order they were placed, on every page anew: so they are counted in the message too. */
 export function renumber(pins: Pin[]): Pin[] {
-  let n = 0
-  return pins.map((p) => (p.state === 'draft' ? (p.n === ++n ? p : { ...p, n }) : p))
+  const n: Record<string, number> = {}
+  return pins.map((p) => {
+    if (p.state !== 'draft') return p
+    const k = (n[p.shownId] = (n[p.shownId] || 0) + 1)
+    return p.n === k ? p : { ...p, n: k }
+  })
 }
 
 /** The styles that are really different from how the element was. */
@@ -232,7 +246,13 @@ export const lineOf = (m: Asked): string => m.text.trim() || cap(doneLine(m)) ||
 const wordsChange = (p: Pin): { from: string; to: string } | undefined =>
   p.words !== undefined && p.at && p.words !== p.at.text ? { from: cut(p.at.text, MARK_LIMITS.words), to: cut(p.words, MARK_LIMITS.words) } : undefined
 
-export const pinLine = (p: Pin): string => lineOf({ text: p.text, tried: triedOf(p), words: wordsChange(p), swap: p.swap, crop: cropped(p.crop) ? p.crop : undefined })
+export const pinLine = (p: Pin): string => lineOf({ text: said(p), tried: triedOf(p), words: wordsChange(p), swap: p.swap, crop: cropped(p.crop) ? p.crop : undefined })
+
+/** The newest of the words, for a place with room for one line. */
+export function tailOf(s: string, n = 40): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  return t.length <= n ? t : `… ${t.slice(-n).replace(/^\S*\s/, '')}`
+}
 
 /** The pins of one page, as they go with a message. */
 export function toMarks(shown: Pick<Shown, 'id' | 'title' | 'path' | 'url' | 'full'>, view: Area, pins: Pin[]): PageMarks {
@@ -244,7 +264,7 @@ export function toMarks(shown: Pick<Shown, 'id' | 'title' | 'path' | 'url' | 'fu
     const area = areaNow(p)
     marks.push({
       n: marks.length + 1,
-      text: cut(p.text.trim(), MARK_LIMITS.text),
+      text: cut(said(p).trim(), MARK_LIMITS.text),
       at: p.at && p.box ? { ...p.at, box: round(p.box) } : p.at,
       ...(area ? { area: round(area) } : {}),
       ...(tried.length ? { tried } : {}),

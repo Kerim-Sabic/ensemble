@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Ellipsis, ListTodo, Pin, Timer, X } from 'lucide-react'
+import { Ellipsis, ListChecks, ListTodo, Pin, Timer, X } from 'lucide-react'
 import type { Pace, WorkMode } from '@shared/types'
 import { selectedModel } from '@shared/astra'
 import { useStore } from '@/store'
@@ -58,7 +58,7 @@ function StripRow({ label, says, ...strip }: { label: string; says?: string; val
  * ways" the particular ones, with what belongs to the whole chat (Max pinned, which is its Ultra switch, Alt+U; its
  * speed). The way and the time go back to usual once the message is sent; speed and pin stay.
  */
-export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, pace, onPace, readyIn, onReadyIn }: {
+export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, pace, onPace, decides, onDecides, fresh, readyIn, onReadyIn }: {
   mode: WorkMode
   onChange(m: WorkMode): void
   ultra: boolean
@@ -67,6 +67,11 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
   speeds: Speeds | null
   pace: Pace | null
   onPace(pace: Pace | null): void
+  /** "You decide" for this chat: no questions, and a list of what was chosen. */
+  decides: boolean
+  onDecides(on: boolean): void
+  /** There is no chat yet, so no line under the box that says it is on: the button does. */
+  fresh: boolean
   readyIn: number | null
   onReadyIn(minutes: number | null): void
 }) {
@@ -87,7 +92,7 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
   const maxLook = active === 'ultra' || active === 'gocrazy'
   // A chat kept at a speed nobody offers any more runs at the usual one, and says so by not naming it.
   const speed = speeds ? pace : null
-  const label = pillLabel(state) + (speed ? ` · ${speed === 'fastest' && speeds!.steps > 1 ? 'Fastest' : 'Fast'}` : '')
+  const label = pillLabel(state) + (speed ? ` · ${speed === 'fastest' && speeds!.steps > 1 ? 'Fastest' : 'Fast'}` : '') + (decides && fresh ? ' · You decide' : '')
   return (
     <Menu
       side="top"
@@ -138,6 +143,10 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
           />
         )}
       </SubMenu>
+      <MenuSeparator />
+      <MenuItem icon={<ListChecks className="size-[15px]" strokeWidth={1.75} />} checked={decides} hint="No questions in this chat. The team chooses, and lists what it chose" onSelect={() => onDecides(!decides)}>
+        You decide
+      </MenuItem>
       <MenuSeparator />
       <StripRow
         label="Ready in"

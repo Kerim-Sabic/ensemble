@@ -7,17 +7,17 @@ import path from 'node:path'
 
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** `app`: a folder with a build. `shots`: where pictures go, or nothing. */
-export async function openDemo({ app = '.', theme = 'light', shots = '', seconds = 75 }) {
+/** `app`: a folder with a build. `shots`: where pictures go, or nothing. `sends`: the two are signed in, so that a message goes out. `args`: for the program. */
+export async function openDemo({ app = '.', theme = 'light', shots = '', seconds = 75, sends = false, args = [] }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-input-'))
   const data = path.join(dir, 'data')
   fs.mkdirSync(data)
   if (shots) fs.mkdirSync(shots, { recursive: true })
   // Two invented accounts, so that the message box is open for writing.
-  fs.writeFileSync(path.join(data, 'accounts.json'), JSON.stringify(['Ada', 'Grace'].map((name, i) => ({ id: name.toLowerCase(), name, provider: 'claude', configDir: 'demo://' + name.toLowerCase(), accent: i ? 'teal' : 'clay', model: null, effort: null, role: null, enabled: true, createdAt: 1797962585036 + i }))))
+  fs.writeFileSync(path.join(data, 'accounts.json'), JSON.stringify(['Ada', 'Grace'].map((name, i) => ({ id: name.toLowerCase(), name, provider: 'claude', configDir: 'demo://' + (sends ? ['claude-3', 'hello'][i] : name.toLowerCase()), accent: i ? 'teal' : 'clay', model: null, effort: null, role: null, enabled: true, createdAt: 1797962585036 + i }))))
   const env = { ...process.env, ENSEMBLE_DEMO: '1', ENSEMBLE_DATA: data, ENSEMBLE_NO_MICA: '1', ENSEMBLE_HIDDEN: process.platform === 'darwin' ? '0' : '1' }
   for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|CLAUDE_PID$|ELECTRON_RUN_AS_NODE$|ENSEMBLE_SCRIPT$)/.test(k)) delete env[k]
-  const child = spawn(createRequire(import.meta.url)('electron'), ['--remote-debugging-port=0', path.resolve(app)], { env, windowsHide: true })
+  const child = spawn(createRequire(import.meta.url)('electron'), ['--remote-debugging-port=0', ...args, path.resolve(app)], { env, windowsHide: true })
   const limit = setTimeout(() => { console.error('Took too long'); child.kill(); process.exit(1) }, seconds * 1000)
   let log = ''
   const port = await new Promise((yes, no) => {
