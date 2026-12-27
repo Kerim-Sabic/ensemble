@@ -25,10 +25,10 @@ export interface WhyHost {
   log?(line: string): void
 }
 
-export function whyWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['why-worker.js', 'why-worker.mjs'] : []) {
-    const p = path.join(here, name)
+/** Beside this file, or above it: the finished app has this part in a folder of its own, `chunks`. */
+export function whyWorkerFile(here = import.meta.dirname): string | null {
+  for (const dir of here ? [here, path.dirname(here)] : []) for (const name of ['why-worker.js', 'why-worker.mjs']) {
+    const p = path.join(dir, name)
     if (fs.existsSync(p)) return p
   }
   return null
