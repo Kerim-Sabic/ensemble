@@ -4,7 +4,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { BUTTON_LIMITS, inside, madeUp, type ButtonPlan } from '../../shared/button'
+import { BUTTON_LIMITS, inside, madeUp, stepOdd, type ButtonPlan } from '../../shared/button'
+import { fenced, gitOnlyReads } from './fence'
 import { filesUnder, hole } from './same'
 import { changed, shapeOf, type Shape } from './world'
 
@@ -74,14 +75,21 @@ export function unlike(plan: ButtonPlan, project: string, inputs: Record<string,
 function script(o: RunInput, host: RunHost, run: string[]): Promise<{ code: number | null; out: string; err: string }> {
   const p = host.program(run[0])
   if (!p) return Promise.resolve({ code: 3, out: '', err: `HAND OVER: ${run[0]} is not on this computer.` })
-  const own = path.join(o.dir, run[1] || '')
-  const rest = inside(run[1] || '') && fs.existsSync(own) ? [own, ...run.slice(2)] : run.slice(1)
-  const lead = run[0] === 'powershell' ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'] : []
+  // Looked at again as it starts, whoever wrote it down.
+  const odd = stepOdd(run, filesUnder(o.dir).map((f) => f.replace(/\\/g, '/')))
+  if (odd) return Promise.resolve({ code: 3, out: '', err: `HAND OVER: A saved step is not one a button may run: ${odd}` })
+  const own = path.join(o.dir, run[1])
+  const base = { ...host.env(), PYTHONUTF8: '1', ...p.env }
+  const how: { args: string[]; env?: Record<string, string> } =
+    run[0] === 'node' || run[0] === 'python' ? fenced(run[0], p.file, own, run.slice(2), { work: o.work, project: o.project, steps: o.dir, reaches: o.plan.reaches || [] }, base)
+      : run[0] === 'git' ? gitOnlyReads(o.project, run.slice(1))
+        : run[0] === 'powershell' ? { args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', own, ...run.slice(2)] }
+          : { args: ['-nostdin', ...run.slice(1)] }
   return new Promise((done) => {
-    const child = spawn(p.file, [...(p.args || []), ...lead, ...rest], { cwd: o.work, env: { ...host.env(), PYTHONUTF8: '1', ...p.env }, windowsHide: true, signal: o.signal, timeout: BUTTON_LIMITS.scriptMs })
+    const child = spawn(p.file, [...(p.args || []), ...how.args], { cwd: o.work, env: { ...base, ...how.env }, windowsHide: true, signal: o.signal, timeout: BUTTON_LIMITS.scriptMs })
     let out = ''
     let err = ''
-    child.stdout.on('data', (b: Buffer) => { if (out.length < 200_000) out += b.toString('utf8') })
+    child.stdout.on('data', (b: Buffer) => { if (out.length < (run[0] === 'git' ? 8_000_000 : 200_000)) out += b.toString('utf8') })
     child.stderr.on('data', (b: Buffer) => { if (err.length < 200_000) err += b.toString('utf8') })
     child.on('error', (e) => done({ code: -1, out, err: `${err}\n${e.message}` }))
     child.on('close', (code) => done({ code, out, err }))
@@ -118,6 +126,11 @@ export async function runButton(o: RunInput, host: RunHost): Promise<RunEnd> {
       const told = OVER.exec(r.err) || OVER.exec(r.out)
       if (told) return over(told[1])
       if (r.code !== 0) return over(`The step “${s.says}” did not get through.`, r.err || r.out)
+      if (s.run[0] === 'git') {
+        if (r.out.length >= 8_000_000) return over(`There is more to read for “${s.says}” than a saved step takes in.`)
+        fs.writeFileSync(path.join(o.work, `${s.id}.txt`), r.out)
+        continue
+      }
       for (const l of r.out.split(/\r?\n/)) if (/^NOTE:\s*\S/i.test(l) && notes.length < 12) notes.push(l.replace(/^NOTE:\s*/i, '').trim().slice(0, 300))
       continue
     }

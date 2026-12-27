@@ -8,6 +8,7 @@ import type { Account, Chat, Item, Repair, Settings, Task } from '@shared/types'
 import type { Finding } from '@shared/look'
 import { FILE_TOOLS, commandOf, mayChange, type Evidence, type TraceRecord } from '@shared/trace'
 import { backNote, endWords, freshBrief, LEAVE_IT, lookOver, Progress, repairAnswer, troubleWords, withoutAnswer, workingLine, type Ending, type Look, type Trouble } from '@shared/repair'
+import { saidIn } from '@shared/own-words'
 import type { AgentSession, Pending, TurnEnd } from './session'
 import { demoTime, truncate, uid } from './util'
 
@@ -250,7 +251,7 @@ export class Repairs {
 
   private async see(chat: Chat, from: number, pressed = false): Promise<Look> {
     const steps = this.since(chat, from)
-    const words = steps.flatMap((i) => (i.kind === 'user' && !i.withdrawn && !i.unsent && !i.queued ? [i.text] : []))
+    const words = steps.flatMap((i) => (i.kind === 'user' && !i.withdrawn && !i.unsent && !i.queued ? [saidIn(i)] : []))
     const [recs, ev, pages] = await Promise.all([this.host.records(chat.id, from - BEFORE_MS), this.host.evidence(chat.id, from), this.host.pages(chat.id, from)])
     const look = lookOver({ recs, from, to: Date.now(), words, runs: ev.runs || [], changed: ev.changed.length > 0, tasks: this.host.tasks(chat), pages, steps, told: this.live.get(chat.id)?.told, pressed })
     // What a repair could not do, or was stopped at, is still this work's own when the person writes on.
