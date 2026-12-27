@@ -320,11 +320,19 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   let chat!: Chat
   const running = new Set<string>()
   let most = 0
+  const beside: string[][] = []
   const told: string[] = []
-  hub = await start('stop', (s) => {
+  hub = await start('stop', (s, _text) => {
     const t = s.currentTaskId ? hub['findTask'](s.chat.id, s.currentTaskId) : undefined
     if (t?.worktree) { fs.writeFileSync(path.join(t.worktree.path, 'part.txt'), 'x\n'); return 'Outcome: done.' }
-    if (!t) return 'Understood.'
+    if (!t) {
+      if (/^Split the pages up/.test(_text)) {
+        const mates = matesOf(hub, s.chat)
+        hub['assign'](s.chat, s.account, { to: mates[0].name, title: 'Build the cookbook', brief: 'Create ONLY pages/cookbook.html; I do style.css. Read pages/rooms.html.' })
+        hub['assign'](s.chat, s.account, { to: mates[1].name, title: 'Build the games, slow', brief: 'Create ONLY pages/games.html; I do style.css. Read pages/rooms.html.' })
+      }
+      return /How far are you/.test(_text) ? 'Half of it is there.' : 'Understood.'
+    }
     const pieces = t.title === 'Build the region' ? ['Build the north', 'Build the south'] : []
     if (pieces.length) {
       for (const title of pieces) told.push(hub['spawn'](s.chat, s.account, { name: title.slice(10), role: 'builds a piece', title, brief: 'Build the code of this piece.' }))
@@ -338,7 +346,8 @@ async function stopAndTurns(c: Ctx): Promise<void> {
     // Without git: how many write at once.
     running.add(t.id)
     most = Math.max(most, running.size)
-    setTimeout(() => { running.delete(t.id); programs.get(s.key)!.finish(`Outcome: done. ${t.id}`) }, 60)
+    beside.push([...running].map((id) => hub['findTask'](s.chat.id, id)!.title))
+    setTimeout(() => { running.delete(t.id); programs.get(s.key)!.finish(`Outcome: done. ${t.id}`) }, / slow$/.test(t.title) ? 900 : 60)
     return null
   })
   chat = hub.createChat({ cwd: repo, title: 'Shop' })
@@ -373,6 +382,33 @@ async function stopAndTurns(c: Ctx): Promise<void> {
   hub['assign'](deep, hub['lead'](deep)!, { to: north.name, title: 'Build the region', brief: 'Build the code of the region.' })
   await c.until('the part and its pieces are done', () => hub.tasksOf(deep.id).length === 3 && hub.tasksOf(deep.id).every((t) => t.status === 'done'), 30_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([hub.tasksOf(deep.id).map((t) => [t.title, t.status]), told])}`) })
   same('join: the pieces of a part go on while it waits for them, and still one after the other', most, 1)
+
+  // Briefs that name files of their own go side by side in the one folder; who shares a file with somebody waits, and holds up nobody behind.
+  const side = hub.createChat({ cwd: plain, title: 'Files of their own' })
+  const [m1, m2, m3] = matesOf(hub, side)
+  const give = (to: Account, title: string, brief: string): unknown => hub['assign'](side, hub['lead'](side)!, { to: to.name, title, brief })
+  beside.length = 0
+  give(m1, 'Build the cookbook, slow', 'Create ONLY pages/cookbook.html and pages/cookbook-de.html; I do the menu, build.mjs and style.css. Look at pages/rooms.html.')
+  give(m2, 'Build the last page', 'Build pages/cookbook.html, pages/a.html, pages/b.html and pages/c.html.')
+  give(m3, 'Build the games', 'Create ONLY pages/games.html and pages/games-de.html; I do the menu, build.mjs and style.css. Look at pages/rooms.html.')
+  await c.until('all three are done', () => hub.tasksOf(side.id).length === 3 && hub.tasksOf(side.id).every((t) => t.status === 'done'), 30_000)
+  const pairs = beside.filter((b) => b.length > 1).map((b) => b.slice().sort().join(' + '))
+  same('join: in one folder, parts with files of their own work side by side; the others take turns', pairs, ['Build the cookbook, slow + Build the games'])
+
+  // Without "You decide": one notice when it is over, none after each part. What the person asks in between is answered with one.
+  const news = hub.createChat({ cwd: plain, title: 'One notice' })
+  const notices: string[] = []
+  hub['host'].notify = ((t: string, b: string, to?: { chatId: string }) => void (to?.chatId === news.id && notices.push(`${t} | ${b}`))) as never
+  hub.updateSettings({ notifications: true })
+  const boss = hub['lead'](news)!
+  hub.send({ chatId: news.id, to: boss.id, text: 'Split the pages up between several of you, at the same time.' })
+  await c.until('the first part is done', () => hub.tasksOf(news.id).length === 2 && hub.tasksOf(news.id)[0].status === 'done' && !hub['session'](news, boss).busy, 30_000)
+  hub.send({ chatId: news.id, to: boss.id, text: 'How far are you?' })
+  await c.until('the question is answered', () => notices.length > 0, 10_000)
+  const early = notices.slice()
+  await c.until('it is over', () => hub.tasksOf(news.id).every((t) => t.status === 'done') && notices.length > 1, 30_000).catch((e: Error) => { throw new Error(`${e.message} ${JSON.stringify([notices, hub.tasksOf(news.id).map((t) => [t.title, t.status])])}`) })
+  await new Promise((r) => setTimeout(r, 300))
+  same('join: with others still at it only an answer to the person is news, and the end is said once', [early, notices.length, notices[1]], [[`${boss.name} finished | Half of it is there.`], 2, `${boss.name} finished | Understood.`])
   await hub.dispose()
   hubs.delete(hub)
 }

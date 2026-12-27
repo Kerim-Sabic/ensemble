@@ -7143,10 +7143,15 @@ ${task.brief}`.slice(0, 3000)
     const ownNews = byGoal || mending || pending.auto?.of === 'loop'
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && !mending && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn || (mending && ev.status === 'done'))
-    // "You decide": the end of the work is news, not each reply of the lead while others are still at it.
+    // The end of the work is news, not each reply of the lead while others are still at it. Without "You decide" the
+    // answer to something the person wrote in between is news too, and so is work that waits hours for its allowance.
     // Several parts on their way into one result count as well: the lead hears of the whole when the last one is in.
-    const parts = this.engine.jobOf(chat.id)?.parts || []
-    const more = !!chat.youDecide && ev.status === 'done' && (this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued') || (parts.length > 1 && parts.some((p) => p.state !== 'joined' && p.state !== 'failed')))
+    const job = this.engine.jobOf(chat.id)
+    const parts = job?.parts || []
+    const out = this.tasksOf(chat.id)
+    const answer = pending.kind === 'user' && !out.some((t) => t.cause?.some((id) => pending.cause?.includes(id)))
+    const more = ev.status === 'done' && (!!chat.youDecide || (!!job && !answer)) &&
+      (out.some((t) => t.status === 'running' || (t.status === 'queued' && (!!chat.youDecide || !t.parkedUntil))) || (parts.length > 1 && parts.some((p) => p.state !== 'joined' && p.state !== 'failed')))
     const worthTelling = !ownNews && !handed && !goesOn && !more && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) this.sayEnded(session, ev)
   }
