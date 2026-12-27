@@ -19,7 +19,7 @@ import type { OutItem, OutPiece } from '@shared/outbox'
 import { newKeys, newSpaceKey, personId, readBody, readHead, unbox } from './seal'
 import { Space, type Body, type Draft, type Saved, type SpaceHost, type Tuning } from './space'
 
-export interface DuoHost extends Pick<SpaceHost, 'deliver' | 'bring'> {
+export interface DuoHost extends Pick<SpaceHost, 'deliver' | 'bring' | 'joins'> {
   dataDir(): string
   chat(chatId: string): { cwd: string; title: string; updatedAt: number } | null
   /** A new chat that works in this folder. */
@@ -61,7 +61,7 @@ export class Duo {
     return path.join(this.host.dataDir(), 'spaces')
   }
   private spaceHost(): SpaceHost {
-    return { deliver: (...a) => this.host.deliver(...a), bring: (...a) => this.host.bring(...a), changed: (s) => this.mark(s), now: () => this.now() }
+    return { deliver: (...a) => this.host.deliver(...a), bring: (...a) => this.host.bring(...a), joins: (...a) => this.host.joins?.(...a), changed: (s) => this.mark(s), now: () => this.now() }
   }
 
   start(): void {

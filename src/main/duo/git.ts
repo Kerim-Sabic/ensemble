@@ -12,6 +12,7 @@ import path from 'node:path'
 import { DUO_LIMITS, badPath, folderRemote, plainRemote, secretName, secretText, type ClashWhy, type LeftOut } from '@shared/duo'
 import { readJson, writeJson } from '../util'
 import { Folder, type Lying } from './folder'
+import type { JoinedFile } from '@shared/joins'
 
 export interface GitRun {
   ok: boolean
@@ -485,12 +486,17 @@ export class Box {
    * What `mine` becomes when the step from `base` to `theirs` (commits, the second standing on the first)
    * is added. Clean: the new tree. Not clean: which files do not go together; for those `solved` may hold an answer.
    */
-  async together(mine: string, base: string, theirs: string): Promise<{ tree: string; clashes: { file: string; why: ClashWhy }[] }> {
+  async together(mine: string, base: string, theirs: string, join = false): Promise<{ tree: string; clashes: { file: string; why: ClashWhy }[]; joined?: JoinedFile[] }> {
     const ours = await this.commit(mine, [base])
     const r = await this.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs])
     const parts = zlist(r.text)
     if ((r.code !== 0 && r.code !== 1) || !/^[0-9a-f]{40,64}$/.test(parts[0] || '')) throw new Error(`Comparing the two versions: ${r.err.trim().slice(0, 300) || `Git answered ${r.code}`}`)
     if (r.code === 0) return { tree: parts[0], clashes: [] }
+    if (join) {
+      // Where the two do not contradict each other nobody has to be asked (src/main/joins).
+      const two = await (await import('../joins')).meet((args, o) => this.run(args, o), ours, theirs)
+      if (two?.is === 'joined') return { tree: two.tree, clashes: [], joined: two.files }
+    }
     const files = [...new Set(parts.slice(1))]
     const [b, m, t] = [await this.entries(base, files), await this.entries(mine, files), await this.entries(theirs, files)]
     return { tree: parts[0], clashes: files.map((file) => ({ file, why: !m.has(file) ? 'mine-gone' : !t.has(file) ? 'theirs-gone' : !b.has(file) ? 'both-new' : 'both' })) }

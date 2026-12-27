@@ -20,6 +20,8 @@ export interface Moment {
   gap?: string
   /** The closing rows of its request, for finding it from an answer. */
   turnIds?: string[]
+  /** Two changes in one place were joined on the way: the sentence, and what it is known by (src/shared/joins.ts). */
+  both?: { id: string; words: string }
 }
 
 export interface Timeline {

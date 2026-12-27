@@ -1891,6 +1891,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi, WishApi
   undoRedo(chatId: string, reqId: string): Promise<import('./undo').UndoResult>
   /** The line of moments of a chat (src/shared/time.ts). It changed whenever an `undo` event of the chat arrives. */
   timeLine(chatId: string): Promise<import('./time').Timeline>
+  /** Two changes in one place the app joined by itself: what each of the two did. Null: it is not kept any more. */
+  joinedLook(chatId: string, id: string): Promise<import('./joins').JoinedOnce | null>
   /** What going back to a moment would do. Writes nothing. */
   timePlan(chatId: string, moment: string): Promise<import('./time').TimePlan>
   /** Goes back. `maybe`: also files that may be the person's own. */

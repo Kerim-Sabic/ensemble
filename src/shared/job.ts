@@ -68,8 +68,11 @@ export interface Job {
   /** Counts finished steps of work, noted now and then. */
   did?: number
   /** What it came through, a line each, and every time the person gave it more access. The last 60. */
-  log?: { at: number; text: string }[]
+  log?: JobLine[]
 }
+
+/** `look`: two changes the app joined, to be looked at (src/shared/joins.ts). */
+export interface JobLine { at: number; text: string; look?: string }
 
 export interface Run {
   id: string
@@ -234,7 +237,7 @@ export interface JobView {
   /** Its record cannot be written: a sentence for the person. */
   unsaved?: string
   /** What it came through, a line each. */
-  log: { at: number; text: string }[]
+  log: JobLine[]
 }
 
 /** Said while a job's record cannot be written for a long time. */

@@ -260,6 +260,9 @@ import { Things } from './preview/things'
 import { pictureName } from './preview/shown'
 import { demoProjects, demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
+import { joinsOf, keepJoin, withJoins } from './joins/log'
+import { joinedWords } from '@shared/joins'
+import type { Timeline } from '@shared/time'
 
 export interface HubHost {
   /** The home folder other apps keep their conversations in: another one for checks. */
@@ -695,6 +698,7 @@ export class Hub implements SessionHost {
       const chat = this.chats.get(id)
       return chat ? this.undo.join(chat, { task: `space:${about.title}`, agent: about.from }, work, async (r) => files(r)) : work()
     },
+    joins: (id, files) => void keepJoin(this.dataDir, id, files),
   })
   /** Goals and loops: what keeps a chat working without the user typing again. */
   readonly auto: Autopilot
@@ -10661,6 +10665,11 @@ ${task.brief}`.slice(0, 3000)
     })
   }
 
+  /** The moments of a chat, with what the app joined on the way to each. */
+  async timeLine(chatId: string): Promise<Timeline> {
+    return withJoins(await this.undo.line(chatId), joinsOf(this.dataDir, chatId))
+  }
+
   /** Brings a task's work in from its copy. It is a moment of the chat's line of time, with a way back. */
   async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
     const chat = this.chats.get(chatId)
@@ -10745,12 +10754,13 @@ ${task.brief}`.slice(0, 3000)
     wt.state = 'merged'
     wt.closedAt = Date.now()
     wt.mergeSha = r.sha
+    if (r.joined) keepJoin(this.dataDir, chatId, r.joined)
     this.commitTask(task)
     // The work is in. Its folder goes when nothing in it is unsaved; files git does not have are set aside for 30 days.
     const gone = await this.copies.settle(wt)
     if (gone.ok || !fs.existsSync(wt.path)) await dropMerged(wt)
     const kept = gone.ok || !fs.existsSync(wt.path) ? undefined : gone.why
-    this.worktreeTold(task, `You merged "${task.title}" (${wt.branch}) into ${wt.base}.${kept ? ` Its folder stays at ${wt.path}: ${kept}` : ''}`)
+    this.worktreeTold(task, `You merged "${task.title}" (${wt.branch}) into ${wt.base}.${r.joined ? ` ${joinedWords(r.joined.map((j) => j.file))}` : ''}${kept ? ` Its folder stays at ${wt.path}: ${kept}` : ''}`)
     return { ok: true, kept, aside: gone.ok ? asideWords(gone.held, gone.due) : undefined }
   }
 
@@ -11367,6 +11377,7 @@ ${task.brief}`.slice(0, 3000)
       },
       bringIn: (chat, about, work) => this.undo.join(chat, about, work, async (files) => files),
       alone: (dir, who, work) => this.folderLine.turn(dir, who, work),
+      joins: (chatId, files) => keepJoin(this.dataDir, chatId, files),
       noted: (chatId, task, since) => this.undo.noted(chatId, task, since),
       besides: () => (this.anyWishes() ? this.wishes.list().flatMap((w) => (w.copy?.plain && w.copy.state === 'active' ? [w.copy] : [])) : []),
       copies: (chat) => this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && (!this.host.demo || this.throwaway(chat.cwd)),

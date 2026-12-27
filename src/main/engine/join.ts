@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { isOver, mayStart, notReady, type Job, type JobReply, type Part } from '@shared/job'
+import { joinedWords, type JoinedFile } from '@shared/joins'
 import { shared } from '@shared/shape'
 import type { Kept } from '@shared/storage'
 import type { Chat, Task, TaskWorktree } from '@shared/types'
@@ -9,7 +10,7 @@ import { kindOf } from '../learning'
 import { realPath } from '../guard'
 import { gitRoot } from '../repository'
 import { samePlace } from '../safe/lies'
-import { commitLeftovers, freeGb, identity, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
+import { commitLeftovers, freeGb, identity, met, MIN_FREE_GB, placeFor, runGit, type createWorktree, type RepoInfo } from '../worktrees'
 import type { Engine } from './index'
 import { owns } from './lead'
 import type { JoinPart } from './part'
@@ -348,17 +349,24 @@ export class Join implements JoinPart {
       // It is in already: the app ended between the branch and the note about it. Or there was nothing to bring.
       if ((await runGit(repo, ['merge-base', '--is-ancestor', theirs, branch])).ok) return this.joined(job, task, tip, await this.filesOf(repo, wt.baseSha, theirs))
       const clash = await runGit(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', branch, wt.branch])
-      if (clash.code === 1) return await this.clash(job, task, wt, clash.out.split('\n').slice(1).map((l) => l.trim()).filter(Boolean))
-      if (!clash.ok) throw new Error('git could not say whether it clashes.')
+      // Where Git leaves it to somebody, the app looks whether the two contradict each other at all (src/main/joins).
+      const could = clash.code === 1 ? await met(repo, branch, wt.branch) : null
+      if (could?.is === 'apart') return await this.clash(job, task, wt, could.files)
+      if (!clash.ok && !could) throw new Error('git could not say whether it clashes.')
       const at = await this.copy(job, repo)
       const from = await this.leadsOwn(job, at, tip, repo)
       this.io.step('copy')
-      const merged = await runGit(at, [...(await this.who(at)), 'merge', '--no-ff', '--no-verify', '-m', this.about(job, task.id), wt.branch])
+      let merged = await runGit(at, [...(await this.who(at)), 'merge', '--no-ff', '--no-verify', '-m', this.about(job, task.id), wt.branch])
+      let both: JoinedFile[] = []
       if (!merged.ok) {
         await runGit(at, ['merge', '--abort'])
-        const files = await runGit(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', from, wt.branch])
-        if (files.code === 1) return await this.clash(job, task, wt, files.out.split('\n').slice(1).map((l) => l.trim()).filter(Boolean))
-        throw new Error(merged.err.trim().split('\n').pop() || 'git refused the join.')
+        const two = await met(repo, from, wt.branch)
+        if (two?.is === 'apart') return await this.clash(job, task, wt, two.files)
+        if (two?.is === 'joined') {
+          merged = { code: 0, ...(await (await import('../joins')).asOne(at, await this.who(at), two.tree, from, wt.branch, this.about(job, task.id))) }
+          both = two.files
+        }
+        if (!merged.ok) throw new Error(merged.err.trim().split('\n').pop() || 'git refused the join.')
       }
       const sha = (await runGit(at, ['rev-parse', 'HEAD'])).out.trim()
       this.io.step('merged')
@@ -384,6 +392,7 @@ export class Join implements JoinPart {
       this.io.step('moved')
       this.stuck.delete(job.id)
       this.joined(job, task, sha, await this.filesOf(repo, from, sha))
+      this.tellBoth(job.chatId, both, job.id)
     } catch (e) {
       if (this.closed) throw e
       const why = (e as Error).message
@@ -393,6 +402,13 @@ export class Join implements JoinPart {
       this.engine.jobs.note(job.id, `“${task.title}” could not be put into the result: ${why}`)
       this.tellLead(job, `“${task.title}” (${task.id}) could not be put into the joined result: ${why} Its work is safe on branch \`${wt.branch}\`. Put this right, then hand it back with changes to make, or say what is missing.`)
     }
+  }
+
+  /** One quiet line, with a way to look at it. */
+  private tellBoth(chatId: string, files: JoinedFile[] | undefined, jobId?: string): void {
+    if (!files?.length) return
+    const look = this.host.joins?.(chatId, files)
+    if (jobId) this.engine.jobs.note(jobId, joinedWords(files.map((f) => f.file)), look)
   }
 
   /** Null: git could not say. */
@@ -662,6 +678,7 @@ export class Join implements JoinPart {
       this.noWait(key)
       this.stuck.delete(job.id)
       this.joined(job, task, r.sha, (files || []).map((f) => path.relative(chat.cwd, f).replace(/\\/g, '/')))
+      this.tellBoth(job.chatId, r.joined, job.id)
     } catch (e) {
       if (this.closed) throw e
       const { held, full, message } = e as Error & { held?: string; full?: boolean }
@@ -756,7 +773,7 @@ export class Join implements JoinPart {
         r = await this.plain.put(wt, `${into.id} ${about.task}`)
         return r.ok ? r.files : null
       })
-      if (r?.ok) await this.plain.over(wt)
+      if (r?.ok) { await this.plain.over(wt); this.tellBoth(into.id, r.joined) }
       else if (r && 'busy' in r) return { ok: false, error: `${path.basename(r.busy)} is open in another program. Close it and try again.` }
       else if (r && 'readonly' in r) return { ok: false, error: `${r.readonly} is read-only, so nothing was changed.` }
       else if (r && r.look.is === 'clash') {
@@ -924,13 +941,13 @@ export class Join implements JoinPart {
     if ((await runGit(root, ['merge-base', '--is-ancestor', tip, from])).ok) return []
     const on = await runGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
     if (on.out.trim() !== from) return `Your project is on another branch now (${on.out.trim() || 'none'}). Switch it to ${from}, then press “Take it” again.`
-    const clash = await runGit(root, ['merge-tree', '--write-tree', '--name-only', '--no-messages', from, branch])
-    if (clash.code === 1) {
-      const files = clash.out.split('\n').slice(1).map((l) => l.trim()).filter(Boolean)
-      return `You changed the same places meanwhile: ${names(files)}. Ask for the two to be put together, then press “Take it” again.`
+    const two = await met(root, from, branch)
+    if (two?.is === 'apart') {
+      return `You changed the same places meanwhile: ${names(two.files)}. Ask for the two to be put together, then press “Take it” again.`
     }
     const before = (await runGit(root, ['rev-parse', 'HEAD'])).out.trim()
-    const r = await runGit(root, [...(await this.who(root)), 'merge', '--no-ff', '--no-verify', '-m', job.title.replace(/\s+/g, ' ').slice(0, 72) || 'Work from Ensemble', branch])
+    const say = job.title.replace(/\s+/g, ' ').slice(0, 72) || 'Work from Ensemble'
+    const r = two?.is === 'joined' ? await (await import('../joins')).asOne(root, await this.who(root), two.tree, from, branch, say) : await runGit(root, [...(await this.who(root)), 'merge', '--no-ff', '--no-verify', '-m', say, branch])
     if (!r.ok) {
       await runGit(root, ['merge', '--abort'])
       const said = `${r.err}\n${r.out}`
@@ -938,6 +955,7 @@ export class Join implements JoinPart {
         ? 'Your project folder has changes to the same files that are not saved in git yet. Commit them or put them aside, then press “Take it” again. Nothing was changed.'
         : `git refused it: ${said.trim().split('\n').filter(Boolean).pop() || 'no reason given'}`
     }
+    if (two?.is === 'joined') this.tellBoth(job.chatId, two.files, job.id)
     return ((await this.filesOf(root, before, 'HEAD')) ?? []).map((f) => path.join(root, f))
   }
 

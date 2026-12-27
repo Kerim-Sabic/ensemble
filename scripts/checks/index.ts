@@ -202,6 +202,7 @@ import { storage as keepsafeStorage, time as keepsafeTime } from './keepsafe10'
 import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
+import joins10, { joinsTexts } from './joins10'
 import folder10 from './folder10'
 import nogit10 from './nogit10'
 import { findFinds, findOpens, findReads } from './find10'
@@ -533,4 +534,6 @@ export const CHECKS: [string, Checks][] = [
   ['folderask10 thread: read beside the app and cleaned and forgotten', folderThread],
   ['folderask10 tool: one tool for code and papers and the numbers in Sources', folderTool],
   ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
+  ['joins10 texts: two changes in one place join by themselves and a contradiction never does', joinsTexts],
+  ['joins10 places: copies and the parts of a job and two people', joins10],
 ]

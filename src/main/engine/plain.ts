@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import type { JoinedFile } from '@shared/joins'
 import type { TaskWorktree } from '@shared/types'
 import { online } from '../storage/guard'
 import { refused } from '../undo/take'
@@ -43,9 +44,9 @@ interface Step { path: string; from: string | null; to: string | null; exec?: tr
 interface Journal { v: 1; op: string; folder: string; line: string; merged: string; steps: Step[]; made: string[]; at: number; about: string }
 
 /** `sha`: the two put together, written down but not let in yet. */
-export interface Fit { line: string; theirs: string; tree: string; sha: string; steps: Step[] }
+export interface Fit { line: string; theirs: string; tree: string; sha: string; steps: Step[]; /** Files both changed in one place, joined by the app. */ joined?: JoinedFile[] }
 export type Look = { is: 'in' } | { is: 'clash'; files: string[]; /** Changed in the folder itself, not by another part. */ yours: string[] } | ({ is: 'fits' } & Fit)
-export type Put = { ok: true; sha: string; files: string[] } | { ok: false; busy: string } | { ok: false; readonly: string } | { ok: false; look: Look }
+export type Put = { ok: true; sha: string; files: string[]; joined?: JoinedFile[] } | { ok: false; busy: string } | { ok: false; readonly: string } | { ok: false; look: Look }
 
 /** The parts of the app this needs. */
 export interface PlainHost {
@@ -478,10 +479,19 @@ export class Plain {
       git(s.git, ['rev-list', '--merges', '--count', `${line}..${theirs}`]),
     ])
     if (!log.ok || !met.ok) throw new Error('git could not say whether it fits.')
-    const [tree, ...hit] = names(both.out)
+    let [tree, ...hit] = names(both.out)
     const changed = new Set(names(log.out).map(low))
-    if (both.code === 1) return { is: 'clash', files: [...new Set(hit)], yours: [...new Set(hit)].filter((f) => changed.has(low(f))) }
-    if (!both.ok || !tree) throw new Error('git could not say whether it fits.')
+    let joined: JoinedFile[] | undefined
+    if (both.code === 1) {
+      hit = [...new Set(hit)]
+      const yours = hit.filter((f) => changed.has(low(f)))
+      // What the person changed themselves stays theirs. Two parts that do not contradict each other are joined.
+      const { meet, gitAt } = await import('../joins')
+      const two = yours.length ? null : await meet(gitAt(s.git), line, theirs)
+      if (two?.is !== 'joined') return { is: 'clash', files: hit, yours }
+      tree = two.tree
+      joined = two.files
+    } else if (!both.ok || !tree) throw new Error('git could not say whether it fits.')
     // Put together before: both sides of a change may have been left standing in the file.
     const [raw, c, open, were] = await Promise.all([
       git(s.git, ['diff-tree', '-r', '-z', '--raw', '--no-renames', '--no-abbrev', line, tree]),
@@ -495,7 +505,7 @@ export class Plain {
     if (yours.length) return { is: 'clash', files: yours, yours }
     const left = (open || []).filter((f) => !were?.includes(f))
     if (left.length) return { is: 'clash', files: left, yours: [] }
-    return { is: 'fits', line, theirs, tree, sha: c.out.trim(), steps }
+    return { is: 'fits', line, theirs, tree, sha: c.out.trim(), steps, ...(joined ? { joined } : {}) }
   }
   /** What has to change in the folder, from git's own list. Links are not brought: they could lead anywhere. */
   private steps(raw: string): Step[] {
@@ -605,7 +615,7 @@ export class Plain {
     this.own.set(s.folder, new Map([...(this.own.get(s.folder) || []), ...marks]))
     this.note(s, {})
     this.io.step('moved')
-    return { ok: true, sha, files: look.steps.map((x) => path.join(s.folder, ...x.path.split('/'))) }
+    return { ok: true, sha, files: look.steps.map((x) => path.join(s.folder, ...x.path.split('/'))), ...(look.joined ? { joined: look.joined } : {}) }
   }
 
   private reader(s: Store): ChildProcessWithoutNullStreams {

@@ -9,6 +9,7 @@ import { cleanName, cleanText, wrapIncoming, type RoomNote } from '@shared/rooms
 import { readJson, uid, writeJson } from '../util'
 import { Box, projectAt, remoteTrouble, type Change, type Entry } from './git'
 import { boxFor, newSpaceKey, openBytes, openText, personId, readBody, readHead, sealBytes, sealText, sumOf, unbox, writeRecord, type Head, type Keys } from './seal'
+import { joinedWords, type JoinedFile } from '@shared/joins'
 
 /** What a person's record holds. */
 export interface Body {
@@ -86,6 +87,8 @@ export interface SpaceHost {
   /** Work the app brings into the folder: a moment of its own on the line of time, and nobody else writes there meanwhile. It may wait for that, so what stands in the folder is read inside `work`. */
   bring<T>(chatId: string, about: { title: string; from: string }, work: () => Promise<T>, files: (r: T) => string[] | null): Promise<T>
   now(): number
+  /** Two changes in one place were joined: kept to look at. */
+  joins?(chatId: string, files: JoinedFile[]): void
 }
 /** A piece as it would be given now. */
 export interface Draft {
@@ -562,13 +565,15 @@ export class Space {
   }
 
   /** How the folder would be with a piece in it. Writes nothing. */
-  private async fit(tree: string, id: string): Promise<{ tree: string; clashes: DuoClash[]; at: string; chain: { piece: DuoPiece; from: string }[]; stop?: PieceView['state']; why?: string }> {
+  private async fit(tree: string, id: string): Promise<{ tree: string; clashes: DuoClash[]; at: string; chain: { piece: DuoPiece; from: string }[]; stop?: PieceView['state']; why?: string; joined?: JoinedFile[] }> {
     const chain = this.chain(id)
     let now = tree
+    const joined: JoinedFile[] = []
     for (const x of chain) {
       const seen = await this.examine(x.piece, x.from)
       if (seen.why) return { tree, clashes: [], at: x.piece.id, chain, stop: seen.needs ? 'needs' : 'refused', why: x.piece.id === id ? seen.why : `It needs "${x.piece.title}" first. ${seen.why}` }
-      const r = await this.box.together(now, x.piece.base, x.piece.head)
+      const r = await this.box.together(now, x.piece.base, x.piece.head, true)
+      joined.push(...(r.joined || []))
       if (r.clashes.length) {
         const files = r.clashes.map((c) => c.file)
         const zero = '0'.repeat(now.length)
@@ -582,10 +587,10 @@ export class Space {
         })
         if (set.length < clashes.length) return { tree, clashes, at: x.piece.id, chain, stop: 'clash', why: x.piece.id === id ? undefined : `It needs "${x.piece.title}" first, and that one does not go together with your files yet.` }
         now = await this.box.withEntries(r.tree, set)
-        if (x.piece.id === id) return { tree: now, clashes, at: id, chain }
+        if (x.piece.id === id) return { tree: now, clashes, at: id, chain, joined }
       } else now = r.tree
     }
-    return { tree: now, clashes: [], at: id, chain }
+    return { tree: now, clashes: [], at: id, chain, joined }
   }
 
   /** A file of the person's that Git ignores (or that stays here for another reason) and a piece would write over. */
@@ -702,7 +707,8 @@ export class Space {
     }
     s.taking = undefined
     this.save()
-    if (!again || moves.length) this.host.deliver(s.chatId, `"${x.piece.title}" from ${from} is in your project now${f.chain.length > 1 ? `, with ${f.chain.length - 1} earlier ${f.chain.length === 2 ? 'piece' : 'pieces'} it stands on` : ''}: ${moves.length} ${moves.length === 1 ? 'file' : 'files'}.`)
+    if (!again || moves.length) this.host.deliver(s.chatId, `"${x.piece.title}" from ${from} is in your project now${f.chain.length > 1 ? `, with ${f.chain.length - 1} earlier ${f.chain.length === 2 ? 'piece' : 'pieces'} it stands on` : ''}: ${moves.length} ${moves.length === 1 ? 'file' : 'files'}.${f.joined?.length ? ` ${joinedWords(f.joined.map((j) => j.file))}` : ''}`)
+    if (f.joined?.length) this.host.joins?.(s.chatId, f.joined)
     return { ok: true, said: moves.length ? `${moves.length} ${moves.length === 1 ? 'file is' : 'files are'} in place.` : 'You had all of it already.' }
   }
 
@@ -802,7 +808,7 @@ export class Space {
   /** The state a piece meets here: this folder, with the earlier pieces it stands on already in it. */
   private async meets(tree: string, f: { chain: { piece: DuoPiece }[] }): Promise<string> {
     let now = tree
-    for (const y of f.chain.slice(0, -1)) now = (await this.box.together(now, y.piece.base, y.piece.head)).tree
+    for (const y of f.chain.slice(0, -1)) now = (await this.box.together(now, y.piece.base, y.piece.head, true)).tree
     return now
   }
 

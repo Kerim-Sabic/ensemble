@@ -161,6 +161,7 @@ const METHODS = [
   'undoApply',
   'undoRedo',
   'timeLine',
+  'joinedLook',
   'timePlan',
   'timeGo',
   'timeThing',
