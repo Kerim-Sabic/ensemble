@@ -265,9 +265,12 @@ export class Engine {
     // What the computer has room for, over all chats, with the lead itself at work.
     const cap = this.each((p) => p.agents?.(chat))
     const shape = this.lead?.asked(chat, text, read, cap === undefined ? room : Math.max(0, Math.min(room, cap - Math.max(1, this.host.atWork()))))
-    if (shape?.kind === 'split') this.join?.warm(chat)
+    if (shape?.kind === 'split') this.warm(chat)
     return shape
   }
+
+  /** Many hands are about to begin in this chat. */
+  warm(chat: Chat): void { if (this.on && !this.closed) this.join?.warm(chat) }
 
   /** Somebody hands work on. `started`: the helper for it is there already, so only its place in the line is asked. */
   give(chat: Chat, from: Account, work: { title: string; brief: string; to: string }, started = false): { no?: string; after?: string[] } | undefined {

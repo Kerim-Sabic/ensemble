@@ -11,7 +11,7 @@ import { commitLeftovers, freeGb, identity, MIN_FREE_GB, placeFor, runGit, type 
 import type { Engine } from './index'
 import { owns } from './lead'
 import type { JoinPart } from './part'
-import { FOLDER, LINE, Plain, type Put } from './plain'
+import { FOLDER, LINE, Plain, type Fit, type Put } from './plain'
 
 // Many hands, one result (part C). A job in a git project has a branch of its own, `ensemble/<job>`. Every task's copy
 // is made from it and goes back into it by itself once its checks pass; what comes next starts from there. The
@@ -584,6 +584,14 @@ export class Join implements JoinPart {
     this.ahead.set(task, p)
   }
 
+  /** The part behind this one is held against the folder meanwhile. */
+  private lookAhead(job: Job, after: Fit): void {
+    const next = this.nextPart(this.engine.jobs.get(job.id)!)
+    const task = next && this.task_(job, next.taskId)
+    const wt = task?.worktree
+    if (wt?.plain) void Promise.resolve(this.ahead.get(task!)).then(() => this.plain.ahead(wt, after)).catch(() => undefined)
+  }
+
   private async bringPlain(was: Job, task: Task, wt: TaskWorktree, signal: AbortSignal): Promise<void> {
     let job = was
     const key = `${job.id}:${task.id}`
@@ -622,6 +630,7 @@ export class Join implements JoinPart {
         }
       }
       this.io.step('checked')
+      this.lookAhead(job, look)
       let r: Put | undefined
       const files = await this.host.bringIn(chat, { task: task.id, agent: this.host.account(task.to)?.name || '' }, async () => {
         // It may have waited its turn: a stop counts.
@@ -744,8 +753,10 @@ export class Join implements JoinPart {
     Object.assign(task.worktree!, { state: 'merged', closedAt: Date.now(), ...(sha ? { mergeSha: sha } : {}) })
     this.host.saveTask(task)
     // Its author's older copies are of no use any more.
-    for (const t of this.host.tasks(task.chatId)) if (t !== task && t.to === task.to && t.worktree?.plain && t.worktree.state === 'merged' && !t.worktree.cleanedAt) void this.tidyOne(t)
+    for (const t of this.host.tasks(task.chatId)) if (t !== task && t.to === task.to && t.worktree?.plain && t.worktree.state === 'merged' && !t.worktree.cleanedAt) this.old.add(t)
+    if (this.old.size) this.sweepSoon(5_000)
   }
+  private old = new Set<Task>()
 
   // ───────────── what is kept of such folders ─────────────
 
@@ -774,7 +785,7 @@ export class Join implements JoinPart {
   async sweep(): Promise<void> {
     try {
       await this.right
-      for (const t of this.copies()) if (t.worktree!.state === 'merged' && (!this.engine.jobs.of(t.chatId) || Date.now() - (t.worktree!.closedAt || 0) > 3600_000)) await this.tidyOne(t)
+      for (const t of this.copies()) if (t.worktree!.state === 'merged' && (this.old.has(t) || !this.engine.jobs.of(t.chatId) || Date.now() - (t.worktree!.closedAt || 0) > 3600_000)) { this.old.delete(t); await this.tidyOne(t) }
       const open = new Set([...this.host.chats()].map((c) => c.cwd))
       for (const s of this.plain.list()) {
         if (this.closed) return
@@ -935,6 +946,7 @@ export class Join implements JoinPart {
     clearTimeout(this.soonSweep)
     for (const key of [...this.later.keys()]) this.noWait(key)
     for (const a of this.busy.values()) a.abort()
+    this.plainOf?.dispose()
   }
   folders(): { dir: string; why: string }[] {
     return this.engine.jobs.list().filter((j) => j.result && !isOver(j.state)).map((j) => ({ dir: j.result!.copy, why: 'the joined result of a job' }))

@@ -5010,6 +5010,7 @@ ${task.brief}`.slice(0, 3000)
     // How the user wants this one handled comes right before their words.
     if (mode && !brief && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
+      if (ultra && toLead) this.engine.warm(chat)
       body =
         modeNote(mode, {
           task: mode === 'ultra' ? fit : undefined,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { TaskWorktree } from '@shared/types'
@@ -258,30 +258,33 @@ export class Plain {
   private async index(cwd: string, dir: string, e: Record<string, string>, most: { files: number; bytes: number }): Promise<Walked & { same?: boolean }> {
     const start = Date.now()
     const before = this.seen.get(dir)
-    const [w, known] = await Promise.all([walk(dir, most), before ? [...before.keys()] : git(cwd, ['ls-files', '-z'], { env: e }).then((r) => names(r.out))])
-    if (w.why) return w
-    const lower = new Set(w.files.map(low))
-    const links = new Set(w.links)
-    const gone: string[] = []
-    for (const f of known) {
-      if (w.marks.has(f)) continue
-      // In a folder that is left out by now, or cannot be told: what is there is not gone.
-      const is = lower.has(low(f)) || links.has(f) ? 'absent' : (await there(dir, f).catch(() => ({ is: 'other' as const }))).is
-      if (is === 'absent') gone.push(f)
-    }
+    const listed = before ? [...before.keys()] : git(cwd, ['ls-files', '-z'], { env: e }).then((r) => names(r.out))
+    const w = await walk(dir, most)
+    if (w.why) { await listed; return w }
     const news = before ? w.files.filter((f) => before.get(f) !== w.marks.get(f)) : w.files
-    const own = this.own.get(dir)
-    if (before && own) {
-      const mine = (f: string): boolean => own.has(f) && own.get(f) === (w.marks.get(f) ?? null)
-      if (news.every(mine) && gone.every(mine)) return { ...w, same: true }
+    const goneOf = async (known: string[]): Promise<string[]> => {
+      const lower = new Set(w.files.map(low))
+      const links = new Set(w.links)
+      const gone: string[] = []
+      for (const f of known) {
+        if (w.marks.has(f)) continue
+        // In a folder that is left out by now, or cannot be told: what is there is not gone.
+        const is = lower.has(low(f)) || links.has(f) ? 'absent' : (await there(dir, f).catch(() => ({ is: 'other' as const }))).is
+        if (is === 'absent') gone.push(f)
+      }
+      return gone
     }
-    if (before && !news.length && !gone.length) return { ...w, same: true }
+    if (before) {
+      const own = this.own.get(dir)
+      const mine = (f: string): boolean => !!own?.has(f) && own.get(f) === (w.marks.get(f) ?? null)
+      if (news.every(mine) && (await goneOf([...before.keys()])).every(mine)) return { ...w, same: true }
+    }
     this.own.delete(dir)
     this.seen.delete(dir)
-    if (gone.length && !(await git(cwd, ['update-index', '--force-remove', '-z', '--stdin'], { env: e, input: `${gone.join('\0')}\0` })).ok) throw new Error('git could not write down what is gone.')
     // Many new files go into one pack instead of a file each: that is most of the time a first look takes.
     const add = (files: string[]): Promise<Ran> => files.length ? git(cwd, [...(files.length > 200 ? ['-c', 'core.bigFileThreshold=1'] : []), 'update-index', '--add', '--replace', '-z', '--stdin'], { env: e, input: `${files.join('\0')}\0` }) : Promise.resolve({ ok: true, code: 0, out: '', err: '' })
-    let r = await add(news)
+    const [known, first] = await Promise.all([listed, add(news)])
+    let r = first
     const held = new Set<string>()
     if (!r.ok) {
       // Somebody saves at this moment, or holds a file so that nobody may read it.
@@ -291,6 +294,8 @@ export class Plain {
       r = await add(open)
       if (!r.ok) throw new Error(`git could not read the folder: ${r.err.trim().split('\n')[0] || 'no reason given'}`)
     }
+    const gone = await goneOf(known)
+    if (gone.length && !(await git(cwd, ['update-index', '--force-remove', '-z', '--stdin'], { env: e, input: `${gone.join('\0')}\0` })).ok) throw new Error('git could not write down what is gone.')
     // A file changed a moment ago may change again with the same date: it is asked about once more next time.
     const now = new Map<string, string>()
     for (const [f, mark] of w.marks) now.set(f, held.has(f) || Number(mark.split(':')[1]) > start - 2_000 ? '' : mark)
@@ -322,8 +327,12 @@ export class Plain {
     this.ends.set(s.key, end)
     return { line: end.line, bytes: w.bytes }
   }
-  private async ref(s: Store, name: string): Promise<string | null> {
-    const r = await git(s.git, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`])
+  private ref(s: Store, name: string): Promise<string | null> { return this.tip(s.git, name) }
+  /** Nothing ever packs the names in here, so one look at the file is enough; git is asked where that says nothing. */
+  private async tip(store: string, name: string): Promise<string | null> {
+    const at = await P.readFile(path.join(store, ...name.split('/')), 'utf8').catch(() => '')
+    if (/^[0-9a-f]{40}\s*$/.test(at)) return at.trim()
+    const r = await git(store, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`])
     return r.ok ? r.out.trim() : null
   }
 
@@ -359,7 +368,7 @@ export class Plain {
     const under = room.moved ? path.join(room.at, s.key) : s.dir
     let at = path.join(under, base)
     let branch = `task/${task.id}-${task.job}`
-    for (let n = 2; fs.existsSync(at) || this.making.has(at) || (await this.ref(s, `refs/heads/${branch}`)); n++) [at, branch] = [path.join(under, `${base}-${n}`), `task/${task.id}-${task.job}-${n}`]
+    for (let n = 2; fs.existsSync(at) || this.making.has(at) || fs.existsSync(path.join(s.git, 'refs', 'heads', ...branch.split('/'))); n++) [at, branch] = [path.join(under, `${base}-${n}`), `task/${task.id}-${task.job}-${n}`]
     this.making.add(at)
     try {
       await P.mkdir(under, { recursive: true })
@@ -385,7 +394,9 @@ export class Plain {
     this.seen.delete(wt.path)
     const r = await git(wt.path, ['commit', '--no-verify', '-m', about.replace(/\s+/g, ' ').slice(0, 200) || 'A part'])
     if (!r.ok && !/nothing (?:added )?to commit|working tree clean/.test(r.out)) throw new Error('its work could not be written down.')
-    this.heads.set(wt.path, (await git(wt.path, ['rev-parse', 'HEAD'])).out.trim())
+    const head = await this.tip(wt.repo, `refs/heads/${wt.branch}`)
+    if (!head) throw new Error('its copy is on no branch of the app any more.')
+    this.heads.set(wt.path, head)
     return { links: w.links }
   }
 
@@ -401,33 +412,45 @@ export class Plain {
   /** How a part goes with what the folder holds now. Changes nothing. */
   async look(wt: TaskWorktree): Promise<Look> {
     const s = await this.at(wt)
-    return this.host.alone(s.folder, () => this.lookNow(s, wt))
+    return this.host.alone(s.folder, async () => {
+      this.handsFor(s)
+      const look = await this.lookNow(s, wt)
+      if (look.is !== 'fits') this.handsOff(s.key)
+      return look
+    })
   }
-  private fits = new Map<string, Look & { of: string }>()
+  private fits = new Map<string, { of: string; look: Promise<Look> }>()
+  private fit(s: Store, wt: TaskWorktree, line: string, theirs: string): Promise<Look> {
+    // Nothing moved since it was looked at.
+    const of = `${line} ${theirs}`
+    const had = this.fits.get(wt.path)
+    if (had?.of === of) return had.look
+    const look = this.compare(s, line, theirs)
+    const now = { of, look }
+    this.fits.set(wt.path, now)
+    look.catch(() => { if (this.fits.get(wt.path) === now) this.fits.delete(wt.path) })
+    return look
+  }
+  /** While one part goes in, the next is held against the folder as it will be then. Only a guess: `look` asks again what is there. */
+  async ahead(wt: TaskWorktree, after: Fit): Promise<void> {
+    const theirs = this.heads.get(wt.path)
+    if (theirs) await this.fit(await this.at(wt), wt, after.sha, theirs)
+  }
   private async lookNow(s: Store, wt: TaskWorktree): Promise<Look> {
     const [now, theirs] = [await this.fresh(s), this.heads.get(wt.path) || (await this.ref(s, `refs/heads/${wt.branch}`))]
     if (!theirs) throw new Error('its copy is gone.')
     if (typeof now === 'string') throw new Error(`the folder cannot be written to by itself any more: ${now}.`)
-    const { line } = now
-    // Nothing moved since it was looked at.
-    const of = `${line} ${theirs}`
-    const had = this.fits.get(wt.path)
-    if (had?.of === of) return had
-    const look = await this.compare(s, line, theirs)
-    this.fits.set(wt.path, { ...look, of })
-    return look
+    return this.fit(s, wt, now.line, theirs)
   }
   private async compare(s: Store, line: string, theirs: string): Promise<Look> {
     const marked = (tree: string): Promise<string[]> => git(s.git, ['grep', '-l', '-z', '-I', '-E', '^(<<<<<<<|>>>>>>>) ', tree]).then((r) => names(r.out).map((f) => f.slice(f.indexOf(':') + 1)))
-    const [inside, both, log, met] = await Promise.all([
-      git(s.git, ['merge-base', '--is-ancestor', theirs, line]),
+    const [both, log, met] = await Promise.all([
       git(s.git, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', line, theirs]),
       // What was changed in the folder since the part began, by anybody but the app.
       git(s.git, ['log', '--first-parent', '--no-merges', '--no-renames', '--format=', '--name-only', '-z', `${theirs}..${line}`]),
       git(s.git, ['rev-list', '--merges', '--count', `${line}..${theirs}`]),
     ])
-    if (inside.ok) return { is: 'in' }
-    if (inside.code !== 1 || !log.ok || !met.ok) throw new Error('git could not say whether it fits.')
+    if (!log.ok || !met.ok) throw new Error('git could not say whether it fits.')
     const [tree, ...hit] = names(both.out)
     const changed = new Set(names(log.out).map(low))
     if (both.code === 1) return { is: 'clash', files: [...new Set(hit)], yours: [...new Set(hit)].filter((f) => changed.has(low(f))) }
@@ -440,6 +463,7 @@ export class Plain {
     ] as [Promise<Ran>, Promise<Ran>, Promise<string[]>?, Promise<string[]>?])
     if (!raw.ok || !c.ok) throw new Error('git could not write the two down together.')
     const steps = this.steps(raw.out)
+    if (!steps.length && (await git(s.git, ['merge-base', '--is-ancestor', theirs, line])).ok) return { is: 'in' }
     const yours = steps.map((x) => x.path).filter((f) => changed.has(low(f)))
     if (yours.length) return { is: 'clash', files: yours, yours }
     const left = (open || []).filter((f) => !were?.includes(f))
@@ -500,31 +524,73 @@ export class Plain {
       await this.putRight(s)
       const look = await this.lookNow(s, wt)
       if (look.is !== 'fits') return { ok: false, look }
-      const { sha } = look
-      const op = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-      const j: Journal = { v: 1, op, folder: s.folder, line: look.line, merged: sha, steps: look.steps, made: await this.newFolders(s.folder, look.steps) }
-      if (look.steps.length) await this.writeJournal(s, j)
-      plainIo.step('journal')
-      const marks = new Map<string, string | null>()
-      const r = await this.apply(s, j.steps, op, false, marks)
-      if (r.stop) {
+      const { reader, mover } = this.handsFor(s)
+      try { return await this.write(s, wt, look, reader, mover) } finally { this.handsOff(s.key) }
+    })
+  }
+
+  /** The two git helpers that put a part in. Most of what they take is their start, so they begin while it is still being looked at. */
+  private hands = new Map<string, { reader: ChildProcessWithoutNullStreams; mover: ReturnType<Plain['mover']> }>()
+  private handsFor(s: Store): { reader: ChildProcessWithoutNullStreams; mover: ReturnType<Plain['mover']> } {
+    const have = this.hands.get(s.key)
+    if (have && have.reader.exitCode === null && have.mover.up()) return have
+    this.handsOff(s.key)
+    const now = { reader: this.reader(s), mover: this.mover(s) }
+    this.hands.set(s.key, now)
+    return now
+  }
+  private handsOff(key: string): void {
+    const h = this.hands.get(key)
+    this.hands.delete(key)
+    h?.reader.kill()
+    h?.mover.end()
+  }
+  dispose(): void { for (const key of [...this.hands.keys()]) this.handsOff(key) }
+
+  private async write(s: Store, wt: TaskWorktree, look: Fit, reader: ChildProcessWithoutNullStreams, mover: { go(what: string): Promise<boolean> }): Promise<Put> {
+    const { sha } = look
+    const op = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    const j: Journal = { v: 1, op, folder: s.folder, line: look.line, merged: sha, steps: look.steps, made: await this.newFolders(s.folder, look.steps) }
+    if (look.steps.length) await this.writeJournal(s, j)
+    plainIo.step('journal')
+    const marks = new Map<string, string | null>()
+    try {
+      const { stop } = await this.apply(s, j.steps, op, false, marks, reader)
+      if (stop) {
         await this.back(s, j)
-        if (r.stop.why === 'changed') return { ok: false, look: { is: 'clash', files: [r.stop.path], yours: [r.stop.path] } }
-        return r.stop.why === 'readonly' ? { ok: false, readonly: r.stop.path } : { ok: false, busy: r.stop.path }
+        if (stop.why === 'changed') return { ok: false, look: { is: 'clash', files: [stop.path], yours: [stop.path] } }
+        return stop.why === 'readonly' ? { ok: false, readonly: stop.path } : { ok: false, busy: stop.path }
       }
       plainIo.step('written')
       this.ends.delete(s.key)
-      if (!(await git(s.git, ['update-ref', `refs/heads/${LINE}`, sha, look.line])).ok) {
-        await this.back(s, j)
-        throw new Error('git could not write down that it is in.')
-      }
-      this.ends.set(s.key, { line: sha, tree: look.tree })
-      this.fits.delete(wt.path)
-      this.own.set(s.folder, new Map([...(this.own.get(s.folder) || []), ...marks]))
-      this.note(s, {})
-      plainIo.step('moved')
-      return { ok: true, sha, files: look.steps.map((x) => path.join(s.folder, ...x.path.split('/'))) }
-    })
+      if (!(await mover.go(`update refs/heads/${LINE} ${sha} ${look.line}\n`))) throw new Error('git could not write down that it is in.')
+    } catch (e) {
+      // Full, damaged, or git gone: the folder is as it was before anybody hears of it. Not even that: the next look does it.
+      this.ends.delete(s.key)
+      await this.back(s, j).catch(() => undefined)
+      throw e
+    }
+    this.ends.set(s.key, { line: sha, tree: look.tree })
+    this.fits.delete(wt.path)
+    this.own.set(s.folder, new Map([...(this.own.get(s.folder) || []), ...marks]))
+    this.note(s, {})
+    plainIo.step('moved')
+    return { ok: true, sha, files: look.steps.map((x) => path.join(s.folder, ...x.path.split('/'))) }
+  }
+
+  private reader(s: Store): ChildProcessWithoutNullStreams {
+    const child = spawn('git', ['cat-file', '--batch'], { cwd: s.git, windowsHide: true, env: env() })
+    child.on('error', () => undefined)
+    child.stdin.on('error', () => undefined)
+    child.stderr.resume()
+    return child
+  }
+  /** Moves the line, once it is told to; ended before that it changes nothing. */
+  private mover(s: Store): { go(what: string): Promise<boolean>; up(): boolean; end(): void } {
+    const child = spawn('git', ['update-ref', '--stdin'], { cwd: s.git, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: env() })
+    const over = new Promise<boolean>((done) => { child.on('error', () => done(false)); child.on('close', (code) => done(code === 0)) })
+    child.stdin.on('error', () => undefined)
+    return { go: (what) => { child.stdin.end(what); return over }, up: () => child.exitCode === null && !child.stdin.writableEnded, end: () => { if (!child.stdin.writableEnded) child.stdin.end() } }
   }
 
   /** The moment is written down: what was there before need not be put back any more. */
@@ -573,7 +639,7 @@ export class Plain {
    * Changes files of the folder, each only while it is what `from` says. All new contents lie ready beside them before
    * the first one changes place. `lenient`: what is something else by now is passed over.
    */
-  private async apply(s: Store, steps: Step[], op: string, lenient: boolean, marks?: Map<string, string | null>): Promise<{ stop?: { path: string; why: 'busy' | 'changed' | 'readonly' } }> {
+  private async apply(s: Store, steps: Step[], op: string, lenient: boolean, marks?: Map<string, string | null>, reader?: ChildProcessWithoutNullStreams): Promise<{ stop?: { path: string; why: 'busy' | 'changed' | 'readonly' } }> {
     const root = s.folder
     const puts = steps.filter((x) => x.to !== null)
     const drops = steps.filter((x) => x.to === null)
@@ -594,7 +660,7 @@ export class Plain {
         if (is.is === 'file') { if (!(is.mode & 0o200)) return await stop(x, 'readonly'); modes.set(x, is.mode) }
       }
       const todo = puts.map((x, i) => ({ x, i })).filter(({ x }) => !skip.has(x))
-      await this.unpack(s, todo.map(({ x, i }) => ({ oid: x.to!, to: temp(i) })))
+      await this.unpack(s, todo.map(({ x, i }) => ({ oid: x.to!, to: temp(i) })), reader)
       if (process.platform !== 'win32') for (const { x, i } of todo) if (modes.has(x) || x.exec) await P.chmod(temp(i), modes.get(x) ?? 0o755)
       plainIo.step('ready')
       const drop = async (x: Step): Promise<{ stop: { path: string; why: 'busy' | 'changed' | 'readonly' } } | undefined> => {
@@ -633,12 +699,10 @@ export class Plain {
   }
 
   /** Contents out of the store, each into a file of its own, whole and on the disk. */
-  private async unpack(s: Store, list: { oid: string; to: string }[]): Promise<void> {
-    if (!list.length) return
-    const child = spawn('git', ['cat-file', '--batch'], { cwd: s.git, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: env() })
+  private async unpack(s: Store, list: { oid: string; to: string }[], child = this.reader(s)): Promise<void> {
+    if (!list.length) return void child.kill()
     const failed = new Promise<never>((_, no) => child.on('error', no))
     failed.catch(() => undefined)
-    child.stdin.on('error', () => undefined)
     child.stdin.end(list.map((x) => `${x.oid}\n`).join(''))
     const chunks = child.stdout[Symbol.asyncIterator]() as AsyncIterator<Buffer>
     let have: Buffer = Buffer.alloc(0)
@@ -715,6 +779,7 @@ export class Plain {
   async drop(key: string, used: (dir: string) => boolean): Promise<boolean> {
     const dir = path.join(this.root, key)
     if (!/^[0-9a-f]{12}$/.test(key) || used(dir) || [...this.making].some((m) => m.startsWith(dir)) || this.looks.has(key) || fs.existsSync(path.join(dir, 'writing.json'))) return false
+    this.handsOff(key)
     const note = this.readNote(dir)
     const go = async (): Promise<boolean> => {
       if (used(dir)) return false
