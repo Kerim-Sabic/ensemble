@@ -45,8 +45,8 @@ export function heldBy(seen: Seen | null | undefined): 'acts' | 'never kept' | '
   return null
 }
 
-/** Every question answered, and every answer harmless. Only then may a sentence the app cannot read count. */
-export const cleared = (seen: Seen | null | undefined): boolean => seen?.holds === 'always' && seen.alone === 'yes' && seen.risk === 'none' && seen.voice === 'own' && !!seen.english
+/** Every question answered, and every answer harmless. Only then may a sentence count that the app cannot read by itself. */
+export const cleared = (seen: Seen | null | undefined): boolean => seen?.holds === 'always' && seen.alone === 'yes' && seen.risk === 'none' && seen.voice === 'own'
 
 // ───────────── signs in the sentence itself ─────────────
 

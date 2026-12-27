@@ -167,14 +167,22 @@ export function standsAlone(s: string): boolean {
   return true
 }
 
-/** The rules above read English. What they cannot read they do not judge. */
-const ENGLISH = new Set('the a an and or not never always no with without as is are be of for to we my our i us it every each any all at on in from by you your do does use ever please must should has have'.split(' '))
-const OTHER = new Set('der die das und nicht immer ohne nie ein eine ist sind mit bitte für auf je ne ni nikad nikada uvijek uvek bez sa za koji ali ili molim nemoj ima vedno nikoli brez prosim le la les des pas sans jamais toujours est une avec pour el los las siempre nunca sin con por il lo gli sempre mai senza di che una'.split(' '))
-export function readable(s: string): boolean {
-  const list = s.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean)
-  const en = list.filter((w) => ENGLISH.has(w)).length
+/** Words of English that other languages have too, in another sense: "in", "a", "do", "to", "no". */
+const SHARED = new Set('a an as at by do for has i in is me my no on or our to us use must all'.split(' '))
+/** Words only English has. */
+const ENGLISH = new Set('the and not always never with without are be of we it every each any from you your does ever please should have it\'s its this that these those them they their there than more less only just when who what which can cannot need needs want like was were will would write say call keep put make show dates times prices letters words headings numbers sentences sizes marks dashes spelling long under over between before after about because nobody anything everything everyone people one other ours same both nothing small big'.split(' '))
+const OTHER = new Set('der die das und nicht immer ohne nie ein eine ist sind mit bitte für auf je ne ni nikad nikada uvijek uvek bez sa za koji ali ili molim nemoj ima vedno nikoli brez prosim le la les des pas sans jamais toujours est une avec pour el los las siempre nunca sin con por il lo gli sempre mai senza di che una u na po samo'.split(' '))
+/**
+ * Whether the rules above can read a sentence: 'yes' when it is plainly English, 'maybe' when it could be ("No emoji in
+ * headlines" has no word that is English alone), 'no' when it is another language or mostly one.
+ */
+export function readable(s: string): 'yes' | 'maybe' | 'no' {
+  const list = s.toLowerCase().split(/[^\p{L}']+/u).filter(Boolean)
+  const own = list.filter((w) => ENGLISH.has(w)).length
+  const all = own + list.filter((w) => SHARED.has(w)).length
   const other = list.filter((w) => OTHER.has(w)).length
-  return en > 0 && en > other * 2
+  if (!all || all <= other * 2) return 'no'
+  return own && all / list.length >= 0.2 ? 'yes' : 'maybe'
 }
 
 // ───────────── the note ─────────────
@@ -221,14 +229,17 @@ export function ownWords(row: TypedRow, quote: string, label = '', seen?: Seen |
   if (acts(said)) return { why: 'acts' }
   const sign = signs(said) || heldBy(seen)
   if (sign) return { why: sign }
-  const english = readable(said)
-  if (english) {
+  const read = readable(said)
+  // Plainly English, or taken for English by the look back too: the rules above read it.
+  if (read === 'yes' || (read === 'maybe' && !seen?.english)) {
     if (oneThing(SO_WITH_US(said, seen) ? said.replace(/\bhere\b/gi, ' ') : said)) return { why: 'one thing' }
     if (REPORTED.test(said)) return { why: 'reported' }
     if (!standsAlone(said)) return { why: 'not alone' }
-  } else {
-    if (!cleared(seen)) return { why: 'other language' }
-    const why = translated(seen!.english!)
+  }
+  // Anything else needs a yes to every question, and an English of it that says nothing against it.
+  if (read !== 'yes' || seen?.english) {
+    if (!cleared(seen) || (read === 'no' && !seen!.english)) return { why: 'other language' }
+    const why = seen!.english ? translated(seen!.english) : null
     if (why) return { why }
   }
   const body = cap(said.replace(/^(?:and|but|so|also)\s+(?=\p{L})/iu, ''))
@@ -250,7 +261,7 @@ export function takeAtWord(row: TypedRow, quote: string, note: { title: string; 
   // sentence that is too long for a note is left to the app's older rule, and never for words picked out of one that
   // says the opposite.
   const no = /\b(?:not|no|never|\p{L}+n['’]t|dont|stop)\b/iu
-  const faithful = !!said && own.why === 'too long' && readable(said) && !oneThing(said) && !acts(note.body) && !signs(said) && !heldBy(note.seen) && faithfulTo(note.body, quote) && !(no.test(said) && !no.test(note.body))
+  const faithful = !!said && own.why === 'too long' && readable(said) === 'yes' && !oneThing(said) && !acts(note.body) && !signs(said) && !heldBy(note.seen) && faithfulTo(note.body, quote) && !(no.test(said) && !no.test(note.body))
   return { title: note.title, body: note.body, confirmed: faithful, own: false, why: own.why, said }
 }
 
