@@ -41,7 +41,7 @@ function Both({ file }: { file: JoinedFile }) {
   return (
     <section>
       <h3 className="px-5 pt-4 text-[13px] font-medium">{name}{dir && <span className="ml-2 font-normal text-ink-3">{dir}</span>}</h3>
-      {([['What was there', mine], ['What came in', theirs]] as const).map(([title, lines]) => (
+      {([['The first change', mine], ['The second change', theirs]] as const).map(([title, lines]) => (
         <div key={title}>
           <h4 className="px-5 pt-3 pb-1.5 text-[12px] text-ink-3">{title}</h4>
           <div className="overflow-x-auto border-y border-line bg-[var(--code-bg)]"><DiffTable lines={lines} /></div>

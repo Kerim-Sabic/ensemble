@@ -102,7 +102,7 @@ export async function meet(git: Git, ours: string, theirs: string, o: { not?: (f
   const did = async (from: string, to: string): Promise<string> => {
     const all = (await git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-U2', from, to])).out.toString('utf8')
     // Without its head, which only names what git calls the two.
-    const d = redact(all.slice(Math.max(0, all.search(/^@@/m))))
+    const d = redact(all.slice(Math.max(0, all.search(/^@@/m))).replace(/\n$/, ''))
     return d.length > SHOWN ? `${d.slice(0, d.lastIndexOf('\n', SHOWN))}\n@@ -0,0 +0,0 @@ The rest is too long to show here` : d
   }
   const index = path.join(os.tmpdir(), `ensemble-join-${randomUUID()}`)
