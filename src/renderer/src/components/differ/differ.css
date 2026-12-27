@@ -5,7 +5,7 @@
 .df-none { flex: none; padding: 0 8px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 @container (max-width: 560px) { .df-since { display: none; } }
 
-.df-marks { --df: #2b63f0; position: absolute; z-index: 20; overflow: hidden; pointer-events: none; animation: df-in 160ms ease-out both; }
+.df-marks { --df: #2b63f0; position: absolute; z-index: 20; overflow: hidden; pointer-events: none; animation: df-in var(--quick) var(--ease-out) both; }
 @keyframes df-in { from { opacity: 0; } }
 .df-old { position: absolute; inset: 0; visibility: hidden; }
 .df-old-on { visibility: visible; }
