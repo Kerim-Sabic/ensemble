@@ -917,6 +917,8 @@ function aroundCheck(command: string): { ahead: string; behind: string } | null 
 }
 /** Whether files were written behind the check in the same command, so that the check has not seen them. */
 export const writesAfterCheck = (command: string): boolean => WRITER.test(aroundCheck(command)?.behind || '')
+/** Whether files were written ahead of the check in the same command, by its own words. */
+export const writesBeforeCheck = (command: string): boolean => WRITER.test(aroundCheck(command)?.ahead || '')
 /** A program of the project behind the check: what it does to files, its words do not say. */
 const SCRIPT = /[;&|(\n]\s*(?:\w+=\S*\s+)*(?:(?:npm|pnpm|yarn|bun)\s+(?:run|exec|version)\s|(?:node|tsx|python[\d.]*|py|ruby|php|bash|sh)\s+(?!-)[\w./~"'-]|make\b)/i
 /** Whether one runs there, and whether anything ahead of the check may have changed files as well. */

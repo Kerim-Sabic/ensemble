@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { differs, parted, printOf, projectOf } from '../../src/main/disk'
+import { atStart, differs, parted, printOf, projectOf } from '../../src/main/disk'
 import { Hub } from '../../src/main/hub'
 import type { AgentSession } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
@@ -13,7 +13,7 @@ import { Tracer } from '../../src/main/trace'
 import { build } from '../../src/renderer/src/components/chat/blocks'
 import { handLine, handText, passedWords, type HandOver } from '../../src/shared/handover'
 import { endWords, lookOver, tallyOf, workingLine, type Trouble } from '../../src/shared/repair'
-import { checkOf, evidenceOf, oneLine, repeats, runsAfterCheck, writesAfterCheck, type TraceRecord } from '../../src/shared/trace'
+import { checkOf, evidenceOf, oneLine, repeats, runsAfterCheck, writesAfterCheck, writesBeforeCheck, type TraceRecord } from '../../src/shared/trace'
 import { moveFor } from '../../src/shared/work'
 import type { Account, Chat, Item, Repair } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -52,6 +52,8 @@ function commands({ same }: Ctx): void {
   same('proof100: a program behind the check may have changed files', ['npm test && npm run stamp', 'sed -i s/1/2/ a.js; npm test; node tools/stamp.js', 'npm test; node -e "console.log(1)"', 'npm test | tail -5', 'npm run stamp && npm test'].map(runsAfterCheck), [{ ahead: false }, { ahead: true }, null, null, null])
   const times: Record<string, number> = { a: 1000, b: 1010, c: 1900 }
   same('proof100: the pause the check made tells which', [parted(['c', 'a', 'b'], (f) => times[f]), parted(['a', 'b'], (f) => times[f])], [{ ahead: ['a', 'b'], behind: ['c'] }, null])
+  same('proof100: what was written in one go was there before the check when the time after it is the longer one', [atStart(['a', 'b'], (f) => times[f], 700, 4000), atStart(['a', 'b'], (f) => times[f], 100, 1300), atStart(['a', 'b'], (f) => times[f], 990, 1100)], [true, false, false])
+  same('proof100: a command that writes, checks and then tries it on a copy wrote ahead of its check', ['sed -i s/1/2/ a.js; npm test; cp n.json "$TEMP/n.json"; node cli.js list', 'npm test; cp n.json b.json'].map((x) => [writesAfterCheck(x), writesBeforeCheck(x)]), [[true, true], [true, false]])
   same('proof100: "3 of 20 failed" is three', tallyOf('3 of 20 tests failed')?.failed, 3)
 }
 

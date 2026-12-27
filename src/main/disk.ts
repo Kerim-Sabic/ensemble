@@ -96,6 +96,13 @@ export function parted(files: string[], at: (file: string) => number): { ahead: 
   return k ? { ahead: line.slice(0, k), behind: line.slice(k) } : null
 }
 
+/** Whether files a command wrote in one go came at its beginning: a check that ran before them would have taken its time first. */
+export function atStart(files: string[], at: (file: string) => number, began: number, ended: number): boolean {
+  const times = files.map(at)
+  const rest = ended - Math.max(...times)
+  return rest >= PAUSE && Math.min(...times) - began < rest
+}
+
 interface Watch { base: string; last: Print | null; /** Looks go one after the other. */ line: Promise<void> }
 
 /** The looks of one chat after the other, project by project. */

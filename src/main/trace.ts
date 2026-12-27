@@ -9,9 +9,9 @@ import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
 import type { RunView } from '@shared/job'
 import { heldStep } from '@shared/command-times'
-import { Disk, parted } from './disk'
+import { Disk, atStart, parted } from './disk'
 import { goesTo } from '@shared/check-id'
-import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, runsAfterCheck, writesAfterCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { SHELL_TOOLS, commandOf, evidenceOf, mayWrite, runsAfterCheck, writesAfterCheck, writesBeforeCheck, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSays, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -501,7 +501,7 @@ export class Tracer {
     if (url) rec.url = url
     if (!ok && output) rec.tail = clip(redact(output.slice(-600)).replace(/\s+/g, ' ').trim(), 400)
     this.write(chatId, rec)
-    if (command) this.ranIn(chatId, agent, id, command, String((input as { command?: unknown }).command), ts, rec.ts, !!rec.run)
+    if (command) this.ranIn(chatId, agent, id, command, String((input as { command?: unknown }).command), ts, rec.ts, !!rec.run, rec.ts - (rec.ms || 0))
   }
 
   // ----- what commands did to the files (disk.ts) -----
@@ -521,7 +521,7 @@ export class Tracer {
   }
 
   /** A command is over. After a check the files are looked at: that is what it has seen. `raw` as it was given: a folder's name may look like a secret. */
-  private ranIn(chatId: string, agent: string, step: string, command: string, raw: string, from: number, ts: number, check: boolean): void {
+  private ranIn(chatId: string, agent: string, step: string, command: string, raw: string, from: number, ts: number, check: boolean, began: number): void {
     const at = this.shell(chatId, agent)
     if (!at) return
     const to = goesTo(raw.slice(0, 4000), process.platform === 'win32')
@@ -534,8 +534,10 @@ export class Tracer {
       // What a check that writes nothing by its own words left behind (a report, a bundle) is its own.
       notFrom: script || mayWrite(command) ? undefined : from,
       found: (root, files, time) => {
-        const two = script?.ahead ? parted(files, time) : null
-        const behind = two ? two.behind : after || (script && !script.ahead) ? files : []
+        const both = after ? writesBeforeCheck(command) : !!script?.ahead
+        const two = both ? parted(files, time) : null
+        // No pause between them: all of it was written ahead of the check, or all of it behind.
+        const behind = two ? two.behind : after ? (both && atStart(files, time, began, ts) ? [] : files) : script && !script.ahead ? files : []
         const ahead = files.filter((f) => !behind.includes(f))
         if (ahead.length) this.files(chatId, agent, root, ahead, ts, { step, before: true })
         if (behind.length) this.files(chatId, agent, root, behind, ts, {})
