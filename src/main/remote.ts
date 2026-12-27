@@ -59,7 +59,7 @@ export interface RemoteHub {
   /** Figures live answers name a file for, as last read (src/main/figures.ts). */
   figures?: { have(chatId: string, source: string): string | null; settled?(): Promise<boolean> }
   /** Choices while the work goes on (src/main/forks.ts). */
-  forks?: { pick(chatId: string, itemId: string, option: number): 'same' | 'told' | 'gone' }
+  forks?: { pick(chatId: string, itemId: string, option: number): 'same' | 'told' | 'gone'; picture?(chatId: string, itemId: string, option: number): string | null }
   /** What a chat's job made (src/main/preview/things.ts), the one thing to put in front of the person. */
   things?: { one(chatId: string): Promise<Thing | null> }
   /** The inbox (src/main/watches.ts): what needs the user and what watches found, newest first. */
@@ -167,6 +167,8 @@ export interface RemoteRow {
   /** A fork: the ways, and which one is in work now. */
   options?: { label: string; detail?: string }[]
   now?: number
+  /** Versions to choose from by looking: their pictures are asked for one by one. */
+  ways?: true
   /** An approval asked by the guard in a run nobody is watching: when it lapses, and why it asks (a line each). */
   exp?: number
   risk?: string[]
@@ -913,7 +915,7 @@ export class RemoteServer {
       this.say(chat, text)
       return ok({ chat: this.summary(chat) })
     }
-    const m = /^\/chat\/([\w-]{1,40})(?:\/(send|stop|resume|answer|pick|thing))?$/.exec(p)
+    const m = /^\/chat\/([\w-]{1,40})(?:\/(send|stop|resume|answer|pick|thing|way))?$/.exec(p)
     if (!m) throw new Refused(404, 'Not found.')
     const chat = this.hub.chats.get(m[1])
     if (!chat) throw new Refused(404, 'That chat no longer exists.')
@@ -924,7 +926,8 @@ export class RemoteServer {
       return ok((await this.hub.figures?.settled?.()) ? this.detail(chat) : first)
     }
     if (get && action === 'thing') return ok({ thing: await this.thing(chat.id) })
-    if (action === 'thing') throw new Refused(405, 'Not supported.')
+    if (get && action === 'way') return ok({ picture: await this.still(this.hub.forks?.picture?.(chat.id, String(query.get('id') || ''), Number(query.get('n')))) })
+    if (action === 'thing' || action === 'way') throw new Refused(405, 'Not supported.')
     if (get || !action) throw new Refused(405, 'Not supported.')
     const body = await readBody()
     if (action === 'send') {
@@ -1114,7 +1117,7 @@ export class RemoteServer {
       case 'question':
         return { ...base, k: 'question', requestId: it.requestId, st: it.status, questions: it.questions.slice(0, 6).map((q) => ({ question: clip(q.question, 400), header: q.header, multiSelect: q.multiSelect, options: (q.options || []).slice(0, 8).map((o) => ({ label: clip(o.label, 120), description: o.description ? clip(o.description, 240) : undefined })) })) }
       case 'fork':
-        return { ...base, k: 'fork', text: clip(it.question, 300), st: it.picked != null ? 'picked' : it.own ? 'own' : undefined, now: it.picked ?? it.favourite, options: it.options.map((o) => ({ label: o.label, detail: o.detail })) }
+        return { ...base, k: 'fork', text: clip(it.question, 300), st: it.picked != null ? 'picked' : it.own ? 'own' : undefined, now: it.picked ?? it.favourite, options: it.options.map((o) => ({ label: o.label, detail: o.detail })), ...(it.ways ? { ways: true as const, detail: it.ways.file } : {}) }
       case 'signin':
         return { ...base, k: 'notice', text: `Needs you at the computer: sign in to ${it.site}.`, st: it.status === 'pending' ? 'warn' : 'info' }
       default:
@@ -1143,6 +1146,15 @@ export class RemoteServer {
     return this.names.map.get(id) || 'a teammate'
   }
 
+  /** A picture small enough to go inside an answer. */
+  private async still(file: string | null | undefined): Promise<string | null> {
+    const type = /\.(jpe?g|png|webp)$/i.exec(file || '')?.[1].toLowerCase()
+    const st = type && (await fs.promises.stat(file!).catch(() => null))
+    if (!st || !st.isFile() || st.size > REMOTE_LIMITS.picture) return null
+    const data = await fs.promises.readFile(file!).catch(() => null)
+    return data && `data:image/${type === 'png' ? 'png' : type === 'webp' ? 'webp' : 'jpeg'};base64,${data.toString('base64')}`
+  }
+
   /**
    * What the chat's job made, as it looks: words, and one small still picture inside the answer, so it takes the same way
    * as everything else, over the relay too. The phone never gets the page itself, a path, or a file it could ask for.
@@ -1152,11 +1164,7 @@ export class RemoteServer {
     if (!t) return null
     let picture: string | undefined
     for (const file of t.looks) {
-      const type = /\.(jpe?g|png|webp)$/i.exec(file)?.[1].toLowerCase()
-      const st = type && (await fs.promises.stat(file).catch(() => null))
-      if (!st || !st.isFile() || st.size > REMOTE_LIMITS.picture) continue
-      const data = await fs.promises.readFile(file).catch(() => null)
-      if (data) picture = `data:image/${type === 'png' ? 'png' : type === 'webp' ? 'webp' : 'jpeg'};base64,${data.toString('base64')}`
+      picture = (await this.still(file)) || undefined
       if (picture) break
     }
     const { kind, name, headline, line, at, state, step } = t

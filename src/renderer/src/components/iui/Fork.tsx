@@ -10,6 +10,7 @@ import { Spinner } from '../ui'
 import { useWidth } from './Chart'
 import { PagePreview } from './AppFrame'
 import { Do, Foot, Sheet, useNear } from './kit'
+import { WaysCard } from '../ways/WaysCard'
 
 type ForkItem = Extract<Item, { kind: 'fork' }>
 const isPicture = (p: string): boolean => !/\.html?$/i.test(p)
@@ -63,7 +64,12 @@ function Look({ item, chatId, at, lost }: { item: ForkItem; chatId: string; at: 
   )
 }
 
-export const ForkCard = memo(function ForkCard({ item, chatId, accountId }: { item: ForkItem; chatId: string; accountId: string }) {
+/** Versions to choose from have pictures of their own and are looked at on the stage. */
+export const ForkCard = memo(function ForkCard(p: { item: ForkItem; chatId: string; accountId: string }) {
+  return p.item.ways ? <WaysCard item={p.item} chatId={p.chatId} /> : <Choice {...p} />
+})
+
+function Choice({ item, chatId, accountId }: { item: ForkItem; chatId: string; accountId: string }) {
   const name = useStore((s) => s.members[accountId]?.name) || 'The team'
   const [busy, setBusy] = useState<number | null>(null)
   const [open, setOpen] = useState(!item.own && item.picked == null)
@@ -126,4 +132,4 @@ export const ForkCard = memo(function ForkCard({ item, chatId, accountId }: { it
       </Sheet>
     </div>
   )
-})
+}

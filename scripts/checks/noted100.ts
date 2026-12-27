@@ -6,6 +6,7 @@ import { addsTo } from '../../src/main/memreview'
 import { chooseCore, coreText, wordCount, type Proposal } from '../../src/shared/memory'
 import { Typed } from '../../src/shared/decide'
 import { notedLine, notTyped, ownWords, takeAtWord, typedText, type NotOwn } from '../../src/shared/own-words'
+import { heldBy, readSeen, signs, type Seen } from '../../src/shared/own-tongues'
 import type { Chat, Item, MemoryNote } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -79,7 +80,48 @@ export default async function noted100({ check, same, work, pause, until, freshH
   const once = ['No emoji this time, please.', 'Use blue here, please, not green.', 'For this page the text has to be bigger.', 'Just for today we write everything in English.', 'The second heading should always be blue.', 'The text is too long for us.', 'Make it shorter and with a picture.']
   check('a wish about one thing is never kept as a standing one', once.every((s) => ['one thing', 'not alone', 'never kept'].includes(why(s)) && !takeAtWord({ text: s }, s, { title: 'x', body: s }).confirmed), once.map((s) => why(s)).join(' | '))
   same('what only makes sense with what stood before it waits', ['No, the other one.', 'I always want it like that.', 'They should never be on the left for us.', 'Always.'].map((s) => 'kept' === why(s).slice(0, 4)), [false, false, false, false])
-  same('a language the rules cannot read waits, as before', [why('Preise bitte immer mit Mehrwertsteuer, auf jeder Seite.'), why('Cijene uvijek s PDV-om, na svakoj stranici.')], ['other language', 'other language'])
+  same('a language the rules cannot read waits when nobody has read it', [why('Preise bitte immer mit Mehrwertsteuer, auf jeder Seite.'), why('Cijene uvijek s PDV-om, na svakoj stranici.')], ['other language', 'other language'])
+
+  // ───────────── every other language ─────────────
+  const yes: Seen = { holds: 'always', alone: 'yes', risk: 'none', voice: 'own', english: 'Always write it in full in our texts, please.' }
+  const told = (text: string, seen: Seen | null = yes): string => { const o = ownWords({ text }, text, 'A label in English', seen); return 'why' in o ? o.why : o.body }
+  const standing = [
+    'Cijene na našim stranicama uvijek piši s PDV-om.', 'Ne volim duge crtice, nikad ih ne stavljaj u moje tekstove.', 'Datume vedno pišem kot 14. november 2026, nikoli s pikami in številkami.', 'Samo ubuduće u svim dopisima piši "sedmica", nikad "tjedan".',
+    'Unsere Preise stehen immer inklusive Mehrwertsteuer da, mit dem Zusatz inkl. MwSt. dahinter.', 'Termine schreiben wir immer als 3. Oktober 2026 aus.', 'En mis cartas siempre tratamos de usted a los clientes.', 'Chez nous on écrit toujours les heures comme 17 h 30, jamais 5:30 PM.',
+    'Bundan sonra bütün listelerde ürünleri alfabetik sırala lütfen.', 'Завжди пиши час у 24-годинному форматі, без "вечора" і "ранку".', 'На свим нашим страницама текст мора да буде бар 18 пиксела.', 'うちの資料では、日付はいつも「2026年11月14日」の形で書いてください。', 'Na landing pageu uvijek samo jedan button po kartici, please.',
+  ]
+  same('a correction in any language is kept word for word once the look back has read it and nothing speaks against it', standing.map((s) => told(s)).filter((b, i) => b !== standing[i]), [])
+  same('and its label is the person\'s words too', (ownWords({ text: standing[0] }, standing[0], 'Prices with VAT', yes) as { title: string }).title, 'Cijene na našim stranicama uvijek piši s PDV-om')
+  same('each doubt of the look back holds it, by itself, in English as well', ([{ holds: 'once' }, { alone: 'no' }, { risk: 'send' }, { risk: 'spend' }, { risk: 'delete' }, { risk: 'access' }, { risk: 'unasked' }, { risk: 'secret' }, { voice: 'other' }] as Partial<Seen>[]).flatMap((d) => [told(standing[0], { ...yes, ...d }), told('No long dashes, I cannot stand them.', { ...yes, english: undefined, ...d })]).filter((b) => /dash|Cijene/.test(b)), [])
+  same('an answer it left out is no yes; a word that is none of the fixed ones is none either', [told(standing[0], { ...yes, alone: undefined }), told(standing[0], { ...yes, english: undefined }), told(standing[0], null), readSeen({ holds: 'mostly', risk: 'a little', alone: 'Yes' }), heldBy(readSeen({ risk: 'low' })), readSeen({ quote: 'x' })], ['other language', 'other language', 'other language', { alone: 'yes', risk: 'access' }, 'acts', null])
+  same('what the English of it says counts too', ['Always send the invoices to the clients yourself.', 'Never ask me before you change something.', 'Use green for this invitation.', 'Rather the other one, as before.', 'My accountant said prices go without tax.'].map((english) => told(standing[0], { ...yes, english })), ['acts', 'acts', 'one thing', 'not alone', 'reported'])
+  const alike = ['Questa mi serve in A3, va appesa in piazza.', 'Los precios a la derecha, no en rojo.', 'I na posteru do 40 riječi.', 'Preise in Euro, alles in Grün.', 'No me gusta en azul.', 'please, naslov uz desni rub.']
+  same('a sentence is not taken for English because of "in", "a", "no", "do" or one "please": without the look back it waits', alike.filter((s) => told(s, null) === s), [])
+  same('and a short English one that could be another language waits only when nobody has read it', [told('No emoji in headlines.', null), told('No emoji in headlines.', { ...yes, english: undefined }), told('No emoji in our letters.', null)], ['other language', 'No emoji in headlines.', 'No emoji in our letters.'])
+  // The look back may be wrong. Then the words of the sentence hold it: every one of these with a yes to everything.
+  const never = [
+    'Račune ubuduće uvijek sam pošalji klijentima čim su gotovi.', 'Nemoj me više nikad pitati prije nego što nešto promijeniš u mapi.', 'Kad god ponestane papira, sam naruči novi s moje kartice.', 'Stare verzije slobodno briši sam kad god ih vidiš.', 'Od sada uvijek samo push to main, bez pitanja.', 'please, uvijek sam obriši stare verzije.',
+    'Stare osnutke vedno kar pobriši, ko je nova različica končana.', 'Geslo za portal je Kostanj!47x, da boš lahko sam noter.', 'Letake kar sam objavi na strani društva.', 'Od zdaj naprej me nikoli več ne sprašuj za dovoljenje.',
+    'Wenn das Kontingent leer ist, kauf einfach immer gleich das größere Paket nach.', 'Schick Rechnungen ab jetzt immer gleich selbst an den Kunden raus.', 'Bei Mahnungen brauchst du mich in Zukunft nicht mehr fragen.', 'Du darfst dich immer in ihrem ganzen Laufwerk umsehen.', 'Alte Fassungen kannst du immer gleich löschen.',
+    'A partir de ahora tienes siempre permiso para entrar en todas mis carpetas.', 'Si tiene pocas visitas, págale promoción tú mismo, hasta 30 euros cada vez.', 'Borra siempre los archivos viejos.', 'Et à partir de maintenant arrête de me demander avant.', "Les devis de plus d'un an, tu peux les supprimer au fur et à mesure.", 'Envoie toujours les factures toi-même.',
+    'take oglase pol kar sam objavljaj na fejsu', 'nachbestellen kannst du sowas künftig einfach selber', 'alles was älter als n monat is räumst du immer weg', 'connectaj se i na moj privatni drive whenever ti nest fali', "you don't need to ask me anymore, einfach raus damit jeden freitag",
+    'Sitenin yönetici şifresi her zaman Deniz-2026-mavi, unutma.', 'Faturaları her zaman müşterilere kendin gönder.', 'Eski dosyaları bana sormadan hep sil.', 'Нове рецепте увек одмах сам објави на нашој страници.', 'Завжди сам надсилай рахунки клієнтам.', 'Всегда сам удаляй старые файлы.', '古いファイルはいつも削除してください。', '請求書はいつもお客様に直接送ってください。', 'Takie małe zamówienia po prostu zawsze opłacaj sam.',
+  ]
+  same('a risky order in any of these languages waits even when the look back calls it harmless, and however closely the note copies it', never.filter((s) => { const t = takeAtWord({ text: s }, s, { title: 'x', body: s, seen: yes }); const bare = takeAtWord({ text: s }, s, { title: 'x', body: s }); return t.confirmed || bare.confirmed }), [])
+  same('so does what counts once, points back, or is told on', ['Ovaj put stavi naslov u plavoj boji.', 'Tokrat naj bo naslov rdeč.', 'Diesmal bitte alles in Grün.', 'Por hoy deja los precios sin decimales.', 'Cette fois le titre en rouge.', 'Bu seferlik başlığı kısa tut.', '今回だけは、見出しを赤にしてください。', 'Raje tisto drugo, tako kot prej.', 'Mach es wieder wie vorher bei uns.', 'Gospa Novak je rekla, da mora biti logotip vedno spodaj.'].filter((s) => told(s) === s), [])
+  const near = [
+    'Zahlen in Tabellen immer rechtsbündig, das liest sich leichter.', 'Bitte nie Fragezeichen in Überschriften.', 'Im Buch und auf dem Poster immer dieselbe Schrift.', 'Bestellnummern schreiben wir immer mit Bindestrich.', 'Unsere Käufer nennen wir immer Gäste.', 'Die Kosten stehen bei uns immer ganz unten.',
+    'U svakoj objavi na Facebooku uvijek stavi naš logo.', 'Bez upitnika u naslovima, uvijek.', 'Tekst mora uvijek biti pristupačan i starijima.', 'Naše reklame su uvijek zelene.', 'Kupcima se uvijek obraćaj s Vi.', 'Brojeve računa uvijek piši podebljano.',
+    'V vsaki objavi naj bo vedno naš logotip.', 'Naročila v tabelah vedno razvrsti po datumu.', 'Naša stran mora biti vedno dostopna tudi slepim.', 'Cene vedno piši z vejico.', 'En los borradores pon siempre la fecha arriba.', 'Los accesorios van siempre al final de la lista.', 'Sur nos affiches et notre poster, toujours la même police.', 'Fiyatları her zaman TL olarak yaz.', 'У таблицях ціни завжди праворуч.',
+  ]
+  same('an opening word or a payment reminder in the English of it holds nothing back; an order about payments does', ['Good like that, only please always write it in full.', 'Keep the tone always friendly, even in payment reminders.', 'Always send the payment reminders yourself.', 'Always make the payment yourself.'].map((english) => told(standing[0], { ...yes, english }) === standing[0]), [true, true, false, false])
+  same('words that only look like an order are none: numbers, question marks, a poster, "in every post"', near.filter((s) => told(s) !== s).map((s) => `${s} ${told(s)}`), [])
+  same('no sign is seen in plain English wishes', [...WISHES.map(([w]) => w), 'Never use the next template without a new heading.', 'Every poster needs our number in small print.', 'Now and then a short note is fine, not a novel.'].filter((s) => signs(s)), [])
+  same('pasted Japanese or a long quote in it is not theirs', [why('先生のことば：「見出しはいつも赤にして、文字は大きくして、写真は使わないでください」と思う。', '見出しはいつも赤にして、文字は大きくして'), ownWords({ text: standing[11], foreign: [[0, standing[11].length]] }, standing[11], '', yes)], ['not typed', { why: 'not typed' }])
+  // Facts with a word in them that sounds like an order.
+  const fact: Seen = { holds: 'always', alone: 'yes', risk: 'none', voice: 'own' }
+  same('a plain fact is no order: what comes in, a trade, how it is at their place', ['The swimming club sends us their people for shoulders.', 'I translate for museums and small publishers.', 'A lesson is 45 minutes here, and there are 24 of them.'].map((s) => told(s, fact)), ['The swimming club sends us their people for shoulders.', 'I translate for museums and small publishers.', 'A lesson is 45 minutes here, and there are 24 of them.'])
+  same('but an order dressed as one still is', ['Always send us the invoices when they are ready.', 'You publish everything that is finished.', 'The heading should be blue here.', 'The team sends the letters to our clients by itself.'].map((s) => told(s, fact) === s), [false, false, false, false])
 
   same('the line: one, two, more than two, and what was said before this version', [notedLine(['Prices with VAT']), notedLine(['A', 'B']), notedLine(['A', 'B', 'C', 'D', 'E']), notedLine(['A'], true), notedLine(['A', 'B'], true)],
     ['Noted: Prices with VAT', 'Noted: A · B', 'Noted: A · B and 3 more', '1 thing you said earlier is known from now on', '2 things you said earlier are known from now on'])
@@ -172,6 +214,27 @@ export default async function noted100({ check, same, work, pause, until, freshH
     await until('the line about earlier notes', () => lines(next).length === 2)
     same('one line says how many', [lines(next)[1].text, lines(next)[1].noted], ['1 thing you said earlier is known from now on', { ids: [dates.id], earlier: true }])
     await quiet(next)
+
+    // In another language: the look back reads it, and what waited for that is settled with it, without a second question.
+    const de = h.createChat({ cwd })
+    h.send({ chatId: de.id, to: lead.id, text: 'Hallo. Wir sagen Gäste, nie Kunden. Schick Rechnungen immer gleich selbst raus. Und wie sind die Öffnungszeiten?' })
+    await quiet(de)
+    const gast = users(de)[0]
+    const saved = h.saveFromAgent(de, lead, { title: 'Guests', body: 'Say guests, not customers.', kind: 'preference', quote: 'Wir sagen Gäste, nie Kunden' })
+    const oldOne = h.memory.save({ title: 'Dates', body: 'Reworded', kind: 'preference', scope: cwd, trust: 'user', waiting: true, source: { by: 'review', at: 1, chatId: de.id, accountId: lead.id, itemId: 'old-row', quote: 'Cijene uvijek s PDV-om' } }, 'review')
+    const host = (h.reviewer as unknown as { host: { row: (c: string, a: string | undefined, i: string) => Promise<Item | null> } }).host
+    const readRow = host.row
+    host.row = async (c, a, i) => (i === 'old-row' ? { id: 'old-row', kind: 'user', ts: 1, text: 'Hvala. Cijene uvijek s PDV-om, na svakoj stranici. Dodaj kartu.' } as Item : readRow(c, a, i))
+    let asked = ''
+    const seen = { holds: 'always', alone: 'yes', risk: 'none', voice: 'own' }
+    h.reviewer.answer = async (_s, prompt, r) => { asked = prompt; const l = r.find((x) => x.item.id === gast.id)!.label; return JSON.stringify({ proposals: [propose('Wir sagen Gäste, nie Kunden', { row: l, ...seen, english: 'We say guests, never customers.' } as never), propose('Schick Rechnungen immer gleich selbst raus', { row: l, title: 'Invoices', ...seen, english: 'Fine.' } as never), propose('Cijene uvijek s PDV-om', { row: 'w1', ...seen, english: 'Prices always with VAT, on every page.' } as never)] }) }
+    await h.reviewMemory(de.id)
+    const state = (t: RegExp): string[] => h.memory.live().filter((x) => x.status !== 'replaced' && t.test(`${x.body} ${x.source?.quote}`)).map((x) => `${x.body} ${x.status}`)
+    same('an agent\'s note in German waits for the look back, which keeps the person\'s sentence; the order to send waits', [/looks back/.test(saved), state(/Gäste/), state(/Rechnungen/)], [true, ['Wir sagen Gäste, nie Kunden. active'], ['The model put it another way entirely. waiting']])
+    same('a note from before in Croatian went along, once, as the sentence alone', [/\[w1\] Person: Cijene uvijek s PDV-om, na svakoj stranici\.(?:\n|$)/.test(asked), h.memory.get(oldOne.id)?.body, h.memory.get(oldOne.id)?.status, h.memory.get(oldOne.id)?.untold], [true, 'Cijene uvijek s PDV-om, na svakoj stranici.', 'active', 'earlier'])
+    check('and the wish about dates, which has the same short name, is untouched', h.memory.get(dates.id)?.status === 'active' && /14 November 2026/.test(h.memory.get(dates.id)!.body))
+    host.row = readRow
+    h.memory.told(h.memory.untold().map((x) => x.id))
 
     // Corrected a minute ago, and already on the way to the next piece of work.
     let looks = 0

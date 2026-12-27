@@ -1544,6 +1544,8 @@ export interface SendRequest {
   first?: true
   /** The person wants this ready in about so many minutes (Chat.timeBox). */
   readyIn?: number
+  /** Three versions to choose from (src/shared/ways.ts). false: one, whatever the words look like. Absent: as the words say. */
+  ways?: boolean
   /**
    * What the person typed themselves, without what they pasted or the app added. Set only by a box they write in. It is
    * the one thing that can switch "You decide" on or off by words (src/main/you-decide.ts).
@@ -1712,6 +1714,8 @@ export interface EnsembleApi extends OperatorBridge, JobApi, RunningApi {
   paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
   /** Before a big job starts: who has room, and what happens when it runs out. In one line, or null. */
   roomFor(chatId: string | null, leadId?: string | null): Promise<string | null>
+  /** Whether the look of something new is still open here, so that three versions may be offered (src/shared/ways.ts). */
+  waysFor(chatId: string | null, cwd: string | null): Promise<boolean>
   /** How many finished jobs the time estimates rest on. */
   paceKnown(): Promise<number>
 

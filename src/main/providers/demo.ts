@@ -10,6 +10,7 @@ import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, ty
 import { runGit } from '../worktrees'
 import { firstPage as firstWeek, isWeekly, layWeeks, wantsButton, weeklySteps } from './demo-button'
 import { applyMarks, demoPictures, demoSitePage, fitDemoSite, landDemo, planMarks, putDemoFile, readMarks, writeDemoSite } from './demo-site'
+import { DEMO_WAYS, DEMO_WAYS_FIX, DEMO_WAYS_MIX } from './demo-ways'
 import { firstPage, writeFirst } from './demo-first'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
@@ -250,6 +251,9 @@ const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 
 /** The small question the demo knows the answer to. */
 const NEWSLETTER = /(?:^|\n)which day is best to send a newsletter\?\s*(?:$|\n)/i
+
+/** Asked in a shared project of the demo: hand these files to the other person under this name. */
+const GIVES = /(?:^|\n)Hand over ([^:\n]{1,200}): ([^\n<]{1,100})/
 
 export class DemoRuntime implements AgentRuntime {
   /** Folders whose failing test cannot be repaired by the scripted team. */
@@ -521,6 +525,12 @@ export class DemoRuntime implements AgentRuntime {
     return this.said('The page for week 48 is ready to print: **weekly-w48.html**. It has the total, each day, each shop and the best sellers.')
   }
 
+  /** "Hand over src: Name" in a shared project: the agent's own tool, and then the person's tray. */
+  private async gives(text: string): Promise<string> {
+    const [, files, title] = GIVES.exec(text)!
+    return this.said(await this.call('shared_work', { do: 'offer', title: title.trim(), files: files.split(/[ ,]+/).filter(Boolean), summary: 'Looked through and tried in the browser.' }))
+  }
+
   /** The saved steps of that job, through the same tool as a real agent. The app then really runs them. */
   private async handsOver(): Promise<string> {
     await this.think('What changes next time is the file. The rest can be saved.', 600)
@@ -542,6 +552,22 @@ export class DemoRuntime implements AgentRuntime {
     this.emit({ type: 'tool-end', id, output: out, isError: typeof answer !== 'string' && answer.isError === true })
     this.joinedIn()
     return out
+  }
+
+  /** Three versions to choose from, one repaired on the way; and the mix of two of them. */
+  private async versions(text: string): Promise<string> {
+    if (text.includes('This message mixes them')) {
+      await this.think('The first stays as it is, and only the colours of the third come over.', 900)
+      await this.call('three_versions', DEMO_WAYS_MIX(Number(/as picture (\d)/.exec(text)?.[1] || 4)))
+      return this.said('The mix stands beside the others.')
+    }
+    const take = /\btake the (first|second|third)\b/i.exec(text)?.[1]
+    if (take) return this.said(await this.call('three_versions', { take: ['first', 'second', 'third'].indexOf(take.toLowerCase()) + 1 }))
+    if (!text.includes('<three-ways>')) return this.said('All right.')
+    await this.think('Three different ideas: the name, the opening hours, the cup.', 900)
+    const said = await this.call('three_versions', DEMO_WAYS)
+    if (/text lies on other text/.test(said)) await this.call('three_versions', DEMO_WAYS_FIX)
+    return this.said('Three versions stand side by side. Take the one you like.')
   }
 
   /** Marks steps of the plan and shows the updated list. */
@@ -645,7 +671,8 @@ export class DemoRuntime implements AgentRuntime {
             'Next, compare the first reveal, camera moves and sound cues against a typical upload. ' +
             'This demo used invented counts. No channel was opened, no footage was watched and no skill was saved.'
           )
-        } else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
+        } else if (this.isLead && GIVES.test(input.text)) last = await this.gives(input.text)
+        else if (this.isLead && wantsButton(input.text)) last = await this.handsOver()
         else if (this.isLead && isWeekly(input.text)) last = await this.weekly()
         else if (this.isLead) last = await this.leadTurn(input)
         else {
@@ -1477,6 +1504,7 @@ export class DemoRuntime implements AgentRuntime {
     if (/<repair round=/.test(input.text) || (input.origin.kind === 'human' && /yearly discount\b[^\n]*\btest/i.test(input.text))) return this.leftFailed(input)
     // "Compare how three products price their plans, with sources": research with something to check.
     if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
+    if (input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'three_versions') && /<(?:three-ways|versions)>/.test(input.text)) return this.versions(input.text)
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
     if (input.origin.kind === 'human' && /opening page/i.test(input.text) && decideIntent(input.text) === 'on') return this.choosing()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.

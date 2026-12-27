@@ -62,7 +62,8 @@ button.front-about:hover b { text-decoration: underline; text-decoration-thickne
 .launchpad.front .shortcuts { position: relative; flex: none; padding-top: 4px; padding-bottom: 8px; }
 .launchpad.front .home-ways { position: absolute; right: 22px; bottom: 100%; left: 22px; z-index: 30; max-height: 60vh; overflow-y: auto; margin-bottom: 8px; padding: 10px; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-pop); }
 .launchpad.front .home-ways .lp-starters { margin-top: 0; box-shadow: none; }
-@media (prefers-reduced-motion: no-preference) { .front-in { animation: home-in var(--move) ease-out both; } }
+/* The words fade in, the large picture is simply there: fading it with them takes 12 MB of graphics memory, and keeps it. */
+@media (prefers-reduced-motion: no-preference) { .front-in :is(.front-words, .front-aside) { animation: home-in var(--move) ease-out both; } }
 /* Alone on the page there is room to show it larger. */
 .front-in:not([data-two]):not(:has(.front-also)) .front-pic .th-pic { max-height: max(230px, calc(100vh - 330px)); }
 /* On the page after being away the picture leaves its own name in sight. */

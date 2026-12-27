@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Account } from '@shared/types'
-import { nativeSocial } from './connectors'
+import { nativeSocial, ofSettings } from './connectors'
 
 export interface Service {
   /** What it is kept under: the connector's slug, or the name the account's own program gives it. */
@@ -21,8 +21,13 @@ const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,
 /** What a Claude account's own program would load by itself, read from its settings file. Buffer and Meta Ads stay with Ensemble. */
 export function accountServices(account: Pick<Account, 'provider' | 'configDir'>): Service[] {
   if (account.provider !== 'claude') return []
+  const file = path.join(account.configDir || os.homedir(), '.claude.json')
+  return ofSettings(file, 'services', () => readServices(file, account))
+}
+
+function readServices(file: string, account: Pick<Account, 'provider' | 'configDir'>): Service[] {
   let j: { mcpServers?: unknown; claudeAiMcpEverConnected?: unknown } = {}
-  try { j = JSON.parse(fs.readFileSync(path.join(account.configDir || os.homedir(), '.claude.json'), 'utf8')) } catch { return [] }
+  try { j = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return [] }
   const social = new Set(nativeSocial(account))
   const own = j.mcpServers && typeof j.mcpServers === 'object' ? Object.keys(j.mcpServers) : []
   const cloud = Array.isArray(j.claudeAiMcpEverConnected) ? j.claudeAiMcpEverConnected.filter((n): n is string => typeof n === 'string') : []

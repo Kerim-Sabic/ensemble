@@ -1,6 +1,8 @@
 // What a chat did that no copy of its files can take back: something published, sent, or changed outside the folder.
 // Read from the record of its steps. It says only what it is sure of, and never claims there was nothing.
 import path from 'node:path'
+import { realPath } from '../guard'
+import { holds } from '../safe/lies'
 
 export interface Step { name: string; input?: unknown; status?: string; ts: number }
 
@@ -18,6 +20,15 @@ const SENDS = /^mcp__(?!team__).*?(?:^|_|__)(?:send|post|publish|create|update|d
 export function outsideOf(root: string, steps: Step[], since: number): string[] {
   const said = new Set<string>()
   const away: string[] = []
+  // Where it lies counts: a link in the folder may lead out of it, and the folder itself may lie behind one. A long chat
+  // names the same files again and again: each is looked up once.
+  const lies = realPath(root)
+  const known = new Map<string, boolean>()
+  const isOut = (file: string): boolean => {
+    let is = known.get(file)
+    if (is === undefined) known.set(file, (is = !holds(lies, realPath(path.resolve(root, file)))))
+    return is
+  }
   for (const s of steps) {
     if (s.ts < since || s.status === 'error') continue
     const input = (s.input && typeof s.input === 'object' ? s.input : {}) as Record<string, unknown>
@@ -26,8 +37,7 @@ export function outsideOf(root: string, steps: Step[], since: number): string[] 
       for (const [is, what] of COMMANDS) if (is.test(cmd)) said.add(what)
     } else if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(s.name)) {
       const file = String(input.file_path || input.notebook_path || '')
-      const rel = file && path.relative(root, path.resolve(root, file))
-      if (rel && (rel.startsWith('..') || path.isAbsolute(rel)) && !away.includes(path.basename(file))) away.push(path.basename(file))
+      if (file && isOut(file) && !away.includes(path.basename(file))) away.push(path.basename(file))
     } else if (SENDS.test(s.name)) said.add('what a connected app sent or changed')
   }
   if (away.length) said.add(`${away.length > 2 ? `${away.length} files` : away.join(' and ')} outside the folder`)

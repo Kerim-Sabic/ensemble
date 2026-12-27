@@ -1,33 +1,14 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Tooltip } from 'radix-ui'
 import { useStore } from './store'
 import { tabForKey } from './lib/stage'
 import { api } from './lib/util'
-import { OutTray } from './components/safe/OutTray'
-import { ImportDialog } from './components/ImportDialog'
-import { FolderDialog } from './components/FolderDialog'
-import { BrowserSetupDialog } from './components/BrowserSetup'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
 import { useStagePick } from './components/stage/pick'
+import { loadViews } from './components/stage/whole'
 import { Workspace } from './components/stage/Workspace'
-import { CortexSearch } from './components/cortex/Search'
-import { BringKnowledge } from './components/cortex/BringKnowledge'
-import { useCortex } from './components/cortex/cortexStore'
-import { WatchEditor } from './components/watches/WatchEditor'
-import { ButtonWindow } from './components/buttons/ButtonWindow'
-import { DiffDialog, TaskDialog } from './components/Inspector'
-import { ReviewDialog } from './components/ReviewDialog'
-import { AccountSheet, AddAccountDialog } from './components/Accounts'
-import { GrokBotDialog } from './components/GrokBotDialog'
-import { MoveDialog } from './components/chat/MoveMessage'
 import { AwayOffer } from './components/away/AwayOffer'
-import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
-import { WhatsNewDialog } from './components/WhatsNew'
-import { HistoryDialog } from './components/chat/HistoryDialog'
-import { DeliverablesDialog } from './components/DeliverablesDialog'
-import { StudioDialog } from './components/studio/StudioDialog'
-import { FilmPlanner } from './components/studio/FilmPlanner'
 import { First } from './components/first/First'
 import { Viewer } from './components/Viewer'
 import { DropFiles } from './components/DropFiles'
@@ -35,9 +16,14 @@ import { rendered } from '@/lib/perf'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { installDragOut } from '@/lib/dragOut'
 import { installChimes } from '@/lib/chime'
+import { loadColours } from '@/lib/highlight'
 import { installLook } from './components/thing/look'
 import { LaunchScene } from './components/ultra/LaunchScene'
 import { SideSheet } from './components/side/SideSheet'
+
+const loadLater = (): Promise<typeof import('./components/Later')> => import('./components/Later')
+// Without this file the window still works; a second try before that is accepted.
+const Later = lazy(() => loadLater().catch(loadLater).catch((e) => { console.error('Dialogs did not load', e); return { default: () => null } }))
 
 export function App() {
   rendered('App')
@@ -47,6 +33,21 @@ export function App() {
   const mica = useStore((s) => s.env.mica)
   const onboarded = useStore((s) => s.settings.onboarded)
   const pick = useStagePick()
+  // The first picture is there and nothing is being worked out: now the parts nobody has asked for yet.
+  const [settled, setSettled] = useState(false)
+  const wanted = useStore((s) => !!s.modal || s.toasts.length > 0)
+  useEffect(() => {
+    if (!ready) return
+    const id = requestIdleCallback(() => {
+      setSettled(true)
+      void loadColours()
+      void loadViews()
+    }, { timeout: 1500 })
+    return () => cancelIdleCallback(id)
+  }, [ready])
+  useEffect(() => {
+    if (wanted) setSettled(true)
+  }, [wanted])
 
   // Bootstrap installs window-lifetime subscriptions. StrictMode can re-run effects.
   const started = useRef(false)
@@ -160,55 +161,16 @@ export function App() {
         </div>
       </div>
       {!onboarded && <First />}
-      <AddAccountDialog />
-      <AccountSheet />
-      <GrokBotDialog />
-      <SettingsDialog />
-      <ShortcutsDialog />
-      <WhatsNewDialog />
-      <ImportDialog />
-      <OutTray />
-      <CortexSearch />
-      <CortexImportPage />
-      <WatchEditor />
-      <ButtonWindow />
-      <FolderDialog />
-      <BrowserSetupDialog />
-      <TaskDialog />
-      <DiffDialog />
-      <ReviewDialog />
-      <ConfirmDialog />
-      <MoveDialog />
-      <HistoryDialog />
-      <DeliverablesDialog />
-      <StudioDialog director={(chatId, path) => useStore.getState().setModal({ kind: 'director', chatId, path })} />
-      <FilmPlanner />
-      <Palette />
+      {(settled || wanted) && (
+        <Suspense fallback={null}>
+          <Later />
+        </Suspense>
+      )}
       <Viewer />
       <DropFiles />
       <AwayOffer />
       <SideSheet />
-      <Toasts />
       <LaunchScene />
     </Tooltip.Provider>
-  )
-}
-
-/** "Bring your knowledge to Cortex": a page over the whole window, opened from Cortex or from first run. */
-function CortexImportPage() {
-  const on = useCortex((s) => s.importOpen)
-  const setImport = useCortex((s) => s.setImport)
-  const setView = useStore((s) => s.setView)
-  if (!on) return null
-  const toCortex = (tab: 'notes' | 'review'): void => {
-    setImport(false)
-    useCortex.getState().setTab(tab)
-    useCortex.getState().bump()
-    setView('memory')
-  }
-  return (
-    <div className="fixed inset-0 z-[55] bg-window">
-      <BringKnowledge onClose={() => setImport(false)} onOpenCortex={() => toCortex('notes')} onOpenReview={() => toCortex('review')} />
-    </div>
   )
 }

@@ -115,7 +115,7 @@ const ENV_FILE = /(^|\/)\.env(\.[^/]+)?$/i
 const ENV_SAMPLE = /\.(example|sample|template|dist|defaults)$/i
 /** Sign-in folders of the agent programs, whatever the account is called: ~/.claude, ~/.claude-account3, ~/.codex-work. */
 const AGENT_HOME = /^\.(claude|codex|gemini|antigravity|grok)/i
-const SECRET_HOME = ['.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.config/gh', '.config/gcloud', '.claude', '.codex', '.gemini', '.antigravity', '.grok', 'AppData/Roaming/Ensemble', 'AppData/Local/Google/Chrome/User Data', 'AppData/Local/Microsoft/Edge/User Data', 'AppData/Local/BraveSoftware', 'AppData/Roaming/Mozilla', 'Library/Keychains', 'Library/Application Support/Ensemble']
+const SECRET_HOME = ['.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.config/gh', '.config/gcloud', '.claude', '.codex', '.gemini', '.antigravity', '.grok', 'AppData/Roaming/Ensemble', 'AppData/Local/Google/Chrome/User Data', 'AppData/Local/Microsoft/Edge/User Data', 'AppData/Local/BraveSoftware', 'AppData/Roaming/Mozilla', 'Library/Keychains', 'Library/Application Support/Ensemble', 'Library/Application Support/Google/Chrome', 'Library/Application Support/Microsoft Edge', 'Library/Application Support/BraveSoftware', 'Library/Application Support/Firefox', 'Library/Cookies', 'Library/Safari', 'Library/Containers/com.apple.Safari']
 
 export function isSecret(p: string, w: Where): boolean {
   const n = normPath(p, w.cwd, w.windows)

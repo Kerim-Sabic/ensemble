@@ -364,7 +364,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const own = c.hub.createChat({ cwd: null, title: 'What it cost' })
     const turnsBefore = c.hub.usageLedger(7).length
     c.hub.send({ chatId: own.id, to: c.leadId, text: 'Say hello in one line.' })
-    await until('a turn of the scripted lead to be recorded', () => c.hub.usageLedger(7).length > turnsBefore && c.hub.usageLedger(7).some((x) => x.chatId === own.id), 120_000)
+    await until('a turn of the scripted lead to be recorded', () => c.hub.usageLedger(7).length > turnsBefore && c.hub.usageLedger(7).some((x) => x.chatId === own.id && x.accountId === c.leadId), 120_000)
     const r = c.hub.spend.report()
     check('demo: the scripted team’s spend report has recorded turns and earlier history, in dollars at list prices', r.history.state === 'done' && r.allTime.turns > 0 && r.allTime.historyUsd > 0 && r.allTime.usd > r.allTime.historyUsd && r.allTime.unpricedTokens > 0, JSON.stringify([r.history.state, r.allTime.turns, r.allTime.historyUsd, r.allTime.usd]))
     check('demo: every account of the team is there, agents folded into the account they ran on', r.accounts.length >= c.hub.accounts.accounts.filter((a) => a.provider === 'claude' || a.provider === 'chatgpt').length && r.accounts.every((a) => !c.hub.accounts.get(a.id)?.spawned))

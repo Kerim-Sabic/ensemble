@@ -31,6 +31,7 @@ export default async function lead10(c: Ctx): Promise<void> {
   }
 }
 
+const SHAPE = /at work|side by side/
 function reading(c: Ctx): void {
   const { check, same } = c
   for (const [name, list] of [['thirty requests written down before the reader', REQUESTS], ['sixteen more', FRESH]] as const) {
@@ -41,8 +42,8 @@ function reading(c: Ctx): void {
   same('shape: the reason is one plain line that names the parts', [
     say(REQUESTS[20].text), say(REQUESTS[27].text), say(REQUESTS[14].text), say(REQUESTS[8].text),
   ], [
-    'Two at work: the product gallery page and the import do not touch each other.',
-    'Three at work: the search, the export and the calendar sync do not touch each other.',
+    'Two can work side by side: the product gallery page and the import do not touch each other.',
+    'Three can work side by side: the search, the export and the calendar sync do not touch each other.',
     'One at work, and one who checks it afterwards: a mistake here is hard to take back.',
     'One at work: one step builds on the other.',
   ])
@@ -57,6 +58,10 @@ function reading(c: Ctx): void {
   const long = `Build the gallery page. ${'It shows our work with a picture and a line of text. '.repeat(20)}The colours are warm. Do not touch the checkout. ${'We like it calm. '.repeat(20)}Use only the pictures in assets/.`
   check('brief: a long request is shortened, and its limits are not lost', gist(long).length <= 700 && /^Build the gallery page/.test(gist(long)) && /Do not touch the checkout\..*Use only the pictures in assets\/\.$/.test(gist(long)) && gist('Short.') === 'Short.', gist(long))
   same('shape: a brief owns what it says to change, not what it only points at', owns('Build the tax page in src/tax.ts.\nRead src/types.ts first.\nDo not touch src/cart.ts.\nAdd its check to checks/tax.ts.'), ['src/tax.ts', 'checks/tax.ts'])
+  // Wordings of a real lead (the comparison with real models, 27 Dec 2026): who has what is said for the others too.
+  const real = (only: string, rest: string): string => `Read it, src/orders.js, public/orders.*. Match the style.\nYou work at the same time as Lead and Third. Touch ONLY these files: ${only}. Do not commit. Lead owns src/server.js, src/cart.js, public/shop.js. ${rest}`
+  same('shape: what a brief says somebody else has is not this one’s', [owns(real('src/csv.js (new), public/orders.html', 'Third owns src/stats.js, public/figures.*.')), owns('Build the page in web/page.ts. Mira is changing web/nav.ts at this moment.')], [['src/csv.js', 'public/orders.html'], ['web/page.ts']])
+  same('shape: where the brief draws the line itself, that line counts', [owns('Your files, the only ones you may change: pages/style.css and a new test/style.test.js.\nThe build is in build.mjs. Build into a temp folder.'), owns('Change only these files:\n- src/a.ts\n- src/b.ts\n\nThen src/c.ts gets them by itself.')], [['pages/style.css', 'test/style.test.js'], ['src/a.ts', 'src/b.ts']])
 }
 
 class Fake implements AgentRuntime {
@@ -114,13 +119,18 @@ async function through(c: Ctx): Promise<void> {
     helpers += out
     without += tries.length
     const want = r.want === 'split' ? r.parts! - 1 : 0
-    const said = r.want === 'alone' ? !lines.some((l) => /at work/.test(l)) : lines.some((l) => /at work/.test(l))
-    const told = r.want === 'split' ? /independent|separate|one angle each/.test(note) : r.want === 'checked' ? /who did(?: not| none)/.test(note) : !/hand (?:out|the independent)|one angle each/i.test(note)
+    const said = r.want === 'alone' ? !lines.some((l) => SHAPE.test(l)) : lines.some((l) => SHAPE.test(l))
+    const told = r.want === 'split' ? /independent|separate|one angle each|at the same time, and the person was told so/.test(note) : r.want === 'checked' ? /who did(?: not| none)/.test(note) : !/hand (?:out|the independent)|one angle each/i.test(note)
     if (out !== want || !said || !told) wrong.push(`${r.text.slice(0, 50)}: ${out} for ${want}${said ? '' : ', the line'}${told ? '' : `, the note: ${note.slice(0, 700)}`}`)
     await hub.deleteChat(chat.id)
   }
   cap = 10
   same(`lead: thirty requests through the app, the lead handing out every time: ${helpers} helpers begin where ${without} were asked for, each where it pays`, wrong, [])
+
+  // The person asks for several at once, though the parts build on each other: they decide, and no line says "One at work".
+  const asks = await open('Please split it up: let the others work on it at the same time as you. 1. Vouchers for the basket. 2. Shipping, and nothing once the goods are 50 euros after the voucher. 3. The orders page shows both.')
+  same('lead: asked for several at once, it says so, and hands go out at the first try', [asks.lines.filter((l) => SHAPE.test(l)), /^Task t1 is with/.test(asks.give({ title: 'Orders page', brief: 'Build the orders page in public/orders.html.' }))], [['Several side by side, because you ask for it.'], true])
+  same('shape: "at the same time as you" is no fault that hides, "at the same second" is', [shapeOf('Work on it at the same time as you like, build a page about our cats.').kind, shapeOf('Orders are sometimes wrong when two people buy at the same second, find it and fix it.').kind], ['alone', 'checked'])
 
   // Turned away once, never twice: the lead has seen the work, the app only the words.
   const one = await open(REQUESTS[2].text)
