@@ -215,6 +215,7 @@ import { CommandTimes, DemoTimes } from './command-times'
 import { coveredBy } from './code/covers'
 import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
+import { costOf } from '@shared/prices'
 import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
@@ -3191,7 +3192,9 @@ export class Hub implements SessionHost {
 
   private metered(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
     const entry = session.chat.sessions[session.account.id]
-    const usd = costDelta(ev.costTotal, entry?.costBase)
+    // The running total started over (a conversation taken up again by a new program): what this turn cost is worked out from its tokens.
+    const over = typeof ev.costTotal === 'number' && entry?.costBase !== undefined && ev.costTotal < entry.costBase
+    const usd = costDelta(ev.costTotal, entry?.costBase) ?? ((over && ev.usage && !ev.usageRunning && costOf(ev.usage, session.state.model)) || undefined)
     if (entry && typeof ev.costTotal === 'number') entry.costBase = nextBase(ev.costTotal, entry.costBase)
     // A provider that reports the conversation's running total (Codex): the turn's own usage is what was added since the
     // total kept from the turn before. With no total kept (a conversation from before this was recorded) it cannot be told.

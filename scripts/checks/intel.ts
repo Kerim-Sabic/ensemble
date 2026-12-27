@@ -9,6 +9,7 @@ import type { Ctx } from './ctx'
 import type { AgentSession } from '../../src/main/session'
 import type { Chat, Item, Task } from '../../src/shared/types'
 import { addUsage, costDelta, nextBase, usageLine, emptyTotal } from '../../src/shared/usage'
+import { costOf } from '../../src/shared/prices'
 import { taskUsageLine } from '../../src/shared/usage-report'
 import { usedLine } from '../../src/shared/billing'
 import { claudeUsage } from '../../src/main/providers/claude'
@@ -25,6 +26,10 @@ export default async function intel(c: Ctx): Promise<void> {
   {
     same('usage: a running cost total becomes each turn\'s share', [costDelta(0.3, 0), costDelta(0.75, 0.3), costDelta(0.75, undefined), costDelta(0.1, 0.3)], [0.3, 0.45, undefined, undefined])
     same('usage: the base only moves up, and zeros from a failed start are ignored', [nextBase(0.75, 0.3), nextBase(0, 0.3), nextBase(0.1, 0.3), nextBase(0.2, undefined)], [0.75, 0.3, 0.3, 0.2])
+    const again = { chat: { sessions: { x: { costBase: 1 } } }, account: { id: 'x', provider: 'claude' }, state: { model: 'claude-opus-5-6' } } as unknown as AgentSession
+    const used = { input: 1000, cacheWrite: 0, cacheRead: 10_000, output: 500 }
+    const priced = [0.2, 0].map((costTotal) => hub.meter(again, { type: 'turn-end', costTotal, usage: used } as never)?.usd)
+    same('usage: a total that started over leaves no turn without a figure, it is worked out from the tokens', priced, [costOf(used, 'claude-opus-5-6'), costOf(used, 'claude-opus-5-6')])
     const t = addUsage(addUsage(undefined, { input: 100, cacheWrite: 2000, cacheRead: 30000, output: 500, usd: 0.05 }), { input: 50, cacheWrite: 0, cacheRead: 32000, output: 300 })
     same('usage: totals add by kind, and a turn without a cost counts as unpriced', [t.turns, t.input, t.cacheWrite, t.cacheRead, t.output, t.usd, t.unpriced], [2, 150, 2000, 62000, 800, 0.05, 1])
     // The person's line and the lead's: both with the tokens, the cost, and the turn that had none.
