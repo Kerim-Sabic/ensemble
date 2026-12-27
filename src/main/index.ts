@@ -9,6 +9,7 @@ import originalFs from 'original-fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { WISH_METHODS } from '@shared/wishes'
 import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
 import type { Attachment, BraveStatus, HubEvent, UpdateStatus, UpdateWait, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
@@ -718,6 +719,8 @@ function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...hub.engine.api,
     ...hub.nowRunning.api,
+    // The list of wishes: made when first asked for.
+    ...Object.fromEntries(WISH_METHODS.map((m) => [m, (...a: never[]) => (hub.wishes[m] as (this: unknown, ...a: never[]) => unknown).call(hub.wishes, ...a)])),
     ...cortexApi({
       skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,
@@ -1521,7 +1524,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     win?.on('focus', () => win?.flashFrame(false))
     powerMonitor.on('resume', () => hub.engine.woke())
     // A scripted or hidden run has nobody at the keyboard to come back.
-    if (win && !TESTING) watchPresence(win, (l) => void (hub.pace.sleep(l.slept), hub.away.see(l)).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
+    if (win && !TESTING) watchPresence(win, (l) => (void (hub.pace.sleep(l.slept), hub.away.see(l)).catch((e) => note('away', e)), void hub.seeWishes()), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
   }).catch((e) => { note('unhandled', e); cannotOpen() })
 
   app.on('window-all-closed', () => {

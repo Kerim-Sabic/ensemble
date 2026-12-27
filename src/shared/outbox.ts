@@ -100,6 +100,14 @@ const SEEN: [RegExp, OutWhat][] = [
 /** Files are only seen by others where the service itself is a place others look at. */
 const CODE_HOSTS = /git|bitbucket|codeberg/i
 
+/** Whether a tool of a service only looks, by its name. What is not plainly that counts as more. */
+export function onlyLooks(service: string, tool: string): boolean {
+  const words = parts(tool)
+  const mine = new Set(parts(service))
+  while (words.length > 1 && mine.has(words[0])) words.shift()
+  return READS.has(words[0]) && !words.some((w) => WRITES.has(w) || LEAVES.some(([is]) => is.test(w)))
+}
+
 const fields = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
 
 /** What this step would let out, or null when nothing in its name or its words says that it leaves. */

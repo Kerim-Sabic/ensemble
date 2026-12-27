@@ -132,10 +132,12 @@ export interface EngineHost {
   updating(): boolean
   /** The computer was started after this moment. */
   bootedAfter(at: number): boolean
-  /** Picks up what the last close cut short of these tasks, and a goal. Words: it needs the person. */
-  resume(chatId: string, tasks: string[], pressed: boolean): Promise<string>
+  /** Picks up what the last close cut short of these tasks, and a goal. Words: it needs the person. `room`: a wish goes on. */
+  resume(chatId: string, tasks: string[], pressed: boolean, room?: boolean): Promise<string>
   /** The lead goes on, with what it had not read yet. */
   takeUp(chat: Chat): void
+  /** "Take it" for work that is not joined here: a wish from the person's list, in a copy of its own (src/main/wishes). */
+  take?(chatId: string): Promise<JobReply | undefined>
   /** Timers that fell due while the computer slept. */
   overdue(): void
   /** What waits for allowance or a provider in a chat that was stopped is not sent any more. */
@@ -166,6 +168,8 @@ export interface EnginePart {
 
   /** The job was stopped, and that is on disk. End everything of it now. */
   stopped?(job: Job): void
+  /** A wish was put aside in the middle, and that is on disk. Its commands end; it goes on another time. */
+  rested?(job: Job): void
   /** One agent of the chat was stopped (not the lead): only what is theirs ends. */
   agentStopped?(who: Who): void
   /** The chat goes. Its jobs are stopped and still readable. */
@@ -290,5 +294,9 @@ export interface AwayPart extends EnginePart {
   handOver(job: Job, until: number | null): Promise<JobReply>
   handBack(job: Job): Promise<JobReply>
   resume(job: Job): Promise<JobReply>
+  /** Reads now where it stands, not at the next beat. */
+  fresh(job: Job): void
+  rest(job: Job, why: string): boolean
+  goOnAtRest(job: Job): Promise<boolean>
   answer(job: Job, itemId: string, answer: string): Promise<JobReply>
 }

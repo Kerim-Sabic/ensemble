@@ -374,6 +374,11 @@ export class Runs implements RunsPart {
     for (const [id, t] of this.tasks) if (t.chatId === job.chatId) this.tasks.delete(id)
   }
 
+  /** Put aside: a command would keep the computer busy for the person who is back. Its agent hears of it when it goes on. */
+  rested(job: Job): void {
+    for (const x of this.all.values()) if (x.run.jobId === job.id) this.end(x, 'because the work was put aside')
+  }
+
   agentStopped(who: Who): void {
     for (const x of this.all.values()) {
       if (this.chatOf(x) !== who.chatId || x.run.by !== who.agentId) continue

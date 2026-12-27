@@ -221,6 +221,9 @@ import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { betterFresh, HubSaver } from './saver'
+import type { Wish } from '@shared/wishes'
+import { Wishes } from './wishes'
+import { wishFence, wishHost, wishTools } from './wishes/hub'
 import { Buttons } from './buttons'
 import { buttonsHost, pressByClock } from './buttons/hub'
 import { noteSections, type NotesInput } from './saver/notes'
@@ -1170,7 +1173,7 @@ export class Hub implements SessionHost {
       tell: (title, body, chat, accountId) => this.tell(title, body, chat, accountId),
       stop: (chat) => this.stop(chat.id),
       // A wrong verdict costs a whole round of the lead's work, so the check gets a model that can judge.
-      judge: (system, prompt, cwd, signal) => this.askLight(system, prompt, { model: 'sonnet', cwd, signal }),
+      judge: (system, prompt, cwd, signal, chat) => this.askLight(system, prompt, { model: 'sonnet', cwd, signal, account: (chat?.wish && this.lead(chat)) || undefined }),
       loopRun: (a, model) => this.loopRun(a, model),
     })
     this.repairs = new Repairs({
@@ -1210,7 +1213,7 @@ export class Hub implements SessionHost {
       over: (session, title, body) => {
         this.clockwork.turnEnd(session, true)
         this.pace.turnEnd(session.chat, session.account.id, 'done', false)
-        if (this.settings.notifications && !this.host.isFocused()) this.host.notify(title, truncate(body.replace(/\s+/g, ' '), 160), { chatId: session.chat.id, accountId: session.account.id })
+        if (this.settings.notifications && !this.host.isFocused() && !this.hushed(session.chat)) this.host.notify(title, truncate(body.replace(/\s+/g, ' '), 160), { chatId: session.chat.id, accountId: session.account.id })
       },
     })
     this.failover = new Failover({
@@ -2091,6 +2094,8 @@ export class Hub implements SessionHost {
   /** Everyone who works in a chat: the accounts, then the agents that were started inside it. */
   teamOf(chat: Chat): Account[] {
     const team = [...this.accounts.accounts.filter((a) => a.enabled), ...(chat.agents || []).filter((a) => !a.spawned?.gone)]
+    // A wish is worked on by one agent, with the one account that has something to lose.
+    if (chat.wish) return team.filter((a) => a.id === this.lead(chat)?.id)
     return this.guard?.unattended(chat) ? team.filter(a => !attendedOnly(a.provider)) : team
   }
 
@@ -2288,7 +2293,7 @@ export class Hub implements SessionHost {
 
   /** How many more agents `a` may start in the chat. 0 when it may not start any. */
   private spawnRoom(chat: Chat, a: Account): number {
-    if (!this.maySpawn(chat, a)) return 0
+    if (chat.wish || !this.maySpawn(chat, a)) return 0
     const live = (chat.agents || []).filter((x) => !x.spawned?.gone).length
     return Math.max(0, Math.min(this.agentCap(chat) - live, this.perAgent(chat, a) - this.agentsOf(chat, a).length))
   }
@@ -3277,6 +3282,8 @@ export class Hub implements SessionHost {
   }
 
   private smartRun(chat: Chat, a: Account, task?: Task): { model: string; effort?: string; why: string } | null {
+    const down = chat.wish && a.provider === 'claude' && this.wishOf(chat)?.below && this.modelAt(a, 'strong')
+    if (down) return { model: down.value, why: 'What is left of the strongest model is kept for you' }
     if (attendedOnly(a.provider)) return null // Gemini and Grok choose their own default; nothing is known here of what each of their models costs.
     if (!this.settings.smartModels || a.effort === 'persistent') return null
     const depth = this.depthOf(chat, a)
@@ -4232,7 +4239,7 @@ export class Hub implements SessionHost {
   }
 
   onAttention(session: AgentSession, what: string): void {
-    if (this.settings.notifications && !this.host.isFocused()) {
+    if (this.settings.notifications && !this.host.isFocused() && !this.hushed(session.chat)) {
       this.host.notify(what, session.chat.title, { chatId: session.chat.id, accountId: session.account.id })
     }
   }
@@ -4513,6 +4520,7 @@ ${task.brief}`.slice(0, 3000)
     if (session.busy && !allowStop) return 'needs-stop'
     this.quiet.delete(chat.id)
     this.guard.userSpoke(chat.id)
+    this.spokeAt = this.wishWith.now?.() ?? Date.now()
     if (!(await session.runWaitingNext(itemId))) return 'gone'
     session.flush()
     this.touch(chat, '', true)
@@ -4740,6 +4748,7 @@ ${task.brief}`.slice(0, 3000)
     if (!req.scope && this.localProgress(req)) return
     const chat = this.need(req.chatId)
     this.guard.userSpoke(chat.id)
+    if (this.wishing !== chat.id) this.spokeAt = this.wishWith.now?.() ?? Date.now()
     const account = this.accounts.get(req.to)
     if (!account) throw new Error('That teammate is no longer on the team.')
     if (account.spawned?.parallel) throw Error('Use Ask for changes in the task review or steer this worker while it is working.')
@@ -4951,7 +4960,7 @@ ${task.brief}`.slice(0, 3000)
     // Signal the accepted explicit send before recovery or provider startup.
     if (launch && this.settings.launchAnimation !== false) this.emit({ type: 'crazy-launch', chatId: chat.id })
     // The team was cut short and you say "continue": everything that was under way is picked up.
-    if (!control) this.engine.spoke(chat.id)
+    if (!control && this.wishing !== chat.id) this.engine.spoke(chat.id)
     if (mode !== 'direct' && cut && toLead && !attachments.length && !goalIn && !control && text.length < 160 && CONTINUE.test(text)) {
       void this.resumeChat(chat.id, { said: { text: body, images, item } })
       this.touch(chat, text, true)
@@ -5177,6 +5186,7 @@ ${task.brief}`.slice(0, 3000)
 
   /** News the user should not miss: a notification when the window is not in front, a line in it when it is. */
   private tell(title: string, body: string, chat: Chat, accountId?: string): void {
+    if (this.hushed(chat)) return
     if (this.host.isFocused()) this.emit({ type: 'toast', level: 'info', text: body ? `${title}: ${body}` : title })
     else if (this.settings.notifications) this.host.notify(title, body || chat.title, { chatId: chat.id, accountId })
   }
@@ -7182,7 +7192,7 @@ ${task.brief}`.slice(0, 3000)
     const more = ev.status === 'done' && (!!chat.youDecide || (!!job && !answer)) &&
       (out.some((t) => t.status === 'running' || (t.status === 'queued' && (!!chat.youDecide || !t.parkedUntil))) || (parts.length > 1 && parts.some((p) => p.state !== 'joined' && p.state !== 'failed')))
     const worthTelling = !ownNews && !handed && !goesOn && !more && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
-    if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) this.sayEnded(session, ev)
+    if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused() && !this.hushed(chat)) this.sayEnded(session, ev)
   }
 
   /** A notice that work has ended says what came of it, with its picture (shared/notice.ts): looked up a moment later, once the record of the reply is written. */
@@ -8900,6 +8910,8 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(chatId)
     const a = this.accounts.get(agentId)
     if (!chat || !a || this.guard.unattended(chat)) return null
+    const far = chat.wish && wishFence(this.wishOf(chat), { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: new AbortController().signal })
+    if (far) return far
     const r = await this.safe.before({ chatId, agentId, accountId: this.accounts.baseId(a.id), name: a.name }, { tool: 'Bash', shell: 'sh', input: { command }, cwd, signal: this.sessions.get(`${chatId}:${agentId}`)?.turnSignal ?? new AbortController().signal })
     return r?.no ?? null
   }
@@ -8908,6 +8920,8 @@ ${task.brief}`.slice(0, 3000)
   before(session: AgentSession, call: BeforeCall): Promise<BeforeAnswer> {
     const { chat, account } = session
     if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) return Promise.resolve(null)
+    const no = chat.wish && wishFence(this.wishOf(chat), call)
+    if (no) return Promise.resolve({ no })
     return this.safe.before({ chatId: chat.id, agentId: account.id, accountId: this.accounts.baseId(account.id), name: account.name }, call)
   }
 
@@ -8924,6 +8938,10 @@ ${task.brief}`.slice(0, 3000)
     if (account.provider === 'chatgpt' && chat.permission === 'ask') return 'This chat only lets you read.'
     if (account.provider === 'claude' && editRules([account.configDir || path.join(os.homedir(), '.claude')], root)) return 'Use your own edit tool: this project or account has rules of its own for edits.'
     const files = [...new Set(list.map((c) => path.resolve(root, c.path)))]
+    if (chat.wish) for (const f of files) {
+      const no = wishFence(this.wishOf(chat), { tool: 'Write', input: { file_path: f }, cwd: root, signal: signal ?? new AbortController().signal })
+      if (no) return no
+    }
     const names = `${files.slice(0, 3).map((f) => path.basename(f)).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`
     const stop = signal ?? new AbortController().signal
     if (chat.permission === 'ask') {
@@ -9370,7 +9388,8 @@ ${task.brief}`.slice(0, 3000)
   private everyTool(session: AgentSession, runModel?: string): TeamTool[] {
     // Claude can look a tool up by its name; the others are given this one only while they make a button.
     const lead = this.lead(session.chat)?.id === session.account.id && (session.account.provider === 'claude' || !!this.asksFor.get(session.key)?.has('keep_button'))
-    return [...this.toolsFor(session, runModel), ...this.engine.tools(session), ...(lead ? [this.buttons.tool(session.chat.id, session.account.id)] : [])]
+    const all = [...this.toolsFor(session, runModel), ...this.engine.tools(session), ...(lead ? [this.buttons.tool(session.chat.id, session.account.id)] : [])]
+    return session.chat.wish ? wishTools(all, session.chat, () => this.hands.states().find((x) => x.kind === 'browser' && x.chatId === session.chat.id && x.accountId === session.account.id)?.url) : all
   }
 
   /** This conversation's work needs a tool its program may have been started without. */
@@ -10677,6 +10696,7 @@ ${task.brief}`.slice(0, 3000)
         chatId: chat.id, taskId: t.id, title: t.title, status: t.status, parallel: !!t.parallel, recovering: !!chat.recovery?.tasks.includes(t.id),
         finishedAt: t.finishedAt, worktree: t.worktree!,
       })))
+      for (const w of this.wishesOf?.list() || []) if (w.copy) tasks.push({ chatId: w.chatId || w.id, taskId: w.id, title: w.text.slice(0, 80), status: w.state === 'done' || w.state === 'taken' ? 'done' : 'running', parallel: false, recovering: false, finishedAt: w.endedAt, worktree: w.copy })
       return { tasks, uses: this.foldersInUse(), root: this.settings.worktreeRoot }
     },
     days: () => this.settings.cleanWorkCopies,
@@ -10777,6 +10797,8 @@ ${task.brief}`.slice(0, 3000)
     add(this.dataDir, 'Ensemble itself')
     add(process.cwd(), 'Ensemble itself')
     add(path.dirname(process.execPath), 'Ensemble itself')
+    // Made for a wish that has no chat yet, or lost it.
+    if (this.anyWishes()) for (const w of this.wishes.list()) if (w.state !== 'taken' && w.state !== 'thrown' && !(w.chatId && this.chats.has(w.chatId))) add(w.copy?.state === 'active' ? w.copy.path : w.folder, `the wish “${truncate(w.text, 60)}”`)
     out.push(...this.engine.folders())
     return out
   }
@@ -10803,7 +10825,14 @@ ${task.brief}`.slice(0, 3000)
       account: (id) => this.accounts.get(id),
       baseOf: (id) => this.accounts.baseId(id),
       tasks: (chatId) => this.tasksOf(chatId),
-      rights: (chat) => ({ permission: chat.permission, accounts: this.teamOf(chat).filter((a) => !a.spawned).map((a) => a.id), folder: path.resolve(chat.cwd) }),
+      // A wish may go on another day with another account that has something to lose then. One at a time: Engine.mayUse.
+      rights: (chat) => ({ permission: chat.permission, accounts: chat.wish ? this.accounts.accounts.filter((a) => a.enabled && this.accounts.statuses.get(a.id)?.pays === 'plan').map((a) => a.id) : this.teamOf(chat).filter((a) => !a.spawned).map((a) => a.id), folder: path.resolve(chat.cwd) }),
+      take: async (chatId) => {
+        const id = this.chats.get(chatId)?.wish
+        if (!id) return undefined
+        const r = await this.wishes.takeWish(id)
+        return r.ok ? { ok: true, value: undefined } : r
+      },
       cut: (chat) => chat.recovery?.tasks || [],
       atWork: () => [...this.sessions.values()].filter((s) => s.busy).length,
       busy: (who) => !!this.sessions.get(`${who.chatId}:${who.agentId}`)?.busy,
@@ -10886,7 +10915,7 @@ ${task.brief}`.slice(0, 3000)
         return !!at && Date.now() - at < UPDATE_RESUME_MS
       },
       bootedAfter: (at) => at > 0 && Date.now() - os.uptime() * 1000 > at,
-      resume: async (chatId, tasks, pressed) => {
+      resume: async (chatId, tasks, pressed, room) => {
         const chat = this.chats.get(chatId)
         if (!chat) return ''
         let said = ''
@@ -10911,7 +10940,7 @@ ${task.brief}`.slice(0, 3000)
           if (locked || this.blockedHandoff(chatId)) said = 'A protected assignment was cut short. Look at what it did, then press Continue in the chat.'
           else await this.resumeChat(chatId, { only: mine, agents: [...chat.recovery.agents] })
         }
-        if (!said) this.auto.goOn(chat, pressed)
+        if (!said) this.auto.goOn(chat, pressed, room)
         // Nothing was cut in the middle, but it was not over either: the lead takes it up again.
         const now = this.chatNow(chat)
         // A repair the close cut short: whatever it was mending has not been seen to hold.
@@ -10995,6 +11024,73 @@ ${task.brief}`.slice(0, 3000)
       },
       goalAnswered: (chat) => this.auto.userSpoke(chat),
     }
+  }
+
+  // ----- "Nothing of your plan expires" (src/main/wishes): the list, and what it does with a chat -----
+
+  /** Checks put a clock and a computer of their own here. */
+  wishWith: { now?(): number; loaded?(): boolean } = {}
+  private wishesOf?: Wishes
+  private hasWishes?: boolean
+  /** The chat whose first message the app is sending for a wish right now: it is not the person who writes. */
+  private wishing: string | null = null
+  private spokeAt = 0
+  /** Nothing of it is made for somebody without a list. */
+  private anyWishes(): boolean {
+    return !!this.wishesOf || (this.hasWishes ??= Wishes.any(this.dataDir))
+  }
+  /** Nothing about a wish is said on the screen while it is worked on: one line in the morning is enough. */
+  private hushed(chat: Chat): boolean {
+    return !!chat.wish && !this.wishOf(chat)?.theirs
+  }
+  private wishOf(chat: Chat): Wish | undefined {
+    return this.wishes.list().find((w) => w.id === chat.wish)
+  }
+  get wishes(): Wishes {
+    return (this.wishesOf ??= new Wishes(wishHost({
+      hub: this, dataDir: this.dataDir, chats: this.chats, emit: (ev) => this.emit(ev), saveChats: this.saveChats, lead: (chat) => this.lead(chat), session: (chat, a) => this.session(chat, a),
+      sessions: () => this.sessions.values(), ledger: (days) => this.usageLedger(days), spokeAt: () => this.spokeAt, outside: () => this.host.outside?.() || {}, closing: () => !!this.closing,
+      first: (chat, lead, text, note) => {
+        this.hold(chat, lead, { text: `${awayNote(null)}\n\n${note}`, itemIds: [] }, false)
+        this.handedIn.add(chat.id)
+        this.wishing = chat.id
+        try {
+          this.send({ chatId: chat.id, to: lead.id, text, goal: { text, doneWhen: 'Everything that was asked for is done, and it was checked as well as it can be here.' } })
+        } finally {
+          this.wishing = null
+        }
+        void this.engine.api.jobHandOver(chat.id).finally(() => this.handedIn.delete(chat.id))
+      },
+      putAside: (chatId, why) => this.putAside(chatId, why),
+      trash: this.host.trash,
+    })))
+  }
+  /** Looked at with whether the person is here (src/main/presence.ts). Ends at once while there is no list, or it is off. */
+  seeWishes(): Promise<void> {
+    return this.anyWishes() ? this.wishes.see() : Promise.resolve()
+  }
+
+  /** The app puts the work of a chat aside in the middle, for a while: everything ends as with Stop, and nothing is given up. */
+  private async putAside(chatId: string, why: string): Promise<void> {
+    const chat = this.chats.get(chatId)
+    // Written down first: whatever happens next, nothing starts for it again before there is room.
+    if (!chat || !this.engine.rest(chatId, why)) return
+    this.auto.rest(chat, why)
+    this.dropAsks(chatId)
+    const quiet = Symbol('aside')
+    this.quiet.set(chatId, quiet)
+    const all = this.sessionsOf(chatId)
+    try {
+      for (const s of all) {
+        this.quietWaiting(s)
+        this.hands.release(s)
+      }
+      await Promise.all(all.map((s) => s.stop()))
+    } finally {
+      if (this.quiet.get(chatId) === quiet) this.quiet.delete(chatId)
+    }
+    const lead = this.lead(chat)
+    if (lead) this.session(chat, lead).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `Put aside for now. ${why} It goes on by itself when there is room again.` })
   }
 
   /** Chats whose hand-over was said in a message: that message carries the note. */
@@ -11092,6 +11188,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   private async closeHub(): Promise<void> {
+    this.wishesOf?.dispose()
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.engine.dispose()
     this.studies.close()

@@ -46,6 +46,10 @@ export interface Job {
   waiting?: Waits
   /** Plain words: why it is paused or stopped. */
   why?: string
+  /** A wish from the person's list (src/shared/wishes.ts): worked on only with allowance that would run out unused. */
+  spare?: true
+  /** Paused by the app itself in the middle of a wish. Only then may the app go on with it as well: the list is the person's OK. */
+  rest?: true
   /** The person handed it over. */
   away?: { since: number; until?: number; checked: Check[] }
   /** As they were at its start. They may only shrink. What holds at a moment is rightsNow(). */
@@ -135,6 +139,7 @@ export type Mover = 'person' | 'engine'
 /**
  * Every change of state there is, and who may make it. What is not here is not allowed.
  * Paused is left by the person's Resume only, ready by "Take it" or a new message only, taken and stopped never.
+ * One exception, in refusal(): a wish the app itself put aside (Job.rest) may be gone on with by the app.
  */
 export const MOVES: Record<JobState, Partial<Record<JobState, readonly Mover[]>>> = {
   working: { waiting: ['engine'], ready: ['engine'], paused: ['person', 'engine'], stopped: ['person', 'engine'] },
@@ -151,10 +156,10 @@ export const mayStart = (state: JobState): boolean => state === 'working' || sta
 
 const NAMES: Record<JobState, string> = { working: 'being worked on', waiting: 'waiting', paused: 'paused', ready: 'ready to look at', taken: 'taken', stopped: 'stopped' }
 
-/** Why a change of state is not allowed, or null when it is. */
-export function refusal(from: JobState, to: JobState, who: Mover): string | null {
+/** Why a change of state is not allowed, or null when it is. `rest`: the app itself put it aside (Job.rest). */
+export function refusal(from: JobState, to: JobState, who: Mover, rest = false): string | null {
   const may = MOVES[from][to]
-  if (may?.includes(who)) return null
+  if (may?.includes(who) || (rest && from === 'paused' && to === 'working')) return null
   if (isOver(from)) return `This job is ${NAMES[from]}. Nothing changes it any more.`
   if (may) return `Only ${may[0] === 'person' ? 'the person' : 'the app'} can do that while the job is ${NAMES[from]}.`
   return `A job that is ${NAMES[from]} cannot become ${NAMES[to]}.`
@@ -212,6 +217,8 @@ export interface JobView {
   state: JobState
   waiting?: Waits
   why?: string
+  /** Paused by the app for a while: it goes on by itself. */
+  rest?: true
   createdAt: number
   endedAt?: number
   away?: Job['away']
@@ -234,8 +241,8 @@ export interface JobView {
 export const UNSAVED = 'This work cannot be written down: its drive is full, not there, or another program holds it. Nothing new starts until that works again, then it goes on by itself.'
 
 export function jobView(j: Job): JobView {
-  const { id, chatId, title, state, waiting, why, createdAt, endedAt, away, points, parts, asides, tasks, runs } = j
-  return { id, chatId, title, state, waiting, why, createdAt, endedAt, away, points, parts, asides, tasks, runs, result: j.result && { branch: j.result.branch, from: j.result.from }, restarts: j.starts.length, log: j.log || [] }
+  const { id, chatId, title, state, waiting, why, rest, createdAt, endedAt, away, points, parts, asides, tasks, runs } = j
+  return { id, chatId, title, state, waiting, why, ...(rest ? { rest } : {}), createdAt, endedAt, away, points, parts, asides, tasks, runs, result: j.result && { branch: j.result.branch, from: j.result.from }, restarts: j.starts.length, log: j.log || [] }
 }
 
 /** A command as the window sees it. */
