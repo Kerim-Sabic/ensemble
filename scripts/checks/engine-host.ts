@@ -15,7 +15,7 @@ export function engineHost(own: Partial<EngineHost> & Pick<EngineHost, 'dataDir'
     relevel: () => {},
     // A close by the app's own update: what was going on goes on at once, without a minute to say "Not now".
     updating: () => true, bootedAfter: () => false,
-    bringIn: async (_c, _a, work) => work(),
+    bringIn: async (_c, _a, work) => work(), alone: async (_f, _w, work) => work(), copies: () => true, noted: async () => false,
     resume: async () => '', takeUp: () => {}, overdue: () => {}, dropHeld: () => {}, providerName: (a) => a.name, other: () => undefined,
     hand: () => undefined, leaving: async () => [], finish: () => {}, answer: () => {}, tell: () => {}, goalAnswered: () => '',
   }

@@ -35,15 +35,12 @@ const BUILT: [manifest: RegExp, dirs: Set<string>][] = [
 ]
 const TEMP = '.~ensemble-'
 
-/** The checks stop the work between any two steps by this. */
-export const plainIo = { step: (_at: string): void => {} }
-
 interface Ran { ok: boolean; code: number; out: string; err: string }
 export interface Store { key: string; dir: string; git: string; folder: string }
 interface Note { v: 1; folder: string; bytes: number; used: number }
 /** `from`: what must be there now. `to`: what to leave. Null: no file. */
 interface Step { path: string; from: string | null; to: string | null; exec?: true }
-interface Journal { v: 1; op: string; folder: string; line: string; merged: string; steps: Step[]; made: string[] }
+interface Journal { v: 1; op: string; folder: string; line: string; merged: string; steps: Step[]; made: string[]; at: number; about: string }
 
 /** `sha`: the two put together, written down but not let in yet. */
 export interface Fit { line: string; theirs: string; tree: string; sha: string; steps: Step[] }
@@ -55,6 +52,10 @@ export interface PlainHost {
   dataDir: string
   /** Alone in that project: the app's one waiting line per folder (folder-line.ts). */
   alone<T>(folder: string, work: () => Promise<T>): Promise<T>
+  /** Whether the moment this was put in with is in the line of time already. */
+  noted(about: string, since: number): Promise<boolean>
+  /** The app is closing: what is half done is put right at the next start. */
+  closed(): boolean
   room(at: string, bytes: number, what: string): Promise<{ ok: true; at: string; moved?: boolean; done(): void } | { ok: false; why: string }>
 }
 
@@ -72,7 +73,19 @@ function env(more: Record<string, string> = {}): NodeJS.ProcessEnv {
   return { ...e, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...more }
 }
 
-function git(cwd: string, args: string[], o: { env?: Record<string, string>; input?: string } = {}): Promise<Ran> {
+const BEGAN = Date.now() - process.uptime() * 1000
+async function git(cwd: string, args: string[], o: { env?: Record<string, string>; input?: string } = {}): Promise<Ran> {
+  for (let n = 0; ; n++) {
+    const r = await run(cwd, args, o)
+    const lock = r.ok ? undefined : /Unable to create '(.+\.lock)'/.exec(r.err)?.[1]
+    if (!lock || n > 5) return r
+    // Another git is at it, for a moment. Or one was cut off together with the app, and what it left would stand there for good.
+    await wait(100 * 2 ** n)
+    const st = await P.stat(path.resolve(cwd, lock)).catch(() => null)
+    if (st && st.mtimeMs < BEGAN) await P.rm(path.resolve(cwd, lock), { force: true }).catch(() => undefined)
+  }
+}
+function run(cwd: string, args: string[], o: { env?: Record<string, string>; input?: string }): Promise<Ran> {
   return new Promise((resolve) => {
     const child = execFile('git', ['-c', 'core.quotepath=false', ...args], { cwd, windowsHide: true, timeout: 300_000, maxBuffer: 64 * 1024 * 1024, env: env(o.env) }, (err, out, said) => {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0
@@ -193,7 +206,8 @@ export class Plain {
   /** Copies that are being made: nothing sweeps them away meanwhile. */
   private making = new Set<string>()
 
-  constructor(private host: PlainHost) {}
+  /** `io`: the checks stop the work between any two steps by it. */
+  constructor(private host: PlainHost, private io: { step(at: string): void } = { step: () => {} }) {}
 
   get root(): string { return path.join(this.host.dataDir, 'side') }
 
@@ -313,7 +327,7 @@ export class Plain {
     if (w.why) return w.why
     let end = this.ends.get(s.key)
     if (end && w.same) return { line: end.line, bytes: w.bytes }
-    const [wrote, tip] = await Promise.all([git(s.git, ['write-tree'], { env: e }), end ? null : git(s.git, ['rev-parse', '--verify', '--quiet', `refs/heads/${LINE}`, `refs/heads/${LINE}^{tree}`])])
+    const [wrote, tip] = await Promise.all([git(s.git, ['write-tree'], { env: e }), end ? null : git(s.git, ['log', '-1', '--format=%H%n%T', `refs/heads/${LINE}`, '--'])])
     const tree = wrote.out.trim()
     if (!tree) throw new Error('git could not write down what the folder holds.')
     const [line, holds] = tip?.ok ? tip.out.trim().split('\n') : []
@@ -347,7 +361,8 @@ export class Plain {
   private lookOnce(s: Store): Promise<{ line: string; bytes: number } | string> {
     const have = this.looks.get(s.key)
     if (have) return have
-    const p = this.host.alone(s.folder, () => { this.looks.delete(s.key); return this.fresh(s) })
+    // Not begun before it is written down here, or nobody would take it out again.
+    const p = Promise.resolve().then(() => this.host.alone(s.folder, () => { this.looks.delete(s.key); return this.fresh(s) }))
     this.looks.set(s.key, p)
     return p
   }
@@ -484,6 +499,9 @@ export class Plain {
 
   /** Puts what the folder holds into the part's own copy, so that its author sees both. The files where they overlap. */
   async meet(wt: TaskWorktree): Promise<string[]> {
+    const s = await this.at(wt)
+    // What was changed there while the part went in is not written down yet.
+    await this.host.alone(s.folder, () => this.fresh(s))
     const r = await git(wt.path, ['merge', '--no-verify', '--no-edit', '-q', LINE])
     this.heads.delete(wt.path)
     if (r.ok) return []
@@ -515,17 +533,17 @@ export class Plain {
 
   /**
    * Puts a part into the folder. Looked at once more first: what changed since the last look counts. Either all of it
-   * is in, or the folder is as it was. Call it alone in the folder, inside the moment that can be taken back; `over`
+   * is in, or the folder is as it was. `about`: by what the line of time knows it. Call it alone in the folder, inside the moment that can be taken back; `over`
    * once that moment is written down.
    */
-  async put(wt: TaskWorktree): Promise<Put> {
+  async put(wt: TaskWorktree, about = ''): Promise<Put> {
     const s = await this.at(wt)
     return this.host.alone(s.folder, async () => {
       await this.putRight(s)
       const look = await this.lookNow(s, wt)
       if (look.is !== 'fits') return { ok: false, look }
       const { reader, mover } = this.handsFor(s)
-      try { return await this.write(s, wt, look, reader, mover) } finally { this.handsOff(s.key) }
+      try { return await this.write(s, wt, look, about, reader, mover) } finally { this.handsOff(s.key) }
     })
   }
 
@@ -547,12 +565,12 @@ export class Plain {
   }
   dispose(): void { for (const key of [...this.hands.keys()]) this.handsOff(key) }
 
-  private async write(s: Store, wt: TaskWorktree, look: Fit, reader: ChildProcessWithoutNullStreams, mover: { go(what: string): Promise<boolean> }): Promise<Put> {
+  private async write(s: Store, wt: TaskWorktree, look: Fit, about: string, reader: ChildProcessWithoutNullStreams, mover: { go(what: string): Promise<boolean> }): Promise<Put> {
     const { sha } = look
     const op = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-    const j: Journal = { v: 1, op, folder: s.folder, line: look.line, merged: sha, steps: look.steps, made: await this.newFolders(s.folder, look.steps) }
+    const j: Journal = { v: 1, op, folder: s.folder, line: look.line, merged: sha, steps: look.steps, made: await this.newFolders(s.folder, look.steps), at: Date.now(), about }
     if (look.steps.length) await this.writeJournal(s, j)
-    plainIo.step('journal')
+    this.io.step('journal')
     const marks = new Map<string, string | null>()
     try {
       const { stop } = await this.apply(s, j.steps, op, false, marks, reader)
@@ -561,20 +579,20 @@ export class Plain {
         if (stop.why === 'changed') return { ok: false, look: { is: 'clash', files: [stop.path], yours: [stop.path] } }
         return stop.why === 'readonly' ? { ok: false, readonly: stop.path } : { ok: false, busy: stop.path }
       }
-      plainIo.step('written')
+      this.io.step('written')
       this.ends.delete(s.key)
-      if (!(await mover.go(`update refs/heads/${LINE} ${sha} ${look.line}\n`))) throw new Error('git could not write down that it is in.')
+      if (!(await mover.go(`update refs/heads/${LINE} ${sha} ${look.line}\n`)) && !(await git(s.git, ['update-ref', `refs/heads/${LINE}`, sha, look.line])).ok) throw new Error('git could not write down that it is in.')
     } catch (e) {
       // Full, damaged, or git gone: the folder is as it was before anybody hears of it. Not even that: the next look does it.
       this.ends.delete(s.key)
-      await this.back(s, j).catch(() => undefined)
+      if (!this.host.closed()) await this.back(s, j).catch(() => undefined)
       throw e
     }
     this.ends.set(s.key, { line: sha, tree: look.tree })
     this.fits.delete(wt.path)
     this.own.set(s.folder, new Map([...(this.own.get(s.folder) || []), ...marks]))
     this.note(s, {})
-    plainIo.step('moved')
+    this.io.step('moved')
     return { ok: true, sha, files: look.steps.map((x) => path.join(s.folder, ...x.path.split('/'))) }
   }
 
@@ -619,9 +637,12 @@ export class Plain {
       return void (await P.rm(path.join(s.dir, 'writing.json'), { force: true }))
     }
     if (!fs.existsSync(s.folder)) throw new Error('the folder is not there.')
+    const moved = (await this.ref(s, `refs/heads/${LINE}`)) === j.merged
+    // Whole, and in the line of time: only this note was left.
+    if (moved && j.about && (await this.host.noted(j.about, j.at))) return void (await P.rm(path.join(s.dir, 'writing.json'), { force: true }))
     await this.back(s, j)
     this.ends.delete(s.key)
-    if ((await this.ref(s, `refs/heads/${LINE}`)) === j.merged) await git(s.git, ['update-ref', `refs/heads/${LINE}`, j.line, j.merged])
+    if (moved) await git(s.git, ['update-ref', `refs/heads/${LINE}`, j.line, j.merged])
   }
 
   /** Takes back what was written so far. A file somebody changed since stays as it is. */
@@ -662,7 +683,7 @@ export class Plain {
       const todo = puts.map((x, i) => ({ x, i })).filter(({ x }) => !skip.has(x))
       await this.unpack(s, todo.map(({ x, i }) => ({ oid: x.to!, to: temp(i) })), reader)
       if (process.platform !== 'win32') for (const { x, i } of todo) if (modes.has(x) || x.exec) await P.chmod(temp(i), modes.get(x) ?? 0o755)
-      plainIo.step('ready')
+      this.io.step('ready')
       const drop = async (x: Step): Promise<{ stop: { path: string; why: 'busy' | 'changed' | 'readonly' } } | undefined> => {
         if (skip.has(x)) return undefined
         skip.add(x)
@@ -672,7 +693,7 @@ export class Plain {
         await patiently(() => P.unlink(full(x)))
         marks?.set(x.path, null)
         for (let d = path.posix.dirname(x.path); d !== '.'; d = path.posix.dirname(d)) try { await P.rmdir(path.join(root, d)) } catch { break }
-        plainIo.step(`gone ${x.path}`)
+        this.io.step(`gone ${x.path}`)
         return undefined
       }
       for (at of drops) if (puts.some((p) => inWay(at.path, p.path))) { const r = await drop(at); if (r) return r }
@@ -687,7 +708,7 @@ export class Plain {
         // Somebody at it already: then it is looked at like any other.
         if (mark.startsWith(`${size}:${date}:`)) marks?.set(x.path, mark)
         skip.add(x)
-        plainIo.step(`put ${x.path}`)
+        this.io.step(`put ${x.path}`)
       }
       for (at of drops) { const r = await drop(at); if (r) return r }
       return {}

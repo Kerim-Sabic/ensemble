@@ -87,7 +87,9 @@ export class Join implements JoinPart {
       dataDir: this.host.dataDir,
       alone: (folder, work) => this.host.alone(folder, 'Other work', work),
       room: (at, bytes, what) => this.host.storage().room({ at, bytes, what, elsewhere: 'copies' }),
-    }))
+      noted: (about, since) => { const [chat, task] = about.split(' '); return this.host.noted(chat, task, since) },
+      closed: () => this.closed,
+    }, this.io))
   }
   private partOf(job: Job | null, taskId: string): Part | undefined { return job?.parts.find((p) => p.taskId === taskId) }
 
@@ -268,7 +270,7 @@ export class Join implements JoinPart {
 
   /** The job changed: it may go on now. */
   jobChanged(job: Job): void {
-    if (mayStart(job.state) && this.nextPart(job)) this.go(job.id)
+    if (this.nextPart(job)) this.go(job.id)
     else if (isOver(job.state) && !this.closed) this.sweepSoon()
   }
 
@@ -302,7 +304,7 @@ export class Join implements JoinPart {
         const job = this.engine.jobs.get(jobId)
         const part = job && this.nextPart(job)
         // Asked before each one: a job that was stopped or paused takes nothing more in.
-        if (!job || !part || this.closed || abort.signal.aborted || typeof this.engine.may(jobId) === 'string') return
+        if (!job || !part || this.closed || abort.signal.aborted || typeof this.engine.may(jobId, true) === 'string') return
         await this.bring(job, part, abort.signal)
       }
     }
@@ -311,11 +313,15 @@ export class Join implements JoinPart {
     }).finally(() => {
       this.busy.delete(jobId)
       const job = this.engine.jobs.get(jobId)
-      if (!this.closed && !abort.signal.aborted && job && mayStart(job.state) && this.nextPart(job) && !this.stuck.has(jobId)) this.go(jobId)
+      if (!this.closed && !abort.signal.aborted && job && this.nextPart(job) && !this.stuck.has(jobId)) this.go(jobId)
     })
   }
   /** The first in the line that does not wait for a file somebody has open. */
-  private nextPart(job: Job): Part | undefined { return job.parts.find((p) => p.state === 'queued' && !this.later.get(`${job.id}:${p.taskId}`)?.timer) }
+  private nextPart(job: Job): Part | undefined {
+    return job.parts.find((p) => p.state === 'queued' && !this.later.get(`${job.id}:${p.taskId}`)?.timer && (mayStart(job.state) || (job.state === 'ready' && !!this.plainWt(job, p))))
+  }
+  /** Its copy, when that is one of a folder without git. Such work goes in after the job counts as ready, too: nobody has to take it first. */
+  private plainWt(job: Job, p: Part): TaskWorktree | undefined { const wt = this.task_(job, p.taskId)?.worktree; return wt?.plain ? wt : undefined }
   /** Something about the drive or git is wrong: not tried again and again, but at the next change of a task. */
   private stuck = new Set<string>()
 
@@ -474,7 +480,7 @@ export class Join implements JoinPart {
   private green = new Set<string>()
 
   private async check(job: Job, at: string, signal: AbortSignal, only?: string): Promise<{ command: string; tail: string } | null> {
-    const may = this.engine.may(job.id)
+    const may = this.engine.may(job.id, true)
     if (typeof may === 'string') return null
     const list = only ? [only] : this.checksOf(at)
     if (!list.length) return null
@@ -595,7 +601,7 @@ export class Join implements JoinPart {
   private async bringPlain(was: Job, task: Task, wt: TaskWorktree, signal: AbortSignal): Promise<void> {
     let job = was
     const key = `${job.id}:${task.id}`
-    const halt = (): boolean => signal.aborted || this.closed || typeof this.engine.may(job.id) === 'string'
+    const halt = (): boolean => signal.aborted || this.closed || typeof this.engine.may(job.id, true) === 'string'
     const again = (): void => void this.put(job.id, task.id, { state: 'queued' })
     try {
       await this.right
@@ -635,7 +641,7 @@ export class Join implements JoinPart {
       const files = await this.host.bringIn(chat, { task: task.id, agent: this.host.account(task.to)?.name || '' }, async () => {
         // It may have waited its turn: a stop counts.
         if (halt()) return null
-        r = await this.plain.put(wt)
+        r = await this.plain.put(wt, `${task.chatId} ${task.id}`)
         return r.ok ? r.files : null
       })
       this.io.step('moment')
@@ -727,7 +733,7 @@ export class Join implements JoinPart {
       await this.plain.save(wt, `${task.title} (${task.id})`)
       let r: Put | undefined
       await this.host.bringIn(chat, { task: task.id, agent: this.host.account(task.to)?.name || '' }, async () => {
-        r = await this.plain.put(wt)
+        r = await this.plain.put(wt, `${task.chatId} ${task.id}`)
         return r.ok ? r.files : null
       })
       if (r?.ok) await this.plain.over(wt)
@@ -850,6 +856,7 @@ export class Join implements JoinPart {
     const chat = this.host.chat(job.chatId)
     if (!chat) return no('This chat is gone.')
     if (this.busy.has(job.id)) return no('A part is being put in right now. Try again in a moment.')
+    if (job.parts.some((p) => p.state === 'queued' && this.plainWt(job, p))) return no('A part still waits to go into your folder.')
     const now = this.host.now(chat)
     const open = { tasks: this.host.tasks(chat.id).filter((t) => t.status === 'running' || t.status === 'queued').length, runs: this.engine.runs?.open(job.id) ?? 0, repairs: now.repairing }
     if (job.state !== 'ready') {

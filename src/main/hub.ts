@@ -10917,6 +10917,7 @@ ${task.brief}`.slice(0, 3000)
       },
       bringIn: (chat, about, work) => this.undo.join(chat, about, work, async (files) => files),
       alone: (dir, who, work) => this.folderLine.turn(dir, who, work),
+      noted: (chatId, task, since) => this.undo.noted(chatId, task, since),
       copies: (chat) => this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && (!this.host.demo || this.throwaway(chat.cwd)),
       saveTask: (task) => this.commitTask(task),
       judge: (system, prompt, o) => this.askLight(system, prompt, o),

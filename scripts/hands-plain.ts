@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Hub } from '../src/main/hub'
 import { joinIo } from '../src/main/engine/join'
-import { plainIo } from '../src/main/engine/plain'
 import { kindOf } from '../src/main/learning'
 
 const [root, how = 'on', files = '60'] = process.argv.slice(2)
@@ -37,7 +36,6 @@ const spent: Record<string, number> = {}
 let was = performance.now()
 const step = (at: string): void => { const now = performance.now(); if (at !== 'checking') spent[at.split(' ')[0]] = (spent[at.split(' ')[0]] || 0) + now - was; was = now }
 joinIo.step = step
-plainIo.step = step
 let quiet = 0
 let last = 0
 let last2 = 0

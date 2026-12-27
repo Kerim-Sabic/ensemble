@@ -166,14 +166,14 @@ export class Engine {
 
   /**
    * With which rights the job may do something now, or why it may not: the one question before every start, wake,
-   * takeover, retry and join.
+   * takeover, retry and join. `after`: also while it is ready to look at, for what is finished and only has to go in.
    */
-  may(jobId: string): Rights | string {
+  may(jobId: string, after = false): Rights | string {
     const job = this.on ? this.jobs.get(jobId) : null
     const chat = job && this.host.chat(job.chatId)
     if (!job || !chat) return 'There is no such job.'
     if (this.jobs.stuck(jobId)) return UNSAVED
-    if (!mayStart(job.state)) return job.why || (job.state === 'paused' ? 'This job is paused.' : 'This job is over.')
+    if (!mayStart(job.state) && !(after && job.state === 'ready')) return job.why || (job.state === 'paused' ? 'This job is paused.' : 'This job is over.')
     return rightsNow(job.rights, this.host.rights(chat))
   }
 

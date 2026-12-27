@@ -266,6 +266,12 @@ export class Undo {
   }
 
   /** What going back there would do, in full. Writes nothing. */
+  /** Whether what this task brought in since then has its moment. */
+  async noted(chatId: string, task: string, since: number): Promise<boolean> {
+    if (!fs.existsSync(this.dir)) return false
+    return (await this.call<ReturnType<Engine['line']>>('line', chatId)).moments.some((m) => m.task === task && m.at >= since)
+  }
+
   async plan(chatId: string, id: string): Promise<TimePlan> {
     const m = await this.momentOf(chatId, id)
     const p = await this.call<ReturnType<Engine['plan']>>('plan', chatId, id)

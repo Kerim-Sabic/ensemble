@@ -110,6 +110,8 @@ export interface EngineHost {
   bringIn(chat: Chat, about: { task: string; agent: string }, work: () => Promise<string[] | null>): Promise<string[] | null>
   /** Alone in the project a folder belongs to (src/main/folder-line.ts). */
   alone<T>(dir: string, who: string, work: () => Promise<T>): Promise<T>
+  /** Whether what this task brought in since then is a moment in the line of time. */
+  noted(chatId: string, task: string, since: number): Promise<boolean>
   /** Tasks of this chat may work in copies: not switched off, and somebody watches. */
   copies(chat: Chat): boolean
   /** Writes a changed task down (its work copy, for example). */
