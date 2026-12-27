@@ -135,7 +135,7 @@ if (typeof window !== 'undefined') {
 }
 
 export const useCortex = create<CortexState>((set, get) => ({
-  tab: 'notes',
+  tab: 'learned',
   layout: emptyLayout(),
   library: null,
   setLibrary: (path) => {

@@ -21,16 +21,18 @@ export interface SettingsPageInfo {
  * to the first setting found. In the list of sections the arrows open the next section, and the arrow that
  * points at the page goes into it.
  */
-export function SettingsShell({ pages, page, onPage, find, onFind, searching, count, scroller, footer, wide, children }: {
+export function SettingsShell({ pages, page, onPage, find, onFind, searching, count, scroller, hold, footer, wide, children }: {
   pages: SettingsPageInfo[]
   page: string
   onPage(id: string): void
   find: string
   onFind(v: string): void
   searching: boolean
-  /** How many settings the search left on the page. */
+  /** How many settings the search found. */
   count: number
   scroller: RefObject<HTMLDivElement | null>
+  /** Takes the scrolling box when it is drawn, and lets go of it (it also keeps `scroller`). */
+  hold(el: HTMLDivElement | null): void
   footer: ReactNode
   /** What is open needs the whole width. */
   wide?: boolean
@@ -229,7 +231,7 @@ export function SettingsShell({ pages, page, onPage, find, onFind, searching, co
       </aside>
 
       <main
-        ref={scroller}
+        ref={hold}
         data-st-pane
         data-wide={wide || undefined}
         data-searching={searching ? '' : undefined}

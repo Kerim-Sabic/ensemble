@@ -9,6 +9,7 @@ import { LibraryView } from '../LibraryView'
 import { Segmented, Spinner } from '../ui'
 import { openThing } from '../thing/act'
 import { ThingPicture } from '../thing/ThingPicture'
+import { nothingMade } from './front'
 import { madeGroups, saysAll } from './when-made'
 import { useReady } from './needs'
 import './front.css'
@@ -46,7 +47,7 @@ function Card({ thing, fresh, where }: { thing: Thing; fresh: boolean; where: st
     <button type="button" className="made-one" data-made={thing.kind} title={thing.chat} onClick={() => void openThing(thing)}>
       <ThingPicture thing={thing} />
       <span className="front-name">{thing.shownId ? thing.name : thing.headline}</span>
-      <span className="front-when">{fresh && <b>New</b>}{where} · {relative(thing.at)}</span>
+      <span className="front-when">{fresh && <b>New</b>}{relative(thing.at)} · {thing.shownId ? thing.chat : where}</span>
     </button>
   )
 }
@@ -67,7 +68,8 @@ function Everything({ query }: { query: string }) {
   }, [chats, query, known])
   const sig = list.slice(0, most).map((c) => c.id).join(' ')
   const ids = useMemo(() => (sig ? sig.split(' ') : []), [sig])
-  const { things, reading } = useMade(ids)
+  const { things: all, reading } = useMade(ids)
+  const things = useMemo(() => all.filter((t) => !nothingMade(t)), [all])
   const groups = useMemo(() => madeGroups(things, Date.now()), [things])
   const more = list.length > most
   // Nearing the end asks for the next ones.

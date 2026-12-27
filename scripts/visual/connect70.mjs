@@ -34,7 +34,7 @@ async function setup() {
     if(box.bottom>innerHeight+1 || box.top< -1 || box.left<0 || box.right>innerWidth+1 || d.scrollWidth>d.clientWidth+1) throw Error('Overflow '+JSON.stringify(box))
     return 'fits '+innerWidth
   }
-  act70('Explore services')
+  act70('Explore more')
   await pause70(300)
   return fit70()
 }

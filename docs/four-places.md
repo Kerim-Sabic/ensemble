@@ -75,8 +75,8 @@ over the app, `memory:` a tab Cortex had, `key:` a key, `tab:` a tab of Mission 
 
 ## Commands
 
-Shown when you type `/`: plan, goal, loop, watch, research, side, github, learn. Everything else shows as soon as its first
-letters are typed, and does what it always did.
+Shown when you type `/`: plan, goal, loop, watch, research, side, github, learn. What was used lately comes first, and it is
+always eight. Everything else shows as soon as its first letters are typed, and does what it always did.
 
 | Was here | Is here now | Old way in | On screen |
 |---|---|---|---|
@@ -97,5 +97,5 @@ letters are typed, and does what it always did.
 | /side | shown | `command:side` | - |
 | /learn | shown | `command:learn` | - |
 | /ultra | by typing, means /max | `command:ultra` | - |
-| /team | by typing, means /max | `command:team` | - |
-| /thorough | by typing, means /max | `command:thorough` | - |
+| /team | by typing, means /auto | `command:team` | - |
+| /thorough | by typing, means /verified | `command:thorough` | - |

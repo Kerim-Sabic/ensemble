@@ -4,10 +4,11 @@
 
 export type SettingsPage = 'General' | 'Team and usage' | 'Permissions' | 'Connected apps' | 'Memory and storage'
 
-/** A page of Settings, or a part of one. `more`: it waits behind the page's "More". */
+/** A page of Settings, or a part of one, or one row in it. `more`: it waits behind the page's "More". */
 export interface SettingsSpot {
   page: SettingsPage
   part?: string
+  row?: string
   more?: boolean
 }
 

@@ -28,6 +28,7 @@ import { useRepo } from './watches/WatchEditor'
 import { goWant, onInboxAsk } from '@/lib/goto'
 import { useNeeds, useReady } from './home/needs'
 import { needCount, wantDetail, type Want } from '@/lib/travel'
+import { stopEverything } from '@/lib/stop-all'
 import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
 
 // Running (10.0), a page of Home: every chat at work, what goes on by itself (goals, loops, watches), and what went quiet
@@ -79,7 +80,7 @@ const AgentLine = memo(function AgentLine({ chatId, account, lead, onOpen }: { c
 const MAX_LINES = 6
 
 /** One chat at work, said once: who does what, how far the plan is, and what it waits for. */
-function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Account[]; leadId: string | undefined; want?: Want }) {
+function ChatCard({ chat, accounts, leadId, want, only }: { chat: Chat; accounts: Account[]; leadId: string | undefined; want?: Want; /** The one chat at work: its Stop is the page's. */ only: boolean }) {
   const openChat = useStore((s) => s.openChat)
   const setView = useStore((s) => s.setView)
   const ensureLoaded = useStore((s) => s.ensureLoaded)
@@ -153,8 +154,9 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         </Tip>
         {working.length > 0 && (
           <Tip label="Stop everyone in this chat" side="top">
-            <button onClick={() => void api.stop(chat.id)} aria-label="Stop everyone in this chat" className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-3 hover:bg-hover hover:text-ink">
+            <button onClick={() => void api.stop(chat.id)} aria-label="Stop everyone in this chat" className={cn('flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[8px] text-[12px] font-medium hover:bg-hover hover:text-ink', only ? 'px-2 text-ink-2' : 'w-7 text-ink-3')}>
               <Square className="size-2.5 fill-current" strokeWidth={0} />
+              {only && 'Stop'}
             </button>
           </Tip>
         )}
@@ -173,7 +175,7 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
           {far.now && <span className="min-w-0 truncate text-ink-3">{far.now}</span>}
           {far.of === 'steps' && open > 0 && (
             <span className="tabular ml-auto shrink-0 text-ink-4">
-              {open} {open === 1 ? 'task' : 'tasks'} out
+              {open} {open === 1 ? 'task' : 'tasks'} handed out
             </span>
           )}
         </div>
@@ -190,7 +192,7 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         )}
         {!working.length && !want && (
           <button onClick={() => go()} className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] text-ink-3 hover:bg-hover hover:text-ink">
-            <span className="min-w-0 flex-1 truncate">{chat.snippet ? plain(chat.snippet) : 'Nobody is working here right now.'}</span>
+            <span className="min-w-0 flex-1 truncate">{(chat.snippet && plain(chat.snippet)) || 'Nobody is working here right now.'}</span>
             <span className="tabular shrink-0 text-[11px] text-ink-4">{relative(chat.updatedAt)}</span>
           </button>
         )}
@@ -202,11 +204,12 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
 /** One chat in a search: where it is, how it stands, when it last changed. Read from the chat list only: no transcript is opened. */
 function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: number }) {
   const openChat = useStore((s) => s.openChat)
+  const stopped = useStore((s) => s.things[chat.id]?.state === 'stopped')
   const home = useStore((s) => s.env.home)
   const folder = useStore((s) => s.folders.find((f) => f.id === chat.folderId)?.name)
   const who = useStore((s) => (want?.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
   const d = want ? wantDetail(want, who) : null
-  const state = d ? d.reason : working ? `${working} ${working === 1 ? 'agent' : 'agents'} working` : chat.snippet ? plain(chat.snippet) : ''
+  const state = d ? d.reason : working ? `${working} ${working === 1 ? 'agent' : 'agents'} working` : stopped ? 'Stopped before it was finished' : chat.snippet ? plain(chat.snippet) || 'Open it to see the answer' : ''
   return (
     <button
       type="button"
@@ -510,10 +513,17 @@ export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
 
         {live.length > 0 && (
           <section aria-labelledby="now-live" className="mt-6">
-            <h2 id="now-live" className="mb-2 text-[12px] font-medium text-ink-3">At work</h2>
+            <div className="mb-2 flex h-7 items-center">
+              <h2 id="now-live" className="flex-1 text-[12px] font-medium text-ink-3">At work</h2>
+              {liveIds.size > 1 && (
+                <Button size="sm" variant="ghost" onClick={stopEverything} data-stop-everything>
+                  <Square className="size-2.5 fill-current" strokeWidth={0} /> Stop everything
+                </Button>
+              )}
+            </div>
             <div className="grid gap-2.5">
               {live.map((c) => (
-                <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} />
+                <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} only={liveIds.size < 2} />
               ))}
             </div>
           </section>
@@ -559,7 +569,7 @@ export function NowView({ at = 'now' }: { at?: 'now' | 'inbox' }) {
                 ))}
               </ul>
             ) : (
-              <p className="px-1 text-[12.5px] text-ink-3">No chat went quiet in the last while.</p>
+              <p className="px-1 text-[12.5px] text-ink-3">Nothing else was worked on in the last 45 minutes.</p>
             )}
           </section>
         )}

@@ -43,7 +43,7 @@ export function Cost({ onMore }: { onMore(): void }) {
       )}
       <div className="mt-3 flex items-center gap-3">
         <p className="min-w-0 flex-1 text-[12px] leading-[1.55] text-ink-3">What the work would cost at API prices. An estimate, not a bill: a plan covers what it covers.</p>
-        <Button size="sm" data-cost-more onClick={onMore}>By day, account and model <ArrowRight className="size-3.5" /></Button>
+        <Button size="sm" data-cost-more onClick={onMore}>See it by day, account and model <ArrowRight className="size-3.5" /></Button>
       </div>
     </div>
   )

@@ -645,7 +645,7 @@ function HomeRow() {
   const open = useStore((s) => (isGlobalView(s.view) ? null : s.chatId))
   const at = useAtWork()
   const elsewhere = !open || at.some((id) => id !== open)
-  const busy = `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}`
+  const busy = `${working} ${working === 1 ? 'agent' : 'agents'} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}`
   return (
     <div className="relative mt-1.5">
       <Place icon={House} label={PLACES.home} on={on} onClick={() => newChat()} data-place="home" data-needs={needs} />
@@ -656,7 +656,7 @@ function HomeRow() {
         </button>
       ) : working > 0 && elsewhere && (
         <button type="button" data-running-open onClick={() => setView('now')} title={busy} aria-label={`${busy}. Show what is running`} className="no-drag tabular absolute top-1 right-1.5 flex h-6 items-center gap-1.5 rounded-[7px] px-1.5 text-[11px] whitespace-nowrap text-ink-2 hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--link)]">
-          <span aria-hidden className="size-1.5 rounded-full bg-ok" />{working} working
+          <span aria-hidden className="size-1.5 rounded-full bg-ok" />{chats} at work
         </button>
       )}
     </div>

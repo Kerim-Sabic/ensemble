@@ -38,6 +38,8 @@ const toPairs = (text: string): Record<string, string> | undefined => {
 }
 const fromPairs = (m?: Record<string, string>): string => Object.entries(m || {}).map(([k, v]) => `${k}=${v}`).join('\n')
 
+/** What people look for first, before the rest of the catalog. */
+const FIRST = ['github', 'supabase', 'notion', 'linear', 'figma', 'stripe', 'vercel', 'youtube', 'atlassian']
 const TONE = { ok: 'text-ok', warn: 'text-warn', bad: 'text-bad', quiet: 'text-ink-3' } as const
 const DOT = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', quiet: 'bg-ink-4' } as const
 
@@ -585,7 +587,9 @@ export function ConnectorsPanel() {
   const shown = list.filter((c) => connectorMatches(c, query) && (!account || (c.enabled && reaches(c, account.id))))
   const shownFound = fresh.filter((f) => foundMatches(f, query))
   // Buffer and Meta Ads have an area of their own (Social & ads), so the plain catalog leaves them out.
-  const shownCatalog = CATALOG.filter((e) => e.group !== 'Social' && (query.trim() || group === 'All' || group === e.group) && catalogMatches(e, query))
+  // What most people come for stands first; the rest keeps the order of the catalog.
+  const place = (e: CatalogEntry): number => (FIRST.indexOf(e.id) + 1 || FIRST.length + 1)
+  const shownCatalog = CATALOG.filter((e) => e.group !== 'Social' && (query.trim() || group === 'All' || group === e.group) && catalogMatches(e, query)).sort((a, b) => place(a) - place(b))
   const socialShown = socialFind(query).services.length > 0
   const showBrowser = account?.provider !== 'operator' && 'browser extension brave chrome plugin tabs your browser'.includes(query.trim().toLowerCase())
   const nothing = !!query.trim() && !showBrowser && !shown.length && !shownFound.length && !shownCatalog.length && !socialShown
@@ -699,12 +703,10 @@ export function ConnectorsPanel() {
             </div>
             {endpoint && <button onClick={() => setStep({kind:'custom', endpoint})} className="mb-3 flex w-full items-center gap-2 rounded-xl bg-surface-2 p-3 text-left text-link"><Plus className="size-4"/> Review MCP connection to {endpoint.name}</button>}
             {!query.trim() && <div className="my-2 flex items-center gap-2 text-[12.5px]">
-              <button aria-pressed={!discover} onClick={()=>setDiscover(false)} className={cn('rounded-lg px-3 py-1.5 font-medium', !discover ? 'bg-surface-2 text-ink' : 'text-ink-3 hover:bg-hover')}>My connections</button>
-              <button aria-pressed={discover} onClick={()=>setDiscover(true)} className={cn('rounded-lg px-3 py-1.5 font-medium', discover ? 'bg-surface-2 text-ink' : 'text-ink-3 hover:bg-hover')}>Explore services</button>
+              <button aria-pressed={!discover} onClick={()=>setDiscover(false)} className={cn('rounded-lg px-3 py-1.5 font-medium', !discover ? 'bg-surface-2 text-ink' : 'text-ink-3 hover:bg-hover')}>Apps</button>
+              <button aria-pressed={discover} onClick={()=>setDiscover(true)} className={cn('rounded-lg px-3 py-1.5 font-medium', discover ? 'bg-surface-2 text-ink' : 'text-ink-3 hover:bg-hover')}>Explore more</button>
             </div>}
             {(!discover || query.trim()) && <>
-            {showBrowser && <BrowserConnector />}
-            <SocialSection list={list} query={query} onOpen={(service) => setStep({ kind: 'social', service })} />
             {list.length > 0 && (
               <>
                 <div className="mb-0.5 flex items-baseline justify-between gap-3">
@@ -748,7 +750,7 @@ export function ConnectorsPanel() {
             )}
             </>}
             <div className="mt-5 mb-1.5 flex items-baseline justify-between">
-              <span className="text-[12px] font-medium text-ink-3">Add a connector</span>
+              <span className="text-[12px] font-medium text-ink-3">Add an app</span>
               <button onClick={() => setStep({ kind: 'custom' })} className="text-[12px] font-medium text-link hover:underline">
                 Add one by hand…
               </button>
@@ -781,6 +783,12 @@ export function ConnectorsPanel() {
               </div>
             ) : (
               !(socialShown && query.trim()) && <p className="text-[12.5px] text-ink-3">{endpoint ? 'Review the address above to set up this server.' : nothing ? `Nothing matches “${query.trim()}”. A service that is not listed can be added by hand.` : 'No catalog entry matches.'}</p>
+            )}
+            {(!discover || query.trim()) && (
+              <div className="mt-5 space-y-3" data-more-apps>
+                <SocialSection list={list} query={query} onOpen={(service) => setStep({ kind: 'social', service })} />
+                {showBrowser && <BrowserConnector />}
+              </div>
             )}
             <p className="mt-3 text-[11.5px] leading-relaxed text-ink-4">
               Only connect services you trust. Check which accounts have access and what the service lets them change.

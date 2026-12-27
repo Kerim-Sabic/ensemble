@@ -1174,7 +1174,7 @@ function registerIpc(): void {
       send: (channel, payload) => toWindow(channel, payload),
       pickFolder: async () => {
         if (!win) return null
-        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your Cortex library' })
+        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your notes' })
         return r.canceled ? null : r.filePaths[0]
       },
       // Build the words-only index of the new library now, so it opens fast later. Never fails the transfer.

@@ -34,7 +34,7 @@ export function CortexConnectRows({ Row }: { Row: RowLike }) {
     try {
       const r = how === 'connect' ? await api.cortexConnect(target, { skill: skill && !!plan?.skill?.allowed }) : await api.cortexDisconnect(target)
       if (!r.ok) toast(r.error || 'That did not work.', 'error')
-      else toast(how === 'connect' ? `Cortex is connected to ${LABEL[target]}.${r.backup ? ' The old file was kept as a backup.' : ''}` : `Cortex is no longer in ${LABEL[target]}.`)
+      else toast(how === 'connect' ? `Your notes are connected to ${LABEL[target]}.${r.backup ? ' The old file was kept as a backup.' : ''}` : `Your notes are no longer in ${LABEL[target]}.`)
       setPlan(null)
       load()
     } catch (e) {
@@ -89,7 +89,7 @@ export function CortexConnectRows({ Row }: { Row: RowLike }) {
                   <label className="mt-3 flex cursor-pointer items-start gap-2 text-[12.5px] text-ink-2">
                     <input type="checkbox" className="mt-0.5" checked={skill && plan.skill.allowed} disabled={!plan.skill.allowed} onChange={(e) => setSkill(e.target.checked)} />
                     <span>
-                      Also add a short Cortex skill, so Claude reaches for your notes before it answers or plans
+                      Also add a short skill, so Claude reaches for your notes before it answers or plans
                       <span className="block font-mono text-[11px] text-ink-3">{plan.skill.allowed ? plan.skill.file : `${plan.skill.file} is yours already and stays as it is`}</span>
                     </span>
                   </label>

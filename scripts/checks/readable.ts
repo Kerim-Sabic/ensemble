@@ -20,7 +20,7 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('readable: a whole message keeps its first sentence', lately('It is in. The tests pass.', false), 'It is in. The tests pass.')
 
   const vault = friendlyError('Projects/Storefront.md does not exist yet. Use mode "create", and search first in case the note lives under another name.')
-  c.check('errors: the vault\'s agent-facing refusal becomes a sentence, and the raw text is kept', /not in the vault yet/.test(vault.text) && !/mode "create"/.test(vault.text) && /Use mode "create"/.test(vault.details || ''), JSON.stringify(vault))
+  c.check('errors: the vault\'s agent-facing refusal becomes a sentence, and the raw text is kept', /not there yet/.test(vault.text) && !/mode "create"/.test(vault.text) && /Use mode "create"/.test(vault.details || ''), JSON.stringify(vault))
   c.check('errors: an overwrite refusal says nothing was overwritten', /did not overwrite/.test(friendlyError('Ensemble/Chats/x.md already exists. Read it, then add to it with mode "append" or "section", or edit it directly.').text))
   c.check('errors: a rate limit', /too many requests/.test(friendlyError('API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}').text))
   c.check('errors: an overloaded service', /busy/.test(friendlyError('overloaded_error: Overloaded').text))

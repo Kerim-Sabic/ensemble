@@ -208,7 +208,7 @@ export function wantChip(w: Want): string {
 /** The same as a sentence about the chat: "“Checkout” has 3 changes to review". */
 export function wantSentence(w: Want, title: string): string {
   if (w.kind === 'inbox' && w.of) return outWords(w.count || 1)
-  if (w.kind === 'inbox') return (w.count || 1) === 1 ? 'The Inbox has a question for you' : `The Inbox has ${w.count} questions for you`
+  if (w.kind === 'inbox') return (w.count || 1) === 1 ? 'A question waits for you' : `${w.count} questions wait for you`
   const name = `“${title}”`
   switch (w.why) {
     case 'ok': {
@@ -229,14 +229,14 @@ export function wantSentence(w: Want, title: string): string {
 }
 
 export function wantWords(w: Want): string {
-  if (w.kind === 'inbox') return w.of ? `${outWords(w.count || 1)}.` : 'The Inbox has something for you.'
+  if (w.kind === 'inbox') return w.of ? `${outWords(w.count || 1)}.` : 'Something waits for you on Home.'
   switch (w.why) {
     case 'ok': {
       const { kind } = askOf(w.text)
       return kind === 'question' ? 'A teammate here has a question.' : kind === 'signin' ? 'A teammate here needs you to sign in.' : 'A teammate here needs your OK.'
     }
     case 'asked':
-      return 'This chat has something for you in the Inbox.'
+      return 'This chat has a question for you.'
     case 'goal':
       return 'The goal here stopped and needs a decision from you.'
     case 'resume':
@@ -255,7 +255,7 @@ export function wantDetail(w: Want, who?: string): { reason: string; action: str
   if (w.kind === 'inbox' && w.of) return { reason: w.text || outWords(w.count || 1), action: 'Look', tone: 'warn' }
   if (w.kind === 'inbox') {
     const n = w.count || 1
-    return { reason: `${n} ${n === 1 ? 'question' : 'questions'} in the Inbox`, action: 'Open Inbox', tone: 'warn' }
+    return { reason: `${n} ${n === 1 ? 'question' : 'questions'} for you`, action: 'Open', tone: 'warn' }
   }
   const name = who || 'A teammate'
   switch (w.why) {
@@ -265,7 +265,7 @@ export function wantDetail(w: Want, who?: string): { reason: string; action: str
       return { reason: `${says}${w.more ? ` · ${w.more} more here` : ''}`, action: kind === 'question' ? 'Answer' : kind === 'signin' ? 'Sign in' : 'Decide', tone: 'warn' }
     }
     case 'asked':
-      return { reason: `In the Inbox: ${w.text || 'a question for you'}`, action: 'Open', tone: 'warn' }
+      return { reason: w.text || 'A question for you', action: 'Open', tone: 'warn' }
     case 'goal':
       return { reason: `Goal stopped${w.text ? `: ${w.text}` : ', it needs a decision'}`, action: 'Decide', tone: 'warn' }
     case 'resume':

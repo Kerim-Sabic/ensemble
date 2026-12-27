@@ -126,6 +126,7 @@ import fullaccess from './fullaccess'
 import safe10 from './safe10'
 import safe10tools, { safe10chat } from './safe10-tools'
 import reach from './reach'
+import four10 from './four10'
 import noted100 from './noted100'
 import recall from './recall'
 import inboxui from './inboxui'
@@ -310,6 +311,7 @@ export const CHECKS: [string, Checks][] = [
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
+  ['four10: four places with everything of before in them and every setting found by the words people use', four10],
   ['noted100: what was corrected once is known next time', noted100],
   ['watches and inbox in the window', inboxui],
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],

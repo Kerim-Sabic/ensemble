@@ -1,19 +1,20 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import { KeptFolders } from './safe/KeptFolders'
 import { AppWindow, Files, History, Zap, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { ArrowUpFromLine, Activity, Clapperboard, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
+import { ArrowUpFromLine, Activity, BookOpen, Clapperboard, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
 import { isBusy, leadOf, useStore } from '@/store'
 import { useWhile } from '@/lib/while'
-import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
+import { prettyModel, api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
 import { openWork } from './live/open'
 import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
+import { stopEverything } from '@/lib/stop-all'
 import { friendlyError } from '@/lib/friendlyError'
 import { chime } from '@/lib/chime'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
@@ -21,7 +22,7 @@ import { StoragePanel } from './settings/Storage'
 import { AccountsList } from './settings/Accounts'
 import { findSettings } from './settings/find'
 import { settingOf } from './settings/list'
-import { openSettingsAt } from './settings/at'
+import { openSetting, openSettingsAt } from './settings/at'
 import { SETTINGS_PAGES, type SettingsPage, type SettingsSpot } from './settings/pages'
 import { ConnectorsPanel } from './ConnectorsDialog'
 import { UsageView } from './UsageView'
@@ -37,7 +38,7 @@ import { Logo } from './Sidebar'
 import { SettingsShell, type SettingsPageInfo } from './settings/SettingsShell'
 import { OnlineMedia, SoundFiles, VideoProfiles } from './settings/MediaReview'
 import { PlacementPreview } from './settings/PlacementPreview'
-import { UpdateRowControls, useUpdateHint } from './UpdateUI'
+import { UpdateRowControls, useUpdateHint, useUpdateWord } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
 import { openSide } from './side/thread'
@@ -78,8 +79,8 @@ function VaultPicker() {
   const options = [
     ...found.map((v) => ({ value: v.path, label: v.name, hint: tildify(v.path, home) })),
     { value: '__pick', label: 'Choose a folder…', hint: 'Any folder of Markdown notes works' },
-    { value: '__new', label: 'Make a vault for Ensemble', hint: 'A new folder in Documents that Obsidian can open' },
-    ...(path ? [{ value: '__none', label: 'No vault', hint: 'The team keeps only its own notebook' }] : []),
+    { value: '__new', label: 'Make a folder of notes for Ensemble', hint: 'A new folder in Documents that Obsidian can open' },
+    ...(path ? [{ value: '__none', label: 'No folder', hint: 'The team keeps only its own notebook' }] : []),
   ]
   const choose = async (v: string): Promise<void> => {
     if (v === '__none') await run(api.updateSettings({ vaultPath: null }))
@@ -208,12 +209,13 @@ const slug = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').
 /** What was typed in the settings search and what it means (settings/find.ts). Nothing typed shows everything. */
 interface Looked {
   q: string
+  count: number
   /** This setting was found, by the name its row has. */
   has(label: string): boolean
   /** Where a page or a part of one comes among what was found: the best first. */
   order(name: string): number
 }
-const EVERYTHING: Looked = { q: '', has: () => true, order: () => 0 }
+const EVERYTHING: Looked = { q: '', count: 0, has: () => true, order: () => 0 }
 const FindCtx = createContext<Looked>(EVERYTHING)
 /** The page that is drawn around this. */
 const PageCtx = createContext('')
@@ -225,23 +227,22 @@ function lookFor(q: string): Looked {
   const found = findSettings(q)
   const names = new Set(found.flatMap(({ setting }) => [setting.label, ...(setting.also || [])]))
   const places = [...new Set(found.flatMap(({ setting }) => [setting.page, setting.part]))]
-  return { q, has: (label) => names.has(label), order: (name) => Math.max(0, places.indexOf(name)) }
+  return { q, count: found.length, has: (label) => names.has(label), order: (name) => Math.max(0, places.indexOf(name)) }
 }
 
 /**
  * After the rows are drawn: rows of other files that only carry their setting's name step aside when it was not found,
- * and what goes with a row (a licence's text) stays with it. Says how many settings are in view and which of those that
- * were found have no row now, because something else has to be on first.
+ * and what goes with a row (a licence's text) stays with it. Says which of those that were found have no row now, because
+ * something else has to be on first.
  */
-function sift(pane: HTMLElement, looked: Looked): { count: number; absent: string[] } {
+function sift(pane: HTMLElement, looked: Looked): string[] {
   for (const b of pane.querySelectorAll<HTMLElement>('.srow:not([data-row]), .found:not([data-found])')) {
     const name = b.dataset.setting
     b.hidden = !!looked.q && (name ? !looked.has(name) : !b.closest('section')?.querySelector('[data-setting]:not([hidden])'))
   }
-  if (!looked.q) return { count: 0, absent: [] }
+  if (!looked.q) return []
   const drawn = new Set([...pane.querySelectorAll<HTMLElement>('[data-setting]:not([hidden])')].filter((x) => x.childElementCount > 0).map((x) => x.dataset.setting!))
-  const absent = findSettings(looked.q).map((x) => x.setting).filter((s) => ![s.label, ...(s.also || [])].some((l) => drawn.has(l)))
-  return { count: drawn.size, absent: absent.map((s) => s.label) }
+  return findSettings(looked.q).filter(({ setting: s }) => ![s.label, ...(s.also || [])].some((l) => drawn.has(l))).map((x) => x.setting.label)
 }
 
 /** When the app stops a task that is going round in circles or has run past what it should: the limits a person can change. */
@@ -402,13 +403,12 @@ function SRow({ wide, label, hint, children }: { wide?: boolean; label: string; 
  * parts with nothing found are not drawn (settings.css decides that from the rows that are really on the page), and
  * the name says on which page it stands.
  */
-function Section({ title, bare, children }: { title: string; bare?: boolean; children: ReactNode }) {
+function Section({ title, bare, quiet, children }: { title: string; bare?: boolean; /** The page's own title says it already. */ quiet?: boolean; children: ReactNode }) {
   const { q, order } = useContext(FindCtx)
   const page = useContext(PageCtx)
   return (
     <section id={`settings-${slug(title)}`} data-title={title} data-part={title} className="mt-7 scroll-mt-4 first:mt-0" style={q ? { order: order(title) } : undefined}>
-      {/* The first part of a page of the same name needs no second heading. */}
-      {(q || title !== page) && <h3 className="mb-2 px-1 text-[12px] font-medium text-ink-3">{q && title !== page ? `${page} › ${title}` : title}</h3>}
+      {(q || !quiet) && <h3 className="mb-2 px-1 text-[12px] font-medium text-ink-3">{!q || title === page ? title : quiet ? page : `${page} › ${title}`}</h3>}
       <div className={bare ? undefined : 'divide-y divide-line rounded-[14px] bg-surface px-4 shadow-[inset_0_0_0_1px_var(--line)]'}>{children}</div>
     </section>
   )
@@ -459,7 +459,7 @@ function Page({ title, children }: { title: SettingsPage; children: ReactNode })
         {!q && (
           <header className="mb-5">
             <h2 className="text-[20px] leading-tight font-semibold tracking-[-0.02em]">{title}</h2>
-            <p className="mt-1.5 max-w-[56ch] text-[12.5px] leading-[1.55] text-ink-3">{SETTINGS_PAGES.find((p) => p.id === title)!.lede}</p>
+            <p className="mt-1.5 text-[12.5px] leading-[1.55] text-pretty text-ink-3">{SETTINGS_PAGES.find((p) => p.id === title)!.lede}</p>
           </header>
         )}
         {children}
@@ -490,6 +490,7 @@ function UsageDetail({ onBack }: { onBack(): void }) {
 export function SettingsDialog() {
   const launch = useStore(s => s.settings.launchAnimation) ?? !matchMedia('(prefers-reduced-motion: reduce)').matches
   const updateHint = useUpdateHint(useStore((s) => s.env.version))
+  const newest = useUpdateWord()
   const modal = useStore((s) => (s.modal?.kind === 'settings' ? s.modal : null))
   const open = !!modal
   const vault = useStore((s) => s.vault)
@@ -504,14 +505,19 @@ export function SettingsDialog() {
   const run = useStore((s) => s.run)
   const set = (patch: Partial<Settings>): void => void run(api.updateSettings(patch))
   const [find, setFind] = useState('')
-  const [count, setCount] = useState(0)
   const [absent, setAbsent] = useState<string[]>([])
   const [page, setPage] = useState<SettingsPage>(lastPage)
   /** The part of the page that was asked for, by a link or a notice. */
   const [spot, setSpot] = useState<SettingsSpot | null>(null)
   /** What everything cost is open in full. */
   const [detail, setDetail] = useState(false)
-  const scroller = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement | null>(null)
+  // The page's own box, known from the moment it is drawn: the window can open with a search already in it.
+  const [pane, setPane] = useState<HTMLDivElement | null>(null)
+  const hold = useCallback((el: HTMLDivElement | null) => {
+    scroller.current = el
+    setPane(el)
+  }, [])
   const searching = !!find.trim()
   // Opened, or asked for another place while open: that page, at that part. Opened without one: where it was left.
   useEffect(() => {
@@ -528,13 +534,29 @@ export function SettingsDialog() {
     if (!spot?.part || searching) return
     let tries = 40
     let frame = 0
+    let mark: HTMLElement | null = null
     const look = (): void => {
-      const el = scroller.current?.querySelector(`[data-part="${CSS.escape(spot.part!)}"]`)
-      if (el) return el.scrollIntoView({ block: 'start' })
+      const at = (what: string, name: string): HTMLElement | null | undefined => scroller.current?.querySelector<HTMLElement>(`[${what}="${CSS.escape(name)}"]`)
+      const row = spot.row ? at('data-setting', spot.row) : null
+      const part = at('data-part', spot.part!)
+      if (row) {
+        // One row: in the middle, and marked for a moment so the eye finds it.
+        row.scrollIntoView({ block: 'center' })
+        mark = row
+        row.dataset.asked = ''
+        return
+      }
+      // A row that is only there once something else is on: its part is as near as it gets.
+      if (part && (!spot.row || tries < 28)) return part.scrollIntoView({ block: 'start' })
       if (tries--) frame = requestAnimationFrame(look)
     }
     frame = requestAnimationFrame(look)
-    return () => cancelAnimationFrame(frame)
+    const unmark = setTimeout(() => mark && delete mark.dataset.asked, 1800)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(unmark)
+      if (mark) delete mark.dataset.asked
+    }
     // Only when it is asked for: a search that is cleared leaves the page where it is.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spot])
@@ -547,24 +569,22 @@ export function SettingsDialog() {
       delete w.__settingsAt
     }
   }, [env.demo])
-  // How many settings the search left on the page: counted before the page is painted, so the line above the
-  // results never says "none" over a list of them, and again whenever a row arrives late or steps aside.
+  // What the search found is drawn as its row where there is one, and is named below where there is none now. Sorted out
+  // before the page is painted, and again whenever a row arrives late.
   const query = find.trim().toLowerCase()
   const looked = useMemo(() => lookFor(query), [query])
   useLayoutEffect(() => {
-    const pane = scroller.current
     if (!pane) return
     const tally = (): void => {
-      const n = sift(pane, looked)
-      setCount(n.count + n.absent.length)
-      setAbsent((was) => (was.join() === n.absent.join() ? was : n.absent))
+      const none = sift(pane, looked)
+      setAbsent((was) => (was.join() === none.join() ? was : none))
     }
     tally()
     if (!looked.q) return
     const watch = new MutationObserver(tally)
     watch.observe(pane.querySelector('[data-st-body]') || pane, { childList: true, subtree: true })
     return () => watch.disconnect()
-  }, [looked, open])
+  }, [looked, pane])
   const go = (id: string): void => {
     setFind('')
     setDetail(false)
@@ -574,10 +594,15 @@ export function SettingsDialog() {
 
   const footer = (
     <div className="flex flex-col gap-2 text-[12px] text-ink-3">
-      <div className="flex items-center gap-2 px-1">
-        <Logo size={16} />
-        <span>Ensemble {env.version}</span>
-        {env.demo && <span className="rounded-full bg-warn-soft px-2 py-px text-warn">Demo mode</span>}
+      <div className="flex items-center justify-between gap-2 px-1">
+        <button type="button" data-version onClick={() => openSetting(settingOf('Software updates')!)} title="Software updates" className="-mx-1 flex min-h-7 min-w-0 items-center gap-2.5 rounded-[8px] px-1.5 py-1 text-left transition-colors hover:bg-hover hover:text-ink">
+          <Logo size={16} />
+          <span className="min-w-0 leading-[1.35]">
+            <span className="block truncate">Ensemble {env.version}</span>
+            {newest && <span className={cn('block truncate text-[11.5px]', newest === 'Up to date' ? 'text-ink-4' : 'text-link')}>{newest}</span>}
+          </span>
+        </button>
+        {env.demo && <span className="shrink-0 rounded-full bg-warn-soft px-2 py-px whitespace-nowrap text-warn">Demo mode</span>}
       </div>
       <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
         {!env.trial && (
@@ -599,7 +624,7 @@ export function SettingsDialog() {
       <FindCtx.Provider value={looked}>
       <OpenCtx.Provider value={page}>
       <UnfoldCtx.Provider value={spot}>
-      <SettingsShell pages={PAGES} page={page} onPage={go} find={find} onFind={setFind} searching={searching} count={count} scroller={scroller} footer={footer} wide={detail && !searching}>
+      <SettingsShell pages={PAGES} page={page} onPage={go} find={find} onFind={setFind} searching={searching} count={looked.count} scroller={scroller} hold={hold} footer={footer} wide={detail && !searching}>
         {detail && !searching ? (
           <UsageDetail onBack={() => setDetail(false)} />
         ) : (
@@ -700,8 +725,8 @@ export function SettingsDialog() {
                 <Toggle checked={launch} onChange={(launchAnimation) => set({ launchAnimation })} label="Full-screen animation for Go crazy" />
               </SRow>
               {launch && (
-                <SRow label="Sound" hint="Plays when a Go crazy job starts and fills the screen.">
-                  <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Sound" />
+                <SRow label="Sound for Go crazy" hint="Plays when a Go crazy job starts and fills the screen.">
+                  <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Sound for Go crazy" />
                 </SRow>
               )}
               <SRow label="Name chats automatically" hint="The lead writes each chat a short title.">
@@ -752,6 +777,13 @@ export function SettingsDialog() {
               </div>
           </Section>
           <Section title="Models and allowance">
+              <SRow label="Model" hint={lead ? `${lead.name} runs ${lead.model ? prettyModel(lead.model) : settings.smartModels ? 'the best its allowance can afford' : 'its usual model'}. Each account has its own: open it under Accounts.` : 'Each account has its own.'}>
+                {lead && (
+                  <Button size="sm" onClick={() => setModal({ kind: 'account', id: lead.id })}>
+                    Choose…
+                  </Button>
+                )}
+              </SRow>
               <SRow
                 label="Choose models by allowance"
                 hint="Each account steps down to a lighter model when its allowance runs short."
@@ -854,7 +886,7 @@ export function SettingsDialog() {
         </Page>
 
         <Page title="Permissions">
-        <Section title="Permissions">
+        <Section title="Permissions" quiet>
           <SRow label="New chats start with" hint="Each chat can change this under its message box.">
             <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
           </SRow>
@@ -912,7 +944,7 @@ export function SettingsDialog() {
         </Page>
 
         <Page title="Connected apps">
-          <Section title="Connectors" bare>
+          <Section title="Connectors" bare quiet>
             <Found name="Connected apps">
               <ConnectorsPanel />
             </Found>
@@ -961,7 +993,7 @@ export function SettingsDialog() {
               <SRow label="Keep a note of every chat" hint="Notes what was asked and done, under Ensemble/Chats. Free.">
                 <Toggle checked={!!vault && settings.chatNotes} onChange={(chatNotes) => vault && set({ chatNotes })} label="Keep a note of every chat" />
               </SRow>
-              <SRow label="Write down what it learns" hint="Saves research and decisions to the vault after big jobs.">
+              <SRow label="Write down what it learns" hint="Saves research and decisions to your notes after big jobs.">
                 <Toggle checked={!!vault && settings.vaultNotes === 'auto'} onChange={(on) => vault && set({ vaultNotes: on ? 'auto' : 'ask' })} label="Write down what it learns" />
               </SRow>
           </Section>
@@ -1021,13 +1053,13 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
   {
     where: 'Anywhere in Ensemble',
     keys: [
-      { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
+      { keys: ['Ctrl', 'K'], what: 'Search chats, settings and commands' },
       { keys: ['Ctrl', 'N'], what: 'New chat' },
-      { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
+      { keys: ['Alt', 'J'], what: 'Jump to what needs you' },
       { keys: ['Space'], what: 'See the thing you point at large, and back' },
       { keys: ['Alt', '↓'], what: 'Next chat' },
       { keys: ['Alt', '↑'], what: 'Previous chat' },
-      { keys: ['Ctrl', '0'], what: 'Mission control' },
+      { keys: ['Ctrl', '0'], what: 'Home: what is running' },
       { keys: ['Ctrl', 'B'], what: 'Show or hide the sidebar' },
       { keys: ['Ctrl', ','], what: 'Settings' },
     ],
@@ -1042,10 +1074,10 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
   {
     where: 'In a chat',
     keys: [
-      { keys: ['Ctrl', '1'], what: 'Chat' },
+      { keys: ['Ctrl', '1'], what: 'Only the chat' },
       { keys: ['Ctrl', '2'], what: 'Live: watch the work' },
       { keys: ['Ctrl', '3'], what: 'Result: what the team made' },
-      { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
+      { keys: ['Ctrl', '4'], what: 'Live: who works with whom' },
       { keys: ['Ctrl', '5'], what: 'Sources: what the answer stands on' },
       { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
       { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
@@ -1171,6 +1203,8 @@ function rank(value: string, search: string): number {
   if (!q) return 1
   const v = value.toLowerCase().replace(/\s::.*$/, '')
   if (v.startsWith('hit ')) return 0.55
+  // Settings come found and in order (settings/find.ts): just under a command that says every word.
+  if (v.startsWith('set ')) return 0.49 - Number(v.split(' ')[1]) * 0.01
   const words = v.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
   const terms = q.split(/\s+/)
   let total = 0
@@ -1211,6 +1245,8 @@ export function Palette() {
   const worktreesOn = useStore((s) => s.settings.worktrees !== false)
   const hasResult = useStore((s) => !!s.chatId && !!s.results[s.chatId]?.shown.length)
   const busyHere = useWhile(open, (s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
+  const anyBusy = useWhile(open, (s) => Object.values(s.agents).some((a) => isBusy(a)))
+  const leadId = useStore((s) => leadOf(s)?.id)
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const seq = useRef(0)
@@ -1246,6 +1282,9 @@ export function Palette() {
     setModal(null)
     fn()
   }
+  // With nothing typed: the chats of late and eight ways on. Everything else is there as soon as its first letters are.
+  const typed = !!query.trim()
+  const settingsFound = useMemo(() => (query.trim().length > 1 ? findSettings(query).filter((x) => x.all).slice(0, 5) : []), [query])
 
   return (
     <Command.Dialog
@@ -1257,13 +1296,13 @@ export function Palette() {
       contentClassName="no-drag fixed top-[14vh] left-1/2 z-[60] w-[600px] max-w-[92vw] -translate-x-1/2 animate-pop overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none"
     >
       <Dialog.Title className="sr-only">Search and commands</Dialog.Title>
-      <Dialog.Description className="sr-only">Find a chat or run a command</Dialog.Description>
+      <Dialog.Description className="sr-only">Find a chat or a setting, or run a command</Dialog.Description>
       <div className="flex h-[52px] items-center gap-3 border-b border-line px-4">
         <Search className="size-[17px] text-ink-3" />
         <Command.Input
           value={query}
           onValueChange={setQuery}
-          placeholder="Search chats or type a command"
+          placeholder="Search chats, settings and commands"
           className="selectable h-full flex-1 bg-transparent text-[15px] outline-none placeholder:text-ink-3"
         />
       </div>
@@ -1271,8 +1310,8 @@ export function Palette() {
         <Command.Empty className="px-3 py-8 text-center text-[13px] text-ink-3">Nothing matches that.</Command.Empty>
 
         {chats.length > 0 && (
-          <Command.Group heading={query.trim() ? 'Chats' : 'Recent chats'}>
-            {chats.slice(0, query ? 50 : 6).map((c) => (
+          <Command.Group heading={typed ? 'Chats' : 'Recent chats'}>
+            {chats.slice(0, typed ? 50 : 5).map((c) => (
               <Command.Item key={c.id} className={itemClass} value={`chat ${c.title} ${baseName(c.cwd)} ::${c.id}`} onSelect={go(() => void openChat(c.id))}>
                 <MessageSquare />
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
@@ -1288,151 +1327,175 @@ export function Palette() {
           <Command.Item className={itemClass} value="new chat" onSelect={go(() => newChat())}>
             <SquarePen /> <span className="flex-1">New chat</span> <Hint keys={['Ctrl', 'N']} />
           </Command.Item>
-          <Command.Item className={itemClass} value="quick ask bar small window question anywhere" onSelect={go(() => void api.quickOpen())}>
-            <Zap /> <span className="flex-1">Quick ask, in a small bar</span> <Hint keys={['Alt', 'Shift', 'Space']} />
+          <Command.Item className={itemClass} value="needs me you waiting for you ok approval inbox jump next review" onSelect={go(goNeedsMe)}>
+            <ShieldQuestion /> <span className="flex-1">Jump to what needs you</span> <Hint keys={['Alt', 'J']} />
           </Command.Item>
-          <Command.Item className={itemClass} value="needs me waiting for you ok approval inbox jump next" onSelect={go(goNeedsMe)}>
-            <ShieldQuestion /> <span className="flex-1">Jump to what is waiting for you</span> <Hint keys={['Alt', 'J']} />
+          <Command.Item className={itemClass} value="what is running now at work working home mission control inbox watches autopilot overview all chats dashboard status" onSelect={go(() => setView('now'))}>
+            <Activity /> <span className="flex-1">See what is running</span> <Hint keys={['Ctrl', '0']} />
           </Command.Item>
-          <Command.Item className={itemClass} value="next chat switch go forward" onSelect={go(() => goStep(1))}>
-            <ChevronDown /> <span className="flex-1">Next chat</span> <Hint keys={['Alt', '↓']} />
+          <Command.Item className={itemClass} value="what was made results library pictures images gallery finished pages documents earlier last week home" onSelect={go(() => setView('library'))}>
+            <Images /> <span className="flex-1">See what was made</span>
           </Command.Item>
-          <Command.Item className={itemClass} value="previous chat switch go back" onSelect={go(() => goStep(-1))}>
-            <ChevronUp /> <span className="flex-1">Previous chat</span> <Hint keys={['Alt', '↑']} />
+          <Command.Item className={itemClass} value="memory remembered remember learned cortex knowledge vault notes notebook obsidian map graph review" onSelect={go(() => setView('memory'))}>
+            <BookOpen /> <span className="flex-1">Memory</span>
           </Command.Item>
-          <Command.Item className={itemClass} value="mission control now working overview all chats dashboard" onSelect={go(() => setView('now'))}>
-            <Activity /> <span className="flex-1">Mission control: every chat being worked on</span> <Hint keys={['Ctrl', '0']} />
-          </Command.Item>
-          <Command.Item className={itemClass} value="while you were away what happened overnight finished night summary" onSelect={go(openAway)}>
-            <MoonStar /> While you were away: what happened since you left
-          </Command.Item>
-          <Command.Item className={itemClass} value="going out tray outbox send mail post publish waiting approve" onSelect={() => setModal({ kind: 'outbox' })}>
-            <ArrowUpFromLine /> Going out
-          </Command.Item>
-          <Command.Item className={itemClass} value="connectors mcp github supabase stripe search integrations services tools" onSelect={() => setModal({ kind: 'connectors' })}>
-            <Plug /> Connectors
-          </Command.Item>
-          <Command.Item className={itemClass} value="set up browser plugin extension brave chrome connect pairing tabs" onSelect={() => setModal({ kind: 'browser-setup' })}>
-            <Plug /> Browser extension
-          </Command.Item>
-          <Command.Item className={itemClass} value="import claude code codex gemini grok conductor sections folders projects conversations bring in elsewhere other apps" onSelect={() => setModal({ kind: 'import' })}>
-            <FolderInput /> Go on with something from another app
-          </Command.Item>
-          <Command.Item className={itemClass} value="library pictures images gallery" onSelect={go(() => setView('library'))}>
-            <Images /> Library
-          </Command.Item>
-          <Command.Item className={itemClass} value="cortex knowledge vault notes memory notebook obsidian" onSelect={go(() => setView('memory'))}>
-            <LibraryBig /> Cortex: notes, review and the graph
-          </Command.Item>
-          <Command.Item className={itemClass} value="add account sign in" onSelect={() => setModal({ kind: 'add-account' })}>
+          <Command.Item className={itemClass} value="add an account sign in new claude chatgpt gemini grok" onSelect={() => setModal({ kind: 'add-account' })}>
             <UserPlus /> Add an account
           </Command.Item>
-          <Command.Item className={itemClass} value="grok bot send work cloud routine webhook" onSelect={() => setModal({ kind: 'grok-bot' })}>
-            <Bot /> Send work to Grok Bot
+          <Command.Item className={itemClass} value="quick ask bar small window question anywhere" onSelect={go(() => void api.quickOpen())}>
+            <Zap /> <span className="flex-1">Quick ask, in a small bar</span> <Hint keys={['Alt', 'Shift', 'Space']} />
           </Command.Item>
           <Command.Item className={itemClass} value="settings preferences" onSelect={() => setModal({ kind: 'settings' })}>
             <Settings2 /> <span className="flex-1">Settings</span> <Hint keys={['Ctrl', ',']} />
           </Command.Item>
-          <Command.Item className={itemClass} value="settings video review sound native review Astra timeline audio YouTube access" onSelect={() => openSettingsAt('Video review')}>
-            <Clapperboard /> Video review
-          </Command.Item>
-          <Command.Item className={itemClass} value="theme dark light appearance" onSelect={go(() => void api.updateSettings({ theme: dark ? 'light' : 'dark' }))}>
-            {dark ? <Sun /> : <Moon />} Switch to {dark ? 'light' : 'dark'} appearance
-          </Command.Item>
-          {!env.trial && (
-            <Command.Item className={itemClass} value="try the demo team scripted show someone" onSelect={go(tryDemo)}>
-              <Users />
-              <span className="min-w-0 flex-1">
-                <span className="block">Try the demo team</span>
-                <span className="block truncate text-[12px] text-ink-3">A scripted team to show someone: restarts the app; your chats stay as they are</span>
-              </span>
-            </Command.Item>
+          {typed && (
+            <>
+              {anyBusy && (
+                <Command.Item className={itemClass} value="stop everything all chats everyone cancel halt" onSelect={go(stopEverything)}>
+                  <Square /> Stop everything
+                </Command.Item>
+              )}
+              <Command.Item className={itemClass} value="change the model effort opus sonnet lead which model switch" onSelect={() => leadId && setModal({ kind: 'account', id: leadId })}>
+                <SlidersHorizontal /> Change the model
+              </Command.Item>
+              <Command.Item className={itemClass} value="next chat switch go forward" onSelect={go(() => goStep(1))}>
+                <ChevronDown /> <span className="flex-1">Next chat</span> <Hint keys={['Alt', '↓']} />
+              </Command.Item>
+              <Command.Item className={itemClass} value="previous chat switch go back" onSelect={go(() => goStep(-1))}>
+                <ChevronUp /> <span className="flex-1">Previous chat</span> <Hint keys={['Alt', '↑']} />
+              </Command.Item>
+              <Command.Item className={itemClass} value="while you were away what happened overnight finished night summary" onSelect={go(openAway)}>
+                <MoonStar /> While you were away
+              </Command.Item>
+              <Command.Item className={itemClass} value="going out tray outbox send mail post publish waiting approve" onSelect={() => setModal({ kind: 'outbox' })}>
+                <ArrowUpFromLine /> Going out
+              </Command.Item>
+              <Command.Item className={itemClass} value="connect an app connectors mcp github gitlab supabase stripe notion slack integrations services tools" onSelect={() => openSettingsAt('Connectors')}>
+                <Plug /> Connect an app
+              </Command.Item>
+              <Command.Item className={itemClass} value="set up browser plugin extension brave chrome connect pairing tabs" onSelect={() => setModal({ kind: 'browser-setup' })}>
+                <Plug /> Browser extension
+              </Command.Item>
+              <Command.Item className={itemClass} value="import claude code codex gemini grok conductor sections folders projects conversations bring in elsewhere other apps" onSelect={() => setModal({ kind: 'import' })}>
+                <FolderInput /> Go on with something from another app
+              </Command.Item>
+              <Command.Item className={itemClass} value="grok bot send work cloud routine webhook" onSelect={() => setModal({ kind: 'grok-bot' })}>
+                <Bot /> Send work to Grok Bot
+              </Command.Item>
+              <Command.Item className={itemClass} value="theme dark light appearance" onSelect={go(() => void api.updateSettings({ theme: dark ? 'light' : 'dark' }))}>
+                {dark ? <Sun /> : <Moon />} Switch to {dark ? 'light' : 'dark'} appearance
+              </Command.Item>
+              {!env.trial && (
+                <Command.Item className={itemClass} value="try the demo team scripted show someone" onSelect={go(tryDemo)}>
+                  <Users />
+                  <span className="min-w-0 flex-1">
+                    <span className="block">Try the demo team</span>
+                    <span className="block truncate text-[12px] text-ink-3">A scripted team to show someone: restarts the app; your chats stay as they are</span>
+                  </span>
+                </Command.Item>
+              )}
+              <Command.Item className={itemClass} value="keyboard shortcuts keys help" onSelect={() => setModal({ kind: 'shortcuts' })}>
+                <Keyboard /> Keyboard shortcuts
+              </Command.Item>
+            </>
           )}
-          <Command.Item className={itemClass} value="keyboard shortcuts keys help" onSelect={() => setModal({ kind: 'shortcuts' })}>
-            <Keyboard /> Keyboard shortcuts
-          </Command.Item>
         </Command.Group>
+
+        {settingsFound.length > 0 && (
+          <Command.Group heading="Settings">
+            {settingsFound.map(({ setting }, i) => (
+              <Command.Item key={setting.label} className={itemClass} value={`set ${i} ${setting.label}`} onSelect={() => openSetting(setting)}>
+                <Settings2 /> <span className="min-w-0 flex-1 truncate">{setting.label}</span>
+                <span className="shrink-0 text-[12px] text-ink-3">{setting.page}</span>
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
 
         {chatId && (
           <Command.Group heading="This chat">
-            <Command.Item className={itemClass} value="live view watch the work code terminal timeline replay what is it doing" onSelect={go(() => openWork())}>
-              <Radio /> <span className="flex-1">Live: watch the work</span> <Hint keys={['Ctrl', '2']} />
-            </Command.Item>
-            {hasResult && (
-              <Command.Item className={itemClass} value="result page preview open what the team made point at change compare" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('result') })}>
-                <AppWindow /> <span className="flex-1">Result: what the team made</span> <Hint keys={['Ctrl', '3']} />
-              </Command.Item>
-            )}
-            <Command.Item className={itemClass} value="where the time went what came out results how long replay" onSelect={go(() => openWork({ tab: 'summary' }))}>
-              <Timer /> <span className="flex-1">What came out, and where the time went</span>
-            </Command.Item>
-            <Command.Item className={itemClass} value="live screens browser computer watch screen sign in" onSelect={go(() => openWork({ tab: 'screens' }))}>
-              <MousePointerClick /> <span className="flex-1">Live: the screens agents use</span>
-            </Command.Item>
-            <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs" onSelect={go(() => setView('flow'))}>
-              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '4']} />
-            </Command.Item>
-            <Command.Item className={itemClass} value="sources pages cited links where the answer comes from research" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('sources') })}>
-              <Globe /> <span className="flex-1">Sources: what the answer stands on</span> <Hint keys={['Ctrl', '5']} />
-            </Command.Item>
-            <Command.Item className={itemClass} value="team view everyone side by side transcripts" onSelect={go(() => setView('team'))}>
-              <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span>
-            </Command.Item>
-            <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
-              <PanelRight /> <span className="flex-1">Show or hide the activity panel</span> <Hint keys={['Ctrl', 'I']} />
-            </Command.Item>
-            <Command.Item className={itemClass} value="save export chat document markdown" onSelect={go(() => void api.exportChat(chatId).then((p) => p && toast('Saved the chat as a document.')))}>
-              <Download /> Save this chat as a document
-            </Command.Item>
-            <Command.Item className={itemClass} value="deliverables preview pages files documents" onSelect={() => setModal({ kind: 'deliverables', chatId })}>
-              <Files /> Deliverables
-            </Command.Item>
-            <Command.Item className={itemClass} value="studio plan film video launch director storyboard movie animation" onSelect={() => setModal({ kind: 'director', chatId })}>
-              <Clapperboard /> Studio · Plan a film
-            </Command.Item>
-            <Command.Item className={itemClass} value="studio review video clip movie film markers timing animation" onSelect={() => setModal({ kind: 'studio', chatId })}>
-              <Clapperboard /> Studio · Review video
-            </Command.Item>
-            <Command.Item className={itemClass} value="go back to an earlier moment time machine history restore checkpoint changes undo versions compare replay files line of time" onSelect={go(() => void backInTime(chatId))}>
-              <History /> Go back to an earlier moment
-            </Command.Item>
-            <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
-              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['Alt', 'Enter']} />
-            </Command.Item>
-            <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
-              <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />
-            </Command.Item>
-            <Command.Item className={itemClass} value="loop repeat again timer schedule every start a loop" onSelect={go(() => seedComposer('/loop 15m '))}>
-              <Repeat /> <span className="flex-1">Start a loop</span> <Hint keys={['Alt', 'L']} />
-            </Command.Item>
-            <Command.Item
-              className={itemClass}
-              value="max pin unpin ultra mode strongest models effort"
-              onSelect={go(() => void run(api.setUltra(chatId, !chat?.ultra)))}
-            >
-              <UltraGlyph size={16} /> {chat?.ultra ? 'Unpin Max for this chat' : 'Pin Max for this chat'}
-            </Command.Item>
-            {worktreesOn && (
-              <Command.Item
-                className={itemClass}
-                value="worktree worktrees copy of the project branch each task own review merge git"
-                onSelect={go(() => void run(api.setChatWorktrees(chatId, chat?.worktrees === false)))}
-              >
-                <GitBranch /> {chat?.worktrees === false ? 'Give coding tasks in this chat their own copy of the project' : 'Let coding tasks in this chat work in the project folder'}
-              </Command.Item>
-            )}
-            <Command.Item className={itemClass} value="pin unpin chat top" onSelect={go(() => void run(api.updateChat(chatId, { pinned: !chat?.pinned })))}>
-              {chat?.pinned ? <PinOff /> : <Pin />} {chat?.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
-            </Command.Item>
             {busyHere && (
               <Command.Item className={itemClass} value="stop all everyone cancel halt" onSelect={go(() => void api.stop(chatId))}>
                 <Square /> Stop everyone in this chat
               </Command.Item>
             )}
+            <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
+              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['Alt', 'Enter']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="go back to an earlier moment time machine history restore checkpoint changes undo versions compare replay files line of time" onSelect={go(() => void backInTime(chatId))}>
+              <History /> Go back to an earlier moment
+            </Command.Item>
+            {typed && (
+              <>
+                <Command.Item className={itemClass} value="live view watch the work code terminal timeline replay what is it doing" onSelect={go(() => openWork())}>
+                  <Radio /> <span className="flex-1">Live: watch the work</span> <Hint keys={['Ctrl', '2']} />
+                </Command.Item>
+                {hasResult && (
+                  <Command.Item className={itemClass} value="result page preview open what the team made point at change compare" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('result') })}>
+                    <AppWindow /> <span className="flex-1">Result: what the team made</span> <Hint keys={['Ctrl', '3']} />
+                  </Command.Item>
+                )}
+                <Command.Item className={itemClass} value="where the time went what came out results how long replay" onSelect={go(() => openWork({ tab: 'summary' }))}>
+                  <Timer /> <span className="flex-1">What came out, and where the time went</span>
+                </Command.Item>
+                <Command.Item className={itemClass} value="live screens browser computer watch screen sign in" onSelect={go(() => openWork({ tab: 'screens' }))}>
+                  <MousePointerClick /> <span className="flex-1">Live: the screens agents use</span>
+                </Command.Item>
+                <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs" onSelect={go(() => setView('flow'))}>
+                  <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '4']} />
+                </Command.Item>
+                <Command.Item className={itemClass} value="sources pages cited links where the answer comes from research" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('sources') })}>
+                  <Globe /> <span className="flex-1">Sources: what the answer stands on</span> <Hint keys={['Ctrl', '5']} />
+                </Command.Item>
+                <Command.Item className={itemClass} value="team view everyone side by side transcripts" onSelect={go(() => setView('team'))}>
+                  <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span>
+                </Command.Item>
+                <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
+                  <PanelRight /> <span className="flex-1">Show or hide the activity panel</span> <Hint keys={['Ctrl', 'I']} />
+                </Command.Item>
+                <Command.Item className={itemClass} value="save export chat document markdown" onSelect={go(() => void api.exportChat(chatId).then((p) => p && toast('Saved the chat as a document.')))}>
+                  <Download /> Save this chat as a document
+                </Command.Item>
+                <Command.Item className={itemClass} value="deliverables preview pages files documents" onSelect={() => setModal({ kind: 'deliverables', chatId })}>
+                  <Files /> Deliverables
+                </Command.Item>
+                <Command.Item className={itemClass} value="studio plan film video launch director storyboard movie animation" onSelect={() => setModal({ kind: 'director', chatId })}>
+                  <Clapperboard /> Studio · Plan a film
+                </Command.Item>
+                <Command.Item className={itemClass} value="studio review video clip movie film markers timing animation" onSelect={() => setModal({ kind: 'studio', chatId })}>
+                  <Clapperboard /> Studio · Review video
+                </Command.Item>
+                <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
+                  <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />
+                </Command.Item>
+                <Command.Item className={itemClass} value="loop repeat again timer schedule every start a loop" onSelect={go(() => seedComposer('/loop 15m '))}>
+                  <Repeat /> <span className="flex-1">Start a loop</span> <Hint keys={['Alt', 'L']} />
+                </Command.Item>
+                <Command.Item
+                  className={itemClass}
+                  value="max pin unpin ultra mode strongest models effort"
+                  onSelect={go(() => void run(api.setUltra(chatId, !chat?.ultra)))}
+                >
+                  <UltraGlyph size={16} /> {chat?.ultra ? 'Unpin Max for this chat' : 'Pin Max for this chat'}
+                </Command.Item>
+                {worktreesOn && (
+                  <Command.Item
+                    className={itemClass}
+                    value="worktree worktrees copy of the project branch each task own review merge git"
+                    onSelect={go(() => void run(api.setChatWorktrees(chatId, chat?.worktrees === false)))}
+                  >
+                    <GitBranch /> {chat?.worktrees === false ? 'Give coding tasks in this chat their own copy of the project' : 'Let coding tasks in this chat work in the project folder'}
+                  </Command.Item>
+                )}
+                <Command.Item className={itemClass} value="pin unpin chat top" onSelect={go(() => void run(api.updateChat(chatId, { pinned: !chat?.pinned })))}>
+                  {chat?.pinned ? <PinOff /> : <Pin />} {chat?.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
+                </Command.Item>
+              </>
+            )}
           </Command.Group>
         )}
 
-        {accounts.length > 0 && (
+        {typed && accounts.length > 0 && (
           <Command.Group heading="Team">
             {accounts.map((a) => (
               <Command.Item key={a.id} className={itemClass} value={`teammate ${a.name}`} onSelect={() => setModal({ kind: 'account', id: a.id })}>
@@ -1441,7 +1504,6 @@ export function Palette() {
             ))}
           </Command.Group>
         )}
-
 
         {hits.length > 0 && (
           <Command.Group heading="Mentioned in chats" forceMount>

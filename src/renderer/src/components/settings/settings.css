@@ -36,3 +36,7 @@
 /* Nothing in a page may push the window sideways: long words and paths wrap. */
 .st-pane { overflow-wrap: anywhere; }
 .st-pane input, .st-pane select, .st-pane button { overflow-wrap: normal; }
+
+/* The row somebody was led to: marked for a moment. */
+.st-pane .srow, .st-pane .found { transition: background-color var(--move); }
+.st-pane [data-asked] { border-radius: 10px; background: var(--hover); box-shadow: 0 0 0 8px var(--hover); }

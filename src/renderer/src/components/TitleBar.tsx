@@ -7,7 +7,7 @@ import { onStage } from '@/lib/stage'
 import { HOME_PAGES, homePage, MEMORY_PAGES, memoryPage, PLACES, placeOf, WORK_PAGES, workPage, workStep, type HomePage, type MemoryPage, type WorkPage } from '@/lib/places'
 import { useStage } from './stage/state'
 import { useStagePick } from './stage/pick'
-import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
+import { api, cn, folderLabel, permissionHint, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
 import { backInTime } from './time/state'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { webCount } from './sources/cites'
@@ -63,6 +63,7 @@ export function TitleBar() {
   const place = placeOf(view, chat?.id || null)
   const have = has.split(' ')
   const permission = chat?.permission || defaultPermission
+  const operator = useStore((s) => s.accounts.some((a) => a.provider === 'operator'))
   const setPermission = (p: typeof permission): void => {
     if (chat) void run(api.updateChat(chat.id, { permission: p }))
     else void run(api.updateSettings({ defaultPermission: p }))
@@ -226,9 +227,9 @@ export function TitleBar() {
             </button>
           }
         >
-          <MenuLabel>How much the team can do on its own</MenuLabel>
+          <MenuLabel>How much the team can do on its own in this chat</MenuLabel>
           {PERMISSIONS.map((p) => (
-            <MenuItem key={p.value} checked={p.value === permission} hint={p.hint} onSelect={() => setPermission(p.value)}>
+            <MenuItem key={p.value} checked={p.value === permission} hint={permissionHint(p, operator)} onSelect={() => setPermission(p.value)}>
               {p.label}
             </MenuItem>
           ))}

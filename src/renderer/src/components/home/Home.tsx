@@ -26,6 +26,7 @@ import { JoinStarter } from '../rooms/Rooms'
 import { LabelIcon, Tile, useScene } from '../live/AgentWindow'
 import { TimeLeft } from '../live/TimeLeft'
 import { useStanding } from '@/lib/standing'
+import { stopEverything } from '@/lib/stop-all'
 import { farShort, farWords } from '@shared/standing'
 import '../live/live.css'
 import { WhereLine } from '../chat/composer/Where'
@@ -278,7 +279,10 @@ function WorkPart({ chats, live, show }: { chats: Chat[]; live: Map<string, { li
   const setView = useStore((s) => s.setView)
   return (
     <section className="home-part" data-part="work" aria-label="At work now">
-      <h2 className="home-label">At work now {chats.length > 1 && <span className="tabular font-normal text-ink-4">{chats.length}</span>}</h2>
+      <div className="home-head">
+        <h2 className="home-label">At work now {chats.length > 1 && <span className="tabular font-normal text-ink-4">{chats.length}</span>}</h2>
+        <button type="button" className="home-more" data-stop-everything onClick={stopEverything}>{chats.length > 1 ? 'Stop everything' : 'Stop'}</button>
+      </div>
       <div className="home-works" data-n={Math.min(show, chats.length)}>
         {chats.slice(0, show).map((c) => <WorkCard key={c.id} chat={c} live={live.get(c.id)!.live} />)}
       </div>

@@ -617,7 +617,7 @@ export function studyLine(s: LiveSummary): { lead: string; rest: string } {
     const now = s.phase === 'checking' ? 'being checked' : s.phase === 'revising' ? 'revising after the check' : s.phase === 'learned' ? 'check passed' : ''
     return { lead: 'Learning ' + s.topic, rest: [read || (now ? '' : 'getting started'), now].filter(Boolean).join(' · ') }
   }
-  if (s.state === 'finished') return { lead: 'Learned ' + (!s.learned ? s.topic : s.learned.length > 2 ? count(s.learned.length, 'skill') : s.learned.join(' and ')), rest: [read, s.note ? 'saved in Cortex' : ''].filter(Boolean).join(' · ') }
+  if (s.state === 'finished') return { lead: 'Learned ' + (!s.learned ? s.topic : s.learned.length > 2 ? count(s.learned.length, 'skill') : s.learned.join(' and ')), rest: [read, s.note ? 'saved in Memory' : ''].filter(Boolean).join(' · ') }
   return { lead: (s.state === 'stopped' ? 'Stopped learning ' : 'Not learned yet: ') + s.topic, rest: read }
 }
 

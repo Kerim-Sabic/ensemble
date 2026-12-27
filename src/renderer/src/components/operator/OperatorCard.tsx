@@ -36,7 +36,7 @@ export function OperatorCard({ account }: { account: Account }) {
       : view?.queue.length
         ? `${view.queue.length} ${view.queue.length === 1 ? 'errand' : 'errands'} waiting`
         : engine === 'failed'
-          ? 'Could not start. See Settings › Operator.'
+          ? 'Could not start. See Settings › Team and usage.'
           : engine === 'starting'
             ? 'Starting'
             : view?.model.checked && !view.model.ready

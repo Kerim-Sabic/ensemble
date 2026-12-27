@@ -18,14 +18,16 @@ export default async function calmbox90(c: Ctx): Promise<void> {
 
   // ───────────── the "/" list ─────────────
   const names = (q: string, o?: Parameters<typeof commandRows>[2]): string[] => commandRows(q, [], o).map((r) => r.name)
-  check('commands: every one of the app’s is there, and none is said in code', APP_COMMANDS.every((x) => names('').includes(x.name)) && commandRows('').every((r) => !/[<>]|\//.test(r.title) && r.title.length < 48), commandRows('').map((r) => r.title).join(' | '))
+  const all = APP_COMMANDS.flatMap((x) => commandRows(x.name).filter((r) => r.name === x.name))
+  check('commands: every one of the app’s is found by its letters, and none is said in code', all.length === APP_COMMANDS.length && all.every((r) => !/[<>]|\//.test(r.title) && r.title.length < 48), all.map((r) => r.title).join(' | '))
+  same('commands: with nothing typed there are eight, however many were used lately', [names('').length, names('', { recent: ['council', 'max', 'direct'] })], [8, ['council', 'max', 'direct', 'plan', 'goal', 'loop', 'watch', 'research']])
   same('commands: found by what it does, by a part of its name, and by letters with gaps', [names('every')[0], names('rese')[0], names('rsch')[0], names('second')[0]], ['loop', 'research', 'research', undefined])
   same('commands: the best find first, and the far ones left out', [names('re')[0], names('re').includes('direct')], ['research', false])
   const recent = addRecentCommand(addRecentCommand(addRecentCommand(addRecentCommand([], 'goal'), 'plan'), 'goal'), 'loop')
-  same('commands: used lately comes first, once each', [recent, names('', { recent }).slice(0, 4), names('', { recent }).filter((n) => n === 'goal').length], [['loop', 'goal', 'plan'], ['loop', 'goal', 'plan', 'auto'], 1])
+  same('commands: used lately comes first, once each', [recent, names('', { recent }).slice(0, 4), names('', { recent }).filter((n) => n === 'goal').length], [['loop', 'goal', 'plan'], ['loop', 'goal', 'plan', 'watch'], 1])
   same('commands: what was kept wrongly is no list', [readRecentCommands('{'), readRecentCommands('{"a":1}'), readRecentCommands('["goal",7]')], [[], [], ['goal']])
-  const own = commandRows('', [{ name: 'review', description: 'Review the changes on this branch. Uses the diff.' }, { name: 'goal', description: 'Not the app’s' }])
-  same('commands: a teammate’s own by the first thing it says, never one the app answers itself', [own.at(-1)!.title, own.filter((r) => r.name === 'goal').length], ['Review the changes on this branch', 1])
+  const own = [{ name: 'review', description: 'Review the changes on this branch. Uses the diff.' }, { name: 'goal', description: 'Not the app’s' }]
+  same('commands: a teammate’s own by the first thing it says, never one the app answers itself', [commandRows('rev', own)[0].title, commandRows('goal', own).filter((r) => r.name === 'goal').length], ['Review the changes on this branch', 1])
   same('commands: Go crazy cannot be taken until Max is pinned', [commandRows('gocrazy')[0].disabled, commandRows('gocrazy', [], { pinned: true })[0].disabled], [true, undefined])
 
   // ───────────── what is being typed ─────────────

@@ -119,6 +119,13 @@ export function UpdateRowControls() {
   )
 }
 
+/** The same in two words, for beside the version. Nothing where this build cannot know. */
+export function useUpdateWord(): string {
+  const { view } = useUpdate()
+  if (view.tone === 'quiet') return view.actions[0] === 'releases' ? '' : 'Up to date'
+  return view.tone === 'busy' ? 'Updating' : view.tone === 'ready' ? 'An update is ready' : 'The update stopped'
+}
+
 /** The Settings row's line under its label. */
 export function useUpdateHint(version?: string): string {
   const { view } = useUpdate()
