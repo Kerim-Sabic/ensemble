@@ -1,6 +1,7 @@
 // What the app finds when it opens a page itself: the words for it, how a page's own text is kept from becoming an
 // instruction, who waits for what, and how long. No window here: the side that opens pages is handed in, and is tried
 // for real in scripts/preview-frame.ts.
+import { toolText } from '../../src/main/providers/types'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -90,7 +91,7 @@ const look90: Checks = async (c) => {
     const events: HubEvent[] = []
     const r = new Results({ dataDir: path.join(base, 'data'), emit: (e) => events.push(e), folders: () => [work], rows: () => [], name: () => 'Ada' })
     const put = (f: string, body: string): void => fs.writeFileSync(path.join(work, f), `<title>${f}</title>${body}`)
-    const show = (f: string): Promise<string> => r.show('c1', 'Ada', { title: 'Page', path: f })
+    const show = async (f: string): Promise<string> => toolText(await r.show('c1', 'Ada', { title: 'Page', path: f }))
     const opened: string[] = []
     let most = 0
     let now = 0
@@ -98,6 +99,7 @@ const look90: Checks = async (c) => {
     const takes: Record<string, number> = {}
     put('a.html', '<p>a</p>')
     same('look90: without a window nothing is said', (await show('a.html')).split('. ')[0], 'On show beside the chat: "Page", version 1')
+    r.eyesWait = 3_500
     r.draw = async (kind, target) => {
       const f = kind === 'app' ? 'app' : path.basename(target)
       most = Math.max(most, ++now)
@@ -136,7 +138,7 @@ const look90: Checks = async (c) => {
     const behind = show('c.html')
     const late = await slow
     const took = Date.now() - t
-    check('look90: an agent waits three and a half seconds at most, and then nothing is said', took >= 3_300 && took < 4_100 && !/Opened/.test(late), `${took} ms ${late}`)
+    check('look90: an agent waits for the pictures only so long, and then nothing is said', took >= 3_300 && took < 4_100 && !/Opened/.test(late), `${took} ms ${late}`)
     check('look90: neither does one whose page waits behind it for ever', !/Opened/.test(await behind) && Date.now() - t < 4_300, `${Date.now() - t} ms`)
     const of = async (f: string): Promise<ShownVersion | undefined> => (await r.state('c1')).shown.find((x) => x.path === f)?.versions?.at(-1)
     for (let i = 0; i < 40 && !((await of('slow.html'))?.found && (await of('c.html'))?.found); i++) await c.pause(50)
@@ -149,7 +151,7 @@ const look90: Checks = async (c) => {
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
     seen.app = [error]
-    const prog = await r.show('c1', 'Ada', { title: 'Shop', url })
+    const prog = toolText(await r.show('c1', 'Ada', { title: 'Shop', url }))
     check('look90: a running program is looked at too, and has a picture', /script error in pricing\.js:12/.test(prog) && !!(await r.state('c1')).shown.find((x) => x.url)?.versions?.at(-1)?.look, prog)
     // Its code is changed: nobody calls it broken until it was opened again, and that waits for the agent to be done.
     const app = async (): Promise<ShownVersion | undefined> => (await r.state('c1')).shown.find((x) => x.url)?.versions?.at(-1)

@@ -182,6 +182,7 @@ import home90 from './home90'
 import tour90 from './tour90'
 import undo90 from './undo90'
 import proof100 from './proof100'
+import soon100 from './soon100'
 import repair100 from './repair100'
 import points100 from './points100'
 import time100 from './time100'
@@ -464,4 +465,5 @@ export const CHECKS: [string, Checks][] = [
   ['honest10: what is done and left and what it waits for is one record on every screen', honest10],
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
+  ['soon100: something to look at while it is written, its pictures with it, and a small project comes along', soon100],
 ]

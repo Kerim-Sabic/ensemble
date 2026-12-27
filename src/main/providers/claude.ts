@@ -12,6 +12,7 @@ import { NO_QUESTION_WORDS } from '@shared/fullaccess'
 import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { PartialInput } from '@shared/partial-input'
+import { PageWriting } from '@shared/page-writing'
 import { holdBack } from '../storage/hold'
 import { withTemp } from '../storage/temp'
 import { CommandOutput, tempRoots } from './claude-output'
@@ -368,7 +369,7 @@ export class ClaudeRuntime implements AgentRuntime {
   /** Steps that look into a text kept outside the conversation. */
   private looks = new Set<string>()
   /** Steps the model is writing right now, by their place in its message. */
-  private writing = new Map<number, { id: string; input: PartialInput; at: number }>()
+  private writing = new Map<number, { id: string; input: PartialInput; page: PageWriting; at: number }>()
   private terminal = new CommandOutput(
     () => this.o.resumeId || null,
     (id, text) => this.emit({ type: 'tool-live', id, live: { kind: 'output', text } }),
@@ -619,7 +620,8 @@ export class ClaudeRuntime implements AgentRuntime {
             this.seenTools.add(b.id)
             if (EDITING.has(b.name)) this.edited = true
             this.emit({ type: 'tool-start', id: b.id, name: b.name })
-            this.writing.set(e.index, { id: b.id, input: new PartialInput(b.name), at: 0 })
+            const page = new PageWriting()
+            this.writing.set(e.index, { id: b.id, input: new PartialInput(b.name, (key, text) => page.hear(key, text)), page, at: 0 })
           }
         } else if (e.type === 'content_block_delta') {
           if (e.delta.type === 'input_json_delta' && e.delta.partial_json) {
@@ -638,7 +640,10 @@ export class ClaudeRuntime implements AgentRuntime {
           const blk = this.blocks.get(e.index)
           if (blk?.kind === 'thinking') this.emit({ type: 'thinking-end', id: blk.id })
           const w = this.writing.get(e.index)
-          if (w) this.wrote(w)
+          if (w) {
+            w.page.done()
+            this.wrote(w)
+          }
           this.writing.delete(e.index)
         }
         return
@@ -1123,7 +1128,8 @@ export class ClaudeRuntime implements AgentRuntime {
   }
 
   /** Shows what the model has written of a step so far. */
-  private wrote(w: { id: string; input: PartialInput; at: number }): void {
+  private wrote(w: { id: string; input: PartialInput; page: PageWriting; at: number }): void {
+    for (const piece of w.page.take()) this.emit({ type: 'tool-page', id: w.id, piece })
     const live = w.input.live()
     if (!live) return
     w.at = Date.now()

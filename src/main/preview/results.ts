@@ -11,15 +11,16 @@ import { lookAnswer, type Finding } from '@shared/look'
 import { untagged } from '@shared/tags'
 import { pointedWords, type BackResult, type OpenPreview, type ResultState, type Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
-import type { TeamTool } from '../providers/types'
+import type { TeamTool, ToolOutput } from '../providers/types'
 import { SITE_SCHEME, siteFolder, siteUrl, type Site } from './site'
+import { Drafts } from './draft'
 import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore, shownKind, stylesNamed, titleOf, worthShowing } from './shown'
 import { DevRuns } from './dev'
 import { listening } from './who'
 import { cleanMarks, lookupOf, marksNote, plainName, searchPlaces, type Places } from './marks'
 import { Kept, placeOf, planBack, putBack, within } from './keep'
 import { watchSite } from './watch'
-import type { Look } from './look'
+import type { Eye, Look, LookFor } from './look'
 
 export interface ResultsHost {
   dataDir: string
@@ -62,6 +63,8 @@ const DRESS = 12_000
 const DRAWN = 6
 /** How long show_result waits to hear what is wrong with the page. */
 const LOOK_WAIT = 3_500
+/** And for its pictures: they save it a program of its own that takes them. */
+const EYES_WAIT = 9_000
 const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
@@ -98,12 +101,24 @@ export class Results {
   private before = new Map<string, ReturnType<typeof listening>>()
   private over = false
   /** Opens a page, a program or a picture file out of sight: its small picture, and what is wrong with it (look.ts). Null in checks. */
-  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string, version?: boolean) => Promise<Look | null>) | null = null
+  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string, how?: LookFor) => Promise<Look | null>) | null = null
   private drawing = new Map<string, NodeJS.Timeout>()
   private tried = new Set<string>()
   /** What waits to be opened out of sight. One at a time, over all chats. */
   private line: (() => Promise<void>)[] = []
   private looking = false
+  /** What an agent has had the pictures of, as it stood then. */
+  private eyed = new Map<string, number>()
+  /** The checks shorten this. */
+  eyesWait = EYES_WAIT
+
+  /** New pages, drawn while they are written. */
+  readonly drafts = new Drafts({
+    folders: (chatId) => this.host.folders(chatId),
+    tell: (chatId) => this.tell(chatId),
+    open: (site, chatId) => void this.open.set(site.id, { id: site.id, chatId, shownId: 'draft', src: siteUrl(site), kind: 'page', asked: [], online: false, site }),
+    close: (id) => this.end(id),
+  })
 
   constructor(private host: ResultsHost) {
     this.store = new ShownStore((id) => path.join(host.dataDir, 'chats', id, 'result'))
@@ -146,7 +161,12 @@ export class Results {
     }))
     if (gone.size) this.store.drop(chatId, gone)
     const run = this.dev.get(chatId)
-    return { chatId, shown: order(this.store.list(chatId).filter((s) => !away.has(s.id))), scripts: await this.dev.scripts(folders[0]), kept: this.kept.folder(chatId), ...(run ? { run } : {}) }
+    let draft = this.drafts.of(chatId)
+    if (draft && this.store.list(chatId).some((s) => s.full && path.resolve(s.full) === draft!.full)) {
+      this.drafts.drop(chatId)
+      draft = undefined
+    }
+    return { chatId, ...(draft ? { draft } : {}), shown: order(this.store.list(chatId).filter((s) => !away.has(s.id))), scripts: await this.dev.scripts(folders[0]), kept: this.kept.folder(chatId), ...(run ? { run } : {}) }
   }
 
   /**
@@ -226,7 +246,7 @@ export class Results {
 
   /** Looks over a page that is not on show, a version to choose from (main/ways.ts). Null when nothing can be drawn here. */
   async lookOver(file: string, bound: string): Promise<Look | null> {
-    const go = (): Promise<Look | null> => this.inLine(async () => (this.draw ? this.draw('page', file, bound, true) : null), true)
+    const go = (): Promise<Look | null> => this.inLine(async () => (this.draw ? this.draw('page', file, bound, { version: true }) : null), true)
     return go().catch(go).catch(() => null)
   }
 
@@ -254,11 +274,11 @@ export class Results {
    * Opens one thing out of sight, unless that was done since it last changed. True when there is something new to show,
    * 'late' when it was not ready and is to be tried again.
    */
-  private async look(chatId: string, id: string): Promise<boolean | 'late'> {
+  private async look(chatId: string, id: string, eyes?: Eye[]): Promise<boolean | 'late'> {
     const s = this.store.list(chatId).find((x) => x.id === id)
     const folders = this.host.folders(chatId)
     const now = s?.versions?.at(-1)
-    if (this.over || !this.draw || !folders || !s || s.away || (now?.drawn || 0) >= s.at) return false
+    if (this.over || !this.draw || !folders || !s || s.away || ((now?.drawn || 0) >= s.at && !(eyes && this.eyed.get(s.id) !== s.at))) return false
     const app = s.kind === 'app' && !!s.url
     if (!app && (!s.full || (s.kind !== 'page' && s.kind !== 'picture'))) return false
     // A program that is not known to run has nothing to show, and is not asked.
@@ -266,7 +286,8 @@ export class Results {
     const begun = Date.now()
     const base = app ? folders[0] : holder(folders, s.full!)
     if (s.kind === 'page' && !base) return false
-    const seen = await this.draw(s.kind as 'page' | 'app' | 'picture', app ? s.url! : s.full!, base || path.dirname(s.full!)).catch(() => undefined)
+    const seen = await this.draw(s.kind as 'page' | 'app' | 'picture', app ? s.url! : s.full!, base || path.dirname(s.full!), eyes && { eyes: true }).catch(() => undefined)
+    if (seen?.eyes) eyes?.push(...seen.eyes)
     if (this.over || !this.host.folders(chatId)) return false
     if (seen === undefined) {
       const key = `${s.id}|${s.version}`
@@ -317,11 +338,11 @@ export class Results {
   }
 
   /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
-  private async lookNow(chatId: string, s: Shown): Promise<string> {
+  private async lookNow(chatId: string, s: Shown, eyes?: Eye[]): Promise<string> {
     if (!this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
     if (s.kind === 'app') this.touched.delete(chatId)
     let t: NodeJS.Timeout | undefined
-    const done = this.inLine(() => this.look(chatId, s.id), true).then((news) => {
+    const done = this.inLine(() => this.look(chatId, s.id, eyes), true).then((news) => {
       if (news === 'late') this.picture(chatId, 6_000)
       else if (news) {
         this.tell(chatId)
@@ -329,7 +350,7 @@ export class Results {
       }
       return true
     }, () => false)
-    const ready = await Promise.race([done, new Promise<false>((r) => { t = setTimeout(() => r(false), LOOK_WAIT) })]).finally(() => clearTimeout(t))
+    const ready = await Promise.race([done, new Promise<false>((r) => { t = setTimeout(() => r(false), eyes ? this.eyesWait : LOOK_WAIT) })]).finally(() => clearTimeout(t))
     const versions = this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
     const now = versions.find((v) => v.v === s.version)
     return ready && now?.looked ? lookAnswer(now.found, versions.findLast((v) => v.v < s.version)?.found) : ''
@@ -428,6 +449,7 @@ export class Results {
       if (it.kind === 'image') return this.queue(ev.chatId, [it.path], ev.accountId, it.ts, true)
       if (it.kind === 'screen' && it.status === 'done' && it.surface === 'browser' && it.action === 'open' && it.url) return void this.opened(ev.chatId, it.url, ev.accountId)
       if (it.kind === 'turn') {
+        if (this.drafts.of(ev.chatId)?.by === ev.accountId) this.drafts.drop(ev.chatId)
         for (const [key, step] of this.begun) if (key.startsWith(`${ev.chatId}|`) && (step as { status?: string }).status !== 'running') this.begun.delete(key)
         const made = this.madeByCommands(ev.chatId, ev.accountId).catch(() => undefined)
         this.ending.set(ev.chatId, made)
@@ -656,7 +678,7 @@ export class Results {
     return {
       name: 'show_result',
       description:
-        "Put what you made on the person's screen, right beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better: the same place then shows the newer version. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. The answer names what is broken at desktop or phone size, if anything is: fix that first. A page that needs a build or a server is shown by the address where it runs.",
+        "Put what you made beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. The answer has pictures of it at desktop and phone size, and in the dark when it has such a look, so take none yourself, and it names what is broken: fix that first. A page that needs a build or a server is shown by the address where it runs.",
       schema: {
         title: z.string().describe('What it is, in a few plain words: "Pricing page"'),
         path: z.string().optional().describe("The file, inside this chat's folder or your work copy. One of path or url"),
@@ -667,7 +689,7 @@ export class Results {
     }
   }
 
-  async show(chatId: string, by: string, a: { title?: string; path?: string; url?: string; note?: string }): Promise<string> {
+  async show(chatId: string, by: string, a: { title?: string; path?: string; url?: string; note?: string }): Promise<string | ToolOutput> {
     const folders = this.host.folders(chatId)
     if (!folders) return 'This chat is gone.'
     if (!a.path === !a.url) return 'Not shown. Give either path (a file) or url (a program running on this computer).'
@@ -695,8 +717,12 @@ export class Results {
       shown = this.store.put(chatId, { kind, title: a.title || titleOf(full, head), full, path: within(folders[0], full) ? path.relative(folders[0], full) : undefined, note: a.note, by, from: 'shown' })
     }
     this.tell(chatId)
-    const seen = await this.lookNow(chatId, shown)
-    return `On show beside the chat: "${shown.title}", version ${shown.version}.${seen && ` ${seen}`}${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
+    const eyes: Eye[] = []
+    const seen = await this.lookNow(chatId, shown, eyes)
+    const text = `On show beside the chat: "${shown.title}", version ${shown.version}.${seen && ` ${seen}`}${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
+    if (!eyes.length) return text
+    this.eyed.set(shown.id, shown.at)
+    return { text: `${text} The pictures, in this order: ${eyes.map((e) => e.name).join('; ')}.`, images: eyes.map((e) => ({ data: e.jpg.toString('base64'), mime: 'image/jpeg' })) }
   }
 
   // ----- what the person pointed at -----
