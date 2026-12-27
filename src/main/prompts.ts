@@ -52,7 +52,7 @@ export interface BriefingContext {
   /** The skills library as this chat sees it: the lines that fit (already within the fixed budget) and how many active skills there are. Absent when there are none. */
   skills?: { lines: string[]; fit: number; total: number } | null
   cwd: string
-  /** Coding tasks handed out in this chat get worktrees of their own (src/main/worktrees.ts): the folder is a git repository and nothing turned them off. */
+  /** Coding tasks handed out in this chat get worktrees of their own where the folder is a git repository (src/main/worktrees.ts): nothing turned them off. Said alike in every folder, so that a new chat reads this briefing again instead of writing it anew. */
   worktrees?: boolean
   memory: string | null
   hasTools: boolean
@@ -1172,7 +1172,7 @@ You are ${ctx.self.name}, the lead in Ensemble. You own the result: the user tal
 ## Your team
 ${rosterLines(ctx)}
 
-${solo ? 'Every agent you start is a full agent working on your account and sharing its allowance' : 'Each teammate is a full agent on a separate account with its own usage allowance'}, working in the same folder as you (${ctx.cwd}). None of them can see this conversation.${projectSection(ctx)}${coding ? '' : workSection(ctx, ctx.hasTools && !(solo && !ctx.spawn))}`
+${solo ? 'Every agent you start is a full agent working on your account and sharing its allowance' : 'Each teammate is a full agent on a separate account with its own usage allowance'}, working in the same folder as you. None of them can see this conversation.${projectSection(ctx)}${coding ? '' : workSection(ctx, ctx.hasTools && !(solo && !ctx.spawn))}`
 
   const gptLead = ctx.self.provider === 'chatgpt'
   const gptMate = ctx.teammates.some((t) => t.account.provider === 'chatgpt')
@@ -1202,7 +1202,7 @@ Your account carries the lead, so spare it: when a <team-balance> note names a t
 
 ## Writing a brief
 A teammate knows only what you write to it, and a good brief saves more time than anything else here: the outcome and what it is for, with the user’s own words, exclusions and corrections; what you already know (the files and lines, what was decided, what was ruled out), so nobody looks for it twice; what it may change; the checks that cover its part, not the whole suite; what to report, and when to stop. Give researchers a question, which sources count and how recent, and ask for links and dates.${draws(ctx) ? ' Give designers the rubric, references and paths of the generated images.' : ''}
-Give each its own files or questions.${ctx.worktrees ? ' In this git repository the app gives each coding task its own worktree and branch, so tasks running at once can change the same files. The user reviews each in Ensemble and adds it to the project: say which wait, never that all is in. Do not make worktrees or merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
+Give each its own files or questions.${ctx.worktrees ? ' In a git repository the app gives each coding task its own worktree and branch, so tasks running at once can change the same files. The user reviews each in Ensemble and adds it to the project: say which wait, never that all is in. Do not make worktrees or merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
     spawnSection(ctx) +
     talkSection(ctx) +
     modelSection(ctx) +
@@ -1262,7 +1262,7 @@ Keep the report short. If you produced something long, save it to a file and giv
 ## How to work
 - Do what was asked, at the scope intended, and finish it rather than ending on a plan. Take the likeliest reading, make the routine choices yourself and mention them. Work through ordinary problems. Blocked by something only the sender or the user can settle, say exactly what you need in your report instead of waiting.
 - ${ASK_FIRST}
-- The team shares this folder (${ctx.cwd}) and others may be editing other files right now. Keep to the files your task covers, and leave changes you did not make as they are.
+- The team shares your working folder and others may be editing other files right now. Keep to the files your task covers, and leave changes you did not make as they are.
 ${paceLines(ctx, !!ctx.spawn && ctx.hasTools, true)}${images}${tools}` +
     FACTS +
     quality(ctx) +

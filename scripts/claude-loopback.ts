@@ -145,6 +145,21 @@ const parts: Record<string, () => Promise<void>> = {
     assert.ok(all[1]!.text.includes('Ana is at price.ts too.'), 'words beside a step reach it, and the step was taken')
     assert.ok(all[2]!.text.includes('It waits in the tray.'), 'and why a step was held')
   },
+  /** Two folders, one system prompt: a new chat elsewhere reads what the last one wrote. The folder comes with the first message. */
+  async folders() {
+    const [a, b] = await Promise.all(['north', 'south'].map(async (n) => {
+      const cwd = path.join(root, n)
+      fs.mkdirSync(cwd)
+      const agent = new Agent({ briefing: 'You are a teammate.', tools: [note('note')], cwd })
+      const [first] = (await agent.say(`Hello from ${n}`)).filter((r) => r.text.includes(`Hello from ${n}`))
+      agent.runtime.dispose()
+      return { n, first: first! }
+    }))
+    for (const { n, first } of [a!, b!]) assert.ok(!system(first).includes(n) && JSON.stringify(first.body.messages).includes(n), `${n}: the folder is with the first message, not in the system prompt`)
+    assert.equal(system(a!.first).replace(/cc_version=\S+/, ''), system(b!.first).replace(/cc_version=\S+/, ''), 'the system prompt is the same')
+    assert.equal(JSON.stringify(a!.first.body.tools), JSON.stringify(b!.first.body.tools), 'and so are the tools')
+    console.log(`     ${system(a!.first).length} characters of system prompt alike in two folders`)
+  },
   /** A changed briefing reaches an agent whose conversation goes on: once, in words, and as its instructions after a compaction. */
   async briefing() {
     const one = new Agent({ briefing: 'ROLE-ONE: you are a teammate.', tools: [note('note')] })
