@@ -2783,7 +2783,7 @@ export class Hub implements SessionHost {
         else if (it.kind === 'signin' && it.status === 'pending') needs.push(`${s.account.name} needs a sign-in to ${it.site}`)
       }
     }
-    for (const t of ended) if (t.status === 'done' && t.worktree?.state === 'active') needs.push(`"${t.title}" is finished in a copy of the project: look at it and merge it, or leave it`)
+    for (const t of ended) if (awaitsReview(t)) needs.push(`"${t.title}" is finished in a copy of the project: look at it and merge it, or leave it`)
     if (chat.goal?.status === 'blocked') needs.push('The goal is held up and waits for a decision')
     const box = chat.timeBox
     return {
@@ -7084,7 +7084,11 @@ ${task.brief}`.slice(0, 3000)
     const ownNews = byGoal || mending || pending.auto?.of === 'loop'
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && !mending && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn || (mending && ev.status === 'done'))
-    const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
+    // "You decide": the end of the work is news, not each reply of the lead while others are still at it.
+    // Several parts on their way into one result count as well: the lead hears of the whole when the last one is in.
+    const parts = this.engine.jobOf(chat.id)?.parts || []
+    const more = !!chat.youDecide && ev.status === 'done' && (this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued') || (parts.length > 1 && parts.some((p) => p.state !== 'joined' && p.state !== 'failed')))
+    const worthTelling = !ownNews && !handed && !goesOn && !more && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(
         ev.status === 'done' ? `${session.account.name} finished` : `${session.account.name} stopped with a problem`,
