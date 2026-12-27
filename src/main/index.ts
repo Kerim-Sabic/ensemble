@@ -1525,6 +1525,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     applyTheme(hub.settings.theme)
     previews = startPreviews(() => hub.results, { window: () => win })
     hub.results.draw = drawLook
+    hub.results.press = async (...a) => (await import('./preview/press')).pressAll(...a)
     registerIpc()
     quick.register((e) => !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame)
     createWindow()

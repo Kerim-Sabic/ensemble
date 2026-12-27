@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import type { Finding } from '@shared/look'
+import { cleanFindings, PRESSED, type Finding } from '@shared/look'
 import type { KeptFile, Shown, ShownKind, ShownVersion } from '@shared/preview'
 import { mediaKind } from '@shared/tools'
 
@@ -277,7 +277,8 @@ export class ShownStore {
     // Changed again while it was open: what was seen is not about what stands there now.
     if (was.at <= at) {
       was.looked = at
-      if (found) was.found = found
+      const more = was.pressed ? was.found?.filter((f) => f.after || PRESSED.has(f.kind)) : undefined
+      if (found || more?.length) was.found = more?.length ? cleanFindings([...(found || []), ...more]) : found
       else delete was.found
       if (kept?.files.length) {
         was.files = kept.files
@@ -285,6 +286,19 @@ export class ShownStore {
         else delete was.left
       }
     }
+    this.save(chatId)
+    return true
+  }
+
+  /** What came of trying its buttons, added to what was seen when it was opened. */
+  pressed(chatId: string, id: string, v: number, at: number, found: Finding[] | undefined, tried: number): boolean {
+    const was = this.list(chatId).find((x) => x.id === id)?.versions?.find((x) => x.v === v)
+    if (!was || was.at > at) return false
+    was.pressed = at
+    // Only where all that was tried is known to answer is there a number to tell.
+    if (found) was.tried = tried
+    else delete was.tried
+    if (found?.length) was.found = cleanFindings([...(was.found || []), ...found])
     this.save(chatId)
     return true
   }
@@ -323,6 +337,8 @@ export class ShownStore {
     const said = !!v.found
     delete v.found
     delete v.looked
+    delete v.pressed
+    delete v.tried
     if (again) v.drawn = 0
     this.save(chatId)
     return said
@@ -389,7 +405,7 @@ function withVersion(old: Shown | undefined, next: ShownVersion): ShownVersion[]
   const had = old?.versions?.length ? old.versions : old ? [{ v: old.version, at: old.at, ...(old.by ? { by: old.by } : {}), ...(old.note ? { note: old.note } : {}) }] : []
   const was = had.find((x) => x.v === next.v)
   // The same version, changed once more: what was wrong with it may not be any longer.
-  if (was && next.at > was.at) next = { ...next, found: undefined, looked: undefined }
+  if (was && next.at > was.at) next = { ...next, found: undefined, looked: undefined, pressed: undefined, tried: undefined }
   return [...had.filter((x) => x.v !== next.v), { ...was, ...next }].sort((a, b) => a.v - b.v).slice(-PAST)
 }
 

@@ -6,11 +6,15 @@ import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { OpenedDoc } from '@shared/docs'
 import type { Kept } from '@shared/storage'
+import { builtBeside } from '../beside'
 import { isUsableRoot } from '../project-signals'
 import type { Keeper } from '../storage/storage'
+import type { Fault } from './over'
 import type { State } from './store'
 import type { FromDocs, ToDocs } from './worker'
 
+/** Documents that can be looked over. */
+const LOOKED_OVER = /\.(?:pdf|docx|docm|pptx|pptm|xlsx|xlsm)$/i
 const REST_MS = 10 * 60_000
 const WAIT_MS = 28_000
 /** One document may take long. A thread that is silent for this long is stuck in it. */
@@ -32,11 +36,7 @@ export interface FolderDocsOptions {
   stuckMs?: number
 }
 
-export function docsWorkerFile(): string | null {
-  const here = import.meta.dirname
-  for (const name of here ? ['docs-worker.js', 'docs-worker.mjs'] : []) if (fs.existsSync(path.join(here, name))) return path.join(here, name)
-  return null
-}
+export const docsWorkerFile = (): string | null => builtBeside('docs-worker')
 
 type Answer = Extract<FromDocs, { id: number }>
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never
@@ -92,6 +92,12 @@ export class FolderDocs {
     while (this.copies.size > COPIES) this.copies.delete(this.copies.keys().next().value!)
     // Named after the file, so that a copy saved from the viewer is called the same.
     return { ...a.doc, url: `media://doc/${id}/${encodeURIComponent(path.basename(a.doc.path))}#page=${a.doc.page}&toolbar=0&navpanes=0&view=FitH${a.doc.url ? `,${Math.max(0, Number(a.doc.url) - 90)}` : ''}` }
+  }
+
+  /** What is wrong with one document, read from its file (over/). Null: not a kind that can be, locked, or not in time. */
+  async over(file: string, ms = 8_000): Promise<Fault[] | null> {
+    if (!this.file || !path.isAbsolute(file) || !LOOKED_OVER.test(file)) return null
+    return (await this.send({ op: 'over', file }, ms))?.faults ?? null
   }
 
   /** The bytes behind such an address. */
@@ -222,7 +228,7 @@ export class FolderDocs {
       if (this.worker !== w) return
       this.unheard = 0
       if (!('ev' in a)) {
-        if (a.docs !== undefined || a.doc || a.state) this.falls = 0
+        if (a.docs !== undefined || a.doc || a.state || a.faults) this.falls = 0
         this.open.get(a.id)?.(a)
       } else if (a.ev === 'state') {
         this.states.set(a.root, a.state)

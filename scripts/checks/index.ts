@@ -206,6 +206,8 @@ import engine10 from './engine10'
 import running10 from './running10'
 import join10 from './join10'
 import folder10 from './folder10'
+import presses10 from './presses10'
+import { papersRead, papersTold } from './papers10'
 import nogit10 from './nogit10'
 import { findFinds, findOpens, findReads } from './find10'
 import { folderFinds, folderHostile, folderThread, folderTool } from './folderask10'
@@ -536,6 +538,9 @@ export const CHECKS: [string, Checks][] = [
   ['swift100: ten new parts and no more to read, to ask the disk or to tick than before', swift100],
   ['better100: a guide for the kind of thing that is asked for', better100],
   ['three10: three versions to choose from, looked over first, mixed and taken', three10],
+  ['presses10: every button is pressed before the person sees the page: words and waiting and what goes to the repair', presses10],
+  ['papers10 read: what is wrong with a document is read from its file', papersRead],
+  ['papers10 told: the agent hears it and what is left goes to the repair', papersTold],
   ['find10 reads: days and kinds and small words, and the order of the list', findReads],
   ['find10 finds: everything in one list, nothing that is gone, and away again', findFinds],
   ['find10 opens: words made of words, and Enter at the right place', findOpens],
