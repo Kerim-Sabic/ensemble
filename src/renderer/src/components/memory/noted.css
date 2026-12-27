@@ -4,7 +4,7 @@
 .noted-icon { width: 14px; height: 14px; flex: none; }
 .noted-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .noted-open { display: inline-flex; align-items: center; gap: 4px; min-width: 0; min-height: 26px; margin-left: -6px; padding: 2px 6px; border-radius: 8px; color: inherit; text-align: left; }
-.noted-chev { width: 13px; height: 13px; flex: none; transition: transform .15s ease; }
+.noted-chev { width: 13px; height: 13px; flex: none; transition: transform var(--quick) ease; }
 .noted-chev.is-open { transform: rotate(180deg); }
 .noted-act { flex: none; min-height: 26px; padding: 2px 8px; border-radius: 8px; font-weight: 500; color: var(--ink-2); }
 .noted-open:hover, .noted-act:hover, .noted-all:hover { background: var(--hover); color: var(--ink); }
