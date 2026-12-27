@@ -285,7 +285,7 @@ export class DiskMap {
   private async asking(): Promise<void> {
     if (performance.now() - this.whoAt < 60_000 || (this.host.demo && !this.host.writer)) return
     this.whoAt = performance.now()
-    this.who = await (this.host.writer ?? (await import('./writers')).writer)().catch(() => null)
+    this.who = await (this.host.writer ?? (() => import('./writers').then((w) => w.writer())))().catch(() => null)
     this.host.changed()
   }
 

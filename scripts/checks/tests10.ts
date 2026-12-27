@@ -116,9 +116,10 @@ export default async function checks(c: Ctx): Promise<void> {
   same('beside: a real one is no luck', [await real.b.luck(shop, 'npm test'), await real.rest()], [false, []])
   real.b.close()
   const full = set(shop, { 'src/price.mjs': ['test/price.test.mjs'] }, { full: 'the processor is busy' })
+  const had = full.book.of(shop).runs
   await full.edit('src/price.mjs', 'export const sum = () => 8\n')
   await c.until('it was looked at whether there is room', () => full.asked() > 0, 60_000)
-  same('beside: a busy computer is left alone', [await full.step([], [{ command: 'ls', output: '' }]), Object.keys(full.book.of(shop).ms)], [[], []])
+  same('beside: a busy computer is left alone', [await full.step([], [{ command: 'ls', output: '' }]), full.book.of(shop).runs], [[], had])
   full.b.close()
 
   // ───────────── vitest and pytest, the real ones ─────────────

@@ -301,7 +301,11 @@ export default async function clock90(c: Ctx): Promise<void> {
       let again: string | undefined
       const third = await say('Fix the tax bug in the cart and run the tests once more', (s) => { again = s.runtimeHost().slowCommand!('npm test', 120_000) })
       check('clock90: a new turn hears it again, and the same times are not told twice', heldStep(again) && !third.includes('project-times'), third.slice(-300))
+      // What is known of its tests (src/main/tests/book.ts) goes with it.
+      const tests = path.join(hub.dataDir, 'project-tests.json')
+      fs.writeFileSync(tests, '{}')
       hub.updateSettings({ projectMap: false })
+      await c.until('what is known of its tests to be gone too', () => !fs.existsSync(tests))
       let off: string | undefined = 'unset'
       const fourth = await say('Fix the label bug in the cart and run the tests', (s) => { off = s.runtimeHost().slowCommand!('npm test', 120_000) })
       check('clock90: "Know my projects" off: nothing is said or held, and nothing is kept', off === undefined && !fourth.includes('project-times'))

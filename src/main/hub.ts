@@ -9250,8 +9250,10 @@ ${task.brief}`.slice(0, 3000)
     try { (await this.besideFor(root))?.before(root, command, cwd) } catch (e) { console.error('[tests]', (e as Error).message) }
   }
   private async forgetTests(): Promise<void> {
-    const { TestBook } = await import('./tests')
-    ;(this.testBook ??= new TestBook(this.dataDir)).forget()
+    try {
+      const { TestBook } = await import('./tests')
+      ;(this.testBook ??= new TestBook(this.dataDir)).forget()
+    } catch (e) { console.error('[tests]', (e as Error).message) }
   }
 
   /** What the app adds to the answer of an edit or a command. Each part has its own file and its place in ORDER; read with the first step. */
