@@ -9,6 +9,7 @@ import { program } from '../../src/main/buttons/programs'
 import { isOrders, layOrders, ORDERS_REQUEST, orders, ordersPage, ordersSteps } from '../../src/main/providers/demo-stay'
 import { Stay, type StayHost } from '../../src/main/stay'
 import { carry, kindOf, lookAt, odd } from '../../src/main/stay/look'
+import { daysOf, turned } from '../../src/main/stay/days'
 import { fetched } from '../../src/main/stay/source'
 import { follows, writtenIn, zip } from '../../src/main/stay/trial'
 import { readXlsx } from '../../src/main/stay/xlsx'
@@ -46,6 +47,14 @@ export async function rules({ check, same }: Ctx): Promise<void> {
   check('a value left out', /1 row has nothing under “unit_price”/.test(seen(cells((c, i) => { if (i === 5) c[4] = '' })) || ''))
   check('words where there were numbers', /holds words now, not numbers/.test(seen(cells((c, i) => { if (i === 5) c[3] = 'many' })) || ''))
   check('dates written another way', /dates written like 31.12.2026/.test(seen(cells((c) => { c[0] = c[0].split('-').reverse().join('.') })) || ''))
+  // 05/12: the fifth of December here, the twelfth of May there.
+  const book = (from: number, to: number, first: 'day' | 'month', keep = ''): string => `date,pieces\n${keep}` + Array.from({ length: to - from + 1 }, (_, i) => new Date(Date.UTC(2026, 10, from + i)).toISOString().slice(0, 10).split('-')).map(([y, m, d], i) => `${first === 'day' ? `${d}/${m}` : `${m}/${d}`}/${y},${i + 3}\n`).join('')
+  const turn = (a: string, b: string): boolean => /^Day and month seem to have changed places under “date” in orders.csv, as in \d\d\/\d\d\/2026\.$/.test(odd('orders.csv', look(a), look(b)) || '')
+  const nov = book(1, 30, 'day')
+  same('day and month changed places: the whole file, a file of early days, only the new rows', [turn(nov, book(1, 35, 'month')), turn(book(31, 36, 'day'), book(31, 37, 'month')), turn(nov, book(31, 35, 'month', nov.slice(12)))], [true, true, true])
+  same('more days, a month that does not show the order, fewer days: fine', [odd('orders.csv', look(nov), look(book(1, 36, 'day'))), odd('orders.csv', look(nov), look(book(31, 42, 'day'))), odd('orders.csv', look(nov), look(book(4, 28, 'day')))], [null, null, null])
+  same('the order once seen stays known', [turn(nov, book(31, 60, 'month')), carry(look(nov), look(book(31, 36, 'day'))).grids[0].cols[0].days?.order], [true, 'day'])
+  same('the same days in another order are no change', turned(daysOf(['28/11/2026', '29/11/2026', '30/11/2026', '01/12/2026'])!, daysOf(['01/12/2026', '29/11/2026', '30/11/2026', '28/11/2026'])!), null)
   check('cents instead of euros', /times larger/.test(seen(cells((c) => { c[4] = String(Math.round(Number(c[4]) * 100)) })) || ''), String(seen(cells((c) => { c[4] = String(Math.round(Number(c[4]) * 100)) }))))
   check('empty', /empty/.test(seen('') || ''))
 
@@ -55,8 +64,8 @@ export async function rules({ check, same }: Ctx): Promise<void> {
   same('colours and sizes are none', writtenIn('<p>1234 pieces</p>', [{ name: 'a.html', text: '<style>a{color:#123456;width:1024px}</style>' }]), [])
   check('a name that stays when the data has another', follows('<p>Graz leads with 5,000</p>', '<p>Graz leads with 4,100</p>', new Map([['Graz', 'Gqraz']]), 'rows and names').length === 1)
   check('numbers that stay when a third of the rows is gone', follows('<p>Total 5,120</p>', '<p>Total 5,120</p>', new Map(), 'rows').length === 1)
-  const book = zip(new Map([['xl/workbook.xml', Buffer.from('<workbook xmlns:r="x"><sheets><sheet name="Plan" sheetId="1" r:id="r1"/></sheets></workbook>')], ['xl/_rels/workbook.xml.rels', Buffer.from('<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>')], ['xl/worksheets/sheet1.xml', Buffer.from('<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1"><v>4.5</v></c></row></sheetData></worksheet>')]]))
-  same('a workbook is packed and read again', readXlsx(book).map((s) => [s.name, s.rows]), [['Plan', [['Name', 4.5]]]])
+  const packed = zip(new Map([['xl/workbook.xml', Buffer.from('<workbook xmlns:r="x"><sheets><sheet name="Plan" sheetId="1" r:id="r1"/></sheets></workbook>')], ['xl/_rels/workbook.xml.rels', Buffer.from('<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>')], ['xl/worksheets/sheet1.xml', Buffer.from('<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1"><v>4.5</v></c></row></sheetData></worksheet>')]]))
+  same('a workbook is packed and read again', readXlsx(packed).map((s) => [s.name, s.rows]), [['Plan', [['Name', 4.5]]]])
 
   const at = new Date(2026, 11, 27, 14, 5).getTime()
   const card = { state: 'current', asOf: at, made: ['orders.html'], reads: [{ id: 's1', kind: 'file', at: 'orders.csv' }], times: 2 } as unknown as StayCard
