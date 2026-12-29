@@ -2,7 +2,6 @@
 // way, for steers and for messages still waiting, the moment the person asks for offline work. Their words still arrive.
 // Scripted runtimes and generated tones only: no account, model, upload or user file.
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import type { AgentRuntime, RuntimeEvent, TurnInput } from '../../src/main/providers/types'
 import type { AgentSession, RunSpec } from '../../src/main/session'
@@ -43,7 +42,8 @@ type Out = { text: string; audio?: { data: string }[]; isError?: boolean }
 
 export default async function avrevoke707(c: Ctx): Promise<void> {
   const { check, same } = c
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-avrevoke707-'))
+  const dir = fs.mkdtempSync(path.join(c.dataDir, 'ensemble-avrevoke707-'))
+  fs.writeFileSync(path.join(dir, 'northwind.mp4'), 'Synthetic northwind clip')
   tone(path.join(dir, 'harbor-take.wav'), 1)
   tone(path.join(dir, 'big-take.wav'), 60, 48000)
   const { hub } = await c.freshHub('avrevoke707')
@@ -127,7 +127,8 @@ export default async function avrevoke707(c: Ctx): Promise<void> {
       check('no sound rides with them', !!last && !last.audio && !last.audioFor && last.text.includes('And this take?'))
       check('the person is told the sound was not sent, and why', notices(s).some((n) => /sound was not sent/.test(n) && /offline/.test(n)))
       same('steering a clip approved for native review into an offline chat delivers the words without the approval', hub.steer({ chatId: chat.id, to: g.id, text: 'Review this clip natively', attachments: [clip('northwind.mp4', g.id)] }), 'steered')
-      check('the clip never opens native review', !live(s).steered.at(-1)?.nativeVideoFor && !live(s).steered.at(-1)?.nativeTimeline?.length)
+      const local = live(s).steered.at(-1)
+      check('the clip never opens native review', !local?.nativeVideoFor && !local?.nativeTimeline?.length && !local?.nativeSources?.length)
       await settle(s)
       hub.send({ chatId: chat.id, to: g.id, text: 'Review this clip natively', attachments: [clip('northwind.mp4', g.id)] })
       await c.until('the turn runs', () => s.busy)
@@ -159,13 +160,17 @@ export default async function avrevoke707(c: Ctx): Promise<void> {
       const { chat, s } = await fresh()
       hub.send({ chatId: chat.id, to: g.id, text: 'Start working' })
       hub.send({ chatId: chat.id, to: g.id, text: 'Previously queued', attachments: [wav('harbor-take.wav', g.id), clip('northwind.mp4', g.id)] })
+      const queued = s.items.find(i => i.kind === 'user' && i.text === 'Previously queued')
+      const original = queued && s.waitingFor(queued.id)?.pending
+      check('the waiting message originally had a bound quick video', original?.nativeVideoFor === g.id &&
+        original.nativeSources?.[0]?.path === path.join(dir, 'northwind.mp4') && !!original.nativeSources[0].id)
       hub.steer({ chatId: chat.id, to: g.id, text: 'Media approval was withdrawn. Keep all clips local and do not use online media tools.' })
       check('the explicit withdrawal reaches running and future turns', chat.videoOffline && s.offlineTurn)
       hub.steer({ chatId: chat.id, to: g.id, text: 'You can go online again.' })
       await settle(s)
       await c.until('previously queued text is delivered', () => live(s).sent.some(i => i.text.includes('Previously queued')))
       const sent = live(s).sent.at(-1)!
-      check('going online before the queue drains cannot revive prior audio or video grants', !sent.audio && !sent.nativeVideoFor)
+      check('going online before the queue drains cannot revive prior audio or video grants', !sent.audio && !sent.nativeVideoFor && !sent.nativeSources?.length)
       await settle(s)
     }
 

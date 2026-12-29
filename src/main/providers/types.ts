@@ -11,6 +11,8 @@ export interface TurnInput {
   localText?: string
   /** Only a human request can opt in. Never recover this from conversation text. */
   nativeVideoFor?: string
+  /** File identities at Send, separate from optional full-timeline checkpoints. */
+  nativeSources?: import('./video-timeline').NativeSource[]
   /** Approved files for the full timeline, held for this turn only. */
   nativeTimeline?: string[]
   /** For those files: where each came from in the chat and any resume start the person sent. In memory only, never persisted. */

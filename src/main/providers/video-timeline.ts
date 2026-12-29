@@ -61,7 +61,7 @@ export function clipIdentity(file: string): string | undefined {
     fd = fs.openSync(file, 'r')
     const st = fs.fstatSync(fd, { bigint: true })
     const size = Number(st.size)
-    if (!st.isFile() || !Number.isSafeInteger(size)) return
+    if (!st.isFile() || !Number.isSafeInteger(size) || size <= 0) return
     const digest = createHash('sha256').update(JSON.stringify([fileKey(file), size, ...[st.dev, st.ino, st.birthtimeNs, st.mtimeNs, st.ctimeNs].map(String)]))
     const bytes = Buffer.allocUnsafe(Math.min(size, 4096))
     if (bytes.length) {
@@ -79,6 +79,27 @@ export function clipIdentity(file: string): string | undefined {
   } finally {
     if (fd !== undefined) try { fs.closeSync(fd) } catch { /* a failed media read is handled above */ }
   }
+}
+
+/** These stamps live only on the human turn. Quick reviews and files beyond the
+ * checkpoint limit require the same fresh approval as indexed timeline clips. */
+export interface NativeSource { path: string; id: string }
+
+export function bindVideoSources(files: readonly { path: string }[]): NativeSource[] | undefined {
+  const sources: NativeSource[] = []
+  for (const file of new Set(files.map(f => f.path))) {
+    const id = nativeClip(file) && clipIdentity(file)
+    if (!id) return
+    sources.push({ path: file, id })
+  }
+  return sources.length ? sources : undefined
+}
+
+export function videoSourcesCurrent(sources: NativeSource[] | undefined, timeline?: string[]): boolean {
+  if (!sources?.length) return false
+  const approved = new Set(sources.map(s => s.path))
+  if (timeline?.some(file => !approved.has(file))) return false
+  return sources.every(s => !!s.id && nativeClip(s.path) && clipIdentity(s.path) === s.id)
 }
 
 function field(name: 'source_ref' | 'next_cursor', parts: readonly Block[], structured: unknown): string | undefined {
@@ -284,14 +305,14 @@ export class NativeTimeline {
   private readonly files = new Map<string, Clip>()
   // A known quick-review ref is reserved too. It can never fall through to full review.
   private readonly refs = new Map<string, Clip | undefined>()
-  private readonly unbound = new Set<Clip | undefined>()
+  private invalid = false
   private readonly approved = new Map<string, string>()
   private pages = 0
   private recent?: Clip
   private stopped?: ReviewProgress['reason']
 
   liveSnapshot(): ReviewProgress | undefined {
-    if (!this.recent) return
+    if (!this.recent || this.changed()) return
     for (const c of this.files.values()) {
       packAdjacent(c.pictures)
       packAdjacent(c.audio)
@@ -303,16 +324,30 @@ export class NativeTimeline {
 
   activity(): ReviewActivity | undefined {
     const c = this.recent
-    if (!c) return
+    if (!c || this.invalid) return
     return { clip: c.n, total: this.files.size, pages: c.pages,
       picture: c.frameAt, sound: c.audioEnd, silent: c.facts?.hasAudio === false && !c.sound || undefined,
       shortened: c.shortened || c.unknown || undefined }
   }
 
-  /** Recheck the original selection after async probing, including interrupted preparation. */
-  changed(): boolean {
-    for (const [file,id] of this.approved) if (clipIdentity(file) !== id) return true
-    return false
+  /** Bind quick clips too. Steering can extend the selection but cannot replace a source. */
+  bind(sources: readonly NativeSource[]): void {
+    for (const { path, id } of sources) {
+      const prior = this.approved.get(path)
+      if (prior && prior !== id) this.invalid = true
+      else this.approved.set(path, id)
+    }
+  }
+
+  /** Losing the approved version invalidates the whole receipt, even if the file is put back. */
+  changed(requested?: string): boolean {
+    if (this.invalid) return true
+    if (requested && ![...this.approved.keys()].some(file => fileKey(file) === fileKey(requested))) this.invalid = true
+    for (const [file, id] of this.approved) {
+      if (this.invalid) break
+      if (clipIdentity(file) !== id) this.invalid = true
+    }
+    return this.invalid
   }
 
   /** `clips`: where each approved clip came from in the chat, and what the app's record already holds for it (in memory only). */
@@ -323,16 +358,16 @@ export class NativeTimeline {
       if (!nativeClip(file) || this.files.has(fileKey(file))) continue
       const meta = clips.find(c => fileKey(c.path) === fileKey(file))
       let source = clipSource(meta?.source)
-      if (source) this.approved.set(file, source.id)
+      if (source) this.bind([{ path: file, id: source.id }])
       let earlier = clipEarlier(meta?.earlier)
       let fresh = !earlier && (meta?.fresh === 'changed' || meta?.fresh === 'elsewhere' || meta?.fresh === 'again') ? meta.fresh : undefined
-      // A message can wait its turn before its review starts: the file is looked at again now. One that changed
-      // since the message was sent keeps no earlier record, and its checkpoint is linked to the file as it is now.
+      // Never attach an earlier checkpoint or approval to a replacement at the same path.
       const now = source ? clipIdentity(file) : undefined
       if (source && now !== source.id) {
         if (earlier) fresh = 'changed'
         earlier = undefined
-        source = now ? { ...source, id: now } : undefined
+        source = undefined
+        this.invalid = true
       }
       const clip: Clip = {
         n: this.files.size + 1, pages: 0, images: 0, sound: 0, stalled: 0, pending: new Map(), seen: new Set(), limits: new Map(), source, earlier, fresh,
@@ -369,9 +404,6 @@ export class NativeTimeline {
     const ref = field('source_ref', parts, structured)
     if (ref) {
       this.refs.set(ref, this.refs.has(ref) && this.refs.get(ref) !== clip ? undefined : clip)
-      if (clip) this.unbound.delete(clip)
-    } else if (typeof args?.path === 'string') {
-      this.unbound.add(clip)
     }
   }
 
@@ -389,13 +421,7 @@ export class NativeTimeline {
   view(args: Fields | undefined, parts: readonly Block[], structured: unknown, record: MediaRecord = mediaRecord(parts)): { stop?: string; advanced?: boolean } | undefined {
     if (!this.files.size || typeof args?.source_ref !== 'string' || !args.source_ref) return
     const ref = key(args.source_ref)
-    // Some SDKs omit the reference on metadata. Only associate a new ref when
-    // one source is outstanding. Never guess based on which file was opened last.
-    if (!this.refs.has(ref) && this.unbound.size === 1) {
-      const [only] = this.unbound
-      this.refs.set(ref, only)
-      this.unbound.clear()
-    }
+    // A previous turn can still have a reference. Only a metadata result can link it to a file.
     const clip = this.refs.get(ref)
     if (!clip) return
     noteRequest(clip, args)
@@ -471,6 +497,7 @@ export class NativeTimeline {
   }
 
   receipt(ended?: ReviewProgress['ended'], why?: string | null): { level: 'info' | 'warn'; text: string; review?: ReviewProgress } | undefined {
+    if (this.changed()) return { level: 'warn', text: 'The approved source could not be verified during review. No coverage was retained. Attach and approve the current file again.' }
     if (!this.files.size) return
     const review = this.progress(ended)
     if (review && ended === 'paused') review.reason = stopReason(why ?? '') ?? this.stopped
@@ -506,7 +533,7 @@ export class NativeTimeline {
       if (had) missing.push('counted with an earlier review of this file: ' + [had.picture ? 'picture labels through ' + seconds(had.picture) + 's' : '', had.sound ? 'sound labels through ' + seconds(had.sound) + 's' : '', had.pictureAfter || had.soundAfter ? 'additional timed sections after a gap' : ''].filter(Boolean).join(', '))
       const pictures = clip.unknown && !clip.images ? 'picture count unknown' :
         (clip.partialImages || clip.unknown ? 'at least ' : '') + clip.images + ' frames'
-      const audio = f?.hasAudio === false && !clip.sound ? 'no audio track' : clip.unknown && !clip.sound ? 'audio count unknown' :
+      const audio = f?.hasAudio === false ? (clip.sound ? 'audio returned for a source with no audio track, unresolved' : 'no audio track') : clip.unknown && !clip.sound ? 'audio count unknown' :
         (clip.partialSound || clip.unknown ? 'at least ' : '') + clip.sound + ' audio blocks'
       return (this.files.size > 1 ? 'Clip ' + (i + 1) + ' · ' : '') + pictures + ' · ' + audio +
         (missing.length ? ' · ' + missing.join(', ') : '')
@@ -520,6 +547,7 @@ export class NativeTimeline {
    * (src/shared/review-progress.ts). Clip numbers are this turn's selection order; nothing else identifies a file.
    */
   progress(ended: ReviewProgress['ended'] = 'done'): ReviewProgress | undefined {
+    if (this.changed()) return
     if (!this.files.size) return
     const all = [...this.files.values()]
     const clips = all.slice(0, REVIEW_CLIPS_MAX).map((clip, i) => {
@@ -575,7 +603,7 @@ export class NativeTimeline {
       // and for sound (or there is no track) from the start to the end of each, with what was carried in. Sound alone,
       // a shortened page, or a clip nothing came back for is never clear, whatever an earlier review holds.
       const whole = (x: StreamProgress, kind: 'picture' | 'sound'): boolean => reachesEnd(x.indexed ? 'presentation' : kind, x.covered ?? 0, x.end) && !x.gap && x.unconfirmedFrom === undefined
-      const clear = !!f && !nothing && !clip.unknown && !clip.shortened && whole(picture, 'picture') && (noTrack || whole(sound, 'sound')) &&
+      const clear = !!f && !nothing && !clip.unknown && !clip.shortened && whole(picture, 'picture') && (f.hasAudio === false ? noTrack : whole(sound, 'sound')) &&
         !(f.frames && clip.images < f.frames && !clip.earlier?.picture && !clip.earlier?.pictureAfter?.length && !clip.partialImages)
       return clipProgress({
         n: i + 1,

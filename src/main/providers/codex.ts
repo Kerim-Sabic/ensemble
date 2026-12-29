@@ -12,7 +12,7 @@ import { cleanEnv, clip, uid } from '../util'
 import { nativeSocial } from '../connectors'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 import type { TurnUsage } from '@shared/usage'
-import { NativeTimeline } from './video-timeline'
+import { NativeTimeline, videoSourcesCurrent } from './video-timeline'
 import { TaskReport } from './task-report'
 import { mediaRecord, shortenedReceipt, type MediaRecord } from './codex-media'
 
@@ -272,7 +272,8 @@ export class CodexRuntime implements AgentRuntime {
   private cutVideo(why: string): void {
     if (this.videoCut || !this.nativeVideo) return
     this.videoCut = why
-    this.emit({ type: 'notice', level: 'info', text: `Native video review paused for the rest of this reply: ${why}. The agent was asked to answer from what it has already seen.` })
+    if (this.timeline?.changed()) this.emit({ type: 'notice', level: 'warn', text: 'Native review stopped because the approved file changed or could not be verified. Disregard this review.' })
+    else this.emit({ type: 'notice', level: 'info', text: `Native video review paused for the rest of this reply: ${why}. The agent was asked to answer from what it has already seen.` })
     if (this.abort && !this.steering && !this.interrupted) {
       this.steering = true
       this.stopRun()
@@ -411,6 +412,14 @@ export class CodexRuntime implements AgentRuntime {
             const args = item.arguments as Record<string, unknown> | undefined
             if (kind) {
               if (completedVideo.has(id)) return
+              const requested = kind === 'metadata' && typeof args?.path === 'string' ? args.path : undefined
+              if (this.nativeVideo && timeline.changed(requested)) {
+                completedVideo.add(id)
+                if (open.has(id)) finish('The approved source could not be verified.', true)
+                this.cutVideo('the approved file changed or could not be verified during review')
+                last = ''
+                return
+              }
               begin(`mcp__${item.server}__video_understanding_${kind === 'view' ? 'video_view' : 'get_metadata'}`, videoToolInput(kind, args))
               if (phase !== 'completed') return
               const parts = item.result?.content || []
@@ -463,7 +472,7 @@ export class CodexRuntime implements AgentRuntime {
       let preparingVideo = false
       try {
         let allowed = !this.offlineCut && allowNativeVideo(this.o, input)
-        if (allowed && input.nativeTimeline?.length) {
+        if (allowed && input.nativeTimeline?.length && videoSourcesCurrent(input.nativeSources, input.nativeTimeline)) {
           preparingVideo = true
           const signal = this.abort.signal
           const timing = await timeline.prepare(input.nativeTimeline, signal, input.nativeClips)
@@ -473,7 +482,8 @@ export class CodexRuntime implements AgentRuntime {
         }
         // A different teammate can receive the offline direction during the local probe,
         // before the first client with video access has even been constructed.
-        if (allowed && timeline.changed()) {
+        if (allowed && input.nativeSources) timeline.bind(input.nativeSources)
+        if (allowed && (!videoSourcesCurrent(input.nativeSources, input.nativeTimeline) || timeline.changed())) {
           allowed = false
           this.videoCut = 'an approved file changed before review'
           this.emit({ type: 'notice', level: 'warn', text: 'A clip changed before review started. The video connector is off. Attach the current file and approve it again.' })
@@ -509,6 +519,13 @@ export class CodexRuntime implements AgentRuntime {
             break
           }
           const ev = next.value
+          // A stream may deliver a final answer despite being told to stop. Drop
+          // it if the source changed after the last observable media event.
+          if (this.nativeVideo && (ev.type === 'turn.completed' || ev.type === 'turn.started') && timeline.changed()) {
+            this.cutVideo('the approved file changed or could not be verified during review')
+            last = ''
+            break
+          }
           if (ev.type === 'thread.started') {
             this.threadId = ev.thread_id
             this.emit({ type: 'session', sessionId: ev.thread_id, model: this.o.model || this.o.defaultModel || undefined })
@@ -578,17 +595,25 @@ export class CodexRuntime implements AgentRuntime {
       }
       complete = false
       // The approval this turn started with stays for its own work when the person adds words; a cut ends it for the turn.
-      const keep = !this.offlineCut && (allowNativeVideo(this.o, input) || more.some(m => allowNativeVideo(this.o, m)))
+      const approvedTurns = [input, ...more].filter(m => allowNativeVideo(this.o, m))
+      const keep = !this.offlineCut && !this.videoCut && approvedTurns.length > 0
+      const nativeSources = keep && approvedTurns.every(m => m.nativeSources?.length)
+        ? approvedTurns.flatMap(m => m.nativeSources || []) : undefined
       const words = more.length ? [`${more.map((m) => m.text).join('\n\n')}\n\n(${more.every((m) => m.origin.kind === 'peer') ? 'This reached you' : 'The person sent this'} while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`] : []
+      let cutNotice = ''
       if (this.videoCut && !cutTold) {
         cutTold = true
-        words.push(`(Ensemble: native video review is off for the rest of this reply because ${this.videoCut}. Do not call video_view or get_metadata again now. Answer from the frames and sound you already received, and list the clips and times you did not inspect so the person can ask again later.)`)
+        cutNotice = `(Ensemble: native video review is off for the rest of this reply because ${this.videoCut}. Do not call video_view or get_metadata again now. Answer from the frames and sound you already received, and list the clips and times you did not inspect so the person can ask again later.)`
+        if (timeline.changed()) cutNotice = '(Ensemble: the approved file changed or could not be verified. Discard prior media observations. Do not open the media again, use online media tools or claim coverage. Ask for a new selection and approval.)'
+        words.push(cutNotice)
       }
       // If steered before runStreamed, the SDK has never seen this prompt or its images.
       // Include them exactly once. As soon as the SDK starts, resume normally instead.
       if (preparingVideo) words.unshift(this.offlineCut ? opening + (input.localText ?? input.text) : text)
       input = {
-        nativeVideoFor: keep && !this.videoCut ? this.o.account.id : undefined,
+        nativeVideoFor: keep ? this.o.account.id : undefined,
+        nativeSources,
+        localText: [preparingVideo ? opening + (input.localText ?? input.text) : '', ...more.map(m => m.localText ?? m.text), cutNotice].filter(Boolean).join('\n\n'),
         nativeTimeline: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeTimeline || []),
         nativeClips: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeClips || []),
         text: words.join('\n\n'),

@@ -246,9 +246,8 @@ export default async function stress189(c: Ctx): Promise<void> {
     const waiting = new NativeTimeline(async () => FACTS)
     const stale = { item: row.id, index: 1, id: '0'.repeat(32) }
     const lateNote = await waiting.prepare([takes[1]], signal, [{ path: takes[1], source: stale, earlier: { picture: 20, sound: 20 } }])
-    const late = waiting.progress()!.clips[0]
-    check('a file that changed between sending and starting keeps no record, and its checkpoint is linked to the file as it is now',
-      late.picture.carried === undefined && late.source?.id === clipIdentity(takes[1]) && /has changed since an earlier review/.test(lateNote) && !/restart at/.test(lateNote))
+    check('a replacement while queued keeps no approval, checkpoint or resume hint',
+      waiting.changed() && !waiting.progress() && !waiting.receipt()?.review && !/restart at/.test(lateNote))
 
     // ───── restart times a window claims ─────
     play = (t, paths) => {
@@ -476,7 +475,7 @@ export default async function stress189(c: Ctx): Promise<void> {
     CodexRuntime.clipTiming = async () => FACTS
     try {
       const rt = new Scripted({ account: { id: 'acct-astra', name: 'Astra', provider: 'chatgpt', model: 'gpt-6.3-astra' }, model: 'gpt-6.3-astra', permission: 'ask', host: { emit: (ev: RuntimeEvent) => events.push(ev) }, configDir: null, cwd: '.', executable: 'nonexistent-demo-only' })
-      await (rt as unknown as { run(i: TurnInput): Promise<void> }).run({ text: resumeWords(1), origin: { kind: 'human' }, nativeVideoFor: 'acct-astra', nativeTimeline: [takes[7]], nativeClips: [{ path: takes[7], earlier: { picture: 2.4, sound: 30 } }] } as TurnInput)
+      await (rt as unknown as { run(i: TurnInput): Promise<void> }).run({ text: resumeWords(1), origin: { kind: 'human' }, nativeVideoFor: 'acct-astra', nativeTimeline: [takes[7]], nativeSources: [{ path: takes[7], id: clipIdentity(takes[7])! }], nativeClips: [{ path: takes[7], earlier: { picture: 2.4, sound: 30 } }] } as TurnInput)
     } finally {
       CodexRuntime.clipTiming = timing
     }

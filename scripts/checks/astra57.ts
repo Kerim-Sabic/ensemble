@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { audioTailEnd, findTool, probeTimeline, TAIL_PACKETS, TAIL_SECONDS, timelineFacts } from '../../src/main/film-scan'
-import { NativeTimeline, timelineBudget } from '../../src/main/providers/video-timeline'
+import { clipIdentity, NativeTimeline, timelineBudget } from '../../src/main/providers/video-timeline'
+import { resumePlan } from '../../src/shared/review-progress'
 import { describeTool } from '../../src/shared/tools'
 import { allowNativeVideo, codexConfig, CodexRuntime, threadOptions } from '../../src/main/providers/codex'
 import type { RuntimeOptions, RuntimeEvent, TurnInput } from '../../src/main/providers/types'
@@ -13,7 +14,12 @@ import type { Ctx } from './ctx'
 
 export default async function astra57(c: Ctx): Promise<void> {
   const { check, same } = c
-  const clip = { kind: 'file' as const, path: 'harbor.mp4', name: 'harbor.mp4', nativeVideoFor: 'one' }
+  const dir = fs.mkdtempSync(path.join(c.dataDir, 'astra57-'))
+  const clip = { kind: 'file' as const, path: path.join(dir, 'harbor.mp4'), name: 'harbor.mp4', nativeVideoFor: 'one' }
+  fs.writeFileSync(clip.path, 'Synthetic harbor clip')
+  const id = clipIdentity(clip.path)
+  if (!id) throw new Error('Missing test clip identity')
+  const nativeSources = [{ path: clip.path, id }]
   const other = { kind: 'file' as const, path: 'private.webm', name: 'private.webm' }
   const note = videoContext([clip, other], 'Check cuts', 'one')
   const full = { ...clip, nativeTimeline: true }
@@ -31,7 +37,7 @@ export default async function astra57(c: Ctx): Promise<void> {
     { codec_type: 'video', duration: '93.266667', avg_frame_rate: '30/1', nb_frames: '2798' },
     { codec_type: 'audio', duration: '93.387800' },
   ] }))
-  check('the planner preserves the final audio tail', facts?.videoEnd === 93.267 && facts.audioEnd === 93.388 && facts.frames === 2798 && facts.fps === 30)
+  check('the planner preserves the final audio tail', facts?.videoEnd === 93.266667 && facts.audioEnd === 93.3878 && facts.frames === 2798 && facts.fps === 30)
   check('a full review gets enough room for a 12-frame service and remains bounded', !!facts && timelineBudget(facts) >= 238 &&
     timelineBudget({ ...facts, frames: 99999999 }) === 2048 && !timelineFacts('bad input'))
   // ---- t182: where playable sound ends, from the last audio packets, not a header that counts AAC priming ----
@@ -55,7 +61,7 @@ export default async function astra57(c: Ctx): Promise<void> {
   same('the reported clip: sound ends at its last packet (59.86 s), the plan runs to the picture end (59.9 s), not 59.974 s',
     [measured, fixed?.audioEnd, fixed?.duration, fixed?.videoEnd, fixed?.frames], [59.859592, 59.859592, 59.9, 59.9, 1797])
   check('priming is not subtracted again: the packet times already place it before 0', measured !== undefined && Math.abs(measured - 2639808 / 44100) < 1e-6 && Math.abs(measured - (59.974286 - 5058 / 44100)) < 1e-5)
-  same('without a tail read the header stands, as before', [timelineFacts(userHeader)?.audioEnd, timelineFacts(userHeader)?.duration], [59.974, 59.974])
+  same('without a tail read the header keeps its full precision', [timelineFacts(userHeader)?.audioEnd, timelineFacts(userHeader)?.duration], [59.974286, 59.974286])
   const legit = audioTailEnd(aac(seek, 2642818, 2048), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
   same('a track whose packets really run to 59.974286 s keeps its trailing sound', [legit, timelineFacts(userHeader, legit)?.audioEnd, timelineFacts(userHeader, legit)?.duration], [59.974286, 59.974286, 59.974286])
   const synthHeader = JSON.stringify({ format: { duration: '3.000000' }, streams: [
@@ -73,6 +79,16 @@ export default async function astra57(c: Ctx): Promise<void> {
     audioTailEnd(padded(512), { from: 0, header: 4 }),
     audioTailEnd(padded(1025, '48000'), { from: 0, header: 4 }),
   ], [4, 4.010667, undefined, undefined])
+  const mixedTail = (last: object) => audioTailEnd(JSON.stringify({
+    streams: [{ time_base: '1/48000', sample_rate: '48000' }],
+    packets: [{ pts: 46080, duration: 1024 }, last],
+  }), { from: 0, header: 1 })
+  const unplaced = mixedTail({ pts: 47104, duration: 'N/A' })
+  same('an unreadable packet must not make the preceding packet look like the verified end', [
+    unplaced, mixedTail({ pts: 47104, duration: 0 }), mixedTail({ pts: 'N/A', duration: 1024 }),
+    mixedTail({ pts: 47104, duration: 1024, side_data_list: [{ discard_padding: 128 }] }),
+    timelineFacts(JSON.stringify({ streams: [{ codec_type: 'video', duration: 1 }, { codec_type: 'audio', duration: 1 }] }), unplaced)?.audioEnd,
+  ], [undefined, undefined, undefined, 1, 1])
   same('normal AAC whose header is already right is unchanged (ffmpeg-made, 132300 samples)', [normal, timelineFacts(synthHeader, normal)?.audioEnd, timelineFacts(synthHeader, normal)?.duration], [3, 3, 3])
   const gone = audioTailEnd(aac(seek, 2580000, 2048), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
   same('a genuinely missing tail (last packet at 58.55 s) is the end that is real', [gone, timelineFacts(userHeader, gone)?.audioEnd, timelineFacts(userHeader, gone)?.duration], [58.549841, 58.549841, 59.9])
@@ -114,11 +130,28 @@ export default async function astra57(c: Ctx): Promise<void> {
   const signal = new AbortController().signal
   const timeline = new NativeTimeline(async () => facts)
   const plan = await timeline.prepare([clip.path], signal)
-  check('probe contributes only timing facts in the approved order', plan.includes('90 to 93.388') && !plan.includes(clip.path))
+  check('probe contributes only timing facts in the approved order', plan.includes('90 to 93.3878') && !plan.includes(clip.path))
   timeline.metadata({ path: clip.path }, [], { source_ref: 'private-reference' })
   const page = { source_ref: 'private-reference', start: 0, end: 30, fps: 30, modalities: ['frames', 'audio'] }
   const frame = { type: 'image', data: 'private-pixels' }
   const sound = { type: 'audio', data: 'private-sound' }
+  const precise = (fallback: boolean) => timelineFacts(JSON.stringify({ format: { duration: '1.000023' }, streams: [
+    { codec_type: 'video', start_time: 0, duration: 1, avg_frame_rate: '1/1', r_frame_rate: '1/1', nb_frames: 1 },
+    { codec_type: 'audio', start_time: 0.25, duration: fallback ? undefined : '0.750023' },
+  ] }), unplaced)
+  for (const fallback of [false, true]) {
+    const tail = new NativeTimeline(async () => precise(fallback))
+    await tail.prepare([clip.path], signal)
+    tail.metadata({ path: clip.path }, [], { source_ref: page.source_ref })
+    tail.view({ ...page, end: 1, fps: 1 }, [
+      { type: 'text', text: 'Frame at 0 seconds.' }, frame,
+      { type: 'text', text: 'Audio [0.25s, 1s]' }, sound,
+    ], {})
+    const row = tail.receipt()!.review!.clips[0]
+    same('a 23 microsecond audio tail stays open with ' + (fallback ? 'format fallback' : 'stream start and duration'),
+      [row.state, row.picture.gap, row.sound.start, row.sound.end, row.sound.gap, resumePlan(row).needed],
+      ['open', undefined, 0.25, 1.000023, [1, 1.000023], true])
+  }
   check('both native modes request matching sound and pictures before making sync claims',
     [note, guidance].every(s => s.includes('["frames","audio"]') && s.includes('overlapping interval')))
   const sync = new NativeTimeline(async () => ({ duration: 59.974, videoEnd: 59.9, audioEnd: 59.974, frames: 1797, fps: 30, hasAudio: true }))
@@ -149,7 +182,7 @@ export default async function astra57(c: Ctx): Promise<void> {
   check('a partial page names the unfinished window, without revealing a cursor or claiming a playback time',
     !!warning?.text.includes('more pages pending for 0–30s') && !/private-|first|last watched/.test(warning.text))
   timeline.view({ ...page, cursor: 'first' }, [frame], {})
-  for (const start of [0, 60, 90]) timeline.view({ ...page, modalities: ['audio'], start, end: Math.min(start + 30, 93.388) }, [sound], {})
+  for (const start of [0, 60, 90]) timeline.view({ ...page, modalities: ['audio'], start, end: Math.min(start + 30, 93.3878) }, [sound], {})
   const gap = timeline.receipt()?.text || ''
   check('a missing middle audio window is visible even with later sound', gap.includes('audio gap 30–60s') && !/private-|more pages pending/.test(gap))
   const extraPlan = await timeline.prepare([clip.path, 'steered-new.webm'], signal)
@@ -241,7 +274,7 @@ export default async function astra57(c: Ctx): Promise<void> {
     runtime.dispose()
     same('video: connector is disabled by default', codexConfig({}).apps, { connector_openai_video_tool: { enabled: false } })
     same('video: approval respects a disabled connector in user settings', codexConfig({}, true).apps, undefined)
-    const human: TurnInput = { text: 'Check timing', nativeVideoFor: a.id, origin: { kind: 'human' } }
+    const human: TurnInput = { text: 'Check timing', nativeVideoFor: a.id, nativeSources, origin: { kind: 'human' } }
     check('video: disallow a peer, failover and automated checks', !allowNativeVideo(options, { ...human, origin: { kind: 'peer', name: 'Demo' } })
       && !allowNativeVideo(options, { ...human, nativeVideoFor: 'elsewhere' }) && !allowNativeVideo({ ...options, jsonOnly: true }, human))
 
@@ -254,7 +287,7 @@ export default async function astra57(c: Ctx): Promise<void> {
       requests.push(enabled)
       const item = { type: 'mcp_tool_call', server: 'codex_apps', status: 'completed', arguments: { source_ref: 'secret-ref' } }
       return { runStreamed: async () => ({ events: [
-        { type: 'item.completed', item: { ...item, id: 'details', tool: 'video_understanding_get_metadata', result: { content: [{ type: 'text', text: 'secret-ref' }] } } },
+        { type: 'item.completed', item: { ...item, id: 'details', tool: 'video_understanding_get_metadata', arguments: { path: clip.path }, result: { content: [{ type: 'text', text: 'secret-ref' }] } } },
         { type: 'item.completed', item: { ...item, id: 'clip', tool: 'video_understanding_video_view', result: { content: [{ type: 'image', data: 'raw-bytes' }] } } },
         { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } },
       ] }) } as unknown as ReturnType<CodexRuntime['makeThread']>
@@ -283,9 +316,11 @@ export default async function astra57(c: Ctx): Promise<void> {
     same('full review scope travels alongside human approval', inputs[0]?.nativeTimeline, [clip.path])
     check('the native request reaches the selected provider', delivered[0]?.text.includes('get_metadata') && delivered[0].text.includes('Check timing') && inputs[0].run?.model === model && delivered[0].nativeVideoFor === a.id)
     same('the selected runtime receives the approved timeline paths', delivered[0]?.nativeTimeline, [clip.path])
+    same('full review binds the sent bytes to this message', delivered[0]?.nativeSources, nativeSources)
     check('transferable message text cannot advertise old video permissions', !inputs[0].text.includes('get_metadata'))
     hub.send({ chatId: chat.id, text: 'Review offline', mode: 'direct', to: a.id, attachments: [{ ...full, nativeVideoFor: a.id }] })
-    check('neither history nor offline prompts retain the full review grant', !inputs[1]?.nativeTimeline && !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeTimeline)))
+    check('neither history nor offline prompts retain the full review grant', !inputs[1]?.nativeTimeline && !inputs[1]?.nativeSources?.length &&
+      !delivered[1]?.nativeSources?.length && !s.items.some(i => i.kind === 'user' && (i.attachments?.some(f => f.nativeTimeline) || JSON.stringify(i).includes(id))))
     check('offline requests cannot arm the connector even if a checkbox was selected', !inputs[1]?.nativeVideoFor && !delivered[1]?.nativeVideoFor && !delivered[1]?.nativeTimeline && delivered[1]?.text.includes('Do not upload any clips'))
     check('a transcript retry cannot inherit review approval', !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeVideoFor)))
     check('video review guidance reaches the provider', delivered[0]?.text.includes('Rank fixes') && delivered[0]?.text.includes('timestamps'))

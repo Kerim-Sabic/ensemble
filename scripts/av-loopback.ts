@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import fs from 'node:fs'
+import { clipIdentity } from '../src/main/providers/video-timeline'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -23,6 +24,7 @@ const binary = path.resolve(packed ? 'dist/win-unpacked/resources/app.asar.unpac
 assert.ok(fs.existsSync(binary), 'Run this check on Windows x64 with the bundled Codex installed')
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-av-'))
 const file = path.join(root, 'synthetic.mp4') // An identifier only. The test tools generate all media.
+fs.writeFileSync(file, 'Local mock for the loopback transport')
 const ref = 'fixture-private-source'
 const count = 6
 const size = 12
@@ -228,7 +230,7 @@ try {
       if (e.type === 'turn-end') finish()
     } } })
   try {
-    runtime.send({ origin: { kind: 'human' }, nativeVideoFor: 'local', nativeTimeline: [file], text: 'Local transport check' })
+    runtime.send({ origin: { kind: 'human' }, nativeVideoFor: 'local', nativeTimeline: [file], nativeSources: [{ path: file, id: clipIdentity(file)! }], text: 'Local transport check' })
     await done
   } finally {
     clearTimeout(timer!)

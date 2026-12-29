@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { discoverModels } from '../../src/main/providers/codex-probe'
 import { threadOptions } from '../../src/main/providers/codex'
+import { clipIdentity } from '../../src/main/providers/video-timeline'
 import type { RuntimeOptions } from '../../src/main/providers/types'
 import type { RunSpec, Pending } from '../../src/main/session'
 import { modelForTier, newestAstra } from '../../src/shared/budget'
@@ -71,6 +72,10 @@ export default async function astra63(c: Ctx) {
     check('delegation-only provider effort is refused', !named(id,'ultra'))
     hub.setUltra(chat.id, true)
     const dir = await mkdtemp(path.join(dataDir, 'sdk-'))
+    const file = path.join(dir, 'demo.mp4')
+    await writeFile(file, 'Synthetic Astra quick review')
+    const identity = clipIdentity(file)
+    if (!identity) throw new Error('Missing quick review fixture')
     await writeFile(path.join(dir, 'exec'), "process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({type:'fixture',args:process.argv.slice(2)})))")
     const auto = options()
     same('Max picks maximum Astra reasoning', [auto.model,auto.effort], [id,'max'])
@@ -79,10 +84,12 @@ export default async function astra63(c: Ctx) {
     try {
       s.enqueue = p => { inputs.push(p) }
       hub.send({ chatId: chat.id, to: a.id, text: 'Review this clip', mode: 'direct', attachments: [
-        { kind: 'file', name: 'demo.mp4', path: 'demo.mp4', nativeVideoFor: a.id, nativeVideoModel: id },
+        { kind: 'file', name: 'demo.mp4', path: file, nativeVideoFor: a.id, nativeVideoModel: id },
       ] })
     } finally { s.enqueue = enqueue }
     const video = options(inputs[0]?.run)
+    same('a quick review carries the approved file identity without selecting a full timeline',
+      [inputs[0]?.nativeSources, inputs[0]?.nativeTimeline], [[{ path: file, id: identity }], undefined])
     same('Max video retains selected model and effort', [inputs[0]?.run?.review,video.model,video.effort], [true,id,'max'])
     hub.updateAccount(a.id, { model: id, effort: 'persistent' })
     const long = options()

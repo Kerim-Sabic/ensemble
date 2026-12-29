@@ -187,7 +187,7 @@ export const CATALOG: CatalogEntry[] = [
     id: 'gemini-review', name: 'Gemini media review', slug: 'gemini_review', group: 'Media', access: 'review',
     blurb: 'Review public YouTube links, direct media links and attached files with sound. Your chat gets timestamped notes. Google API charges may apply.',
     fields: [{ key: 'key', label: 'Gemini API key', secret: true, link: 'https://aistudio.google.com/apikey',
-      help: 'Separate from a Gemini sign-in. Only media you select for a message goes to Google. Connecting checks model access without starting a review.' }],
+      help: 'Separate from a Gemini sign-in. Google receives the selected media and any review question or time ranges you add. Connecting checks model access without starting a review.' }],
     spec: { kind: 'http', url: BUILT_INS['gemini-review'], env: { GEMINI_API_KEY: '{{key}}' } },
     docs: 'https://ai.google.dev/gemini-api/docs/video-understanding',
   },

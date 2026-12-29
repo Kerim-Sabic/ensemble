@@ -201,7 +201,7 @@ export function readProbe(json: string): Probe | null {
   const w = num(v?.width) || 0
   const h = num(v?.height) || 0
   const duration = num(o.format?.duration) ?? num(v?.duration) ?? num(a?.duration) ?? 0
-  return { duration: round(duration), width: quarter ? h : w, height: quarter ? w : h, fps: rate(v?.avg_frame_rate) || rate(v?.r_frame_rate), hasAudio: !!a, hasVideo: !!v, rotation }
+  return { duration: micros(duration), width: quarter ? h : w, height: quarter ? w : h, fps: rate(v?.avg_frame_rate) || rate(v?.r_frame_rate), hasAudio: !!a, hasVideo: !!v, rotation }
 }
 
 export interface TimelineFacts extends ClipTiming {
@@ -257,7 +257,7 @@ export function timelineFacts(json: string, audioTail?: number): TimelineFacts |
   const audio = streams.find(s => s.codec_type === 'audio')
   const end = (s?: Record<string, unknown>) => {
     const duration = num(s?.duration)
-    return duration && duration > 0 ? round(duration + (num(s?.start_time) ?? 0)) : undefined
+    return duration && duration > 0 ? micros(duration + (num(s?.start_time) ?? 0)) : undefined
   }
   const frames = num(video?.nb_frames)
   const start = (s?: Record<string, unknown>) => {
@@ -312,6 +312,7 @@ export function audioTailEnd(json: string, o: { from: number; header?: number; m
   } catch {
     return
   }
+  if (!parsed || !Array.isArray(parsed.streams)) return
   const tb = /^(\d+)\/(\d+)$/.exec(String(parsed.streams?.[0]?.time_base ?? ''))
   if (!tb || !Number(tb[1]) || !Number(tb[2])) return
   const unit = Number(tb[1]) / Number(tb[2])
@@ -320,9 +321,13 @@ export function audioTailEnd(json: string, o: { from: number; header?: number; m
   if (!packets.length || packets.length >= (o.max ?? TAIL_PACKETS)) return
   let last: number | undefined
   for (const p of packets) {
+    if (!p || typeof p !== 'object') return
     const pts = num(p.pts)
     const duration = num(p.duration)
-    if (pts === undefined || duration === undefined || duration < 0 || !Number.isSafeInteger(pts) || !Number.isSafeInteger(duration)) continue
+    // An unplaceable packet could be the real tail. Keep the header and its
+    // unconfirmed interval instead of shortening the track to the previous packet.
+    if (pts === undefined || duration === undefined || duration <= 0 || !Number.isSafeInteger(pts) ||
+      !Number.isSafeInteger(duration) || !Number.isSafeInteger(pts + duration)) return
     // End padding is measured in samples, even when the container clock is different.
     let end = (pts + duration) * unit
     const side = p.side_data_list

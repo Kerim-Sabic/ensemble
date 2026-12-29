@@ -122,6 +122,8 @@ export default async function resume176(c: Ctx): Promise<void> {
   same('an old notice with no checkpoint, or a wrong version, reads as none', [reviewProgress(undefined), reviewProgress({ v: 2, clips: [] }), reviewProgress('Native video returned media.')], [undefined, undefined, undefined])
 
   // ---- the runtime keeps the checkpoint through Stop and through being let go ----
+  const demoTake = path.join(c.work, 'resume176-synthetic.mp4')
+  fs.writeFileSync(demoTake, 'Local mock for the scripted runtime')
   const runtime = (scripts: ((signal: AbortSignal) => AsyncIterable<Ev>)[]) => {
     const events: RuntimeEvent[] = []
     const Base = CodexRuntime as unknown as new (o: unknown) => CodexRuntime
@@ -132,13 +134,13 @@ export default async function resume176(c: Ctx): Promise<void> {
     }
     const rt = new Fixture({ account: { id: 'acct-astra', name: 'Astra', provider: 'chatgpt', model: 'gpt-6.3-astra' }, model: 'gpt-6.3-astra', permission: 'ask',
       host: { emit: (e: RuntimeEvent) => events.push(e) }, configDir: null, cwd: '.', executable: 'nonexistent-demo-only' })
-    const run = (): Promise<void> => (rt as unknown as { run(i: TurnInput): Promise<void> }).run({ text: 'Review the clips in full', origin: { kind: 'human' }, nativeVideoFor: 'acct-astra', nativeTimeline: ['C:\\demo\\northwind\\no-such-take.mp4'] } as TurnInput)
+    const run = (): Promise<void> => (rt as unknown as { run(i: TurnInput): Promise<void> }).run({ text: 'Review the clips in full', origin: { kind: 'human' }, nativeVideoFor: 'acct-astra', nativeTimeline: [demoTake], nativeSources: [{ path: demoTake, id: clipIdentity(demoTake)! }] } as TurnInput)
     return { rt, run, events }
   }
   const call = (id: string, tool: string, args: Record<string, unknown>, content: object[]): Ev =>
     ({ type: 'item.completed', item: { id, type: 'mcp_tool_call', server: 'codex_apps', tool, status: 'completed', arguments: args, result: { content } } })
   const steps: Ev[] = [
-    call('m', 'video_understanding.get_metadata', { path: 'C:\\demo\\northwind\\no-such-take.mp4' }, [{ type: 'text', text: JSON.stringify({ source_ref: 'private-ref-run' }) }]),
+    call('m', 'video_understanding.get_metadata', { path: demoTake }, [{ type: 'text', text: JSON.stringify({ source_ref: 'private-ref-run' }) }]),
     call('v1', 'video_understanding.video_view', { source_ref: 'private-ref-run', start: 0, end: 30, fps: 30, modalities: ['frames', 'audio'] }, [{ type: 'text', text: JSON.stringify({ next_cursor: 'cursor-run' }) }, ...labelled(0, 12), ...block(0)]),
   ]
   let hold: () => void = () => {}
@@ -209,7 +211,7 @@ export default async function resume176(c: Ctx): Promise<void> {
 
   // ---- a failed call delivers nothing, whatever its result holds ----
   const failing = runtime([async function* () {
-    yield call('m', 'video_understanding.get_metadata', { path: 'C:\\demo\\northwind\\no-such-take.mp4' }, [{ type: 'text', text: JSON.stringify({ source_ref: 'private-ref-f' }) }])
+    yield call('m', 'video_understanding.get_metadata', { path: demoTake }, [{ type: 'text', text: JSON.stringify({ source_ref: 'private-ref-f' }) }])
     yield { type: 'item.completed', item: { id: 'bad', type: 'mcp_tool_call', server: 'codex_apps', tool: 'video_understanding.video_view', status: 'failed', error: { message: 'Upstream failed' },
       arguments: { source_ref: 'private-ref-f', start: 0, end: 30, fps: 30, modalities: ['frames', 'audio'] },
       result: { content: [{ type: 'text', text: JSON.stringify({ next_cursor: 'cursor-f' }) }, ...labelled(0, 12), ...block(0)], structured_content: { next_cursor: 'cursor-f' } } } }
