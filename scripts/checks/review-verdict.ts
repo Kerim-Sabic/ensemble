@@ -81,9 +81,9 @@ function rows(report: string, o: Staged = {}): TraceRecord[] {
 }
 const staged = (report: string, o: Staged = {}): Evidence => evidenceOf(rows(report, o), 100, 900, nameOf, undefined, { reviews: o.reviews })
 
-/** The two places in hub.ts that act on a review: the proof of a reply (proofOf) and the credit a skill gets. */
+/** Evidence-level candidates only. The Hub also checks task ownership and the live version. */
 const confirmed = (e: Evidence): boolean => !e.uncertain.length && !e.passed.length && !!e.reviewed.filter((x) => !x.earlier).at(-1)?.ok
-const credited = (e: Evidence): boolean => !e.uncertain.length && e.reviewed.some((x) => x.ok && !x.earlier)
+const hasApproval = (e: Evidence): boolean => !e.uncertain.length && e.reviewed.some((x) => x.ok && !x.earlier)
 const stands = (e: Evidence): string => e.reviewed.map((r) => `${r.standing}:${r.ok}`).join('|')
 
 export default async function reviewVerdicts(c: Ctx): Promise<void> {
@@ -172,7 +172,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   const old = CASES.map(([, report]) => titled(report))
   same('under a title that only reads like a review, all twelve are listed and none is an approval',
     old.map((e) => e.reviewed.map((r) => `${r.by}:${r.ok}:${r.standing}:${!!r.unnamed}:${r.task ?? '-'}`).join('|')), CASES.map(() => 'Rev:false:unverified:true:-'))
-  same('none of them proves a reply or earns a skill its credit', old.map((e) => [confirmed(e), credited(e)]), CASES.map(() => [false, false]))
+  same('none of them proves a reply or earns a skill its credit', old.map((e) => [confirmed(e), hasApproval(e)]), CASES.map(() => [false, false]))
   check('each row says what the report said, never "Outcome: done"', old.every((e) => e.reviewed[0].verdict.startsWith('No verdict') && !/outcome/i.test(e.reviewed[0].verdict)) && old[0].reviewed[0].findings === 'Reject this cut. The soundtrack is silent. Do not publish.' && old[0].reviewed[0].verdict === 'No verdict. Reject this cut. The soundtrack is silent. Do not publish.', JSON.stringify(old[0].reviewed))
   same('a gap such a report names is still counted against the work', old[1].uncertain, [{ what: "Rev's review named a gap", detail: 'the audio is missing' }])
   same('none of them is named as a review in the summary', old.map(evidenceLine).filter((l) => /accepted|reviewed|changes requested/.test(l)), [])
@@ -181,12 +181,12 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   same('handed out as a review, a report without the verdict line settles nothing, whatever it says',
     silent.map((e) => e.reviewed.map((r) => `${r.task}:${r.by}:${r.standing}:${r.ok}:${r.label}`).join('|')), CASES.map(() => 't1:Rev:unverified:false:No verdict'))
   check('and that is said under "Not verified", in the reviewer\'s own words', silent.every((e) => e.uncertain.some((u) => u.what === "Rev's review gave no verdict")) && silent[0].uncertain[0].detail === 'Reject this cut. The soundtrack is silent. Do not publish.' && doubtsOf(silent[0])[0].text === "Rev's review gave no verdict: Reject this cut. The soundtrack is silent. Do not publish", JSON.stringify(silent[0].uncertain))
-  same('so none of the twelve proves anything that way either', silent.map((e) => [confirmed(e), credited(e)]), CASES.map(() => [false, false]))
+  same('so none of the twelve proves anything that way either', silent.map((e) => [confirmed(e), hasApproval(e)]), CASES.map(() => [false, false]))
 
   const lined = (report: string, accepts: boolean): string => report.replace('Outcome: done\n', `Outcome: done\nVerdict: ${accepts ? 'accept' : 'needs changes'}\n`)
   const now = CASES.map(([, report, accepts]) => staged(lined(report, accepts)))
   same('with the verdict line, each of the twelve stands as its reviewer decided', now.map(stands), CASES.map(([, , accepts]) => (accepts ? 'accepted:true' : 'needs changes:false')))
-  same('only the two acceptances prove the reply or earn a skill its credit', now.map((e) => [confirmed(e), credited(e)]), CASES.map(([, , accepts]) => [accepts, accepts]))
+  same('only the two acceptances prove the reply or earn a skill its credit', now.map((e) => [confirmed(e), hasApproval(e)]), CASES.map(([, , accepts]) => [accepts, accepts]))
   same('a rejection is said first, an acceptance by name', now.map(evidenceLine), CASES.map(([, , accepts]) => (accepts ? 'accepted by Rev' : 'changes requested by Rev')))
   same('a rejection is a fact against the work, in red', factsOf(now[0]), [{ tone: 'bad', text: 'changes requested by Rev' }])
   same('what the reviewer objected to reaches the doubts whole, with whose review it was',
@@ -197,7 +197,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
 
   // The four rows of the first report: approved, rejected, "One gap", and an ordinary build task.
   const build = titled('Outcome: done\nImplemented the verification email and its template.', 'Implement the verification email')
-  check('an ordinary build task whose title reads like a review approves nothing', build.reviewed.length === 1 && build.reviewed.every((r) => !r.ok && r.unnamed) && !confirmed(build) && !credited(build) && !/accepted/.test(evidenceLine(build)), JSON.stringify(build.reviewed))
+  check('an ordinary build task whose title reads like a review approves nothing', build.reviewed.length === 1 && build.reviewed.every((r) => !r.ok && r.unnamed) && !confirmed(build) && !hasApproval(build) && !/accepted/.test(evidenceLine(build)), JSON.stringify(build.reviewed))
   same('a task that is no review is not listed as one', titled(CASES[0][1], 'Cut the trailer').reviewed, [])
 
   // ----- finished is not accepted -----
@@ -205,7 +205,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   const REJECT = 'Outcome: done\nVerdict: needs changes\nThe last bell is missing.'
   const failedReview = staged('Only the first cue was checked.\nOutcome: partial\nVerdict: accept', { status: 'failed' })
   check('a review that did not finish concluded nothing, even with "Verdict: accept" in its report',
-    stands(failedReview) === 'unverified:false' && failedReview.reviewed[0].label === 'Did not finish' && failedReview.reviewed[0].why === 'The review did not finish.' && failedReview.uncertain.some((u) => u.what === '"Look at the final cut" did not finish (Rev)') && !confirmed(failedReview) && !credited(failedReview), JSON.stringify([failedReview.reviewed, failedReview.uncertain]))
+    stands(failedReview) === 'unverified:false' && failedReview.reviewed[0].label === 'Did not finish' && failedReview.reviewed[0].why === 'The review did not finish.' && failedReview.uncertain.some((u) => u.what === '"Look at the final cut" did not finish (Rev)') && !confirmed(failedReview) && !hasApproval(failedReview), JSON.stringify([failedReview.reviewed, failedReview.uncertain]))
   const cannot = staged('Outcome: done\nVerdict: unverified\nThe recording was unavailable.')
   same('"Verdict: unverified" is the reviewer saying it could not tell, in its words', [stands(cannot), cannot.reviewed[0].label, cannot.uncertain], ['unverified:false', 'Could not verify', [{ what: 'Rev could not verify the work', detail: 'The recording was unavailable.' }]])
   same('a reason given on the verdict line itself is what the review found', staged('Outcome: done\nVerdict: needs changes: the sound is missing').uncertain, [{ what: 'Rev asked for changes', detail: 'the sound is missing' }])
@@ -241,7 +241,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   ], Array(5).fill('not independent:false'))
   same('and the row says why', [own.reviewed[0].why, wrote.reviewed[0].why, fixed.reviewed[0].why, staged(ACCEPT, { hub: { independent: undefined } }).reviewed[0].why],
     ['Ada also has t0, which is under review.', 'Rev changed trailer.srt itself.', 'Rev changed trailer.srt itself.', 'Nothing on record shows that Rev did none of the work.'])
-  check('a self-review proves nothing', !confirmed(own) && !credited(own) && own.uncertain.some((u) => u.what === "Ada's review was not independent"))
+  check('a self-review proves nothing', !confirmed(own) && !hasApproval(own) && own.uncertain.some((u) => u.what === "Ada's review was not independent"))
 
   // ----- a review done again after a repair -----
   const again = (status: string, report?: string): TraceRecord[] => [
@@ -312,7 +312,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
 
   // ----- whose work a stretch of the record is the evidence of -----
   type Row = Extract<TraceRecord, { t: 'task' }>
-  const turn = (ts: number, agent: string, kind: 'user' | 'task' | 'team' | 'auto', more: { task?: string; cause?: string[] } = {}): TraceRecord => ({ t: 'turn-start', ts, agent, name: nameOf(agent), depth: agent === 'lead' ? 0 : 1, kind, permission: 'auto', provider: 'claude', ...more })
+  const turn = (ts: number, agent: string, kind: 'user' | 'task' | 'team' | 'auto' | 'ask', more: { task?: string; cause?: string[] } = {}): TraceRecord => ({ t: 'turn-start', ts, agent, name: nameOf(agent), depth: agent === 'lead' ? 0 : 1, kind, permission: 'auto', provider: 'claude', ...more })
   const said = (ts: number, agent: string, item: string): TraceRecord => ({ t: 'turn-end', ts, agent, item, status: 'done' })
   const job = (ts: number, id: string, to: string, title: string, status: string, more: Partial<Row> = {}): Row => ({ t: 'task', ts, id, from: 'lead', to, title, status, ...more })
   const tests = (ts: number, agent: string, passed = true): TraceRecord => ({ t: 'tool', ts, agent, id: `r${ts}`, name: 'Bash', input: 'npx vitest run', ok: passed, command: 'npx vitest run', run: { what: 'Tests', passed, summary: passed ? '14 passed' : '2 failed' }, tail: passed ? undefined : '2 failed' })
@@ -337,9 +337,11 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   const ed = new Set(['ed'])
   const everything = evidenceOf(beside, 2, 6, nameOf, ed)
   const ofSummary = evidenceOf(beside, 2, 6, nameOf, ed, { bound: { task: 't3' } })
-  same('a stretch read without saying whose it is holds every review that ended in it', [stands(everything), credited(everything)], ['accepted:true', true])
-  same('bound to one task, a review of somebody else\'s task that ended meanwhile is no part of it', [ofSummary.reviewed, ofSummary.uncertain, confirmed(ofSummary), credited(ofSummary)], [[], [], false, false])
-  same('the review is still the evidence of its own task, and of nothing before it', [stands(evidenceOf(beside, 3, 4, nameOf, new Set(['rev']), { bound: { task: 't2' } })), stands(evidenceOf(beside, 0, 1, nameOf, new Set(['ada']), { bound: { task: 't1' } }))], ['accepted:true', ''])
+  same('a stretch read without saying whose it is holds every review that ended in it', [stands(everything), hasApproval(everything)], ['accepted:true', true])
+  same('bound to one task, a review of somebody else\'s task that ended meanwhile is no part of it', [ofSummary.reviewed, ofSummary.uncertain, confirmed(ofSummary), hasApproval(ofSummary)], [[], [], false, false])
+  same('the review is still evidence of its own task and of the task it names, despite other assignments in that window',
+    [stands(evidenceOf(beside, 3, 4, nameOf, new Set(['rev']), { bound: { task: 't2' } })), stands(evidenceOf(beside, 0, 6, nameOf, new Set(['ada']), { bound: { task: 't1' } }))],
+    ['accepted:true', 'accepted:true'])
   // The other way round: what went wrong beside a task is no doubt about it.
   const troubled = [...beside.map((r) => (r.t === 'task' && r.id === 't2' && r.status === 'done' ? job(4, 't2', 'rev', 'Count the bells', 'done', { result: REJECT, review: verdictOn(['t1'], REJECT) }) : r)), job(5, 't9', 'ada', 'Render the cut', 'failed')].sort((a, b) => a.ts - b.ts)
   same('a rejection of somebody else\'s task, and a task that failed beside it, are no doubt about this one',
@@ -360,7 +362,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   const team = new Set(['ed', 'hal'])
   const ofTeam = (recs: TraceRecord[]): Evidence => evidenceOf(recs, 2, 6, nameOf, team, { bound: { task: 't3' } })
   const reshaped = (change: (r: Row) => Partial<Row>): TraceRecord[] => helped.map((r) => (r.t === 'task' ? { ...r, ...change(r) } : r))
-  same('a review of what was handed out under the task counts for it', [stands(ofTeam(helped)), credited(ofTeam(helped))], ['accepted:true', true])
+  same('a review of what was handed out under the task counts for it', [stands(ofTeam(helped)), hasApproval(ofTeam(helped))], ['accepted:true', true])
   same('rows that do not say under which task they were handed out: by who handed them out, while the task ran', stands(ofTeam(reshaped(() => ({ parent: undefined })))), 'accepted:true')
   same('a review its owner handed out of some other task is not a review of this one', stands(ofTeam(reshaped((r) => (r.id === 't5' && r.review ? { review: { ...r.review, of: ['t1'] } } : {})))), '')
   same('work its owner handed out under another task of theirs is not this task\'s, and neither is a review of it',
@@ -385,7 +387,27 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   const firstTask = evidenceOf(between, 2, 9, nameOf, ed, { bound: { task: 't3' } })
   same('a test its owner ran for another task in between is not this task\'s result', [[passes(unbound), doubts(unbound)], [passes(firstTask), doubts(firstTask)]], [[[], ['Tests failed on the last run', '"Fix the footer" did not finish (Ed)']], [['Tests passed'], []]])
 
-  // Two requests (the other case that was found): the review of the first one's work ends while the lead answers the second.
+  // A separate question or a files-only review between attempts at the same assignment.
+  const retry = (middle: TraceRecord[]): Evidence => evidenceOf([
+    turn(2, 'ed', 'task', { task: 't3' }),
+    job(2, 't3', 'ed', 'Draft', 'running'),
+    ...middle,
+    turn(8, 'ed', 'task', { task: 't3' }),
+    job(8, 't3', 'ed', 'Draft', 'running'),
+    job(9, 't3', 'ed', 'Draft', 'done', { result: SUMMARY }),
+  ], 2, 9, nameOf, ed, { bound: { task: 't3' } })
+  const question = retry([tests(3, 'ed', false), turn(5, 'ed', 'ask'), tests(6, 'ed'), said(7, 'ed', 'q1')])
+  same('a passing run for an intervening question does not replace the failed task check', [passes(question), doubts(question)], [[], ['Tests failed on the last run']])
+  const fileOnly = (file: string, report: string): Evidence => retry([
+    { t: 'tool', ts: 3, agent: 'ed', id: 'write', name: 'Write', input: 'a.ts', ok: true, paths: ['src/a.ts'] },
+    job(4, 't3', 'ed', 'Draft', 'done'),
+    job(5, 'r', 'rev', 'Inspect draft', 'done', { result: report, review: { ...verdictOn([], report)!, files: [file] } }),
+  ])
+  same('a file objection follows the work across retries even without an explicit task id',
+    [stands(fileOnly('D:/demo/src/a.ts', REJECT)), stands(fileOnly('src/b.ts', REJECT)), stands(fileOnly('src/a.ts', ACCEPT))],
+    ['needs changes:false', '', ''])
+
+  // Two requests: the first one's review ends while the lead answers the second.
   const A = ['uA']
   const B = ['uB']
   const late: TraceRecord[] = [
@@ -411,11 +433,29 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
   same('work for the same request still counts', whose(answer(recaused(late, () => B), B)), ['accepted:true', ['Tests passed'], []])
   same('task rows from before they said what they are there for: by the turn that worked on them', whose(answer(recaused(late, (r) => (r.t === 'task' ? undefined : r.cause)), B)), ['', [], []])
   same('work that says nothing about what it is there for is kept, as before', whose(answer(recaused(late, (r) => (r.t === 'turn-start' && r.agent === 'lead' ? r.cause : undefined)), B)), ['accepted:true', ['Tests passed'], []])
-  same('a task without a request has its own id there, which says nothing either', whose(answer(recaused(late, (r) => (r.t === 'turn-start' && r.agent === 'lead' ? r.cause : (r.t === 'task' && r.id === 't2') || (r.t === 'turn-start' && r.task === 't2') ? ['t2'] : undefined)), B)), ['accepted:true', ['Tests passed'], []])
+  same('a task with its own id cannot confirm a different request', whose(answer(recaused(late, (r) => (r.t === 'turn-start' && r.agent === 'lead' ? r.cause : (r.t === 'task' && r.id === 't2') || (r.t === 'turn-start' && r.task === 't2') ? ['t2'] : undefined)), B)), ['', [], []])
   const forGoal = recaused(late, (r) => (r.t === 'turn-start' && r.agent === 'lead' ? r.cause : ['goal7']))
-  same('an id that no turn of the person\'s, no goal and no loop was started for says nothing', whose(answer(forGoal, B)), ['accepted:true', ['Tests passed'], []])
+  same('an explicit different id does not prove this reply even if its original turn is missing', whose(answer(forGoal, B)), ['', [], []])
   same('work that is there for a goal is not there for a later message', whose(answer([turn(5, 'lead', 'auto', { cause: ['goal7'] }), ...forGoal], B)), ['', [], []])
-  same('a reply whose own turn names none of the person\'s messages (a goal\'s round) is bound to nothing', whose(answer(late, ['goal7'])), ['accepted:true', ['Tests passed'], []])
+  same('a round of an autonomous goal cannot take credit for a previous request', whose(answer(late, ['goal7'])), ['', [], []])
+  same('tasks for the very same autonomous goal still count', whose(answer(forGoal, ['goal7'])), ['accepted:true', ['Tests passed'], []])
+  const goalCheck = (cause?: string[]): TraceRecord[] => [
+    turn(10, 'lead', 'user', { cause: A }),
+    { t: 'auto', ts: 11, agent: 'lead', ref: 'G1', of: 'goal', event: 'set', title: 'Goal set' },
+    said(12, 'lead', 'a1'),
+    turn(20, 'lead', 'user', { cause: B }),
+    said(25, 'lead', 'b1'),
+    { t: 'auto', ts: 26, agent: 'lead', ref: 'G1', of: 'goal', event: 'met', title: 'Goal met', goalSource: 'fresh', cause },
+  ]
+  same('an older goal cannot pass a new reply, including when the original set row is the only link',
+    [passes(answer(goalCheck(A), B)), passes(answer(goalCheck(), B)), passes(answer(goalCheck(A), A))],
+    [[], [], ['The goal was checked and is met']])
+  const joined = (report: string, read: boolean): Evidence => answer(late.map(r =>
+    r.t === 'turn-end' && r.item === 'b1' ? { ...r, reports: read ? ['t2'] : [] }
+      : r.t === 'task' && r.id === 't2' && r.status === 'done' ? { ...r, result: report, review: verdictOn(['t1'], report) } : r), B)
+  same('only objections actually delivered to this reply carry across requests, never an unrelated approval',
+    [stands(joined(REJECT, true)), stands(joined(REJECT, false)), stands(joined(ACCEPT, true))],
+    ['needs changes:false', '', ''])
   // The report of that review then wakes the lead for the first request: that reply is the one it counts for.
   const reported = [...late, turn(31, 'lead', 'team', { cause: A }), said(33, 'lead', 'a2')]
   same('the reply the review\'s report sets off is there for the first request, and the review counts for it',
@@ -554,7 +594,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
       const ofTask = await tr.evidence(chat, { kind: 'task', taskId: 't3' })
       const ofReply = await tr.evidence(chat, { kind: 'turn', accountId: 'ed', itemId: 'e1' })
       check('the tracer: the stretch that task ran in does hold the other task\'s review', evidenceOf(await tr.read(chat), ofTask.from, ofTask.to, nameOf).reviewed.some((r) => r.task === 't2' && r.ok))
-      same('a worker\'s task is not confirmed by a review of somebody else\'s task that ended while it ran', [told(ofTask), ofTask.uncertain, credited(ofTask)], [[], [], false])
+      same('a worker\'s task is not confirmed by a review of somebody else\'s task that ended while it ran', [told(ofTask), ofTask.uncertain, hasApproval(ofTask)], [[], [], false])
       same('nor is the reply the worker gave for it', [told(ofReply), ofReply.uncertain, confirmed(ofReply)], [[], [], false])
       same('the review is still an approval of the task it names, and part of the chat\'s whole record', [told(await tr.evidence(chat, { kind: 'task', taskId: 't2' })), (await tr.evidence(chat, { kind: 'since', from: 0 })).reviewed.map((r) => [r.task, r.ok])], [[['t2', 'Rev', 'accepted', true]], [['t2', true]]])
 
@@ -573,6 +613,18 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
       say(t1)
       t1.result = kept
       same('a replaced report that reached the record keeps the approval from standing', stands(evidenceOf(await tr.read(chat), 0, Number.MAX_SAFE_INTEGER, nameOf)), 'stale:false')
+      say(t1)
+      const restoreCount = (await rowsIn(chat)).filter(r => r.id === t1.id).length
+      t1.result = kept!.replace('Saved', 'Wrote')
+      say(t1)
+      same('a same-length replacement records a new row and invalidates approval',
+        [(await rowsIn(chat)).filter(r => r.id === t1.id).length, stands(evidenceOf(await tr.read(chat), 0, Number.MAX_SAFE_INTEGER, nameOf))],
+        [restoreCount + 1, 'stale:false'])
+      t1.result = kept
+      say(t1)
+      same('restoring the exact report restores agreement between the record and the live version',
+        [stands(evidenceOf(await tr.read(chat), 0, Number.MAX_SAFE_INTEGER, nameOf)), stands(await tr.evidence(chat, { kind: 'task', taskId: 't2' }))],
+        ['accepted:true', 'accepted:true'])
     }
     {
       // A helper and a review of the helper's work, handed out by Ed for t3: the hub notes under which task (Task.parentTaskId).
@@ -597,7 +649,7 @@ export default async function reviewVerdicts(c: Ctx): Promise<void> {
       say(t3)
       same('the task a task was handed out under is on its row', (await rowsIn(chat)).map((r) => `${r.id}:${r.parent ?? '-'}`), ['t3:-', 't4:t3', 't4:t3', 't5:t3', 't5:t3', 't3:-'])
       const whole = await tr.evidence(chat, { kind: 'task', taskId: 't3' })
-      same('a review of a helper\'s work under the task counts for the task', [told(whole), whole.uncertain, credited(whole)], [[['t5', 'Rev', 'accepted', true]], [], true])
+      same('a review of a helper\'s work under the task counts for the task', [told(whole), whole.uncertain, hasApproval(whole)], [[['t5', 'Rev', 'accepted', true]], [], true])
     }
     {
       // The person asks twice. The review of the first request's work ends while the lead answers the second.

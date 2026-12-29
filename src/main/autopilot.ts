@@ -843,7 +843,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}${requi
       } else {
         goal.round++
         this.row(chat, lead, { of: 'goal', event: 'check', goalSource: source, ref: goal.id, title: `Check ${rounds} of ${goal.maxRounds}: not there yet`, text: v.next ? `${summary}\nNext: ${v.next}` : summary, round: rounds, max: goal.maxRounds })
-        this.send(chat, lead, this.way(chat) + this.nudge(goal, v))
+        this.send(chat, lead, this.way(chat) + this.nudge(goal, v), { auto: { of: 'goal', ref: goal.id } })
       }
     }
     this.host.changed(chat)
@@ -954,6 +954,7 @@ ${opening}
 Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}${requiredOutputs(goal)}
 Look at where things stand (what the user said since, what is already done), carry on, check your work, and end with what is now done and the evidence. Call \`goal_report\` with state "met" when it is, or "blocked" if only the user can unblock it.
 </goal-check>`,
+      { auto: { of: 'goal', ref: goal.id } },
     )
   }
 

@@ -362,6 +362,9 @@ export default async function (c: Ctx): Promise<void> {
   const gTurn = [...c.rows(g)].reverse().find((i) => i.kind === 'turn')
   const gReply = await hub.evidence(g.id, { kind: 'turn', accountId: leadId, itemId: gTurn?.id || '' })
   check('the final demo reply preserves the uncertainty about independent review', demoOnly(gReply), evidenceLine(gReply))
+  const roundsFor = (await hub.trace(g.id)).flatMap(r => r.t === 'turn-start' && r.kind === 'auto' ? [r.cause] : [])
+  check('the goal follow-up and the decision both belong to the initiating request', !!g.goal?.cause?.length &&
+    roundsFor.length > 0 && [...roundsFor, ...gt.map(r => r.cause)].every(ids => JSON.stringify(ids) === JSON.stringify(g.goal?.cause)))
   // ----- acceptance fixes (t83): what the window shows, through the pure decisions it uses -----
   // Evidence.tsx decides with evidenceWanted, evidenceShown, evidenceStamp and evidenceLine from
   // src/shared/trace.ts; these checks run those same functions.

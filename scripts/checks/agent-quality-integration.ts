@@ -220,6 +220,9 @@ export default async function agentQualityIntegration(c: Ctx): Promise<void> {
     } else {
       check('the lead still gets proof for the request that commissioned the review', !!(await finishLead()()))
     }
+    const read = (await hub.trace(chat.id)).filter(r => r.t === 'turn-end' && r.agent === lead.id).at(-1)
+    check('the trace only marks a review as delivered to the reply for its own request: ' + secondRequest,
+      read?.t === 'turn-end' && !!read.reports?.includes(review.id) === !secondRequest, JSON.stringify(read))
     await hub.stop(chat.id)
   }
 

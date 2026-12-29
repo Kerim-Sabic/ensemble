@@ -417,13 +417,20 @@ export class Tracer {
           if (r.kind === 'assistant' && r.text.trim() && !said) said = r.text
           if (said && (error || it.status !== 'error')) break
         }
-        this.write(chatId, { t: 'turn-end', ts: Date.now(), agent, item: it.id, status: it.status, ms: it.durationMs, steps: it.steps, tokens: it.tokens, usage: it.usage, model: it.model, said: said ? clip(redact(said), 1600) : undefined, error: error ? clip(redact(error), 300) : undefined })
+        // The session adds joined reports to inputIds only after delivery. A report merely
+        // queued during this reply says nothing about what the agent has read.
+        const inputs = new Set(it.inputIds)
+        const reports = inputs.size ? rows.flatMap(r => r.kind === 'peer' && r.tag === 'result' && r.taskId && inputs.has(r.id) ? [r.taskId] : []) : []
+        this.write(chatId, { t: 'turn-end', ts: Date.now(), agent, item: it.id, reports: reports.length ? reports : undefined, status: it.status, ms: it.durationMs, steps: it.steps, tokens: it.tokens, usage: it.usage, model: it.model, said: said ? clip(redact(said), 1600) : undefined, error: error ? clip(redact(error), 300) : undefined })
         return
       }
-      case 'auto':
+      case 'auto': {
         // Who judged a goal's check goes with it: only a fresh checker's "met" is somebody else's word.
-        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, ref: it.ref, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max, goalSource: it.of === 'goal' ? it.goalSource : undefined })
+        const goal = it.of === 'goal' ? this.host.chat(chatId)?.goal : undefined
+        const cause = goal && goal.id === it.ref ? goal.cause?.length ? goal.cause : [goal.id] : undefined
+        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, ref: it.ref, cause, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max, goalSource: it.of === 'goal' ? it.goalSource : undefined })
         return
+      }
       case 'image':
         this.write(chatId, { t: 'made', ts: it.ts, agent, path: it.path, media: it.media })
         return
@@ -503,7 +510,8 @@ export class Tracer {
     // A review's verdict, its independence and whether the work is still the reviewed version can change after
     // the task ended (it is found stale, or checked again): each such change is a row of its own. So is a hold.
     const state = `${rv ? `|${rv.verdict || ''}|${rv.stale ? 'stale' : ''}|${rv.independent ?? ''}|${rv.version?.digest || ''}` : ''}${t.held ? `|held:${t.held.by}:${t.held.why}` : ''}`
-    const key = `${t.status}|${(t.waitingOn || []).join(',')}|${t.to}|${t.ranOn || ''}|${t.result ? t.result.length : 0}${state}`
+    const reportHash = t.result ? createHash('sha256').update(t.result).digest('hex') : ''
+    const key = `${t.status}|${(t.waitingOn || []).join(',')}|${t.to}|${t.ranOn || ''}|${reportHash}${state}`
     // Task ids start again at t1 in every chat: the chat is part of what identifies one.
     const seen = `${t.chatId}\u0000${t.id}`
     if (this.taskSeen.get(seen) === key) return
@@ -518,7 +526,7 @@ export class Tracer {
     // rejection behind the 1,600th character is not lost with the rest.
     const review = traceReview(rv, over ? t.result : undefined, { cut: t.resultCut, whole: !t.resultChars || t.resultChars <= (t.result?.length || 0) })
     const held = t.status === 'queued' && t.held ? { by: t.held.by, why: t.held.why } : undefined
-    this.write(t.chatId, { t: 'task', ts: Date.now(), id: t.id, from: t.from, to: t.to, title: clip(t.title, 200), status: t.status, waitingOn: t.waitingOn?.length ? t.waitingOn : undefined, model: t.ranOn || t.model, effort: t.effort, retried: t.retried || undefined, parent, cause: t.cause?.length ? t.cause.slice(0, 20) : undefined, result, stopped: (t.status === 'failed' && t.stopped) || undefined, review, held })
+    this.write(t.chatId, { t: 'task', ts: Date.now(), id: t.id, from: t.from, to: t.to, title: clip(t.title, 200), status: t.status, waitingOn: t.waitingOn?.length ? t.waitingOn : undefined, model: t.ranOn || t.model, effort: t.effort, retried: t.retried || undefined, parent, cause: t.cause?.length ? t.cause.slice(0, 20) : undefined, result, reportHash: result ? reportHash : undefined, stopped: (t.status === 'failed' && t.stopped) || undefined, review, held })
   }
 
   // ----- where a review stands now -----

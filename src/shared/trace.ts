@@ -41,6 +41,8 @@ export type TraceRecord =
       agent: string
       /** The id of the "turn" row in the transcript this ended with. */
       item: string
+      /** Reports actually consumed in this reply, including those delivered after it started. */
+      reports?: string[]
       status: 'done' | 'interrupted' | 'error'
       ms?: number
       steps?: number
@@ -99,6 +101,8 @@ export type TraceRecord =
       cause?: string[]
       /** What its owner reported, for a task that finished, clipped and with secrets taken out. */
       result?: string
+      /** Digest of the stored report, so a change outside the displayed excerpt is visible. */
+      reportHash?: string
       /** A failed one the app itself stopped: past its limit, or going round in circles. */
       stopped?: 'limit' | 'loop'
       /** For a task handed out as a review (Task.review): what it reviewed, what it concluded, and what the app established. Never read out of a title. */
@@ -113,6 +117,8 @@ export type TraceRecord =
       of: 'goal' | 'loop'
       /** Which goal or loop. */
       ref?: string
+      /** The original request for this goal, independent of the currently active turn. */
+      cause?: string[]
       event: string
       title: string
       text?: string
@@ -1059,7 +1065,7 @@ function againstReview(records: TraceRecord[], spans: Map<string, TaskSpan>, id:
     // Nothing written about it since, or nothing from before to hold it against: the record says nothing.
     if (!was || !now) continue
     if (again) return { again: t }
-    if ((now.result || '') !== (was.result || '')) return { report: t }
+    if (was.reportHash && now.reportHash ? now.reportHash !== was.reportHash : (now.result || '') !== (was.result || '')) return { report: t }
   }
   return {}
 }
@@ -1164,29 +1170,17 @@ function elsewhere(records: TraceRecord[], from: number, to: number, agents: Set
       if (r.t === 'turn-start') on.set(r.agent, r.task)
       if (!inside(r) || !('agent' in r) || !r.agent) continue
       const task = on.get(r.agent)
-      if (task && !tree.has(task)) out.add(r)
+      // A turn with no task (for example a separate question between retries) is
+      // different from a legacy record for which we have no turn at all.
+      if (on.has(r.agent) && (!task || !tree.has(task))) out.add(r)
     }
     return out
   }
   if (!bound.request?.length) return undefined
-  // What the record knows work to be there for: the person's messages (what a turn of theirs was started
-  // for) and goals and loops (what their rounds were started for). Any other id is one of its own, given
-  // to work nobody's message is behind (a task without a request, a note), and says nothing.
-  const asked = new Set<string>()
-  const known = new Set<string>()
-  for (const r of records) {
-    if (r.t !== 'turn-start' || (r.kind !== 'user' && r.kind !== 'auto')) continue
-    for (const id of r.cause || []) {
-      known.add(id)
-      if (r.kind === 'user') asked.add(id)
-    }
-  }
-  // A reply whose own turn names none of the person's messages (a goal's round) is bound to nothing:
-  // it goes on with work that began under a message.
-  if (!bound.request.some((id) => asked.has(id))) return undefined
+  // Goals, loops and notes without a user message carry their own ids. A
+  // different explicit id still denotes separate work, even on a partial trace.
   const request = new Set(bound.request)
-  // There for something else: for a message, a goal or a loop, and for none that the reply is there for.
-  const other = (cause: string[] | undefined): boolean => !!cause?.some((id) => known.has(id)) && !cause.some((id) => request.has(id))
+  const other = (cause: string[] | undefined): boolean => !!cause?.length && !cause.some((id) => request.has(id))
   // A task is there for what its row says, else for what the turn that worked on it was started for.
   const saidFor = new Map<string, string[]>()
   for (const r of records) {
@@ -1195,12 +1189,25 @@ function elsewhere(records: TraceRecord[], from: number, to: number, agents: Set
   }
   /** What each agent's turn under way is there for. */
   const now = new Map<string, string[] | undefined>()
+  const goals = new Map<string, string[]>()
+  const active = new Set<string>()
   for (const r of records) {
     if (r.t === 'task') {
       if (inside(r) && other(saidFor.get(r.id))) out.add(r)
       continue
     }
-    if (r.t === 'turn-start') now.set(r.agent, r.cause)
+    if (r.t === 'turn-start') {
+      now.set(r.agent, r.cause)
+      active.add(r.agent)
+    } else if (r.t === 'turn-end') active.delete(r.agent)
+    if (r.t === 'auto' && r.of === 'goal' && r.ref) {
+      // For old records a goal set by an agent can still be tied to its
+      // originating turn. Never borrow a later turn's cause for its verdict.
+      const cause = r.cause || goals.get(r.ref) || (r.event === 'set' && active.has(r.agent) ? now.get(r.agent) : undefined)
+      if (cause?.length) goals.set(r.ref, cause)
+      if (inside(r) && other(cause || [r.ref])) out.add(r)
+      continue
+    }
     if (inside(r) && 'agent' in r && r.agent && other(now.get(r.agent))) out.add(r)
   }
   return out
@@ -1334,6 +1341,21 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   // Reviews: each task handed out as one, by where it stands now. That it finished is not that it
   // accepted; only "Verdict: accept" from someone who did none of the work, on the version that is
   // still there, is an approval. Everything else is said under "Not verified" in the reviewer's words.
+  // A joined report can raise an objection even though the work began in a
+  // different request. A files-only review can do the same for files edited
+  // here. Neither circumstance grants approval to the whole reply or task.
+  const related = new Set<string>()
+  if (others?.size) {
+    const read = new Set(recs.flatMap(r => r.t === 'turn-end' && r.item === opts.reply ? r.reports || [] : []))
+    for (const r of others) {
+      if (r.t !== 'task' || !r.review || r.status !== 'done' || named.has(r.id)) continue
+      const files = r.review.files?.length ? r.review.files : r.review.version?.map(f => f.path)
+      const overlap = opts.bound?.task && !r.review.of.length && files?.some(f => changed.some(c => sameFile(f, c.path)))
+      if (!read.has(r.id) && !overlap) continue
+      related.add(r.id)
+      named.set(r.id, r)
+    }
+  }
   if (named.size) {
     const spans = taskSpans(records)
     for (const [id, row] of named) {
@@ -1363,6 +1385,10 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
           const title = spans.get(moved)?.last.title || moved
           why = against.again ? `"${title}" was worked on again after it was reviewed, and it was not reviewed again.` : `The report of "${title}" was replaced after it was reviewed, and it was not reviewed again.`
         }
+      }
+      if (related.has(id) && standing === 'accepted') {
+        for (const g of lr.gaps || []) uncertain.push({ what: `${by}'s review named a gap`, detail: g })
+        continue
       }
       if (!why) {
         if (row.status !== 'done') why = 'The review did not finish.'
