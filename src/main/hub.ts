@@ -2,6 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { admitAssignment, type Assignment } from './handoff'
+import { TaskNeeds, type NeedsRoute } from './task-needs'
+import { changedSince, digestFiles, placeFiles, reportDigests, shortName, versionOf } from './review-version'
+import { answering, approved, authorsOf, caveatsIn, chainOf, clipReport, cutLines, droppedWords, gateFor, gateOf, handedOutUnder, handoffFacts, heldLine, heldNotice, heldWhy, independentOf, mayRead, reviewNote, taskIds, unfinished, waitsOf, type EarlierReport, type HeldFacts, type NamedFile } from '@shared/task-contract'
+import { readVerdict } from '@shared/review-verdict'
+import { NEEDS_HINT, needsLine, stayedWords } from '@shared/task-needs'
 import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { z } from 'zod'
@@ -49,7 +54,7 @@ import { incompleteReport, saysDone } from '@shared/outcome'
 import { goneOf, movedNote, moveScope, onlyFor, plainFiles, rootOf, stopsAny, type MoveScope } from '@shared/move'
 import { Moves, type MoveEntry } from './moves'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
-import { clipIdentity } from './providers/video-timeline'
+import { bindVideoSources, clipIdentity, videoSourcesCurrent } from './providers/video-timeline'
 import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
@@ -82,7 +87,7 @@ import { operatorStep, operatorStillAsks } from '@shared/fullaccess'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import type { PermissionAsk } from './providers/types'
 import { watchSource, type PickAccount } from '@shared/guard'
-import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { goalEvidence, pathsOf, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
@@ -102,7 +107,8 @@ import { libraryFor } from './cortex/ipc'
 import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
-import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
+import { CORE_WORDS, faithfulTo, quoteIn, type NoteKind } from '@shared/memory'
+import { forgetMemoryExports, privateContext, privateTool, writeMemoryExport } from './memory-privacy'
 import { OwnWork } from './own-work'
 import { Side, SIDE_NO, SIDE_TOOLS } from './side'
 import { asideMessage, lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
@@ -296,6 +302,22 @@ interface SpawnArgs {
   model?: string
   effort?: string
   after?: string[] | string
+  /** Its first task is a review, waits for an approval, or needs something of its owner (Assignment in handoff.ts). */
+  review?: Assignment['review']
+  afterApproval?: string[] | string
+  needs?: string[]
+}
+
+/** What assign_task was given beyond a plain task, read and checked against the chat's tasks (Hub.contractOf). */
+interface TaskContract {
+  /** Tasks it is lined up behind: `after` as given, and the tasks a review is of. */
+  after: string[]
+  /** Reviews whose acceptance it waits for. */
+  gates: string[]
+  /** Set when the task is a review. */
+  review?: NonNullable<Task['review']>
+  /** Who had a part in the work under review, and so cannot take it. */
+  authors: Set<string>
 }
 
 /** A note on a chat's team board: something every agent in the chat should know. */
@@ -416,13 +438,15 @@ function ago(ts: number): string {
 
 const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-// Preserve conclusions, caveats and worktree paths at the end of long reports.
-export function boundedReport(text: string, limit: number): string {
-  if (text.length <= limit) return text
-  const gap = '\n[… middle of report omitted …]\n'
-  const tail = Math.floor(limit / 3)
-  return text.slice(0, limit - gap.length - tail) + gap + text.slice(-tail)
+// Preserve conclusions, caveats and worktree paths at the end of long reports. `how` makes the line
+// in the middle say what is missing and where the rest can be read (clipReport in src/shared/task-contract.ts).
+export function boundedReport(text: string, limit: number, how?: { id?: string; whole?: number; kept?: boolean }): string {
+  return clipReport(text, limit, how).text
 }
+
+/** How much of a finished task's report the app keeps, and how much of it goes along to a task lined up behind it. */
+const REPORT_KEPT = 20000
+const REPORT_HANDED = 6000
 
 export { incompleteReport, saysDone }
 
@@ -516,6 +540,10 @@ export class Hub implements SessionHost {
   private parked = new Map<string, NodeJS.Timeout>()
   /** Since when each running task has had nobody working on it, by chat and task id. */
   private staleSince = new Map<string, number>()
+  /** Tasks whose approvals are being read again before they start, by chat and task id: the latest look decides (Hub.release). */
+  private gateChecks = new Map<string, number>()
+  /** The reviewed files a review was last found changed in, by chat and task id, for the words that say so. Not kept on disk. */
+  private reviewChanges = new Map<string, string[]>()
   /** Chats whose vault note is due to be brought up to date. */
   private noteTimers = new Map<string, NodeJS.Timeout>()
   /** Task lists are written a moment after they change, not at every change (later.ts). */
@@ -546,7 +574,19 @@ export class Hub implements SessionHost {
       const first = !!shared && !chat.everShared
       if (first) chat.everShared = true
       if (!first && JSON.stringify(chat.shared || null) === JSON.stringify(shared)) return
+      const changed = !!chat.shared !== !!shared
       chat.shared = shared || undefined
+      if (changed) {
+        // Leave the local history visible, but never resume a provider thread
+        // (including a fork) across the boundary in either direction.
+        chat.sessions = {}
+        clearTimeout(this.noteTimers.get(id))
+        this.noteTimers.delete(id)
+        for (const s of this.sessionsOf(id)) {
+          this.contextSent.delete(s.key)
+          s.isolateContext()
+        }
+      }
       this.saveChats()
       this.emit({ type: 'chat', chat })
     },
@@ -664,7 +704,10 @@ export class Hub implements SessionHost {
       claudePath: () => this.settings.claudePath,
       leadId: () => this.settings?.leadId ?? null,
     })
-    this.memory = new MemoryStore(this.dataDir, (ev) => this.emit(ev))
+    this.memory = new MemoryStore(this.dataDir, (ev) => {
+      this.emit(ev)
+      if (!this.host.demo && this.settings.chatNotes && this.vault?.exists) this.refreshTeamMemory(this.vault)
+    }, { projectScopes: () => this.settings.memoryProjectScopes })
     this.skills = new SkillLibrary({
       curatedDir: this.curatedSkills(),
       dataDir: this.dataDir,
@@ -708,7 +751,7 @@ export class Hub implements SessionHost {
         const a = this.accounts.get(accountId)
         return a ? this.session(chat, a).items : []
       },
-      shared: (chat) => !!this.rooms?.shared(chat.id),
+      shared: (chat) => !this.privateNotes(chat),
       proof: (chat, accountId, itemId) => this.proofOf(chat, accountId, itemId),
       ask: (system, prompt, account, signal) => this.askLight(system, prompt, { account: account || undefined, signal, timeoutMs: 90_000 }),
       gate: () => (this as unknown as { guard?: UnattendedGate }).guard || null,
@@ -1092,7 +1135,8 @@ export class Hub implements SessionHost {
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
-      if (goal) {
+      // Only a fresh checker's verdict on this very goal is somebody else's word. The lead's own report, a fallback to it or a scripted check is not.
+      if (goal?.id === ev.item.ref && goal.log.at(-1)?.source === 'fresh') {
         this.learning.goalMet(goal, this.tasksOf(ev.chatId))
         // Skills read in this goal's work: a fresh checker's yes is proof of success, once for each read.
         if (goal.check === 'fresh') this.skills?.settle({ chatId: ev.chatId, since: goal.createdAt, kind: 'good' })
@@ -1198,7 +1242,7 @@ export class Hub implements SessionHost {
       this.emit({ type: 'vault', vault: this.vaultInfo() })
     }
     // Anything that changes what agents are told or which tools they hold means a fresh start for them.
-    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'holdReports', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k]) || (this.settings.projectMap === false) !== (before.projectMap === false)
+    const retool = (['memoryEnabled', 'memoryProjectScopes', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'holdReports', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k]) || (this.settings.projectMap === false) !== (before.projectMap === false)
     // The person's own browser: only switching it off or back on changes the tools ("ask" and "on" hold the same one).
     const yours = (this.settings.yourBrowser === 'off') !== (before.yourBrowser === 'off')
     if (yours || (before.yourBrowser === 'on' && this.settings.yourBrowser === 'ask')) this.hands.revokeBrowser()
@@ -1344,6 +1388,29 @@ export class Hub implements SessionHost {
 
   /** What each Gemini agent said it takes when it last started, by account. Known only after it has run once. */
   private takes = new Map<string, { audio?: boolean; image?: boolean }>()
+
+  /** A task's stated needs, weighed with what the hub already knows (src/main/task-needs.ts). A task without needs never reaches it. */
+  private readonly taskNeeds = new TaskNeeds({
+    baseId: (id) => this.accounts.baseId(id),
+    soundReach: (id, model) => this.soundReach(id, model),
+    choices: (a) => this.choices(a),
+    declared: (baseId) => this.takes.get(baseId),
+    abilities: () => this.hands.abilities(),
+    computer: () => this.settings.computer,
+    unattended: (chat) => this.guard.unattended(chat),
+  })
+
+  /** The needs of a task that is already handed out, weighed for whoever it would run with. Null for a task without needs. */
+  private needsOf(chat: Chat, task: Task): NeedsRoute | null {
+    if (!task.needs?.length) return null
+    return this.taskNeeds.route(chat, task.needs, {
+      task,
+      modelOf: (a) => {
+        const how = this.runFor(a, task.model, task.effort)
+        return typeof how === 'string' ? null : how.run.model || undefined
+      },
+    })
+  }
 
   /** How an account's model (its own, or one chosen for this message) can take a sound. */
   soundReach(id: string, model?: string): SoundReach {
@@ -1887,9 +1954,10 @@ export class Hub implements SessionHost {
       const names = free.map((a) => a.name)
       return `Not started: ${namesLine(names)} ${names.length === 1 ? 'is' : 'are'} free and can take this work. Hand it to ${names.length === 1 ? 'them' : 'one of them'} with assign_task, or send ${names.length === 1 ? 'them' : 'those that do not suit it'} home with dismiss_agent and then start the new one. Free now: ${names.join(', ')}.`
     }
-    const after = (Array.isArray(args.after) ? args.after : String(args.after || '').split(/[\s,]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean)
+    const after = taskIds(args.after)
     const tasks = this.tasksOf(chat.id)
-    const waits = after.some((id) => tasks.find((t) => t.id === id)?.status !== 'done')
+    // Work that waits for a review to accept, or a review of work that is not finished, is lined up as well.
+    const waits = [...after, ...taskIds(args.review?.of)].some((id) => tasks.find((t) => t.id === id)?.status !== 'done') || taskIds(args.afterApproval).some((id) => gateOf(tasks, id).state !== 'open')
     if (waits) {
       const open = tasks.filter((t) => t.status === 'running' || t.status === 'queued')
       const runnable = open.filter((t) => t.status === 'running' || !t.waitingOn?.length).length
@@ -2215,9 +2283,13 @@ export class Hub implements SessionHost {
     return text
   }
 
-  /** The person's standing preferences for this chat, confirmed ones only, as a short memory block. */
+  privateNotes(chat: Chat): boolean {
+    return privateContext(chat, this.rooms?.shared(chat.id))
+  }
+
+  /** Confirmed preferences used for short replies. */
   private savedPreferences(chat: Chat): string | undefined {
-    if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return undefined
+    if (!this.settings.memoryEnabled || !this.privateNotes(chat)) return undefined
     const picked = this.memory.core({ scope: chat.cwd, about: this.aboutOf(chat) }).picked.filter((n) => n.kind === 'preference' || (!n.kind && !n.scope))
     if (!picked.length) return undefined
     return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => untagged(`- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`)), '</memory>'].join('\n')
@@ -2236,7 +2308,7 @@ export class Hub implements SessionHost {
         on: a.spawned ? name(a.spawned.base) : undefined,
         mine: a.spawned?.by === account.id,
       }))
-    const vault = this.vault?.exists ? this.vault : null
+    const vault = this.privateNotes(chat) && this.vault?.exists ? this.vault : null
     const ctx: BriefingContext = {
       self: account,
       lead,
@@ -2250,7 +2322,7 @@ export class Hub implements SessionHost {
       connectors: this.connectors.all().filter((c) => c.enabled && c.catalogId !== 'gemini-review' && !socialService(c.spec) && (!teamServed(c.catalogId) || (c.test?.ok && hasTools && !this.guard.unattended(chat))) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, native: builtIn(c.catalogId), team: teamServed(c.catalogId), tools: c.test?.ok ? c.test.tools.length : undefined })),
       social: hasTools && !this.guard.unattended(chat) ? this.connectors.socialLinks(this.accounts.baseId(account.id)) : [],
       economy: this.settings.smartModels ? this.settings.economy : 'quality',
-      project: this.projectOf(chat),
+      project: this.privateNotes(chat) ? this.projectOf(chat) : null,
       shared: this.rooms.shared(chat.id),
       unattended: this.guard.unattended(chat),
       // The skills that fit what this chat is about (its title, the user's last words and its folder), within the fixed budget.
@@ -2258,7 +2330,7 @@ export class Hub implements SessionHost {
       cwd: chat.cwd,
       worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && this.inRepo(chat.cwd),
       // Private notes are not loaded into a shared project: it has a memory of its own.
-      memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }) : null,
+      memory: this.settings.memoryEnabled && this.privateNotes(chat) ? this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }) : null,
       hasTools,
       hands: hasTools ? this.hands.abilities() : { browser: false, computer: false },
       findCode: hasTools && !!this.host.projectMap && this.settings.projectMap !== false,
@@ -2334,7 +2406,7 @@ export class Hub implements SessionHost {
     // A conversation that starts here has been told nothing yet.
     // The first queued message already carries its method before buildRuntime runs.
     if (!chat.sessions[account.id]?.providerSessionId) this.contextSent.delete(session.key)
-    const vault = this.vault?.exists ? this.vault : null
+    const vault = this.privateNotes(chat) && this.vault?.exists ? this.vault : null
     // Nobody chose a model for this: go by what the account's allowance can afford.
     const pinned = account.effort === 'persistent' && !run?.model ? selectedModel(this.choices(account), account.model) : undefined
     const smart = run?.model || pinned ? null : this.smartRun(chat, account)
@@ -2992,7 +3064,8 @@ export class Hub implements SessionHost {
         // Whoever refilled first takes it, the same model where they have it.
         const base = this.accounts.get(this.accounts.baseId(t.to))
         if (base && this.accounts.limitedUntil(base.id)) {
-          const next = this.pick(chat, { exclude: [t.from], provider: base.provider })
+          // Never to someone who had a part in the work a review is about, or who cannot do what the task needs.
+          const next = this.pick(chat, { exclude: [t.from, ...this.reviewAuthors(t)], provider: base.provider, fits: this.needsOf(chat, t)?.fits })
           if (next && !this.accounts.get(t.to)?.spawned) t.to = next.id
         }
         this.begin(t, 'the usage allowance ran out while this was under way, and it has refilled now. Some of it may already be done: check what exists before redoing anything.')
@@ -3010,7 +3083,7 @@ export class Hub implements SessionHost {
     const t = this.findTask(chat.id, String(args.id || '').trim().toLowerCase())
     if (!t) return `There is no task ${args.id} in this chat.`
     const reviewsTask = t.from !== me.id && t.to !== me.id && this.tasksOf(chat.id).some(r =>
-      r.to === me.id && r.status === 'running' && r.after?.includes(t.id) && (r.kind || kindOf(r.title, r.brief)) === 'review')
+      r.to === me.id && r.status === 'running' && (r.review?.of.includes(t.id) || (r.after?.includes(t.id) && (r.kind || kindOf(r.title, r.brief)) === 'review')))
     if (t.from !== me.id && this.lead(chat)?.id !== me.id && !reviewsTask) return `Task ${t.id} was handed out by someone else, so it is theirs to rate.`
     if (t.status !== 'done' && t.status !== 'failed') return `Task ${t.id} has not finished yet. Rate it once its report is in.`
     const verdict = (['enough', 'too_weak', 'more_than_needed'] as const).find((v) => v === args.verdict)
@@ -3299,7 +3372,7 @@ export class Hub implements SessionHost {
     return chat ? this.placementFor(chat) : null
   }
 
-  private placementFor(chat: Chat, model?: string, effort?: string) {
+  private placementFor(chat: Chat, model?: string, effort?: string, fits?: (a: Account) => boolean) {
     const provider = this.providerOfModel(model)
     const lead = this.accounts.baseId(this.lead(chat)?.id || '')
     const taken = new Set<string>()
@@ -3319,7 +3392,7 @@ export class Hub implements SessionHost {
       return {
         account: a, ready: this.accounts.isReady(a.id), lead: lead === a.id,
         allowed: !attendedOnly(a.provider) || attended,
-        compatible: (!provider || provider === a.provider) && (!(model || effort) || typeof this.runFor(a, model, effort) !== 'string'),
+        compatible: (!provider || provider === a.provider) && (!(model || effort) || typeof this.runFor(a, model, effort) !== 'string') && (!fits || fits(a)),
         supply: this.accounts.limitedUntil(a.id) ? 'out' as const : this.accounts.supply(a.id).state,
         stale: metered && this.staleUsage(a), metered,
         occupied: taken.has(a.id), last: this.lastPlaced.get(a.id) || 0
@@ -3328,8 +3401,8 @@ export class Hub implements SessionHost {
     return placement(seats, this.capacity().more > 0)
   }
 
-  private idleAccount(chat: Chat, model?: string, effort?: string): Account | undefined {
-    const { next } = this.placementFor(chat, model, effort)
+  private idleAccount(chat: Chat, model?: string, effort?: string, fits?: (a: Account) => boolean): Account | undefined {
+    const { next } = this.placementFor(chat, model, effort, fits)
     return next ? this.accounts.get(next) : undefined
   }
 
@@ -3337,11 +3410,13 @@ export class Hub implements SessionHost {
     this.lastPlaced.set(this.accounts.baseId(id), ++this.placementOrder)
   }
 
-  private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string; spareLead?: boolean }): Account | null {
+  private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string; spareLead?: boolean; fits?: (a: Account) => boolean }): Account | null {
     const scored = this.accounts.accounts
       // The Operator takes errands named for it, never work handed to "auto".
       .filter((a) => a.enabled && a.provider !== 'operator' && !(attendedOnly(a.provider) && this.guard.unattended(chat)) && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
       .filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
+      // What the task itself asks of its owner (src/main/task-needs.ts). Left out for a task that asks nothing.
+      .filter((a) => !opts.fits || opts.fits(a))
       // roomy: only accounts that are not running low.
       .filter((a) => !opts.roomy || (this.accounts.supply(a.id).state === 'ok' && !this.staleUsage(a)))
       .map((a) => {
@@ -3428,7 +3503,7 @@ export class Hub implements SessionHost {
         ? 'The previous account’s approval for sound or video ended when the lead changed. Attach the files again to approve a review on this account.'
         : ''
       if (warning) target.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: warning })
-      target.enqueue({ ...p, mediaReview: undefined, mediaReport: undefined, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeClips: undefined, nativeVideoNote: undefined,
+      target.enqueue({ ...p, mediaReview: undefined, mediaReport: undefined, audio: undefined, nativeVideoFor: undefined, nativeSources: undefined, nativeTimeline: undefined, nativeClips: undefined, nativeVideoNote: undefined,
         text: this.catchUp(chat, to) + (warning ? 'No media was approved for this account. Keep the files local.\n\n' : '') + p.text,
         cause: p.cause ?? (old ? this.causeOf(old, p) : undefined), itemIds: [], run: undefined })
     }
@@ -3964,10 +4039,15 @@ ${task.brief}`.slice(0, 3000)
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
-    const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
+    const selected = approvedVideos(attachments, text, recipient)
+    const approval = selected.length ? recipient : undefined
+    const nativeSources = approval ? bindVideoSources(selected) : undefined
     const nativeClips = this.timelineClips(session, attachments, text, approval, item.id)
-    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio, nativeClips)) {
-      this.send(req)
+    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio, nativeClips, nativeSources, extra + text + files)) {
+      if (approval && !videoSourcesCurrent(nativeSources)) {
+        this.send({ ...req, attachments: attachments.map(f => f.nativeVideoFor ? { ...f, nativeVideoFor: undefined, nativeTimeline: undefined, nativeVideoModel: undefined } : f) })
+        session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'An approved clip changed or is unavailable. Native video review is off. Attach the current files and approve them again.' })
+      } else this.send(req)
       if (access) session.add(access)
       return 'sent'
     }
@@ -4450,7 +4530,9 @@ ${task.brief}`.slice(0, 3000)
     const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
     const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
     const chatFiles = media.review ? attachments.filter(f => !media.review!.sources.some(s => s.path === f.path)) : attachments
-    const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
+    const videoCandidate = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
+    const nativeSources = videoCandidate ? bindVideoSources(approvedVideos(chatFiles, text, account.id)) : undefined
+    const reviewModel = nativeSources ? videoCandidate : undefined
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel, scopeFilm(scope))
     let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + this.timeFor(chat, account, control ? undefined : req.readyIn, item) + text + files
@@ -4485,7 +4567,9 @@ ${task.brief}`.slice(0, 3000)
     const changed = this.changedNotice(nativeClips, attachments)
     if (changed) session.add(changed)
     // Clips the person approved for native review that will not get it: said at once, never downgraded quietly.
-    const refused = !reviewModel && attachments.some(f => f.nativeVideoFor) ? this.reviewRefused(chat, account, attachments, text, { control, goal: !!goalIn }) : ''
+    const refused = videoCandidate && !nativeSources
+      ? 'Native video review was not used for this message. An approved clip is missing, empty or unreadable. Attach the current files and approve them again.'
+      : !reviewModel && attachments.some(f => f.nativeVideoFor) ? this.reviewRefused(chat, account, attachments, text, { control, goal: !!goalIn }) : ''
     if (refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: refused })
     if (heard.refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: heard.refused })
     if (media.refused) {
@@ -4535,7 +4619,7 @@ ${task.brief}`.slice(0, 3000)
     // Auto: an ordinary message to the lead. What it reads as, and the check that fits, go ahead of the user's words, which stay as written.
     else if (fit && toLead && !mode && !jsonOnly) {
       const told = this.methodsTold.get(session) || new Set<string>()
-      const auto = autoNote(fit, { team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
+      const auto = autoNote(fit, { team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.privateNotes(chat) && this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = auto.note + body
     }
@@ -4578,7 +4662,9 @@ ${task.brief}`.slice(0, 3000)
     // A greeting or thanks run light on its own is not a request either. A question stays one, however
     // light its run: a later "continue" must not reach past it to an older job.
     if (jsonOnly || (brief && (!automatic || simpleKind(text) === 'talk'))) item.inputOnly = true
-    if (!item.inputOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
+    const recallQuery = !item.inputOnly && toLead && this.privateNotes(chat) &&
+      !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')
+      ? { text, cwd: chat.cwd } : undefined
     // The lead is known to be out of allowance: the message waits for the refill, or for whoever takes over, instead of failing.
     const dry = toLead && !goalIn ? this.accounts.limitedUntil(account.id) : null
     if (dry) {
@@ -4622,7 +4708,9 @@ ${task.brief}`.slice(0, 3000)
       project: projectRoot ? { root: projectRoot, read: this.host.projectSignals! } : undefined,
       places: mapped ? this.placesFor(chat, account, item.id, text) : undefined,
       text: (plan?.hint || '') + leadIn + body,
+      recallQuery,
       nativeVideoFor: reviewModel ? account.id : undefined,
+      nativeSources,
       nativeVideoNote: reviewModel ? reviewNote : undefined,
       nativeTimeline: reviewModel ? timelinePaths(attachments, text, account.id) : undefined,
       nativeClips,
@@ -5271,6 +5359,7 @@ ${task.brief}`.slice(0, 3000)
             continue
           }
           const earlier = clipEarlier({ picture: coveredThrough(same[0], 'picture'), sound: coveredThrough(same[0], 'sound'),
+            pictureStart: same[0].picture.start, soundStart: same[0].sound.start, pictureIndexed: same[0].picture.indexed,
             pictureAfter: same[0].picture.after, soundAfter: same[0].sound.after, edgeLabels: same[0].edgeLabels })
           return earlier ? { earlier } : {}
         }
@@ -5452,6 +5541,11 @@ ${task.brief}`.slice(0, 3000)
     ].filter(Boolean).join(' ')
     const remaining = [...older, ...[...paused.keys()].map(t => t.id)]
     const olderAgents = opts.agents ? (chat.recovery?.agents || []).filter((a) => !opts.agents!.includes(a)) : []
+    // A paused teammate may have executed a tool before the app closed. Leave its
+    // transcript open until it can actually resume, even across another restart.
+    const deferred = new Set([...paused.keys()].map(t => t.to).filter(id =>
+      id !== lead?.id && was.get(id)?.worked && !restarted.some(t => t.to === id)))
+    for (const id of deferred) if (!olderAgents.includes(id)) olderAgents.push(id)
     const kept = remaining.length > 0 || olderAgents.length > 0
     let offered = false
     for (const x of sessions) {
@@ -5481,18 +5575,28 @@ ${task.brief}`.slice(0, 3000)
     for (const t of restarted) {
       t.status = 'queued'
       t.result = undefined
+      t.resultChars = undefined
+      t.resultCut = undefined
       t.startedAt = undefined
       t.finishedAt = undefined
     }
     for (const t of restarted) {
+      const prior = was.get(t.to)
+      const asked = askNote(prior?.asks || [])
+      const progress = prior?.worked ? ' You were in the middle of your work when it closed. Check what already completed before repeating any step.' : ''
+      const resumed = `this task was interrupted.${progress} Check the saved work and any running jobs first, then finish the remaining steps and report as usual.${asked ? `\n\n${asked}` : ''}`
+      if (t.afterApproval?.length) {
+        // The approvals it rests on are read again, as before a first start: one that no longer stands holds it back.
+        t.waitingOn = [...unfinished(this.tasksOf(chatId), t), ...t.afterApproval]
+        this.wordWaits(t)
+        this.release(t, resumed)
+        continue
+      }
       const waits = (t.after || []).filter((id) => this.findTask(chatId, id)?.status !== 'done')
       t.waitingOn = waits.length ? waits : undefined
       this.wordWaits(t)
       if (t.waitingOn) this.commitTask(t)
-      else {
-        const asked = askNote(was.get(t.to)?.asks || [])
-        this.begin(t, `this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.${asked ? `\n\n${asked}` : ''}`)
-      }
+      else this.begin(t, resumed)
     }
 
     // Whatever reached an agent and was never read is put in front of it again.
@@ -5500,7 +5604,7 @@ ${task.brief}`.slice(0, 3000)
     for (const x of sessions) {
       const u = was.get(x.account.id)
       const isLead = x.account.id === lead?.id
-      if (x.account.id === opts.skip) continue
+      if (x.account.id === opts.skip || deferred.has(x.account.id)) continue
       // Picking up only this start's cut: an agent left unfinished by an older one is not woken.
       if (opts.agents && !opts.agents.includes(x.account.id)) continue
       if (!u && !(isLead && opts.said)) continue
@@ -5639,7 +5743,20 @@ ${task.brief}`.slice(0, 3000)
     // How long work of this kind takes, for the record of what agents cost (resources.ts).
     if (status === 'done' && task.startedAt) this.resources.task(task.kind || 'other', (task.finishedAt || Date.now()) - task.startedAt)
     if (status !== 'running' && status !== 'queued') this.pace.taskEnd(task)
-    if (result !== undefined) task.result = boundedReport(result, 20000)
+    if (result !== undefined) {
+      const kept = clipReport(result, REPORT_KEPT, { kept: true })
+      task.result = kept.text
+      // What the part that is not kept said about failed checks and missing evidence stays with the task, in its own words.
+      const lost = kept.cut ? caveatsIn(cutLines(result, kept.cut)) : []
+      task.resultChars = kept.cut ? result.length : undefined
+      task.resultCut = lost.length ? lost : undefined
+    }
+    // Held back only while it waits: once it runs or is over, nothing holds it.
+    if (status !== 'queued' && task.held) task.held = undefined
+    // A review taken up has decided nothing yet. One that finished has: its verdict, whether its reviewer did none of
+    // the work, and whether the version it looked at is still there are on the task before its end is written down.
+    if (task.review && status === 'running') this.undecided(task.review)
+    if (task.review && status === 'done') this.decide(task, result ?? task.result ?? '')
     if (task.handoff && (status === 'done' || status === 'failed') && task.result && !this.quiet.has(task.chatId) &&
       !this.takenBack.has(`${task.chatId}:${task.id}`) && task.from !== task.to) {
       task.handoff.pendingReport ??= uid('g')
@@ -5651,19 +5768,306 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
-  /** A task ended: start whatever was lined up behind it, or call that off if it did not succeed. */
+  /**
+   * A task ended: start whatever was lined up behind it, or call that off if it did not succeed.
+   * `after` is only ever this: the task finished. A task that also waits for an approval
+   * (`afterApproval`) is looked at as a whole (Hub.release): a review that finished is not a review
+   * that accepted.
+   */
   private settle(ended: Task): void {
-    for (const t of this.tasksOf(ended.chatId)) {
-      if (t.status !== 'queued' || !t.waitingOn?.includes(ended.id)) continue
-      if (ended.status === 'done') {
+    const list = this.tasksOf(ended.chatId)
+    for (const t of list) {
+      if (t.status !== 'queued' || !t.waitingOn?.length) continue
+      const waits = t.waitingOn.includes(ended.id)
+      // A review handed out to do an earlier one again answers for the approval that one was to give.
+      const gate = !waits && t.afterApproval?.length ? gateFor(list, t, ended) : undefined
+      if (!waits && !gate) continue
+      if (ended.status !== 'done') {
+        // A replacement that failed leaves the decision before it in place: the task stays held as it was.
+        if (!waits) {
+          // The replacement was withdrawn. Re-evaluate the preceding decision.
+          this.release(t)
+          continue
+        }
+        this.setTask(t, 'cancelled', `Not started. It was waiting for ${ended.id} ("${ended.title}"), which ${ended.status === 'failed' ? 'did not finish' : 'was stopped'}.`)
+        if (!this.quiet.has(ended.chatId)) this.reportBack(t)
+      } else if (t.afterApproval?.length) {
+        this.release(t)
+      } else {
         t.waitingOn = t.waitingOn.filter((id) => id !== ended.id)
         this.wordWaits(t)
         if (t.waitingOn.length) this.commitTask(t)
         else this.begin(t)
-      } else {
-        this.setTask(t, 'cancelled', `Not started. It was waiting for ${ended.id} ("${ended.title}"), which ${ended.status === 'failed' ? 'did not finish' : 'was stopped'}.`)
-        if (!this.quiet.has(ended.chatId)) this.reportBack(t)
       }
+    }
+  }
+
+  // ----- reviews, the versions they are about, and the approvals other tasks wait for (src/shared/task-contract.ts) -----
+
+  /** The folders a review's files may lie in: the worktrees of the tasks under review (`any`: also ones that are closed), then the chat's folder. */
+  private reviewRoots(chat: Chat, of: readonly string[], any = false): string[] {
+    const trees = of.map((id) => this.findTask(chat.id, id)?.worktree).filter((w): w is NonNullable<Task['worktree']> => !!w && (any || w.state === 'active')).map((w) => w.path)
+    return [...new Set([...trees, chat.cwd].filter(Boolean))]
+  }
+
+  /** The tasks a review is of, as they stand. */
+  private reviewedTasks(review: Task): Task[] {
+    return (review.review?.of || []).map((id) => this.findTask(review.chatId, id)).filter((t): t is Task => !!t)
+  }
+
+  /** Who had a part in the work a review is about, and in the work of the reviews it does again. None of them may have it. */
+  private reviewAuthors(task: Task): Set<string> {
+    const out = new Set<string>()
+    if (!task.review) return out
+    const list = this.tasksOf(task.chatId)
+    const seen = new Set<string>()
+    let r: Task | undefined = task
+    while (r?.review && !seen.has(r.id)) {
+      seen.add(r.id)
+      for (const a of authorsOf(list, r.review.of, { parent: r.parentTaskId, self: task.id })) out.add(a)
+      const before: string | undefined = r.review.replaces
+      r = before ? list.find((t) => t.id === before) : undefined
+    }
+    return out
+  }
+
+  private undecided(r: NonNullable<Task['review']>): void {
+    r.verdict = undefined
+    r.independent = undefined
+    r.stale = undefined
+    r.checkedAt = undefined
+  }
+
+  /** Use the same successful file steps as the trace. A review of tasks
+   * without explicit files also covers the artifacts those tasks wrote. */
+  private filesWritten(chat: Chat, task: Task): string[] {
+    const folder = task.worktree?.path || chat.cwd
+    if (!folder || !task.startedAt) return []
+    const items = this.sessions.get(`${chat.id}:${task.to}`)?.items || []
+    const out = new Set<string>()
+    for (const step of items) {
+      if (step.kind !== 'tool' || step.status !== 'done' || step.ts < task.startedAt ||
+          (task.finishedAt && step.ts > task.finishedAt)) continue
+      for (const name of pathsOf(step.name, step.input)) out.add(path.resolve(folder, name))
+    }
+    return [...out]
+  }
+
+  /** A review ended done: what its report decided, and what the app itself can tell about it. */
+  private decide(review: Task, report: string): void {
+    const r = review.review
+    if (!r) return
+    // No verdict line, one that says something else, or two that disagree: unverified, never accepted.
+    r.verdict = readVerdict(report).verdict || 'unverified'
+    const chat = this.chats.get(review.chatId)
+    const edited = chat ? new Set(this.filesWritten(chat, review).map(p => path.normalize(p))) : new Set<string>()
+    r.independent = independentOf(this.reviewAuthors(review), review) &&
+      !r.version?.files.some(f => edited.has(path.normalize(f.path)))
+    r.stale = undefined
+    r.checkedAt = undefined
+    this.reviewChanges.delete(`${review.chatId}:${review.id}`)
+    // A version with a file that could not be read was never one a verdict could be about.
+    if (!r.version || r.version.missing?.length) r.stale = true
+    let inline = true
+    this.recheck(review, (found) => {
+      // Known only after the task's end was written (large files): it is written again with what was found.
+      if (!inline && found.moved) this.commitTask(review)
+    })
+    inline = false
+  }
+
+  /**
+   * Reads the version a finished review looked at once more: its files as they are now, and the stored
+   * reports of the tasks under review. What differs makes the review stale, and it stays stale until the
+   * review is done again. `done` is called when that is known: before this returns when the files are
+   * small, later when they are streamed. `moved`: the review's standing changed and wants writing down.
+   * `unsure`: files that could not be read right now, which neither clears nor condemns them.
+   */
+  private recheck(review: Task, done: (found: { moved: boolean; unsure: string[] }) => void): void {
+    const r = review.review
+    const v = r?.version
+    const chat = this.chats.get(review.chatId)
+    if (!r || review.status !== 'done' || r.stale) return done({ moved: false, unsure: [] })
+    if (!v || !chat || v.missing?.length || (r.of.length === 0 && !v.files.length) ||
+        r.of.some(id => !v.reports.some(entry => entry.task === id)) ||
+        (r.files?.length && !v.files.length)) {
+      r.stale = true
+      return done({ moved: true, unsure: [] })
+    }
+    const roots = this.reviewRoots(chat, r.of, true)
+    digestFiles(v.files.map((f) => f.path), roots, (now) => {
+      // Taken up again meanwhile: that run decides.
+      if (review.review !== r || r.version !== v || review.status !== 'done') return done({ moved: false, unsure: [] })
+      const { changed, unsure } = changedSince(v, now, reportDigests(this.reviewedTasks(review)))
+      r.checkedAt = Date.now()
+      if (!changed.length) return done({ moved: false, unsure: unsure.map((p) => shortName(p, roots)) })
+      this.reviewChanges.set(`${review.chatId}:${review.id}`, changed.map((p) => (path.isAbsolute(p) ? shortName(p, roots) : p)))
+      r.stale = true
+      done({ moved: true, unsure: [] })
+    })
+  }
+
+  /** The same for whoever needs the answer before going on (proof of a reply, credit for a skill). */
+  private rechecked(review: Task): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.recheck(review, (found) => {
+        if (found.moved) this.commitTask(review)
+        resolve(approved(review) && !found.unsure.length)
+      })
+    })
+  }
+
+  /** Takes the exact version a review is about, then starts it. A named file that is not there stops it before it starts: there is nothing to give a verdict on. */
+  private pinReview(chat: Chat, task: Task, note?: string): void {
+    const r = task.review
+    if (!r) return
+    const fail = (why: string): void => {
+      task.waitingOn = undefined
+      task.waitingFor = undefined
+      this.setTask(task, 'failed', why)
+      this.reportBack(task)
+    }
+    const roots = this.reviewRoots(chat, r.of)
+    const targets = this.reviewedTasks(task)
+    const previous = r.replaces ? this.findTask(chat.id, r.replaces)?.review?.version : undefined
+    const named = r.files?.length ? r.files : targets.flatMap(t => this.filesWritten(chat, t))
+    // A replacement cannot narrow the earlier review, even when the original
+    // files came from observed writes rather than a caller-supplied list.
+    const files = [...new Set([...named, ...(previous?.files.map(f => f.path) || [])])]
+    const placed = files.length ? placeFiles(files, roots) : { paths: [] }
+    if ('error' in placed) return fail(`Not started. ${placed.error}`)
+    digestFiles(placed.paths, roots, (d) => {
+      // Called off, or started some other way, while the files were read.
+      if (task.status !== 'queued' || task.review !== r || !this.tasks.get(task.chatId)?.includes(task)) return
+      const lost = [...d.missing, ...d.unread].map((p) => shortName(p, roots))
+      if (lost.length) return fail(`Not started. This review was to look at ${namesLine(lost)}, which ${lost.length === 1 ? 'is not there or cannot be read' : 'are not there or cannot be read'}, so there is no version to give a verdict on. Hand the review out again once ${lost.length === 1 ? 'the file exists' : 'the files exist'}.`)
+      r.version = versionOf(Date.now(), d, reportDigests(this.reviewedTasks(task)))
+      this.undecided(r)
+      this.reviewChanges.delete(`${chat.id}:${task.id}`)
+      this.begin(task, note, true)
+    })
+  }
+
+  /**
+   * A queued task that waits for approvals: starts it, holds it back, or leaves it waiting. With nothing
+   * else in the way, every review it rests on is read again first, so a task never starts on a version
+   * that is no longer the one that was accepted. Called when something it waits for ended, and before
+   * it is started anew.
+   */
+  private release(task: Task, note?: string): void {
+    const chat = this.chats.get(task.chatId)
+    if (!chat || task.status !== 'queued') return
+    const list = this.tasksOf(chat.id)
+    const gates = task.afterApproval || []
+    const open = unfinished(list, task)
+    // While it is looked at it counts as waiting, so that nothing starts it a second time.
+    task.waitingOn = [...new Set([...open, ...gates])]
+    const key = `${chat.id}:${task.id}`
+    const turn = (this.gateChecks.get(key) || 0) + 1
+    this.gateChecks.set(key, turn)
+    const unsure = new Map<string, string[]>()
+    const settle = (): void => {
+      // A later look is under way and decides.
+      if (this.gateChecks.get(key) !== turn) return
+      this.gateChecks.delete(key)
+      if (task.status !== 'queued' || !this.tasks.get(chat.id)?.includes(task)) return
+      this.afterGates(chat, task, unsure, note)
+    }
+    // With ordinary work still out it cannot start anyway: what the reviews said when they ended is enough for now.
+    const read = open.length ? [] : gates.map((id) => answering(list, id)).filter((r): r is Task => !!r?.review && r.status === 'done')
+    if (!read.length) return settle()
+    let left = read.length
+    for (const r of read) {
+      this.recheck(r, (found) => {
+        if (found.moved) this.commitTask(r)
+        if (found.unsure.length) unsure.set(r.id, found.unsure)
+        if (--left === 0) settle()
+      })
+    }
+  }
+
+  /** What `release` does once the approvals are known. `unsure`: accepted versions whose files could not be read again, by review. */
+  private afterGates(chat: Chat, task: Task, unsure: Map<string, string[]>, note?: string): void {
+    const list = this.tasksOf(chat.id)
+    const states = (task.afterApproval || []).map((id) => gateOf(list, id))
+    const broken = states.find((g) => g.state === 'broken')
+    if (broken) {
+      // The review failed or was called off and nothing replaced it: as with anything else it waited for.
+      this.setTask(task, 'cancelled', `Not started. It was waiting for the approval of ${broken.id}${broken.by ? ` ("${broken.by.title}")` : ''}, which ${broken.by?.status === 'cancelled' ? 'was stopped' : 'did not finish'}.`)
+      if (!this.quiet.has(chat.id)) this.reportBack(task)
+      return
+    }
+    // An acceptance that could not be read again right now is not relied on.
+    const shaky = (g: { state: string; by?: Task }): boolean => g.state === 'open' && !!g.by && unsure.has(g.by.id)
+    const stop = states.find((g) => g.state === 'held') || states.find(shaky)
+    const waits = [...unfinished(list, task), ...states.filter((g) => g.state !== 'open' || shaky(g)).map((g) => g.id)]
+    if (!waits.length) {
+      task.held = undefined
+      this.begin(task, note)
+      return
+    }
+    let told: { review: Task; why: NonNullable<Task['held']>['why']; detail?: string } | undefined
+    if (stop?.by) {
+      const why = stop.state === 'held' && stop.why ? stop.why : 'stale'
+      if (task.held?.by !== stop.by.id || task.held.why !== why) {
+        task.held = { by: stop.by.id, why, at: Date.now() }
+        const detail = stop.state !== 'held'
+          ? `${namesLine(unsure.get(stop.by.id) || [])} could not be read again`
+          : why === 'stale' ? this.reviewChanges.get(`${chat.id}:${stop.by.id}`)?.slice(0, 4).join(', ')
+            : why === 'unverified' ? readVerdict(stop.by.result || '').why : undefined
+        told = { review: stop.by, why, detail }
+      }
+    }
+    task.waitingOn = waits
+    this.wordWaits(task)
+    this.commitTask(task)
+    if (told) this.tellHeld(chat, task, told.review, told.why, told.detail)
+  }
+
+  /** Whoever handed out a task that is now held is told at once: in the window, and in words their agent reads with whatever reaches it next. */
+  private tellHeld(chat: Chat, task: Task, review: Task, why: NonNullable<Task['held']>['why'], detail?: string): void {
+    const from = this.accounts.get(task.from)
+    if (!from || this.quiet.has(chat.id)) return
+    const facts: HeldFacts = {
+      task,
+      owner: this.accounts.get(task.to)?.name || 'a teammate',
+      review: review.id,
+      reviewer: this.accounts.get(review.to)?.name || 'its reviewer',
+      why,
+      detail,
+      canReplace: this.lead(chat)?.id === from.id || review.from === from.id,
+    }
+    this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: heldLine(facts) })
+    // The review's own report follows at once when they handed that out too, and takes this along. Else they are woken for it after a moment.
+    this.hold(chat, from, { text: untagged(heldNotice(facts)), itemIds: [] })
+  }
+
+  /**
+   * Whoever handed out a held task has finished a reply with nothing under way that could still get it
+   * its approval: no review of that work running or lined up, no other task of theirs out, nothing left
+   * for them to read. Left queued it would wait for ever, and keep a goal's check, and whoever waits for
+   * this agent's own report, waiting with it. So it is called off, and that is said.
+   */
+  private dropHeld(chat: Chat, account: Account): void {
+    if (this.quiet.has(chat.id)) return
+    const list = this.tasksOf(chat.id)
+    const held = list.filter((t) => t.from === account.id && t.status === 'queued' && !!t.held)
+    if (!held.length) return
+    const key = `${chat.id}:${account.id}`
+    if (this.sessions.get(key)?.state.queued || (this.waiting.get(key) || []).length) return
+    if (list.some((t) => t.from === account.id && !t.held && (t.status === 'running' || t.status === 'queued'))) return
+    for (const t of held) {
+      const hold = t.held
+      if (!hold || t.status !== 'queued') continue
+      const coming = (t.afterApproval || []).some((id) => {
+        const by = answering(list, id)
+        return !!by && (by.status === 'queued' || by.status === 'running' || by.status === 'interrupted')
+      })
+      if (coming) continue
+      this.setTask(t, 'cancelled', droppedWords({ review: hold.by, why: hold.why, by: account.name }))
+      this.session(chat, account).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `"${t.title}" was called off: it was held for a new review, and none was handed out.` })
+      // Told with whatever reaches them next: nobody is woken for it.
+      this.hold(chat, account, { text: `Note from the app: task ${t.id} ("${untagged(t.title)}") was called off. It was held for the approval of ${hold.by} (${hold.why}), and you finished with no new review under way. Hand it out again once that work is accepted.`, itemIds: [] }, false)
     }
   }
 
@@ -5678,7 +6082,7 @@ ${task.brief}`.slice(0, 3000)
       typeof this.runFor(a, task.model, task.effort) !== 'string'
   }
 
-  private begin(task: Task, note?: string): void {
+  private begin(task: Task, note?: string, pinned = false): void {
     const chat = this.chats.get(task.chatId)
     const from = this.accounts.get(task.from)
     let to = this.accounts.get(task.to)
@@ -5692,13 +6096,21 @@ ${task.brief}`.slice(0, 3000)
       void this.prepareWorktree(chat, task, note)
       return
     }
+    // A review first gets the exact version it is about (src/main/review-version.ts), then starts.
+    if (task.review && !pinned) {
+      this.pinReview(chat, task, note)
+      return
+    }
     // Its owner ran out while it waited (on other tasks, or for a refill): the next best teammate takes it.
     // A started agent moves itself instead, when its turn starts.
     const until = !to.spawned && this.settings.handover ? this.accounts.limitedUntil(to.id) : null
     let newOwner = false
     // Picture work stays with an account that can make pictures: on another provider it would come back drawn, not made.
     const pictures = to.provider === 'chatgpt' && (task.kind || kindOf(task.title, task.brief)) === 'media'
-    const next = until && (task.moves || 0) < MAX_MOVES ? this.pick(chat, { exclude: [to.id, task.from], provider: to.provider }) || (pictures ? null : this.pick(chat, { exclude: [to.id, task.from] })) : null
+    // A review never passes to someone who had a part in the work it is about, nor a task with needs to someone who does not meet them.
+    const route = this.needsOf(chat, task)
+    const others = [to.id, task.from, ...this.reviewAuthors(task)]
+    const next = until && (task.moves || 0) < MAX_MOVES ? this.pick(chat, { exclude: others, provider: to.provider, fits: route?.fits }) || (pictures ? null : this.pick(chat, { exclude: others, fits: route?.fits })) : null
     if (until && next) {
       task.movedFrom = to.id
       task.moves = (task.moves || 0) + 1
@@ -5714,9 +6126,13 @@ ${task.brief}`.slice(0, 3000)
     task.waitingOn = undefined
     task.waitingFor = undefined
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
-    const earlier = (task.after || []).map((id) => this.findTask(chat.id, id)).filter((t): t is Task => !!t)
+    // What it waited for: the tasks it was lined up behind, and for each approval the review that gave it.
+    const tasks = this.tasksOf(chat.id)
+    const gave = (task.afterApproval || []).map((id) => answering(tasks, id)).filter((t): t is Task => !!t)
+    const earlier = [...new Set([...(task.after || []).map((id) => this.findTask(chat.id, id)).filter((t): t is Task => !!t), ...gave])]
+    // A long report goes along cut to its beginning and its end. The line in between says how much is stored and how to read it.
     const reports = earlier.length
-      ? `\n\nReports from the tasks this one was waiting for:\n${earlier.map((d) => `<task-result id="${d.id}" from="${esc(name(d.to))}" title="${esc(d.title)}" status="${d.status}">\n${untagged(boundedReport(d.result || '', 6000))}\n</task-result>`).join('\n')}`
+      ? `\n\nReports from the tasks this one was waiting for:\n${earlier.map((d) => `<task-result id="${d.id}" from="${esc(name(d.to))}" title="${esc(d.title)}" status="${d.status}">\n${untagged(boundedReport(d.result || '', REPORT_HANDED, { id: d.id, whole: d.resultChars }))}\n</task-result>`).join('\n')}${this.earlierFacts(chat, earlier, gave)}`
       : ''
     task.kind ||= kindOf(task.title, task.brief)
     // Nobody named a model: the app picks one for this task, by how far down the team it is,
@@ -5730,6 +6146,15 @@ ${task.brief}`.slice(0, 3000)
         if (smart.effort && !task.effort) task.effort = smart.effort
       }
     }
+    // What the task needs of its owner is weighed again now that owner and model are settled. It does not start with someone who cannot.
+    const unmet = route?.held(to, task.model, newOwner ? 'move' : 'start')
+    if (unmet) {
+      this.setTask(task, 'failed', unmet)
+      this.reportBack(task)
+      return
+    }
+    const needs = route?.note(to, task.model)
+    const asked = `${task.review ? `\n\nNote from the app: ${untagged(this.reviewWords(chat, task))}` : ''}${needs ? `\n\nNote from the app: ${untagged(needs)}` : ''}`
     const how = this.runFor(to, task.model, task.effort)
     const target = this.session(chat, to)
     const run = task.parallel ? { model:task.model, effort:task.effort } :
@@ -5748,7 +6173,10 @@ ${task.brief}`.slice(0, 3000)
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
+      recallQuery: note || task.parallel || !this.privateNotes(chat) ? undefined
+        : { text: `${task.title} ${task.brief.slice(0, 500)}`, cwd: chat.cwd, limit: 4 },
+      approvalIds: gave.length ? gave.map(r => r.id) : undefined,
+      text: `${pre.text}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${reports}${asked}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
@@ -5757,6 +6185,57 @@ ${task.brief}`.slice(0, 3000)
       // A reviewed group works from exactly the words the person approved.
       places: task.parallel || note ? undefined : this.placesFor(chat, to, task.id, `${task.title}\n${task.brief}`, true),
     })
+  }
+
+  /** A reviewed version's files by the names a note gives them. */
+  private versionFiles(chat: Chat, review: Task): NamedFile[] {
+    const r = review.review
+    if (!r?.version) return []
+    const roots = this.reviewRoots(chat, r.of, true)
+    return r.version.files.map((f) => ({ name: shortName(f.path, roots), sha256: f.sha256, bytes: f.bytes }))
+  }
+
+  /** What a reviewer is told with the brief: the verdict line the app acts on, and the version it is for. */
+  private reviewWords(chat: Chat, task: Task): string {
+    const r = task.review
+    if (!r) return ''
+    const list = this.tasksOf(chat.id)
+    return reviewNote({
+      of: r.of,
+      files: this.versionFiles(chat, task),
+      reports: (r.version?.reports || []).map((x) => x.task),
+      waiting: list.filter((t) => t.status === 'queued' && !!gateFor(list, t, task)).map((t) => t.id),
+      replaces: r.replaces,
+    })
+  }
+
+  /**
+   * What the app itself knows about the earlier reports a task is handed, said after them and outside
+   * their blocks: what each was asked, how much of it is shown, what the part that is not shown says
+   * about failed checks and missing evidence, for a review its version and where it stands, and what
+   * the report does and does not allow (handoffFacts in src/shared/task-contract.ts).
+   */
+  private earlierFacts(chat: Chat, earlier: Task[], gave: Task[]): string {
+    const list = this.tasksOf(chat.id)
+    const rows: EarlierReport[] = earlier.map((d) => {
+      const stored = d.result || ''
+      const shown = clipReport(stored, REPORT_HANDED, { id: d.id, whole: d.resultChars })
+      const caveats = [...new Set([...(shown.cut ? caveatsIn(cutLines(stored, shown.cut)) : []), ...(d.resultCut || [])])].slice(0, 6)
+      const row: EarlierReport = { task: d, shown: shown.cut ? REPORT_HANDED : 0, caveats, gate: gave.includes(d) }
+      if (d.review) {
+        row.by = this.accounts.get(d.to)?.name
+        row.files = this.versionFiles(chat, d)
+        row.changed = this.reviewChanges.get(`${chat.id}:${d.id}`)
+      } else {
+        // The latest finished review of it, if one was handed out.
+        const about = list.filter((t) => t.status === 'done' && !!t.review?.of.includes(d.id))
+        const last = about[about.length - 1]
+        if (last) row.reviewed = { id: last.id, ok: approved(last) }
+      }
+      return row
+    })
+    const words = handoffFacts(rows)
+    return words ? `\n\nNote from the app: ${untagged(words)}` : ''
   }
 
   /** The pictures a text names that are really there and small enough to send: at most 8, 20 MB each. */
@@ -6224,6 +6703,38 @@ ${task.brief}`.slice(0, 3000)
     return goes
   }
 
+  /** A release can precede delivery by minutes. Only the approvals in this
+   * exact brief count, and each still has to cover the current work. */
+  checkDispatch(session: AgentSession, next: Pending, ready: (block?: Pending['dispatchBlock']) => void): void {
+    const chat = session.chat
+    const task = next.taskId ? this.findTask(chat.id, next.taskId) : undefined
+    if (!task) return ready()
+    const list = this.tasksOf(chat.id)
+    const gates = task.afterApproval || []
+    const finish = (unsure = false): void => {
+      if (task.to !== session.account.id || task.status !== 'running') return ready({ error: 'The assignment changed before dispatch.' })
+      const why = this.needsOf(chat, task)?.held(session.account, next.run?.model || task.model)
+      if (why) return ready({ error: why })
+      if (unsure || gates.some((id, i) => {
+        const g = gateOf(list, id)
+        return g.state !== 'open' || (!!next.approvalIds && next.approvalIds[i] !== g.by?.id)
+      })) return ready({ recheck: true })
+      ready()
+    }
+    if (!gates.length) return finish()
+    const reviews = gates.map(id => answering(list, id))
+    let remaining = reviews.length
+    let unsure = false
+    for (const review of reviews) {
+      if (!review) return finish(true)
+      this.recheck(review, found => {
+        if (found.moved) this.commitTask(review)
+        if (found.unsure.length) unsure = true
+        if (!--remaining) finish(unsure)
+      })
+    }
+  }
+
   private beginTurn(session: AgentSession, pending: Pending): false | void {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (task?.handoff && (task.to !== session.account.id || (task.status !== 'queued' && !(task.status === 'running' && task.holding)))) return false
@@ -6375,6 +6886,18 @@ ${task.brief}`.slice(0, 3000)
     set?.delete(session.account.id)
     if (set && !set.size) this.running.delete(chat.id)
     this.saveRunning()
+    if (assignment && pending.dispatchBlock) {
+      if (assignment.to !== session.account.id || assignment.status !== 'running') return
+      this.pace.taskEnd(assignment)
+      if ('recheck' in pending.dispatchBlock) {
+        // Rebuild the brief after a replacement, or hold for a fresh decision.
+        if (this.setTask(assignment, 'queued')) this.release(assignment)
+      } else {
+        this.setTask(assignment, 'failed', pending.dispatchBlock.error)
+        this.reportBack(assignment)
+      }
+      return
+    }
     // What the turn used, added to its chat and its task (src/shared/usage.ts).
     if (ev.usage) {
       chat.usage = addUsage(chat.usage, ev.usage)
@@ -6470,6 +6993,8 @@ ${task.brief}`.slice(0, 3000)
     // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
     const goesOn = this.own.turnEnded(session, pending, ev)
     if (goesOn) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
+    // Tasks held for an approval that nothing can bring about any more are called off before this turn's own task is closed, so it is not kept open for them.
+    if (ev.status === 'done' && !goesOn) this.dropHeld(chat, session.account)
     if (pending.taskId) {
       const task = this.findTask(chat.id, pending.taskId)
       if (task && session.state.model) task.ranOn = session.state.model
@@ -6483,14 +7008,14 @@ ${task.brief}`.slice(0, 3000)
           // Finishing is not evidence of good work: a test or build its own work ran (from the trace) is.
           const ranOn = session.state.model
           void this.evidence(chat.id, { kind: 'task', taskId: task.id }).then(
-            (e) => {
+            async (e) => {
               const proof = this.learning.proveFrom(ranOn, task, e)
               // Skills this agent read while on the task get the outcome: tests passed or an independent review said yes, or a run failed.
-              const kind = proof === 'fail' ? 'bad' : proof === 'pass' || (!e.uncertain.length && e.reviewed.some((r) => r.ok && !r.earlier)) ? 'good' : null
+              // A review's yes counts only as an approval that stands, of this task's work and not this task's own verdict on someone else's.
+              const kind = proof === 'fail' ? 'bad' : !e.uncertain.length && (proof === 'pass' || await this.approvalIn(chat, e, task.id)) ? 'good' : null
               if (kind) this.skills.settle({ chatId: chat.id, accountId: task.to, since: task.startedAt || task.createdAt, kind })
             },
-            () => {},
-          )
+          ).catch(() => {})
         } else if (ev.status === 'error' && ev.reason === 'other' && !DIED.test(ev.error || '') && this.learning.workFailure(ev.error)) this.learning.outcome(session.state.model, false, task)
         if (waiting) {
           // They handed parts of this to agents of their own and stopped to wait for them. The
@@ -6526,7 +7051,7 @@ ${task.brief}`.slice(0, 3000)
         } else {
           const why = !mayRetry ? 'Delivery uncertain. Check what was done before retrying.' :
             ev.reason === 'limit'
-              ? `${session.account.name} ran out of usage allowance before finishing, and nobody else was free to take it. Give this to another teammate later or do it yourself.`
+              ? `${session.account.name} ran out of usage allowance before finishing, and nobody else was free to take it. Give this to another teammate later or do it yourself.${task.needs?.length ? ` ${stayedWords(task.needs)}` : ''}`
               : ev.reason === 'auth'
                 ? `${session.account.name} is signed out and could not run this.`
                 : ev.error || 'The task ended with an error.'
@@ -6641,6 +7166,8 @@ ${task.brief}`.slice(0, 3000)
   private escalate(task: Task, session: AgentSession): boolean {
     const up = this.stronger(session.account, task.ranOn || task.model)
     if (!up) return false
+    // What the task needs was weighed for the model it had: it is not tried on one where that does not hold.
+    if (this.needsOf(session.chat, task)?.held(session.account, up.value, 'model')) return false
     // An account's hand-picked model is the most it uses.
     const pin = tierOfModel(session.account.model)
     const upTier = tierOfModel(up.value)
@@ -6672,7 +7199,10 @@ ${task.brief}`.slice(0, 3000)
     if (auto && from.spawned) return this.rehomeTask(task, from, pending)
     // Picture work waits for an account that can make pictures rather than going to one that cannot.
     const pictures = from.provider === 'chatgpt' && (task.kind || kindOf(task.title, task.brief)) === 'media'
-    const next = this.pick(chat, { exclude: [from.id, task.from], provider: from.provider }) || (auto && !pictures ? this.pick(chat, { exclude: [from.id, task.from] }) : null)
+    // A review never moves to someone who had a part in the work it is about, and a task with needs only to someone who meets them.
+    const others = [from.id, task.from, ...this.reviewAuthors(task)]
+    const fits = this.needsOf(chat, task)?.fits
+    const next = this.pick(chat, { exclude: others, provider: from.provider, fits }) || (auto && !pictures ? this.pick(chat, { exclude: others, fits }) : null)
     if (!next) return false
     const memory = this.memoryOf(chat, from, 2500)
     task.movedFrom = from.id
@@ -6689,6 +7219,12 @@ ${task.brief}`.slice(0, 3000)
     const card = owner.items.find((i) => i.kind === 'delegate' && i.taskId === task.id)
     if (card) owner.patch(card.id, { to: next.id })
     owner.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${from.name} ran out of allowance, so ${next.name} picked up "${task.title}".` })
+    if (task.review || task.afterApproval?.length || task.needs?.length || task.after?.length) {
+      const note = `${from.name} ran out of allowance. Check saved work before repeating anything.${untagged(memory)}`
+      if (task.afterApproval?.length) this.release(task, note)
+      else this.begin(task, note)
+      return true
+    }
     const target = this.session(chat, next)
     const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: assigner.id, tag: 'task', text: task.brief, taskId: task.id, title: task.title, queued: target.busy }
     target.add(item)
@@ -6713,8 +7249,11 @@ ${task.brief}`.slice(0, 3000)
     if (!sp || sp.gone || sp.parallel) return null
     const from = this.accounts.get(sp.base)
     if (!from) return null
-    const to = opts.to || this.pick(chat, { exclude: [from.id], provider: agent.provider }) || this.pick(chat, { exclude: [from.id] })
-    if (!to) return null
+    // An agent on a task that needs something of whoever does it moves only to a sign-in where that still holds.
+    const needy = this.tasksOf(chat.id).filter((t) => t.to === agent.id && !!t.needs?.length && (t.status === 'running' || t.status === 'queued'))
+    const fits = needy.length ? (base: Account): boolean => needy.every((t) => this.needsOf(chat, t)?.fitOn(agent, base).ok !== false) : undefined
+    const to = opts.to || this.pick(chat, { exclude: [from.id], provider: agent.provider, fits }) || this.pick(chat, { exclude: [from.id], fits })
+    if (!to || (fits && !fits(to))) return null
     const memory = this.memoryOf(chat, agent)
     sp.base = to.id
     agent.provider = to.provider
@@ -7076,30 +7615,101 @@ ${task.brief}`.slice(0, 3000)
     if (args.requestKey !== undefined) return 'Protect handoffs is off. This new keyed request was not started.'
   }
 
+  /** Check every prerequisite before assigning a worker or allocating a helper. */
+  private contractOf(chat: Chat, from: Account, args: SpawnArgs): TaskContract | string {
+    const list = this.tasksOf(chat.id)
+    const parent = this.session(chat, from).currentTaskId
+    const lead = this.lead(chat)?.id === from.id
+    const visible = (id: string): Task | undefined => list.find(t => t.id === id &&
+      (lead || t.from === from.id || mayRead(list, from.id, id)))
+    const gates = taskIds(args.afterApproval)
+    const ordinary = taskIds(args.after)
+    const authors = new Set<string>()
+    let review: TaskContract['review']
+    if (args.review) {
+      const replaces = args.review.replaces?.trim().toLowerCase()
+      const old = replaces ? visible(replaces) : undefined
+      if (replaces && (!old?.review || old.status !== 'done' || old.from !== from.id ||
+          answering(list, replaces) !== old)) {
+        return 'Replace only your latest completed review of this work. Name it in review.replaces.'
+      }
+      const of = taskIds(args.review.of ?? old?.review?.of ?? ordinary)
+      const files = [...new Set((args.review.files ?? old?.review?.files ?? []).map(f => f.trim()))]
+      if (!of.length && !files.length) return 'Name the tasks or files to check in review.of or review.files.'
+      if (old?.review) {
+        if (!old.review.of.every(id => of.includes(id)) || old.review.files?.some(f => !files.includes(f))) {
+          return 'A replacement must also check all the original tasks and files.'
+        }
+        for (const id of this.reviewAuthors(old)) authors.add(id)
+      }
+      review = { of, files: files.length ? files : undefined, replaces }
+    }
+    const after = [...new Set([...ordinary, ...(review?.of || [])])]
+    if (handedOutUnder(list, parent, [...after, ...gates])) return 'A task cannot wait on itself or one of its parents.'
+    for (const id of new Set([...after, ...gates])) {
+      const dep = visible(id)
+      if (!dep) return `There is no task ${id} available to wait for in this chat. task_status lists your tasks.`
+      if (dep.status === 'interrupted') return `Task ${id} was interrupted. Resume it before lining up work behind it.`
+      if (dep.status === 'failed' || dep.status === 'cancelled') return `Task ${id} did not finish (${dep.status}), so nothing can be lined up behind it. Hand it out again first, or give this task without waiting for it.`
+      if (gates.includes(id) && !dep.review) return `Task ${id} is not an explicit review. Use after for ordinary work.`
+    }
+    if (review) {
+      if (review.files?.length) {
+        const placed = placeFiles(review.files, this.reviewRoots(chat, review.of))
+        if ('error' in placed) return placed.error
+      }
+      for (const id of authorsOf(list, review.of, { parent })) authors.add(id)
+    }
+    return { after, gates, review, authors }
+  }
+
+  private routeFor(chat: Chat, args: SpawnArgs, needs: Task['needs']): NeedsRoute | null {
+    if (!needs?.length) return null
+    return this.taskNeeds.route(chat, needs, {
+      modelOf: (account) => {
+        const how = this.runFor(account, args.model, args.effort)
+        return typeof how === 'string' ? null : how.run.model || undefined
+      },
+    })
+  }
+
   private assign(chat: Chat, from: Account, args: Assignment, admitted?: Task['handoff']): string {
     const brief = (args.brief || '').trim()
     if (!brief) return 'The brief is empty. Describe the work.'
     const handoff = admitted ?? this.admission(chat, from, args)
     if (typeof handoff === 'string') return handoff
+    const contract = this.contractOf(chat, from, args)
+    if (typeof contract === 'string') return contract
+    const { after, gates, review, authors } = contract
+    const needs = this.taskNeeds.read(chat, args.needs)
+    if (typeof needs === 'string') return needs
+    const route = this.routeFor(chat, args, needs)
+    const fits = (a: Account): boolean => !authors.has(a.id) && (!route || route.fits(a))
     const asked = (args.to || '').trim()
     const auto = !asked || /^(auto|anyone|any)$/i.test(asked)
     const isLead = this.lead(chat)?.id === from.id
     const mine = this.agentsOf(chat, from)
+    const candidates = (): Account[] => (isLead ? this.accounts.accounts : mine).filter(a =>
+      a.id !== from.id && !authors.has(a.id) && a.enabled && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id))
+    const none = (): string => route?.nobody(candidates()) || 'No independent teammate can take this review right now.'
     let to: Account | null | undefined
     if (auto && !isLead) {
       // Someone who is not the lead hands work to the agents they started themselves.
       if (!mine.length) return 'You have not started any agents of your own yet. Start one with spawn_agent (it can take the task in the same call), or do the work yourself.'
-      to = [...mine].sort((a, b) => Number(this.session(chat, a).busy) - Number(this.session(chat, b).busy) || this.session(chat, a).state.queued - this.session(chat, b).state.queued)[0]
+      to = mine.filter(fits).sort((a, b) => Number(this.session(chat, a).busy) - Number(this.session(chat, b).busy) || this.session(chat, a).state.queued - this.session(chat, b).state.queued)[0]
+      if (!to) return none()
     } else if (auto && this.settings.idleAccounts) {
-      to = this.idleAccount(chat, args.model, args.effort)
+      to = this.idleAccount(chat, args.model, args.effort, fits)
+      if (!to && (review || route) && !candidates().some(fits)) return none()
       if (!to) return 'No free sign-in can take this automatic assignment. Keep the work with its owner. Do not retry or start extra agents to bypass the reserve.'
     } else if (auto) {
       // A model named for the task decides which kind of teammate can take it.
       const provider = this.providerOfModel(args.model)
       const wantsTop = this.isTop(args.model)
       // An account with room comes first, of either provider, before one that is running low.
-      const options = { exclude: [from.id], provider: provider || undefined, wantsTop, spareLead: true }
+      const options = { exclude: [from.id], fits, provider: provider || undefined, wantsTop, spareLead: true }
       to = this.pick(chat, { ...options, roomy: true }) || this.pick(chat, options)
+      if (!to && (review || route)) return none()
       if (!to) return this.spawnRoom(chat, from) > 0 ? 'No other account can take work right now. Start an agent for it with spawn_agent (it works on your account), or do it yourself.' : 'Nobody on the team can take work right now (signed out or out of allowance). Do this yourself, or tell the user.'
     } else {
       to = this.accounts.byName(asked, chat.id)
@@ -7115,20 +7725,15 @@ ${task.brief}`.slice(0, 3000)
       if (until && !(to.spawned && this.settings.handover && this.pick(chat, { exclude: [this.accounts.baseId(to.id)] }))) return `${to.name} has no usage allowance left until ${clock(until)}. Pick someone else, pass "auto", or do it yourself.`
     }
 
+    if (authors.has(to.id)) return `${to.name} worked on the material under review. Pick someone independent.`
     if (to.spawned?.parallel) return 'That worker belongs to a reviewed group. Request changes in its review or choose another teammate.'
     const how = this.runFor(to, args.model, args.effort)
     if (typeof how === 'string') return how
 
+    const mismatch = route?.named(to, candidates(), how.run.model)
+    if (mismatch) return mismatch
     const list = this.tasksOf(chat.id)
-    // Tasks this one is lined up behind.
-    const after = [...new Set((Array.isArray(args.after) ? args.after : String(args.after || '').split(/[\s,]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean))]
-    for (const id of after) {
-      const dep = list.find((t) => t.id === id)
-      if (!dep) return `There is no task ${id} in this chat to wait for. task_status lists the tasks.`
-      if (dep.status === 'interrupted') return `Task ${id} was interrupted. Resume it before lining up work behind it.`
-      if (dep.status === 'failed' || dep.status === 'cancelled') return `Task ${id} did not finish (${dep.status}), so nothing can be lined up behind it. Hand it out again first, or give this task without waiting for it.`
-    }
-    const waitingOn = after.filter((id) => list.find((t) => t.id === id)?.status !== 'done')
+    const waitingOn = waitsOf(list, { after, afterApproval: gates })
     const task: Task = {
       id: `t${list.length + 1}`,
       chatId: chat.id,
@@ -7145,6 +7750,9 @@ ${task.brief}`.slice(0, 3000)
       modelLabel: how.run.model ? this.choices(to).find((m) => m.value === how.run.model)?.label || how.run.model : undefined,
       effort: how.run.effort || undefined,
       after: after.length ? after : undefined,
+      ...(gates.length ? { afterApproval: gates } : {}),
+      ...(review ? { review, kind: 'review' as const } : {}),
+      ...(needs.length ? { needs } : {}),
       waitingOn: waitingOn.length ? waitingOn : undefined,
       worktreeWanted: typeof args.worktree === 'boolean' ? args.worktree : undefined,
     }
@@ -7158,8 +7766,14 @@ ${task.brief}`.slice(0, 3000)
     this.session(chat, from).add({ id: uid('d'), kind: 'delegate', ts: Date.now(), taskId: task.id, to: to.id, title: task.title, brief })
     if (this.lead(chat)?.id === from.id) this.floorSoon(chat)
     const who = `${to.name}${auto ? ' (picked as the freest teammate)' : ''}${how.label ? `, running ${how.label}` : ''}`
+    const ack = route?.ack(to, how.run.model) || ''
+    if (gates.length) {
+      this.release(task)
+      const status = task.held ? 'held' : task.status === 'running' ? 'started' : 'lined up'
+      return `Task ${task.id} is ${status} for ${who}. It requires current, independent acceptance from ${gates.join(', ')} before it can run.${ack}`
+    }
     if (waitingOn.length) {
-      return `Task ${task.id} is lined up for ${who}. It starts by itself when ${waitingOn.join(' and ')} ${waitingOn.length === 1 ? 'is' : 'are'} done, and their reports go to ${to.name} with the brief. Its own report will reach you as a <task-result> message.`
+      return `Task ${task.id} is lined up for ${who}. It starts by itself when ${waitingOn.join(' and ')} ${waitingOn.length === 1 ? 'is' : 'are'} done, and their reports go to ${to.name} with the brief. Its own report will reach you as a <task-result> message.${ack}`
     }
     // Waiting behind someone while another sits free is time lost: the lead is told who that is.
     const busy = this.session(chat, to).busy
@@ -7167,7 +7781,7 @@ ${task.brief}`.slice(0, 3000)
     const ahead = !busy ? '' : ' They are busy, so it starts when their current work ends.' +
       (free && !this.session(chat, free).busy ? ` ${free.name} is free now: unless this needs ${to.name}, call it off with cancel_task and hand it to ${free.name}.` : '')
     this.begin(task)
-    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, ${this.settings.holdReports ? 'together with the others once everything you handed out is in' : 'handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn'}. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.`
+    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, ${this.settings.holdReports ? 'together with the others once everything you handed out is in' : 'handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn'}. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.${ack}`
   }
 
   // ----- starting agents inside a chat -----
@@ -7179,6 +7793,7 @@ ${task.brief}`.slice(0, 3000)
    */
   private spawn(chat: Chat, by: Account, args: SpawnArgs): string {
     if (this.blockedHandoff(chat.id)) return this.handoffWarning
+    if ((args.review || args.afterApproval || args.needs) && !args.brief?.trim()) return 'Include a first brief with a review, approval requirement or task need.'
     if (args.requestKey !== undefined && !args.brief?.trim()) return 'Include a first brief with a protected helper request.'
     // Deduplicate before choosing an account or allocating a second helper. The
     // signature describes the request, independent of the auto-generated name.
@@ -7186,8 +7801,18 @@ ${task.brief}`.slice(0, 3000)
       to: 'helper:' + JSON.stringify([args.name, args.role, args.account]),
       title: args.title || args.role || '', brief: args.brief, model: args.model,
       effort: args.effort, after: args.after, requestKey: args.requestKey,
+      review: args.review, afterApproval: args.afterApproval, needs: args.needs,
     }) : undefined
     if (typeof admitted === 'string') return admitted
+    if (args.brief?.trim()) {
+      const contract = this.contractOf(chat, by, args)
+      if (typeof contract === 'string') return contract
+    }
+    const needs = this.taskNeeds.read(chat, args.needs)
+    if (typeof needs === 'string') return needs
+    const route = this.routeFor(chat, args, needs)
+    const fits = route?.fitsNew
+    const bases = (): Account[] => this.accounts.accounts.filter(a => a.enabled && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id))
     const depth = this.depthOf(chat, by)
     const cap = this.agentCap(chat)
     if (cap <= 0) return 'Starting extra agents is switched off in Settings. Hand the work to a teammate, or do it yourself.'
@@ -7227,16 +7852,19 @@ ${task.brief}`.slice(0, 3000)
       // A lead that names its own account for every agent would leave the rest of the team idle and
       // run that one account dry. When the named account already carries clearly more of this chat's
       // agents than another that could take this one, the agent goes there instead.
+      const mismatch = route?.namedNew(base, bases())
+      if (mismatch) return mismatch
       const wanted: Account = base
       const even = this.accounts.accounts
-        .filter((a) => a.enabled && a.id !== wanted.id && a.provider === wanted.provider && this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) && this.accounts.supply(a.id).state === 'ok')
+        .filter((a) => a.enabled && (!fits || fits(a)) && a.id !== wanted.id && a.provider === wanted.provider && this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) && this.accounts.supply(a.id).state === 'ok')
         .sort((a, b) => this.agentsOn(chat, a.id) - this.agentsOn(chat, b.id))[0]
       if (!this.settings.idleAccounts && even && this.agentsOn(chat, wanted.id) - this.agentsOn(chat, even.id) >= 2 && typeof this.runFor(even, args.model, args.effort) !== 'string') {
         moved = wanted.name
         base = even
       }
     } else if (this.settings.idleAccounts) {
-      base = this.idleAccount(chat, args.model, args.effort)
+      base = this.idleAccount(chat, args.model, args.effort, fits)
+      if (!base && route && !bases().some(route.fitsNew)) return route.nobodyNew(bases())
       if (!base) return 'No free sign-in can take another automatic agent. Keep the work with its owner. Do not retry or start extra agents to bypass the reserve.'
     } else {
       // A model named by family ("luna", "astra", "haiku") says which provider's account it needs.
@@ -7248,10 +7876,11 @@ ${task.brief}`.slice(0, 3000)
       const home = root && root.id !== this.lead(chat)?.id ? root.id : undefined
       // Claude accounts do the building; with none to spare (a ChatGPT-only team), any account will do.
       base =
-        this.pick(chat, { exclude: [], provider: provider || 'claude', wantsTop: this.isTop(m), roomy: true, home, spareLead: true }) ||
-        (provider ? null : this.pick(chat, { exclude: [], roomy: true, home, spareLead: true })) ||
-        this.pick(chat, { exclude: [], provider: provider || 'claude', wantsTop: this.isTop(m), home }) ||
-        (provider ? null : this.pick(chat, { exclude: [], home }))
+        this.pick(chat, { exclude: [], fits, provider: provider || 'claude', wantsTop: this.isTop(m), roomy: true, home, spareLead: true }) ||
+        (provider ? null : this.pick(chat, { exclude: [], fits, roomy: true, home, spareLead: true })) ||
+        this.pick(chat, { exclude: [], fits, provider: provider || 'claude', wantsTop: this.isTop(m), home }) ||
+        (provider ? null : this.pick(chat, { exclude: [], fits, home }))
+      if (!base && route) return route.nobodyNew(bases())
       if (!base && provider) {
         const has = this.accounts.accounts.some((a) => a.enabled && a.provider === provider)
         return has
@@ -7297,7 +7926,8 @@ ${task.brief}`.slice(0, 3000)
     const started = `${name} has joined the chat, working on ${where}.${moved ? ` (${moved}'s account already carries more of this chat's agents, so this one was placed on another to keep the whole team working. Leave account out and the app spreads them for you.)` : ''}`
     const brief = (args.brief || '').trim()
     if (!brief) return `${started} Hand them work with assign_task (to: "${name}"). They know nothing yet about what you are doing.`
-    const handed = this.assign(chat, by, { to: name, title: args.title || role, brief, model: args.model, effort: args.effort, after: args.after }, admitted)
+    const handed = this.assign(chat, by, { to: name, title: args.title || role, brief, model: args.model, effort: args.effort, after: args.after,
+      review: args.review, afterApproval: args.afterApproval, needs: args.needs }, admitted)
     return `${started} ${handed}`
   }
 
@@ -7396,7 +8026,14 @@ ${task.brief}`.slice(0, 3000)
    * what the team learned in earlier chats is there without anyone having to remember to look.
    */
   /** Notes recalled into the prompt of a run nobody is watching mark it, as reading them with a tool would. */
-  private recalledFor(chat: Chat, notes: string): string {
+  privateContext(session: AgentSession, next: Pending): string {
+    const q = next.recallQuery
+    return q && q.cwd === session.chat.cwd ? this.recalledFor(session.chat, q.text, q.limit) : ''
+  }
+
+  private recalledFor(chat: Chat, text: string, limit = 5): string {
+    if (!this.privateNotes(chat)) return ''
+    const notes = this.recall(text, limit)
     if (notes) this.guard.recalled(chat.id)
     return notes
   }
@@ -7408,7 +8045,8 @@ ${task.brief}`.slice(0, 3000)
     if (!q) return ''
     let hits: VaultHit[] = []
     try {
-      hits = v.search(q, { limit })
+      // This export combines projects and ages. Scoped memory is selected separately.
+      hits = v.search(q, { limit: limit + 1 }).filter(h => h.path.replace(/\\/g, '/').toLowerCase() !== 'ensemble/team memory.md').slice(0, limit)
     } catch {
       return ''
     }
@@ -7418,7 +8056,7 @@ ${task.brief}`.slice(0, 3000)
 
   /** Brings a chat's vault note up to date a little after the work goes quiet, so a busy chat is written once, not after every reply. */
   private noteSoon(chat: Chat): void {
-    if (!this.settings.chatNotes || !this.vault?.exists || this.host.demo) return
+    if (!this.privateNotes(chat) || !this.settings.chatNotes || !this.vault?.exists || this.host.demo) return
     clearTimeout(this.noteTimers.get(chat.id))
     this.noteTimers.set(
       chat.id,
@@ -7439,6 +8077,7 @@ ${task.brief}`.slice(0, 3000)
    * record, with no model involved, so it costs nothing. Later chats find it through recall.
    */
   private writeChatNote(chat: Chat): void {
+    if (!this.privateNotes(chat) || !this.settings.chatNotes) return
     const v = this.vault?.exists ? this.vault : null
     if (!v || !this.chats.has(chat.id)) return
     const lead = this.lead(chat)
@@ -7500,12 +8139,7 @@ ${task.brief}`.slice(0, 3000)
     ]
       .filter((l, i, all) => (l !== '' || all[i - 1] !== '') && !(l === '' && all.indexOf('---', 1) > i))
       .join('\n')
-    const full = v.absolute(rel)
-    fs.mkdirSync(path.dirname(full), { recursive: true })
-    const tmp = `${full}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, body, 'utf8')
-    fs.renameSync(tmp, full)
-    v.noted(rel)
+    if (!writeMemoryExport(v, rel, body, chat.id)) return
     if (chat.memoryNote !== rel) {
       chat.memoryNote = rel
       this.saveChats()
@@ -7513,16 +8147,24 @@ ${task.brief}`.slice(0, 3000)
     this.writeTeamMemory()
   }
 
+  // An edit, retirement or undo should not leave yesterday's words in search until
+  // another conversation ends. Only refresh an intact export in the same vault.
+  private refreshTeamMemory = debounce((v: Vault) => {
+    if (this.vault !== v || !this.settings.chatNotes) return
+    try {
+      this.writeTeamMemory(true)
+    } catch {
+      this.emit({ type: 'toast', level: 'warn', text: 'The note was saved in Ensemble. Its notebook copy could not be refreshed.' })
+    }
+  }, 300)
+
   /** The team notebook, mirrored into the vault so it is searchable and readable next to everything else. */
-  private writeTeamMemory(): void {
+  private writeTeamMemory(existingOnly = false): void {
     const v = this.vault?.exists ? this.vault : null
     if (!v || !this.settings.chatNotes || !this.memory.notes.length) return
     const name = (id: string): string => (id === 'you' ? 'you' : this.accounts.get(id)?.name || id)
     const body = ['---', 'type: memory', 'source: ensemble', `updated: ${new Date().toISOString().slice(0, 10)}`, '---', '', '# Team memory', '', 'Standing facts the Ensemble team keeps between chats. Edit them in Ensemble (Knowledge); changes here are overwritten.', '', ...this.memory.notes.filter((n) => n.status === 'active' || !n.status).map((n) => `- **${n.title}**: ${n.body.replace(/\s+/g, ' ')} _(${name(n.author)}, ${new Date(n.updatedAt).toISOString().slice(0, 10)})_`), ''].join('\n')
-    const full = v.absolute('Ensemble/Team memory.md')
-    fs.mkdirSync(path.dirname(full), { recursive: true })
-    fs.writeFileSync(full, body, 'utf8')
-    v.noted('Ensemble/Team memory.md')
+    writeMemoryExport(v, 'Ensemble/Team memory.md', body, undefined, existingOnly)
   }
 
   setupStatus(): SetupStatus {
@@ -8343,13 +8985,16 @@ ${task.brief}`.slice(0, 3000)
 
   private taskStatusText(chat: Chat, id?: string, by?: Account): string {
     const name = (aid: string): string => this.accounts.get(aid)?.name || aid
-    // The lead sees every task in the chat; anyone else sees the ones they handed out.
-    const all = by && this.lead(chat)?.id !== by.id ? this.tasksOf(chat.id).filter((t) => t.from === by.id) : this.tasksOf(chat.id)
+    // Only a named, direct prerequisite may be read beyond the caller's own list.
+    const rows = this.tasksOf(chat.id)
+    const all = by && this.lead(chat)?.id !== by.id ? rows.filter(t => t.from === by.id || (id === t.id && mayRead(rows, by.id, t.id))) : rows
     const list = all.filter((t) => !id || t.id === id)
     if (!list.length) return id ? `There is no task ${id}${by && all.length !== this.tasksOf(chat.id).length ? ' among the ones you handed out' : ''}.` : by && this.lead(chat)?.id !== by.id ? 'You have not handed out any tasks in this chat.' : 'No tasks have been handed out in this chat.'
     return list
       .map((t) => {
-        const head = `${t.id} · ${t.status}${t.waitingOn?.length ? ` (waiting for ${t.waitingOn.join(', ')})` : ''} · ${name(t.to)} · ${t.title}`
+        const head = `${t.id} · ${t.status}${t.waitingOn?.length ? ` (waiting for ${t.waitingOn.join(', ')})` : ''} · ${name(t.to)} · ${t.title}` +
+          (t.held ? ` · held by ${t.held.by} (${t.held.why})` : '') +
+          (t.needs?.length ? ` · ${needsLine(t.needs)}` : '')
         return id && t.result ? `${head}\n\n${t.result}` : head
       })
       .join('\n')
@@ -8360,6 +9005,15 @@ ${task.brief}`.slice(0, 3000)
     const { chat, account: me } = session
     const isLead = this.lead(chat)?.id === me.id
     const canSpawn = this.maySpawn(chat, me)
+    const taskFields = {
+      review: z.object({
+        of: z.array(z.string()).optional().describe('Tasks whose work to check. Defaults to after.'),
+        files: z.array(z.string()).optional().describe('Files to check in the chat folder or a reviewed worktree. The app records the version at review time.'),
+        replaces: z.string().optional().describe('After a repair, the id of your earlier review of the same work.'),
+      }).strict().optional().describe('Give an independent review. Name tasks or files. Its report needs a separate Verdict line with accept, needs changes or unverified.'),
+      afterApproval: z.array(z.string()).optional().describe('Review task ids whose current acceptance is required. Use after for completion alone. Approval never grants permission.'),
+      needs: z.array(z.string()).optional().describe(NEEDS_HINT),
+    }
     const tools: TeamTool[] = [
       {
         name: 'roster',
@@ -8403,6 +9057,12 @@ ${task.brief}`.slice(0, 3000)
         run: async (a, signal) => this.consult(chat, me, a as { to: string; question: string; depth?: string }, signal),
       },
     ]
+    tools.push({
+      name: 'task_status',
+      description: 'List tasks you handed out (the lead sees all). Pass an id to read its stored report, up to 20,000 characters. While working you can also read a direct prerequisite by id. Reports arrive automatically. Do not poll.',
+      schema: { id: z.string().optional().describe('Task id for its stored report') },
+      run: async (a) => this.taskStatusText(chat, a.id ? String(a.id) : undefined, me),
+    })
     if (canSpawn) {
       const who = isLead ? 'you' : 'you, as one of your own sub-agents'
       tools.push(
@@ -8410,6 +9070,7 @@ ${task.brief}`.slice(0, 3000)
           name: 'spawn_agent',
           description: `Start a new agent in this chat: a full agent with a conversation and tools of its own that answers to ${who}. Use it when the work needs more hands than the team has, or a specialist that keeps its context across several tasks (a researcher on one angle, a tester, a reviewer, the owner of one part of a build). It works on one of the team's accounts and uses that account's allowance; leave account out and the one with the most allowance to spare is picked. Pass brief to hand it its first task in the same call. Your briefing says whether the agents you start may start helpers of their own; brief them fully either way.${isLead ? '' : ' Your sub-agents report to you, and you report to whoever gave you your task.'} Everyone in the chat can message and ask everyone else. How many more agents the chat has room for changes (Ultra gives more), and \`roster\` says, so reuse one that is free before starting another.`,
           schema: {
+            ...taskFields,
             ...(this.settings.protectedHandoffs ? { requestKey: z.string().optional().describe('Stable key for a helper and its first brief. Repeat both unchanged if the acknowledgement is lost.') } : {}),
             name: z.string().optional().describe('A short name the team will call it by, for example "Scout" or "Tester". Leave out to have one picked'),
             role: z.string().describe('What it is for, in a few words. The whole team sees this, for example "researches competitor pricing" or "owns the API tests"'),
@@ -8453,6 +9114,7 @@ ${task.brief}`.slice(0, 3000)
             model: z.string().optional().describe('Which model does this task. Leave out and the app picks the strongest one the account can afford'),
             effort: z.string().optional().describe('How hard the model should think: low, medium, high, xhigh or max. Use persistent only on request when listed for the chosen model. Leave out for the usual setting'),
             after: z.array(z.string()).optional().describe('Ids of your tasks that must finish first, for example ["t3"]. This one then starts by itself and is handed their reports'),
+            ...taskFields,
             ...(this.settings.protectedHandoffs ? { requestKey: z.string().optional().describe('Stable operation id. Reuse the exact key and request if an acknowledgement is lost. Choose a fresh key for intentionally new work.') } : {}),
             worktree: z.boolean().optional().describe('Coding tasks in a git repository get a worktree and branch of their own, which the user reviews and merges. Leave out for that; false to have this task work in the project folder itself; true to give it a worktree even if it does not look like code'),
           },
@@ -8463,12 +9125,6 @@ ${task.brief}`.slice(0, 3000)
           description: 'Stop a task you handed out that is no longer needed, whether it is still queued or already running.',
           schema: { id: z.string().describe('The task id, for example t4') },
           run: async (a) => this.cancelTask(chat.id, String(a.id), false, me),
-        },
-        {
-          name: 'task_status',
-          description: 'List the tasks you handed out and where each stands. Pass an id to read that report again. Reports reach you by themselves, so use this to make sure nothing is still out before you report, not to wait.',
-          schema: { id: z.string().optional().describe('A task id to read in full') },
-          run: async (a) => this.taskStatusText(chat, a.id ? String(a.id) : undefined, me),
         },
       )
     }
@@ -8511,6 +9167,7 @@ ${task.brief}`.slice(0, 3000)
               .array(z.string())
               .optional()
               .describe('Ids of tasks that must finish first, for example ["t1", "t2"]. This task then starts by itself when they are done and is handed their reports, so a review or an integration step can be lined up now instead of after you wake up'),
+            ...taskFields,
             ...(this.settings.protectedHandoffs ? { requestKey: z.string().optional().describe('Stable operation id. Reuse the exact key and request if an acknowledgement is lost. Choose a fresh key for intentionally new work.') } : {}),
             worktree: z.boolean().optional().describe('Coding tasks in a git repository get a worktree and branch of their own, which the user reviews and merges. Leave out for that; false to have this task work in the project folder itself; true to give it a worktree even if it does not look like code'),
           },
@@ -8527,13 +9184,6 @@ ${task.brief}`.slice(0, 3000)
           description: 'Stop a task you handed out that is no longer needed, whether it is still queued or already running.',
           schema: { id: z.string().describe('The task id, for example t2') },
           run: async (a) => this.cancelTask(chat.id, String(a.id), false),
-        },
-        {
-          name: 'task_status',
-          description:
-            "List the tasks handed out in this chat and where each stands. Pass an id to read that task's full report again. Reports are delivered to you automatically, so use this to make sure nothing is still out before a final answer, not to wait for one.",
-          schema: { id: z.string().optional().describe('A task id to read in full') },
-          run: async (a) => this.taskStatusText(chat, a.id ? String(a.id) : undefined),
         },
       )
     }
@@ -8675,7 +9325,7 @@ ${task.brief}`.slice(0, 3000)
     })
     if (this.settings.memoryEnabled) {
       // A shared project has a memory of its own: private notes stay out of it.
-      const own = !this.rooms?.shared(chat.id)
+      const own = this.privateNotes(chat)
       if (own)
         tools.push(
           {
@@ -8696,10 +9346,8 @@ ${task.brief}`.slice(0, 3000)
             description: "Search the team's memory. Each hit says where it came from and whether the user confirmed it; an unconfirmed note is a lead to check, not a fact.",
             schema: { query: z.string(), scope: z.enum(['project', 'everywhere']).optional().describe('"project" (default): notes of this folder and general ones. "everywhere": every project') },
             run: async (a) => {
-              const hits = rankNotes(this.memory.live(), String(a.query), { scope: chat.cwd, everywhere: a.scope === 'everywhere' }).slice(0, 8)
-              if (!hits.length) return 'Nothing in memory matches that.'
               const name = (id: string): string => this.accounts.get(id)?.name || 'an agent'
-              return hits.map(({ note: n }) => `${n.id} · ${n.kind || 'fact'}${n.status === 'waiting' ? ' · not confirmed' : ''} · ${n.title}\n${n.body}\n(${receiptLine(n, name)})`).join('\n\n')
+              return this.memory.searchText(String(a.query), { scope: chat.cwd, everywhere: a.scope === 'everywhere', nameOf: name })
             },
           },
           {
@@ -8753,7 +9401,7 @@ ${task.brief}`.slice(0, 3000)
       // On a task with a work copy of its own, the code is the one there.
       tools.push(findCodeTool(this.map, () => (session.currentTaskId && this.findTask(chat.id, session.currentTaskId)?.worktree?.state === 'active' && this.findTask(chat.id, session.currentTaskId)?.worktree?.path) || chat.cwd))
     }
-    const vault = this.vault?.exists ? this.vault : null
+    const vault = this.privateNotes(chat) && this.vault?.exists ? this.vault : null
     if (vault) {
       tools.push(
         {
@@ -8893,8 +9541,12 @@ ${task.brief}`.slice(0, 3000)
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
+    const unavailable = { text: 'Private memory and vault tools are unavailable in a shared project.', isError: true }
     const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
+      const own = privateTool(tool.name)
+      if (own && !this.privateNotes(chat)) return unavailable
       const out = await tool.run(...args)
+      if (own && !this.privateNotes(chat)) return unavailable
       return typeof out === 'string' ? out + this.lateNote(session) + this.lateCircle(session) + this.clockwork.late(session) : out
     } })
     return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
@@ -9427,11 +10079,33 @@ ${task.brief}`.slice(0, 3000)
       // A run that was seen to pass in that reply, or a fresh checker's or reviewer's yes (below).
       if (passed) return `Proven by ${/passed|pass$/i.test(passed.what) ? passed.what.toLowerCase() : `${passed.what.toLowerCase()} passing`}${passed.detail ? ` (${passed.detail})` : ''}`
       const review = e.reviewed.filter((r) => !r.earlier).at(-1)
-      if (review?.ok) return `Confirmed by an independent check (${review.by})`
+      // An approval is a claim about the work as it is: the app reads the reviewed version once more itself before it calls a reply confirmed.
+      if (review?.ok && (await this.stillApproved(chat, review))) return `Confirmed by an independent check (${review.by})`
     } catch {
       /* no record of that reply */
     }
     return null
+  }
+
+  /**
+   * Whether a review in the evidence that reads as an approval is one right now: a goal's check as the
+   * evidence has it, a task handed out as a review only if its acceptance still stands once its files
+   * and the reports under review are read again (Hub.recheck).
+   */
+  private async stillApproved(chat: Chat, row: Evidence['reviewed'][number]): Promise<boolean> {
+    if (!row.ok) return false
+    if (!row.task) return true
+    const review = this.findTask(chat.id, row.task)
+    return !!review && this.rechecked(review)
+  }
+
+  /** An approval that stands somewhere in the evidence. `own`: a review task's own id, whose verdict on someone else's work proves nothing about its own. */
+  private async approvalIn(chat: Chat, e: Evidence, own?: string): Promise<boolean> {
+    for (const r of e.reviewed) {
+      if (!r.ok || r.earlier || (own && (!r.task || r.task === own || !this.findTask(chat.id, r.task)?.review?.of.includes(own)))) continue
+      if (await this.stillApproved(chat, r)) return true
+    }
+    return false
   }
 
   /** What memory_save does for an agent: the receipt is recorded by the app; the note waits for a yes unless the user's own words back it. */
@@ -9462,8 +10136,11 @@ ${task.brief}`.slice(0, 3000)
 
   /** Forgets a note: its words leave the memory file, its versions, every chat file and the vault's copy of the notebook. */
   forgetMemory(id: string): void {
+    const before = this.memory.get(id)
+    if (!before || before.status === 'forgotten') return
     const gone = this.memory.forget(id)
-    if (!gone.length) return
+    this.refreshTeamMemory.flush()
+    const mirrors = forgetMemoryExports(this.vault, this.chats.values(), gone, before)
     const said = new Set<string>()
     for (const s of this.sessions.values()) if (scrubItems(s.items, gone)) { s.flush(true); said.add(s.chat.id) }
     // The chat list's snippets are held in memory too: scrubbed there and saved, or the next save would write the words back.
@@ -9471,13 +10148,15 @@ ${task.brief}`.slice(0, 3000)
       this.saveChats()
       this.saveChats.flush()
     }
-    scrubFiles(this.dataDir, gone)
+    for (const rows of this.boards.values()) scrubItems(rows, gone)
+    for (const rows of this.tasks.values()) scrubItems(rows, gone)
+    if (gone.length) scrubFiles(this.dataDir, gone)
     for (const id of said) this.undo.renamed(id)
-    this.writeTeamMemory()
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.
     this.history.reset()
     this.vault?.purge()
+    if (mirrors.skipped) this.emit({ type: 'toast', level: 'warn', text: 'Memory removed. Some vault exports could not be updated. Check those files for remaining copies.' })
   }
 
   undoMemory(id: string): MemoryNote | null {
@@ -9491,6 +10170,7 @@ ${task.brief}`.slice(0, 3000)
   /** What a chat's prompts carry from memory right now (with no chat: what a new chat would start with). */
   memoryCore(chatId?: string | null): MemoryCore {
     const chat = chatId ? this.chats.get(chatId) : undefined
+    if (chat && !this.privateNotes(chat)) return { ids: [], words: 0, budget: CORE_WORDS, leftOut: 0, waiting: 0 }
     const core = this.memory.core(chat ? { scope: chat.cwd, about: this.aboutOf(chat) } : {})
     return { ids: core.picked.map((n) => n.id), words: core.words, budget: core.budget, leftOut: core.leftOut, waiting: core.waiting }
   }
@@ -9666,6 +10346,7 @@ ${task.brief}`.slice(0, 3000)
       }
     }
     this.waitTimers.clear()
+    this.refreshTeamMemory.flush()
     this.saveRunning.flush()
     this.saveChats.flush()
     this.taskWrites.flush()

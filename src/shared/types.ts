@@ -210,6 +210,8 @@ export interface Settings {
   memoryReview?: boolean
   /** At most this many of those looks a day. */
   memoryReviewsPerDay?: number
+  /** Folder groups explicitly enabled for project memory. */
+  memoryProjectScopes?: import('./project-scope').ProjectScopeRule[]
   /** Limits on one task: repeated failing calls or edits, failures in a row, steps, minutes, cost (src/shared/runaway.ts). Missing values use the defaults there. */
   taskLimits?: Partial<TaskLimits>
   smartTitles: boolean
@@ -498,8 +500,10 @@ export interface Goal {
   endedAt?: number
   /** Why it stands where it stands: the latest verdict, what is missing, or why it stopped. */
   note?: string
-  /** One line for each check made so far, oldest first. */
-  log: { round: number; ts: number; met: boolean; note: string }[]
+  /** One line for each check made so far, oldest first. `source`: who judged it. `files`: what the app found of the required files. */
+  log: { round: number; ts: number; met: boolean; note: string; source?: 'fresh' | 'self' | 'fallback' | 'demo'; files?: import('./goal-products').GoalFileCheck[] }[]
+  /** Files the person said this goal must produce (src/shared/goal-products.ts). */
+  products?: import('./goal-products').GoalProduct[]
   /** A check is being made right now. */
   checking?: boolean
   /**
@@ -524,6 +528,8 @@ export interface GoalInput {
   check?: GoalCheck
   /** Set by the app: the way of working the goal keeps for every round (only 'ultra' or 'gocrazy' are kept). */
   mode?: WorkMode
+  /** Files the person said this goal must produce (src/shared/goal-products.ts). */
+  products?: import('./goal-products').GoalProduct[]
 }
 
 /** 'more' gives a goal that ran out of rounds or time another batch and carries on. */
@@ -812,6 +818,8 @@ export type Item =
       /** Which round or run this was, and out of how many when there is a limit. */
       round?: number
       max?: number
+      /** Who judged a goal's check: a fresh checker, the lead itself, the lead because no checker could be had, or the scripted team. */
+      goalSource?: 'fresh' | 'self' | 'fallback' | 'demo'
     })
   /** Something an agent made or found: a picture, or with `media` set, a sound or a video. */
   | (ItemBase & { kind: 'image'; path: string; caption?: string; media?: 'audio' | 'video' })
@@ -859,6 +867,63 @@ export type ItemKind = Item['kind']
 /** 'interrupted' means the app closed while the task was under way; it can be picked up again. */
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
 
+/**
+ * What a reviewer concluded about the work. Whether the review itself got done is the task's status:
+ * a review that finds defects is a finished review, and its verdict is 'needs changes'.
+ */
+export type ReviewVerdict = 'accept' | 'needs changes' | 'unverified'
+
+/** One file of the version a review looked at, as the app read it. */
+export interface ReviewedFile {
+  /** The whole path. */
+  path: string
+  sha256: string
+  bytes: number
+}
+
+/** The exact version a review is about: digests the app took itself when the review began. */
+export interface ReviewVersion {
+  at: number
+  /** One digest over everything below. Two versions are the same when this is. */
+  digest: string
+  files: ReviewedFile[]
+  /** Files that were named and were not there, or could not be read. A version with any of these is never accepted. */
+  missing?: string[]
+  /** The stored reports of the tasks under review. */
+  reports: { task: string; sha256: string }[]
+}
+
+/**
+ * A task that judges work its owner did not do. Only whoever hands the task out can give it this
+ * role (`review` on assign_task and spawn_agent): it is never read out of a title or a brief.
+ */
+export interface TaskReview {
+  /** The tasks whose work is under review. */
+  of: string[]
+  /** Files under review, as they were named: whole paths, or paths in the reviewed task's worktree or the chat's folder. */
+  files?: string[]
+  /** An earlier review this one does again after a repair. Its acceptance answers for that one. */
+  replaces?: string
+  /** Set when the review starts. */
+  version?: ReviewVersion
+  /** The reviewer did none of the work under review. Settled when the review ends, by who really wrote it. */
+  independent?: boolean
+  /** Read from its report when it ended. A report with no verdict line reads as 'unverified'. */
+  verdict?: ReviewVerdict
+  /** The work is no longer the version that was reviewed: a file or a report changed since. Checked whenever the verdict is relied on. */
+  stale?: boolean
+  /** When the version was last compared with what is there. */
+  checkedAt?: number
+}
+
+/** Why a task that needs an accepted review has not started. */
+export interface TaskHold {
+  /** The review that answers for the approval. */
+  by: string
+  why: 'needs changes' | 'unverified' | 'stale' | 'not independent'
+  at: number
+}
+
 export interface Task {
   /** The person's messages it is there for (Hub.causeOf). Absent: nobody's, or from before this was kept. */
   cause?: string[]
@@ -900,6 +965,22 @@ export interface Task {
   waitingFor?: string
   /** `after` in plain words for the window, the same way. */
   afterFor?: string
+  /** This task is a review: what it reviews, the version it looked at, and what it concluded. */
+  review?: TaskReview
+  /**
+   * Reviews this task needs an acceptance from before it starts. Unlike `after`, a finished review is
+   * not enough: it must have accepted the work, by someone who did none of it, and the work must still
+   * be the version that was reviewed. A review that failed or was stopped calls this task off, as with `after`.
+   */
+  afterApproval?: string[]
+  /** Set while a review it needs did not accept the work, or no longer applies. It stays queued and starts once a new review accepts. */
+  held?: TaskHold
+  /** What its owner must be able to do, as whoever handed it out said (src/shared/task-needs.ts). Weighed again whenever its owner or model changes. */
+  needs?: import('./task-needs').TaskNeed[]
+  /** How long the report was, when it was longer than what `result` keeps. */
+  resultChars?: number
+  /** What the part of the report that was not kept said about failed checks and missing evidence, in its own words. */
+  resultCut?: string[]
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean
   /** The user chose Leave it. Later update restarts must not offer this work again. */
@@ -1969,6 +2050,8 @@ export interface EnsembleApi extends OperatorBridge {
   pickFiles(): Promise<Attachment[]>
   scanFilm(path: string, requestId: string): Promise<import('./film-scan').FilmScanResult>
   cancelFilmScan(requestId: string): Promise<void>
+  inspectCut(path: string, requestId: string, recheck?: boolean): Promise<import('./studio-inspection').CutProbe>
+  cancelCutInspection(requestId: string): Promise<void>
   saveFilmProject(idea: import('./director').FilmIdea): Promise<string | null>
   /** Saves a pasted picture so it can be attached. */
   saveImage(bytes: ArrayBuffer, mime: string): Promise<Attachment | null>

@@ -98,6 +98,8 @@ export default async function recovery61(c: Ctx): Promise<void> {
     await again.resumeChat(chat.id)
     const tasks = again.tasksOf(chat.id)
     c.same('recovery: double Continue dispatches the first task once', started, ['t5', 't1'])
+    c.check('recovery: prior tool activity reaches the interrupted task even without other unread messages',
+      /middle of your work/.test(briefs.get('t1') || ''))
     c.same('recovery: dependent queued only behind a live prerequisite', tasks[1].waitingOn, ['t1'])
     finish(again, first.id, 'Checked the first export.')
     finish(again, second.id, 'Checked the second export.')

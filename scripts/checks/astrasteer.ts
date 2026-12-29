@@ -345,6 +345,17 @@ export default async function astrasteer(c: Ctx): Promise<void> {
         f.payloads[0]?.includes('Read the notes') && !f.payloads[0].includes('Upload instructions'))
     }
     {
+      const last = marker('after-last-page.mp4')
+      const late = scripted([async function* () {
+        yield { type: 'turn.started' }
+        yield item('m', 'video_understanding.get_metadata', { path: last }, { result: { content: [{ type: 'text', text: JSON.stringify({ source_ref: 'ref-final' }) }] } })
+        yield item('page', 'video_understanding.video_view', { source_ref: 'ref-final', start: 0, end: 2 })
+        fs.writeFileSync(last, 'Changed after the final tool')
+        yield done
+      }, polite([done])], { native: last, checkpoints: true })
+      await late.run({ nativeTimeline: [last] })
+      check('a replacement after the last page leaves no usable receipt', !late.events.some(e => e.type === 'notice' && e.review) &&
+        late.events.some(e => e.type === 'notice' && /No coverage was retained/.test(e.text)))
       for (const full of [true, false]) {
         const switched = marker('during-' + (full ? 'full' : 'quick') + '.mp4')
         const f = scripted([async function* () {

@@ -26,6 +26,7 @@ import { readProject, type ReadProject } from './project-context'
 import { JOIN_NOTE, mayJoin, type Joins } from '@shared/join'
 import { ownJob, type OwnJob } from '@shared/own-work'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput } from './providers/types'
+import { videoSourcesCurrent } from './providers/video-timeline'
 
 /** A turn waiting to run (or running). */
 export interface Pending {
@@ -40,6 +41,7 @@ export interface Pending {
   mediaExpired?: boolean
   /** In-memory consent, tied to one message and its intended account. */
   nativeVideoFor?: string
+  nativeSources?: TurnInput['nativeSources']
   nativeTimeline?: string[]
   nativeClips?: import('@shared/review-progress').NativeClip[]
   nativeVideoNote?: string
@@ -74,6 +76,11 @@ export interface Pending {
   /** Transcript rows shown as "queued" until this starts. */
   itemIds: string[]
   taskId?: string
+  /** Look up private context at dispatch only. Never cache a passage on the queue. */
+  recallQuery?: { text: string; cwd: string; limit?: number }
+  /** Decisions named in the brief when this task joined the queue. */
+  approvalIds?: string[]
+  dispatchBlock?: { recheck: true } | { error: string }
   /** The protected assignment that the provider actually accepted. */
   handoffAttempt?: number
   /** Only a plain Gemini message is eligible to join a running prompt on Send now. */
@@ -218,6 +225,9 @@ export interface SessionHost {
    * to put ahead of the turn's own words, possibly empty. Null or undefined: carry on as before.
    */
   freshStart?(session: AgentSession, next: Pending): string | null | undefined
+  privateNotes?(chat: Chat): boolean
+  privateContext?(session: AgentSession, next: Pending): string
+  checkDispatch?(session: AgentSession, next: Pending, ready: (block?: Pending['dispatchBlock']) => void): void
   /** The limits a task is held to (src/shared/runaway.ts). */
   taskLimits?(): TaskLimits
   /** Whether the task this turn belongs to has gone past its limits on steps, time or cost: the reason, or null. */
@@ -375,6 +385,8 @@ export class AgentSession implements RuntimeHost {
   }
   /** The process no longer matches the team (new role, model or lead): replace it before the next turn. */
   private stale = false
+  private isolated = false
+  private contextEpoch = 0
   /** The model and effort the running process was started with. */
   private spec = specKey()
   /** The permission level the running process was started with, or null when none is running. */
@@ -942,8 +954,9 @@ export class AgentSession implements RuntimeHost {
       void this.prepareMedia(next, review)
       return
     }
-    const project = next.kind === 'user' && !this.jsonOnly && !this.direct ? next.project : undefined
-    const places = this.jsonOnly ? undefined : next.places
+    const local = this.host.privateNotes?.(this.chat) ?? !this.chat.shared
+    const project = local && next.kind === 'user' && !this.jsonOnly && !this.direct ? next.project : undefined
+    const places = local && !this.jsonOnly ? next.places : undefined
     if (project || places) {
       if (project && project.root !== this.chat.cwd) return this.folderChanged()
       this.preparing = next
@@ -966,7 +979,7 @@ export class AgentSession implements RuntimeHost {
       : reviewFailure('Gemini media approval expired. Select the media again for a new review.')
     if (signal.aborted || this.ended || this.preparing !== next || this.current !== next) return
     this.preparing = null
-    this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: result.ok ? 'info' : 'warn', text: result.notice })
+    this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: result.ok && !result.unresolved?.length ? 'info' : 'warn', text: result.notice })
     this.setState({ phase: 'starting', activity: 'Starting' })
     // Keep the result separate from the user row, project hint and handover. Retrying the chat must never re-bill.
     next.mediaReport = { accountId: review.accountId, note: result.note }
@@ -982,6 +995,20 @@ export class AgentSession implements RuntimeHost {
   }
 
   private dispatch(next: Pending, hint = '', found: { text: string; files: string[] } | null = null): void {
+    // A task can wait behind a busy owner or a local project lookup. Recheck at
+    // the last boundary before exposing the brief to the provider, on retries too.
+    if (!next.taskId || !this.host.checkDispatch) return this.deliver(next, hint, found)
+    this.preparing = next
+    this.host.checkDispatch(this, next, (block) => {
+      if (this.ended || this.current !== next || this.preparing !== next) return
+      this.preparing = null
+      if (!block) return this.deliver(next, hint, found)
+      next.dispatchBlock = block
+      this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
+    })
+  }
+
+  private deliver(next: Pending, hint: string, found: { text: string; files: string[] } | null): void {
     try {
       // A new task on another model starts a fresh conversation with a short handover, rather than
       // the whole history being read again, uncached, by the new model (hub freshStart).
@@ -1003,6 +1030,7 @@ export class AgentSession implements RuntimeHost {
       if (ahead && this.runtime) this.host.briefed?.(this)
       if (!this.runtime) {
         this.setState({ phase: 'starting', activity: 'Waking up', model: undefined, requestedModel: undefined, requestedEffort: undefined })
+        this.isolated = false
         this.runtime = this.host.buildRuntime(this, next.run)
         this.spec = spec
         this.builtAt = this.chat.permission
@@ -1017,6 +1045,12 @@ export class AgentSession implements RuntimeHost {
       }
       // What changed since the conversation was last told (who is free, memory, skills) rides with the
       // turn, after its words, so the briefing and the cached prefix stay the same (hub turnContext).
+      // Sharing can change during the asynchronous project lookup.
+      if (!(this.host.privateNotes?.(this.chat) ?? !this.chat.shared)) {
+        hint = ''
+        found = null
+        next.places = undefined
+      }
       const now = this.host.turnContext?.(this)
       const fresh = hint && (this.priorProject?.root !== this.chat.cwd || this.priorProject.hint !== hint || typeof handover === 'string')
       if (next.project) this.priorProject = hint ? { root: this.chat.cwd, hint } : undefined
@@ -1031,13 +1065,15 @@ export class AgentSession implements RuntimeHost {
       const offline = !!this.chat.videoOffline || !!next.offline
       let video = next.kind === 'user' && next.nativeVideoFor === this.account.id && !offline
       const clips = video && next.nativeClips ? this.host.clipRecords?.(this, next.nativeClips) ?? next.nativeClips : undefined
-      if (clips && next.nativeClips?.some((before, i) => before.source && before.source.id !== clips[i]?.source?.id)) {
+      if (video && (!videoSourcesCurrent(next.nativeSources, next.nativeTimeline) ||
+          (clips && next.nativeClips?.some((before, i) => before.source && before.source.id !== clips[i]?.source?.id)))) {
         video = false
-        next.nativeVideoFor = next.nativeTimeline = next.nativeClips = next.nativeVideoNote = undefined
+        next.nativeVideoFor = next.nativeSources = next.nativeTimeline = next.nativeClips = next.nativeVideoNote = undefined
+        next.text = 'Keep media local. The approved file changed or is unavailable. Do not use online media tools.\n\n' + next.text
         this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'An approved clip changed while the message waited. Native review stayed off. Attach the current file and approve it again.' })
       }
       if (next.kind === 'user' && next.nativeVideoFor && offline) {
-        next.nativeVideoFor = next.nativeTimeline = next.nativeClips = next.nativeVideoNote = undefined
+        next.nativeVideoFor = next.nativeSources = next.nativeTimeline = next.nativeClips = next.nativeVideoNote = undefined
         this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: 'Native video review was not used: this chat is set to work offline. Nothing was uploaded. Attach the clips again and approve review once online work is allowed.' })
       }
       const sound = next.audio && this.canHear(next.audio) ? next.audio : undefined
@@ -1051,11 +1087,13 @@ export class AgentSession implements RuntimeHost {
       const instructions = (video ? next.nativeVideoNote || '' : '') + (sound?.note || '')
       const media = !next.mediaReport ? '' : next.mediaReport.accountId === this.account.id && !offline
         ? next.mediaReport.note : reviewFailure('The media report was withheld because access changed.').note
-      const message = media + next.text + (context ? '\n\n' + context : '')
+      const privateText = next.recallQuery ? this.host.privateContext?.(this, next) || '' : ''
+      const message = media + privateText + next.text + (context ? '\n\n' + context : '')
       this.runtime.send({ text: opening + instructions + message, localText: instructions ? opening + message : undefined,
         images: next.images, origin: next.origin, effort: next.liveEffort, taskId: next.taskId,
         holdOnLoss: next.handoffAttempt ? true : undefined,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
+        nativeSources: video ? next.nativeSources : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
         // A message can wait its turn: what is on record for its clips is read now, not when it was sent.
         nativeClips: video ? clips : undefined,
@@ -1114,6 +1152,7 @@ export class AgentSession implements RuntimeHost {
       if (this.runtime && !this.stale && spec === this.spec && this.warm === this.warmKey()) return true
       this.cool()
       this.stale = false
+      this.isolated = false
       this.runtime = this.host.buildRuntime(this, shape.run)
       this.spec = spec
       this.builtAt = this.chat.permission
@@ -1146,13 +1185,14 @@ export class AgentSession implements RuntimeHost {
    * running or the runtime cannot take words mid-turn: the caller lines them up instead.
    */
   steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string, nativeTimeline?: string[], audio?: SoundApproval,
-    nativeClips?: import('@shared/review-progress').NativeClip[]): boolean {
+    nativeClips?: import('@shared/review-progress').NativeClip[], nativeSources?: TurnInput['nativeSources'], localText?: string): boolean {
     const cur = this.current
     if (!this.canSteer || !cur || !this.runtime?.steer) return false
     const ids = Array.isArray(itemId) ? itemId : [itemId]
     const ref = this.runtime.confirmsSteers ? ids[0] : undefined
     if (this.runtime.confirmsSteers && (!ref || ids.length !== 1 || this.followUps.has(ref))) return false
-    const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
+    const prefix = '(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n'
+    const words = prefix + (this.mediaOff && localText !== undefined ? localText : text)
     // Offline work: the words still reach the turn, the media never does.
     if (this.mediaOff) {
       audio = undefined
@@ -1160,8 +1200,10 @@ export class AgentSession implements RuntimeHost {
       nativeTimeline = undefined
       nativeClips = undefined
     }
-    if ((audio && !this.canHear(audio)) || (nativeVideoFor && nativeVideoFor !== this.account.id)) return false
+    if ((audio && !this.canHear(audio)) || (nativeVideoFor && (nativeVideoFor !== this.account.id || !videoSourcesCurrent(nativeSources, nativeTimeline)))) return false
     if (!this.runtime.steer({ text: (audio?.note || '') + words, images, ref, origin: { kind: 'human' },
+      localText: nativeVideoFor && localText !== undefined ? prefix + localText : undefined,
+      nativeSources: nativeVideoFor ? nativeSources : undefined,
       nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined, nativeClips: nativeVideoFor ? nativeClips : undefined,
       audio: audio?.paths, audioFor: audio && { accountId: audio.accountId, model: audio.model } })) return false
     if (ref) this.followUps.set(ref, false)
@@ -1211,7 +1253,7 @@ export class AgentSession implements RuntimeHost {
 
   /** A turn is under way that can take the person's words now (not one being stopped, not one still reading the project). */
   get canSteer(): boolean {
-    return !this.ended && !this.preparing && !this.briefReply && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
+    return !this.ended && !this.isolated && !this.preparing && !this.briefReply && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
   }
 
   /**
@@ -1269,6 +1311,7 @@ export class AgentSession implements RuntimeHost {
    * While stopping, accept its final reply so the session can settle immediately. */
   runtimeHost(): RuntimeHost {
     const lifetime = this.turnSignal
+    const epoch = this.contextEpoch
     return {
       reviewCheckpoints: () => lifetime === this.turnSignal && !lifetime.aborted && !!this.current && this.recordReview && !this.mediaOff,
       reviewActivity: step => {
@@ -1279,12 +1322,15 @@ export class AgentSession implements RuntimeHost {
       },
       emit: ev => {
         if (lifetime !== this.turnSignal || (lifetime.aborted && !this.stoppingTurn)) return
+        // While retiring, the old provider can still settle its turn. Its thread
+        // cannot be restored after sharing, including after a new runtime starts.
+        if (epoch !== this.contextEpoch && (!this.isolated || ev.type === 'session')) return
         this.emit(ev)
       },
-      askPermission: ask => lifetime.aborted
+      askPermission: ask => lifetime.aborted || epoch !== this.contextEpoch
         ? Promise.resolve({ decision: 'deny', note: 'This work was stopped.' })
         : this.askPermission(ask),
-      askQuestion: (questions, signal) => lifetime.aborted ? Promise.resolve(null) : this.askQuestion(questions, signal),
+      askQuestion: (questions, signal) => lifetime.aborted || epoch !== this.contextEpoch ? Promise.resolve(null) : this.askQuestion(questions, signal),
       slowCommand: (command, timeoutMs) => {
         if (lifetime !== this.turnSignal || lifetime.aborted || !this.current) return
         const found = this.commandTimes?.usual(this.chat.cwd, command)
@@ -1345,7 +1391,7 @@ export class AgentSession implements RuntimeHost {
       const it = this.byId.get(itemId)
       if (!p.liveText || it?.kind !== 'user' || it.attachments?.length || it.control || it.direct || it.work || it.text.trim().startsWith('/')) return false
     }
-    if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined, p.kind === 'user' ? p.nativeClips : undefined)) return false
+    if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined, p.kind === 'user' ? p.nativeClips : undefined, p.nativeSources, p.text)) return false
     this.unwait(p, found.parked)
     for (const id of p.itemIds) {
       const it = this.byId.get(id)
@@ -1501,7 +1547,7 @@ export class AgentSession implements RuntimeHost {
         if (p.mediaReview || p.mediaReport || p.nativeVideoFor) {
           p.mediaReview = undefined
           p.mediaReport = undefined
-          p.nativeVideoFor = p.nativeVideoNote = p.nativeTimeline = p.nativeClips = undefined
+          p.nativeVideoFor = p.nativeSources = p.nativeVideoNote = p.nativeTimeline = p.nativeClips = undefined
           p.mediaExpired = true
         }
         if (p.audio) {
@@ -1553,6 +1599,16 @@ export class AgentSession implements RuntimeHost {
     else this.recycle()
   }
 
+  /** Ignore a retiring runtime's late thread IDs and keep new messages out of it. */
+  isolateContext(): void {
+    this.contextEpoch++
+    this.isolated = true
+    this.priorProject = undefined
+    this.toldPlaces.clear()
+    this.toldTimes = ''
+    this.recycle()
+  }
+
   /** Drop the process so the next turn starts fresh (new model, new role), or because what it still ran was stopped. */
   recycle(stopped?: boolean): void {
     if (this.current || this.restoring) {
@@ -1584,6 +1640,7 @@ export class AgentSession implements RuntimeHost {
     if (this.ended || this.busy || this.queue.length || !available()) return cannotRestore('Wait for work in this project to finish first.')
     if (this.stale) this.recycle()
     if (!this.runtime) {
+      this.isolated = false
       this.runtime = this.host.buildRuntime(this)
       this.spec = specKey()
       this.builtAt = this.chat.permission
@@ -1712,7 +1769,7 @@ export class AgentSession implements RuntimeHost {
       }
       case 'session':
         this.signal('connected')
-        this.host.onSessionId(this, ev.sessionId)
+        if (!this.isolated) this.host.onSessionId(this, ev.sessionId)
         if (ev.model) this.setState({ model: ev.model })
         return
 
