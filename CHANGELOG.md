@@ -2,6 +2,16 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 9.6.0 (2026-12-29)
+
+**A quieter workspace.** The Work sidebar reserves **Needs you** for decisions you can act on. Older failures stay available under **Did not finish**. New Ensemble agent conversations stay out of the usual ChatGPT desktop Recents list. Existing conversations are left alone.
+
+**Independent reviews.** Ask the lead to hold a task until a teammate approves the work. Ensemble checks the reviewed files and reports again before starting that task. You can also require a specific revision, a capability or a local deliverable. Shortened reports preserve recognized warnings from the omitted section.
+
+**Picture and sound.** In Studio, use **Inspect cut** to step through frames, play a selected interval and record what you saw and heard. Media reviews show gaps separately for picture and sound. After a blind comparison, you can keep your choice as a project example and decide when to include it in a revision.
+
+**Project memory.** Choose which folders share notes. Current notes take priority over expired suggestions, and shared rooms exclude private recall.
+
 ## 9.5.0 (2026-12-28)
 
 **Send work to Grok Bot.** Press **Ctrl+K** on Windows or **Command+K** on Mac, then choose **Send work to Grok Bot**. Write a task and choose **Open in Grok Bot** to review it in the Bot app before sending.
