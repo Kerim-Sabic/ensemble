@@ -707,11 +707,11 @@ export default async function codexlive90(c: Ctx): Promise<void> {
         const q = Program.all.at(-1)!
         await pause(10)
         void q.ask('item/commandExecution/requestApproval', { command: 'del notes.txt' })
-        const card = () => c.rows.length && (hub.openChat(chat.id).items[account.id] || []).find((i) => i.kind === 'permission') as { status: string; requestId: string } | undefined
+        const card = () => hub.openChat(chat.id).items[account.id]?.find((i) => i.kind === 'permission')
         await until('the card', () => !!card(), 4000)
         const shown = card()!.status
         q.leave(1)
-        await until('the end', () => (card() as Any).status !== 'pending', 4000)
+        await until('the end', () => card()?.status === 'expired', 4000)
         hub.respondPermission(card()!.requestId, 'allow')
         same('codexlive90: in the chat the card is taken down when the program dies, and a late yes changes nothing', [shown, card()!.status, q.replies.size], ['pending', 'expired', 0])
       } finally {
