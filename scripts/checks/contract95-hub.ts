@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { admitAssignment } from '../../src/main/handoff'
 import { toolText, type TurnInput } from '../../src/main/providers/types'
 import { changedSince, digestFiles, placeFiles, reportDigests, versionOf, type Digests } from '../../src/main/review-version'
-import { answering, approved, authorsOf, caveatsIn, chainOf, clipReport, gateOf, handedOutUnder, heldWhy, independentOf, mayRead, taskIds, unfinished, waitsOf } from '../../src/shared/task-contract'
+import { answering, approved, authorsOf, caveatsIn, chainOf, clipReport, gateOf, handedOutUnder, heldWhy, independentOf, mayRead, rememberOwner, taskIds, unfinished, waitsOf } from '../../src/shared/task-contract'
 import type { Account, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -165,6 +165,16 @@ function requests(c: Ctx): void {
   check('the same contract written another way is the same request', typeof signed !== 'string' && typeof reordered !== 'string' && signed.signature === reordered.signature)
   const other = admitAssignment({ ...full, review: { of: ['t1', 't2'], files: ['b.txt'] } }, 'lead', [])
   check('another file under review is another request', typeof signed !== 'string' && typeof other !== 'string' && signed.signature !== other.signature)
+  const pair = (files: string[]) => admitAssignment({ ...base, review: { files } }, 'lead', [])
+  const ab = pair(['a.txt', 'b.txt'])
+  const ba = pair(['b.txt', 'a.txt', 'a.txt'])
+  check('file order and duplicate paths leave the same review request', typeof ab !== 'string' && typeof ba !== 'string' && ab.signature === ba.signature)
+  const owners = task('t1', { to: 'second', movedFrom: 'first' })
+  rememberOwner(owners, owners.to)
+  owners.to = 'third'
+  same('moving an older task preserves both earlier owners', owners.previousOwners, ['first', 'second'])
+  check('the first of three owners remains an author', authorsOf([owners], ['t1']).has('first'))
+  check('a review cannot outlive a conflict by moving twice', !independentOf(new Set(['first']), owners))
 }
 
 async function scheduler(c: Ctx): Promise<void> {

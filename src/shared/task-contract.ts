@@ -71,6 +71,16 @@ export function handedOutUnder(tasks: Task[], parent: string | undefined, ids: r
   return p ? ancestorsOf(tasks, p).find((a) => ids.includes(a.id))?.id : undefined
 }
 
+/** Preserve older transfers even when movedFrom changes, including for saved tasks from older versions. */
+export function rememberOwner(task: Task, id: string): void {
+  task.previousOwners = [...new Set([...(task.previousOwners || []), ...(task.movedFrom ? [task.movedFrom] : []), id])]
+  task.movedFrom = id
+}
+
+export function ownersOf(task: Pick<Task, 'to' | 'movedFrom' | 'previousOwners'>): string[] {
+  return [task.to, ...(task.previousOwners || []), ...(task.movedFrom ? [task.movedFrom] : [])]
+}
+
 /**
  * Everyone who had a part in the work a review is about, and so cannot be its independent reviewer:
  * whoever has or had a reviewed task, whoever has a task that was handed out under one, and whoever
@@ -84,8 +94,7 @@ export function handedOutUnder(tasks: Task[], parent: string | undefined, ids: r
 export function authorsOf(tasks: Task[], of: readonly string[], o: { parent?: string; self?: string } = {}): Set<string> {
   const out = new Set<string>()
   const add = (t: Task): void => {
-    out.add(t.to)
-    if (t.movedFrom) out.add(t.movedFrom)
+    for (const id of ownersOf(t)) out.add(id)
   }
   if (of.length) {
     for (const t of tasks) {
@@ -108,8 +117,8 @@ export function authorsOf(tasks: Task[], of: readonly string[], o: { parent?: st
 }
 
 /** Whether whoever has (or first had) a review task did none of the work it reviews. */
-export function independentOf(authors: Set<string>, review: Pick<Task, 'to' | 'movedFrom'>): boolean {
-  return !authors.has(review.to) && !(review.movedFrom && authors.has(review.movedFrom))
+export function independentOf(authors: Set<string>, review: Pick<Task, 'to' | 'movedFrom' | 'previousOwners'>): boolean {
+  return !ownersOf(review).some(id => authors.has(id))
 }
 
 // ───────────── approvals a task waits for ─────────────
@@ -427,12 +436,12 @@ export function handoffFacts(rows: EarlierReport[], max = 3200): string {
       else if (approved(t)) {
         mine.push(d.gate
           ? `- ${t.id} accepted that version, its reviewer did none of the work, and the app found it unchanged just before starting this task: that is why this task could start. Work from that version as it is. If you find it different, stop and say so in your report.`
-          : `- ${t.id} accepted that version, and its reviewer did none of the work. The acceptance is for that version only.`)
+          : `- ${t.id} accepted that version at review time. This handoff has not rechecked the current version.`)
       } else mine.push(`- ${t.id} approved nothing: ${notApproved(d)}. You may answer or repair what it names. Work that needs its approval stays held until a new review accepts.`)
     } else if (t.status === 'done') {
       mine.push(d.reviewed
         ? d.reviewed.ok
-          ? `- ${t.id} finished, and review ${d.reviewed.id} accepted the version it looked at.`
+          ? `- ${t.id} finished, and review ${d.reviewed.id} accepted the version it looked at. That verdict alone cannot confirm later changes.`
           : `- ${t.id} finished, but review ${d.reviewed.id} did not approve it.`
         : `- ${t.id} finished: that is its owner's word that the work is done. No review of it is on record, so check what your own work rests on.`)
     }

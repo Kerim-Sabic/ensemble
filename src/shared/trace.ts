@@ -827,13 +827,13 @@ export function commandOf(name: string, input: unknown): string | undefined {
 }
 
 /** The files a step wrote or changed. */
-export function pathsOf(name: string, input: unknown): string[] {
+export function pathsOf(name: string, input: unknown, limit = 40): string[] {
   if (!FILE_TOOLS.has(name) || !input || typeof input !== 'object') return []
   const o = input as Record<string, unknown>
   const out: string[] = []
   for (const k of ['file_path', 'path', 'notebook_path']) if (typeof o[k] === 'string' && o[k]) out.push(o[k] as string)
   if (Array.isArray(o.changes)) for (const c of o.changes as Record<string, unknown>[]) if (typeof c?.path === 'string') out.push(c.path)
-  return [...new Set(out)].slice(0, 40)
+  return [...new Set(out)].slice(0, limit)
 }
 
 /** The page a step opened or the search it made. */

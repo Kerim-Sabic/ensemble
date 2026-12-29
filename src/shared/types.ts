@@ -949,8 +949,12 @@ export interface Task {
   startedAt?: number
   finishedAt?: number
   result?: string
-  /** Who had this first, when it was moved to someone else. */
+  /** The last owner before a transfer. */
   movedFrom?: string
+  /** Earlier owners still count when checking review independence. */
+  previousOwners?: string[]
+  /** Successful file tools across attempts. One extra entry signals that an explicit scope is needed. */
+  writtenFiles?: string[]
   /** How many times it moved because its owner ran out of usage. */
   moves?: number
   /** The model and effort the lead asked for, when it chose them for this task. */

@@ -32,7 +32,8 @@ function contractOf(input: Assignment): Record<string, unknown> | undefined {
   const review = input.review
   if (review !== undefined && review !== null) {
     const r = typeof review === 'object' ? review : {}
-    out.review = { of: ids(r.of), files: (Array.isArray(r.files) ? r.files : []).map(x => String(x).trim()).filter(Boolean), replaces: String(r.replaces || '').trim().toLowerCase() }
+    const files = [...new Set((Array.isArray(r.files) ? r.files : []).map(x => String(x).trim()).filter(Boolean))].sort()
+    out.review = { of: ids(r.of), files, replaces: String(r.replaces || '').trim().toLowerCase() }
   }
   const approvals = ids(input.afterApproval)
   if (approvals.length) out.afterApproval = approvals

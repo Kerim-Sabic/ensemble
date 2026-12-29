@@ -327,6 +327,105 @@ export default async function agentQualityIntegration(c: Ctx): Promise<void> {
     await hub.stop(chat.id)
   }
 
+  const heldChain = async (status: 'done' | 'error' | 'interrupted') => {
+    const { chat, lead, author, critic, editor, assign, finish } = scenario('End of a held chain ' + status)
+    const draft = await assign(author, 'Write text')
+    finish(draft, 'Outcome: done\nReady.')
+    const review = await assign(critic, 'Read the text', { review: { of: [draft.id] } })
+    const held = await assign(editor, 'Use the text', { afterApproval: [review.id] })
+    finish(review, 'Outcome: done\nVerdict: needs changes\nWrong version.')
+    const follow = await assign(author, 'Follow the edit', { after: [held.id] })
+    const last = await assign(editor, 'Read the result', { after: [follow.id] })
+    hub['session'](chat, lead).emit({ type: 'turn-end', status, resultText: 'Finished.', durationMs: 1 })
+    same('the held assignment and all dependent tasks close when the assigner ends ' + status,
+      [held, follow, last].map(t => t.status), ['cancelled', 'cancelled', 'cancelled'])
+    check('none of the blocked steps ran ' + status, ![held, follow, last].some(t => starts.has(t)))
+    await hub.stop(chat.id)
+  }
+
+  const helperArtifacts = async () => {
+    const { chat, cwd, author, critic, editor, assign, finish } = scenario('Nested edits')
+    const root = await assign(author, 'Prepare files')
+    const child = await assign(editor, 'Prepare supporting file')
+    child.parentTaskId = root.id
+    const file = path.join(cwd, 'support.txt')
+    fs.writeFileSync(file, 'A')
+    const s = hub['session'](chat, editor)
+    s.emit({ type: 'tool-start', name: 'Write', id: 'support', input: { file_path: file } })
+    s.emit({ type: 'tool-end', id: 'support', isError: false, output: 'ok' })
+    finish(child, 'Outcome: done\nSupporting file.')
+    finish(root, 'Outcome: done\nReady.')
+    const review = await assign(critic, 'Check files', { review: { of: [root.id] } })
+    check('an implicit review includes a file made by a nested helper', review.review?.version?.files.some(f => f.path === file))
+    finish(review, 'Outcome: done\nVerdict: accept\nI checked the files.')
+    fs.writeFileSync(file, 'B')
+    const blocked = await assign(editor, 'Use checked files', { afterApproval: [review.id] })
+    check('a replacement of the helper file blocks approval', !starts.has(blocked) && blocked.held?.why === 'stale')
+    await hub.stop(chat.id)
+  }
+
+  const ownership = async () => {
+    const { chat, cwd, lead, author, critic, editor, assign, finish } = scenario('Ownership across assignments')
+    const draft = await assign(author, 'Prepare the first part')
+    finish(draft, 'Outcome: done\nPrepared.')
+    const unrelated = await assign(editor, 'Prepare a separate file')
+    const file = path.join(cwd, 'another.txt')
+    fs.writeFileSync(file, 'B')
+    const session = hub['session'](chat, editor)
+    session.emit({ type: 'tool-start', name: 'Edit', id: 'another', input: { file_path: file } })
+    session.emit({ type: 'tool-end', id: 'another', isError: false, output: 'ok' })
+    finish(unrelated, 'Outcome: done\nFile ready.')
+    const scoped = hub['contractOf'](chat, lead, { review: { of: [draft.id], files: ['another.txt'] } })
+    check('an author in a separate task cannot review their own file', typeof scoped !== 'string' && scoped.authors.has(editor.id))
+    const review = await assign(critic, 'Check the text', { review: { of: [draft.id] } })
+    finish(review, 'Outcome: done\nVerdict: needs changes\nFix it.')
+    review.from = editor.id
+    const replacement = hub['contractOf'](chat, lead, { review: { replaces: review.id } })
+    check('the lead can request the replacement offered by the hold notice', typeof replacement !== 'string' && replacement.review?.of[0] === draft.id)
+    await hub.stop(chat.id)
+  }
+
+  const duplicateBrief = async () => {
+    const { chat, author, critic, assign, finish } = scenario('Concurrent review starts')
+    const draft = await assign(author, 'Write text')
+    finish(draft, 'Outcome: done\nPrepared.')
+    const other = await assign(critic, 'Previous work')
+    const queued = await assign(critic, 'Review the text', { review: { of: [draft.id] } })
+    hub['begin'](queued)
+    same('concurrent starts leave one brief for a busy reviewer', hub['session'](chat, critic).state.queued, 1)
+    finish(other, 'Outcome: done\nReady.')
+    finish(queued, 'Outcome: done\nVerdict: accept\nLooks good.')
+    same('the queued review reached the provider once', starts.get(queued)?.length, 1)
+    await hub.stop(chat.id)
+  }
+
+  const reviewBounds = async () => {
+    const { chat, cwd, author, critic, editor, assign, finish } = scenario('Large set of review files')
+    const source = await assign(author, 'Prepare many files')
+    const s = hub['session'](chat, author)
+    const changes = Array.from({ length: 41 }, (_, i) => ({ path: path.join(cwd, `part-${i}.txt`) }))
+    for (const file of changes) fs.writeFileSync(file.path, 'sample')
+    s.emit({ type: 'tool-start', name: 'FileChange', id: 'batch', input: { changes } })
+    s.emit({ type: 'tool-end', id: 'batch', isError: false, output: 'ok' })
+    finish(source, 'Outcome: done\nAll files prepared.')
+    const broad = await assign(critic, 'Check all updates', { review: { of: [source.id] } })
+    check('a large batch cannot be silently approved on a sample of 40 files',
+      broad.status === 'failed' && !starts.has(broad) && broad.result?.includes('review.files'))
+    const review = await assign(critic, 'Check the final output', { review: { of: [source.id], files: ['part-40.txt'] } })
+    same('an explicit scope names the chosen output', review.review?.version?.files.map(f => f.path), [changes[40].path])
+    finish(review, 'Outcome: done\nVerdict: needs changes\nFix the last part.')
+    const held = await assign(editor, 'Use the output', { afterApproval: [review.id] })
+    const repair = await assign(author, 'Adjust the last part')
+    hub['dropHeld'](chat, hub.lead(chat)!, true)
+    check('an independent repair keeps a pending decision alive', held.status === 'queued' && !!held.held)
+    finish(repair, 'Outcome: done\nAdjusted.')
+    const replacement = await assign(critic, 'Read again', { review: { replaces: review.id } })
+    hub['dropHeld'](chat, hub.lead(chat)!, true)
+    finish(replacement, 'Outcome: done\nVerdict: accept\nI checked the revised file.')
+    check('a live replacement can still release the protected task', starts.get(held)?.length === 1)
+    await hub.stop(chat.id)
+  }
+
   const requirements = async () => {
     const { chat, cwd, author, critic, editor, handOut, assign, finish } = scenario('Hold work until the requested evidence is available')
     const git = path.join(cwd, '.git')
@@ -367,6 +466,11 @@ export default async function agentQualityIntegration(c: Ctx): Promise<void> {
     await sharedPlaces(false)
     await sharedPlaces(true)
     await failedReplacement()
+    for (const status of ['done', 'error', 'interrupted'] as const) await heldChain(status)
+    await helperArtifacts()
+    await ownership()
+    await duplicateBrief()
+    await reviewBounds()
     await edited('author')
     await edited('critic')
     await decision('Rejected', 'Outcome: done\nVerdict: needs changes\nThe last bell is missing.', 'needs changes')
