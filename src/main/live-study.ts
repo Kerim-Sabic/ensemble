@@ -10,6 +10,7 @@ import {
   sharesSubject, subject, summary, type LiveDraft, type LivePerson, type LiveStudy, type LiveSummary,
 } from '../shared/live-study'
 import { relatedStudies, skillTitle, studyAddresses } from '../shared/study-map'
+import { sampleCaptionLabel } from '../shared/youtube'
 import { saveStudy, studyDigest, studySnapshot, undoStudy } from './cortex/study'
 import type { Library } from './cortex/library'
 import type { SkillLibrary } from './skills'
@@ -491,7 +492,10 @@ export class LiveStudies {
         const turn = this.on(key)
         const out = await tool.run(args, signal)
         // The reply may have been stopped, and another begun, while a page was loading.
-        if (turn && this.on(key)?.study === turn.study) this.tool(key, tool.name, args, toolText(out), typeof out !== 'string' && out.isError === true)
+        if (turn && this.on(key)?.study === turn.study) {
+          const noFrames = tool.name === 'watch_video' && (typeof out === 'string' || !out.images?.length)
+          this.tool(key, tool.name, args, toolText(out), noFrames || (typeof out !== 'string' && out.isError === true))
+        }
         return out
       },
     }
@@ -514,10 +518,17 @@ export class LiveStudies {
       if (m && linked(s, { kind: 'skill', ref: m[1], title: skillTitle(m[1]), why: 'read', by: t.who.id }, this.now())) this.changed(s)
     } else if (name === 'watch_video') {
       const page = pageAt(args.url)
-      // The answer to a video that played names it first (watchText in shared/youtube.ts). Any other words are a refusal.
+      // A successful sample names the video first. Older records have no caption status.
       const m = /^YouTube player captured pictures from "(.+?)"(?: by .*)? \(/.exec(text)
       if (page && m && !this.beside(t, m[1])) {
-        opened(s, t.who, page, this.now(), { how: 'video', title: m[1] })
+        const first = opened(s, t.who, page, this.now(), { how: 'video', title: m[1] })
+        const event = s.events.at(-1)
+        if (first && event?.seq === s.seq && event.kind === 'open') {
+          // A source listed in a draft before it was sampled already had an entry without a method.
+          const source = s.sources.find(x => x.id === event.ref)
+          if (source) source.how = 'video'
+          event.text = sampleCaptionLabel(text)
+        }
         this.changed(s)
       }
     } else if (name === 'browser' || name === 'your_browser') {

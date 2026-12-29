@@ -645,7 +645,7 @@ export function eventText(s: LiveStudy, e: LiveEvent): string {
     case 'start': return `${who} started the study`
     case 'join': return `${who} joined${e.text ? ': ' + e.text : ''}`
     case 'search': return `${who} searched “${e.text}”`
-    case 'open': return `${who} ${src?.how === 'video' ? 'watched' : 'opened'} ${src ? sourceLabel(src) : 'a page'}${src?.own ? ' in your browser' : ''}`
+    case 'open': return `${who} ${src?.how === 'video' ? 'sampled' : 'opened'} ${src ? sourceLabel(src) : 'a page'}${src?.own ? ' in your browser' : ''}`
     case 'request': return `${who} requested ${src ? sourceLabel(src) : 'a page'}`
     case 'unnamed': return `${who} read a page. The program did not say which`
     case 'missed': return `${who} could not open ${e.text || 'a page'}`

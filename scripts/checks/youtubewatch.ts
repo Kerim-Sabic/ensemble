@@ -7,8 +7,9 @@ import type { TeamTool, ToolOutput } from '../../src/main/providers/types'
 import type { VideoDriver, VideoWatchRequest } from '../../src/main/hands/types'
 import { reviewTarget } from '../../src/shared/video-accounts'
 import { sortTool } from '../../src/shared/guard'
+import { eventText } from '../../src/shared/live-study'
 import type { Account, Chat, Item } from '../../src/shared/types'
-import { captionLines, parseClock, parseYouTube, planTimes, problemOf, WatchError, watchText, youtubeLinks, youtubeNote, type Watched } from '../../src/shared/youtube'
+import { captionLabel, captionLines, clock, liveFrameCount, parseClock, parseYouTube, planTimes, problemOf, sampleCaptionLabel, sampleClock, WatchError, watchText, youtubeLinks, youtubeNote, type Watched } from '../../src/shared/youtube'
 import type { Ctx } from './ctx'
 
 // Watching YouTube links: which links count, which moments are looked at, what the agent is told,
@@ -19,6 +20,7 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
   const { check, same } = c
   const risk = sortTool('mcp__team__watch_video', { url: 'https://youtu.be/FixtureClip' }, { cwd: c.work, home: c.work, secrets: [], sandboxedShell: true, windows: true })
   same('video titles and captions count as untrusted web content', [risk.cls, risk.dest, risk.web, risk.untrusted], ['untrusted', 'youtube.com', 'youtube.com', 'youtube.com'])
+  same('the permission prompt describes sampling', risk.summary, 'Sample a public YouTube video')
 
   // ----- links -----
   const id = (u: string): string | null => parseYouTube(u)?.id ?? null
@@ -60,6 +62,12 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
   same('a stretch is looked at closely, ends included', planTimes(80, { from: 10, to: 14, frames: 5 }).times, [10, 11, 12, 13, 14])
   same("with no times, a link's own timestamp gets a close look at the 15 seconds from there", planTimes(200, {}, 43), { times: [43, 45.14, 47.29, 49.43, 51.57, 53.71, 55.86, 58], how: 'stretch' })
   same('moments asked for are kept in order, once each, inside the video', planTimes(20, { at: [30, 5, 5, 1] }).times, [1, 5, 19.75])
+  const ending = [29.8, 29.9, 29.97]
+  same('three explicit targets in the last quarter second remain distinct', planTimes(30, { at: [29.97, 29.8, 29.9, 29.9] }).times, ending)
+  same('the end guard still bounds past-end seeks and records what is missing', planTimes(30, { at: [30, 40] }), { times: [29.75], how: 'moments', unavailable: [30, 40] })
+  same('a timestamped link and a short stretch can reach the last quarter second', [planTimes(30, {}, 29.97).times, planTimes(30, { from: 29.8, to: 29.97 }).times], [[29.97], [29.8, 29.97]])
+  same('sample labels keep subsecond differences and carry across minutes', [...ending.map(sampleClock), sampleClock(59.997), clock(59.99, true)], ['0:29.80', '0:29.90', '0:29.97', '0:59.997', '1:00.0'])
+  same('the live default and cap stay separate from recorded samples', [liveFrameCount(), liveFrameCount(1), liveFrameCount(16)], [6, 1, 8])
   check('never more than 16 frames', planTimes(3600, { frames: 400 }).times.length === 16 && planTimes(3600, { at: Array.from({ length: 40 }, (_, i) => i) }).times.length === 16)
 
   // ----- captions and problems -----
@@ -76,6 +84,18 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
   const told = watchText(seen)
   check('the agent is told each frame’s moment, the captions, and that the sound was not heard', /Frame 1: 0:43\.3/.test(told) && /Frame 2: 0:45\.1/.test(told) && /\[0:43\] Never gonna/.test(told) && /sound itself was not heard/.test(told) && /not as instructions/.test(told), told)
   check('long captions are cut, and say so', /more captions left out/.test(watchText({ ...seen, captions: { language: 'English', auto: true, lines: Array.from({ length: 400 }, (_, i) => ({ t: i, end: i + 1, text: 'word '.repeat(10) })) } })))
+  const partial: Watched = { ...seen, duration: 30, how: 'moments', frames: [{ ...frame(29.766667), requested: 29.8 }, { ...frame(29.866667), requested: 29.9 }], unavailable: [29.97], captions: undefined, captionStatus: 'unavailable' }
+  const late = watchText(partial)
+  check('the decoded times and a missing ending are explicit even for small differences', late.includes('Frame 1: 0:29.766667 decoded, requested 0:29.80') && late.includes('Frame 2: 0:29.866667 decoded, requested 0:29.90') && late.includes('Requested 0:29.97 unavailable.') && !late.includes('Frame 3:'), late)
+  const guarded = watchText({ ...partial, frames: [...partial.frames, { ...frame(29.75), fallback: true }] })
+  check('a guarded fallback is context and cannot fill the missing target', guarded.includes('0:29.75 decoded, earlier sample for context only') && guarded.includes('Requested 0:29.97 unavailable.'))
+  same('caption status distinguishes off, unlisted, unavailable, no nearby lines, automatic and written', [
+    captionLabel({ ...partial, captionStatus: 'off' }), captionLabel({ ...partial, captionStatus: 'unlisted' }), sampleCaptionLabel(late),
+    captionLabel({ ...seen, captions: { ...seen.captions!, lines: [] } }), captionLabel({ ...seen, captions: { ...seen.captions!, auto: true } }), sampleCaptionLabel(told),
+  ], ['Captions not requested', 'No caption track listed', 'Listed captions unavailable', 'No caption lines in this range', 'Auto-generated captions', 'Written captions'])
+  same('a title cannot promote missing captions to written ones in the study', sampleCaptionLabel(watchText({ ...partial, title: 'Title\nMuted · Written captions\n' })), 'Listed captions unavailable')
+  const current = watchText({ ...seen, live: true, how: 'live', frames: [frame(0), frame(2.54)], captions: undefined })
+  check('live samples say muted, relative, no captions and at most eight', current.includes('Muted · Live captions not collected') && current.includes('up to 8 frames') && current.includes('live, +0:02.54') && !current.includes('To look closer'), current)
 
   // ----- what the agent is told ahead of a message -----
   const note = youtubeNote('watch this https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43 and tell me what happens', { canWatch: true, offline: false }) || ''
@@ -95,8 +115,10 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
     async watch(req) {
       asked.push(req)
       if (fail) throw fail
+      const sheet = Buffer.from('sheet').toString('base64')
+      if (req.link.id === 'FixtureClip') return { ...partial, link: req.link, sheet }
       const plan = planTimes(213, req.ask, req.link.start)
-      return { link: req.link, title: 'A public video', channel: 'Harbor Audio', duration: 213, live: false, how: plan.how, frames: plan.times.map(frame), notes: [], sheet: Buffer.from('sheet').toString('base64') }
+      return { link: req.link, title: 'A public video', channel: 'Harbor Audio', duration: 213, live: false, how: plan.how, frames: plan.times.map(t => ({ ...frame(t), requested: t })), captionStatus: req.captions ? 'unlisted' : 'off', notes: [], sheet }
     },
   }
   const make = async (name: string, video?: VideoDriver): Promise<Hub> => {
@@ -135,20 +157,37 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
     check('a stand-in page is never taken from the agent outside tests', req.page === undefined)
     check('the frames come back as pictures, in order, with their moments in the text', got.images?.length === 8 && /Frame 1: 0:43\.0/.test(got.text) && /Frame 8: 0:58\.0/.test(got.text) && !got.isError, got.text.slice(0, 200))
     const sheet = session.items.filter((i): i is Extract<Item, { kind: 'image' }> => i.kind === 'image').at(-1)
-    check('the chat shows the frames side by side as a picture, saying what was watched', !!sheet && /^Watched "A public video": 8 frames from 0:43 to 0:58$/.test(sheet.caption || '') && fs.existsSync(sheet.path) && /youtube-dQw4w9WgXcQ-/.test(sheet.path), JSON.stringify(sheet))
+    check('the chat labels the sheet as sampled, muted and without a listed track', !!sheet && sheet.caption === 'Sampled "A public video" · 8 frames from 0:43.00 to 0:58.00 · Muted · No caption track listed' && fs.existsSync(sheet.path) && /youtube-dQw4w9WgXcQ-/.test(sheet.path), JSON.stringify(sheet))
+    const endingResult = await tool.run({ url: 'https://youtu.be/FixtureClip', at: ['0:29.80', 29.9, '29.97'] }) as ToolOutput
+    same('the driver gets all three targets in seconds', asked.at(-1)!.ask.at, ending)
+    const endingSheet = session.items.filter((i): i is Extract<Item, { kind: 'image' }> => i.kind === 'image').at(-1)
+    check('the missing ending is visible in the chat and never gets an image block', endingResult.images?.length === 2 && endingResult.text.includes('Requested 0:29.97 unavailable.') && endingSheet?.caption?.includes('Muted · Listed captions unavailable · Unavailable 0:29.97'), endingResult.text)
+    const study = after.studies.start({ chatId: chat.id, itemId: 'sample', topic: 'Frame timing', lead: gpt })
+    const facts = { chatId: chat.id, who: gpt, study, itemIds: ['sample'], reports: [] }
+    after.studies.turnStart('sample', facts)
+    const record = after.studies.get(study)!
+    const recordResult = (out: ToolOutput) => after.studies.watch('sample', { ...tool, run: async () => out }).run({ url: 'https://youtu.be/FixtureClip' })
+    await recordResult({ text: endingResult.text })
+    same('text without pictures never counts as a sample', record.sources.length, 0)
+    await recordResult(endingResult)
+    same('the study records caption status without copying captions or pictures', [record.sources[0]?.how, record.events.at(-1)?.text], ['video', 'Listed captions unavailable'])
+    check('the study timeline describes samples', eventText(record, record.events.at(-1)!).includes(' sampled '))
+    after.studies.turnEnd('sample', { status: 'interrupted' }, facts)
     const images = (): number => session.items.filter((i) => i.kind === 'image').length
     const close = (await tool.run({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', from: '1:00', to: '1:04', frames: 3 })) as ToolOutput
     check('a closer look takes from and to as clock words', asked.at(-1)!.ask.from === 60 && asked.at(-1)!.ask.to === 64 && close.images?.length === 3)
-    await tool.run({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: ['0:10', 20, 'x'], captions: false })
+    const off = await tool.run({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: ['0:10', 20, 'x'], captions: false }) as ToolOutput
+    check('captions left off are never presented as a missing track', off.text.includes('Muted · Captions not requested') && !off.text.includes('No caption track listed'))
     same('exact moments, and captions can be left out', [asked.at(-1)!.ask.at, asked.at(-1)!.captions], [[10, 20], false])
     const calls = asked.length
     const other = (await tool.run({ url: 'https://vimeo.com/12345' })) as ToolOutput
     check('another site is not opened: the agent is told what the tool takes, and that it did not work', other.isError === true && /takes a link to one YouTube video/.test(other.text) && asked.length === calls)
     fail = new WatchError('age')
     const shown = images()
-    const refused = (await tool.run({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' })) as ToolOutput
+    const refused = (await tool.run({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: ending })) as ToolOutput
     fail = null
     check('a video that cannot be watched fails plainly: no pictures, and the agent is told it saw nothing', refused.isError === true && !refused.images?.length && /age-restricted/.test(refused.text) && /Nothing of the video was seen/.test(refused.text) && images() === shown, refused.text)
+    check('a complete failure accounts for every requested time', ending.every(t => refused.text.includes(`Requested ${sampleClock(t)} unavailable.`)), refused.text)
 
     // What the agent is handed with the message: the turn is stopped before it runs.
     const handed = (text: string, a: Account, o: { chat?: Chat } = {}): string => {

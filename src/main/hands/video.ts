@@ -4,7 +4,7 @@
 // itself. Nothing is downloaded, no control on the page is pressed, no sign-in or cookie choice is made,
 // and the page cannot leave YouTube: anything it cannot play is said plainly instead.
 import { BrowserWindow, session, type Session } from 'electron'
-import { captionLines, captionMatches, planTimes, problemOf, WatchError, type CaptionLine, type SeenFrame, type Watched } from '@shared/youtube'
+import { captionLines, captionMatches, guardedEnd, liveFrameCount, MAX_FRAMES, planTimes, problemOf, sampleClock, WatchError, type CaptionLine, type SeenFrame, type Watched } from '@shared/youtube'
 import type { VideoDriver, VideoWatchRequest } from './types'
 
 /** In memory only: never written to disk, and emptied after every watch. Not the agents' shared browser. */
@@ -137,7 +137,11 @@ const frameJs = (id: string, t: number | null): string => `new Promise((resolve)
     // A paused element may have presented the frame just before the seeked event.
     // Let it advance one frame instead of trusting the requested time.
     resume = setTimeout(() => {
-      if (!finished && !issue() && !v.seeking) v.play().catch(() => {})
+      // Playing an ended video would restart it and substitute the opening picture for the ending.
+      if (!finished && !issue() && !v.seeking) {
+        if (v.ended) return finish({error:'playback ended before a verified picture arrived'})
+        v.play().catch(() => {})
+      }
     }, 240)
   }
   const problem = issue()
@@ -160,8 +164,9 @@ async function contactSheet(frames: SeenFrame[], title: string, live: boolean, s
   const cols = frames.length <= 4 ? frames.length : frames.length <= 9 ? 3 : 4
   const w = 300
   const tile = (f: SeenFrame, i: number): string => {
-    const at = live ? `+${Math.round(f.t)} s` : formatClock(f.t)
-    return `<figure><img src="data:image/jpeg;base64,${f.data}"><figcaption>${i + 1} · ${at}</figcaption></figure>`
+    const at = live ? `Live +${sampleClock(f.t)}` : `Decoded ${sampleClock(f.t)}`
+    const requested = f.fallback ? '<br>Earlier sample for context' : f.requested === undefined ? '' : `<br>Requested ${sampleClock(f.requested)}`
+    return `<figure><img src="data:image/jpeg;base64,${f.data}"><figcaption>${i + 1} · ${at}${requested}</figcaption></figure>`
   }
   const safe = title.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c] as string)
   const html = `<!doctype html><meta charset="utf-8"><style>
@@ -189,12 +194,6 @@ async function contactSheet(frames: SeenFrame[], title: string, live: boolean, s
     signal.removeEventListener('abort', abort)
     abort()
   }
-}
-
-function formatClock(s: number): string {
-  const m = Math.floor(s / 60)
-  const sec = (s % 60).toFixed(1).padStart(4, '0')
-  return `${m}:${sec}`
 }
 
 async function watchOnce(req: VideoWatchRequest, signal: AbortSignal): Promise<Watched & { sheet?: string }> {
@@ -307,14 +306,22 @@ async function watchOnce(req: VideoWatchRequest, signal: AbortSignal): Promise<W
     const duration = st.live ? Infinity : st.duration
     const plan = st.live ? undefined : planTimes(duration, req.ask, req.link.start)
     const how: Watched['how'] = plan?.how ?? 'live'
-    const times: (number | null)[] = plan?.times ?? Array(Math.max(1, Math.min(8, Math.round(req.ask.frames || 6)))).fill(null)
+    const times: (number | null)[] = plan ? [...plan.times] : Array(liveFrameCount(req.ask.frames)).fill(null)
+    const unavailable = new Set(plan?.unavailable)
+    const guard = guardedEnd(duration)
+    if (plan?.omitted) notes.push(`${plan.omitted} additional requested moments were omitted (limit ${MAX_FRAMES}).`)
+    if (unavailable.size) notes.push('A requested time was at or beyond the end. A nearby sample cannot verify it.')
     let dark = 0
     let firstTime: number | undefined
     if (st.live) {
-      notes.push('Live stream. Times are relative to the first captured picture.')
+      const { at, from, to } = req.ask
+      const requested = at?.length ? at : [from ?? req.link.start, to]
+      for (const t of requested.slice(0, MAX_FRAMES)) if (t !== undefined) unavailable.add(t)
+      if (unavailable.size) notes.push('Live streams only return current pictures. Seeking to requested times is unavailable.')
       await run("document.querySelector('video')?.play().catch(() => {})")
     }
     for (const t of times) {
+      const fallback = t === guard && unavailable.size > 0 && !req.ask.at?.includes(t) && (req.ask.from ?? req.link.start) !== t && req.ask.to !== t
       if (Date.now() > deadline) throw new WatchError('timeout')
       if (t === null && frames.length) await sleep(2500)
       const adDeadline = Math.min(deadline, Date.now() + AD_WAIT_MS)
@@ -332,18 +339,24 @@ async function watchOnce(req: VideoWatchRequest, signal: AbortSignal): Promise<W
       if (f.error === 'video changed') throw new WatchError('unplayable', f.error)
       if (f.error === 'SecurityError') throw new WatchError('protected')
       if (f.error || !f.data || !f.width || !f.height || typeof f.t !== 'number' || !Number.isFinite(f.t)) {
-        notes.push(`Skipped ${t === null ? 'a live picture' : formatClock(t)}: ${f.error || 'no verifiable frame'}.`)
+        notes.push(`Skipped ${t === null ? 'a live picture' : sampleClock(t)}: ${f.error || 'no verifiable frame'}.`)
+        if (t !== null && !fallback) {
+          unavailable.add(t)
+          // A player may never present another frame at the very end. Try the guarded seek once
+          // for context, within the same deadline and only in place of a missing picture.
+          if (t > guard && times.length < MAX_FRAMES && !times.includes(guard)) times.push(guard)
+        }
         continue
       }
       firstTime ??= f.t
-      const shown = Math.round((t === null ? f.t - firstTime : f.t) * 100) / 100
+      const shown = t === null ? f.t - firstTime : f.t
       if (t === null && frames.length && shown <= frames[frames.length - 1].t) {
         notes.push('Skipped a repeated or out-of-order live picture.')
         continue
       }
-      if (t !== null && Math.abs(shown - t) > 0.5) notes.push(`Asked for ${formatClock(t)}, but the frame read is from ${formatClock(shown)}.`)
+      if (!fallback && t !== null && Math.abs(shown - t) > 0.5) unavailable.add(t)
       if ((f.light ?? 255) < 2) dark++
-      frames.push({ t: shown, width: f.width, height: f.height, data: f.data })
+      frames.push({ t: shown, ...(fallback ? { fallback } : t === null ? {} : { requested: t }), width: f.width, height: f.height, data: f.data })
     }
     if (frames.length && dark === frames.length) notes.push('Every frame read was black. The content may be protected or genuinely dark.')
     if (!frames.length) throw new WatchError('unplayable', 'no frame could be read')
@@ -357,11 +370,12 @@ async function watchOnce(req: VideoWatchRequest, signal: AbortSignal): Promise<W
         const lo = how === 'overview' ? 0 : Math.min(...frames.map((f) => f.t)) - 3
         const hi = how === 'overview' ? Infinity : Math.max(...frames.map((f) => f.t)) + 3
         caps = { language: track.name, auto: track.auto, lines: all.filter((l) => l.end >= lo && l.t <= hi) }
-      } else notes.push('The video lists captions, but YouTube did not give them to this signed-out player this time (it sometimes withholds them until it trusts the browser). Only the pictures were seen.')
-    } else if (req.captions && !st.live) notes.push('This video has no captions.')
+      }
+    }
+    const captionStatus = caps ? undefined : !req.captions ? 'off' : st.live ? 'live' : track ? 'unavailable' : 'unlisted'
     const title = st.title || req.link.id
     const sheet = await cancellable(signal, () => contactSheet(frames, title, st!.live, ses, signal))
-    return { link: req.link, title: st.title || req.link.id, channel: st.channel || undefined, duration, live: st.live, how, frames, captions: caps, notes, sheet }
+    return { link: req.link, title, channel: st.channel || undefined, duration, live: st.live, how, frames, unavailable: [...unavailable], captions: caps, captionStatus, notes, sheet }
   } finally {
     try {
       wc.debugger.isAttached() && wc.debugger.detach()

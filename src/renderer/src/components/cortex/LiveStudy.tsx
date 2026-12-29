@@ -298,7 +298,7 @@ function Evidence({ study, node, seq, around, select }: { study: LiveStudy; node
     title = 'Site'
     body.push(<p key="a" className="text-ink-3">{count(node.size || 0, 'page')} of this study {node.size === 1 ? 'is' : 'are'} from here.</p>)
   } else if (s) {
-    title = node.unopened ? 'Listed, not opened' : node.asked ? 'Requested page' : s.how === 'video' ? 'Watched' : 'Opened source'
+    title = node.unopened ? 'Listed, not opened' : node.asked ? 'Requested page' : s.how === 'video' ? 'Sampled video' : 'Opened source'
     if (s.url) body.push(<p key="u" className="selectable text-[12px] text-ink-3 [overflow-wrap:break-word]"><Words>{s.url}</Words></p>)
     if (s.own) body.push(<p key="w">It was open in your own browser, so only the site is kept.</p>)
     else if (s.mark) body.push(<p key="w" className="text-ink-3">Part of this address could be private and is not kept.</p>)
@@ -309,8 +309,10 @@ function Evidence({ study, node, seq, around, select }: { study: LiveStudy; node
     } else {
       const first = study.events.find((e) => e.seq === s.opened)
       const others = s.by.slice(1).map(name)
-      body.push(<p key="b">Opened by {name(s.by[0])}{first ? ` at ${time(first.at)}` : ''}{others.length ? `, and by ${others.join(', ')}` : ''}.{s.asked?.length ? ` Also requested by ${s.asked.map(name).join(', ')}.` : ''}</p>)
-      body.push(<p key="c" className="text-ink-3">{s.how === 'video' ? 'The agent saw sampled frames and captions, not the whole video.' : 'Opened does not mean checked: nobody confirmed what the page says.'}</p>)
+      body.push(<p key="b">{s.how === 'video' ? 'Sampled' : 'Opened'} by {name(s.by[0])}{first ? ` at ${time(first.at)}` : ''}{others.length ? `, and by ${others.join(', ')}` : ''}.{s.asked?.length ? ` Also requested by ${s.asked.map(name).join(', ')}.` : ''}</p>)
+      body.push(<p key="c" className="text-ink-3">{s.how === 'video'
+        ? `Muted · ${first?.text || 'Caption status unknown'}${s.opens > 1 ? ' on the first sample' : ''}. Only still frames were sampled. Motion between them and sound were not checked.`
+        : 'Opened does not mean checked: nobody confirmed what the page says.'}</p>)
     }
     if (s.url && !s.mark) body.push(<Button key="o" size="sm" onClick={() => void api.openExternal(s.url!)}>Open {hostOf(s.url)}<ArrowUpRight size={13} /></Button>)
   } else if (node.line) {

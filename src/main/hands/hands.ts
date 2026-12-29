@@ -7,7 +7,7 @@ import type { AgentSession } from '../session'
 import type { TeamTool, ToolOutput } from '../providers/types'
 import { truncate, uid } from '../util'
 import { ACCENT } from '@shared/accents'
-import { clock, parseClock, parseYouTube, PROBLEM_WORDS, WatchError, watchText } from '@shared/youtube'
+import { captionLabel, MAX_FRAMES, MAX_LIVE_FRAMES, parseClock, parseYouTube, PROBLEM_WORDS, sampleClock, unavailableTimes, WatchError, watchText } from '@shared/youtube'
 import type { BraveDriver, BrowserSurface, DesktopShot, HandsDrivers, PagePoint, PageSnapshot } from './types'
 
 // Gives agents hands: a web browser of their own, the person's own browser when they
@@ -1163,7 +1163,7 @@ export class Hands {
 
   // ───────────── watching a video ─────────────
 
-  /** A YouTube video, watched in a separate signed-out browser: real frames at exact moments, and the captions. */
+  /** Sampled pictures from a separate signed-out, muted browser and any captions the player returned. */
   private readonly watching = new Map<AbortController, AgentSession>()
 
   cancelVideo(chatId?: string, owner?: AgentSession): void {
@@ -1182,27 +1182,33 @@ export class Hands {
     const times = (v: unknown): number | undefined => parseClock(v)
     const at = Array.isArray(a.at) ? (a.at as unknown[]).map(times).filter((t): t is number => t !== undefined) : undefined
     const ask = { at, from: times(a.from), to: times(a.to), frames: typeof a.frames === 'number' ? a.frames : undefined }
-    const where = at?.length ? ` at ${at.slice(0, 4).map((t) => clock(t)).join(', ')}` : ask.from !== undefined ? ` from ${clock(ask.from)}` : link.start ? ` from ${clock(link.start)}` : ''
-    session.emit({ type: 'status', text: `Watching a YouTube video${where}` })
+    const where = at?.length ? ` at ${at.slice(0, 4).map(sampleClock).join(', ')}` : ask.from !== undefined ? ` from ${sampleClock(ask.from)}` : link.start ? ` from ${sampleClock(link.start)}` : ''
+    session.emit({ type: 'status', text: `Sampling a muted YouTube video${where}` })
     const controller = new AbortController()
     const signal = caller ? AbortSignal.any([caller, controller.signal]) : controller.signal
     this.watching.set(controller, session)
     try {
       const w = await video.watch({ link, ask, captions: a.captions !== false, signal })
       if (signal.aborted || !allowed()) return { text: 'Video review stopped. No pictures returned.', isError: true }
+      if (!w.frames.length) throw new WatchError('unplayable', 'no frame could be read')
       // The frames side by side, each with its moment, as a picture in the chat: the person sees what the agent saw.
       if (w.sheet) {
         const file = path.join(this.host.dataDir, 'chats', session.chat.id, 'screens', `youtube-${link.id}-${uid('w')}.jpg`)
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, Buffer.from(w.sheet, 'base64'))
-        const span = w.live ? 'the live picture' : w.how === 'overview' ? `across ${clock(w.duration)}` : `from ${clock(w.frames[0].t)} to ${clock(w.frames.at(-1)!.t)}`
-        session.add({ id: uid('i'), kind: 'image', ts: Date.now(), path: file, caption: `Watched "${truncate(w.title, 80)}": ${w.frames.length} frame${w.frames.length === 1 ? '' : 's'} ${span}` })
+        const times = w.frames.map(f => f.t)
+        const span = w.live ? 'live' : times.length === 1 ? `at ${sampleClock(times[0])}` : `from ${sampleClock(Math.min(...times))} to ${sampleClock(Math.max(...times))}`
+        const gaps = w.unavailable?.length ? ` · Unavailable ${w.unavailable.map(sampleClock).join(', ')}` : ''
+        const caption = `Sampled "${truncate(w.title, 80)}" · ${times.length} frame${times.length === 1 ? '' : 's'} ${span} · Muted · ${captionLabel(w)}${gaps}`
+        session.add({ id: uid('i'), kind: 'image', ts: Date.now(), path: file, caption })
       }
       return { text: watchText(w), images: w.frames.map((f) => ({ data: f.data, mime: 'image/jpeg' })) }
     } catch (e) {
       if (signal.aborted) return { text: 'Video review stopped. No pictures returned.', isError: true }
       const why = e instanceof WatchError ? e.message : PROBLEM_WORDS.unplayable
-      return { text: `Could not watch ${link.watch}: ${why} Nothing of the video was seen, so do not describe its footage. Say what failed; the user can attach the video file instead, or send another link.`, isError: true }
+      const requests = at?.length ? at : [ask.from ?? link.start, ask.to].filter((t): t is number => t !== undefined)
+      const gaps = requests.length ? unavailableTimes([...new Set(requests)].slice(0, MAX_FRAMES)) + ' ' : ''
+      return { text: `Could not sample ${link.watch}: ${why} ${gaps}Nothing of the video was seen, so do not describe its footage. Say what failed. The user can attach the video file instead, or send another link.`, isError: true }
     } finally {
       this.watching.delete(controller)
     }
@@ -1242,13 +1248,13 @@ export class Hands {
       tools.push({
         name: 'watch_video',
         description:
-          "Sample a public YouTube video using its link (youtube.com/watch, /shorts, youtu.be, /live). A separate signed-out, muted browser returns real frames at verified timestamps and any captions the player loads. With no times it gives an overview across the video or 15 seconds from the link's timestamp. Look closer with from and to, or at for exact moments. Up to 16 frames per call. In functions.exec pass each returned image block to image(block). If you receive no pictures, say so. The sound itself is not heard. Try this for visual review before declining. If native review is required, use an approved attached video instead. Never substitute samples for uninterrupted playback. If access is blocked, report the reason and do not describe unseen footage.",
+          `Sample a public YouTube video using its link (youtube.com/watch, /shorts, youtu.be, /live). A separate signed-out, muted browser returns real frames with requested and decoded times, gaps and any captions the player loads. With no times it gives an overview across the video or 15 seconds from the link's timestamp. Look closer with from and to, or at for exact moments. Up to ${MAX_FRAMES} frames per call. Live streams return up to ${MAX_LIVE_FRAMES} current frames with relative times and no captions. In functions.exec pass each returned image block to image(block). If you receive no pictures, say so. The sound itself is not heard. Try this for visual review before declining. If native review is required, use an approved attached video instead. Never substitute samples for uninterrupted playback. If access is blocked, report the reason and do not describe unseen footage.`,
         schema: {
           url: z.string().describe('The YouTube video link, as the user gave it'),
           at: z.array(z.union([z.number(), z.string()])).optional().describe('Exact moments to look at: seconds, or m:ss / h:mm:ss'),
           from: z.union([z.number(), z.string()]).optional().describe('Start of a stretch to look at closely: seconds or m:ss'),
           to: z.union([z.number(), z.string()]).optional().describe('End of that stretch: seconds or m:ss'),
-          frames: z.number().optional().describe('How many frames across the video or the stretch (default 8, at most 16)'),
+          frames: z.number().optional().describe(`How many frames across the video or stretch (default 8, at most ${MAX_FRAMES}) or live stream (default 6, at most ${MAX_LIVE_FRAMES})`),
           captions: z.boolean().optional().describe('Include the captions for these moments (default true)'),
         },
         run: (a, signal) => this.watchVideo(session, a, signal),
