@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, ChevronRight, CircleDot, CircleHelp, ClipboardCopy, FileText, FolderOpen, Minus, ShieldCheck, SquareTerminal, UserCheck, X } from 'lucide-react'
 import type { Item } from '@shared/types'
+import { standingLine } from '@shared/review-verdict'
 import { evidenceShown, factsOf, type Evidence, type EvidenceRef, type Fact, type ReplyEnd, type RunState } from '@shared/trace'
 import { useStore } from '@/store'
 import { api, cn, duration } from '@/lib/util'
@@ -18,11 +19,22 @@ const keyOf = (chatId: string, ref: EvidenceRef): string => `${chatId}|${JSON.st
  * more was done, it is read again. A reply can keep its own details during a refresh.
  * Work offers actions, so it must wait for evidence matching the current request and revision.
  */
-export function useEvidence(chatId: string, ref: EvidenceRef | null, on = true, stamp = ''): Evidence | null {
+export function useEvidence(chatId: string, ref: EvidenceRef | null, on = true, stamp = '', expanded = false): Evidence | null {
   const id = ref ? keyOf(chatId, ref) : ''
   const k = id ? `${id}|${stamp}` : ''
   const scope = ref?.kind === 'since' ? k : id
   const [entry, setEntry] = useState<{ scope: string; value: Evidence } | null>(null)
+  const [refresh, setRefresh] = useState(0)
+  const value = cache.get(k) ?? (entry?.scope === scope ? entry.value : null)
+  // An external editor may replace a reviewed file without adding a row to
+  // the conversation. Refresh the active decision on return and on expansion.
+  const versioned = value?.reviewed?.some(r => !!r.task)
+  useEffect(() => {
+    if (!on || !versioned) return
+    const recheck = () => setRefresh(n => n + 1)
+    window.addEventListener('focus', recheck)
+    return () => window.removeEventListener('focus', recheck)
+  }, [on, versioned])
   useEffect(() => {
     if (!ref || !on) return
     const hit = cache.get(k)
@@ -36,11 +48,14 @@ export function useEvidence(chatId: string, ref: EvidenceRef | null, on = true, 
       () =>
         api.evidence(chatId, ref).then(
           (e) => {
-            cache.set(k, e)
-            if (cache.size > 200) cache.delete(cache.keys().next().value as string)
-            if (live) setEntry({ scope, value: e })
+            if (!live) return
+            if (!e.reviewed?.some(r => !!r.task)) {
+              cache.set(k, e)
+              if (cache.size > 200) cache.delete(cache.keys().next().value as string)
+            }
+            setEntry({ scope, value: e })
           },
-          () => undefined,
+          () => { if (live) setEntry(null) },
         ),
       stamp ? 350 : 0,
     )
@@ -50,8 +65,8 @@ export function useEvidence(chatId: string, ref: EvidenceRef | null, on = true, 
     }
     // The ref is rebuilt on every render; its text is what identifies it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, k, on, scope])
-  return cache.get(k) ?? (entry?.scope === scope ? entry.value : null)
+  }, [chatId, k, on, scope, refresh, expanded])
+  return value
 }
 
 /** How many transcript rows a chat has across everyone in it: one more means more was recorded. */
@@ -125,6 +140,11 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const many = ev.agents.length > 1
+  // Keep every distinct gap, but don't repeat a reviewer's exact decision
+  // and explanation immediately under the same decision in Reviewed.
+  const remaining = ev.uncertain.filter(u => !u.detail || !(ev.reviewed || []).some(r =>
+    !r.ok && !r.earlier && r.standing && !r.unnamed && (r.findings === u.detail || r.why === u.detail) &&
+    [standingLine(r.by, r.standing), `${r.by} could not verify the work`, `Could not verify the version reviewed by ${r.by}`].includes(u.what)))
   const stat = (rel: string | null): { added?: number; removed?: number } | undefined => (rel ? changes?.find((f) => f.path.replace(/\\/g, '/').toLowerCase() === rel.toLowerCase()) : undefined)
   const copy = async (): Promise<void> => {
     try {
@@ -219,8 +239,8 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
           )
         })}
       </Section>
-      <Section icon={<CircleHelp className="size-3.5" strokeWidth={1.9} />} title="Not verified" count={ev.uncertain.length} tone="warn">
-        {ev.uncertain.map((u, i) => (
+      <Section icon={<CircleHelp className="size-3.5" strokeWidth={1.9} />} title="Not verified" count={remaining.length} tone="warn">
+        {remaining.map((u, i) => (
           <div key={i} className="px-1 py-0.5">
             <span className="text-ink">{u.what}</span>
             {u.detail && <span className="selectable ml-2 text-[11.5px] text-ink-3">{u.detail}</span>}
@@ -242,8 +262,8 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
 
 /** One line of evidence that opens in place. Shows nothing while there is nothing to show. */
 export const EvidenceBlock = memo(function EvidenceBlock({ chatId, evidenceRef, className, defaultOpen, end, stamp }: { chatId: string; evidenceRef: EvidenceRef; className?: string; defaultOpen?: boolean; end?: ReplyEnd; stamp?: string }) {
-  const ev = useEvidence(chatId, evidenceRef, true, stamp)
   const [open, setOpen] = useState(!!defaultOpen)
+  const ev = useEvidence(chatId, evidenceRef, true, stamp, open)
   const facts = ev ? factsOf(ev) : []
   if (!ev || !facts.length || (end && !evidenceShown(end, ev))) return null
   const unsure = ev.uncertain.length

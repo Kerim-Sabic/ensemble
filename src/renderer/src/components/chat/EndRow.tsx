@@ -159,7 +159,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   // recorded. An older one is read once, when asked for, so a long chat does not read its trace a hundred times.
   const reads = wanted && ((latest && !interim) || open)
   const stamp = useStore((s) => (reads && latest ? evidenceStamp({ goal: s.chats.find((c) => c.id === chatId)?.goal, tasks: s.tasks[chatId] || [], records: rowsIn(s.items, chatId) }) : ''))
-  const ev = useEvidence(chatId, { kind: 'turn', accountId, itemId: item.id }, reads, stamp)
+  const ev = useEvidence(chatId, { kind: 'turn', accountId, itemId: item.id }, reads, stamp, open)
   const shown = !!ev && evidenceShown(item, ev)
   const facts = shown ? factsOf(ev) : []
   const things = useMade(chatId, interim || compact ? 0 : from || item.ts - item.durationMs, item.ts, by)
