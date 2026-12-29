@@ -3,7 +3,7 @@ import { AudioLines, ChevronDown, Clapperboard, Image as Picture, RotateCcw } fr
 import type { Item } from '@shared/types'
 import { resumePlan, resumeWords, reviewProgress, standing, unfinishedBefore, type ClipProgress, type ClipStanding, type ReviewProgress, type StreamProgress } from '@shared/review-progress'
 import { distinctNames } from '@shared/clip-readiness'
-import { coveredThrough, restartWindows, RESUME_OVERLAP } from '@shared/review-progress'
+import { coveredThrough, restartWindows, unconfirmedWindows, RESUME_OVERLAP, STOP_REASONS } from '@shared/review-progress'
 import type { MediaSpan } from '@shared/media-intervals'
 import { api, cn } from '@/lib/util'
 import { agentKey, useStore } from '@/store'
@@ -22,15 +22,12 @@ import './review-checkpoint.css'
 type Notice = Extract<Item, { kind: 'notice' }>
 
 const s = (x: number): string => `${Number(x.toFixed(3))}s`
-const range = ([a, b]: [number, number]): string => {
-  const places = b > a && b - a < 0.001 ? 6 : 3
-  return `${Number(a.toFixed(places))}–${Number(b.toFixed(places))}s`
-}
+const range = ([a, b]: MediaSpan): string => `${a}–${b}s`
 
 const ENDED: Record<ReviewProgress['ended'], string> = {
   done: 'Reply finished',
-  stopped: 'Stopped',
-  paused: 'Review paused by a limit',
+  stopped: 'Stopped by request',
+  paused: 'Review paused',
   error: 'Reply ended with an error',
   closed: 'Cut off when the app closed',
 }
@@ -48,15 +45,16 @@ function streamWords(kind: 'pictures' | 'sound', st: StreamProgress & { track?: 
   if (st.unknown && !st.carried) return `${kind === 'pictures' ? 'Picture' : 'Sound'} count unreadable (records were shortened)`
   const unit = kind === 'pictures' ? (st.count === 1 ? 'frame' : 'frames') : st.count === 1 ? 'audio block' : 'audio blocks'
   const parts: string[] = []
+  if (st.start) parts.push(`track starts at ${s(st.start)}`)
   if (st.carried !== undefined) parts.push(`an earlier review of this file has labels through ${s(st.carried)}`)
   else if (st.began !== undefined) parts.push(`resumed at ${s(st.began)}`)
   if (st.unknown) parts.push('count unreadable this time')
   else if (!st.count) parts.push(st.carried !== undefined ? 'nothing more came back' : kind === 'pictures' ? 'no pictures came back' : 'no sound came back')
   else {
     parts.push(`${st.atLeast ? 'at least ' : ''}${st.count.toLocaleString()} ${unit}${st.carried !== undefined ? ' now' : kind === 'pictures' && c.frames ? ` of ${c.frames.toLocaleString()} in the file` : ''}`)
-    if (st.through !== undefined) parts.push(`${kind === 'pictures' ? 'latest frame label' : 'latest sound label ends at'} ${s(st.through)}`)
+    if (st.through !== undefined) parts.push(`${kind === 'pictures' ? 'latest frame label' : 'latest sound label ends at'} ${st.through}s`)
   }
-  if (st.gap) parts.push(`nothing back for ${range(st.gap)}`)
+  if (st.gap) parts.push(`gap at ${range(st.gap)}`)
   if (st.after?.length) parts.push(st.after.length === 1 ? 'later timestamps saved for resume' : st.after.length + ' later sections saved for resume')
   if (st.unconfirmedFrom !== undefined) parts.push(`timing unconfirmed from ${s(st.unconfirmedFrom)}`)
   const out = parts.join(' · ')
@@ -111,39 +109,52 @@ export async function resumeOpenClips(chatId: string, noticeId: string, by?: str
 
 /** Both tracks share a timescale. A returned count alone never paints an interval.
  * Text alongside the diagram includes holes too short to draw at this zoom. */
-function RepairPlan({ clip }: { clip: ClipProgress }) {
+function RepairPlan({ clip, resume }: { clip: ClipProgress; resume: boolean }) {
   const duration = Math.max(clip.duration ?? 0, clip.picture.end ?? 0, clip.sound.end ?? 0)
-  if (!duration || clip.state === 'unknown' || !clip.picture.after && !clip.sound.after) return null
+  const recorded = [clip.picture, clip.sound].some(t => t.requested || t.delivered || t.requestUnknown)
+  if (!recorded && (!resume || !duration || !clip.picture.after && !clip.sound.after)) return null
   const gaps = restartWindows(clip)
-  const tracks = clip.sound.track === 'none' ? ['picture'] as const : ['picture', 'sound'] as const
+  const tracks = clip.sound.track === 'none' && !clip.sound.requested ? ['picture'] as const : ['picture', 'sound'] as const
   const percent = (t: number) => Math.min(100, 100 * t / duration) + '%'
+  const ranges = (spans: MediaSpan[] | undefined, more?: boolean) => spans?.length
+    ? spans.map(range).join(', ') + (more ? ' + more' : '') : 'None recorded'
   return (
     <details className="review-plan">
-      <summary>Where the review will resume</summary>
-      <div className="review-plan-legend">
-        <span><i aria-hidden /> Labelled media</span>
+      <summary>{recorded ? 'Requested and returned times' : 'Where the review will resume'}</summary>
+      {duration > 0 && <div className="review-plan-legend">
+        <span><i aria-hidden /> Labelled across replies</span>
         <span><i aria-hidden /> Still to check</span>
-      </div>
+      </div>}
       {tracks.map(kind => {
         const track = clip[kind]
-        const end = track.end ?? duration
+        const start = track.start ?? 0
+        const end = kind === 'sound' && clip.sound.track === 'none' ? 0 : track.end ?? duration
         const at = coveredThrough(clip, kind)
-        const received: MediaSpan[] = [...(at > 0 ? [[0, at] as MediaSpan] : []), ...track.after ?? []]
+        const unconfirmed = unconfirmedWindows(clip, kind)
+        const received: MediaSpan[] = [...(at > start ? [[start, at] as MediaSpan] : []), ...track.after ?? []]
         return (
           <div key={kind} className="review-plan-row">
             <span className="font-medium">{kind === 'picture' ? 'Picture' : 'Sound'}</span>
             <span className="review-plan-axis" aria-hidden>
-              <span className="review-plan-track" style={{ width: percent(end) }} />
-              {received.map(([a,b],i) => a < end && <i key={i} style={{ left: percent(a), width: percent(Math.min(end,b) - a) }} />)}
+              {end > start && <span className="review-plan-track" style={{ left: percent(start), width: percent(end - start) }} />}
+              {received.map(([a,b],i) => b > start && a < end && <i key={i} style={{ left: percent(Math.max(a,start)), width: percent(Math.min(end,b) - Math.max(a,start)) }} />)}
             </span>
-            <span>{s(end)}</span>
-            <span className="review-plan-times">
-              {gaps[kind].length ? 'Check ' + gaps[kind].map(range).join(', ') : 'Labels reach the end'}
-            </span>
+            <span>{end ? s(end) : '—'}</span>
+            {recorded && <dl className="review-range-list">
+              <dt>Requested</dt>
+              <dd>{ranges(track.requested, track.requestedMore)}{track.requestUnknown && ' · some settings unknown'}</dd>
+              <dt>Returned</dt>
+              <dd>{track.delivered ? ranges(track.delivered, track.deliveredMore)
+                : track.count || track.unknown ? 'Timing unconfirmed' : 'No timed media'}</dd>
+              {!!unconfirmed.length && <><dt>Unconfirmed</dt><dd>{ranges(unconfirmed)}</dd></>}
+            </dl>}
+            {resume && !!gaps[kind].length && <span className="review-plan-times">Check {gaps[kind].map(range).join(', ')}</span>}
           </div>
         )
       })}
-      <p>Checks overlap by about {s(RESUME_OVERLAP)} at each join for sync. Labels show what the connector returned. They cannot confirm playback.</p>
+      {recorded && <p>Requests and returns cover this reply. The bars and unconfirmed times include earlier replies.
+        {clip.picture.indexed && ' Each matched picture counts for its full display time in the file.'}</p>}
+      {resume && <p>Resume needs fresh approval. Checks overlap by about {s(RESUME_OVERLAP)} at each join for sync.</p>}
     </details>
   )
 }
@@ -186,7 +197,7 @@ function ClipRow({ st, name, chatId, noticeId, by, all }: { st: ClipStanding; na
           <span className="min-w-0">More pages were still to come for {c.pending.map(range).join(', ')}{c.pendingMore ? ` and ${c.pendingMore} more` : ''}</span>
         </div>
       )}
-      {st.needed && !st.later && <RepairPlan clip={c} />}
+      <RepairPlan clip={c} resume={st.needed && !st.later} />
       {st.later && (
         <div className="review-line text-ink-3" data-since>
           <span className="size-3.5 shrink-0" />
@@ -248,12 +259,12 @@ export function ReviewCheckpoint({ item, chatId, accountId }: { item: Notice; ch
         <div className="min-w-0 flex-[1_1_240px]">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-semibold text-ink">Native review checkpoint</span>
-            <span className="text-[12px] text-ink-3">{ENDED[progress.ended]}</span>
+            <span className="text-[12px] text-ink-3">{progress.reason ? STOP_REASONS[progress.reason] : ENDED[progress.ended]}</span>
           </div>
           <p className="mt-0.5 text-[12px] leading-snug text-ink-2">
             {total === 1 ? '1 clip' : `${total} clips`}
             {stillOpen.length ? ` · ${stillOpen.length} still open` : ' · nothing missing from what came back'}
-            {finishedLater ? ` · ${finishedLater} finished in a later review` : ''}. These timestamps show what arrived. Continuous playback is unverified.
+            {finishedLater ? ` · ${finishedLater} finished in a later review` : ''}. Timestamps record delivery. Viewing, listening and sync remain unverified.
           </p>
         </div>
         {open.length > 1 && (

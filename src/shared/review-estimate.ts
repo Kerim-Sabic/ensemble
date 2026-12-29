@@ -3,6 +3,9 @@ export interface ClipTiming {
   duration: number
   fps: number
   frames?: number
+  /** Track boundaries are on the file's clock. Older probes did not record starts. */
+  videoStart?: number
+  audioStart?: number
   videoEnd?: number
   audioEnd?: number
   hasAudio: boolean
@@ -41,10 +44,11 @@ export function clipWork(facts: ClipTiming, perPage = EXAMPLE_FRAMES): PageEstim
   if (!positive(facts.duration) || !Number.isSafeInteger(perPage) || perPage < 1) return
   const counted = positive(facts.frames) && Number.isSafeInteger(facts.frames)
   if (!counted && !positive(facts.fps)) return
-  const length = positive(facts.videoEnd) ? facts.videoEnd : facts.duration
+  const length = (positive(facts.videoEnd) ? facts.videoEnd : facts.duration) - (facts.videoStart ?? 0)
   const frames = counted ? facts.frames! : Math.ceil(length * facts.fps)
   const pictures = Math.ceil(frames / perPage)
-  const sound = facts.hasAudio ? Math.ceil((positive(facts.audioEnd) ? facts.audioEnd : facts.duration) / EXAMPLE_SOUND) : 0
+  const soundLength = (positive(facts.audioEnd) ? facts.audioEnd : facts.duration) - (facts.audioStart ?? 0)
+  const sound = facts.hasAudio ? Math.ceil(soundLength / EXAMPLE_SOUND) : 0
   const limit = timelineBudget(facts)
   if (![frames, pictures, sound, limit].every(n => Number.isSafeInteger(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER / (PLAN_CLIPS * 2))) return
   return {

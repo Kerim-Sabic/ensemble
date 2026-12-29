@@ -63,6 +63,16 @@ export default async function astra57(c: Ctx): Promise<void> {
     { codec_type: 'audio', start_time: '0.000000', duration: '3.000000' },
   ] })
   const normal = audioTailEnd(aac(44032, 132096, 204), { from: 1, header: 3 })
+  const padded = (discard: number, rate?: string) => JSON.stringify({
+    streams: [{ time_base: '1/48000', sample_rate: rate }],
+    packets: [{ pts: 191488, duration: 1024, side_data_list: [{ discard_padding: discard }] }],
+  })
+  same('skip explicit AAC end padding while preserving actual audio after the last picture', [
+    audioTailEnd(padded(512, '48000'), { from: 0, header: 4 }),
+    audioTailEnd(padded(0, '48000'), { from: 0, header: 4 }),
+    audioTailEnd(padded(512), { from: 0, header: 4 }),
+    audioTailEnd(padded(1025, '48000'), { from: 0, header: 4 }),
+  ], [4, 4.010667, undefined, undefined])
   same('normal AAC whose header is already right is unchanged (ffmpeg-made, 132300 samples)', [normal, timelineFacts(synthHeader, normal)?.audioEnd, timelineFacts(synthHeader, normal)?.duration], [3, 3, 3])
   const gone = audioTailEnd(aac(seek, 2580000, 2048), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
   same('a genuinely missing tail (last packet at 58.55 s) is the end that is real', [gone, timelineFacts(userHeader, gone)?.audioEnd, timelineFacts(userHeader, gone)?.duration], [58.549841, 58.549841, 59.9])

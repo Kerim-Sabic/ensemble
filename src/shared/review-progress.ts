@@ -25,6 +25,10 @@ export interface ClipSource {
  */
 export interface ClipEarlier {
   edgeLabels?: true
+  /** Preserve the source clock when a second probe of this same file fails. */
+  pictureStart?: number
+  soundStart?: number
+  pictureIndexed?: true
   picture?: number
   sound?: number
   pictureAfter?: MediaSpan[]
@@ -55,6 +59,17 @@ export function resumesReview(text: string): boolean {
 export interface StreamProgress {
   /** Pictures or audio blocks returned in this reply. */
   count: number
+  /** File time of the first playable unit. Never derived from a provider response. */
+  start?: number
+  /** Picture intervals use source packet timestamps, without CFR rounding tolerance. */
+  indexed?: true
+  /** Current reply only. Requests and returns are distinct from cumulative coverage. */
+  requested?: MediaSpan[]
+  delivered?: MediaSpan[]
+  requestedMore?: true
+  deliveredMore?: true
+  /** The request did not specify an explicit window or list of streams. */
+  requestUnknown?: true
   /** Some records were shortened: the count is a lower bound. */
   atLeast?: boolean
   /** No count could be read at all. */
@@ -123,7 +138,20 @@ export interface ReviewProgress {
   more?: number
   /** How the reply ended: done, stopped by the person, review paused by a limit, an error, or the app closed. */
   ended: 'done' | 'stopped' | 'paused' | 'error' | 'closed'
+  reason?: keyof typeof STOP_REASONS
 }
+
+/** Fixed text only. Provider errors, handles and paths never enter the record. */
+export const STOP_REASONS = {
+  pages: 'Page limit reached',
+  calls: 'Call limit reached',
+  quota: 'Provider rate limit reached',
+  repeat: 'Provider repeated a page',
+  stalled: 'No new media arrived',
+  window: 'Repeated requests for one window',
+  changed: 'The approved file changed',
+  offline: 'Media permission withdrawn',
+} as const
 
 export const REVIEW_CLIPS_MAX = 32
 const PENDING_MAX = 4
@@ -158,10 +186,14 @@ export function clipEarlier(v: unknown): ClipEarlier | undefined {
   const o = v as Record<string, unknown>
   const picture = exactTime(o.picture)
   const sound = exactTime(o.sound)
+  const pictureStart = exactTime(o.pictureStart)
+  const soundStart = exactTime(o.soundStart)
   const pictureAfter = spanList(o.pictureAfter)
   const soundAfter = spanList(o.soundAfter)
   return !picture && !sound && !pictureAfter && !soundAfter ? undefined : {
     ...(flag(o.edgeLabels) ? { edgeLabels: true } : {}),
+    ...(pictureStart ? { pictureStart } : {}), ...(soundStart ? { soundStart } : {}),
+    ...(flag(o.pictureIndexed) ? { pictureIndexed: true } : {}),
     ...(picture ? { picture } : {}), ...(sound ? { sound } : {}),
     ...(pictureAfter ? { pictureAfter } : {}), ...(soundAfter ? { soundAfter } : {}),
   }
@@ -177,8 +209,17 @@ function stream(v: unknown): StreamProgress {
   if (flag(o.atLeast)) out.atLeast = true
   if (flag(o.unknown)) out.unknown = true
   for (const k of ['through', 'carried', 'covered', 'began', 'unconfirmedFrom', 'end'] as const) {
-    const x = k === 'through' ? num(o[k]) : exactTime(o[k])
+    const x = exactTime(o[k])
     if (x !== undefined) out[k] = x
+  }
+  const start = exactTime(o.start)
+  if (start && (out.end === undefined || start < out.end)) out.start = start
+  const requested = spanList(o.requested)
+  if (requested) out.requested = requested
+  const delivered = spanList(o.delivered)
+  if (delivered && out.count) out.delivered = delivered
+  for (const k of ['requestedMore', 'deliveredMore', 'requestUnknown', 'indexed'] as const) {
+    if (flag(o[k])) out[k] = true
   }
   const after = spanList(o.after)
   if (after) out.after = after
@@ -226,7 +267,8 @@ export function reviewProgress(v: unknown): ReviewProgress | undefined {
   }
   if (!clips.length) return
   const more = num(o.more, 1e5)
-  return { v: 1, clips, ended, ...(more ? { more: Math.floor(more) } : {}) }
+  const reason = typeof o.reason === 'string' && Object.hasOwn(STOP_REASONS, o.reason) ? o.reason as ReviewProgress['reason'] : undefined
+  return { v: 1, clips, ended, ...(reason ? { reason } : {}), ...(more ? { more: Math.floor(more) } : {}) }
 }
 
 /** Builds one clip's entry, bounded (video-timeline.ts). */
@@ -282,16 +324,19 @@ function plan(c: ClipProgress, kind: 'picture' | 'sound'): ResumeStream {
   if (kind === 'sound' && c.sound.track === 'none') return { why: 'no-track' }
   const end = s.end ?? c.duration
   const at = coveredThrough(c, kind)
+  const start = s.start ?? 0
+  const from = Math.max(start, earlierJoin(at - RESUME_OVERLAP, c.edgeLabels))
   const base = { through: s.through, to: end, covered: at }
   const nothing = !s.count && !s.carried
-  if (s.unknown || (c.state === 'unknown' && nothing)) return { ...base, why: 'unknown', from: earlierJoin(at - RESUME_OVERLAP, c.edgeLabels) }
-  if (nothing) return { ...base, why: 'nothing-returned', from: 0 }
-  if (reachesEnd(kind, at, end)) return { ...base, why: 'clear' }
+  if (s.unknown || (c.state === 'unknown' && nothing)) return { ...base, why: 'unknown', from }
+  if (nothing) return { ...base, why: 'nothing-returned', from: start }
+  if (reachesEnd(s.indexed ? 'presentation' : kind, at, end)) return { ...base, why: 'clear' }
   // Always a little before where the labels stop, so picture and sound can be matched across the join: the same
   // rule the engine tells the model (video-timeline.ts). `why` says what is known about the rest.
-  const loose = s.unconfirmedFrom !== undefined && s.unconfirmedFrom <= at + 0.001
-  const why = loose ? 'unconfirmed' : end === undefined ? 'unknown' : c.pending.some(([a, b]) => at >= a - 0.001 && at < b) ? 'pending' : 'gap'
-  return { ...base, why, from: earlierJoin(at - RESUME_OVERLAP, c.edgeLabels) }
+  const edge = Math.max(at, start)
+  const loose = s.unconfirmedFrom !== undefined && s.unconfirmedFrom <= edge + 0.001
+  const why = loose ? 'unconfirmed' : end === undefined ? 'unknown' : c.pending.some(([a, b]) => edge >= a - 0.001 && edge < b) ? 'pending' : 'gap'
+  return { ...base, why, from }
 }
 
 /** Where each stream of one clip picks up again, from its checkpoint alone. */
@@ -301,12 +346,30 @@ export function resumePlan(c: ClipProgress): ResumePlan {
   return { n: c.n, picture, sound, needed: picture.from !== undefined || sound.from !== undefined }
 }
 
+/** Exact times not accounted for by the saved labels. A proposed restart
+ * adds overlap, so it cannot double as the list of unconfirmed times. */
+export function unconfirmedWindows(c: ClipProgress, kind: 'picture' | 'sound'): MediaSpan[] {
+  const stream = c[kind]
+  const end = stream.end ?? c.duration
+  if (!end || (kind === 'sound' && c.sound.track === 'none')) return []
+  const clock = stream.indexed ? 'presentation' : kind
+  const result: MediaSpan[] = []
+  let at = Math.max(stream.start ?? 0, coveredThrough(c, kind))
+  for (const [a, b] of stream.after ?? []) {
+    if (a >= end) break
+    if (a > at) result.push([at, a])
+    at = Math.max(at, b)
+  }
+  if (at < end && !reachesEnd(clock, at, end)) result.push([at, end])
+  return result
+}
+
 /** Same decision as the adapter uses when composing gap instructions for an explicit resume. */
 export function restartWindows(c: ClipProgress): { picture: MediaSpan[]; sound: MediaSpan[] } {
   const missing = (kind: 'picture'|'sound') => {
     const end = c[kind].end ?? c.duration
     const at = coveredThrough(c,kind)
-    return reachesEnd(kind,at,end) ? [] : missingWindows(at, c[kind].after, end ?? 0, RESUME_OVERLAP, c.edgeLabels)
+    return reachesEnd(c[kind].indexed ? 'presentation' : kind, at, end) ? [] : missingWindows(at, c[kind].after, end ?? 0, RESUME_OVERLAP, c.edgeLabels, c[kind].start)
   }
   return { picture: missing('picture'), sound: c.sound.track === 'none' ? [] : missing('sound') }
 }

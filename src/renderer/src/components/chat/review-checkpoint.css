@@ -63,9 +63,12 @@
   background: repeating-linear-gradient(125deg, var(--warn-soft) 0 3px, color-mix(in oklab, var(--warn) 62%, var(--raised)) 3px 5px);
 }
 .review-plan-legend span:first-child i, .review-plan-axis i { background: var(--ok); }
-.review-plan-times { grid-column: 2 / -1; color: var(--ink-2); }
+.review-plan-times, .review-range-list { grid-column: 2 / -1; color: var(--ink-2); overflow-wrap: anywhere; }
+.review-range-list { margin: 3px 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; }
+.review-range-list dt { color: var(--ink-3); }
+.review-range-list dd { margin: 0; }
 .review-plan p { color: var(--ink-3); margin-top: 8px; max-width: 64ch; }
 @container (max-width: 460px) {
   .review-plan { margin-left: 0; }
-  .review-plan-times { grid-column: 1 / -1; }
+  .review-plan-times, .review-range-list { grid-column: 1 / -1; }
 }

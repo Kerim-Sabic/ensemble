@@ -11,6 +11,8 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FilmMoment, FilmScan, FilmScanResult } from '@shared/film-scan'
+import type { MediaSpan } from '@shared/media-intervals'
+import type { ClipTiming } from '@shared/review-estimate'
 
 export interface ScanOptions {
   /** Paths to the tools; found on PATH (or ENSEMBLE_FFMPEG_DIR) when left out. */
@@ -159,16 +161,18 @@ function run(exe: string, args: string[], o: { signal: AbortSignal; timeoutMs: n
 }
 
 const num = (v: unknown): number | undefined => {
-  const n = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : NaN
+  const n = typeof v === 'string' && v.trim() ? Number(v) : typeof v === 'number' ? v : NaN
   return Number.isFinite(n) ? n : undefined
 }
-const rate = (v: unknown): number => {
+const exactRate = (v: unknown): number => {
   const m = /^(\d+)(?:\/(\d+))?$/.exec(String(v || ''))
   if (!m) return 0
   const d = Number(m[2] || 1)
-  return d ? Math.round((Number(m[1]) / d) * 1000) / 1000 : 0
+  const fps = Number(m[1]) / d
+  return Number.isFinite(fps) ? fps : 0
 }
 const round = (x: number): number => Math.round(x * 1000) / 1000
+const rate = (v: unknown): number => round(exactRate(v))
 
 interface Probe {
   duration: number
@@ -200,7 +204,49 @@ export function readProbe(json: string): Probe | null {
   return { duration: round(duration), width: quarter ? h : w, height: quarter ? w : h, fps: rate(v?.avg_frame_rate) || rate(v?.r_frame_rate), hasAudio: !!a, hasVideo: !!v, rotation }
 }
 
-export type TimelineFacts = import('@shared/review-estimate').ClipTiming
+export interface TimelineFacts extends ClipTiming {
+  /** Local only. Never serialize the packet index into a chat or checkpoint. */
+  presentation?: MediaSpan[]
+  pictureTimingUncertain?: true
+}
+
+const micros = (t: number) => Math.round(t * 1e6) / 1e6
+export const MAX_VIDEO_PACKETS = 32768
+
+/** Packet order can differ from display order. Only a complete source index can
+ * establish how long a picture was held. Never use the next returned label for this. */
+export function presentationIntervals(json: string, facts: ClipTiming): MediaSpan[] | undefined {
+  let rows: { pts_time?: unknown; duration_time?: unknown }[]
+  try {
+    rows = JSON.parse(json).packets
+  } catch {
+    return
+  }
+  if (!Array.isArray(rows) || !rows.length || rows.length > MAX_VIDEO_PACKETS || (facts.frames && rows.length !== facts.frames)) return
+  const packets: { at: number; length?: number }[] = []
+  for (const row of rows) {
+    const at = num(row?.pts_time)
+    if (at === undefined || at < 0 || at >= 86400) return
+    packets.push({ at: micros(at), length: num(row.duration_time) })
+  }
+  packets.sort((a, b) => a.at - b.at)
+  const first = packets[0].at
+  if (facts.videoStart !== undefined && Math.abs(first - facts.videoStart) > 0.001) return
+  const last = packets[packets.length - 1]
+  const packetEnd = last.length && last.length > 0 ? micros(last.at + last.length) : undefined
+  // Header-only lengths are rounded to milliseconds. Prefer the last packet's
+  // precise end when it agrees, and reject an unexplained short read.
+  if (!facts.frames && facts.videoEnd && packetEnd && Math.abs(facts.videoEnd - packetEnd) > 0.001) return
+  const end = packetEnd && (!facts.videoEnd || Math.abs(facts.videoEnd - packetEnd) <= 0.001) ? packetEnd : facts.videoEnd
+  if (!end || end <= last.at || end > 86400 || end > facts.duration + 0.001) return
+  const spans: MediaSpan[] = []
+  for (const [i, { at }] of packets.entries()) {
+    const next = packets[i + 1]?.at ?? end
+    if (next <= at) return
+    spans.push([at, next])
+  }
+  return spans
+}
 
 /** Optional, local planning metadata only. No frame extraction or transfer. Preserve different track ends. */
 export function timelineFacts(json: string, audioTail?: number): TimelineFacts | undefined {
@@ -214,18 +260,32 @@ export function timelineFacts(json: string, audioTail?: number): TimelineFacts |
     return duration && duration > 0 ? round(duration + (num(s?.start_time) ?? 0)) : undefined
   }
   const frames = num(video?.nb_frames)
+  const start = (s?: Record<string, unknown>) => {
+    const at = num(s?.start_time)
+    return at !== undefined && at >= 0 && at < 86400 ? micros(at) : undefined
+  }
+  const videoStart = start(video)
+  const audioStart = start(audio)
   const videoEnd = end(video)
+  // A long constant-rate source can exceed the packet budget. Keep its exact
+  // grid only when both rates, frame count and track length agree. Individual
+  // labels still have to land on that grid. Fractional rates must not drift.
+  const average = exactRate(video?.avg_frame_rate)
+  const constant = average > 0 && average === exactRate(video?.r_frame_rate) &&
+    frames && frames > 0 && Number.isSafeInteger(frames) && videoEnd !== undefined && videoStart !== undefined &&
+    Math.abs(frames / average - (videoEnd - videoStart)) <= 0.001
   // Where the sound really ends, when the last packets were read to the end of the stream (audioTailEnd): an AAC
   // stream's header length can count encoder priming that is never played. Otherwise the header, as before.
-  const measured = audio && Number.isFinite(audioTail) && audioTail !== undefined && audioTail > 0 ? Math.round(audioTail * 1e6) / 1e6 : undefined
+  const measured = audio && Number.isFinite(audioTail) && audioTail !== undefined && audioTail > (audioStart ?? 0) ? micros(audioTail) : undefined
   const audioEnd = measured ?? end(audio)
   // The container's own length is the longest stream's header length, priming included: with the sound measured, the
   // recording runs to its last picture or its last sound, whichever is later.
   const longest = measured !== undefined ? (videoEnd ?? probe.duration) : probe.duration
   return {
     duration: Math.max(longest, videoEnd ?? 0, audioEnd ?? 0),
-    fps: probe.fps, frames: frames && frames > 0 && Number.isSafeInteger(frames) ? frames : undefined,
-    videoEnd, audioEnd, hasAudio: probe.hasAudio,
+    fps: constant ? average : probe.fps, frames: frames && frames > 0 && Number.isSafeInteger(frames) ? frames : undefined,
+    videoStart, audioStart, videoEnd, audioEnd, hasAudio: probe.hasAudio,
+    ...(!constant ? { pictureTimingUncertain: true } : {}),
   }
 }
 
@@ -243,7 +303,10 @@ export const TAIL_SECONDS = 4
  * undefined, and the header stands. Priming is never subtracted: packet times already place it before 0.
  */
 export function audioTailEnd(json: string, o: { from: number; header?: number; max?: number }): number | undefined {
-  let parsed: { streams?: { time_base?: unknown }[]; packets?: { pts?: unknown; duration?: unknown }[] }
+  let parsed: {
+    streams?: { time_base?: unknown; sample_rate?: unknown }[]
+    packets?: { pts?: unknown; duration?: unknown; side_data_list?: { discard_padding?: unknown }[] }[]
+  }
   try {
     parsed = JSON.parse(json)
   } catch {
@@ -252,6 +315,7 @@ export function audioTailEnd(json: string, o: { from: number; header?: number; m
   const tb = /^(\d+)\/(\d+)$/.exec(String(parsed.streams?.[0]?.time_base ?? ''))
   if (!tb || !Number(tb[1]) || !Number(tb[2])) return
   const unit = Number(tb[1]) / Number(tb[2])
+  const rate = num(parsed.streams?.[0]?.sample_rate)
   const packets = Array.isArray(parsed.packets) ? parsed.packets : []
   if (!packets.length || packets.length >= (o.max ?? TAIL_PACKETS)) return
   let last: number | undefined
@@ -259,7 +323,20 @@ export function audioTailEnd(json: string, o: { from: number; header?: number; m
     const pts = num(p.pts)
     const duration = num(p.duration)
     if (pts === undefined || duration === undefined || duration < 0 || !Number.isSafeInteger(pts) || !Number.isSafeInteger(duration)) continue
-    last = Math.max(last ?? -Infinity, (pts + duration) * unit)
+    // End padding is measured in samples, even when the container clock is different.
+    let end = (pts + duration) * unit
+    const side = p.side_data_list
+    if (side !== undefined && !Array.isArray(side)) return
+    const trim = side?.find(row => row?.discard_padding !== undefined)?.discard_padding
+    if (trim !== undefined) {
+      const samples = num(trim)
+      if (samples === undefined || !Number.isSafeInteger(samples) || samples < 0) return
+      if (samples > 0) {
+        if (!rate || rate < 1 || samples / rate > duration * unit) return
+        end -= samples / rate
+      }
+    }
+    last = Math.max(last ?? -Infinity, end)
   }
   if (last === undefined || !Number.isFinite(last) || last <= 0) return
   // A read that ended before where it was asked to start did not reach the tail.
@@ -268,7 +345,7 @@ export function audioTailEnd(json: string, o: { from: number; header?: number; m
   return Math.round(last * 1e6) / 1e6
 }
 
-export async function probeTimeline(file: string, signal: AbortSignal): Promise<TimelineFacts | undefined> {
+export async function probeTimeline(file: string, signal: AbortSignal, withPresentation = false): Promise<TimelineFacts | undefined> {
   try {
     if (signal.aborted) return
     const checked = checkFile(file)
@@ -281,14 +358,41 @@ export async function probeTimeline(file: string, signal: AbortSignal): Promise<
       'file:' + checked.real], { stdout: true, signal, timeoutMs: 3500 })
     if (result.code !== 0 || result.cancelled || result.timedOut || result.clipped) return
     const header = timelineFacts(result.out)
-    if (!header?.hasAudio || header.audioEnd === undefined || signal.aborted) return header
-    // The last few seconds of the first audio stream only: packet times and durations, no decoding, no other stream.
-    const from = Math.max(0, header.audioEnd - TAIL_SECONDS)
-    const tail = await run(exe, [...base, '-select_streams', 'a:0', '-read_intervals', `${from.toFixed(3)}%+#${TAIL_PACKETS}`,
-      '-show_entries', 'stream=time_base:packet=pts,duration', 'file:' + checked.real], { stdout: true, signal, timeoutMs: 1500 })
-    if (tail.code !== 0 || tail.cancelled || tail.timedOut || tail.clipped) return header
-    const measured = audioTailEnd(tail.out, { from, header: header.audioEnd })
-    return measured === undefined ? header : timelineFacts(result.out, measured)
+    if (!header || signal.aborted) return header
+    // Preserve the tail read even on a busy machine with a short preparation deadline.
+    if (header.hasAudio && header.audioEnd !== undefined) {
+      const from = Math.max(0, header.audioEnd - TAIL_SECONDS)
+      const tail = await run(exe, [...base, '-select_streams', 'a:0', '-read_intervals', `${from.toFixed(3)}%+#${TAIL_PACKETS}`,
+        '-show_entries', 'stream=time_base,sample_rate:packet=pts,duration:packet_side_data=discard_padding', 'file:' + checked.real], { stdout: true, signal, timeoutMs: 1500 })
+      if (tail.code === 0 && !tail.cancelled && !tail.timedOut && !tail.clipped) {
+        const measured = audioTailEnd(tail.out, { from, header: header.audioEnd })
+        if (measured !== undefined && measured > (header.audioStart ?? 0)) {
+          header.audioEnd = measured
+          header.duration = Math.max(header.videoEnd ?? header.duration, measured)
+        }
+      }
+    }
+    // The estimate only needs the header and audio tail. A full review and
+    // Studio additionally read bounded video timestamps, never image bytes.
+    if (withPresentation && !signal.aborted) {
+      if (!header.frames || header.frames <= MAX_VIDEO_PACKETS) {
+        const index = await run(exe, [...base, '-select_streams', 'V:0', '-read_intervals', '%+#' + (MAX_VIDEO_PACKETS + 1),
+          '-show_entries', 'packet=pts_time,duration_time', 'file:' + checked.real], { stdout: true, signal, timeoutMs: 2000 })
+        if (index.code === 0 && !index.cancelled && !index.timedOut && !index.clipped) {
+          header.presentation = presentationIntervals(index.out, header)
+          // A contradictory source index overrules a regular-looking header.
+          if (!header.presentation) header.pictureTimingUncertain = true
+        }
+      }
+      if (header.presentation) {
+        header.videoStart = header.presentation[0][0]
+        header.videoEnd = header.presentation[header.presentation.length - 1][1]
+        header.frames = header.presentation.length
+        header.duration = Math.max(header.videoEnd, header.hasAudio ? header.audioEnd ?? header.duration : 0)
+        delete header.pictureTimingUncertain
+      }
+    }
+    return header
   } catch {
     // Missing or unsupported local probe. The connector can still supply its own metadata.
   }

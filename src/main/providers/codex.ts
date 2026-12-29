@@ -296,6 +296,7 @@ export class CodexRuntime implements AgentRuntime {
     const watchVideo = (kind: VideoToolKind, args: Record<string, unknown> | undefined, failed: boolean,
       result: Extract<ThreadItem, { type: 'mcp_tool_call' }>['result'], message?: string, record?: MediaRecord): void => {
       const parts = failed ? [] : result?.content || []
+      if (kind === 'view' && failed) timeline.failedRequest(args)
       limitsInRow = failed && rateLimited(message) ? limitsInRow + 1 : 0
       if (limitsInRow >= VIDEO_BOUNDS.limitsInRow) return this.cutVideo('OpenAI rate-limited ' + limitsInRow + ' video calls in a row')
       // A failed call delivered nothing, whatever its result holds: it binds no reference and advances nothing.
@@ -600,7 +601,7 @@ export class CodexRuntime implements AgentRuntime {
     for (const id of open) this.emit({ type: 'tool-end', id, output: '', isError: false })
     for (const p of this.newImages(started)) this.emit({ type: 'image', path: p })
     this.timeline = null
-    const receipt = timeline.receipt(this.interrupted ? 'stopped' : error ? 'error' : this.videoCut ? 'paused' : 'done')
+    const receipt = timeline.receipt(this.interrupted ? 'stopped' : error ? 'error' : this.videoCut ? 'paused' : 'done', this.videoCut)
     if (receipt) this.emit({ type: 'notice', ...receipt })
 
     const limit = !!error && (/usage limit|rate limit|quota|too many requests/i.test(error) || isLimitText(error))
@@ -669,7 +670,7 @@ export class CodexRuntime implements AgentRuntime {
     // A review under way keeps its checkpoint: told once, before anything else of this run stops being heard.
     const left = this.timeline
     this.timeline = null
-    const receipt = left?.receipt(this.interrupted ? 'stopped' : 'closed')
+    const receipt = left?.receipt(this.interrupted ? 'stopped' : 'closed', this.videoCut)
     if (receipt && !this.disposed) this.o.host.emit({ type: 'notice', ...receipt })
     this.disposed = true
     try {
