@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
 import { TRACE_KEEP_FILES, Tracer } from '../../src/main/trace'
-import { admitted, commandOf, doubtsOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, exitOf, factsOf, gapsIn, goalEvidence, inputLine, pathsOf, proofOf, redact, replySpan, runOf, runPassed, runSummary, runVerdict, type TraceRecord } from '../../src/shared/trace'
+import { admitted, commandOf, doubtsOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, exitOf, factsOf, gapsIn, goalEvidence, inputLine, pathsOf, proofOf, redact, replySpan, runOf, runPassed, runSummary, runVerdict, GOAL_UNCHECKED, type TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
 
 // The execution trace and the evidence drawn from it.
@@ -64,8 +64,13 @@ export default async function (c: Ctx): Promise<void> {
   same('the one-line summary', evidenceLine(ev), '1 task not finished · 3 things not verified · tests passed · 1 file changed')
   same('in words: what was left unfinished first, then what the reply admits, then the steps that failed', doubtsOf(ev).map((d) => `${d.kind}: ${d.text.slice(0, 44)}`), ['unfinished: “Review the checkout flow” (Bob)', 'said: the webhook against the live provider', 'other: A command failed: curl https://api.test/heal', 'other: A step failed: Reading docs.test'])
   same('nothing to show gives an empty line', evidenceLine(evidenceOf([], 0, 1)), '')
-  const goal = evidenceOf([{ t: 'auto', ts: 5, agent: 'lead', of: 'goal', event: 'check', title: 'Check 1', text: 'No test run shown.' }, { t: 'auto', ts: 9, agent: 'lead', of: 'goal', event: 'met', title: 'Goal met', text: 'Tests pass.' }], 0, 10)
-  check('a goal that is met clears the checker\'s earlier objection', goal.passed.some((p) => p.what === 'The goal was checked and is met') && !goal.uncertain.length, JSON.stringify(goal.uncertain))
+  const goalRounds = (source?: 'fresh' | 'self' | 'fallback' | 'demo'): TraceRecord[] => [{ t: 'auto', ts: 5, agent: 'lead', of: 'goal', event: 'check', title: 'Check 1', text: 'No test run shown.', goalSource: source }, { t: 'auto', ts: 9, agent: 'lead', of: 'goal', event: 'met', title: 'Goal met', text: 'Tests pass.', goalSource: source }]
+  const goal = evidenceOf(goalRounds('fresh'), 0, 10)
+  check('a goal that a fresh checker found met clears the checker\'s earlier objection', goal.passed.some((p) => p.what === 'The goal was checked and is met') && !goal.uncertain.length, JSON.stringify(goal.uncertain))
+  // Met on the lead's own word, by a scripted check, after a fallback, or on a row from before the app kept who judged: marked met, checked by nobody else.
+  same('a goal marked met without a fresh checker is not a check that passed, whoever judged it',
+    [undefined, 'self', 'fallback', 'demo'].map((s) => evidenceOf(goalRounds(s as 'self' | undefined), 0, 10)).map((e) => [e.passed.length, e.reviewed.filter((r) => r.ok).length, e.uncertain]),
+    Array.from({ length: 4 }, () => [0, 0, [{ what: GOAL_UNCHECKED, detail: 'Tests pass.' }]]))
 
   // ----- what a check run really showed: no pass that could not have failed -----
   same('a run\'s exit is its own, hidden by a pipe, or masked', [exitOf('pnpm test'), exitOf('cd web && pnpm test'), exitOf('pnpm test 2>&1 | tail -20'), exitOf('pnpm test | Select-Object -Last 20'), exitOf('set -o pipefail; pnpm test | tee out.log'), exitOf('pnpm test || true'), exitOf('npx vitest run; echo done'), exitOf('pnpm test && echo ok')], ['direct', 'direct', 'piped', 'piped', 'direct', 'masked', 'masked', 'direct'])
@@ -343,17 +348,20 @@ export default async function (c: Ctx): Promise<void> {
   }
   same('a reply that is not in the trace has no evidence', evidenceLine(await hub.evidence(chat.id, { kind: 'turn', accountId: leadId, itemId: 'nope' })), '')
 
-  // A goal: every check is written down, and the met goal counts as passed.
+  // Demo goals keep their verdict but never supply independent proof.
   const g = hub.createChat({ cwd: c.work })
   hub.send({ chatId: g.id, to: leadId, text: 'Add a pricing page', goal: { doneWhen: 'the tests pass and the page was opened' } })
   await c.until('the goal to be met', () => g.goal?.status === 'met', 60_000)
   const gt = (await hub.trace(g.id)).filter((r) => r.t === 'auto') as Extract<TraceRecord, { t: 'auto' }>[]
   same('goal events are in the trace: set, a check that failed, met', gt.map((r) => r.event).filter((x) => x === 'set' || x === 'check' || x === 'met'), ['set', 'check', 'met'])
   const ge = await hub.evidence(g.id, { kind: 'goal' })
-  check('the goal\'s evidence: checked and met, with the earlier objection cleared', ge.passed.some((p) => p.what === 'The goal was checked and is met') && !ge.uncertain.some((u) => u.what.startsWith('The checker said')), JSON.stringify(ge.uncertain))
+  const demoOnly = (e: typeof ge) => e.uncertain.some(u => u.what === GOAL_UNCHECKED) &&
+    !e.passed.some(p => p.what === 'The goal was checked and is met') && !e.reviewed.some(r => r.ok && r.by === 'Goal checker')
+  check('a simulated goal records its source and clears the earlier objection without claiming independent proof',
+    gt.find(r => r.event === 'met')?.goalSource === 'demo' && demoOnly(ge) && !ge.uncertain.some(u => u.what.startsWith('The checker said')), JSON.stringify(ge.uncertain))
   const gTurn = [...c.rows(g)].reverse().find((i) => i.kind === 'turn')
   const gReply = await hub.evidence(g.id, { kind: 'turn', accountId: leadId, itemId: gTurn?.id || '' })
-  check('the last reply of a goal carries the check that judged it', gReply.passed.some((p) => p.what === 'The goal was checked and is met'), evidenceLine(gReply))
+  check('the final demo reply preserves the uncertainty about independent review', demoOnly(gReply), evidenceLine(gReply))
   // ----- acceptance fixes (t83): what the window shows, through the pure decisions it uses -----
   // Evidence.tsx decides with evidenceWanted, evidenceShown, evidenceStamp and evidenceLine from
   // src/shared/trace.ts; these checks run those same functions.
@@ -363,10 +371,10 @@ export default async function (c: Ctx): Promise<void> {
   const rounds: TraceRecord[] = [
     { t: 'turn-start', ts: 100, agent: 'lead', name: 'Main', depth: 0, kind: 'user', permission: 'auto', provider: 'claude' },
     { t: 'turn-end', ts: 200, agent: 'lead', item: 'r1', status: 'done' },
-    { t: 'auto', ts: 210, agent: 'lead', of: 'goal', event: 'check', title: 'Check 1 of 12', text: 'The page was not opened.', round: 1 },
+    { t: 'auto', ts: 210, agent: 'lead', of: 'goal', event: 'check', title: 'Check 1 of 12', text: 'The page was not opened.', round: 1, goalSource: 'fresh' },
     { t: 'turn-start', ts: 220, agent: 'lead', name: 'Main', depth: 0, kind: 'auto', permission: 'auto', provider: 'claude' },
     { t: 'turn-end', ts: 300, agent: 'lead', item: 'r2', status: 'done' },
-    { t: 'auto', ts: 310, agent: 'lead', of: 'goal', event: 'met', title: 'Goal met', text: 'Tests pass and the page opened.', round: 2 },
+    { t: 'auto', ts: 310, agent: 'lead', of: 'goal', event: 'met', title: 'Goal met', text: 'Tests pass and the page opened.', round: 2, goalSource: 'fresh' },
   ]
   const met = evidenceOf(rounds, 100, 310, undefined, undefined, { reply: 'r2' })
   check('goal met after "not yet": the current state is met, with no objection left standing', met.passed.some((p) => p.what === 'The goal was checked and is met') && !met.uncertain.some((u) => /checker said/i.test(u.what)) && !/unverified/.test(evidenceLine(met)), `${evidenceLine(met)} | ${JSON.stringify(met.uncertain)}`)
@@ -387,7 +395,7 @@ export default async function (c: Ctx): Promise<void> {
     await c.until('the goal to be met', () => g2.goal?.status === 'met', 60_000)
     const late = await hub.evidence(g2.id, { kind: 'turn', accountId: leadId, itemId: t2.id })
     check('real goal: what the window depends on changed between the reply and the check', early !== stamp(), `${early} -> ${stamp()}`)
-    check('real goal: read again, the reply shows the goal met and the earlier objection only as an earlier round', late.passed.some((p) => p.what === 'The goal was checked and is met') && !late.uncertain.some((u) => /checker said/i.test(u.what)) && late.reviewed.some((r) => r.earlier && !r.ok) && late.reviewed.some((r) => !r.earlier && r.ok), `${evidenceLine(late)} | ${JSON.stringify(late.reviewed)}`)
+    check('a reread shows the simulated met result and keeps the first objection in the earlier round', demoOnly(late) && !late.uncertain.some(u => /checker said/i.test(u.what)) && late.reviewed.some(r => r.earlier && !r.ok), `${evidenceLine(late)} | ${JSON.stringify(late.reviewed)}`)
   }
 
   // 2. A stopped run that changed one file shows its evidence, and says it was stopped.
@@ -451,7 +459,7 @@ export default async function (c: Ctx): Promise<void> {
     same('a failed turn is written down with the error the person saw', end?.error, 'Main has used up its allowance.')
   }
 
-  // 4. A Verified run whose reviewer names a gap: the review is its own line, the gap is uncertain.
+  // 4. A legacy review without an explicit assignment and verdict stays unverified.
   const report = 'Reviewed, and I found nothing that should block it.\n\n- `src/api/checkout.ts:18` the webhook checks the event type before it activates a plan\n- One gap: nobody tested what happens when a payment arrives twice. It is harmless today, but worth a test\n\nChecked with `npx vitest run src/api --coverage`: 14 tests pass.'
   same('the gaps a review names', gapsIn(report), ['nobody tested what happens when a payment arrives twice'])
   same('a review with nothing open names no gap', gapsIn('Reviewed it end to end. No problems found, and nothing blocks it.'), [])
@@ -462,8 +470,8 @@ export default async function (c: Ctx): Promise<void> {
     { t: 'turn-end', ts: 40, agent: 'lead', item: 'v1', status: 'done' },
   ]
   const ve = evidenceOf(verified, 10, 40, (id) => (id === 'hello' ? 'Hello' : 'Main'), undefined, { reply: 'v1' })
-  check('a reviewer is its own line: who, what they concluded', ve.reviewed.length === 1 && ve.reviewed[0].by === 'Hello' && ve.reviewed[0].verdict === 'Reviewed, and I found nothing that should block it.' && !ve.reviewed[0].ok, JSON.stringify(ve.reviewed))
-  check('the gap the reviewer named is under what remains uncertain, and the line says who reviewed', ve.uncertain.some((u) => u.what === "Hello's review named a gap" && /arrives twice/.test(u.detail || '')) && /reviewed by Hello/.test(evidenceLine(ve)), `${evidenceLine(ve)} | ${JSON.stringify(ve.uncertain)}`)
+  check('a reviewer is its own line: who, what they concluded', ve.reviewed.length === 1 && ve.reviewed[0].by === 'Hello' && ve.reviewed[0].label === 'No verdict' && ve.reviewed[0].findings?.startsWith('Reviewed, and I found nothing that should block it.') && !ve.reviewed[0].ok, JSON.stringify(ve.reviewed))
+  check('a legacy review gap stays visible without a positive review label', ve.uncertain.some((u) => u.what === "Hello's review named a gap" && /arrives twice/.test(u.detail || '')) && !/reviewed by Hello/.test(evidenceLine(ve)), `${evidenceLine(ve)} | ${JSON.stringify(ve.uncertain)}`)
   {
     // The real team run above has a reviewer that names that gap.
     const rv = e.reviewed.find((r) => /review/i.test(r.what))

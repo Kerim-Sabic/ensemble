@@ -35,25 +35,45 @@ function Split({ shares, total, tall, label }: { shares: Share[]; total: number;
   )
 }
 
-/** What nobody has checked, and who reviewed what: the same record the line under the answer reads from. */
+/**
+ * What nobody has checked, and where each review stands: the same record the line under the answer reads from.
+ * A tick is an approval that stands (accepted, by someone who did none of the work, on the version that is still
+ * there) or a goal a fresh checker found met. That a review finished earns none: a rejection is a row of its own
+ * with a cross and the reviewer's words, and a review that settled nothing is one of the things not verified.
+ * Every row says in words what its mark means.
+ */
 function Unsure({ chatId, leadId, from, to, cwd }: { chatId: string; leadId: string; from: number; to: number; cwd?: string }) {
   const turn = useStore((s) => s.items[agentKey(chatId, leadId)]?.findLast((i) => i.kind === 'turn' && i.ts > from && i.ts <= to + 1500))
   const wanted = turn?.kind === 'turn' && evidenceWanted(turn)
   const stamp = useStore((s) => (wanted ? evidenceStamp({ goal: s.chats.find((c) => c.id === chatId)?.goal, tasks: s.tasks[chatId] || [], records: rowsIn(s.items, chatId) }) : ''))
   const ev = useEvidence(chatId, wanted ? { kind: 'turn', accountId: leadId, itemId: turn.id } : null, wanted, stamp)
   if (!ev || !wanted || !evidenceShown(turn, ev)) return null
-  const good = ev.reviewed.filter((r) => r.ok && !r.earlier)
-  if (!good.length && !ev.uncertain.length) return null
+  const now = ev.reviewed.filter((r) => !r.earlier)
+  const good = now.filter((r) => r.ok)
+  const rejected = now.filter((r) => r.standing === 'needs changes')
+  // A rejection has its own row: the same line among the things not verified would say it twice.
+  const said = new Set(rejected.map((r) => `${r.by} asked for changes`))
+  const open = ev.uncertain.filter((u) => !said.has(u.what))
+  if (!good.length && !rejected.length && !open.length) return null
   return (
     <div className="la-sure">
-      {good.slice(0, 3).map((r) => (
-        <div key={`${r.by}-${r.ts}`} className="la-row la-still">
-          <span className="la-tick"><Check className="size-3" strokeWidth={2.8} /></span>
-          <span className="min-w-0 flex-1 truncate">{r.by === 'Goal checker' ? 'The goal was checked' : `Reviewed by ${r.by}`}<span className="text-ink-3"> · {plainPaths(r.what, cwd)}</span></span>
+      {rejected.slice(0, 3).map((r) => (
+        <div key={`no-${r.task || r.by}-${r.ts}`} className="la-row la-still" title={r.findings && plainPaths(r.findings, cwd)}>
+          <span className="la-tick la-tick-bad"><X className="size-3" strokeWidth={2.8} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate"><span className="font-medium text-bad">{r.by} asked for changes</span><span className="text-ink-3"> · {plainPaths(r.scope || r.what, cwd)}</span></span>
+            {r.findings && <span className="line-clamp-2 text-[11.5px] leading-[16px] text-ink-3">{plainPaths(r.findings, cwd)}</span>}
+          </span>
         </div>
       ))}
-      {ev.uncertain.slice(0, 4).map((u) => (
-        <div key={u.what} className="la-row la-still" title={u.detail && plainPaths(u.detail, cwd)}>
+      {good.slice(0, 3).map((r) => (
+        <div key={`ok-${r.task || r.by}-${r.ts}`} className="la-row la-still">
+          <span className="la-tick"><Check className="size-3" strokeWidth={2.8} /></span>
+          <span className="min-w-0 flex-1 truncate">{r.standing ? `Accepted by ${r.by}` : 'The goal was checked from the report'}<span className="text-ink-3"> · {plainPaths(r.standing ? r.scope || r.what : r.what, cwd)}</span></span>
+        </div>
+      ))}
+      {open.slice(0, 4).map((u, i) => (
+        <div key={`${i}-${u.what}`} className="la-row la-still" title={u.detail && plainPaths(u.detail, cwd)}>
           <CircleHelp className="size-4 shrink-0 text-warn" strokeWidth={2} />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{plainPaths(u.what, cwd)}</span>
@@ -61,7 +81,7 @@ function Unsure({ chatId, leadId, from, to, cwd }: { chatId: string; leadId: str
           </span>
         </div>
       ))}
-      {ev.uncertain.length > 4 && <p className="la-sum">{ev.uncertain.length - 4} more under the answer</p>}
+      {open.length > 4 && <p className="la-sum">{open.length - 4} more under the answer</p>}
     </div>
   )
 }

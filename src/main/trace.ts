@@ -8,7 +8,9 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
 import { heldStep } from '@shared/command-times'
-import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replyBound, replySpan, runOf, runPassed, runSummary, traceReview, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type ReviewNow, type TraceRecord, type TraceReview } from '@shared/trace'
+import { approves } from '@shared/review-verdict'
+import { hasReviewVersion, reportDigests } from './review-version'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -19,6 +21,18 @@ export const TRACE_MAX_BYTES = 4 * 1024 * 1024
 export const TRACE_KEEP_FILES = 4
 /** Files larger than this are not hashed. */
 const HASH_MAX_BYTES = 4 * 1024 * 1024
+/**
+ * A reviewed file up to this size is read again every time its approval is shown: its content decides,
+ * never its date or size. A larger one (a video) is read again only when its size or either of its
+ * dates changed since it was last read.
+ */
+const REVIEW_REREAD_BYTES = 8 * 1024 * 1024
+
+/** Whether a path lies inside a folder (not the folder itself). */
+function within(root: string, full: string): boolean {
+  const rel = path.relative(root, full)
+  return !!rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
 /**
  * At most this much of a chat's trace is read for Work (the window's panel and a message that carries on
  * with the job), newest first. A long job past it is read from its latest part and marked partial.
@@ -407,7 +421,8 @@ export class Tracer {
         return
       }
       case 'auto':
-        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, ref: it.ref, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max })
+        // Who judged a goal's check goes with it: only a fresh checker's "met" is somebody else's word.
+        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, ref: it.ref, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max, goalSource: it.of === 'goal' ? it.goalSource : undefined })
         return
       case 'image':
         this.write(chatId, { t: 'made', ts: it.ts, agent, path: it.path, media: it.media })
@@ -484,16 +499,148 @@ export class Tracer {
   }
 
   private task(t: Task): void {
-    const key = `${t.status}|${(t.waitingOn || []).join(',')}|${t.to}|${t.ranOn || ''}|${t.result ? t.result.length : 0}`
+    const rv = t.review
+    // A review's verdict, its independence and whether the work is still the reviewed version can change after
+    // the task ended (it is found stale, or checked again): each such change is a row of its own. So is a hold.
+    const state = `${rv ? `|${rv.verdict || ''}|${rv.stale ? 'stale' : ''}|${rv.independent ?? ''}|${rv.version?.digest || ''}` : ''}${t.held ? `|held:${t.held.by}:${t.held.why}` : ''}`
+    const key = `${t.status}|${(t.waitingOn || []).join(',')}|${t.to}|${t.ranOn || ''}|${t.result ? t.result.length : 0}${state}`
     // Task ids start again at t1 in every chat: the chat is part of what identifies one.
     const seen = `${t.chatId}\u0000${t.id}`
     if (this.taskSeen.get(seen) === key) return
     this.taskSeen.set(seen, key)
-    // A task its owner started for part of its own work: the owner's own task is the parent.
-    const parent = this.host.tasks(t.chatId).find((x) => x.to === t.from && x.id !== t.id && (x.status === 'running' || x.status === 'queued'))?.id
+    // The task it was handed out under, as the hub noted it then (Task.parentTaskId): the same on every row of
+    // the task, whatever else its hander has taken on since. Evidence about one task is read along these.
+    const parent = t.parentTaskId || undefined
+    const over = t.status === 'done' || t.status === 'failed'
     // A finished task keeps what its owner reported: a reviewer's findings are evidence of their own.
-    const result = (t.status === 'done' || t.status === 'failed') && t.result ? clip(redact(t.result), 1600) : undefined
-    this.write(t.chatId, { t: 'task', ts: Date.now(), id: t.id, from: t.from, to: t.to, title: clip(t.title, 200), status: t.status, waitingOn: t.waitingOn?.length ? t.waitingOn : undefined, model: t.ranOn || t.model, effort: t.effort, retried: t.retried || undefined, parent, result, stopped: (t.status === 'failed' && t.stopped) || undefined })
+    const result = over && t.result ? clip(redact(t.result), 1600) : undefined
+    // A review's verdict, what it found and what it left open are taken from the whole report, so that a
+    // rejection behind the 1,600th character is not lost with the rest.
+    const review = traceReview(rv, over ? t.result : undefined, { cut: t.resultCut, whole: !t.resultChars || t.resultChars <= (t.result?.length || 0) })
+    const held = t.status === 'queued' && t.held ? { by: t.held.by, why: t.held.why } : undefined
+    this.write(t.chatId, { t: 'task', ts: Date.now(), id: t.id, from: t.from, to: t.to, title: clip(t.title, 200), status: t.status, waitingOn: t.waitingOn?.length ? t.waitingOn : undefined, model: t.ranOn || t.model, effort: t.effort, retried: t.retried || undefined, parent, cause: t.cause?.length ? t.cause.slice(0, 20) : undefined, result, stopped: (t.status === 'failed' && t.stopped) || undefined, review, held })
+  }
+
+  // ----- where a review stands now -----
+
+  /**
+   * Each review of a chat as the hub holds its task now. A stale mark, a new verdict or a review taken up
+   * again counts from the moment the hub knows it, whether or not a row was written for it.
+   */
+  private reviewsNow(chatId: string): Map<string, ReviewNow> {
+    const out = new Map<string, ReviewNow>()
+    const tasks = this.host.tasks(chatId)
+    for (const t of tasks) {
+      const r = traceReview(t.review)
+      if (!r) continue
+      const state: ReviewNow = { done: t.status === 'done', verdict: r.verdict, independent: r.independent, stale: r.stale }
+      // The stored reports of the tasks under review are part of the version it accepted (Hub.recheck). One
+      // that was replaced since makes the approval stale, whether or not the hub has looked again yet.
+      if (approves(state) && (!t.review || !hasReviewVersion(t.review))) {
+        out.set(t.id, { ...state, verdict: 'unverified', unavailable: true })
+        continue
+      }
+      const replaced = approves(state) ? this.replacedReport(t, tasks) : undefined
+      out.set(t.id, replaced ? { ...state, stale: true, report: replaced } : state)
+    }
+    return out
+  }
+
+  /**
+   * The first task under a review whose report, as the hub holds it now, is not the one the review's version
+   * has (ReviewVersion.reports, changedSince): by its title. Read without trusting the stored shape.
+   */
+  private replacedReport(review: Task, tasks: Task[]): string | undefined {
+    const kept: unknown = (review.review?.version as { reports?: unknown } | undefined)?.reports
+    if (!Array.isArray(kept) || !kept.length) return undefined
+    const of = Array.isArray(review.review?.of) ? review.review.of : []
+    const now = reportDigests(of.map((id) => tasks.find((x) => x.id === id)).filter((x): x is Task => !!x))
+    for (const k of kept as { task?: unknown; sha256?: unknown }[]) {
+      if (!k || typeof k.task !== 'string' || typeof k.sha256 !== 'string') continue
+      if (now.find((x) => x.task === k.task)?.sha256 !== k.sha256) return clip(tasks.find((x) => x.id === k.task)?.title || k.task, 200)
+    }
+    return undefined
+  }
+
+  /**
+   * The same, with the files of every approval that still stands read again: one that is gone, or is no
+   * longer what was accepted, makes the review stale whatever its row says. The hub takes its own digests
+   * whenever it relies on an approval; this is for the moments in between, when the evidence is only shown.
+   * Only files inside the chat's folder or the worktree of one of its tasks are read.
+   */
+  private async reviewsChecked(chatId: string, recs: TraceRecord[]): Promise<Map<string, ReviewNow>> {
+    const now = this.reviewsNow(chatId)
+    const rows = new Map<string, Extract<TraceRecord, { t: 'task' }>>()
+    for (const r of recs) if (r.t === 'task' && r.review) rows.set(r.id, r)
+    if (!rows.size) return now
+    let roots: string[] | undefined
+    for (const [id, row] of rows) {
+      const rv = row.review
+      if (!rv) continue
+      const state: ReviewNow = now.get(id) || { done: row.status === 'done', verdict: rv.verdict, independent: rv.independent, stale: rv.stale }
+      if (!approves(state)) continue
+      if (!now.has(id)) {
+        now.set(id, { ...state, verdict: 'unverified', unavailable: true })
+        continue
+      }
+      if (!rv.version?.length) continue
+      roots ??= await this.reviewRoots(chatId)
+      const changed = await this.changedFile(rv.version, roots)
+      if (changed === null) now.set(id, { ...state, verdict: 'unverified', unavailable: true })
+      else if (changed) now.set(id, { ...state, stale: true, changed })
+    }
+    return now
+  }
+
+  /** Where a chat's reviewed files may lie: its folder, and the worktrees of its tasks. */
+  private async reviewRoots(chatId: string): Promise<string[]> {
+    const named = [this.host.chat(chatId)?.cwd, ...this.host.tasks(chatId).map((t) => t.worktree?.path)].filter((p): p is string => !!p)
+    const out: string[] = []
+    for (const p of new Set(named)) out.push(await fs.promises.realpath(p).catch(() => path.resolve(p)))
+    return out
+  }
+
+  /** Return a changed path, null for unverifiable files or undefined for a complete match. */
+  private async changedFile(files: NonNullable<TraceReview['version']>, roots: string[]): Promise<string | null | undefined> {
+    let unavailable = false
+    for (const f of files.slice(0, 40)) {
+      if (!path.isAbsolute(f.path)) return null
+      try {
+        const full = await fs.promises.realpath(f.path)
+        if (!roots.some((root) => within(root, full))) return null
+        const st = await fs.promises.stat(full)
+        if (!st.isFile() || (f.bytes >= 0 && st.size !== f.bytes)) return f.path
+        const sha256 = await this.digest(full, st)
+        if (!sha256) unavailable = true
+        else if (sha256 !== f.sha256) return f.path
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'ENOTDIR') return f.path
+        unavailable = true
+      }
+    }
+    return unavailable ? null : undefined
+  }
+
+  private digests = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; sha256: string }>()
+
+  /** The sha256 of a file's content, as the hub takes it when a review starts. null when it cannot be read. */
+  private async digest(full: string, st: fs.Stats): Promise<string | null> {
+    const large = st.size > REVIEW_REREAD_BYTES
+    const kept = large ? this.digests.get(full) : undefined
+    if (kept && kept.size === st.size && kept.mtimeMs === st.mtimeMs && kept.ctimeMs === st.ctimeMs) return kept.sha256
+    try {
+      const hash = createHash('sha256')
+      for await (const chunk of fs.createReadStream(full)) hash.update(chunk as Buffer)
+      const sha256 = hash.digest('hex')
+      if (large) {
+        if (this.digests.size > 200) this.digests.clear()
+        this.digests.set(full, { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, sha256 })
+      }
+      return sha256
+    } catch {
+      return null
+    }
   }
 
   // ----- reading it back -----
@@ -528,9 +675,9 @@ export class Tracer {
   }
 
   /** Everything the team did since a moment (Work: since the person's request), marked partial when the records read do not reach back to it. */
-  private since(recs: TraceRecord[], from: number, partial: boolean): Evidence {
+  private since(recs: TraceRecord[], from: number, partial: boolean, reviews: Map<string, ReviewNow>): Evidence {
     const nameOf = (id: string): string => this.host.who(id)?.name || id
-    const e = evidenceOf(recs, from, Date.now(), nameOf)
+    const e = evidenceOf(recs, from, Date.now(), nameOf, undefined, { reviews })
     return partial ? { ...e, partial: true } : e
   }
 
@@ -560,7 +707,8 @@ export class Tracer {
 
   /** The same for the window, without holding up the main process: read with promises, after the writes queued so far. */
   private async evidenceSince(chatId: string, from: number, budget = WORK_READ_BYTES): Promise<Evidence> {
-    return this.sinceOf(chatId, await this.back(chatId, from, budget))
+    const back = await this.back(chatId, from, budget)
+    return this.sinceOf(chatId, back, await this.reviewsChecked(chatId, back.records()))
   }
 
   /** A chat's records since a moment, newest file first and never more than `budget` bytes; `partial` when older ones were left out. */
@@ -595,12 +743,15 @@ export class Tracer {
     return back
   }
 
-  /** Evidence from a read back: partial when it does not reach `from` and older records exist (trimmed, or past the budget). */
-  private sinceOf(chatId: string, back: ReadBack): Evidence {
+  /**
+   * Evidence from a read back: partial when it does not reach `from` and older records exist (trimmed, or past the budget).
+   * `reviews`: where each review stands now; without it, as the hub holds the tasks (no file is read again).
+   */
+  private sinceOf(chatId: string, back: ReadBack, reviews?: Map<string, ReviewNow>): Evidence {
     const recs = back.records()
     const partial = !back.reached && (back.cut || fs.existsSync(this.file(chatId, TRACE_KEEP_FILES)))
     if (!recs.length) return { ...NO_EVIDENCE, from: back.from, partial: partial || undefined }
-    return this.since(recs, back.from, partial)
+    return this.since(recs, back.from, partial, reviews || this.reviewsNow(chatId))
   }
 
   /** An agent and whoever it started (and they started) in a stretch of the trace. */
@@ -624,6 +775,8 @@ export class Tracer {
     const recs = await this.read(chatId)
     if (!recs.length) return NO_EVIDENCE
     const nameOf = (id: string): string => this.host.who(id)?.name || id
+    // Where each review stands now: an approval is shown only while it still holds.
+    const reviews = await this.reviewsChecked(chatId, recs)
     if (ref.kind === 'turn') {
       const span = replySpan(recs, ref.accountId, ref.itemId)
       if (!span) return NO_EVIDENCE
@@ -644,8 +797,12 @@ export class Tracer {
         }
       }
       if (!span.own) span.to = next >= 0 ? recs[next].ts - 1 : Math.max(span.to, recs[recs.length - 1].ts)
-      // The lead's reply stands for the whole team's work; a teammate's stands for its own and its helpers'.
-      return evidenceOf(recs, span.from, span.to, nameOf, span.own ? this.family(recs, ref.accountId, span.from, span.to) : undefined, { reply: ref.itemId })
+      // The lead's reply stands for the whole team's work on the messages it answers; a teammate's stands for its own
+      // task: what it and its helpers did for it, and reviews of it. What only fell into the same stretch (a review of
+      // someone else's task, work left from an earlier request) is neither proof nor doubt here.
+      const about = replyBound(recs, ref.accountId, ref.itemId)
+      const bound = span.own ? about : { request: about.request }
+      return evidenceOf(recs, span.from, span.to, nameOf, span.own ? this.family(recs, ref.accountId, span.from, span.to) : undefined, { reply: ref.itemId, reviews, bound })
     }
     if (ref.kind === 'task') {
       const mine = recs.filter((r) => r.t === 'task' && r.id === ref.taskId) as Extract<TraceRecord, { t: 'task' }>[]
@@ -653,15 +810,20 @@ export class Tracer {
       // The turn that works on it starts a moment before the task is marked as running.
       const began = recs.find((r) => r.t === 'turn-start' && r.task === ref.taskId)?.ts
       const start = Math.min(began ?? Infinity, mine.find((r) => r.status === 'running')?.ts ?? mine[0].ts)
-      const end = [...mine].reverse().find((r) => r.status === 'done' || r.status === 'failed' || r.status === 'cancelled' || r.status === 'interrupted')?.ts ?? Date.now()
-      // The owner, and whoever it started while the task ran.
-      return evidenceOf(recs, start, end, nameOf, this.family(recs, mine[mine.length - 1].to, start, end))
+      // Where its last run ended. A row written again afterwards (a review found stale, a new verdict) tells
+      // the same ending anew: it must not stretch the task over what its owner went on to do.
+      const over = (r: (typeof mine)[number]): boolean => r.status === 'done' || r.status === 'failed' || r.status === 'cancelled' || r.status === 'interrupted'
+      const ranAt = mine.map((r) => r.status).lastIndexOf('running')
+      const end = (mine.slice(ranAt + 1).find(over) ?? [...mine].reverse().find(over))?.ts ?? Date.now()
+      // The owner, and whoever it started while the task ran; of the tasks in that stretch, this one, what was
+      // handed out under it and reviews of those.
+      return evidenceOf(recs, start, end, nameOf, this.family(recs, mine[mine.length - 1].to, start, end), { reviews, bound: { task: ref.taskId } })
     }
     // The goal: from the last time one was set.
     let from = 0
     for (const r of recs) if (r.t === 'auto' && r.of === 'goal' && r.event === 'set') from = r.ts
     if (!from) return NO_EVIDENCE
     const over = recs.find((r) => r.t === 'auto' && r.of === 'goal' && r.ts > from && (r.event === 'met' || r.event === 'stopped'))
-    return evidenceOf(recs, from, over ? over.ts : Date.now(), nameOf)
+    return evidenceOf(recs, from, over ? over.ts : Date.now(), nameOf, undefined, { reviews })
   }
 }

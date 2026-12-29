@@ -6,6 +6,8 @@
 import type { PermissionLevel } from './types'
 import type { TurnUsage } from './usage'
 import { toolLine } from './tools'
+import { REVIEW_VERDICTS, STANDING, readVerdict, reviewFindings, reviewStanding, standingLine, type ReviewStanding, type ReviewState, type ReviewVerdict } from './review-verdict'
+import { caveatsIn } from './task-contract'
 
 /** One line of a chat's trace file. `ts` is when it happened; `agent` is who did it. */
 export type TraceRecord =
@@ -93,12 +95,32 @@ export type TraceRecord =
       retried?: boolean
       /** Started by this task's owner for part of its own work. */
       parent?: string
+      /** The person's messages it is there for (Task.cause). Absent: nobody's, or a row from before this was kept. */
+      cause?: string[]
       /** What its owner reported, for a task that finished, clipped and with secrets taken out. */
       result?: string
       /** A failed one the app itself stopped: past its limit, or going round in circles. */
       stopped?: 'limit' | 'loop'
+      /** For a task handed out as a review (Task.review): what it reviewed, what it concluded, and what the app established. Never read out of a title. */
+      review?: TraceReview
+      /** For a queued task that needs an accepted review (Task.held): the review that answers for it, and why it has not started. */
+      held?: { by: string; why: string }
     }
-  | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop'; /** Which goal or loop. */ ref?: string; event: string; title: string; text?: string; round?: number; max?: number }
+  | {
+      t: 'auto'
+      ts: number
+      agent: string
+      of: 'goal' | 'loop'
+      /** Which goal or loop. */
+      ref?: string
+      event: string
+      title: string
+      text?: string
+      round?: number
+      max?: number
+      /** Who judged a goal's check. Only 'fresh' is somebody else's word; absent on records from before this was kept. */
+      goalSource?: 'fresh' | 'self' | 'fallback' | 'demo'
+    }
   | { t: 'made'; ts: number; agent: string; path: string; media?: string }
   | { t: 'ask'; ts: number; agent: string; what: 'permission' | 'question'; title: string; answer?: string }
   | {
@@ -118,6 +140,36 @@ export type TraceRecord =
       summary?: string
       expires?: number
     }
+
+/**
+ * What a task's row keeps of a review: the role and state the hub holds on the task, bounded, and
+ * what the whole report said, taken before the row's own copy of the report is cut short.
+ */
+export interface TraceReview {
+  /** The tasks under review. */
+  of: string[]
+  /** The files under review, as they were named when it was handed out. */
+  files?: string[]
+  /** An earlier review this one does again after a repair. */
+  replaces?: string
+  verdict?: ReviewVerdict
+  /** The reviewer did none of the work, as the hub settled it. */
+  independent?: boolean
+  /** The work is no longer the version that was reviewed. */
+  stale?: boolean
+  /** The version it was handed: when it was taken, one digest over all of it, and each file as the app read it then. */
+  at?: number
+  digest?: string
+  version?: { path: string; sha256: string; bytes: number }[]
+  /** Files that were named and could not be read. */
+  missing?: string[]
+  /** Why no verdict could be read from its report. */
+  why?: string
+  /** What it found, in its own words, from next to its verdict line. */
+  findings?: string
+  /** What the report names as open or unchecked, from the whole of it. */
+  gaps?: string[]
+}
 
 /** What the evidence is asked about. */
 export type EvidenceRef =
@@ -153,11 +205,34 @@ export interface Evidence {
   /** What nobody showed: failed steps not put right, changes with no run after them, what the reply itself says was not checked. */
   uncertain: { what: string; detail?: string }[]
   /**
-   * Reviews of the work by someone who did not do it: a reviewer's or judge's task, and each round
-   * of a goal's check. `ok`: nothing in it stands in the way. `earlier`: a later round settled it,
-   * so it is history, not the state the work is in now.
+   * Reviews of the work: each task handed out as a review, and each round of a goal's check.
+   * `ok` is an approval that stands, and nothing else: the review finished, its report says
+   * "Verdict: accept", its reviewer did none of the work, and the work is still the version that was
+   * reviewed; or a goal's check that a fresh checker made and found met. That a review finished is
+   * not `ok`. `earlier`: a later round settled it, so it is history, not the state the work is in now.
    */
-  reviewed: { by: string; what: string; verdict: string; ok: boolean; ts: number; earlier?: boolean }[]
+  reviewed: {
+    by: string
+    what: string
+    verdict: string
+    ok: boolean
+    ts: number
+    earlier?: boolean
+    /** The review task's id, on a row from a task handed out as a review. */
+    task?: string
+    /** Where a review stands. Absent on a goal's check. */
+    standing?: ReviewStanding
+    /** That in a word or two, for a label: "Accepted", "Needs changes", "Could not verify", "No verdict", "Did not finish" ... `verdict` is this and the first thing the review said. */
+    label?: string
+    /** Why it is not an approval that stands, in a sentence. */
+    why?: string
+    /** What the reviewer found, in its own words. */
+    findings?: string
+    /** What it was a review of: the tasks and files named when it was handed out. */
+    scope?: string
+    /** Not handed out as a review: only its title reads like one. It is listed so its report is not lost, and it approves nothing. */
+    unnamed?: boolean
+  }[]
   /** Who worked on it, for the record. */
   agents: string[]
   models: string[]
@@ -659,15 +734,19 @@ export function proofOf(e: Pick<Evidence, 'runs'>): 'pass' | 'fail' | null {
 
 // A bounded view across rounds without sending command output or paths to the checker.
 export function goalEvidence(e: Evidence): string {
-  if (!e.runs?.length && !e.changed.length) return ''
+  // Reviews handed out as such, as they stand now: a rejection must reach the checker even when no file step or check is on record.
+  const reviews = (e.reviewed || []).filter((r) => r.standing && !r.unnamed && !r.earlier)
+  if (!e.runs?.length && !e.changed.length && !reviews.length) return ''
   const counts = new Map<string, number>()
   for (const run of e.runs || []) {
     const key = run.what + ' ' + run.state
     counts.set(key, (counts.get(key) || 0) + 1)
   }
   const checks = [...counts].map(([key, n]) => n + ' × ' + key).join(', ')
-  const gaps = e.uncertain.filter(u => /review named a gap/.test(u.what)).length
-  return [e.changed.length + ' files changed', checks || 'No automated checks recorded', gaps ? gaps + ' review gaps recorded' : ''].filter(Boolean).join('. ')
+  const stands = new Map<string, number>()
+  for (const r of reviews) stands.set(STANDING[r.standing as ReviewStanding].label.toLowerCase(), (stands.get(STANDING[r.standing as ReviewStanding].label.toLowerCase()) || 0) + 1)
+  const gaps = e.uncertain.filter((u) => reviewDoubt(u.what)).length
+  return [e.changed.length + ' files changed', checks || 'No automated checks recorded', stands.size ? 'Reviews: ' + [...stands].map(([label, n]) => n + ' × ' + label).join(', ') : '', gaps ? gaps + ' review gaps recorded' : ''].filter(Boolean).join('. ')
 }
 
 const SECRET_PAIR = /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|token|secret|passwd|password|pwd|authorization|credential|private[_-]?key|access[_-]?key|session[_-]?id|cookie)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:bearer\s+)?("[^"]*"|'[^']*'|[^\s"',;&|]+)/gi
@@ -784,7 +863,12 @@ export function admitted(said: string): string[] {
   return out.slice(0, 6).map((s) => (s.length > 220 ? `${s.slice(0, 219)}…` : s))
 }
 
-/** A task that reviews or judges work its owner did not do: its report is evidence of its own. */
+/**
+ * A title that reads like a review. It makes nothing a review: only whoever hands a task out can
+ * (Task.review). It is used for one thing, and only against the work: the report of such a task,
+ * handed out without the role (or from before there was one), is still read for the gaps it names,
+ * and listed as having given no verdict. It can never approve anything.
+ */
 export const REVIEW_TASK = /\b(review|judge|judging|critique|critic|verify|verification|audit|fact-check|second opinion|assess|evaluate|inspect)/i
 
 /**
@@ -805,20 +889,337 @@ export function gapsIn(report: string): string[] {
   return out.slice(0, 6)
 }
 
-/** The first sentence of a report: what it concluded. */
-function verdictOf(report: string): string {
-  const first = report.replace(/\*\*/g, '').replace(/`/g, '').split(/\n/).map((x) => x.trim()).find((x) => x && !/^#/.test(x)) || ''
-  const sentence = /^(.+?[.!?])(\s|$)/.exec(first)?.[1] || first
-  return sentence.length > 160 ? `${sentence.slice(0, 159)}…` : sentence
+// The lines a review leaves under "Not verified", and whose review each is. One vocabulary, so the
+// one-line summary, the doubts in words and the goal's checker all tell them apart the same way.
+const ASKED = /^(.+) asked for changes$/
+const NAMED_GAP = /^(.+)'s review named a gap$/
+const NO_VERDICT = /^(.+)'s review gave no verdict$/
+const COULD_NOT = /^(.+) could not verify the work$/
+const NOT_INDEPENDENT = /^(.+)'s review was not independent$/
+const CHANGED_AFTER = /^Changed after (.+) accepted it$/
+const VERSION_UNCHECKED = /^Could not verify the version reviewed by (.+)$/
+const REVIEW_DOUBTS = [ASKED, NAMED_GAP, NO_VERDICT, COULD_NOT, NOT_INDEPENDENT, CHANGED_AFTER, VERSION_UNCHECKED]
+const reviewDoubt = (what: string): boolean => REVIEW_DOUBTS.some((re) => re.test(what))
+/**
+ * A goal that was marked met by something other than a fresh checker: the lead's own report, a
+ * scripted check, or a record from before the app kept who checked. True of all of them as worded.
+ */
+export const GOAL_UNCHECKED = 'The goal was marked met without an independent check on record'
+/** Why a task that needs an accepted review has not started (TaskHold.why), in a sentence. */
+const HELD_WHY: Record<string, string | undefined> = {
+  'needs changes': 'The review asked for changes.',
+  unverified: 'The review gave no verdict.',
+  stale: 'The work changed after it was accepted.',
+  'not independent': 'The review was not independent.',
+}
+
+const texts = (v: unknown, max: number, each: number): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).slice(0, max).map((x) => (x.length > each ? `${x.slice(0, each - 1)}…` : x)) : []
+
+/**
+ * A review as a task's row keeps it. `review` is the task's own (Task.review), read without trusting
+ * its shape, since a row is written from whatever is stored. `report` is the report as the task holds
+ * it: what it found and what it left open are taken from all of it, before the row's own copy is cut
+ * to 1,600 characters. `cut`: what the part the task itself did not keep said (Task.resultCut).
+ */
+export function traceReview(review: unknown, report?: string, o: { cut?: string[]; whole?: boolean } = {}): TraceReview | undefined {
+  if (!review || typeof review !== 'object') return undefined
+  const r = review as Record<string, unknown>
+  const out: TraceReview = { of: texts(r.of, 20, 60) }
+  const files = texts(r.files, 40, 400)
+  if (files.length) out.files = files
+  if (typeof r.replaces === 'string' && r.replaces) out.replaces = r.replaces.slice(0, 60)
+  if (typeof r.verdict === 'string' && (REVIEW_VERDICTS as readonly string[]).includes(r.verdict)) out.verdict = r.verdict as ReviewVerdict
+  if (typeof r.independent === 'boolean') out.independent = r.independent
+  if (r.stale === true) out.stale = true
+  const v = r.version as Record<string, unknown> | null | undefined
+  if (v && typeof v === 'object') {
+    if (typeof v.at === 'number') out.at = v.at
+    if (typeof v.digest === 'string' && v.digest) out.digest = v.digest.slice(0, 80)
+    const read = (Array.isArray(v.files) ? v.files : []).filter((f): f is { path: string; sha256: string; bytes?: unknown } => !!f && typeof f === 'object' && typeof (f as { path?: unknown }).path === 'string' && typeof (f as { sha256?: unknown }).sha256 === 'string')
+    if (read.length) out.version = read.slice(0, 40).map((f) => ({ path: f.path.slice(0, 400), sha256: f.sha256.slice(0, 64), bytes: typeof f.bytes === 'number' ? f.bytes : -1 }))
+    const missing = texts(v.missing, 20, 400)
+    if (missing.length) out.missing = missing
+  }
+  const said = (report || '').trim()
+  if (said) {
+    // Why there is no verdict is only known from a report that is all there.
+    if (o.whole !== false && out.verdict !== 'accept' && out.verdict !== 'needs changes') {
+      const reading = readVerdict(said)
+      if (!reading.verdict && reading.why) out.why = reading.why
+    }
+    const findings = redact(reviewFindings(said))
+    if (findings) out.findings = findings
+  }
+  const gaps: string[] = []
+  // A gap named on the outcome or verdict line itself is kept without that line's label.
+  const unlabelled = (g: string): string => g.replace(/^(?:outcome|verdict)\s*[:–—-]\s*(?:needs[\s_-]+changes|unverified|accept|done|partial(?:ly)?|blocked)?[\s.,;:(–—-]*/i, '').trim()
+  // A review that did not accept keeps every line that names a failed check or missing evidence, as a handoff does
+  // (caveatsIn). One that accepted keeps only what it names as open: its acceptance is not read against its own words.
+  const named = said ? [...gapsIn(said), ...(out.verdict === 'accept' ? [] : caveatsIn(said, 6, 220))] : []
+  for (const g of [...named, ...texts(o.cut, 6, 220)].map((x) => redact(unlabelled(x)))) if (g.length > 8 && !gaps.some((x) => x.includes(g) || g.includes(x))) gaps.push(g)
+  if (gaps.length) out.gaps = gaps.slice(0, 8)
+  return out
+}
+
+type TaskRow = Extract<TraceRecord, { t: 'task' }>
+
+/** Each task as the whole record leaves it: its latest row, who has it, and the stretch it last ran in. */
+interface TaskSpan { last: TaskRow; from: number; to: number }
+function taskSpans(records: TraceRecord[]): Map<string, TaskSpan> {
+  const out = new Map<string, TaskSpan>()
+  for (const r of records) {
+    if (r.t !== 'task') continue
+    const s = out.get(r.id)
+    if (!s) out.set(r.id, { last: r, from: r.status === 'running' ? r.ts : Infinity, to: r.status === 'running' || r.status === 'queued' ? Infinity : r.ts })
+    else {
+      s.last = r
+      if (r.status === 'running') {
+        s.from = r.ts
+        s.to = Infinity
+      } else if (r.status !== 'queued' && s.to === Infinity) s.to = r.ts
+    }
+  }
+  return out
+}
+
+/** Text without the marks that only dress it, to tell whether one passage says what another already did. */
+const unmarked = (s: string): string => s.replace(/[*`]/g, '').replace(/\s+/g, ' ')
+const slashed = (p: string): string => p.replace(/\\/g, '/').toLowerCase()
+/** The same file, whether both name it whole or one names it from a folder further up. */
+function sameFile(a: string, b: string): boolean {
+  const x = slashed(a)
+  const y = slashed(b)
+  return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`)
+}
+const fileName = (p: string): string => p.replace(/\\/g, '/').split('/').filter(Boolean).pop() || p
+/** The first thing a review found, in a line. */
+function firstSaid(findings: string | undefined): string {
+  const line = (findings || '').split('\n').map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/[*`]/g, '').trim()).find(Boolean) || ''
+  return line.length > 140 ? `${line.slice(0, 139)}…` : line
+}
+
+/**
+ * What the record itself shows against a review that otherwise stands. `owns`: the reviewer has one
+ * of the tasks under review. `wrote`: the reviewer itself changed a file of the work (one it was
+ * handed, or one the reviewed tasks' owners wrote while they worked on them), which makes it part of
+ * the work. `changed`: a file step, after the review took its version, on a file it was handed, or,
+ * when it was handed tasks and no file, on one those tasks' owners wrote. A change by a command or by
+ * hand leaves no file step: digests of the files themselves, taken again whenever the approval is
+ * relied on or shown, catch those. `again`: a task under review was worked on again after that
+ * version was taken. `report`: its stored report is no longer the one it had then (the row keeps the
+ * start of it; the tracer compares the whole of it as the hub holds it).
+ */
+function againstReview(records: TraceRecord[], spans: Map<string, TaskSpan>, id: string, rv: TraceReview): { changed?: string; wrote?: string; owns?: string; again?: string; report?: string } {
+  const me = spans.get(id)
+  if (!me) return {}
+  const reviewer = me.last.to
+  const owned = rv.of.find((t) => spans.get(t)?.last.to === reviewer)
+  if (owned) return { owns: owned }
+  const named = rv.version?.length ? rv.version.map((f) => f.path) : rv.files || []
+  const reviewedSpans = rv.of.map((t) => spans.get(t)).filter((s): s is TaskSpan => !!s)
+  // When the version was taken: as the hub recorded it, else when the review began, else when it ended.
+  const since = rv.at ?? (me.from === Infinity ? me.to : me.from)
+  const steps: { agent: string; ts: number; paths: string[] }[] = []
+  for (const r of records) if (r.t === 'tool' && r.ok && r.paths?.length) steps.push({ agent: r.agent, ts: r.ts, paths: r.paths })
+  // What the reviewed tasks' owners wrote while they worked on them, up to that version: the work itself.
+  const made: string[] = []
+  for (const r of steps) {
+    if (r.ts > since || made.length >= 400) continue
+    if (reviewedSpans.some((s) => r.agent === s.last.to && r.ts >= s.from && r.ts <= s.to)) made.push(...r.paths)
+  }
+  const isNamed = (p: string): boolean => named.some((w) => sameFile(w, p))
+  const isMade = (p: string): boolean => made.some((w) => sameFile(w, p))
+  // The reviewer changed part of the work itself, before its review or during it.
+  for (const r of steps) {
+    if (r.agent !== reviewer || r.ts > me.to) continue
+    const mine = r.paths.find((p) => isNamed(p) || isMade(p))
+    if (mine) return { wrote: mine }
+  }
+  // The version under review is the files it was handed; a review of tasks alone is of what those tasks wrote.
+  const watched = named.length ? isNamed : isMade
+  for (const r of steps) {
+    if (r.ts <= since) continue
+    const hit = r.paths.find(watched)
+    if (hit) return { changed: hit }
+  }
+  // The tasks under review themselves: what they reported is part of the version (ReviewVersion.reports).
+  for (const t of rv.of) {
+    let was: TaskRow | undefined
+    let now: TaskRow | undefined
+    let again = false
+    for (const r of records) {
+      if (r.t !== 'task' || r.id !== t) continue
+      if (r.ts <= since) was = r
+      else {
+        now = r
+        if (r.status === 'running') again = true
+      }
+    }
+    // Nothing written about it since, or nothing from before to hold it against: the record says nothing.
+    if (!was || !now) continue
+    if (again) return { again: t }
+    if ((now.result || '') !== (was.result || '')) return { report: t }
+  }
+  return {}
+}
+
+/** A review as it stands now, when whoever reads the evidence knows more than the record: the task as the hub holds it, and files read again. */
+export interface ReviewNow extends ReviewState {
+  /** A current version could not be established, independently of the reviewer's verdict. */
+  unavailable?: boolean
+  /** A reviewed file that is no longer what was accepted. */
+  changed?: string
+  /** A task under review whose stored report is no longer the one that was reviewed, by its title. */
+  report?: string
+}
+
+/** What a stretch of the record is the evidence of, when the reader knows: without it everything in the stretch counts. */
+export interface EvidenceBound {
+  /**
+   * The evidence is about this task. Of the tasks in the stretch only it, what was handed out under
+   * it and reviews of those are read: a task between others that ran at the same time says nothing
+   * about this one, good or bad.
+   */
+  task?: string
+  /**
+   * The person's messages the reply is there for (the cause its turn was started with, Hub.causeOf).
+   * Work in the stretch that the record says is there for other messages, or for a goal or a loop,
+   * is left out: a review or a test run that belongs to an earlier request does not speak for this
+   * one because it ended late. Used only where no task is given.
+   */
+  request?: string[]
+}
+
+/**
+ * What a reply is there for, as the record has it: the messages its own turn was started for, and,
+ * for a teammate answering a task, that task. Either may be missing (a record from before this was
+ * kept): then nothing is bound by it.
+ */
+export function replyBound(records: TraceRecord[], accountId: string, itemId: string): EvidenceBound {
+  const end = records.findIndex((r) => r.t === 'turn-end' && r.agent === accountId && r.item === itemId)
+  if (end < 0) return {}
+  const out: EvidenceBound = {}
+  let own = true
+  for (let i = end; i >= 0; i--) {
+    const r = records[i]
+    if (r.t !== 'turn-start' || r.agent !== accountId) continue
+    // The turn that ended with this reply says which messages the reply is there for.
+    if (own) {
+      if (r.cause?.length) out.request = r.cause
+      own = false
+    }
+    // Where the piece of work began (replySpan): a task makes the reply that task's.
+    if (r.kind === 'user' || r.kind === 'task') {
+      if (r.kind === 'task' && r.task) out.task = r.task
+      break
+    }
+  }
+  return out
+}
+
+/**
+ * The records of a stretch that belong to some other piece of work, by what the record itself says.
+ * For evidence about one task: every task that is neither it, nor handed out under it, nor a review
+ * of those, and every turn an agent ran for such a task. For a reply: every task and every agent's
+ * turn that is there for another message of the person, or for a goal or loop, than the reply is.
+ * What the record does not say (a row from before this was kept, a task without a request) is kept,
+ * so this only ever takes away what is known to be someone else's: a review of another task that
+ * ended in the same minutes, a test run for an earlier request.
+ */
+function elsewhere(records: TraceRecord[], from: number, to: number, agents: Set<string> | undefined, bound: EvidenceBound): Set<TraceRecord> | undefined {
+  const inside = (r: TraceRecord): boolean => r.ts >= from && r.ts <= to
+  const out = new Set<TraceRecord>()
+  if (bound.task) {
+    // Each task as its rows have it: where it began, the task it was handed out under, and what it reviews.
+    const tasks = new Map<string, { began: TaskRow; parent?: string; of?: string[] }>()
+    for (const r of records) {
+      if (r.t !== 'task') continue
+      const t = tasks.get(r.id) || { began: r }
+      if (r.parent) t.parent = r.parent
+      if (r.review) t.of = r.review.of
+      tasks.set(r.id, t)
+    }
+    const tree = new Set<string>([bound.task])
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const [id, t] of tasks) {
+        if (tree.has(id)) continue
+        // Handed out under it: its row says under which task it was. One that says nothing was, when one of the task's own agents handed it out while the task ran.
+        const under = t.parent ? tree.has(t.parent) : !!agents?.has(t.began.from) && inside(t.began)
+        // A review belongs to what it names. One of other tasks is not part of this one, whoever handed it out.
+        if (t.of?.length ? t.of.some((x) => tree.has(x)) : under) {
+          tree.add(id)
+          grew = true
+        }
+      }
+    }
+    /** The task each agent's turn under way is for. */
+    const on = new Map<string, string | undefined>()
+    for (const r of records) {
+      if (r.t === 'task') {
+        if (inside(r) && !tree.has(r.id)) out.add(r)
+        continue
+      }
+      if (r.t === 'turn-start') on.set(r.agent, r.task)
+      if (!inside(r) || !('agent' in r) || !r.agent) continue
+      const task = on.get(r.agent)
+      if (task && !tree.has(task)) out.add(r)
+    }
+    return out
+  }
+  if (!bound.request?.length) return undefined
+  // What the record knows work to be there for: the person's messages (what a turn of theirs was started
+  // for) and goals and loops (what their rounds were started for). Any other id is one of its own, given
+  // to work nobody's message is behind (a task without a request, a note), and says nothing.
+  const asked = new Set<string>()
+  const known = new Set<string>()
+  for (const r of records) {
+    if (r.t !== 'turn-start' || (r.kind !== 'user' && r.kind !== 'auto')) continue
+    for (const id of r.cause || []) {
+      known.add(id)
+      if (r.kind === 'user') asked.add(id)
+    }
+  }
+  // A reply whose own turn names none of the person's messages (a goal's round) is bound to nothing:
+  // it goes on with work that began under a message.
+  if (!bound.request.some((id) => asked.has(id))) return undefined
+  const request = new Set(bound.request)
+  // There for something else: for a message, a goal or a loop, and for none that the reply is there for.
+  const other = (cause: string[] | undefined): boolean => !!cause?.some((id) => known.has(id)) && !cause.some((id) => request.has(id))
+  // A task is there for what its row says, else for what the turn that worked on it was started for.
+  const saidFor = new Map<string, string[]>()
+  for (const r of records) {
+    const id = r.t === 'task' ? r.id : r.t === 'turn-start' && r.kind === 'task' ? r.task : undefined
+    if (id && (r.t === 'task' || r.t === 'turn-start') && r.cause?.length && !saidFor.has(id)) saidFor.set(id, r.cause)
+  }
+  /** What each agent's turn under way is there for. */
+  const now = new Map<string, string[] | undefined>()
+  for (const r of records) {
+    if (r.t === 'task') {
+      if (inside(r) && other(saidFor.get(r.id))) out.add(r)
+      continue
+    }
+    if (r.t === 'turn-start') now.set(r.agent, r.cause)
+    if (inside(r) && 'agent' in r && r.agent && other(now.get(r.agent))) out.add(r)
+  }
+  return out
 }
 
 /**
  * The evidence in a stretch of a chat's trace. `records` are the chat's records in the order they
  * were written; `from` and `to` bound the stretch; `agents`, when given, keeps only what those did.
- * `nameOf` turns an agent's id into the name the person knows.
+ * `nameOf` turns an agent's id into the name the person knows. `opts.reviews`: where each review
+ * task stands now, by task id, when the reader knows more than the record does (the tracer passes
+ * the task as the hub holds it, and reviewed files it read again). Without it a review stands as the
+ * whole record leaves it. Either way a review's standing is read as of now, not as of the stretch:
+ * an approval is a claim about the work as it is. `opts.bound`: what the stretch is the evidence of
+ * (one task, or a reply to certain messages), so that work which only fell into the same stretch
+ * does not count for it or against it.
  */
-export function evidenceOf(records: TraceRecord[], from: number, to: number, nameOf: (id: string) => string = (id) => id, agents?: Set<string>, opts: { reply?: string } = {}): Evidence {
-  const inScope = (r: TraceRecord): boolean => r.ts >= from && r.ts <= to && (!agents || !('agent' in r) || !r.agent || agents.has(r.agent))
+export function evidenceOf(records: TraceRecord[], from: number, to: number, nameOf: (id: string) => string = (id) => id, agents?: Set<string>, opts: { reply?: string; reviews?: Map<string, ReviewNow>; bound?: EvidenceBound } = {}): Evidence {
+  const others = opts.bound ? elsewhere(records, from, to, agents, opts.bound) : undefined
+  const inScope = (r: TraceRecord): boolean => r.ts >= from && r.ts <= to && !others?.has(r) && (!agents || !('agent' in r) || !r.agent || agents.has(r.agent))
   const recs = records.filter(inScope)
   const changed: Evidence['changed'] = []
   const ran: Evidence['ran'] = []
@@ -839,10 +1240,14 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   const unfinished: { id: string; to: string; title: string; status: string }[] = []
   /** Tasks that were seen running: one that never ran was called off, not stopped part way. */
   const began = new Set<string>()
-  /** Each round of a goal's check, in order. */
-  const checks: { met: boolean; text?: string; round?: number; ts: number }[] = []
-  /** Each reviewer's or judge's finished task, the last record of it. */
-  const reviews = new Map<string, { by: string; title: string; result: string; ts: number }>()
+  /** Each round of a goal's check, in order, and who judged it. */
+  const checks: { met: boolean; text?: string; round?: number; ts: number; fresh: boolean }[] = []
+  /** Each task handed out as a review, by its last row in the stretch. */
+  const named = new Map<string, TaskRow>()
+  /** Finished tasks whose title only reads like a review: they approve nothing, and their reports are still read for gaps. */
+  const unnamed = new Map<string, { by: string; title: string; result: string; ts: number }>()
+  /** Tasks that wait for an accepted review and have not started, by their latest row. */
+  const heldBack = new Map<string, { to: string; title: string; why: string }>()
 
   for (let at = 0; at < recs.length; at++) {
     const r = recs[at]
@@ -889,32 +1294,107 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
       }
       if (!r.ok) failedSteps.push({ name: r.name, input: r.input, tail: r.tail, by, agent: r.agent, ts: r.ts, command: r.command })
     } else if (r.t === 'auto' && r.of === 'goal') {
-      if (r.event === 'met') checks.push({ met: true, text: r.text, round: r.round, ts: r.ts })
-      else if (r.event === 'check' && r.text) checks.push({ met: false, text: r.text, round: r.round, ts: r.ts })
+      if (r.event === 'met') checks.push({ met: true, text: r.text, round: r.round, ts: r.ts, fresh: r.goalSource === 'fresh' })
+      else if (r.event === 'check' && r.text) checks.push({ met: false, text: r.text, round: r.round, ts: r.ts, fresh: r.goalSource === 'fresh' })
     } else if (r.t === 'task') {
       if (r.status === 'running') began.add(r.id)
       // The task's latest status is where it stands: one taken up again (or finished) after it failed or was stopped is not left unfinished.
       const i = unfinished.findIndex((u) => u.id === r.id)
       if (i >= 0) unfinished.splice(i, 1)
       if (r.status === 'failed' || r.status === 'interrupted' || r.status === 'cancelled') unfinished.push({ id: r.id, to: r.to, title: r.title, status: r.status })
-      else if (r.status === 'done' && r.result && REVIEW_TASK.test(r.title)) reviews.set(r.id, { by: nameOf(r.to), title: r.title, result: r.result, ts: r.ts })
+      // Held back by a review: it does not start by itself, so it is said. Its next row (released, started, called off) ends that.
+      if (r.status === 'queued' && r.held) heldBack.set(r.id, { to: r.to, title: r.title, why: r.held.why })
+      else heldBack.delete(r.id)
+      // A review is a task that was handed out as one. A title makes nothing a review.
+      if (r.review) {
+        named.set(r.id, r)
+        unnamed.delete(r.id)
+      } else if (r.status === 'done' && r.result && REVIEW_TASK.test(r.title) && !named.has(r.id)) unnamed.set(r.id, { by: nameOf(r.to), title: r.title, result: r.result, ts: r.ts })
     }
   }
 
   // Every round of the goal's check is a review of its own; only the latest says where things
-  // stand now. An earlier "not there yet" stays, as an earlier round.
+  // stand now. An earlier "not there yet" stays, as an earlier round. Only a fresh checker's "met"
+  // is somebody else's word: the lead's own report, a fallback to it, a scripted check, or a row
+  // from before this was kept all leave the goal marked met and not independently checked.
   const reviewed: Evidence['reviewed'] = []
   checks.forEach((ch, i) => {
     const last = i === checks.length - 1
     const round = ch.round ?? i + 1
+    // A "met" no fresh checker gave is nobody else's review of the work: it is not listed as one, only said.
+    if (ch.met && !ch.fresh) {
+      if (last) uncertain.push({ what: GOAL_UNCHECKED, detail: ch.text })
+      return
+    }
     reviewed.push({ by: 'Goal checker', what: `Round ${round}`, verdict: ch.met ? `Met${ch.text ? `. ${ch.text}` : ''}` : `Not there yet${ch.text ? `. ${ch.text}` : ''}`, ok: ch.met, ts: ch.ts, earlier: !last || undefined })
     if (last && ch.met) passed.push({ what: 'The goal was checked and is met', detail: ch.text, ts: ch.ts })
     else if (last) uncertain.push({ what: 'The checker said it is not there yet', detail: ch.text })
   })
-  // A reviewer or judge who did none of the work: who, what they concluded, and the gaps they named.
-  for (const rv of reviews.values()) {
+
+  // Reviews: each task handed out as one, by where it stands now. That it finished is not that it
+  // accepted; only "Verdict: accept" from someone who did none of the work, on the version that is
+  // still there, is an approval. Everything else is said under "Not verified" in the reviewer's words.
+  if (named.size) {
+    const spans = taskSpans(records)
+    for (const [id, row] of named) {
+      // A review that is waiting, running or was called off has concluded nothing, and its task already says so.
+      if (row.status !== 'done' && row.status !== 'failed') continue
+      const rv = row.review as TraceReview
+      const last = spans.get(id)?.last || row
+      const lr = last.review || rv
+      const by = nameOf(row.to)
+      const known = opts.reviews?.get(id)
+      const state: ReviewNow = known || { done: last.status === 'done', verdict: lr.verdict, independent: lr.independent, stale: lr.stale }
+      let standing = reviewStanding(row.status === 'done' ? state : { ...state, done: false })
+      let why: string | undefined
+      let changed = state.changed
+      if (standing === 'accepted') {
+        // The record can only take trust away: the reviewer had a hand in the work, or the work changed after the version was taken.
+        const against = againstReview(records, spans, id, lr)
+        if (against.owns || against.wrote) {
+          standing = 'not independent'
+          why = against.owns ? `${by} also has ${against.owns}, which is under review.` : `${by} changed ${fileName(against.wrote as string)} itself.`
+        } else if (against.changed) {
+          standing = 'stale'
+          changed = against.changed
+        } else if (against.again || against.report) {
+          standing = 'stale'
+          const moved = (against.again || against.report) as string
+          const title = spans.get(moved)?.last.title || moved
+          why = against.again ? `"${title}" was worked on again after it was reviewed, and it was not reviewed again.` : `The report of "${title}" was replaced after it was reviewed, and it was not reviewed again.`
+        }
+      }
+      if (!why) {
+        if (row.status !== 'done') why = 'The review did not finish.'
+        else if (!state.done) why = 'The review is not finished.'
+        else if (state.unavailable) why = 'The app could not verify the reviewed version. Check the source and review it again.'
+        else if (standing === 'unverified') why = lr.verdict === 'unverified' && !lr.why ? 'The reviewer could not check enough to say.' : lr.why || 'Its report gave no verdict that can be relied on.'
+        else if (standing === 'not independent') why = state.independent === false ? `${by} had a part in the work under review.` : `Nothing on record shows that ${by} did none of the work.`
+        else if (standing === 'stale') why = state.report ? `The report of "${state.report}" was replaced after it was reviewed, and it was not reviewed again.` : `${changed ? fileName(changed) : 'The work'} is no longer the version that was reviewed, and it was not reviewed again.`
+      }
+      const titles = lr.of.map((t) => spans.get(t)?.last.title).filter((t): t is string => !!t)
+      const files = (lr.files?.length ? lr.files : (lr.version || []).map((f) => f.path)).map(fileName)
+      const scope = [...titles, ...files].slice(0, 6).join(' · ')
+      // A later, finished review that does this one again settles it: it is then an earlier round.
+      const earlier = [...spans.values()].some((s) => s.last.review?.replaces === id && s.last.status === 'done') || undefined
+      // Its own words go with a rejection and with a review that could not say; an acceptance needs none.
+      const says = !state.unavailable && (standing === 'needs changes' || standing === 'unverified')
+      // "Verdict: unverified" is the reviewer saying it could not tell. A report with no usable verdict line (the row then says why) said nothing.
+      const explicit = standing === 'unverified' && row.status === 'done' && state.done && lr.verdict === 'unverified' && !lr.why
+      const label = row.status !== 'done' ? 'Did not finish' : state.unavailable ? 'Version unverified' : explicit ? 'Could not verify' : STANDING[standing].label
+      reviewed.push({ by, what: row.title, verdict: [label, says ? firstSaid(lr.findings) : ''].filter(Boolean).join('. '), ok: standing === 'accepted', ts: row.ts, earlier, task: id, standing, label, why, findings: lr.findings, scope: scope || undefined })
+      if (earlier || row.status !== 'done') continue
+      if (standing !== 'accepted') uncertain.push({ what: state.unavailable ? `Could not verify the version reviewed by ${by}` : explicit ? `${by} could not verify the work` : standingLine(by, standing), detail: says ? lr.findings || why : why })
+      // What the report names as open, from the whole of it, beyond what was just said. An acceptance does not close a gap its own report names.
+      const told = says ? unmarked(lr.findings || '') : ''
+      for (const g of lr.gaps || []) if (!told.includes(unmarked(g).replace(/…$/, ''))) uncertain.push({ what: `${by}'s review named a gap`, detail: g })
+    }
+  }
+  // A finished task whose title only reads like a review: no verdict, whatever it says, and the gaps it names are kept.
+  for (const rv of unnamed.values()) {
     const gaps = gapsIn(rv.result)
-    reviewed.push({ by: rv.by, what: rv.title, verdict: verdictOf(rv.result), ok: !gaps.length, ts: rv.ts })
+    const findings = reviewFindings(rv.result, 220) || undefined
+    reviewed.push({ by: rv.by, what: rv.title, verdict: [STANDING.unverified.label, firstSaid(findings)].filter(Boolean).join('. '), ok: false, ts: rv.ts, standing: 'unverified', label: STANDING.unverified.label, unnamed: true, why: 'It was not handed out as a review, so its report accepts nothing.', findings })
     for (const g of gaps) uncertain.push({ what: `${rv.by}'s review named a gap`, detail: g })
   }
 
@@ -976,6 +1456,8 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
     uncertain.push({ what: stopped ? `"${u.title}" was stopped before finishing (${nameOf(u.to)})` : `"${u.title}" did not finish (${nameOf(u.to)})`, detail: cut.get(u.to) })
     told.add(u.to)
   }
+  // Work that waits for an accepted review has not been done, and will not start until a new review accepts.
+  for (const h of heldBack.values()) uncertain.push({ what: `"${h.title}" is held until a review accepts the work (${nameOf(h.to)})`, detail: HELD_WHY[h.why] })
   for (const st of stops) {
     if (st.self) uncertain.push({ what: 'Stopped before finishing', detail: cut.get(st.agent) })
     else if (!told.has(st.agent)) uncertain.push({ what: `${nameOf(st.agent)} was stopped before finishing`, detail: cut.get(st.agent) })
@@ -1034,7 +1516,7 @@ export interface Fact { tone: 'bad' | 'warn' | 'ok' | 'plain'; text: string }
 const SAID = / failed on the last run$|^Files changed after the last | ran, but did not show a result$|^Files changed, and no test/
 const NEVER_RAN = / were not actually run$/
 /** A task that was called off, stopped or failed, and an agent that was stopped: said together, by what it was. */
-const TASK_OPEN = /^"(.+)" (?:was called off before it started|was stopped before finishing|did not finish) \((.+)\)$/
+const TASK_OPEN = /^"(.+)" (?:was called off before it started|was stopped before finishing|did not finish|is held until a review accepts the work) \((.+)\)$/
 const AGENT_OPEN = /^(.+) was stopped before finishing$/
 const isOpen = (what: string): boolean => TASK_OPEN.test(what) || AGENT_OPEN.test(what)
 
@@ -1056,13 +1538,21 @@ export function factsOf(e: Evidence): Fact[] {
   if (untested) add('warn', 'not tested')
   const undone = e.uncertain.filter((u) => isOpen(u.what)).length
   if (undone) add('warn', `${undone} ${undone === 1 ? 'task' : 'tasks'} not finished`)
-  const open = e.uncertain.filter((u) => u.what !== 'Stopped before finishing' && !isOpen(u.what) && !SAID.test(u.what) && !(untested && NEVER_RAN.test(u.what))).length
+  // Reviews as they stand now, by name (the goal's checker is already said by "the goal was checked"). Only an
+  // approval that stands is said in green; a rejection is said first, with what failed. A review that settled
+  // nothing is one of the things not verified, and a report that was never handed out as a review is not named.
+  const reviews = (e.reviewed || []).filter((r) => r.by !== 'Goal checker' && !r.earlier && !r.unnamed)
+  const names = (rows: Evidence['reviewed']): string => {
+    const by = [...new Set(rows.map((r) => r.by))]
+    return by.length > 2 ? `${by.slice(0, 2).join(', ')} and ${by.length - 2} more` : by.join(' and ')
+  }
+  const rejected = reviews.filter((r) => r.standing === 'needs changes')
+  if (rejected.length) add('bad', `changes requested by ${names(rejected)}`)
+  const open = e.uncertain.filter((u) => u.what !== 'Stopped before finishing' && !isOpen(u.what) && !SAID.test(u.what) && !(untested && NEVER_RAN.test(u.what)) && !ASKED.test(u.what)).length
   if (open) add('warn', `${open} ${open === 1 ? 'thing' : 'things'} not verified`)
   for (const p of e.passed) if (!problems.has(p.what.replace(/ passed$/, ''))) add('ok', p.what.charAt(0).toLowerCase() + p.what.slice(1))
-  // Reviewers by name (the goal's checker is already said by "the goal was checked").
-  const reviews = (e.reviewed || []).filter((r) => r.by !== 'Goal checker')
-  const by = [...new Set(reviews.map((r) => r.by))]
-  if (by.length) add(reviews.every((r) => r.ok || r.earlier) ? 'ok' : 'plain', `reviewed by ${by.length > 2 ? `${by.slice(0, 2).join(', ')} and ${by.length - 2} more` : by.join(' and ')}`)
+  const accepted = reviews.filter((r) => r.ok)
+  if (accepted.length) add('ok', `accepted by ${names(accepted)}`)
   if (e.changed.length) add('plain', `${e.changed.length} ${e.changed.length === 1 ? 'file' : 'files'} changed`)
   // How many commands ran says something only where there is nothing else to say.
   if (!facts.length && e.ran.length) add('plain', `${e.ran.length} ${e.ran.length === 1 ? 'command' : 'commands'} ran`)
@@ -1092,7 +1582,12 @@ export function doubtsOf(e: Evidence): Doubt[] {
     // The line above already says that it was stopped.
     if (u.what === 'Stopped before finishing' || isOpen(u.what)) continue
     if ((m = /^(.+) failed on the last run$/.exec(u.what))) out.push({ kind: 'failed', text: more ? `${m[1]} failed: ${more}` : `${m[1]} failed` })
-    else if ((m = /^(.+)'s review named a gap$/.exec(u.what))) out.push({ kind: 'gap', by: m[1], text: more || 'the review named a gap' })
+    else if ((m = NAMED_GAP.exec(u.what))) out.push({ kind: 'gap', by: m[1], text: more || 'the review named a gap' })
+    // What a reviewer objected to, or could not check, is said in the reviewer's words; where a review stands is said as it is.
+    else if ((m = ASKED.exec(u.what))) out.push({ kind: 'gap', by: m[1], text: more || 'the reviewer asked for changes' })
+    else if ((m = COULD_NOT.exec(u.what))) out.push({ kind: 'gap', by: m[1], text: more || 'the reviewer could not verify the work' })
+    else if (CHANGED_AFTER.test(u.what) || VERSION_UNCHECKED.test(u.what) || NO_VERDICT.test(u.what) || NOT_INDEPENDENT.test(u.what)) out.push({ kind: 'gap', text: more ? `${end(u.what)}: ${more}` : end(u.what) })
+    else if (u.what === GOAL_UNCHECKED) out.push({ kind: 'gap', text: 'the goal was marked met without an independent check on record' })
     else if (u.what === 'The checker said it is not there yet') out.push({ kind: 'goal', text: more || 'the goal is not met yet' })
     else if (u.what === 'The reply says') out.push({ kind: 'said', text: more })
     else if (u.what.startsWith('Files changed, and no test')) out.push({ kind: 'untested', text: 'no test, build or check ran after the changes' })

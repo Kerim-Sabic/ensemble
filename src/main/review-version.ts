@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ReviewedFile, ReviewVersion } from '../shared/types'
+import type { ReviewedFile, ReviewVersion, TaskReview } from '../shared/types'
 
 /** Up to this many bytes in all are read at once, in the same breath as the scheduler's decision. More is read as a stream, and the decision follows. */
 export const SMALL_BYTES = 16 * 1024 * 1024
@@ -136,6 +136,19 @@ export function digestFiles(paths: readonly string[], roots: readonly string[], 
   })()
     .then(() => done(out))
     .catch((e) => console.error('[review-version]', (e as Error).message))
+}
+
+/** An interrupted or older save may lack part of the reviewed version. A
+ * verdict without its evidence cannot authorize work or earn a positive tick. */
+export function hasReviewVersion(r: TaskReview): r is TaskReview & { version: ReviewVersion } {
+  const v = r.version
+  if (!v || !v.digest || v.missing?.length || !Array.isArray(r.of) ||
+      !Array.isArray(v.files) || !Array.isArray(v.reports)) return false
+  if (!v.files.length && (!r.of.length || r.files?.length)) return false
+  if (v.files.length > MAX_FILES || !v.files.every(f =>
+    f && typeof f.path === 'string' && path.isAbsolute(f.path) && /^[a-f0-9]{64}$/.test(f.sha256))) return false
+  return v.reports.length === r.of.length &&
+    r.of.every(id => v.reports.some(entry => entry?.task === id && /^[a-f0-9]{64}$/.test(entry.sha256)))
 }
 
 /** The digests of the stored reports of the tasks under review. */

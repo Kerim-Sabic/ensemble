@@ -3,7 +3,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { admitAssignment, type Assignment } from './handoff'
 import { TaskNeeds, type NeedsRoute } from './task-needs'
-import { changedSince, digestFiles, placeFiles, reportDigests, shortName, versionOf } from './review-version'
+import { changedSince, digestFiles, hasReviewVersion, placeFiles, reportDigests, shortName, versionOf } from './review-version'
 import { answering, approved, authorsOf, caveatsIn, chainOf, clipReport, cutLines, droppedWords, gateFor, gateOf, handedOutUnder, handoffFacts, heldLine, heldNotice, heldWhy, independentOf, mayRead, reviewNote, taskIds, unfinished, waitsOf, type EarlierReport, type HeldFacts, type NamedFile } from '@shared/task-contract'
 import { readVerdict } from '@shared/review-verdict'
 import { NEEDS_HINT, needsLine, stayedWords } from '@shared/task-needs'
@@ -5888,9 +5888,7 @@ ${task.brief}`.slice(0, 3000)
     const v = r?.version
     const chat = this.chats.get(review.chatId)
     if (!r || review.status !== 'done' || r.stale) return done({ moved: false, unsure: [] })
-    if (!v || !chat || v.missing?.length || (r.of.length === 0 && !v.files.length) ||
-        r.of.some(id => !v.reports.some(entry => entry.task === id)) ||
-        (r.files?.length && !v.files.length)) {
+    if (!chat || !v || !hasReviewVersion(r)) {
       r.stale = true
       return done({ moved: true, unsure: [] })
     }
@@ -10074,7 +10072,9 @@ ${task.brief}`.slice(0, 3000)
     if (!turn) return null
     try {
       const e = await this.evidence(chat.id, { kind: 'turn', accountId, itemId: turn.id })
-      if (e.uncertain.length) return null
+      // A passing command does not settle a concurrent, unresolved review.
+      // This includes old reports with no structured verdict or gap keyword.
+      if (e.uncertain.length || e.reviewed.some(r => !r.earlier && !r.ok)) return null
       const passed = e.passed.at(-1)
       // A run that was seen to pass in that reply, or a fresh checker's or reviewer's yes (below).
       if (passed) return `Proven by ${/passed|pass$/i.test(passed.what) ? passed.what.toLowerCase() : `${passed.what.toLowerCase()} passing`}${passed.detail ? ` (${passed.detail})` : ''}`

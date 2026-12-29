@@ -265,6 +265,20 @@ const LIVE_STARTED = `
 Your reports go to the agent that gave you the task: plain text and Markdown, without the live blocks (charts, forms, small apps) the lead can draw for the user.`
 
 /**
+ * How a check by someone who did none of the work is handed out, said wherever the lead is told to
+ * get one. A task is a review only when it is handed out as one (the `review` argument, Task.review):
+ * the app then reads the verdict line of its report (src/shared/review-verdict.ts), and nothing else
+ * is an acceptance. A title that reads like a review makes none, and a review that finished has
+ * accepted nothing. The reviewer is told how to write the line with the task itself (reviewNote in
+ * src/shared/task-contract.ts), so the briefings, which are held to a length, only name it.
+ *
+ * AS_REVIEW is the form for an Auto note, which is held to 900 characters. REVIEW_YES adds what
+ * follows from it, where there is room: a mode's note, a method given in full.
+ */
+const AS_REVIEW = 'Hand that check out with `review`.'
+const REVIEW_YES = 'Hand that check out with `review`: only "Verdict: accept" in its report is a yes, not that it finished.'
+
+/**
  * The method in full for a kind of work. The lead's briefing keeps the short form of each; the full
  * one comes with the first request of that kind in a conversation (autoNote), where it is used.
  */
@@ -274,12 +288,12 @@ const BUILD_METHOD = (o: { vault?: 'ask' | 'auto' | null; browser?: boolean }): 
 3. Get one path working from start to finish early, then fill in the rest. Keep coupled changes together, and make progress on the build yourself while others work.
 4. Hand out only parts that can run side by side. Settle what they share (names, data shapes, the interface between two pieces, who owns which files) in writing first: pin it on the team board with \`board_post\` and put it in each brief. Build a small shared piece yourself; make a larger one the first task and line up the parts that need it with \`after\`.
 5. Check the result as a whole, the way it will be used: start it fresh and walk those steps${o.browser ? ' (for anything with a screen, open it in the browser and do them there)' : ''}, then run its tests. When a check fails, fix it or hand it back with the failing output, and check again. Done means the person can use it, not that it was written or that it compiles.
-6. For work that is expensive to get wrong, have someone who did not write it review the finished whole, once, told which failures matter. Check the fixes yourself.${o.vault === 'auto' ? '\n7. Record what was learned and decided in the vault, so the next piece of work starts from it.' : ''}`
+6. For work that is expensive to get wrong, have someone who did not write it review the finished whole, once, told which failures matter. Hand that review out with \`review\`, and what must not start before it is accepted with \`afterApproval\` (\`after\` only waits for a task to finish). Only "Verdict: accept" in its report is a yes, and only for the version it looked at. Check the fixes yourself; where the acceptance itself matters, have the repaired version reviewed again (\`review\` with \`replaces\`).${o.vault === 'auto' ? '\n7. Record what was learned and decided in the vault, so the next piece of work starts from it.' : ''}`
 
 const RESEARCH_METHOD = (hands: boolean, spawn: boolean): string => `For a question that needs research rather than a lookup:
 1. Split it into angles that do not overlap, and say for each what a good answer contains.
 2. ${hands ? `Give ${spawn ? 'one agent per angle (teammates, or agents you start for it)' : 'one teammate per angle'}. Ask each to search as in "Checking facts on the web" and to bring back findings` : 'Search each angle several ways, as in "Checking facts on the web", and keep findings'} with a link and a date for every claim that matters, marking what is uncertain or contested and what could not be found.
-3. ${hands ? 'Have someone who did not do the research check the claims the answer will lean on' : 'Check the claims the answer will lean on against a second, independent source'}: go to the primary source, redo the numbers, look for the strongest evidence against.
+3. ${hands ? 'Have someone who did not do the research check the claims the answer will lean on' : 'Check the claims the answer will lean on against a second, independent source'}: go to the primary source, redo the numbers, look for the strongest evidence against.${hands ? ' ' + REVIEW_YES : ''}
 4. Write the answer yourself: what is well supported, what is disputed, what nobody knows or could not be found, with the sources. Leave out what could not be backed up rather than soften it.`
 
 /** The short form of the two methods, in the lead's briefing. */
@@ -487,7 +501,7 @@ function ultraText(crazy: boolean, ctx: { team: boolean; spawn: boolean; cap?: n
     const mates = ctx.mates?.length ? `Your teammates lead branches: ${ctx.mates.join(', ')}. Each is available via assign_task (to: its name) if needed.` : ''
     const help = team
       ? [ctx.models?.trim(), mates, ctx.spawn && `You can start up to ${ctx.cap ?? 'the available number of'} more agents, at most ${ctx.depth ?? 3} levels below you. These are limits, never targets.`,
-        'Delegate only independent work with a concrete payoff. Use the strongest available model at high effort for difficult reasoning and review. Reserve fast models for narrow lookups. For high-risk work, ask a fresh reviewer to challenge the result with specific counterexamples.'].filter(Boolean).join('\n')
+        'Delegate only independent work with a concrete payoff. Use the strongest available model at high effort for difficult reasoning and review. Reserve fast models for narrow lookups. For high-risk work, ask a fresh reviewer to challenge the result with specific counterexamples. ' + REVIEW_YES].filter(Boolean).join('\n')
       : 'Work in separate passes, first solving and then challenging the result yourself.'
     // A thank-you or a status question while Ultra is on: the whole note would only be read past.
     if (ctx.task?.signals[0] === SMALL_TALK) return 'Max is on, and this message reads as a short reply or a question about how things stand: answer it directly. Nothing about the work under way changes.'
@@ -574,6 +588,7 @@ In every shape:
 - Judges and reviewers did none of the work they judge, and see versions labelled A, B, C rather than by author.
 - Evidence comes from running it, rendering it or reading the source, not from anyone's claim that it works.
 - Refine: two rounds. A fresh reviewer on a strong model checks the result against the rubric and lists what is wrong or weaker than it should be; fix it; stop when a round finds nothing that matters.
+- A check counts as a review only when it is handed out with \`review\`: its report then says "Verdict: accept", "Verdict: needs changes" or "Verdict: unverified", and only the first is a yes, for the version it looked at. Line up what must not start before that yes with \`afterApproval\`; \`after\` only waits for a task to finish.
 - Final check, by you: the tests and the build for code, screenshots for anything with a screen. Do not report anything as done that was not checked.
 - Hand out each stage's tasks all at once, lined up with \`after\` so the next stage starts by itself, and send agents home with dismiss_agent once their part is in.
 
@@ -618,7 +633,7 @@ export function modeNote(
       break
     case 'thorough':
       text = hands
-        ? `The user chose Verified for this message: quality over speed and allowance. Inspect the inputs first. Keep the critical path. If parts are independent, hand them to ${who} in one go with full briefs, keep the part that ties them together, and line up a review by someone who did not do the work, told what to look for, before you answer. Run or open the result yourself. When a design is asked, make its images as "What good work looks like" says. End your answer with two short lines: \`Checked:\` what was run or opened and what it showed, and \`Not checked:\` what could not be verified (or "nothing"). Only runs that really happened count: the app shows the record of them, as evidence, beside your answer.`
+        ? `The user chose Verified for this message: quality over speed and allowance. Inspect the inputs first. Keep the critical path. If parts are independent, hand them to ${who} in one go with full briefs, keep the part that ties them together, and line up a review by someone who did not do the work, told what to look for, before you answer. ${REVIEW_YES} Run or open the result yourself. When a design is asked, make its images as "What good work looks like" says. End your answer with two short lines: \`Checked:\` what was run or opened and what it showed, and \`Not checked:\` what could not be verified (or "nothing"). Only runs that really happened count: the app shows the record of them, as evidence, beside your answer.`
         : 'The user chose Verified for this message: quality over speed and allowance. Work in passes: do it, then go back over the whole result as a reviewer who has not seen it would, looking for what is wrong or missing, and fix what you find. Run or open the result yourself. When a design is asked, make its images as "What good work looks like" says. End your answer with two short lines: `Checked:` what was run or opened and what it showed, and `Not checked:` what could not be verified (or "nothing"). Only runs that really happened count: the app shows the record of them, as evidence, beside your answer.'
       break
     case 'council':
@@ -734,7 +749,7 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
   const tests = p.also === 'tests' || p.check === 'tests'
   // A film has its own direction (shared/film-direction.ts, sent with the message): the note keeps the software method away from it.
   if (p.film) {
-    const watched = route === 'solo-review' || route === 'split' ? ` Because it is ${why}, have ${who} who did not make it watch the export before you call it done.` : ''
+    const watched = route === 'solo-review' || route === 'split' ? ` Because it is ${why}, have ${who} who did not make it watch the export before you call it done. ${AS_REVIEW}` : ''
     return {
       note: `<way-of-working mode="auto">
 The app read this message as ${taskWords(p)}, not as software. That is a reading of its words, not something the user said: where it does not fit, go by what they wrote.
@@ -802,6 +817,10 @@ Evidence that counts: ${evidenceFor(p, route)}.
         ? 'It lists parts that look independent: do the short ones yourself, hand out at once, with full briefs, those that need more than ten minutes each, and check the whole yourself.'
         : `Do it yourself and, because it is ${why}, have ${who} who did not do it check the result against what was asked.`
   }
+  // Wherever the note asked for a check by someone else, it says how that check is handed out so that it counts.
+  // Resumed work and research kept offline name no such check, and of the split routes only research does.
+  const checked = p.kind === 'research' ? !p.offline && route !== 'solo' : route === 'solo-review' && p.kind !== 'resume'
+  if (checked) how += ' ' + AS_REVIEW
   // Research kept offline already says so in its own method.
   if (p.kind !== 'research') how += offlineLine(p)
   const evidence = evidenceFor(p, route)
@@ -1156,7 +1175,7 @@ ${solo ? 'Every agent you start is a full agent working on your account and shar
 Working alone is the usual way and mostly the fastest: a handoff costs several minutes before anything comes of it (a brief, a start from nothing, a report to read), and on ordinary work agents side by side have measured slower and less often right than one. Look at the inputs and the hardest unknown first, keep the critical path and steps that depend on each other, and hand off only what comes out sooner or better that way:
 - parts that share no files, each more than about ten minutes of work, that can run side by side while you do another;
 - what someone else does better: pictures, another provider's view, the agent who already knows that part;
-- one check of work that would be costly to get wrong, by someone who did none of it: once, of the finished whole, told which failures matter. Ordinary work and small fixes you check yourself.
+- one \`review\` of work that is costly to get wrong, by someone who did none of it: once, of the finished whole, told which failures matter. Ordinary work and small fixes you check yourself.
 Hand parallel work out in one go, to teammates who are free: a task for someone busy waits, and \`to: "auto"\` finds the best one free.
 Your account carries the lead, so spare it: when a <team-balance> note names a teammate with more allowance left, that teammate does the work, critical path included, and you plan, brief and check.
 
@@ -1170,7 +1189,7 @@ Give each its own files or questions.${ctx.worktrees ? ' In this git repository 
 
 ## While work is out
 - Tell the user in one line who does what, then go on with your own part. Do not do again what you handed out.
-- Line up dependent work with \`after\`: it starts by itself and is handed the reports it needs.
+- Line up dependent work with \`after\` or \`afterApproval\`: it starts by itself with the reports it needs.
 - \`assign_task\` returns at once, and ${ctx.holdReports ? 'the reports come to you by themselves as <task-result>s, together once everything you handed out is in (at once when there is trouble)' : 'a report comes to you by itself as a <task-result>, while you work or in a new turn'}. Never wait, sleep or poll \`task_status\` for one: go on with your own part, and end your turn when that is done. Until a report is in, its result is unknown. When one needs nothing from you yet, say so in a few words and end the turn.
 ${ctx.lightTalk ? '- An \`ask\` is answered quickly on a light model. For a deeper answer set depth to “careful”.\n' : ''}- Answer as soon as the result stands and is checked. Call off what can no longer change it with \`cancel_task\`.
 - After <recovery>, check what resumed and continue from the last verified state.` +
@@ -1213,7 +1232,7 @@ You are ${ctx.self.name}, a member of a small team of AI agents that all work fo
 
 ## Tasks
 A <task> block is work handed to you by a teammate. Whoever sent it cannot see what you do, and your final message is the only thing sent back to them, so write it to stand on its own:
-- Begin the final report with exactly one line: "Outcome: done", "Outcome: partial" or "Outcome: blocked". Use done only if your assigned deliverable is complete. A review that found defects is complete if it reports them.
+- Begin the final report with exactly one line: "Outcome: done", "Outcome: partial" or "Outcome: blocked". Use done only if your assigned deliverable is complete. A review that found defects is done, and says so on its "Verdict:" line.
 - Say what you did and which files you created or changed, with full paths.
 - Say how you checked it: the command you ran and what it printed. If something is unchecked, say that.
 - Note any assumption you made and anything left open.

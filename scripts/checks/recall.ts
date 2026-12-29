@@ -167,9 +167,22 @@ export default async function checks(c: Ctx): Promise<void> {
       passedRun && ev.uncertain.some(u => /review named a gap/.test(u.what)) && pn?.trust === 'inferred' && !pn.source?.proof && pn.status === 'waiting',
       JSON.stringify([ev.uncertain, pn?.trust, pn?.status]))
 
-    // A separate clean trace fixture, run through the same proof and activation logic.
+    // A completed review can reject the work even when a separate test passed.
     const evidence = h.evidence
     try {
+      for (const named of [true, false]) {
+        const title = named ? 'Rejected output' : 'Legacy review without approval'
+        h.evidence = async () => evidenceOf([
+          { t: 'tool', ts: 1, agent: lead.id, id: 'green', name: 'Bash', input: 'npm test', command: 'npm test', ok: true, run: { what: 'Tests', passed: true, summary: '87 passed' } },
+          { t: 'task', ts: 2, id: 't-review', from: lead.id, to: 'critic', title: 'Review the export', status: 'done',
+            result: 'Outcome: done\n' + (named ? 'Verdict: needs changes\n' : '') + 'Reject this cut. Do not publish.',
+            review: named ? { of: ['t-export'], independent: true, verdict: 'needs changes' } : undefined },
+        ], 0, 3)
+        await h.reviewer.apply(proven, [{ label: 'r3', item: answer, accountId: lead.id }], [{ action: 'add', kind: 'lesson', title, body: title + ' requires another edit.', scope: 'project', quote: sentence, row: 'r3' }])
+        const held = notes.find(n => n.title === title)
+        check(title + ' cannot supply proof for an automatic note', held?.trust === 'inferred' && !held.source?.proof && held.status === 'waiting', JSON.stringify(held))
+      }
+      // An independent clean trace should still activate a supported note.
       h.evidence = async () => evidenceOf([
         { t: 'tool', ts: 1, agent: lead.id, id: 'check', name: 'Bash', input: 'npm test', command: 'npm test', ok: true, run: { what: 'Tests', passed: true, summary: '87 passed' } },
       ], 0, 2)

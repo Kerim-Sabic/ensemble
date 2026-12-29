@@ -86,6 +86,21 @@ function runMark(r: { ok: boolean; verdict?: RunState }): { tone: 'ok' | 'bad' |
   return r.ok ? { tone: 'ok', note: '' } : { tone: 'bad', note: 'failed' }
 }
 
+/**
+ * How a review is marked. A tick only for an approval that stands, or a goal a fresh checker found
+ * met; that a review finished earns none. A cross for changes asked for, a question mark for a
+ * review that settled nothing (no verdict, not independent, the work changed since), a dash for a
+ * report that was never handed out as a review, a dot for a goal's round that was not there yet.
+ * The words beside the mark say the same, so it is never told by colour or shape alone.
+ */
+function reviewMark(r: Evidence['reviewed'][number]): { icon: React.ReactNode; mark: string; words: string } {
+  if (r.ok) return { icon: <Check className="size-3" strokeWidth={2.6} />, mark: 'text-ok', words: 'text-ok' }
+  if (r.unnamed) return { icon: <Minus className="size-3" strokeWidth={2.6} />, mark: 'text-ink-4', words: 'text-ink-2' }
+  if (r.standing === 'needs changes') return { icon: <X className="size-3" strokeWidth={2.6} />, mark: r.earlier ? 'text-ink-4' : 'text-bad', words: r.earlier ? 'text-ink-2' : 'text-bad' }
+  if (r.standing) return { icon: <CircleHelp className="size-3" strokeWidth={2.2} />, mark: r.earlier ? 'text-ink-4' : 'text-warn', words: r.earlier ? 'text-ink-2' : 'text-warn' }
+  return { icon: <CircleDot className="size-3" strokeWidth={2.2} />, mark: r.earlier ? 'text-ink-4' : 'text-warn', words: 'text-ink-3' }
+}
+
 /** The colour of a fact: what went wrong, what is open, what was seen to pass. What was only done has none. */
 export const FACT_TONE: Record<Fact['tone'], string | undefined> = { bad: 'font-medium text-bad', warn: 'font-medium text-warn', ok: 'text-ok', plain: undefined }
 
@@ -176,18 +191,33 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
         ))}
       </Section>
       <Section icon={<UserCheck className="size-3.5" strokeWidth={1.9} />} title="Reviewed" count={(ev.reviewed || []).length}>
-        {(ev.reviewed || []).map((r, i) => (
-          <div key={`${r.ts}:${i}`} className={cn('flex items-baseline gap-2 px-1 py-0.5', r.earlier && 'opacity-70')}>
-            <span className={cn('flex size-3 shrink-0 translate-y-[1px] items-center justify-center', r.ok ? 'text-ok' : r.earlier ? 'text-ink-4' : 'text-warn')}>{r.ok ? <Check className="size-3" strokeWidth={2.6} /> : <CircleDot className="size-3" strokeWidth={2.2} />}</span>
-            <span className="min-w-0">
-              <span className="text-ink">
-                {r.by}
-                <span className="text-ink-3"> · {r.what}{r.earlier ? ' · earlier round' : ''}</span>
+        {(ev.reviewed || []).map((r, i) => {
+          const m = reviewMark(r)
+          return (
+            <div key={`${r.ts}:${i}`} className={cn('flex items-baseline gap-2 px-1 py-0.5', (r.earlier || r.unnamed) && 'opacity-70')}>
+              <span className={cn('flex size-3 shrink-0 translate-y-[1px] items-center justify-center', m.mark)}>{m.icon}</span>
+              <span className="min-w-0">
+                <span className="text-ink">
+                  {r.by}
+                  <span className="text-ink-3"> · {r.what}{r.earlier ? ' · earlier round' : ''}</span>
+                </span>
+                {r.standing ? (
+                  <>
+                    {/* Where it stands, in words: the mark beside it never says it alone. */}
+                    <span className="block text-[11.5px] leading-snug">
+                      <span className={cn('font-medium', m.words)}>{r.label || r.verdict}</span>
+                      {r.scope && <span className="text-ink-3"> · of {r.scope}</span>}
+                    </span>
+                    {r.why && <span className="block text-[11.5px] leading-snug text-ink-3">{r.why}</span>}
+                    {r.findings && <span className="selectable block whitespace-pre-line text-[11.5px] leading-snug text-ink-3 [overflow-wrap:anywhere]">{r.findings}</span>}
+                  </>
+                ) : (
+                  <span className="selectable block text-[11.5px] leading-snug text-ink-3">{r.verdict}</span>
+                )}
               </span>
-              <span className="selectable block text-[11.5px] leading-snug text-ink-3">{r.verdict}</span>
-            </span>
-          </div>
-        ))}
+            </div>
+          )
+        })}
       </Section>
       <Section icon={<CircleHelp className="size-3.5" strokeWidth={1.9} />} title="Not verified" count={ev.uncertain.length} tone="warn">
         {ev.uncertain.map((u, i) => (
