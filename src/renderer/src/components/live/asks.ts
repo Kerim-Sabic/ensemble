@@ -22,6 +22,11 @@ export interface Ask {
 
 const waits = (it: Item | undefined): it is Asked => !!it && (it.kind === 'permission' || it.kind === 'question' || it.kind === 'signin') && it.status === 'pending'
 
+export function pendingAsk(items: readonly Item[] | undefined, id: string | undefined): Asked | undefined {
+  const item = id ? items?.findLast((i) => i.id === id) : undefined
+  return waits(item) ? item : undefined
+}
+
 /** The one that has waited longest in this chat, the lead first among equals. */
 export function useAsk(chatId: string | null | undefined): Ask | undefined {
   // As one string, so streaming text elsewhere draws nothing again.
@@ -32,8 +37,8 @@ export function useAsk(chatId: string | null | undefined): Ask | undefined {
     let n = 0
     for (const st of Object.values(s.agents)) {
       if (st.chatId !== chatId || st.phase !== 'waiting' || !st.pendingItemId) continue
-      const it = s.items[agentKey(chatId, st.accountId)]?.findLast((i) => i.id === st.pendingItemId)
-      if (!waits(it)) continue
+      const it = pendingAsk(s.items[agentKey(chatId, st.accountId)], st.pendingItemId)
+      if (!it) continue
       n++
       const rank = it.ts - (st.accountId === lead ? 1 : 0)
       if (!best || rank < best.rank) best = { who: st.accountId, id: it.id, rank }

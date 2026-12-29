@@ -82,7 +82,7 @@ A new chat opens on one sentence that says what matters most right now, with one
 - **Next steps:** ideas for the folder you picked, such as a check that still fails, a plan with steps left or changes not saved to Git. They come from facts on your computer. A step opens a chat or puts words in the message box, and you decide whether to send them.
 - **Finished lately:** what came of recent chats, with new replies marked and a picture when there is one.
 
-One number counts what needs you. It is the same wherever you see it, and the **Inbox** lists everything it counts. A reply you have not read is not counted.
+The **Inbox** lists what the start page counts across chats. An unread reply does not add to that count.
 
 If you have no chats yet, the page offers **Three good ways to start**: get shown around, find what is unfinished, or get a second opinion. Each fills the message box with a request that changes nothing in your folder.
 
@@ -204,6 +204,8 @@ When a chat runs Go crazy with a goal, the chat shows it as a brain. The lead si
 <sub>These two pictures were filled with made-up agents and tasks to show the view at a larger scale.</sub>
 
 ## Watch it work
+
+In the right sidebar, **Work → Needs you** lists questions, approvals, sign-ins and changes you can review in this chat. Select a row to answer or review it. Open **Did not finish** to read reports from failed or interrupted attempts. Long histories open six entries at a time.
 
 On a wide window your chat stays on the left and the work opens on the right. **Live** opens once when work starts. When the work ends, the [**Result**](#change-the-result-by-pointing) takes its place, or after research the [**Sources**](#check-the-sources). While the team works, the view does not change by itself again, and it never takes away a view you picked.
 

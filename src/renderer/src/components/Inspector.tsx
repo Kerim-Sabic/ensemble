@@ -23,8 +23,8 @@ import { GroupRow, usePhases } from './ultra/Team'
 import { began, Done, rendered } from '@/lib/perf'
 import { useLazyStore } from '@/lib/lazy'
 import { askWords } from '@/lib/stage'
-import { askLine } from './live/asks'
-import { awaitsReview, finishedOpen, needLine, seenKey, workLine, workOf, type AgentNow, type Need } from './activity'
+import { askLine, goToAsk, pendingAsk } from './live/asks'
+import { awaitsReview, entryLine, finishedOpen, seenKey, workLine, workOf, WORK_PREVIEW, type AgentNow, type WorkEntry } from './activity'
 import { deliverables, type Deliverable } from './deliverables'
 import { DeliverablesList } from './DeliverablesList'
 
@@ -36,7 +36,7 @@ function Section({ title, right, children, startOpen = true }: { title: ReactNod
   return (
     <section className="border-b border-line last:border-b-0">
       <div className="flex h-10 items-center gap-1 pr-2.5 pl-2">
-        <button onClick={() => setOpen((o) => !o)} className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-[7px] px-1.5 text-left text-[12px] font-medium text-ink-2 hover:text-ink">
+        <button aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-[7px] px-1.5 text-left text-[12px] font-medium text-ink-2 hover:text-ink">
           <ChevronRight className={cn('size-3.5 shrink-0 text-ink-4 transition-transform duration-200', open && 'rotate-90')} />
           <span className="truncate">{title}</span>
         </button>
@@ -118,6 +118,7 @@ const TeamRow = memo(function TeamRow({ chatId, account, lead, focused, nested }
   const busy = isBusy(st)
   const elapsed = useElapsed(busy ? st?.turnStartedAt : undefined)
   const waiting = st?.phase === 'waiting'
+  const asked = useStore((s) => waiting ? pendingAsk(s.items[agentKey(chatId, account.id)], st.pendingItemId) : undefined)
   return (
     <button
       onClick={() => setFocus(account.id)}
@@ -126,7 +127,7 @@ const TeamRow = memo(function TeamRow({ chatId, account, lead, focused, nested }
     >
       {/* A sub-agent is set in a little, under whoever started it. */}
       {account.spawned && !nested && <span className={cn('shrink-0 border-b border-l border-line-2', account.spawned.depth > 1 ? 'ml-3.5 h-3 w-2.5' : 'ml-0.5 h-3 w-1.5', '-mt-2 rounded-bl-[5px]')} />}
-      <Orb account={account} size={account.spawned ? 17 : 20} phase={st?.phase} off={out} />
+      <Orb account={account} size={account.spawned ? 17 : 20} phase={waiting && !asked ? undefined : st?.phase} off={out} />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-1.5">
           <span className={cn('text-[12.5px] font-medium', account.spawned ? 'shrink-0' : 'truncate')}>{account.name}</span>
@@ -136,10 +137,12 @@ const TeamRow = memo(function TeamRow({ chatId, account, lead, focused, nested }
         <span className={cn('block text-[11.5px] leading-[15px]', waiting ? 'break-words' : 'truncate')}>
           {out ? (
             <span className="text-warn">Signed out</span>
-          ) : waiting ? (
+          ) : asked ? (
             <span className="flex items-start gap-1 font-medium text-warn">
-              <ShieldQuestion className="mt-0.5 size-3 shrink-0" /> <span className="min-w-0">{st?.activity || 'Needs your OK'}</span>
+              <ShieldQuestion className="mt-0.5 size-3 shrink-0" /> <span className="min-w-0">{st?.activity || askLine(asked)}</span>
             </span>
+          ) : waiting ? (
+            <span className="text-ink-3">Waiting</span>
           ) : busy ? (
             <ActivityLabel state={st} />
           ) : dry ? (
@@ -488,7 +491,7 @@ const TaskLine = memo(function TaskLine({ task, fresh }: { task: Task; fresh?: b
   )
 })
 
-const NEED_ICON: Record<Need['kind'], { icon: typeof CircleAlert; tone: string }> = {
+const ENTRY_ICON: Record<WorkEntry['kind'], { icon: typeof CircleAlert; tone: string }> = {
   approval: { icon: ShieldQuestion, tone: 'text-warn' },
   failed: { icon: CircleAlert, tone: 'text-bad' },
   interrupted: { icon: Pause, tone: 'text-warn' },
@@ -496,24 +499,26 @@ const NEED_ICON: Record<Need['kind'], { icon: typeof CircleAlert; tone: string }
   review: { icon: GitMerge, tone: 'text-link' },
 }
 
-/** One thing that waits for the person: it opens where they can act on it. */
-const NeedRow = memo(function NeedRow({ chatId, need }: { chatId: string; need: Need }) {
-  const who = useStore((s) => s.members[need.accountId])
-  const setModal = useStore((s) => s.setModal)
-  const setFocus = useStore((s) => s.setFocus)
-  const { icon: Icon, tone } = NEED_ICON[need.kind]
+/** Requests open at the decision. Historical entries open their report or conversation. */
+const EntryRow = memo(function EntryRow({ chatId, entry }: { chatId: string; entry: WorkEntry }) {
+  const { accountId, task, kind } = entry
+  const who = useStore((s) => s.members[accountId])
+  const { icon: Icon, tone } = ENTRY_ICON[kind]
   const name = who?.name || 'A teammate'
-  // What it asks, to say it as the status line does: an approval, a question or a sign-in, and the thing itself.
   const asked = useStore((s) => {
-    if (need.kind !== 'approval') return undefined
-    const key = agentKey(chatId, need.accountId)
-    const id = s.agents[key]?.pendingItemId
-    const it = id ? s.items[key]?.findLast((i) => i.id === id) : undefined
-    return it?.kind === 'permission' || it?.kind === 'question' || it?.kind === 'signin' ? it : undefined
+    if (kind !== 'approval') return undefined
+    const key = agentKey(chatId, accountId)
+    return pendingAsk(s.items[key], s.agents[key]?.pendingItemId)
   })
-  const title = need.task ? need.task.title : need.kind === 'approval' ? askWords(name, asked?.kind ?? 'permission') : name
-  // An approval or a stopped agent is answered in its own transcript; a task opens in full.
-  const open = (): void => (need.task ? setModal({ kind: 'task', taskId: need.task.id }) : setFocus(need.accountId))
+  if (kind === 'approval' && !asked) return null
+  const title = task?.title || (asked ? askWords(name, asked.kind) : name)
+  const open = (): void => {
+    const s = useStore.getState()
+    if (asked) return goToAsk(chatId, { accountId, item: asked })
+    if (task) return s.setModal(kind === 'review' ? { kind: 'review', chatId, taskId: task.id } : { kind: 'task', taskId: task.id })
+    s.setFocus(accountId)
+    s.showChat()
+  }
   return (
     <button onClick={open} style={accentVars(who?.accent)} className="flex w-full items-start gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-hover">
       <span className="flex size-4 shrink-0 items-center justify-center pt-0.5">
@@ -521,7 +526,7 @@ const NeedRow = memo(function NeedRow({ chatId, need }: { chatId: string; need: 
       </span>
       <span className="min-w-0 flex-1">
         <span className="block break-words text-[12.5px] font-medium text-ink">{title}</span>
-        <span className="block break-words text-[11.5px] leading-snug text-ink-3">{asked ? askLine(asked) : needLine(need, name)}</span>
+        <span className="block break-words text-[11.5px] leading-snug text-ink-3">{asked ? askLine(asked) : entryLine(entry, name)}</span>
       </span>
       <span className="flex pt-0.5">
         <Orb account={who} size={14} />
@@ -537,23 +542,51 @@ const Heading = ({ children, count, tone }: { children: ReactNode; count: number
   </h4>
 )
 
-/**
- * The chat's work as someone coming back wants it: what needs them (approvals, unfinished or stopped
- * work, reviews), what is under way, and what finished, folded while something else is going on, with
- * what finished while they were away marked. All from the real tasks and agents; nothing estimated.
- */
+/** Both histories are cheap when closed, even in chats with hundreds of attempts. */
+function WorkHistory({ title, count, detail, fresh, startOpen = false, children }: {
+  title: string; count: number; detail?: string; fresh?: number; startOpen?: boolean; children: (limit: number) => ReactNode
+}) {
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const [limit, setLimit] = useState(WORK_PREVIEW)
+  const open = chosen ?? startOpen
+  return (
+    <section aria-label={title}>
+      <button
+        aria-expanded={open}
+        onClick={() => { setChosen(!open); setLimit(WORK_PREVIEW) }}
+        className="flex w-full items-center gap-1 rounded-[8px] px-2 py-1.5 text-left text-[11.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink"
+      >
+        <ChevronRight className={cn('size-3.5 shrink-0 text-ink-4 transition-transform duration-200', open && 'rotate-90')} />
+        <span className="flex-1">{title}</span>
+        {!!fresh && <span title="Finished while you were away" className="text-[var(--action)]">{fresh} new</span>}
+        <span className="tabular ml-1.5">{detail || count}</span>
+      </button>
+      {open && (
+        <div className="space-y-px">
+          {children(limit)}
+          {count > limit && (
+            <button onClick={() => setLimit((n) => n + WORK_PREVIEW)} className="ml-2 py-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
+              Show {Math.min(count - limit, WORK_PREVIEW)} more · {count - limit} left
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
 function TasksSection({ chatId }: { chatId: string }) {
   const tasks = useLazyStore((s) => s.tasks[chatId] ?? NO_TASKS, chatId)
   const team = useTeam()
   // The agents that wait for the person or stopped, as one string: other changes do not redraw this.
   const agentSig = useLazyStore(
-    (s) =>
-      JSON.stringify(team.flatMap((a) => {
-          const st = s.agents[agentKey(chatId, a.id)]
-          return st?.phase === 'waiting' || st?.phase === 'error'
-            ? [{ accountId: a.id, phase: st.phase, activity: st.activity, taskId: st.taskId }]
-            : []
-        })),
+    (s) => JSON.stringify(team.flatMap((a) => {
+      const key = agentKey(chatId, a.id)
+      const st = s.agents[key]
+      if (st?.phase !== 'waiting' && st?.phase !== 'error') return []
+      const pendingItemId = st.phase === 'waiting' ? pendingAsk(s.items[key], st.pendingItemId)?.id : undefined
+      return [{ accountId: a.id, phase: st.phase, activity: st.activity, pendingItemId }]
+    })),
     `${chatId}|${team.map((a) => a.id).join()}`,
   )
   // "While you were away": from the last time this chat's panel was looked at to now; stamped again on leaving.
@@ -571,20 +604,14 @@ function TasksSection({ chatId }: { chatId: string }) {
     return workOf(tasks, agents, away)
   }, [tasks, agentSig, away])
   const [allActive, setAllActive] = useState(false)
-  const [allDone, setAllDone] = useState(false)
-  const [doneOpen, setDoneOpen] = useState<boolean | null>(null)
-  if (!work.total && !work.needs.length) return null
-  const showDone = doneOpen ?? finishedOpen(work)
-  const active = allActive ? work.active : work.active.slice(0, 6)
-  const finished = allDone ? work.finished : work.finished.slice(0, 6)
-  const issues = work.needs.filter((n) => n.kind === 'failed' || n.kind === 'interrupted').length
+  if (!work.total && !work.needs.length && !work.stopped.length) return null
+  const active = allActive ? work.active : work.active.slice(0, WORK_PREVIEW)
   return (
     <Section title="Work" right={<span className="tabular truncate pr-1 text-[11.5px] text-ink-2">{workLine(work)}</span>}>
       {work.total > 0 && (
         <div className="mb-1 flex h-1 overflow-hidden rounded-full bg-active" aria-hidden>
           <span className="bg-ok" style={{ width: `${(100 * work.done) / work.total}%` }} />
           <span className="bg-link" style={{ width: `${(100 * work.active.length) / work.total}%` }} />
-          <span className="bg-bad" style={{ width: `${(100 * issues) / work.total}%` }} />
         </div>
       )}
       <div className="-mx-2">
@@ -595,7 +622,7 @@ function TasksSection({ chatId }: { chatId: string }) {
             </Heading>
             <div className="space-y-px">
               {work.needs.map((n) => (
-                <NeedRow key={`${n.kind}:${n.task?.id || n.accountId}`} chatId={chatId} need={n} />
+                <EntryRow key={`${n.kind}:${n.task?.id || n.accountId}`} chatId={chatId} entry={n} />
               ))}
             </div>
           </section>
@@ -608,43 +635,27 @@ function TasksSection({ chatId }: { chatId: string }) {
                 <TaskLine key={t.id} task={t} />
               ))}
             </div>
-            {work.active.length > 6 && (
+            {work.active.length > WORK_PREVIEW && (
               <button onClick={() => setAllActive((a) => !a)} className="ml-2 py-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
                 {allActive ? 'Show fewer' : `Show all ${work.active.length}`}
               </button>
             )}
           </section>
         )}
+        {work.stopped.length > 0 && (
+          <WorkHistory title="Did not finish" count={work.stopped.length}>
+            {(limit) => work.stopped.slice(0, limit).map((n) => (
+              <EntryRow key={`${n.kind}:${n.task?.id || n.accountId}`} chatId={chatId} entry={n} />
+            ))}
+          </WorkHistory>
+        )}
         {work.finished.length > 0 && (
-          <section aria-label="Finished">
-            <button
-              aria-expanded={showDone}
-              onClick={() => setDoneOpen(!showDone)}
-              className="flex w-full items-center gap-1 rounded-[8px] px-2 pt-2 pb-0.5 text-left text-[10.5px] font-medium tracking-[0.04em] text-ink-4 uppercase hover:text-ink-2"
-            >
-              <ChevronRight className={cn('size-3 shrink-0 transition-transform duration-200', showDone && 'rotate-90')} />
-              <span className="flex-1">Finished</span>
-              {work.fresh.size > 0 && <span className="tracking-normal text-[var(--action)] normal-case">{work.fresh.size} while you were away</span>}
-              <span className="tabular ml-1.5 tracking-normal">
-                {work.done}
-                {work.cancelled > 0 && ` + ${work.cancelled} cancelled`}
-              </span>
-            </button>
-            {showDone && (
-              <>
-                <div className="space-y-px">
-                  {finished.map((t) => (
-                    <TaskLine key={t.id} task={t} fresh={work.fresh.has(t.id)} />
-                  ))}
-                </div>
-                {work.finished.length > 6 && (
-                  <button onClick={() => setAllDone((a) => !a)} className="ml-2 py-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
-                    {allDone ? 'Show fewer' : `Show all ${work.finished.length}`}
-                  </button>
-                )}
-              </>
-            )}
-          </section>
+          <WorkHistory title="Finished" count={work.finished.length} fresh={work.fresh.size} startOpen={finishedOpen(work)}
+            detail={work.cancelled ? `${work.done} + ${work.cancelled} cancelled` : undefined}>
+            {(limit) => work.finished.slice(0, limit).map((t) => (
+              <TaskLine key={t.id} task={t} fresh={work.fresh.has(t.id)} />
+            ))}
+          </WorkHistory>
         )}
       </div>
     </Section>
