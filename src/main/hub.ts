@@ -6789,7 +6789,7 @@ ${task.brief}`.slice(0, 3000)
 
   private beginTurn(session: AgentSession, pending: Pending): false | void {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
-    if (pending.kind === 'task' && (!task || task.to !== session.account.id || task.status !== 'queued')) return false
+    if (pending.kind === 'task' && pending.taskId && (!task || task.to !== session.account.id || task.status !== 'queued')) return false
     if (task?.handoff && (task.to !== session.account.id || (task.status !== 'queued' && !(task.status === 'running' && task.holding)))) return false
     if (session.account.spawned?.parallel && !task?.parallel) return false
     if (task?.parallel && (!this.parallelOwnerReady(task,session.account) || !verifiedCheckout(task))) {
