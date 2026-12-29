@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Eye, Film, Headphones, Pause, Play, Shuffle } from 'lucide-react'
 import { RevisionCheck } from './RevisionCheck'
+import { ExampleKeeper } from './ExampleKeeper'
+import { ExampleLibrary } from './ExampleLibrary'
+import { wonOn, type CreativeExample } from './examples'
 import { VIDEO_EXT } from '@shared/tools'
 import { filmCriteria } from '@shared/film-scan'
 import { api, baseName, cn } from '@/lib/util'
@@ -119,6 +122,7 @@ export function CompareRoom({ chatId, onContinue }: { chatId: string; onContinue
             })}
           </div>
         )}
+        <ExampleLibrary chatId={chatId} />
       </div>
     </div>
   )
@@ -131,6 +135,8 @@ function Judging({ chatId, c, apply, onContinue, onNew }: { chatId: string; c: C
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [listen, setListen] = useState<Side>('A')
+  // An example in use that the choice made here is to replace, picked from the examples offered below.
+  const [replacing, setReplacing] = useState<CreativeExample | null>(null)
   const quiet = useRef(false)
   const length = Math.max(dur.A, dur.B)
   // The longer cut owns the timeline even if the listener chose the shorter one.
@@ -290,7 +296,20 @@ function Judging({ chatId, c, apply, onContinue, onNew }: { chatId: string; c: C
           }} />
         </div>
         {ready && Math.abs(dur.A - dur.B) > 0.25 && <p className="mx-5 mb-4 text-xs text-ink-3">The cuts differ in length ({timecode(dur.A)} and {timecode(dur.B)}). The shorter one waits at its end.</p>}
-        {c.revealed && c.preferred && <RevisionCheck chatId={chatId} chosen={pathOf(c, c.preferred)} other={pathOf(c, c.preferred === 'A' ? 'B' : 'A')} reason={c.reasons} />}
+        {c.revealed && c.preferred && (
+          <>
+            <RevisionCheck
+              chatId={chatId}
+              chosen={pathOf(c, c.preferred)}
+              other={pathOf(c, c.preferred === 'A' ? 'B' : 'A')}
+              reason={c.reasons}
+              criteria={wonOn(c.criteria, c.preferred)}
+              comparisonId={c.id}
+              onReplace={setReplacing}
+            />
+            <ExampleKeeper chatId={chatId} c={c} at={t} dur={dur} replacing={replacing} onReplacing={setReplacing} />
+          </>
+        )}
       </div>
       <section aria-label="Judge the cuts" className="flex min-w-0 flex-col border-line bg-raised min-[840px]:max-h-[calc(86vh-68px)] min-[840px]:border-l">
         <div className="flex items-center justify-between px-4 pt-4">
