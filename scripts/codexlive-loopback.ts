@@ -3,6 +3,7 @@
 //
 //   pnpm codexlive:loopback            everything
 //   pnpm codexlive:loopback steer stop only the parts named
+//   pnpm codexlive:loopback recents    optionally set ENSEMBLE_TEST_DESKTOP_CODEX to a second Codex binary
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -678,6 +679,88 @@ writable_roots = [${q(path.join(at, 'wide'))}]
     pass('A command the agent left running ends with its reply, as before.')
   },
 
+  async recents() {
+    // Use a completely separate history with one ordinary interactive conversation as a positive control.
+    // All prompts go to the same local fixture, even when we read back with a second version of Codex.
+    const home = path.join(root, 'recents')
+    fs.mkdirSync(home)
+    fs.copyFileSync(path.join(root, 'config.toml'), path.join(home, 'config.toml'))
+    const wireFor = async (exe: string, completed = (): void => {}): Promise<CodexWire> => {
+      const wire = new CodexWire(exe, home, {
+        note: (method) => { if (method === 'turn/completed') completed() },
+        ask: async () => { throw new Error('Unexpected request') },
+        gone: () => {},
+      })
+      await wire.call('initialize', { clientInfo: { name: 'ensemble', version: '1.0.0' }, capabilities: { experimentalApi: true } }, 10_000)
+      wire.notify('initialized')
+      return wire
+    }
+    type Row = { id: string; source: string; threadSource?: string; attachedToThreadId?: string }
+    let done = false
+    const ordinary = await wireFor(binary, () => { done = true })
+    const { thread: control } = await ordinary.call<{ thread: Row }>('thread/start', { cwd: work, model: MODEL, sandbox: 'read-only', approvalPolicy: 'never' }, 15_000)
+    await ordinary.call('turn/start', { threadId: control.id, input: [{ type: 'text', text: 'Personal control [[plain]]', text_elements: [] }] }, 15_000)
+    await until('ordinary conversation', () => done)
+    // Ask for the same unarchived interactive sources as Recents.
+    const onlyPersonal = async (reader: CodexWire, useStateDbOnly: boolean): Promise<void> => {
+      const { data } = await reader.call<{ data: Row[] }>('thread/list', {
+        limit: 100, sortKey: 'updated_at', sourceKinds: [], modelProviders: [], archived: false, useStateDbOnly,
+      }, 10_000)
+      assert.deepEqual(data.map((t) => t.id), [control.id])
+    }
+
+    const say = async (kind: Kind, text: string, resumeId?: string): Promise<string> => {
+      const agent = new Agent(kind, { configDir: home, briefing: 'Ensemble fixture', resumeId })
+      try {
+        assert.equal((await agent.turn(text + ' [[plain]]')).status, 'done')
+        assert.ok(agent.session)
+        if (resumeId) assert.equal(agent.session, resumeId)
+        else await onlyPersonal(ordinary, true)
+        return agent.session
+      } finally {
+        agent.rt.dispose()
+        if (agent.of('session').length) await CodexLiveGone(agent.session)
+      }
+    }
+    const [first, second, exec] = await Promise.all([
+      say('new', 'Agent first'), say('new', 'Separate task'), say('old', 'Media first'),
+    ]).finally(() => ordinary.close())
+    pass('The personal conversation remains the only recent entry as three agents run concurrently.')
+    const side = new Agent('new', { configDir: home, resumeId: first, forkSession: true, permission: 'ask', side: { tools: new Set(), web: false } })
+    try {
+      assert.equal((await side.turn('Side question [[plain]]')).status, 'done')
+      assert.ok(users(carrying('Side question')!).join('\n').includes('Agent first'))
+    } finally {
+      side.rt.dispose()
+    }
+    await say('old', 'Agent via SDK', first)
+    await say('new', 'Agent reopened', first)
+    await say('new', 'Media reopened', exec)
+    const previous = users(carrying('Agent reopened')!).join('\n')
+    assert.ok(previous.includes('Agent first') && previous.includes('Agent via SDK') && !previous.includes('Separate task') && !previous.includes('Side question'))
+    assert.ok(users(carrying('Media reopened')!).join('\n').includes('Media first'))
+    pass('Separate agents keep their own history across live, SDK and live again. A side question reads its parent without changing it.')
+    for (const exe of [binary, process.env.ENSEMBLE_TEST_DESKTOP_CODEX]) {
+      if (!exe) continue
+      const reader = await wireFor(exe)
+      try {
+        const read = async (threadId: string): Promise<Row> =>
+          (await reader.call<{ thread: Row }>('thread/read', { threadId }, 10_000)).thread
+        const a = await read(first)
+        const b = await read(second)
+        assert.ok(a.attachedToThreadId && b.attachedToThreadId && a.attachedToThreadId !== b.attachedToThreadId)
+        const media = await read(exec)
+        assert.equal(media.source, 'exec')
+        for (const row of [a, b, media]) assert.equal(row.threadSource, 'chatgpt_hidden')
+        await onlyPersonal(reader, true)
+        await onlyPersonal(reader, false)
+        pass(`${exe === binary ? 'Bundled' : 'Desktop'} Codex after restart lists only the personal control. Both agents, their owners and the SDK chat stay out of Recents.`)
+      } finally {
+        await reader.close()
+      }
+    }
+  },
+
   async resume() {
     const o = new Agent('old')
     await o.turn('FIRST words [[plain]]')
@@ -826,8 +909,8 @@ process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n'
       // The last ones carry a conversation on, as a chat opened again does.
       const a = new Agent('new', { cwd, briefing: 'You are a fixture.', ...(i > 2 ? { resumeId: id, briefed: true } : {}) })
       a.rt.prepare!()
-      const live = a.rt as unknown as { openId: string | null }
-      await until('the program to be ready', () => !!live.openId)
+      const live = a.rt as unknown as { openId: string | null; pending: unknown }
+      await until('the program to be ready', () => !!(live.openId || live.pending))
       await pause(150)
       assert.equal(a.events.length, 0, 'nothing is said before a message goes')
       const at = a.send(`ahead-${i} [[plain]]`)
@@ -843,7 +926,7 @@ process.stdin.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\\n'
     const asked = requests.length
     const never = new Agent('new', { cwd })
     never.rt.prepare!()
-    await until('the unused program to be ready', () => !!(never.rt as unknown as { openId: string | null }).openId)
+    await until('the unused program to be ready', () => !!(never.rt as unknown as { pending: unknown }).pending)
     never.rt.dispose()
     await pause(300)
     assert.equal(saved(), before, 'an unused program leaves no conversation on disk')
@@ -943,7 +1026,7 @@ try {
   if (!wanted.length || wanted.includes('timing')) await within('timing', timing())
   if (!wanted.length || wanted.includes('mid')) await within('mid', timingMid())
   // Parts that share a file, or change how programs start, go one after another; the rest side by side.
-  const alone = ['rows', 'stop', 'killed', 'fallback']
+  const alone = ['rows', 'stop', 'killed', 'fallback', 'recents']
   const run = async (name: string): Promise<void> => {
     try {
       await within(name, parts[name]())

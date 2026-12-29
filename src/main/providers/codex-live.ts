@@ -127,6 +127,8 @@ export class CodexLiveRuntime implements AgentRuntime {
   private threadId: string | null
   /** The conversation the running program has open. */
   private openId: string | null = null
+  /** A fresh conversation is only persisted on Send. Its empty owner never receives a turn. */
+  private pending: { owner: string; params: Record<string, unknown>; opening?: Promise<void> } | null = null
   /** The conversation has been spoken in, so a briefing given now replaces an earlier one. */
   private spoken: boolean
   private wire: CodexWire | null = null
@@ -190,6 +192,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   private leave(wire: CodexWire): void {
     const id = this.openId
     this.openId = null
+    this.pending = null
     const gone = wire.close()
     if (!id) return
     const all = CodexLiveRuntime.leaving
@@ -214,7 +217,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   private ready(): Promise<void> {
     const shape = this.wanted()
     if (this.starting?.shape === shape) return this.starting.done
-    if (this.wire && !this.wire.dead && this.openId && this.shape === shape) return Promise.resolve()
+    if (this.wire && !this.wire.dead && (this.openId || this.pending) && this.shape === shape) return Promise.resolve()
     const start = { shape, done: Promise.resolve() }
     this.starting = start
     start.done = this.start(start)
@@ -267,7 +270,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const t = threadOptions(o, this.level)
     const writes = t.sandboxMode === 'workspace-write'
     const [read, held] = await Promise.all([
-      !this.threadId && !t.additionalDirectories?.length && !writes && !o.side ? undefined : wire.call<{ config?: OwnConfig }>('config/read', { includeLayers: false, cwd: o.cwd }, CodexLiveRuntime.openMs),
+      wire.call<{ config?: OwnConfig }>('config/read', { includeLayers: false, cwd: o.cwd }, CodexLiveRuntime.openMs),
       writes && process.platform === 'win32' ? wire.call<{ status?: string }>('windowsSandbox/readiness', undefined, CodexLiveRuntime.openMs) : undefined,
     ])
     const own = read?.config
@@ -280,12 +283,13 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.access = t.sandboxMode === 'danger-full-access' ? { type: 'dangerFullAccess' }
       : !writes || (held && !/^(?:ready|updateRequired)$/.test(held.status || '')) ? { type: 'readOnly', networkAccess: false }
       : { type: 'workspaceWrite', writableRoots: writable, networkAccess: t.networkAccessEnabled === true, excludeTmpdirEnvVar: !!set?.exclude_tmpdir_env_var, excludeSlashTmp: !!set?.exclude_slash_tmp }
+    const disabled = Object.fromEntries(Object.keys(own?.mcp_servers || {}).map((name) => [name, { enabled: false }]))
     const config = {
       ...codexConfig({ ...codexSocialBlocks(o), ...codexServers(o) }),
       web_search: o.side && !o.side.web ? 'disabled' : t.webSearchMode,
       // This program runs a tool of an outside service without asking, and cannot tell reading from writing: a question on
       // the side gets none of them.
-      ...(o.side ? { mcp_servers: { ...Object.fromEntries(Object.keys(own?.mcp_servers || {}).map((name) => [name, { enabled: false }])), ...codexServers({ toolsUrl: o.toolsUrl }) }, apps: { _default: { enabled: false } } } : {}),
+      ...(o.side ? { mcp_servers: { ...disabled, ...codexServers({ toolsUrl: o.toolsUrl }) }, apps: { _default: { enabled: false } } } : {}),
       sandbox_workspace_write: { network_access: t.networkAccessEnabled === true, ...(t.additionalDirectories?.length ? { writable_roots: writable } : {}) },
     } as Record<string, unknown>
     // A conversation remembers the model, effort and speed it last ran with. An agent runs what it is set to now, so
@@ -298,12 +302,51 @@ export class CodexLiveRuntime implements AgentRuntime {
       ...(model ? { model } : {}),
       serviceTier: o.speed || own?.service_tier || (this.threadId ? null : undefined),
     }
+    const fresh = { ...params, threadSource: t.threadSource }
+    if (!o.side && !this.threadId) {
+      // A normal app-server thread shows up as a personal chat. Even a hidden source is
+      // lost by some versions of thread/list. Attached threads are excluded by the store.
+      // Keep a separate, message-free owner per conversation, with no duplicate tool servers.
+      const { thread } = await wire.call<{ thread: { id: string; historyMode?: string } }>('thread/start', {
+        ...fresh, historyMode: 'paginated',
+        config: { ...config, mcp_servers: disabled, apps: { _default: { enabled: false } }, thread_unload_delay_secs: 0 },
+      }, CodexLiveRuntime.openMs)
+      if (this.wire !== wire) throw new Error('Closed.')
+      if (!thread.id || thread.historyMode !== 'paginated') throw new Error('This Codex version cannot attach a conversation.')
+      this.pending = { owner: thread.id, params: fresh }
+      return
+    }
     // A question on the side: a copy that is never written down, and the original is only read.
-    const opened = o.side ? await wire.call<{ thread: { id: string } }>(this.threadId ? 'thread/fork' : 'thread/start', { ...params, ...(this.threadId ? { threadId: this.threadId, excludeTurns: true } : {}), ephemeral: true }, CodexLiveRuntime.openMs)
-      : this.threadId ? await this.resume(wire, { ...params, threadId: this.threadId, excludeTurns: true })
-      : await wire.call<{ thread: { id: string } }>('thread/start', params, CodexLiveRuntime.openMs)
+    const opened = o.side ? await wire.call<{ thread: { id: string } }>(this.threadId ? 'thread/fork' : 'thread/start', { ...fresh, ...(this.threadId ? { threadId: this.threadId, excludeTurns: true } : {}), ephemeral: true }, CodexLiveRuntime.openMs)
+      : await this.resume(wire, { ...params, threadId: this.threadId, excludeTurns: true })
     if (this.wire !== wire) throw new Error('Closed.')
     this.openId = opened.thread.id
+  }
+
+  private async readyForTurn(work: Work): Promise<void> {
+    await this.ready()
+    const pending = this.pending
+    if (!pending || work.stop.signal.aborted) return
+    // Stop can win the race while Codex is opening. A following Send joins the same request.
+    await (pending.opening ??= this.attach(pending))
+  }
+
+  private async attach(pending: NonNullable<CodexLiveRuntime['pending']>): Promise<void> {
+    const wire = this.wire
+    if (!wire) throw new Error('Closed.')
+    const { owner, params } = pending
+    const ms = CodexLiveRuntime.openMs
+    // Naming the empty owner materializes its history without a message or a model request.
+    await wire.call('thread/name/set', { threadId: owner, name: 'Ensemble' }, ms)
+    const { thread } = await wire.call<{ thread: { id: string; attachedToThreadId?: string } }>('thread/fork', {
+      ...params, threadId: owner, attachToSource: true, excludeTurns: true,
+    }, ms)
+    if (this.wire !== wire || this.pending !== pending) throw new Error('Closed.')
+    // Older servers may silently ignore unknown parameters. Fall back to exec before sending any words.
+    if (!thread.id || thread.id === owner || thread.attachedToThreadId !== owner) throw new Error('Codex did not attach the conversation.')
+    this.openId = thread.id
+    this.pending = null
+    void wire.call('thread/unsubscribe', { threadId: owner }, ms).catch(() => undefined)
   }
 
   /** Another program may have held this conversation a moment ago; only one can at a time, so it gets a little while to leave. */
@@ -339,7 +382,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       const stopped = new Promise<'stopped'>((resolve) => work.stop.signal.addEventListener('abort', () => resolve('stopped'), { once: true }))
       let sent = false
       try {
-        if ((await Promise.race([this.ready(), stopped])) === 'stopped' || this.interrupted) over = { stopped: true }
+        if ((await Promise.race([this.readyForTurn(work), stopped])) === 'stopped' || this.interrupted) over = { stopped: true }
         else {
           // Words that came while the program was starting go in with the message itself.
           input = this.carry(work, input)

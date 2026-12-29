@@ -270,6 +270,7 @@ export default async function astra57(c: Ctx): Promise<void> {
     const runtime = hub.buildRuntime(s)
     const options = (runtime as unknown as { o: RuntimeOptions }).o
     const thread = threadOptions(options, 'ask')
+    same('ChatGPT: new non-interactive and media sessions also carry the desktop history hint', thread.threadSource, 'chatgpt_hidden')
     same('Max preserves the selected model and native effort without changing access', [thread.model, thread.modelReasoningEffort, thread.sandboxMode], [model, 'persistent', 'read-only'])
     runtime.dispose()
     same('video: connector is disabled by default', codexConfig({}).apps, { connector_openai_video_tool: { enabled: false } })

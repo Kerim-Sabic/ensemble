@@ -61,7 +61,8 @@ class Program extends EventEmitter {
     const usual: Record<string, () => Any> = {
       'config/read': () => ({ config: {} }),
       'windowsSandbox/readiness': () => ({ status: 'ready' }),
-      'thread/start': () => ({ thread: { id: 'thread-1' } }),
+      'thread/start': () => ({ thread: { id: 'owner', historyMode: m.params.historyMode } }),
+      'thread/fork': () => ({ thread: { id: 'thread-1', attachedToThreadId: m.params.attachToSource ? m.params.threadId : null } }),
       'thread/resume': () => ({ thread: { id: m.params.threadId } }),
       'turn/start': () => ({ turn: { id: `turn-${++this.turns}` } }),
       'turn/steer': () => ({ turnId: m.params.expectedTurnId }),
@@ -158,7 +159,13 @@ export default async function codexlive90(c: Ctx): Promise<void> {
     for (const [level, sandbox, network] of [['ask', 'readOnly', false], ['edits', 'workspaceWrite', false], ['auto', 'workspaceWrite', true], ['full', 'dangerFullAccess', true]] as const) {
       const a = agent({ permission: level, toolsUrl: 'http://127.0.0.1:1/x', connectors: { crm: { url: 'https://crm.example' } } })
       const p = await a.go('hello')
-      const t = p.made('thread/start')[0]
+      const owner = p.made('thread/start')[0]
+      const t = p.made('thread/fork')[0]
+      same(`codexlive90: at "${level}" only an attached thread receives the first message`,
+        [owner.historyMode, owner.threadSource, owner.sandbox, t.threadId, t.attachToSource, t.threadSource, p.made('turn/start').map((m) => m.threadId)],
+        ['paginated', 'chatgpt_hidden', 'read-only', 'owner', true, 'chatgpt_hidden', ['thread-1']])
+      same(`codexlive90: at "${level}" the empty owner has no team tools or connectors and is released`,
+        [owner.config.mcp_servers, p.made('thread/unsubscribe')], [{}, [{ threadId: 'owner' }]])
       const may = p.made('turn/start')[0].sandboxPolicy
       same(`codexlive90: at "${level}" the sandbox, network and approvals are what they were`, [may.type, t.config.sandbox_workspace_write.network_access, t.approvalPolicy], [sandbox, network, 'never'])
       if (sandbox === 'workspaceWrite') same(`codexlive90: at "${level}" a turn may reach the network only where the level says so`, may.networkAccess, network)
@@ -177,7 +184,7 @@ export default async function codexlive90(c: Ctx): Promise<void> {
       const vault = path.join(home, 'vault')
       const a = agent({ extraDirs: [vault], speed: 'priority', effort: 'persistent' })
       const p = await a.go('hello')
-      const t = p.made('thread/start')[0]
+      const t = p.made('thread/fork')[0]
       same('codexlive90: added folders join the person’s own', t.config.sandbox_workspace_write.writable_roots, [path.resolve(vault), 'C:/own'])
       same('codexlive90: and a turn may write there, as the person set it', p.made('turn/start')[0].sandboxPolicy, { type: 'workspaceWrite', writableRoots: [path.resolve(vault), 'C:/own'], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: true })
       same('codexlive90: speed and effort go out as they were chosen', [t.serviceTier, t.config.model_reasoning_effort], ['priority', 'persistent'])
@@ -185,10 +192,11 @@ export default async function codexlive90(c: Ctx): Promise<void> {
       const b = agent({ resumeId: 'thread-1' })
       const q = await b.go('on')
       const r = q.made('thread/resume')[0]
+      same('codexlive90: resuming leaves the original history and name alone', [q.made('thread/start'), q.made('thread/fork'), q.made('thread/name/set'), 'threadSource' in r], [[], [], [], false])
       same('codexlive90: a conversation carried on is told model, effort and standard speed, whatever it last ran with', [r.model, r.config.model_reasoning_effort, r.serviceTier], ['own-model', 'low', null])
       b.rt.dispose()
       const c = agent({ jsonOnly: true, permission: 'full' })
-      const s = (await c.go('{}')).made('thread/start')[0]
+      const s = (await c.go('{}')).made('thread/fork')[0]
       same('codexlive90: a reply without actions stays read-only, offline and without search', [Program.all.at(-1)!.made('turn/start')[0].sandboxPolicy.type, s.config.sandbox_workspace_write.network_access, s.config.web_search], ['readOnly', false, 'disabled'])
       c.rt.dispose()
       if (process.platform === 'win32') {
@@ -228,6 +236,12 @@ export default async function codexlive90(c: Ctx): Promise<void> {
 
     // ---- Started ahead of the message
     {
+      const unused = agent()
+      unused.rt.prepare()
+      await until('the empty owner', () => Program.all.at(-1)!.made('thread/start').length === 1 && !!unused.rt['pending'])
+      const idle = Program.all.at(-1)!
+      same('codexlive90: preparing alone neither persists an owner nor forks a conversation', [idle.made('thread/name/set'), idle.made('thread/fork'), idle.turns], [[], [], 0])
+      unused.rt.dispose()
       const a = agent()
       const n = Program.all.length
       a.rt.prepare()
@@ -236,6 +250,27 @@ export default async function codexlive90(c: Ctx): Promise<void> {
       same('codexlive90: a program started ahead is the one the message goes to, and nothing was asked of the model before', [Program.all.length, p.turns, a.of('session').length], [n + 1, 1, 1])
       p.over(); await a.ends(1)
       a.rt.dispose()
+    }
+
+    {
+      Program.next = { on2: (m) => m === 'thread/fork' ? 'silent' : undefined }
+      const a = agent()
+      const n = Program.all.length
+      a.rt.send(a.human('stopped during attach'))
+      await until('a fork in progress', () => Program.all.length > n && Program.all[n].made('thread/fork').length === 1)
+      const p = Program.all[n]
+      const id = p.calls.length
+      await a.rt.interrupt()
+      await a.ends(1)
+      same('codexlive90: Stop during attachment leaves both histories empty', [p.turns, a.of('session').length, a.of('turn-end')[0].status], [0, 0, 'interrupted'])
+      a.rt.send(a.human('try again'))
+      await pause(5)
+      p.write({ id, result: { thread: { id: 'thread-1', attachedToThreadId: 'owner' } } })
+      await until('the new turn only', () => p.turns === 1)
+      same('codexlive90: another Send reuses the opening request and sends only the new words', [p.made('thread/fork').length, textsOf(p)], [1, ['try again']])
+      p.over(); await a.ends(2)
+      a.rt.dispose()
+      Program.next = {}
     }
 
     // ---- What a step does, while it does it
@@ -575,8 +610,26 @@ export default async function codexlive90(c: Ctx): Promise<void> {
       await until('the older way', () => seen.length === 5)
       same('codexlive90: a program without the method: the older way, once', seen[4].text, 'third')
       finish('thread-9'); await f.ends(3)
-      Program.next = {}
       f.rt.dispose()
+      for (const [method, thread] of [
+        ['thread/start', { id: 'no-pagination' }],
+        ['thread/fork', { id: 'ordinary' }],
+        ['thread/fork', { id: 'wrong', attachedToThreadId: 'other' }],
+        ['thread/fork', { id: 'owner', attachedToThreadId: 'owner' }],
+      ] as const) {
+        const count = seen.length
+        Program.next = { on2: (m) => m === method ? { thread } : undefined }
+        const unlisted = agent({ briefing: 'BRIEF' })
+        unlisted.rt.send(unlisted.human('private words'))
+        await until('non-interactive fallback', () => seen.length > count)
+        const wire = Program.all.at(-1)!
+        same(`codexlive90: ${thread.id} gets no briefing or message if the server ignores isolation`,
+          [wire.turns, JSON.stringify(wire.calls).includes('private words'), JSON.stringify(wire.calls).includes('BRIEF'), seen.length - count, seen[count].o.resumeId, seen[count].text],
+          [0, false, false, 1, undefined, 'private words'])
+        finish(); await unlisted.ends(1)
+        unlisted.rt.dispose()
+      }
+      Program.next = {}
     }
 
     // ---- Two starts at once, with different settings

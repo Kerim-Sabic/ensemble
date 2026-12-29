@@ -103,6 +103,9 @@ export function threadOptions(o: RuntimeOptions, level: PermissionLevel): Thread
   // Codex has no way to ask for approval when driven from another app, so the
   // permission level is expressed purely as how tight the sandbox is.
   const opts: ThreadOptions = {
+    // The SDK starts non-interactive exec sessions, excluded from the desktop recent list.
+    // Tag new conversations as well for clients that use the source to filter history.
+    threadSource: 'chatgpt_hidden',
     workingDirectory: o.cwd,
     skipGitRepoCheck: true,
     approvalPolicy: 'never',

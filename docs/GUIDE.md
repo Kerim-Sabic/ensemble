@@ -722,6 +722,7 @@ Ensemble saves drafts locally for up to 60 chats and projects. Each can keep up 
 ## Where your data goes
 
 - **There is no Ensemble sign-up.** You use your own provider accounts.
+- **ChatGPT Recents.** New Ensemble agent conversations stay out of the ChatGPT desktop app’s ordinary Recents list. Codex still saves local history so you can continue in Ensemble. This change leaves existing conversations and your account settings alone. It does not change what the provider receives or retains.
 - **It runs on your computer with your own sign-ins.** Your chats, memory and settings are stored there, in `%APPDATA%\Ensemble`, and your notes in the vault you choose. Connector keys are encrypted with your Windows account (on a Mac, with the Keychain). On a Mac the folder is `~/Library/Application Support/Ensemble`.
 - **Models run at Anthropic, OpenAI or Google.** The provider for each agent can receive messages, files, tool results and pages needed for its work. The provider's terms apply.
 - **Connected services receive requests.** Social tools send your queries and approved changes to Buffer or Meta. Tool results can be included in the chat. Review cards retain the request in your transcript. Keep passwords and access tokens out of messages.
