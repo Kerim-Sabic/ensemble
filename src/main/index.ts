@@ -16,10 +16,12 @@ import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
+import type { EnsembleMethod } from '../preload'
 import { drawLook } from './preview/look'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
+import { CutInspections, openCut } from './studio-inspection'
 import { scanFilm } from './film-scan'
 import { spendOptions } from './spend'
 import { cortexApi } from './cortex/ipc'
@@ -443,6 +445,7 @@ function createWindow(): void {
   }
   win.webContents.on('render-process-gone', (_e, d) => {
     filmJobs.stopAll()
+    cutInspections.cancel()
     estimates.cancel()
     hub?.screenViewersGone()
     if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason}, exit code ${d.exitCode})`)
@@ -453,6 +456,7 @@ function createWindow(): void {
     if (details.isMainFrame && !details.isSameDocument) {
       leave()
       filmJobs.stopAll()
+      cutInspections.cancel()
       estimates.cancel()
       hub?.screenViewersGone()
     }
@@ -481,6 +485,7 @@ function createWindow(): void {
     // A hidden quick window must not keep the app alive.
     quick.dispose()
     filmJobs.stopAll()
+    cutInspections.cancel()
     estimates.cancel()
     win = null
     void hub?.dispose().finally(() => app.quit())
@@ -657,6 +662,11 @@ function switchDemo(on: boolean): void {
 }
 
 const filmJobs = new FilmJobs(scanFilm)
+const cutInspections = new CutInspections()
+const MAIN_WINDOW_CALLS = new Set<string>([
+  'estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'inspectCut', 'cancelCutInspection',
+  'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy',
+] satisfies EnsembleMethod[])
 const estimates = new ReviewEstimator()
 // The person's own browser, through the Ensemble extension. Made once the app is ready: the real bridge, a pretend
 // one for the demo team, and none at all for a test run on real accounts (which must not open a port or pair).
@@ -1023,6 +1033,8 @@ function registerIpc(): void {
     },
     scanFilm: (path: string, id: string) => filmJobs.start(path, id),
     cancelFilmScan: (id: string) => filmJobs.cancel(id),
+    inspectCut: (path: string, id: string, recheck?: boolean) => cutInspections.start(path, id, recheck),
+    cancelCutInspection: (id: string) => cutInspections.cancel(id),
     saveFilmProject: async (idea: unknown) => {
       if (!win) return null
       const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose where to create a new film folder' })
@@ -1079,11 +1091,11 @@ function registerIpc(): void {
         }
       },
     }),
-  }
+  } satisfies Record<EnsembleMethod, (...args: never[]) => unknown>
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
     if (PREVIEW_CALLS.has(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
-    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
+    if (MAIN_WINDOW_CALLS.has(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
     if (!fn) throw new Error(`Unknown method ${method}`)
@@ -1202,6 +1214,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
   app.on('before-quit', (event) => {
     quick.dispose()
     filmJobs.stopAll()
+    cutInspections.cancel()
     hub?.results.dev.endNow()
     estimates.cancel()
     if (!quitting && !TESTING) note('lifecycle', { event: 'quitting', pid: process.pid })
@@ -1245,28 +1258,41 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       cb(ours && sound)
     })
     protocol.handle('media', async (req) => {
+      let cut: Awaited<ReturnType<typeof openCut>>
       try {
         const u = new URL(req.url)
         const p = decodeURIComponent(u.pathname.replace(/^\//, ''))
         if (!MEDIA_EXT.test(p) || !path.isAbsolute(p)) return new Response('Not found', { status: 404 })
+        const revision = u.searchParams.get('studio')
+        if (revision !== null) {
+          cut = await openCut(p, revision)
+          if (!cut) return new Response('Cut changed', { status: 409 })
+        }
         if (IMAGE_EXT.test(p)) return net.fetch(pathToFileURL(p).toString())
-        const size = (await fs.promises.stat(p)).size
+        const size = cut?.size ?? (await fs.promises.stat(p)).size
+        const stream = (options?: { start: number; end: number }) => {
+          const input = cut ? cut.file.createReadStream(options) : fs.createReadStream(p, options)
+          cut = undefined // The stream now owns the checked handle.
+          return Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>
+        }
         const type = mimeOfMedia(p)
         const range = /bytes=(\d*)-(\d*)/.exec(req.headers.get('range') || '')
         if (!range) {
-          const body = Readable.toWeb(fs.createReadStream(p)) as unknown as ReadableStream<Uint8Array>
+          const body = stream()
           return new Response(body, { status: 200, headers: { 'Content-Type': type, 'Content-Length': String(size), 'Accept-Ranges': 'bytes' } })
         }
         const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2] || 0))
         const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
         if (start >= size || start > end) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } })
-        const body = Readable.toWeb(fs.createReadStream(p, { start, end })) as unknown as ReadableStream<Uint8Array>
+        const body = stream({ start, end })
         return new Response(body, {
           status: 206,
           headers: { 'Content-Type': type, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes' },
         })
       } catch {
         return new Response('Not found', { status: 404 })
+      } finally {
+        await cut?.file.close().catch(() => {})
       }
     })
 

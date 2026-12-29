@@ -25,7 +25,7 @@ export function startPreviews(results: () => Results | undefined, host: FrameHos
 }
 
 /** The window's calls. */
-export function previewHandlers(results: () => Results): Record<string, (...args: never[]) => unknown> {
+export function previewHandlers(results: () => Results) {
   const frame = (): PreviewFrames => {
     if (!frames) throw new Error('Not ready yet.')
     return frames

@@ -259,6 +259,8 @@ const METHODS = [
   'pickFiles',
   'scanFilm',
   'cancelFilmScan',
+  'inspectCut',
+  'cancelCutInspection',
   'saveFilmProject',
   'openPath',
   'openLocal',
@@ -269,7 +271,10 @@ const METHODS = [
   'dimWindowButtons',
   'presentLaunch',
   'installUpdate',
-] as const
+] as const satisfies readonly (keyof EnsembleApi)[]
+
+// Every ordinary request exposed to the window needs a matching main-process handler.
+export type EnsembleMethod = (typeof METHODS)[number]
 
 const api: Record<string, unknown> = {}
 for (const m of METHODS) api[m] = call(m)

@@ -1,0 +1,30 @@
+[data-studio] .cut-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  padding: 4px 7px;
+  line-height: 1.45;
+}
+
+[data-studio] .cut-field:focus-visible,
+[data-studio] [data-inspecting] button:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
+[data-studio] .cut-field:disabled { opacity: .6 }
+[data-studio] .cut-field[aria-invalid=true] { border-color: var(--bad) }
+[data-studio] .cut-report label { display: block; margin-bottom: 8px }
+[data-studio] .cut-report textarea { resize: vertical; min-height: 42px }
+[data-studio] .cut-controls { flex-shrink: 0 }
+[data-studio] [data-inspecting] input[type=number] { appearance: textfield }
+[data-studio] [data-inspecting] input::-webkit-inner-spin-button { appearance: none }
+
+@media (max-width: 839px) {
+  [data-studio] [data-inspecting] { grid-auto-rows: max-content }
+  [data-studio] .cut-report { overflow: visible }
+}
