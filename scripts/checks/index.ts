@@ -27,10 +27,24 @@ import speed from './speed'
 import load from './load'
 import history57 from './history57'
 import project57 from './project57'
+import privateContext from './private-context'
+import memoryScope from './memory-scope'
+import goalProducts from './goal-products'
+import agentQualityIntegration from './agent-quality-integration'
+import contract95 from './contract95'
+import reviewVerdicts from './review-verdict'
+import taskNeeds from './task-needs'
+import reportAfterTool from './report-after-tool'
+import memoryPrivacy from './memory-privacy'
+import nativeTiming from './nativeTiming'
+import geminiFocus from './gemini-focus'
 import deliver57 from './deliver57'
 import workspace62 from './workspace62'
 import recovery63 from './recovery63'
 import studio63 from './studio63'
+import studioInspection from './studio-inspection'
+import studioExamples from './studio-examples'
+import avQuality from '../replay/av-quality/check'
 import setup63 from './setup63'
 import channel63 from './channel63'
 import astra63 from './astra63'
@@ -185,10 +199,24 @@ export const CHECKS: [string, Checks][] = [
   ['a light engine', load],
   ['time machine and restore confirmation', history57],
   ['project memory freshness and recall', project57],
+  ['Private context, current recall and shared rooms', privateContext],
+  ['Current and project-scoped memory recall', memoryScope],
+  ['Goal evidence and local file checks', goalProducts],
+  ['Review scheduling and prerequisite access', agentQualityIntegration],
+  ['Review contracts, report limits and caveats', contract95],
+  ['Explicit review verdicts and evidence', reviewVerdicts],
+  ['Task needs and capability-aware assignment', taskNeeds],
+  ['Task reports after the last tool call', reportAfterTool],
+  ['App-owned exports and shared context boundaries', memoryPrivacy],
+  ['Source timestamps and native review coverage', nativeTiming],
+  ['Gemini selection, consent and per-item coverage', geminiFocus],
   ['deliverables and offline previews', deliver57],
   ['project workspace copies, feedback and resume', workspace62],
   ['First goal save on a slow disk', recovery63],
   ['Studio shot timing', studio63],
+  ['Local Studio inspection and evidence for each cut', studioInspection],
+  ['Studio creative examples kept per project', studioExamples],
+  ['Blind audiovisual benchmark and scoring', avQuality],
   ['Windows setup readability', setup63],
   ['YouTube channel study and evidence', channel63],
   ['Astra 6.3 model selection and SDK settings', astra63],

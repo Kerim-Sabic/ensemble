@@ -93,7 +93,7 @@ If you have no chats yet, the page offers **Three good ways to start**: get show
   <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/loop-dark.png" /><img width="49%" src="screenshots/loop.png" alt="A loop checking whether the deploy is live, with its next run counting down" /></picture>
 </p>
 
-**Goals** keep the team working toward a stated outcome. After each round a fresh checker reviews the evidence and points out anything missing. Try `/goal all tests pass and the build is green`.
+**Goals** keep the team working toward a stated outcome. Try `/goal all tests pass and the build is green`. The goal history identifies who checked the report and records any file checks. A lead’s fallback report cannot earn credit for independent verification.
 
 **Loops** repeat a request on a schedule or at intervals chosen by the agent. Give the loop a stopping point, for example `/loop 10m check whether the deploy is live`.
 
@@ -133,6 +133,16 @@ Type a message to the lead in a private chat. Open the way of working, then **Mo
 For a quick explanation, choose **Answer only**. The lead gets the message without Ensemble tools or connectors. The selected model can still use allowance. For production work, choose review, editing or creation. Media permissions stay separate.
 
 The choice appears above your words. You can reopen it, clear it or send it once. Editing the message or changing files or accounts clears it. If a reply is in progress, the chosen result starts with the next reply. Commands, goals, loops, pinned Max and shared chats keep their existing controls.
+
+### Require a review before the next step
+
+Tell the lead which work can start when a task finishes and which work needs an independent acceptance. For example, “Draft the captions, then have a different teammate check them against the clip. Hold the export until that reviewer accepts this version of the caption file.”
+
+For agents, `after` orders work by completion. An explicit `review` identifies the tasks and files to check. Its report needs a separate line reading `Verdict: accept`, `Verdict: needs changes` or `Verdict: unverified`. A completed review can request changes. A task using `afterApproval` stays on hold if acceptance is missing or the reviewed version changed. After a repair, request a new review that names the review it replaces. Permission to publish, spend money or access private material still requires a separate decision.
+
+A teammate working from a shortened handoff can retrieve the stored report of a direct prerequisite with `task_status` and its task ID. The report may itself have been shortened for storage. Attaching media to a chat does not grant another reviewer access to that media.
+
+When a task needs a particular capability, agents can state it with `needs`. Examples include `exact-revision` for a specific Git commit, `interactive-window` for operating a desktop app and `interactive-window:page` for a browser page. A task requiring `original-audio` needs both a compatible model and permission for that listener. If the assignment cannot carry that permission, send the audio directly to a compatible teammate and approve it there. A transcript can help with wording but cannot verify delivery or timing.
 
 ### Review a small team before work starts
 
@@ -396,11 +406,15 @@ The first two choices apply to that account across chats and can consume more al
 
 Attach MP4 or WebM clips and pick a ChatGPT model with video support, such as GPT-6.3-Astra. With several clips, **Review all N clips natively** approves every clip in one click. You can also tick **Native review** on each clip. The approval covers this one message on this account. Until you approve, nothing is uploaded and the agent inspects the clips with local tools. If your message asks for a native review and no clip is approved, the message box says so before you send. If an approval no longer holds when the message goes, the chat says why. This happens when the message went to another account, when the account ran out of allowance or signed out, or when the model is no longer offered.
 
+Approval is bound to the selected files. Ensemble checks file identity before dispatch and again when the provider reports media activity. If a file changes during a review, discard the result and select the current version again. Stopping cannot recall data already sent. A Studio revision resets video, audio and Gemini selections.
+
 Clips approved while Astra is already reviewing on the same model reach that review at once. Otherwise the review starts after the current reply, and **Send now** on the queued message starts it right away.
 
 **Quick review** samples the timeline and checks key moments. For a closer pass, approve the clips and select **Full timeline + sound** before sending. Asking to inspect every frame or watch end to end suggests that choice in the message box. You can turn it off. The choice applies only to the clips you approve for that message. Full reviews can use considerably more allowance.
 
 Full timeline asks OpenAI Video Understanding for consecutive windows of picture and sound at the source frame rate where supported. Both review modes request pictures and sound together for audiovisual analysis. When audio is missing, the agent is asked to request it separately for the same time range. For a sync check, ask about a particular cut or sound cue. The agent is asked to check the overlapping time range. If ffprobe is installed, Ensemble reads track lengths and frame counts locally to help plan the review. You can still request a review without ffprobe.
+
+When timing data is available the report separates the requested interval from the frames and audio blocks actually returned. It accounts for delayed tracks, variable frame durations and known encoder padding. Unmatched references cannot fill gaps in another clip.
 
 The connector returns pages of media. It cannot promise uninterrupted synchronized playback. The chat reports the pictures and audio blocks returned for each clip and flags gaps it can detect. If a page was left unfinished, the report names its requested time range when available. Use that range to ask for a closer pass. Counts alone cannot establish what the model saw or heard. If continuous playback is essential, keep that requirement explicit.
 
@@ -433,13 +447,14 @@ You can stay in a chat with Astra, Claude or another teammate and ask Gemini to 
 
 1. Open **Connectors → Gemini media review**. Enter a Gemini API key, choose which accounts may offer the review and select **Connect**. This checks model access. A Gemini chat sign-in alone does not provide an API key.
 2. In **Chat**, paste a public YouTube link or a direct HTTPS address ending in a supported audio or video extension. For links, leave the built-in browser enabled. You can also attach files.
-3. Select **Review with Gemini** or tick individual sources, then **Send**. The request runs once for this message. If the chat is busy, the review waits for its turn. Use **Don’t use Gemini** to clear the choice before sending.
+3. For a precise check, choose **Add question or range**. For example, ask “Does the whistle start before the landing?” and enter a few seconds around the event. Leave the question empty for a general review. Check the destination and each numbered source, especially when two clips share a filename.
+4. Select **Review with Gemini** or tick individual sources, then **Send**. The request runs once for this message. If the chat is busy, the review waits for its turn. Use **Don’t use Gemini** to clear the choice before sending. Check each item for missing pictures, sound or timestamps. Ensemble leaves unresolved items open without another paid request.
 
 To review just the cut from 0:43 to 0:58, append `&t=43&end=58` to a YouTube watch link, or `?t=43&end=58` to a short link. With only a start time the review runs through the end. With no times it requests the entire video. Long videos can cost more or exceed the model’s limits.
 
 Choose up to 10 items. Private or unlisted YouTube videos, other sites’ watch pages and signed download links are unsupported. Direct media links must be public and under 15 MB each. Ensemble accepts up to 64 MiB of local files combined. If Google rejects a large request, try a shorter clip or fewer items. The [file input guide](https://ai.google.dev/gemini-api/docs/file-input-methods) covers Google’s limits.
 
-The review sends your selected links or file contents and standard review instructions to Google. It leaves out your message, conversation history and local filenames. Your usual chat model still gets your message and the list of attachments. Check [Google’s API terms](https://ai.google.dev/gemini-api/terms) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) before using private recordings. Google may use free-tier content to improve its products depending on your region.
+Google receives the selected links or **full file contents**, standard instructions, and any question or ranges you enter in the review controls. A time range guides inspection. To share only an excerpt, attach a separately trimmed copy. Your message, conversation history and local filenames stay out of the review unless you type them into the question. Your usual chat model still gets your message and the list of attachments. Check [Google’s API terms](https://ai.google.dev/gemini-api/terms) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) before using private recordings. Google may use free-tier content to improve its products depending on your region.
 
 **Stop** cancels pending work. Say *work offline* to revoke media permissions across the chat. Neither action can recall data already received by a service or reverse a charge. Going online again requires a fresh selection. A chat model restart can reuse the notes on that account without requesting another review.
 
@@ -447,7 +462,7 @@ The review sends your selected links or file contents and standard review instru
 
 If you leave Gemini review off, agents with team tools, including Astra, can use the built-in browser’s **watch_video** tool on watch pages, Shorts, `youtu.be` links and live links. A timestamp such as `?t=43` starts the review there.
 
-- **What you see.** A separate, signed-out player samples frames and returns the time each frame was decoded for. The player profile is cleared afterwards. The chat keeps a preview of the frames. Ask about a particular moment to look closer.
+- **What you see.** A separate, signed-out player samples frames. A recorded video normally starts with eight pictures. Ask for precise moments to check a fast cut. Compare the requested times with the decoded frames and any unavailable moments. The chat keeps a preview after the player profile is cleared.
 - **Sound and captions.** The link tool is muted. It can read captions when the player provides them. For native video and sound review on a compatible Astra account, attach an MP4 or WebM and approve the clips for that message.
 - **Access.** The player never signs in, chooses cookies or saves a video file. If YouTube blocks playback, the tool reports the problem. Stop cancels the watch. Unattended runs have no access to this tool.
 - **Keeping it local.** Say *work offline* or *local files only* to stop playback and block this tool for everyone in the chat. Say *Go online again* to allow it. A question like *Does this app work offline?* keeps the player off for that reply and leaves the chat setting alone.
@@ -601,7 +616,8 @@ Everything the team keeps between chats says where it came from, so you can chec
 </picture>
 
 - **A source for every note:** your own words, a check that passed, or an agent's guess, which waits for your yes before it is used.
-- **Undo and Forget.** Undo any change; Forget removes a note everywhere.
+- **Project folders.** In **Cortex → What I learned**, choose a project folder, then add specific subfolders or choose **Share all subfolders**. A new group starts with just the selected folder. Removing a group leaves the notes in their original folders. Agent searches rank current notes ahead of expired suggestions and flag uncertain evidence. Shared rooms use their own memory and exclude private notebook tools, automatic project hints and automatic vault recall. Switching into or out of a room starts a fresh provider conversation. Local chat history remains visible.
+- **Undo and Forget.** Undo restores a previous version. Forget removes the saved note and looks for matching text in app history and known, unedited Ensemble notebook exports. Check handwritten notes, edited copies, filenames, short fragments and external backups separately.
 - **A small memory for each chat.** Each chat starts with at most 300 words chosen for it. Everything else, including the real messages of earlier chats, is searched when needed.
 - **A look back after a chat goes quiet.** The fastest model keeps only what a quote in the chat backs, up to 12 times a day, with a switch in Settings.
 
@@ -657,12 +673,19 @@ Plan a film from a brief or a reference, then open the camera view to play the s
 
 Open a local cut in **Studio** and press **Analyze**. With FFmpeg and FFprobe available locally, Studio can measure cuts, black or static stretches, silence and audio levels. Select a mark to jump there and draft a note. With a saved plan in the same chat, compare the cut times with the planned shots. Compare two exports blind when the creative choice is hard.
 
+**Inspect cut** opens a local review. Set the in and out points in seconds, step between source frames when timestamps are available, or play the selection with its original sound. The playhead and the last displayed frame can have different timestamps. Enter a reviewer name and save only the observations you made. To document sync, play the interval at normal speed with sound and describe a cue in both picture and sound. The panel lists gaps for each reviewer. It checks the file version again when you save. A changed file needs its own review. Playback alone cannot approve a cut.
+
+**Keep a choice for future edits.** After revealing a blind comparison, turn on examples for this project. Mark the preferred moment, its alternative and why one worked better. For a future revision you can choose which examples to include and edit their text. The examples stay on this computer unless you include their text in a message. Choosing an example does not attach its media.
+
 Review the flagged moments yourself. A static shot or silence can be intentional, edits can escape detection and incomplete scans can miss issues. Local measurements are separate from model review of an attachment.
+
+To measure what a reviewer can identify, try the [blind audiovisual benchmark](../scripts/replay/av-quality/README.md). It generates short synthetic clips and a separate key for checking events, timing and unsupported claims. The optional MP4 version works with Studio. Generating and scoring the test set runs locally. Sending clips to a provider is a separate decision.
 
 ## Long chats and goals
 
 - **Long chats.** Ensemble draws visible messages and can collapse tool details. The line above the message box stays in view when you scroll back.
 - **A goal is checked when the whole team's work is in,** and waiting for the team no longer uses up rounds. A task nobody is working on is closed and reported after two minutes, and changing the lead no longer pauses a goal.
+- **Require file** adds an output check to a goal. Enter a path relative to the chat folder, such as `exports/final.mp4`. Choose **Video with sound** when audio is required. If the local check cannot verify a required output, the goal stays unresolved. Check the verdict source as well. A file that decodes with sound still needs a listener to judge the mix.
 
 ## Pick up where you left off
 

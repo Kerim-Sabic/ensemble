@@ -33,6 +33,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - name: Test Cortex memory, search and imports
+        run: pnpm cortex:test
       - name: Check release staging and update feeds
         run: node --test scripts/release-check.test.mjs
       - name: Check the frozen installation and update packages
