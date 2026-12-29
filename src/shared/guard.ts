@@ -185,6 +185,7 @@ const TEAM: Record<string, ToolClass> = {
   chat_history_search: 'private',
   memory_search: 'private',
   vault_search: 'private',
+  vault_context: 'private',
   vault_read: 'private',
   skill_list: 'private',
   skill_read: 'private',
@@ -301,6 +302,7 @@ function sortTeam(name: string, i: Record<string, unknown>): Sorted {
     case 'chat_history_search':
     case 'memory_search':
     case 'vault_search':
+    case 'vault_context':
     case 'vault_read':
     case 'skill_list':
     case 'skill_read':

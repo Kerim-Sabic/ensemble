@@ -50,12 +50,30 @@ export default async function checks(c: Ctx): Promise<void> {
     const hits = store.search('payments', 8, { scope: shop }).map((n) => n.id)
     const current = store.save({ title: 'Test accounts', body: 'Staging server', kind: 'fact', scope: shop, trust: 'inferred', source: { by: 'review', at: Date.now() } }, 'review')
     same('a fresh body match outranks an expired exact title before limiting results', store.search('Staging server', 1, { scope: shop }).map(n => n.id), [current.id])
+    const agentOne = store.searchText('Staging server', { limit: 1, scope: shop })
+    const agentAll = store.searchText('Staging server', { limit: 8, scope: shop })
+    check('agent searchText returns current first before slicing and omits expired from limit 1', agentOne.startsWith(`${current.id} · `) && !agentOne.includes(stale.id), agentOne)
+    check('agent searchText labels uncertainty and expiry clearly', agentAll.indexOf(current.id) >= 0 && agentAll.indexOf(current.id) < agentAll.indexOf(stale.id) && agentAll.includes('not confirmed · expired · Staging server') && agentAll.includes('Out of date: recalled last until confirmed'), agentAll)
     check('search still finds the out-of-date note, after every current one', hits.includes(stale.id) && hits.indexOf(stale.id) === hits.length - 1, JSON.stringify(hits))
     check('retiring a note takes it out of recall and prompts', store.retire(later.id, 'superseded by the hosted checkout') && !store.search('legacy gateway', 8, { scope: shop }).some((n) => n.id === later.id) && !ids().includes(later.id))
     same('it is kept, marked replaced, with why', [store.get(later.id)?.status, store.get(later.id)?.versions?.at(-1)?.why], ['replaced', 'superseded by the hosted checkout'])
     const back = store.undo(later.id)
     check('Restore brings it back into recall', back?.status === 'active' && store.search('legacy gateway', 8, { scope: shop }).some((n) => n.id === later.id))
     check("a note scoped to another project is never recalled here", !store.search('payments', 8, { scope: site }).some((n) => n.scope))
+
+    // ----- explicit project opt-in across nested folders, sibling protection, global preferences -----
+    const globalPref = store.save({ title: 'Use pnpm', body: 'Always use pnpm across every repo.', kind: 'preference', scope: null, trust: 'user', source: { by: 'you', at: Date.now() } }, 'you')
+    const shopChild = `${shop}/src/checkout`
+    const shopSiblingPrefix = `${shop}-admin`
+    check('without opt-in, child folders do not inherit parent notes while global preferences remain', !store.search('payments', 8, { scope: shopChild }).some((n) => n.id === fresh.id) && store.core({ scope: shopChild }).picked.some((n) => n.id === globalPref.id))
+    store.setProjectScopes([shop])
+    check('with opt-in, nested folder sees root notes and global preferences while sibling prefix and other projects stay isolated',
+      store.search('payments', 8, { scope: shopChild }).some((n) => n.id === fresh.id) &&
+      store.core({ scope: shopChild, about: 'payments checkout' }).picked.some((n) => n.id === fresh.id) &&
+      store.core({ scope: shopChild }).picked.some((n) => n.id === globalPref.id) &&
+      !store.search('payments', 8, { scope: shopSiblingPrefix }).some((n) => n.scope) &&
+      !store.search('payments', 8, { scope: site }).some((n) => n.scope),
+    )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

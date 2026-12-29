@@ -2,7 +2,8 @@
 // the view the window and the checks share (one project's notes, searched and filtered by state).
 // Pure: no Node, no storage. Notes keep their existing shape (src/shared/memory.ts); nothing new is
 // stored. A note's age is the age of its evidence: when what it rests on was said or proven.
-import { scopeKey, type NoteKind, type NoteStatus, type NoteTrust } from './memory'
+import { isGlobalScope, resolveProjectScope, sameProjectScope, scopeKey, type ProjectScopeInput } from './project-scope'
+import type { NoteKind, NoteStatus, NoteTrust } from './memory'
 
 export interface AgingNote {
   title: string
@@ -11,7 +12,7 @@ export interface AgingNote {
   trust?: NoteTrust
   status?: NoteStatus
   scope?: string | null
-  createdAt: number
+  createdAt?: number
   updatedAt: number
   source?: { at?: number; quote?: string; chatTitle?: string }
 }
@@ -33,13 +34,13 @@ const LIMITS: Record<NoteKind, { aging: number; stale: number } | null> = {
 export type Freshness = { state: 'fresh' | 'aging' | 'stale'; days: number }
 
 /** When the evidence of a note is from: its source, or the last time it was edited or confirmed. */
-export const evidenceAt = (n: AgingNote): number => n.source?.at || n.updatedAt || n.createdAt || 0
+export const evidenceAt = (n: AgingNote): number => (typeof n.source?.at === 'number' && Number.isFinite(n.source.at) ? n.source.at : n.updatedAt ?? n.createdAt ?? 0)
 
 export function freshness(n: AgingNote, now = Date.now()): Freshness {
   const days = Math.max(0, Math.floor((now - evidenceAt(n)) / DAY))
   const lim = LIMITS[n.kind || 'fact']
   if (!lim) return { state: 'fresh', days }
-  const k = n.trust === 'user' || n.trust === 'proven' ? 2 : 1
+  const k = (n.status || 'active') !== 'waiting' && (n.trust === 'user' || n.trust === 'proven') ? 2 : 1
   return { state: days >= lim.stale * k ? 'stale' : days >= lim.aging * k ? 'aging' : 'fresh', days }
 }
 
@@ -72,13 +73,13 @@ export type ShowState = 'current' | 'waiting' | 'retired' | 'all'
  * one state, matching every word searched for in the title, the body or the words it rests on.
  * 'current' is what is in use or waiting for a yes; 'retired' what a newer note or a retirement replaced.
  */
-export function projectNotes<N extends AgingNote>(notes: N[], o: { project: 'all' | 'everywhere' | string; show: ShowState; query?: string }): N[] {
+export function projectNotes<N extends AgingNote>(notes: N[], o: { project: 'all' | 'everywhere' | string; show: ShowState; query?: string; projectScopes?: readonly ProjectScopeInput[] }): N[] {
   const words = (o.query || '').toLowerCase().split(/\s+/).filter(Boolean)
   const scope = o.project === 'all' || o.project === 'everywhere' ? null : scopeKey(o.project)
   return notes.filter((n) => {
     const st = n.status || 'active'
-    if (o.project === 'everywhere' && n.scope) return false
-    if (scope && n.scope && n.scope !== scope) return false
+    if (o.project === 'everywhere' && !isGlobalScope(n.scope)) return false
+    if (scope && !isGlobalScope(n.scope) && !sameProjectScope(n.scope, o.project, o.projectScopes)) return false
     if (st === 'forgotten') return o.show === 'all' && !words.length
     if (o.show === 'current' && st !== 'active' && st !== 'waiting') return false
     if (o.show === 'waiting' && st !== 'waiting') return false
@@ -90,12 +91,32 @@ export function projectNotes<N extends AgingNote>(notes: N[], o: { project: 'all
 }
 
 /** Counts for one project's notes, for the summary line. */
-export function projectCounts(notes: AgingNote[], project: 'all' | 'everywhere' | string, now = Date.now()): { inUse: number; waiting: number; retired: number; outOfDate: number } {
-  const mine = projectNotes(notes, { project, show: 'all' })
+export function projectCounts(notes: AgingNote[], project: 'all' | 'everywhere' | string, now = Date.now(), projectScopes?: readonly ProjectScopeInput[]): { inUse: number; waiting: number; retired: number; outOfDate: number } {
+  const mine = projectNotes(notes, { project, show: 'all', projectScopes })
   return {
     inUse: mine.filter((n) => (n.status || 'active') === 'active' && !expired(n, now)).length,
     waiting: mine.filter((n) => n.status === 'waiting').length,
     retired: mine.filter((n) => n.status === 'replaced').length,
     outOfDate: mine.filter((n) => expired(n, now)).length,
   }
+}
+
+/** Sorted distinct project filter entries, grouping nested folders under opted-in roots on read. */
+export function projectFilterScopes(notes: readonly Pick<AgingNote, 'scope'>[], projectScopes?: readonly ProjectScopeInput[] | null): string[] {
+  const out = new Set<string>()
+  for (const n of notes) {
+    if (isGlobalScope(n.scope)) continue
+    const resolved = resolveProjectScope(n.scope, projectScopes)
+    if (resolved) out.add(resolved)
+  }
+  return [...out].sort()
+}
+
+/** Keeps the selected project filter aligned with current opt-in rules when settings change. */
+export function resolveSelectedProject(selected: string, availableScopes: readonly string[], projectScopes?: readonly ProjectScopeInput[] | null): string {
+  if (selected === 'all' || selected === 'everywhere') return selected
+  if (availableScopes.includes(selected)) return selected
+  const resolved = resolveProjectScope(selected, projectScopes)
+  if (resolved && availableScopes.includes(resolved)) return resolved
+  return 'all'
 }

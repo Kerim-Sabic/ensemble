@@ -15,6 +15,7 @@ import type { Account, Chat, Item, MemoryNote } from '@shared/types'
 import type { UnattendedGate } from '@shared/watches'
 import { faithfulTo, neverKeep, quoteIn, rankNotes, readProposals, scopeKey, wordCount, type NoteTrust, type Proposal } from '@shared/memory'
 import type { MemoryStore } from './memory'
+import { scopeIncludes } from '@shared/project-scope'
 import { readJson, writeJson } from './util'
 
 /** How long a chat must be quiet before it is looked back on. */
@@ -227,7 +228,7 @@ export class MemoryReview {
       const text = rows.map((r) => r.item.text).join('\n')
       const shown: string[] = []
       let noteChars = 0
-      for (const h of rankNotes(notes, text, { scope: chat.cwd })) {
+      for (const h of rankNotes(notes, text, { scope: chat.cwd, projectScopes: this.host.memory.projectScopes() })) {
         const line = `${h.note.id} · ${h.note.kind || 'fact'} · ${h.note.title}: ${h.note.body.replace(/\s+/g, ' ')}`
         if (noteChars + line.length > REVIEW_NOTE_CHARS) break
         shown.push(line)
@@ -242,6 +243,8 @@ export class MemoryReview {
         : this.host.demo
           ? demoProposals(rows)
           : await this.host.ask(REVIEW_SYSTEM, prompt, account, this.abort.signal)
+      // The room may have been shared while a background review was in flight.
+      if (this.host.shared(chat)) return 'Skipped a shared project.'
       const result = await this.apply(chat, rows, readProposals(raw))
       const ms = Date.now() - started
       const last = rows.at(-1)!.item
@@ -301,12 +304,18 @@ export class MemoryReview {
           proof = shown
         }
       }
+      // A proof lookup can yield while the room or its project changes.
+      if (this.host.shared(chat) || scopeKey(chat.cwd) !== scope) {
+        reasons.push('the chat changed project during review')
+        break
+      }
       // The user's own words confirm a note only when the note says just what they said, with no standing order of its own.
       const confirmed = (trust === 'user' && faithfulTo(p.body, p.quote)) || trust === 'proven'
       const source = { by: 'review', chatId: chat.id, chatTitle: chat.title, itemId: row.item.id, accountId: row.accountId, quote: p.quote, proof, at: Date.now() }
       const noteScope = p.scope === 'everywhere' && p.kind === 'preference' && trust === 'user' && confirmed ? null : scope
       const target = p.id ? this.host.memory.get(p.id) : undefined
-      if ((p.action === 'update' || p.action === 'retire') && (!target || target.status === 'forgotten' || target.status === 'replaced')) {
+      if ((p.action === 'update' || p.action === 'retire') && (!target || target.status === 'forgotten' || target.status === 'replaced' ||
+          !scopeIncludes(target.scope, chat.cwd, this.host.memory.projectScopes()))) {
         reasons.push('it named a note that is not there')
         continue
       }

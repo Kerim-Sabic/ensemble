@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { Archive, ArchiveRestore, BookOpen, Check, CornerUpLeft, ExternalLink, EyeOff, Search, X } from 'lucide-react'
 import type { MemoryCore, MemoryNote } from '@shared/types'
-import { dayLabel, receiptLine, scopeKey, type NoteKind } from '@shared/memory'
-import { expired, freshnessLine, projectCounts, projectNotes, type ShowState } from '@shared/project-memory'
+import { dayLabel, receiptLine, type NoteKind } from '@shared/memory'
+import { expired, freshnessLine, projectCounts, projectFilterScopes, projectNotes, resolveSelectedProject, type ShowState } from '@shared/project-memory'
+import { isGlobalScope, readProjectScopes, resolveProjectScope, sameProjectScope } from '@shared/project-scope'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Button, Tip, inputClass } from '../ui'
@@ -34,10 +35,11 @@ export function LearnedEntry({ note, inCore }: { note: MemoryNote; inCore: boole
   const openChat = useStore((s) => s.openChat)
   const setView = useStore((s) => s.setView)
   const [sure, setSure] = useState(false)
+  const forgetScope = useId()
   const nameOf = (id: string): string => members[id]?.name || (id === 'review' ? 'The look back' : 'an agent')
 
   if (note.status === 'forgotten') {
-    return <div className="px-1 py-1.5 text-[12px] text-ink-4">Something was forgotten on {dayLabel(note.forgottenAt || note.updatedAt)}. Its words are gone from Ensemble.</div>
+    return <div className="px-1 py-1.5 text-[12px] text-ink-4">A note was removed from memory on {dayLabel(note.forgottenAt || note.updatedAt)}.</div>
   }
   const waiting = note.status === 'waiting'
   const replaced = note.status === 'replaced'
@@ -63,9 +65,15 @@ export function LearnedEntry({ note, inCore }: { note: MemoryNote; inCore: boole
       {note.source?.quote && (
         <blockquote className="selectable mt-2 border-l-2 border-line-2 pl-2.5 text-[12.5px] leading-relaxed text-ink-3 italic">"{note.source.quote}"</blockquote>
       )}
+      {sure && (
+        <p id={forgetScope} role="status" className="mt-2.5 text-[12.5px] leading-relaxed text-ink-2">
+          This permanently removes the note and its versions. Ensemble looks for matching text in local chat records and its linked chat and team notes in the current vault, even when chat notes are off.
+          Short fragments, filenames, handwritten notes, edited exports and other copies may still contain it.
+        </p>
+      )}
       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="min-w-0 flex-1 text-[12px] text-ink-3">{receiptLine(note, nameOf)}</span>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {waiting && (
             <>
               <Button size="sm" variant="primary" onClick={() => void run(api.decideMemory(note.id, true))}>
@@ -116,7 +124,7 @@ export function LearnedEntry({ note, inCore }: { note: MemoryNote; inCore: boole
           )}
           {sure ? (
             <>
-              <Button size="sm" variant="danger" onClick={() => void run(api.forgetMemory(note.id))}>
+              <Button size="sm" variant="danger" aria-describedby={forgetScope} onClick={() => void run(api.forgetMemory(note.id))}>
                 Forget for good
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setSure(false)}>
@@ -124,7 +132,7 @@ export function LearnedEntry({ note, inCore }: { note: MemoryNote; inCore: boole
               </Button>
             </>
           ) : (
-            <Tip label="Remove its words from Ensemble everywhere">
+            <Tip label="See what Forget removes before you confirm">
               <Button size="sm" variant="ghost" onClick={() => setSure(true)}>
                 <EyeOff className="size-3.5" /> Forget
               </Button>
@@ -168,10 +176,13 @@ export function CoreCard({ core, notes }: { core: MemoryCore | null; notes: Memo
 /** The feed of what the team learned, newest first, grouped by day, with a filter by project. */
 export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
   const chatId = useStore((s) => s.chatId)
+  const settings = useStore((s) => s.settings)
   const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || null)
-  const here = scopeKey(cwd)
+  const projectScopes = useMemo(() => readProjectScopes(settings), [settings])
+  const scopesKey = useMemo(() => JSON.stringify(projectScopes), [projectScopes])
+  const here = resolveProjectScope(cwd, projectScopes)
   // The current chat's project first, when it has notes of its own; every project otherwise.
-  const [project, setProject] = useState<string>(() => (here && notes.some((n) => n.scope === here) ? here : 'all'))
+  const [project, setProject] = useState<string>(() => (here && notes.some((n) => !isGlobalScope(n.scope) && sameProjectScope(n.scope, here, projectScopes)) ? here : 'all'))
   const [show, setShow] = useState<ShowState>('current')
   const [query, setQuery] = useState('')
   const [core, setCore] = useState<MemoryCore | null>(null)
@@ -182,11 +193,12 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
     return () => {
       live = false
     }
-  }, [notes, chatId])
+  }, [notes, chatId, scopesKey])
 
-  const scopes = useMemo(() => [...new Set(notes.map((n) => n.scope).filter((s): s is string => !!s))].sort(), [notes])
-  const counts = projectCounts(notes, project)
-  const shown = projectNotes(notes, { project, show, query }).sort((a, b) => learnedAt(b) - learnedAt(a))
+  const scopes = useMemo(() => projectFilterScopes(notes, projectScopes), [notes, projectScopes])
+  const activeProject = resolveSelectedProject(project, scopes, projectScopes)
+  const counts = projectCounts(notes, activeProject, undefined, projectScopes)
+  const shown = projectNotes(notes, { project: activeProject, show, query, projectScopes }).sort((a, b) => learnedAt(b) - learnedAt(a))
   const groups: [string, MemoryNote[]][] = []
   for (const n of shown) {
     const g = dayGroup(learnedAt(n))
@@ -201,7 +213,7 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
       <CoreCard core={core} notes={notes} />
       <div className="flex flex-wrap items-center gap-2">
         <select
-          value={project}
+          value={activeProject}
           onChange={(e) => setProject(e.target.value)}
           aria-label="Project"
           className="h-7 rounded-[8px] bg-surface px-2 text-[12.5px] text-ink shadow-card outline-none"
@@ -209,7 +221,7 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
           <option value="all">Every project</option>
           <option value="everywhere">General (every project)</option>
           {scopes.map((s) => (
-            <option key={s} value={s}>
+            <option key={s} value={s} title={s}>
               {folderName(s)}
             </option>
           ))}

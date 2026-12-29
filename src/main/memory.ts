@@ -1,13 +1,18 @@
-import { expired } from '@shared/project-memory'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { HubEvent, MemoryNote } from '@shared/types'
-import { chooseCore, coreText, rankNotes, scopeKey, type Core, type NoteKind, type NoteSource, type NoteTrust, type NoteVersion } from '@shared/memory'
+import { chooseCore, coreText, formatMemorySearch, rankNotes, type Core, type NoteHit, type NoteKind, type NoteSource, type NoteTrust, type NoteVersion } from '@shared/memory'
+import { isGlobalScope, normalizeProjectScopes, scopeKey, type ProjectScopeInput, type ProjectScopeRule } from '@shared/project-scope'
 import { logOf, oldLogOf } from './row-log'
 import { readJson, truncate, uid, writeJson } from './util'
 
 /** How many earlier states of one note are kept for Undo. */
 const MAX_VERSIONS = 12
+
+export interface MemoryStoreOptions {
+  /** Optional provider for explicit opt-in project scope rules (never mutates stored notes). */
+  projectScopes?: () => readonly ProjectScopeInput[] | undefined
+}
 
 /** What saving a note needs to know besides its words. */
 export interface SaveInput {
@@ -35,12 +40,16 @@ export interface SaveInput {
 export class MemoryStore {
   notes: MemoryNote[]
   private file: string
+  private staticScopes: ProjectScopeRule[] = []
+  private readonly getScopes?: () => readonly ProjectScopeInput[] | undefined
 
   constructor(
     dataDir: string,
     private emit: (ev: HubEvent) => void,
+    opts: MemoryStoreOptions = {},
   ) {
     this.file = path.join(dataDir, 'memory.json')
+    this.getScopes = opts.projectScopes
     this.notes = readJson<MemoryNote[]>(this.file, [])
     // Notes from before receipts: kept, marked by what is known of them.
     for (const n of this.notes) {
@@ -49,6 +58,21 @@ export class MemoryStore {
       n.status = 'active'
       n.source = { by: n.author, at: n.createdAt }
     }
+  }
+
+  /** Normalized explicit opt-in project scope rules currently in effect. */
+  projectScopes(): ProjectScopeRule[] {
+    return normalizeProjectScopes(this.getScopes ? this.getScopes() : this.staticScopes)
+  }
+
+  /** Sets fallback project scope rules (used when no dynamic `opts.projectScopes` callback was supplied). */
+  setProjectScopes(scopes: readonly ProjectScopeInput[]): ProjectScopeRule[] {
+    this.staticScopes = normalizeProjectScopes(scopes)
+    return this.projectScopes()
+  }
+
+  private effectiveScopes(override?: readonly ProjectScopeInput[]): ProjectScopeRule[] {
+    return override !== undefined ? normalizeProjectScopes(override) : this.projectScopes()
   }
 
   private commit(): void {
@@ -80,15 +104,25 @@ export class MemoryStore {
     const now = Date.now()
     const title = truncate(input.title.trim() || 'Untitled', 120)
     const body = truncate(input.body.trim(), 4000)
-    const scope = scopeKey(input.scope ?? null)
+    // Store exact folder keys and deduplicate by exact scope on write; opted-in project grouping
+    // happens only on reads so opt-in/opt-out is lossless and never mutates existing notes.
+    const scope = isGlobalScope(input.scope) ? null : (scopeKey(input.scope) ?? input.scope!.trim())
     const trust: NoteTrust = input.trust || (author === 'you' ? 'user' : 'inferred')
     const status = input.waiting ? 'waiting' : 'active'
     const source: NoteSource = input.source || { by: author, at: now }
     const existing = input.id ? this.get(input.id) : this.notes.find((n) => n.status !== 'forgotten' && n.status !== 'replaced' && (n.scope || null) === scope && n.title.toLowerCase() === title.toLowerCase())
     if (existing && existing.status !== 'forgotten' && !(status === 'waiting' && existing.status === 'active')) {
-      if (existing.title === title && existing.body === body && existing.kind === (input.kind || existing.kind)) return existing
+      const nextKind = input.kind || existing.kind
+      if (
+        existing.title === title &&
+        existing.body === body &&
+        existing.kind === nextKind &&
+        (existing.scope ?? null) === scope &&
+        existing.trust === trust &&
+        (existing.status || 'active') === status
+      ) return existing
       this.snapshot(existing, author === 'you' ? 'edited by you' : 'replaced by a newer note')
-      Object.assign(existing, { title, body, kind: input.kind || existing.kind, scope, trust, status, source, updatedAt: now })
+      Object.assign(existing, { title, body, kind: nextKind, scope, trust, status, source, updatedAt: now })
       this.commit()
       return existing
     }
@@ -203,25 +237,40 @@ export class MemoryStore {
   }
 
   /** What a chat's prompts carry from memory (see chooseCore). */
-  core(ctx: { scope?: string | null; about?: string }): Core {
-    return chooseCore(this.notes, ctx)
+  core(ctx: { scope?: string | null; about?: string; budget?: number; preferenceBudget?: number; projectScopes?: readonly ProjectScopeInput[] } = {}): Core {
+    return chooseCore(this.notes, { ...ctx, projectScopes: this.effectiveScopes(ctx.projectScopes) })
   }
 
   /** The core as prompt text, or '' when there is nothing in it. */
-  digest(ctx: { scope?: string | null; about?: string } = {}): string {
+  digest(ctx: { scope?: string | null; about?: string; budget?: number; preferenceBudget?: number; projectScopes?: readonly ProjectScopeInput[] } = {}): string {
     return coreText(this.core(ctx))
   }
 
   /**
-   * Notes that bear on a query. Retired and forgotten notes never come back (rankNotes); an expired
-   * one (unconfirmed, evidence out of date) ranks below every current one, so it is found but not trusted first.
+   * Ranked hits that bear on a query. Retired and forgotten notes never come back; expired
+   * unconfirmed notes and stale waiting notes are demoted before limiting results.
    */
-  search(query: string, limit = 8, ctx: { scope?: string | null; everywhere?: boolean } = {}): MemoryNote[] {
-    const now = Date.now()
-    return rankNotes(this.notes, query, ctx)
-      .sort((a, b) => Number(expired(a.note, now)) - Number(expired(b.note, now)))
-      .slice(0, limit)
-      .map((h) => h.note)
+  searchHits(query: string, limit = 8, ctx: { scope?: string | null; everywhere?: boolean; now?: number; projectScopes?: readonly ProjectScopeInput[] } = {}): NoteHit<MemoryNote>[] {
+    const now = ctx.now ?? Date.now()
+    return rankNotes(this.notes, query, { ...ctx, now, projectScopes: this.effectiveScopes(ctx.projectScopes) }).slice(0, limit)
+  }
+
+  /**
+   * Notes that bear on a query. Retired and forgotten notes never come back (rankNotes); an expired
+   * one (unconfirmed, evidence out of date) ranks below every current one before slicing.
+   */
+  search(query: string, limit = 8, ctx: { scope?: string | null; everywhere?: boolean; now?: number; projectScopes?: readonly ProjectScopeInput[] } = {}): MemoryNote[] {
+    return this.searchHits(query, limit, ctx).map((h) => h.note)
+  }
+
+  /** Formatted search output for the agent `memory_search` tool (demoted before slice, uncertainty & expiry labeled). */
+  searchText(
+    query: string,
+    opts: { limit?: number; scope?: string | null; everywhere?: boolean; now?: number; projectScopes?: readonly ProjectScopeInput[]; nameOf?: (id: string) => string } = {},
+  ): string {
+    const now = opts.now ?? Date.now()
+    const hits = this.searchHits(query, opts.limit ?? 8, { scope: opts.scope, everywhere: opts.everywhere, now, projectScopes: opts.projectScopes })
+    return formatMemorySearch(hits, { now, nameOf: opts.nameOf })
   }
 }
 

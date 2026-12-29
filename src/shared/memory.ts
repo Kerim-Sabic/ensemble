@@ -1,6 +1,10 @@
 // Memory with receipts: the pure parts, shared by the engine, the window and the checks.
 //
 // What the research behind this says (Helix: Knowledge/Concepts/Self-improving agents.md, 2026-11-20):
+import { isGlobalScope, resolveProjectScope, sameProjectScope, scopeIncludes, scopeKey, type ProjectScopeInput, type ProjectScopeRule } from './project-scope'
+import { evidenceAt, expired, freshness, freshnessLine, type Freshness } from './project-memory'
+
+export { scopeKey, type ProjectScopeInput, type ProjectScopeRule }
 // keep the raw record and search it, load little, keep a lesson only with its source, and do not let
 // an agent save whatever it likes (agents that keep everything get worse; a small fixed memory and
 // strictly checked entries do better). So every note carries where it came from and how much it can
@@ -119,11 +123,7 @@ export function faithfulTo(body: string, quote: string): boolean {
   return true
 }
 
-/** A folder path in the form notes are scoped by: forward slashes, lower case, no trailing slash. */
-export function scopeKey(folder: string | null | undefined): string | null {
-  if (!folder) return null
-  return folder.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() || null
-}
+/** Folder scoping helpers live in ./project-scope (re-exported above as `scopeKey`). */
 
 // ───────────── what is never kept ─────────────
 
@@ -167,6 +167,9 @@ export function receiptLine(n: ReceiptNote, nameOf: (id: string) => string = (id
   const where = s?.chatTitle ? ` in ${s.chatTitle}` : ''
   switch (n.trust) {
     case 'user':
+      if (n.status === 'waiting') {
+        return s?.quote ? `Drafted from your words on ${when}${where}. Waiting for your yes.` : `Drafted on ${when}${where}. Waiting for your yes.`
+      }
       return s?.by === 'you' && !s.quote ? `You added this on ${when}.` : s?.quote ? `You said this on ${when}${where}.` : `You confirmed this on ${when}.`
     case 'proven':
       return `${s?.proof || 'Proven by a check'} on ${when}${where}.`
@@ -189,7 +192,14 @@ export interface CoreNote {
   trust?: NoteTrust
   status?: NoteStatus
   scope?: string | null
+  createdAt?: number
   updatedAt: number
+  source?: NoteSource
+}
+
+/** Whether a note is unconfirmed (waiting for a yes, inferred by an agent, or read from outside content). */
+export function isUncertainNote(n: Pick<CoreNote, 'status' | 'trust'>): boolean {
+  return n.status === 'waiting' || n.trust === 'inferred' || n.trust === 'outside'
 }
 
 /** Whether a note may sit in the part of a prompt that reads as instructions. */
@@ -223,12 +233,12 @@ export interface Core {
  * each group ordered by how well it fits the chat. Nothing that waits for a yes, nothing read from
  * outside, nothing scoped to another project. Stops at the budget and says how much did not fit.
  */
-export function chooseCore(notes: CoreNote[], ctx: { scope?: string | null; about?: string; budget?: number; preferenceBudget?: number }): Core {
+export function chooseCore(notes: CoreNote[], ctx: { scope?: string | null; about?: string; budget?: number; preferenceBudget?: number; projectScopes?: readonly ProjectScopeInput[] }): Core {
   const budget = ctx.budget ?? CORE_WORDS
   const prefBudget = Math.min(budget, ctx.preferenceBudget ?? PREFERENCE_WORDS)
-  const scope = scopeKey(ctx.scope)
-  const usable = notes.filter((n) => instructs(n) && (!n.scope || n.scope === scope))
-  const waiting = notes.filter((n) => n.status === 'waiting' && (!n.scope || n.scope === scope)).length
+  const scope = resolveProjectScope(ctx.scope, ctx.projectScopes)
+  const usable = notes.filter((n) => instructs(n) && scopeIncludes(n.scope, ctx.scope, ctx.projectScopes))
+  const waiting = notes.filter((n) => n.status === 'waiting' && scopeIncludes(n.scope, ctx.scope, ctx.projectScopes)).length
   const query = words(ctx.about || '')
   const sets = new Map(usable.map((n) => [n.id, new Set(words(`${n.title} ${n.body}`))]))
   const df = new Map<string, number>()
@@ -236,8 +246,8 @@ export function chooseCore(notes: CoreNote[], ctx: { scope?: string | null; abou
   const score = (n: CoreNote): number => fit(sets.get(n.id) || new Set(), query, df, usable.length)
   const byFit = (a: CoreNote, b: CoreNote): number => score(b) - score(a) || b.updatedAt - a.updatedAt
 
-  const prefs = usable.filter((n) => n.kind === 'preference' || (!n.kind && (n.trust === 'user' || n.trust === 'legacy') && !n.scope)).sort(byFit)
-  const own = usable.filter((n) => !prefs.includes(n) && n.scope && n.scope === scope).sort(byFit)
+  const prefs = usable.filter((n) => n.kind === 'preference' || (!n.kind && (n.trust === 'user' || n.trust === 'legacy') && isGlobalScope(n.scope))).sort(byFit)
+  const own = usable.filter((n) => !prefs.includes(n) && !isGlobalScope(n.scope) && !!scope && sameProjectScope(n.scope, ctx.scope, ctx.projectScopes)).sort(byFit)
   const others = usable.filter((n) => !prefs.includes(n) && !own.includes(n) && score(n) > 0).sort(byFit)
 
   const picked: CoreNote[] = []
@@ -272,17 +282,22 @@ export function coreText(core: Core): string {
 export interface NoteHit<N> {
   note: N
   score: number
+  expired: boolean
+  uncertain: boolean
+  freshness: Freshness
 }
 
 /**
  * Notes ranked for a query: how well they fit (rare shared words count most, the title double),
  * this project's notes ahead of other projects', confirmed ahead of unconfirmed, and newer ahead of
- * older (a note loses half its age weight over 180 days). Forgotten and replaced notes never come back.
+ * older (a note loses half its age weight over 180 days). Expired unconfirmed notes and stale
+ * unconfirmed waiting notes always rank strictly below every current note before any limit slice.
+ * Forgotten and replaced notes never come back.
  */
-export function rankNotes<N extends CoreNote>(notes: N[], query: string, ctx: { scope?: string | null; now?: number; everywhere?: boolean } = {}): NoteHit<N>[] {
+export function rankNotes<N extends CoreNote>(notes: N[], query: string, ctx: { scope?: string | null; now?: number; everywhere?: boolean; projectScopes?: readonly ProjectScopeInput[] } = {}): NoteHit<N>[] {
   const now = ctx.now ?? Date.now()
-  const scope = scopeKey(ctx.scope)
-  const live = notes.filter((n) => n.status !== 'forgotten' && n.status !== 'replaced' && (ctx.everywhere || !n.scope || n.scope === scope))
+  const scope = resolveProjectScope(ctx.scope, ctx.projectScopes)
+  const live = notes.filter((n) => n.status !== 'forgotten' && n.status !== 'replaced' && (ctx.everywhere || scopeIncludes(n.scope, ctx.scope, ctx.projectScopes)))
   const q = words(query)
   const df = new Map<string, number>()
   const sets = new Map(live.map((n) => [n.id, { title: new Set(words(n.title)), all: new Set(words(`${n.title} ${n.body}`)) }]))
@@ -292,12 +307,41 @@ export function rankNotes<N extends CoreNote>(notes: N[], query: string, ctx: { 
     const s = sets.get(n.id)!
     let score = q.length ? fit(s.all, q, df, live.length) + 0.5 * fit(s.title, q, df, live.length) : 1
     if (score <= 0) continue
-    if (scope && n.scope === scope) score *= 1.4
-    if (n.status === 'waiting' || n.trust === 'inferred' || n.trust === 'outside') score *= 0.7
-    score *= 0.6 + 0.4 * Math.pow(0.5, (now - n.updatedAt) / (180 * DAY))
-    out.push({ note: n, score })
+    if (scope && n.scope && sameProjectScope(n.scope, ctx.scope, ctx.projectScopes)) score *= 1.4
+    const uncertain = isUncertainNote(n)
+    if (uncertain) score *= 0.7
+    const ageAt = evidenceAt(n) || n.updatedAt
+    score *= 0.6 + 0.4 * Math.pow(0.5, Math.max(0, now - ageAt) / (180 * DAY))
+    const fresh = freshness(n, now)
+    out.push({ note: n, score, expired: expired(n, now), uncertain, freshness: fresh })
   }
-  return out.sort((a, b) => b.score - a.score)
+  const demoted = (h: NoteHit<N>): number => (h.expired || (h.uncertain && h.freshness.state === 'stale') ? 1 : 0)
+  return out.sort((a, b) => demoted(a) - demoted(b) || b.score - a.score)
+}
+
+/** Formats one memory search hit with explicit uncertainty, freshness and expiry labels. */
+export function formatMemoryHit<N extends CoreNote & ReceiptNote>(hit: NoteHit<N> | N, opts: { now?: number; nameOf?: (id: string) => string } = {}): string {
+  const now = opts.now ?? Date.now()
+  const n = (hit && typeof hit === 'object' && 'note' in hit && 'score' in hit && typeof hit.score === 'number' ? hit.note : hit) as N
+  const uncertain = isUncertainNote(n)
+  const isExp = expired(n, now)
+  const fresh = freshness(n, now)
+  const header = [n.id, n.kind || 'fact']
+  if (uncertain) header.push('not confirmed')
+  if (n.trust === 'outside') header.push('outside content')
+  if (isExp) header.push('expired')
+  else if (fresh.state === 'stale') header.push('out of date')
+  header.push(n.title)
+  const freshLine = freshnessLine(n, now)
+  const receipt = receiptLine(n, opts.nameOf)
+  const meta = freshLine ? `${receipt} ${freshLine.endsWith('.') ? freshLine : `${freshLine}.`}` : receipt
+  return `${header.join(' · ')}\n${n.body}\n(${meta})`
+}
+
+/** Formats memory search results for agent tools; single source of truth shared with MemoryStore.searchText. */
+export function formatMemorySearch<N extends CoreNote & ReceiptNote>(hits: readonly (NoteHit<N> | N)[], opts: { now?: number; nameOf?: (id: string) => string } = {}): string {
+  if (!hits.length) return 'Nothing in memory matches that.'
+  return hits.map((h) => formatMemoryHit(h, opts)).join('\n\n')
 }
 
 // ───────────── the review's proposals ─────────────
