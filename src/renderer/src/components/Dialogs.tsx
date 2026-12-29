@@ -871,12 +871,12 @@ export function SettingsDialog() {
               onChange={(v) => set({ goalRounds: Number(v) })}
             />
           </SRow>
-          <SRow label="Who says a goal is met" keywords="checker verify verification judge review done complete finished fresh" hint="Who decides, after each reply, that the goal is done.">
+          <SRow label="Who says a goal is met" keywords="checker verify verification judge review done complete finished fresh file video" hint="A fresh checker reads the report and activity. If unavailable, the lead’s report is used. Optional file checks run locally. Viewing, listening and acceptance need separate evidence.">
             <Picker<GoalCheck>
               value={settings.goalCheck ?? 'fresh'}
               width={290}
               options={[
-                { value: 'fresh', label: 'A fresh checker', hint: 'Recommended. An agent that did not do the work looks at the result' },
+                { value: 'fresh', label: 'A fresh checker', hint: 'A separate model checks the report and activity record' },
                 { value: 'self', label: "The lead's own word", hint: 'Quicker and uses less allowance, but the lead marks its own work' },
               ]}
               onChange={(goalCheck) => set({ goalCheck })}

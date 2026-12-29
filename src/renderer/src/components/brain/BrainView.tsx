@@ -813,14 +813,17 @@ function ActivityLine({ chatId, goal, team, regionTone }: { chatId: string; goal
     body = (
       <>
         <Target className="size-3.5 shrink-0 text-ink-2" strokeWidth={2} />
-        <span className="shimmer-text truncate">{goal.check === 'fresh' ? 'A fresh pair of eyes is checking the work against the goal' : 'The lead is checking the work against the goal'}</span>
+        <span className="shimmer-text truncate">{goal.check === 'fresh' ? 'Checking the report and activity against the goal' : 'Checking the goal against the lead’s report'}</span>
       </>
     )
   } else if (o === 'met' || o === 'stopped' || o === 'blocked' || o === 'paused') {
     key = `${o}:${goal.note || ''}`
+    const files = goal.log.at(-1)?.files
     const text =
       o === 'met'
-        ? "Everything the goal asked for is in. The lead's final answer is in the chat below."
+        ? files?.length && files.length === goal.products?.length && files.every(f => f.state === 'passed')
+          ? 'Local file checks passed. Viewing, listening and acceptance need separate evidence.'
+          : 'The lead’s final answer is in the chat below.'
         : o === 'blocked'
           ? goal.note || 'The lead needs an answer from you before it can go on.'
           : o === 'paused'
@@ -899,8 +902,8 @@ export function BrainPanel({ chatId, mode, onOpen }: { chatId: string; mode: Bra
     : goal.doneWhen
       ? `Done when ${goal.doneWhen.replace(/^done when\s+/i, '')}`
       : goal.check === 'fresh'
-        ? 'Checked after every round by a fresh pair of eyes'
-        : 'Checked after every round'
+        ? 'Fresh report check requested after each round'
+        : 'Based on the lead’s report each round'
   const state =
     o === 'met' ? (
       <span className="flex items-center gap-1.5 font-semibold text-ok">

@@ -35,7 +35,7 @@ import {
   stateWords,
   pullsFromRest,
 } from '../../src/shared/github'
-import type { TraceRecord } from '../../src/shared/trace'
+import { GOAL_UNCHECKED, type TraceRecord } from '../../src/shared/trace'
 import type { Chat } from '../../src/shared/types'
 import { parseCommand } from '../../src/shared/auto'
 import { Github, attachLogs } from '../../src/main/github'
@@ -309,7 +309,7 @@ export default async function (c: Ctx): Promise<void> {
   c.check('github: outcome (issue): then the project tests and build passed, on a local branch', ic.some((x) => x.command === 'npm test' && x.ok) && ic.some((x) => x.command === 'npm run build' && x.ok) && c.rows(I.chat).some((i) => i.kind === 'tool' && /^git switch -c fix\/issue-142-annual-toggle/.test(String((i.input as { command?: string } | undefined)?.command || ''))), ic.map((x) => `${x.ok ? 'ok' : 'FAIL'} ${x.command}`).join(' | '))
   c.same('github: outcome (issue): the checker said not yet, then met', I.chat.goal?.log.map((l) => l.met), [false, true])
   const ie = await c.hub.evidence(I.chat.id, { kind: 'goal' })
-  c.check('github: outcome (issue): the Evidence shows the changed file, the runs in order and the met check', ie.changed.some((x) => /usePlan\.ts$/.test(x.path)) && ie.ran.map((x) => x.command).indexOf('npm test') > ie.ran.findIndex((x) => /repro/.test(x.command) && !x.ok) && ie.passed.some((x) => /checked and is met/.test(x.what)), JSON.stringify({ changed: ie.changed.map((x) => x.path), ran: ie.ran.map((x) => `${x.ok ? 'ok' : 'FAIL'} ${x.command}`), passed: ie.passed.map((x) => x.what) }))
+  c.check('github: outcome (issue): the evidence shows the file and ordered runs but attributes a simulated verdict separately', ie.changed.some((x) => /usePlan\.ts$/.test(x.path)) && ie.ran.map((x) => x.command).indexOf('npm test') > ie.ran.findIndex((x) => /repro/.test(x.command) && !x.ok) && I.chat.goal?.log.at(-1)?.source === 'demo' && ie.uncertain.some(x => x.what === GOAL_UNCHECKED) && !ie.passed.some((x) => /checked and is met/.test(x.what)), JSON.stringify({ uncertain: ie.uncertain, changed: ie.changed.map((x) => x.path), ran: ie.ran.map((x) => `${x.ok ? 'ok' : 'FAIL'} ${x.command}`), passed: ie.passed.map((x) => x.what) }))
   c.same('github: outcome (issue): the app\'s own proof holds', ghProof(DONE_WHEN.issue, I.trace)?.ok, true)
 
   // A pull request: checked out, its tests and build run, a review with file and line references.

@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { CalendarClock, Hourglass, Repeat, Target, Timer, UserCheck, X } from 'lucide-react'
+import { CalendarClock, FileCheck2, Hourglass, Repeat, Target, Timer, UserCheck, X } from 'lucide-react'
 import type { Account } from '@shared/types'
 import { EVERY_PRESETS, ROUND_PRESETS, everyLabel, parseEvery } from '@shared/auto'
+import { GOAL_FILE_KINDS, MAX_GOAL_FILES, goalProductsProblem, type GoalProduct } from '@shared/goal-products'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../../ui'
@@ -53,6 +54,14 @@ export function GoalOptions({
   const check = x.check ?? settings.goalCheck ?? 'fresh'
   const limit = TIME_LIMITS.find((t) => t.minutes === x.minutes) || TIME_LIMITS[0]
   const presets = ROUND_PRESETS.includes(rounds) ? ROUND_PRESETS : [...ROUND_PRESETS, rounds].sort((a, b) => a - b)
+  const files = x.products ?? []
+  const problem = goalProductsProblem(files)
+  const update = (at: number, change: Partial<GoalProduct>): void => set({ products: files.map((p, i) => i === at ? { ...p, ...change } : p) })
+  const fileFields = useRef<HTMLDivElement>(null)
+  const addFile = (): void => {
+    set({ products: [...files, { path: '', kind: 'file' }] })
+    requestAnimationFrame(() => fileFields.current?.querySelectorAll('input')[files.length]?.focus())
+  }
 
   return (
     <div className="relative pt-2.5 pr-11 pl-3">
@@ -115,7 +124,42 @@ export function GoalOptions({
           onEscape={onDone}
           className="ml-1 min-w-[180px] flex-1 basis-[240px]"
         />
+        {files.length < MAX_GOAL_FILES && (
+          <Pill icon={<FileCheck2 className="size-[13px]" />} chevron={false} onClick={addFile}>
+            {files.length ? 'Add file check' : 'Require file'}
+          </Pill>
+        )}
       </div>
+      {files.length > 0 && (
+        <div ref={fileFields} className="mt-1.5 max-h-[30vh] space-y-1 overflow-y-auto px-1 py-1 text-[11.5px] leading-snug text-ink-3">
+          <p>Use paths inside the chat folder. The team sees the names. Checks run locally on nonempty files updated during this goal.</p>
+          {files.map((file, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-1">
+              <Menu side="top" width={280} trigger={<Pill aria-label={`Check for file ${i + 1}`}>{GOAL_FILE_KINDS[file.kind]}</Pill>}>
+                <MenuLabel>Require before finishing</MenuLabel>
+                <MenuItem checked={file.kind === 'file'} onSelect={() => update(i, { kind: 'file' })} hint="Present, updated and nonempty">File</MenuItem>
+                <MenuItem checked={file.kind === 'video'} onSelect={() => update(i, { kind: 'video' })} hint="Decode the picture">Video</MenuItem>
+                <MenuItem checked={file.kind === 'video-audio'} onSelect={() => update(i, { kind: 'video-audio' })} hint="Decode the picture and check the first audio track for a signal">Video with sound</MenuItem>
+              </Menu>
+              <InlineField
+                label={`Path ${i + 1}`}
+                value={file.path}
+                onChange={path => update(i, { path })}
+                placeholder={file.kind === 'file' ? 'exports/report.pdf' : 'exports/final.mp4'}
+                onEnter={onDone}
+                onEscape={onDone}
+                className="flex-1 basis-[170px]"
+              />
+              <button type="button" aria-label={`Remove file check ${i + 1}`} onClick={() => set({ products: files.filter((_, at) => i !== at) })}
+                className="flex size-7 items-center justify-center rounded-[8px] hover:bg-hover hover:text-ink">
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
+          {problem && <p role="status" className="text-warn">{problem}</p>}
+          {files.some(f => f.kind !== 'file') && <p>Video checks use local FFmpeg. Viewing, listening and acceptance need separate evidence.</p>}
+        </div>
+      )}
       <Close label="Not a goal" onClick={() => set({ kind: null })} />
       {(replaces || (notLead && lead)) && (
         <div className="flex items-center gap-1.5 pt-1.5 pl-1.5 text-[11.5px] text-ink-3">

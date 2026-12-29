@@ -305,11 +305,18 @@ export default async function (c: Ctx): Promise<void> {
       check('a finished task\'s passing test run, read from the execution trace, is recorded as evidence', row?.ok === true && row?.run === 'pass', JSON.stringify(row))
       // A goal met by a fresh checker reaches routing through the hub's own events.
       const gchat: Chat = h.createChat({ cwd: c.work })
-      gchat.goal = { id: 'g1', text: 'Ship it', status: 'met', round: 1, maxRounds: 12, check: 'fresh', createdAt: Date.now() - 10_000, log: [], doneWhen: '' } as unknown as Goal
+      gchat.goal = { id: 'g1', text: 'Ship it', status: 'met', round: 1, maxRounds: 12, check: 'fresh', createdAt: Date.now() - 10_000,
+        log: [{ round: 1, ts: Date.now(), met: true, note: 'Validated the export', source: 'fresh' }], doneWhen: '' } as unknown as Goal
       const credited = { id: 't1', chatId: gchat.id, title: 'Implement the export endpoint', brief: standard, from: lead.id, to: mate.id, status: 'done', createdAt: Date.now() - 5_000, finishedAt: Date.now() - 1_000, ranOn: 'claude-haiku-4-5' } as Task
       h.tasksOf(gchat.id).push(credited)
       h.learning.flush()
-      h.emit({ type: 'item', chatId: gchat.id, accountId: lead.id, item: { id: 'auto-g', kind: 'auto', ts: Date.now(), of: 'goal', event: 'met', ref: 'g1', title: 'Goal met after 2 rounds' } } as HubEvent)
+      gchat.goal.log[0].source = 'fallback'
+      h.emit({ type: 'item', chatId: gchat.id, accountId: lead.id, item: { id: 'auto-fallback', kind: 'auto', ts: Date.now(), of: 'goal', event: 'met', goalSource: 'fallback', ref: 'g1', title: 'Lead reported success' } } as HubEvent)
+      h.learning.flush()
+      const fallback = JSON.parse(fs.readFileSync(path.join(h.dataDir, 'learning.json'), 'utf8')) as { recent: { key: string; attempts: Record<string, Record<string, unknown>> }[] }
+      check('a lead fallback cannot give independent goal credit', fallback.recent.find((r) => r.key === `${gchat.id}/t1`)?.attempts.Haiku?.goal !== true)
+      gchat.goal.log[0].source = 'fresh'
+      h.emit({ type: 'item', chatId: gchat.id, accountId: lead.id, item: { id: 'auto-g', kind: 'auto', ts: Date.now(), of: 'goal', event: 'met', goalSource: 'fresh', ref: 'g1', title: 'Goal met after 2 rounds' } } as HubEvent)
       h.learning.flush()
       const after = JSON.parse(fs.readFileSync(path.join(h.dataDir, 'learning.json'), 'utf8')) as { recent: { key: string; attempts: Record<string, Record<string, unknown>> }[] }
       check('a goal met by a fresh checker credits the round\'s tasks through the hub', after.recent.find((r) => r.key === `${gchat.id}/t1`)?.attempts.Haiku?.goal === true)

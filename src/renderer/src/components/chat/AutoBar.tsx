@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Clock, Pause, Pencil, Play, Plus, Repeat, Square, StepForward, Target, X } from 'lucide-react'
 import type { Chat, Goal, Loop } from '@shared/types'
 import { countdown, everyLabel, goalLine, loopLine } from '@shared/auto'
+import { goalFilesLine, goalSourceLine } from '@shared/goal-products'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Button, IconButton, Tip } from '../ui'
@@ -53,6 +54,7 @@ function GoalRow({ chatId, goal, now }: { chatId: string; goal: Goal; now: numbe
   const live = st === 'active' || st === 'paused' || st === 'blocked'
   const left = live && goal.deadline ? countdown(goal.deadline, now) : ''
   const checking = st === 'active' && !!goal.checking
+  const required = goalFilesLine(goal.products)
 
   const status =
     st === 'met' ? (
@@ -66,7 +68,7 @@ function GoalRow({ chatId, goal, now }: { chatId: string; goal: Goal; now: numbe
     )
 
   // The second line: what is still missing, or how it will be judged before the first check.
-  const sub = goal.note || (goal.doneWhen ? `Done when ${goal.doneWhen.replace(/^done when\s+/i, '')}` : st === 'active' && !goal.log.length ? 'It is checked each time the work is in, until it is done' : '')
+  const sub = goal.note || (required ? `Required files · ${required}` : goal.doneWhen ? `Done when ${goal.doneWhen.replace(/^done when\s+/i, '')}` : st === 'active' && !goal.log.length ? 'It is checked each time the work is in, until it is done' : '')
 
   return (
     <div className={cn('transition-colors duration-300', st === 'blocked' && 'bg-warn-soft', st === 'met' && 'bg-ok-soft')}>
@@ -149,7 +151,7 @@ function GoalRow({ chatId, goal, now }: { chatId: string; goal: Goal; now: numbe
         </div>
       </div>
       <Fold open={open}>
-        <div className="selectable space-y-2 pr-4 pb-3 pl-[42px] text-[12.5px] leading-[1.5]">
+        <div className="selectable space-y-2 pr-4 pb-3 pl-[42px] text-[12.5px] leading-[1.5] [overflow-wrap:anywhere]">
           <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{goal.text}</div>
           {goal.doneWhen && (
             <div className="text-ink-2">
@@ -157,8 +159,15 @@ function GoalRow({ chatId, goal, now }: { chatId: string; goal: Goal; now: numbe
               {goal.doneWhen.replace(/^done when\s+/i, '')}
             </div>
           )}
+          {required && (
+            <div className="text-ink-2">
+              <span className="font-medium">Required files · </span>{required}
+              {!goal.log.at(-1)?.files && <span className="text-ink-3"> · Local checks pending</span>}
+            </div>
+          )}
           <div className="tabular text-[11.5px] text-ink-3">
-            Set at {new Date(goal.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {goal.maxRounds} rounds at most · {goal.check === 'fresh' ? 'a fresh checker decides when it is met' : "the lead's own word decides when it is met"}
+            Set at {new Date(goal.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {goal.maxRounds} rounds at most · {goal.check === 'fresh' ? 'fresh report check requested' : 'lead’s report requested'}
+            <div>Goal checks do not verify viewing, listening or acceptance.</div>
           </div>
           {goal.log.length > 0 && (
             <ol className="space-y-1 border-l border-line-2 pl-3">
@@ -168,7 +177,19 @@ function GoalRow({ chatId, goal, now }: { chatId: string; goal: Goal; now: numbe
                     Round {l.round + 1}: {l.met ? 'met' : 'not yet'}
                   </span>
                   <span className="tabular text-ink-4"> · {new Date(l.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span className="text-ink-3"> · {goalSourceLine(l.source)}</span>
                   {l.note && <div className="text-ink-2">{l.note}</div>}
+                  {l.files?.map(f => (
+                    <div key={f.path} className="mt-1">
+                      <span className={cn('font-medium', f.state === 'passed' ? 'text-ink-2' : 'text-warn')}>
+                        {f.state === 'passed' ? 'Local check passed' : f.state === 'failed' ? 'Local check failed' : 'Unverified'} · {f.path}
+                      </span>
+                      <div className="text-ink-2">{f.detail}</div>
+                      {f.modified !== undefined && f.bytes !== undefined && (
+                        <div className="tabular text-ink-3">{f.bytes.toLocaleString()} bytes · Modified {new Date(f.modified).toLocaleString()}</div>
+                      )}
+                    </div>
+                  ))}
                 </li>
               ))}
             </ol>

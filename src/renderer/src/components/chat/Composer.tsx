@@ -8,6 +8,7 @@ import { ReviewEstimate } from './composer/ReviewEstimate'
 import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestResult'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
+import { goalProductsProblem } from '@shared/goal-products'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { soundFile, type SoundReach } from '@shared/media'
 import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
@@ -310,8 +311,13 @@ export function Composer() {
   }, [sounds.length, target?.id, target?.model, hearingModel])
   // Gemini media review (Google's API, through its connector): opt-in per message, never by default. A file goes one
   // way only: a file picked for Gemini is not also approved for OpenAI video or hearing, and the reverse.
-  const geminiAllowed = single && extras.mode === 'chat' && !commandOf(text.trim()) && !!target && !gone && !signedOut && !limited
-  const gemini = useGeminiReview({ text, attachments, target, model: currentModel?.value, slot, allowed: geminiAllowed, offline: chatOffline || localVideoOnly(text), taken: [...approved, ...heardOk] })
+  const privateComposer = useStore(s => {
+    const chat = s.chats.find(c => c.id === s.chatId)
+    return !chat || (!chat.shared && !chat.watchId && !chat.recovery)
+  })
+  const geminiAllowed = privateComposer && single && extras.mode === 'chat' && !commandOf(text.trim()) && !!target && !gone && !signedOut && !limited
+  const gemini = useGeminiReview({ text, attachments, target, model: hearingModel, slot, allowed: geminiAllowed, offline: chatOffline || localVideoOnly(text), taken: [...approved, ...heardOk] })
+  const clearGemini = gemini.clear
   const geminiFiles = gemini.sources.flatMap(s => s.path && gemini.picked.includes(s.key) ? [s.path] : [])
   const otherSounds = sounds.filter(s => !geminiFiles.includes(s.path))
   // Every clip native review can take, for one "review all" choice (10 clips need not be 10 ticks).
@@ -350,10 +356,6 @@ export function Composer() {
   const activity = command?.kind === 'progress' || (!command && !ultra && !hasGoal && working > 0 && localAllowed &&
     !extras.kind && !attachments.length && !workRef && focusId === leadId &&
     (extras.mode === 'quick' || extras.mode === 'chat' && settings.quickReplies === true) && localStatusQuestion(text))
-  const privateComposer = useStore(s => {
-    const chat = s.chats.find(c => c.id === s.chatId)
-    return !chat || (!chat.shared && !chat.watchId && !chat.recovery)
-  })
   const canPickResult = single && privateComposer && !activity && !workRef && !!text.trim() && !command &&
     target && target.id === leadId && !target.spawned && target.provider !== 'operator' && !signedOut && !gone && !limited &&
     extras.mode === 'chat' && !ultra
@@ -494,6 +496,7 @@ export function Composer() {
       const detail = (e as CustomEvent<string | { text: string; attachments: Attachment[] }>).detail
       const seed = typeof detail === 'string' ? detail : detail.text
       keepMoved()
+      clearGemini()
       // A message taken back from the queue brings its files; a native review is approved again before it goes.
       if (typeof detail !== 'string') setAttachments(detail.attachments.map(plainFile))
       // A bare "/goal ", "/loop 15m " or "/plan " from a starter turns the switch on instead,
@@ -519,6 +522,8 @@ export function Composer() {
       const file = data.file
       if (file) setAttachments(files => [...files.filter(f => f.path !== file.path), file])
       approve([])
+      allowHearing([])
+      clearGemini()
       setUndo(null)
       focusEnd()
     }
@@ -591,7 +596,7 @@ export function Composer() {
       composerBus.removeEventListener('studio-review', onReview)
       uiBus.removeEventListener('focus-composer', focusEnd)
     }
-  }, [focusEnd, chatId, keepMoved])
+  }, [focusEnd, chatId, keepMoved, clearGemini])
 
   // A long draft: the box can grow to most of the window, and back. It goes back by itself once the box is empty.
   const [tall, setTall] = useState(false)
@@ -639,6 +644,7 @@ export function Composer() {
   }, [chatId, attachments.length, toast, slot])
 
   const submit = useCallback(async (wait = false) => {
+    if (gemini.editing) return
     // Keep a local activity check local even when the last worker finishes just before Send.
     if (activity && attachments.length) {
       toast('Use /progress without files. Your attachments are still here.', 'warn')
@@ -681,17 +687,20 @@ export function Composer() {
         body = body.slice(match.name.length + 1).replace(/^[\s,:]+/, '')
       }
     }
-    // A typed command says it all: the engine reads it, and the switches below stay out of its way.
+    // A typed /goal supplies the objective but keeps any explicit file requirements.
     const opts: SendOptions = {}
-    if (!commandOf(body)) {
-      if (extras.mode !== 'chat' && (extras.mode !== 'gocrazy' || gocrazyAllowed(ultra))) opts.mode = extras.mode
+    const command = commandOf(body)
+    if (!command || (command.kind === 'goal' && extras.kind === 'goal' && extras.products?.length)) {
+      if (!command && extras.mode !== 'chat' && (extras.mode !== 'gocrazy' || gocrazyAllowed(ultra))) opts.mode = extras.mode
       if (extras.kind === 'goal' && body) {
+        const problem = goalProductsProblem(extras.products)
+        if (problem) { toast(problem, 'warn'); return }
         opts.goal = goalOf(extras, { rounds: settings.goalRounds ?? 12, check: settings.goalCheck ?? 'fresh' })
         if (leadId) to = leadId
       } else if (extras.kind === 'loop' && body) opts.loop = loopOf(extras)
     }
     // An answer taken from the side goes along, after the person's own words. A command keeps it for the next message.
-    const answer = taken && !commandOf(body) ? taken : undefined
+    const answer = taken && !command ? taken : undefined
     if (answer) body = tellText(answer, body)
     // Messages moved here from another chat arrive with this one; until it is saved there, they still count as a draft.
     const moves = drafts.get(slot)?.moves
@@ -893,8 +902,9 @@ export function Composer() {
   }, [ultra, extras.mode, patch])
 
   // Alt+G, Alt+L, Alt+U and Ctrl+Shift+E work wherever the focus is, as long as nothing is open on top.
-  const keys = useRef({ toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing: result.open })
-  keys.current = { toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing: result.open }
+  const choosing = result.open || gemini.editing
+  const keys = useRef({ toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing })
+  keys.current = { toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing }
   useEffect(() => {
     let closed = -Infinity
     const before = (e: KeyboardEvent): void => {
@@ -1062,7 +1072,7 @@ export function Composer() {
     if (onTheSide(text.trim())) setText('')
   }
   const canEnhance = text.trim().length >= ENHANCE_MIN && !!target && !gone
-  const kind = command ? null : extras.kind
+  const kind = command && !(command.kind === 'goal' && extras.kind === 'goal' && extras.products?.length) ? null : extras.kind
   // Max for this message, Max pinned for the chat, or Go crazy: the composer wears Max's ring.
   const highEffort = runsMax({ mode: extras.mode, pinned: ultra })
   const placeholder = !target
@@ -1234,8 +1244,8 @@ export function Composer() {
             <motion.div
               key="auto"
               initial={{ height: 0, opacity: 0 }}
-              // A typed command overrides the switches: the row stays, faded, until the command goes.
-              animate={{ height: 'auto', opacity: command ? 0.45 : 1 }}
+              // Keep checks legible when they still apply to a typed goal.
+              animate={{ height: 'auto', opacity: kind ? 1 : 0.45 }}
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="overflow-hidden"
@@ -1326,7 +1336,7 @@ export function Composer() {
           const which = older ? (clips.length === 1 ? 'the clip' : `${clips.length} clips`) : want === 1 ? `clip ${resumeRef.clips[0]}` : `${mine || want} clips`
           const step = !clips.length ? (want === 1 ? `Please attach clip ${resumeRef.clips[0]} again (MP4 or WebM).` : 'Attach the clips again (MP4 or WebM).')
             : offline ? 'Media stays on this computer.'
-            : geminiFiles.some(p => clips.some(a => a.path === p)) ? 'A Gemini review is separate. It starts from the beginning.'
+            : geminiFiles.some(p => clips.some(a => a.path === p)) ? 'Gemini uses the range shown in its own review, independent of the restart point.'
             : !videoAccount ? 'Choose a ChatGPT model with video and sound.'
             : !offerReview ? 'Native review is unavailable for this message.'
             : !reviewing ? 'Approve the clips you want to resume for this message.'

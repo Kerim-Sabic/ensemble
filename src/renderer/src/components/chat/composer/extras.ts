@@ -9,6 +9,8 @@ export interface Extras {
   /** The message becomes the chat's goal, or a loop. */
   kind: 'goal' | 'loop' | null
   doneWhen: string
+  /** Files explicitly required for this goal. Older drafts have none. */
+  products?: GoalInput['products']
   /** null: the settings' default. */
   rounds: number | null
   /** A time limit in minutes. null: none. */
@@ -66,7 +68,7 @@ export const TIME_LIMITS: { minutes: number | null; label: string }[] = [
 export const RUN_LIMITS: (number | null)[] = [null, 3, 5, 10, 25, 50]
 
 export const CHECKS: Record<GoalCheck, { label: string; hint: string }> = {
-  fresh: { label: 'Fresh checker', hint: 'Someone who did not do the work says when it is done' },
+  fresh: { label: 'Fresh checker', hint: 'Checks the report and activity. Falls back to the lead if unavailable.' },
   self: { label: "The lead's own word", hint: 'The lead says when it is done. Faster, and less allowance' },
 }
 
@@ -77,6 +79,7 @@ export const paceLabel = (every: number | null): string => EVERY_PRESETS.find((p
 export function goalOf(x: Extras, defaults: { rounds: number; check: GoalCheck }): Partial<GoalInput> {
   return {
     doneWhen: x.doneWhen.trim() || undefined,
+    ...(x.products?.length ? { products: x.products.map(({ path, kind }) => ({ path: path.trim(), kind })) } : {}),
     maxRounds: x.rounds ?? defaults.rounds,
     minutes: x.minutes,
     check: x.check ?? defaults.check,

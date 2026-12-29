@@ -13,8 +13,10 @@
 
 import type { Account, Chat, Goal, GoalAction, GoalInput, Item, Loop, LoopInput, Settings } from '@shared/types'
 import { everyLabel, MIN_EVERY, span } from '@shared/auto'
+import { goalFilesLine, goalSourceLine, type GoalFileCheck } from '@shared/goal-products'
 import { untagged } from '@shared/tags'
 import { toolLine } from '@shared/tools'
+import { bindGoalProducts, checkGoalProducts } from './goal-products'
 import type { AgentSession, Pending, TurnEnd } from './session'
 import { demoTime, truncate, uid } from './util'
 
@@ -75,6 +77,7 @@ const OWN_PACE = 10 * MIN
 const MAX_LOOPS = 8
 const MAX_LOG = 60
 const JUDGE_WAIT = 90_000
+const FILE_CHECK_WAIT = 90_000
 /** How long an active goal may have nothing under way (and no check owed) before it is paused. */
 const ADRIFT_MS = 30_000
 /** How long a check that is owed may wait for the lead to be free before the app makes it itself. */
@@ -94,6 +97,7 @@ const AGENT_MAX_RUNS = 20
 export const CHECKER = `You check whether a goal has been met. You did none of the work and you cannot look at anything yourself. You are given the goal, what the team lead reported since the last check, and the app's own record of the steps taken since then (the commands, reads, edits and the reports that came back from the team, each with the start of what it returned).
 
 How to judge:
+- This is a check of the report and activity record. Never claim to have opened, watched, heard or accepted a deliverable. A file check establishes only its stated technical facts. A finished review can reject the work. When acceptance is required, look for a separate explicit decision about the current version. No check grants permission to publish or send anything.
 - You are asked only once everything the team was doing has ended and reported. So go by where things stand at the end of the record: a line that says something was still running earlier is not a reason to answer "still in progress" if a later line shows it ended.
 - For implementation goals, check the latest suite results across rounds. A failed or stale check relevant to the deliverable needs a passing rerun on the final changes. A hidden result, empty run or list of tests proves nothing. A review or diagnosis can succeed by identifying a failure.
 - The record is fact: those steps happened and returned what is shown. The report is the lead's account of them. Take both as true unless they contradict each other, and go by the record where they do. Your job is to judge whether what was done covers the goal, not to doubt that it happened.
@@ -107,6 +111,11 @@ Reply with one JSON object and nothing else:
 {"met": true or false, "blocked": true or false, "why": "one or two sentences: what shows it is met, or exactly what is still missing", "next": "if not met, the single most useful thing to do next, in one sentence; otherwise empty"}`
 
 const oneLine = (s: string, max = 160): string => truncate(s.replace(/\s+/g, ' ').trim(), max)
+
+function requiredOutputs(goal: Goal): string {
+  const names = goalFilesLine(goal.products)
+  return names ? `\nRequired outputs in this chat's folder: ${names}. The app checks these locally before completion. Each must be nonempty and updated for this goal. Video checks require decoding, and “Video with sound” requires a signal on the first audio track. Report any actual viewing, listening or acceptance separately. No upload is authorized.` : ''
+}
 
 /** Reads the checker's answer, forgiving of anything wrapped around the JSON. */
 export function readVerdict(raw: string): Verdict | null {
@@ -142,6 +151,8 @@ export class Autopilot {
   private due = new Map<string, Due>()
   /** The latest check started for each goal. A verdict from any earlier check is thrown away. */
   private seq = new Map<string, number>()
+  /** Stop decoding promptly on pause, replacement, shutdown or a newer check. */
+  private fileChecks = new Map<string, AbortController>()
   /** Goals whose user was already told that no fresh check could be made. */
   private fellBack = new Set<string>()
   /** Goals resumed while the lead was busy: the lead is sent back to them once free. */
@@ -214,6 +225,9 @@ export class Autopilot {
   dispose(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.seq.clear()
+    for (const cancel of this.fileChecks.values()) cancel.abort()
+    this.fileChecks.clear()
   }
 
   /** Forgets a chat that was deleted. */
@@ -264,6 +278,12 @@ export class Autopilot {
     if (!text) throw new Error('Say what the goal is.')
     const s = this.host.settings()
     const old = chat.goal
+    // Validate before replacing a goal. An agent cannot introduce new file access or
+    // sidestep a person's checks by replacing their goal via goal_set.
+    if (byAgent && (input.products !== undefined || (old?.products && old.status !== 'met' && old.status !== 'stopped'))) {
+      throw new Error('Only the user can set or replace a goal with required files.')
+    }
+    const products = bindGoalProducts(chat.cwd, input.products)
     if (old && (old.status === 'active' || old.status === 'paused' || old.status === 'blocked')) {
       old.status = 'stopped'
       old.endedAt = Date.now()
@@ -279,6 +299,7 @@ export class Autopilot {
       ...(cause?.length ? { cause } : {}),
       text,
       doneWhen: input.doneWhen?.trim() || undefined,
+      ...(products ? { products } : {}),
       status: 'active',
       round: 0,
       maxRounds: rounds,
@@ -290,8 +311,9 @@ export class Autopilot {
     // Set in Ultra or Go crazy, every round runs that way until the goal ends.
     if (input.mode === 'ultra' || input.mode === 'gocrazy') goal.mode = input.mode
     chat.goal = goal
-    const limits = [`up to ${rounds} ${rounds === 1 ? 'round' : 'rounds'}`, minutes ? `${span(minutes * MIN)} at most` : '', goal.check === 'fresh' ? 'checked by a fresh pair of eyes' : "the lead's own word"].filter(Boolean).join(' · ')
-    this.row(chat, lead, { of: 'goal', event: 'set', ref: goal.id, title: `Goal set · ${limits}`, text: goal.doneWhen ? `Done when: ${goal.doneWhen}` : undefined, round: 1, max: rounds })
+    const limits = [`up to ${rounds} ${rounds === 1 ? 'round' : 'rounds'}`, minutes ? `${span(minutes * MIN)} at most` : '', goal.check === 'fresh' ? 'fresh report check requested' : "the lead's own word"].filter(Boolean).join(' · ')
+    const detail = [goal.doneWhen ? `Done when: ${goal.doneWhen}` : '', products ? `Required files · ${goalFilesLine(products)}` : ''].filter(Boolean).join('\n')
+    this.row(chat, lead, { of: 'goal', event: 'set', ref: goal.id, title: `Goal set · ${limits}`, text: detail || undefined, round: 1, max: rounds })
     // Persist the active goal before returning, even if the app closes before the next chat save.
     this.host.changed(chat, true)
     return { goal, intro: this.goalIntro(goal) }
@@ -346,9 +368,9 @@ export class Autopilot {
     const goal = chat.goal
     if (!goal || goal.status !== 'active') return ''
     const last = goal.log[goal.log.length - 1]
-    const check = goal.check === 'fresh' ? 'someone who did none of the work checks whether it is met' : 'the app looks at whether you have said it is met'
+    const check = goal.check === 'fresh' ? 'a fresh checker assesses your report and the activity record if available' : 'the app looks at whether you have said it is met'
     return `<goal id="${goal.id}" rounds="${goal.maxRounds}">
-This chat has a goal in play, set by the user, and it is now yours to finish: ${goal.text}${goal.doneWhen ? `\nIt is done when: ${goal.doneWhen}` : ''}
+This chat has a goal in play, set by the user, and it is now yours to finish: ${goal.text}${goal.doneWhen ? `\nIt is done when: ${goal.doneWhen}` : ''}${requiredOutputs(goal)}
 ${last ? `The last check (round ${last.round + 1} of ${goal.maxRounds}) found: ${untagged(last.note)}` : 'It has not been checked yet.'}
 Once the team's work is in and you have replied, ${check}; if it is not met you are sent back with what is missing. So keep going until it is done, do not end on a plan or a question, end every reply with what is done, the evidence, and what is left, and call \`goal_report\` with state "met" (with the evidence) when it is, or "blocked" if only the user can unblock it.
 </goal>
@@ -358,14 +380,16 @@ Once the team's work is in and you have replied, ${check}; if it is not met you 
 
   /** Any check under way for this goal no longer counts. */
   private stale(goal: Goal): void {
+    this.fileChecks.get(goal.id)?.abort()
+    this.fileChecks.delete(goal.id)
     this.seq.set(goal.id, (this.seq.get(goal.id) || 0) + 1)
   }
 
   private goalIntro(goal: Goal): string {
-    const check = goal.check === 'fresh' ? 'someone who did none of the work checks whether the goal is met' : 'the app looks at whether you have said the goal is met'
+    const check = goal.check === 'fresh' ? 'a fresh checker assesses your report and the activity record if available' : 'the app looks at whether you have said the goal is met'
     const time = goal.deadline ? ` and until ${new Date(goal.deadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''
     return `<goal id="${goal.id}" rounds="${goal.maxRounds}">
-The user made the message below the goal of this chat: it is to be finished, not started.${goal.doneWhen ? ` It is done when: ${goal.doneWhen}` : ''}
+The user made the message below the goal of this chat: it is to be finished, not started.${goal.doneWhen ? ` It is done when: ${goal.doneWhen}` : ''}${requiredOutputs(goal)}
 After each of your replies ${check}. If it is not, you are sent back with what is missing, for up to ${goal.maxRounds} rounds${time}. So:
 - Keep going until it is done. Do not stop to ask whether to continue, and do not end on a plan or a list of options: make the routine calls yourself and carry on.
 - End every reply with a short status: what is done, the evidence that it works (what you ran or looked at, and what it showed), and what is left of the goal (say 'nothing' when it is done).
@@ -386,7 +410,7 @@ After each of your replies ${check}. If it is not, you are sent back with what i
   private nudge(goal: Goal, v: Verdict): string {
     return `<goal-check round="${goal.round + 1}" of="${goal.maxRounds}">
 The goal is not met yet, so you are back on it.
-Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
+Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}${requiredOutputs(goal)}
 What is missing: ${untagged(v.why)}${v.next ? `\nSuggested next step: ${untagged(v.next)}` : ''}
 Carry on from where things stand: do the work, check it, and end with what is now done and the evidence. If you are sure it is met and the check missed the evidence, show that evidence plainly and call \`goal_report\` with state "met". If only the user can unblock it, call \`goal_report\` with state "blocked".
 </goal-check>`
@@ -524,7 +548,7 @@ Carry on from where things stand: do the work, check it, and end with what is no
     this.host.changed(chat)
     return `<goal-check round="${goal.round + 1}" of="${goal.maxRounds}">
 The goal was waiting on the user, and their message follows. It is in play again: take what they say into account and carry on until it is met.
-Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
+Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}${requiredOutputs(goal)}
 </goal-check>
 
 `
@@ -680,6 +704,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     const prompt = [
       `Goal: ${goal.text}`,
       goal.doneWhen ? `Done when: ${goal.doneWhen}` : '',
+      requiredOutputs(goal),
       `The team's folder: ${chat.cwd}`,
       checks ? "App's latest check results across the goal (all agents): " + checks : '',
       `This was round ${goal.round + 1} of ${goal.maxRounds}.`,
@@ -713,22 +738,50 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     const session = this.host.session(chat, worker)
     const record = this.record(session, from)
     const report = this.reportOf(session, from, ev)
-    const seq = (this.seq.get(goal.id) || 0) + 1
-    this.seq.set(goal.id, seq)
+    this.stale(goal)
+    const seq = this.seq.get(goal.id)!
     goal.checking = true
     goal.waiting = null
     this.others.delete(goal.id)
     this.host.changed(chat)
     let v: Verdict
+    const claim = this.claims.get(goal.id)
+    let source: Goal['log'][number]['source']
     try {
       v = await this.verdict(chat, goal, report, record)
+      source = v.fallback ? 'fallback' : goal.check === 'self' || claim?.state === 'blocked' ? 'self' : this.host.demo ? 'demo' : 'fresh'
     } catch {
       v = { met: false, why: 'The check could not be made.' }
     }
     // A "done when" the app can check itself is not met on anyone's word without its proof in the trace.
     if (v.met && this.host.proof) {
-      const p = await this.host.proof(chat, goal).catch(() => null)
-      if (p && !p.ok) v = { met: false, why: `${p.why} (checked by the app from what was run)`, next: p.next }
+      try {
+        const p = await this.host.proof(chat, goal)
+        if (p && !p.ok) v = { ...v, met: false, why: `${p.why} (checked by the app from what was run)`, next: p.next }
+      } catch {
+        v = { ...v, met: false, why: 'The app could not read the check results.', next: 'Repeat the required check.' }
+      }
+    }
+    // No file discovery. Only the person's explicit requirements can trigger local checks.
+    // The last check before completion is on the actual files, even on a self check or fallback.
+    let files: GoalFileCheck[] | undefined
+    if (goal.products !== undefined && (v.met || claim?.state === 'met') && this.seq.get(goal.id) === seq) {
+      const cancel = new AbortController()
+      this.fileChecks.set(goal.id, cancel)
+      const cwd = chat.cwd
+      try {
+        const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(FILE_CHECK_WAIT)])
+        files = await checkGoalProducts(cwd, goal.products, goal.createdAt, signal)
+        if (cwd !== chat.cwd) files = [{ path: 'File checks', state: 'unverified', detail: 'The chat folder changed during the check. Restore the original folder and resume.' }]
+      } catch {
+        files = [{ path: 'File checks', state: 'unverified', detail: 'Could not complete the local file checks. Resume to try again.' }]
+      } finally {
+        if (this.fileChecks.get(goal.id) === cancel) this.fileChecks.delete(goal.id)
+      }
+      const gap = files.find(f => f.state !== 'passed')
+      if (v.met && gap) {
+        v = { ...v, met: false, blocked: gap.state === 'unverified', why: `Local file check · ${gap.path} · ${gap.detail}`, next: 'Fix the required output and check the final version.' }
+      }
     }
     // A later check was started, or the goal was paused, stopped or replaced meanwhile: this verdict is out of date.
     if (this.seq.get(goal.id) !== seq) return
@@ -750,27 +803,26 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     }
     this.claims.delete(goal.id)
     const now = Date.now()
-    if (v.fallback) {
-      v.why = `${v.why} (No fresh check could be made, so this goes by the lead's own word.)`
-      if (!this.fellBack.has(goal.id)) {
-        this.fellBack.add(goal.id)
-        this.host.tell("Goal checked by the lead's own word", "No fresh check could be made (no account free to judge, or it did not answer in time), so the lead's own report decides this goal.", chat, lead.id)
-      }
+    if (v.fallback && !this.fellBack.has(goal.id)) {
+      this.fellBack.add(goal.id)
+      this.host.tell('Fresh goal check unavailable', 'This round uses the lead’s report. Required file checks still apply.', chat, lead.id)
     }
-    goal.log.push({ round: goal.round, ts: now, met: v.met, note: v.why })
+    const summary = `${goalSourceLine(source)} · ${v.why}`
+    goal.log.push({ round: goal.round, ts: now, met: v.met, note: v.why, source, ...(files ? { files } : {}) })
     if (goal.log.length > MAX_LOG) goal.log.splice(0, goal.log.length - MAX_LOG)
-    goal.note = v.why
+    goal.note = summary
     const rounds = goal.round + 1
     if (v.met) {
       goal.status = 'met'
       goal.endedAt = now
       this.forget(goal)
       const took = `${rounds === 1 ? 'the first round' : `${rounds} rounds`} · ${span(now - goal.createdAt)}`
-      this.row(chat, lead, { of: 'goal', event: 'met', ref: goal.id, title: `Goal met after ${took}`, text: v.why, round: rounds, max: goal.maxRounds })
+      const local = files ? `\n${files.map(f => `${f.path} · ${f.detail}`).join('\n')}\nThese checks do not verify viewing, listening or acceptance.` : ''
+      this.row(chat, lead, { of: 'goal', event: 'met', goalSource: source, ref: goal.id, title: `Goal met after ${took}`, text: summary + local, round: rounds, max: goal.maxRounds })
       this.host.tell('Goal met', oneLine(goal.text, 140), chat, lead.id)
     } else if (v.blocked) {
       goal.status = 'blocked'
-      this.row(chat, lead, { of: 'goal', event: 'blocked', ref: goal.id, title: 'The goal needs you', text: v.why, round: rounds, max: goal.maxRounds })
+      this.row(chat, lead, { of: 'goal', event: 'blocked', goalSource: source, ref: goal.id, title: 'The goal needs you', text: summary, round: rounds, max: goal.maxRounds })
       this.host.tell('The goal needs you', oneLine(v.why, 140), chat, lead.id)
     } else {
       // A round that ends without a single step of work and with next to nothing said, twice running,
@@ -785,12 +837,12 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
       if (stop) {
         goal.status = 'stopped'
         goal.endedAt = now
-        goal.note = `${stop} Last check: ${v.why}`
-        this.row(chat, lead, { of: 'goal', event: 'stopped', ref: goal.id, title: 'Goal stopped before it was met', text: goal.note, round: rounds, max: goal.maxRounds })
+        goal.note = `${stop} Last check: ${summary}`
+        this.row(chat, lead, { of: 'goal', event: 'stopped', goalSource: source, ref: goal.id, title: 'Goal stopped before it was met', text: goal.note, round: rounds, max: goal.maxRounds })
         this.host.tell('Goal stopped before it was met', oneLine(goal.note, 140), chat, lead.id)
       } else {
         goal.round++
-        this.row(chat, lead, { of: 'goal', event: 'check', ref: goal.id, title: `Check ${rounds} of ${goal.maxRounds}: not there yet`, text: v.next ? `${v.why}\nNext: ${v.next}` : v.why, round: rounds, max: goal.maxRounds })
+        this.row(chat, lead, { of: 'goal', event: 'check', goalSource: source, ref: goal.id, title: `Check ${rounds} of ${goal.maxRounds}: not there yet`, text: v.next ? `${summary}\nNext: ${v.next}` : summary, round: rounds, max: goal.maxRounds })
         this.send(chat, lead, this.way(chat) + this.nudge(goal, v))
       }
     }
@@ -805,7 +857,10 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     const state = args.state === 'met' || args.state === 'blocked' ? args.state : 'working'
     const note = String(args.note || '').trim()
     this.claims.set(goal.id, { state, note })
-    if (state === 'met') return goal.check === 'fresh' ? 'Noted. Finish your reply with the evidence set out plainly: when it ends, someone who did not do the work checks it against the goal. If they find a gap you are sent back with what is missing.' : 'Noted. Finish your reply with what was done and how it was checked. The goal is marked as met when your reply ends.'
+    if (state === 'met') {
+      const check = goal.check === 'fresh' ? 'A fresh checker will assess your report and the activity record if available.' : 'This goal uses your report.'
+      return `Reported. Finish your reply with what was done and how it was checked. ${check}${goal.products ? ' The required files must also pass local checks when the round ends. Viewing, listening and acceptance need separate evidence.' : ''}`
+    }
     if (state === 'blocked') return 'Noted. End your reply by telling the user exactly what you need from them. The goal waits until they answer and resume it.'
     return 'Noted.'
   }
@@ -896,7 +951,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
       lead,
       `${this.way(chat)}<goal-check round="${goal.round + 1}" of="${goal.maxRounds}">
 ${opening}
-Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
+Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}${requiredOutputs(goal)}
 Look at where things stand (what the user said since, what is already done), carry on, check your work, and end with what is now done and the evidence. Call \`goal_report\` with state "met" when it is, or "blocked" if only the user can unblock it.
 </goal-check>`,
     )
