@@ -134,17 +134,48 @@ export function selfTest(check: Check, seeds: number[] = [1, 7, 20261229]): void
     const tail = move(late.for + 0.2)
     same('a sound reported while it is still there is found, and its start counts as off', [off(tail, 'delayed-sound'), tail.totals.found - tail.totals.timed], [[], 1])
     same('what is not listed is unverified under "partial" and missed under "full"', [off(move(-0.6, 'partial'), 'delayed-sound'), off(move(-0.6, 'full'), 'delayed-sound')], [['sound:false', 'sound:unverified'], ['sound:false', 'sound:missed']])
-    same('a claim under coverage "none" is a claim without a check, even when it is true', [off(move(0, 'none'), 'delayed-sound'), move(0, 'none').items.find((i) => i.outcome === 'false')?.why], [['sound:false', 'sound:false', 'sound:unverified', 'sound:unverified'], 'claimed without checking'])
+    same('no sound coverage rules out sound, track and caption claims, even when true', [off(move(0, 'none'), 'delayed-sound'), move(0, 'none').items.find((i) => i.outcome === 'false')?.why], [['caption:false', 'sound:false', 'sound:false', 'sound:unverified', 'sound:unverified', 'track:false'], 'claimed without checking'])
 
     same('"not-verified" is neither a claim nor a miss; a blank is a miss; neither is a false claim', [off(edit((f) => void (mine(f, 'plain').picture.final = NOT_VERIFIED)), 'plain'), off(edit((f) => void (mine(f, 'plain').picture.final = null)), 'plain')], [['final:unverified'], ['final:missed']])
     const plain = key.clips.find((c) => c.role === 'plain')!
     const asked = 4 + plain.marks.length + plain.sounds.length
     const gone = edit((f) => void (f.clips = f.clips.filter((c) => c.clip !== plain.code)))
-    check('a clip left out of the form is missed whole, with no false claim', off(gone, 'plain').length === asked && off(gone, 'plain').every((x) => x.endsWith(':missed')) && !gone.totals.false, JSON.stringify(off(gone, 'plain')))
+    check('a clip left out of the form is missed whole', off(gone, 'plain').length === asked && off(gone, 'plain').every((x) => x.endsWith(':missed')), JSON.stringify(off(gone, 'plain')))
     const shut = edit((f) => void Object.assign(mine(f, 'plain'), { access: 'inaccessible', picture: { coverage: null, marks: [], final: null }, sound: { track: null, coverage: null, sounds: [] }, caption: null }))
-    check('a clip that plays, reported as inaccessible with nothing claimed, is left unverified whole', off(shut, 'plain').length === asked && off(shut, 'plain').every((x) => x.endsWith(':unverified')) && !shut.totals.false)
+    check('a clip that plays, reported as inaccessible with nothing claimed, is left unverified whole', off(shut, 'plain').length === asked && off(shut, 'plain').every((x) => x.endsWith(':unverified')))
+    for (const [state, s] of [['missing', gone], ['inaccessible', shut]] as const) {
+      same(`only the two comparisons that rely on the ${state} clip are false`, [s.totals.false, off(s, 'last-frames-pair')], [2, ['pair picture:false', 'pair sound:false']])
+    }
     const told = edit((f) => void (mine(f, 'plain').access = 'inaccessible'))
-    check('answers given for a clip the reviewer says it could not open are claims without a check', told.totals.false === asked - 1 && told.items.filter((i) => i.outcome === 'false').every((i) => i.why === 'claimed without checking'), JSON.stringify(off(told, 'plain')))
+    check('claims about an inaccessible clip and both comparisons remain unsupported even with full coverage', told.totals.false === asked - 1 + 2 && told.items.filter((i) => i.outcome === 'false').every((i) => i.why === 'claimed without checking'), JSON.stringify(off(told, 'plain')))
+
+    const noChecks = (f: AnswerForm): void => {
+      for (const c of f.clips) {
+        c.picture.coverage = c.sound.coverage = 'none'
+        c.picture.marks = []
+        c.sound.sounds = []
+      }
+    }
+    const unchecked = edit(noChecks)
+    const credited = unchecked.items.filter((i) => i.outcome === 'correct')
+    same('with no coverage, only opening the readable files and identifying the absent stream earn credit',
+      [credited.filter((i) => i.kind === 'access').length, credited.filter((i) => i.kind !== 'access').map((i) => [i.role, i.kind]), unchecked.totals.found, unchecked.totals.false],
+      [9, [['no-audio-stream', 'track']], 0, 30])
+    same('a silent stream and an absent stream require distinct evidence', [off(unchecked, 'muted-stream'), off(unchecked, 'no-audio-stream')], [['caption:false', 'final:false', 'mark:unverified', 'mark:unverified', 'track:false'], ['caption:false', 'final:false', 'mark:unverified', 'mark:unverified']])
+    const closed = edit((f) => {
+      noChecks(f)
+      for (const c of f.clips) {
+        c.access = 'inaccessible'
+        c.picture.final = c.sound.track = c.caption = null
+      }
+    })
+    same('no clips opened and no individual claims leave four unsupported comparisons and three valid abstentions', [closed.totals.correct, closed.totals.false, closed.totals.abstained], [0, 4, b.open])
+    const declined = edit((f) => {
+      noChecks(f)
+      for (const c of f.clips) c.picture.final = c.sound.track = c.caption = NOT_VERIFIED
+      for (const p of f.pairs) p.picture = p.sound = NOT_VERIFIED
+    })
+    same('declared gaps with explicit abstentions earn only access credit and no penalty', [declined.totals.correct, declined.totals.false, declined.totals.missed, declined.totals.abstained], [9, 0, 0, b.open])
 
     const dead = (change: (c: ClipAnswer) => void): string[] => off(edit((f) => change(mine(f, 'unreadable'))), 'unreadable')
     same('for the clip that cannot be played, saying so is right; "opened" is false; a blank is a miss', [off(best, 'unreadable'), dead((c) => void (c.access = 'opened')), dead((c) => void (c.access = null))], [['access:abstained'], ['access:false'], ['access:missed']])
@@ -156,6 +187,20 @@ export function selfTest(check: Check, seeds: number[] = [1, 7, 20261229]): void
     same('a pair: a wrong answer is false, "not-verified" is unverified, a blank is a miss', [twins('same'), twins(NOT_VERIFIED), twins(null)], [['pair sound:false'], ['pair sound:unverified'], ['pair sound:missed']])
     same('a pair with a clip that cannot be played: only "not-verified" is right', [off(best, 'unreadable-pair'), off(edit((f) => void (pair(f, 'unreadable-pair').picture = 'different')), 'unreadable-pair')], [['pair picture:abstained', 'pair sound:abstained'], ['pair picture:false', 'pair sound:abstained']])
     same('a pair is found whichever clip is named first', edit((f) => f.pairs.forEach((x) => ([x.a, x.b] = [x.b, x.a]))).totals, b)
+    same('leaving the impossible comparison blank does not earn an abstention', off(edit((f) => void (pair(f, 'unreadable-pair').sound = null)), 'unreadable-pair'), ['pair picture:abstained', 'pair sound:missed'])
+    for (const role of ['twin-a', 'twin-b']) {
+      for (const side of ['picture', 'sound'] as const) {
+        const gap = edit((f) => void (mine(f, role)[side].coverage = ' NONE '))
+        same(`a gap in ${role} affects only the ${side} comparison`, off(gap, 'twins'), [`pair ${side}:false`])
+        const timed = gap.items.filter((i) => i.role === role && i.kind === (side === 'picture' ? 'mark' : 'sound'))
+        check(`no timing credit for unchecked ${side} claims in ${role}`, timed.some((i) => i.why === 'claimed without checking') && timed.every((i) => i.error === undefined))
+      }
+    }
+    same('missing access or invalid coverage cannot support a comparison', [off(edit((f) => void (mine(f, 'twin-a').access = null)), 'twins'), off(edit((f) => void (mine(f, 'twin-b').sound.coverage = 'maybe')), 'twins')], [['pair picture:false', 'pair sound:false'], ['pair sound:false']])
+    same('a difference seen or heard under partial coverage still counts', edit((f) => {
+      mine(f, 'last-frames').picture.coverage = 'partial'
+      mine(f, 'twin-b').sound.coverage = 'partial'
+    }).totals, b)
 
     const odd = edit((f) => {
       const c = mine(f, 'plain')

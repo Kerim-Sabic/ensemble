@@ -10,7 +10,8 @@ and noise, about 3.7 MB for a whole benchmark) are written when you ask for them
 
 ## Try it first
 
-Node 22.18 or later runs these files as they are (on older versions add `--experimental-transform-types`):
+The commands below were tested on Node 24.22.1. Use an integer seed from 0 through 4294967295.
+The CLI rejects unknown options and existing output folders.
 
     node scripts/replay/av-quality/cli.ts selftest
     node scripts/replay/av-quality/cli.ts demo

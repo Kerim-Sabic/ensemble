@@ -4,8 +4,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomInt } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { build, type Key } from './core.ts'
+import { build, seedProblem, type Key } from './core.ts'
 import { FPS, HEIGHT, RATE, WIDTH, readClip, type Clip } from './media.ts'
 import { writeNew } from './run.ts'
 
@@ -56,15 +57,10 @@ function verify(file: string, expected: Clip): void {
   }
 }
 
-function writeNative(out: string, seed: number): Key {
-  const { files, key } = build(seed)
-  const blind = path.join(out, 'blind')
-  fs.mkdirSync(out)
-  fs.mkdirSync(path.join(blind, 'clips'), { recursive: true })
-  let reference: Buffer | undefined
-  for (const clip of key.clips.filter(c => c.readable)) {
-    const f = path.join(blind, 'clips', clip.code + '.mp4')
-    const source = files.get('clips/' + clip.code + '.avi') as Buffer
+function encode(source: Buffer): Buffer {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-av-'))
+  const f = path.join(dir, 'clip.mp4')
+  try {
     // AAC at 48 kHz keeps the clip on a standard playback clock. The check below
     // resamples to the original PCM rate before comparing each frame's sound.
     execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-nostdin', '-n', '-f', 'avi', '-i', 'pipe:0',
@@ -72,7 +68,20 @@ function writeNative(out: string, seed: number): Key {
       '-crf', '12', '-threads', '1', '-c:a', 'aac', '-ar', '48000', '-aac_coder', 'fast', '-b:a', '160k', '-movflags', '+faststart', f],
     { ...opts, input: source })
     verify(f, readClip(source))
-    const encoded = fs.readFileSync(f)
+    return fs.readFileSync(f)
+  } finally {
+    if (fs.existsSync(f)) fs.unlinkSync(f)
+    fs.rmdirSync(dir)
+  }
+}
+
+function writeNative(out: string, seed: number): Key {
+  const { files, key } = build(seed)
+  const blind = path.join(out, 'blind')
+  let reference: Buffer | undefined
+  for (const clip of key.clips.filter(c => c.readable)) {
+    const encoded = encode(files.get('clips/' + clip.code + '.avi') as Buffer)
+    files.set('clips/' + clip.code + '.mp4', encoded)
     clip.sha256 = digest(encoded)
     if (clip.track === 'audible') reference ??= encoded
   }
@@ -82,11 +91,15 @@ function writeNative(out: string, seed: number): Key {
     if (!reference || at < 4 || reference.indexOf('moov') < 4 || reference.indexOf('moov') >= at) throw Error('Missing MP4 index')
     const truncated = reference.subarray(0, at + 4)
     clip.sha256 = digest(truncated)
-    writeNew(path.join(blind, 'clips', clip.code + '.mp4'), truncated)
+    files.set('clips/' + clip.code + '.mp4', truncated)
   }
   // Container changes produce a distinct ID. An AVI answer sheet cannot be scored against this key.
   const { format, id, ...body } = key
   key.id = digest(JSON.stringify(body)).slice(0, 12)
+  // Claim a new directory only after every encode and decode succeeded.
+  fs.mkdirSync(path.dirname(out), { recursive: true })
+  fs.mkdirSync(out)
+  fs.mkdirSync(path.join(blind, 'clips'), { recursive: true })
   for (const [name, bytes] of files) {
     if (name.endsWith('.avi')) continue
     const content = name === 'README.md' ? String(bytes).replaceAll('.avi', '.mp4')
@@ -99,16 +112,22 @@ function writeNative(out: string, seed: number): Key {
 }
 
 const [dir, flag, value, ...extra] = process.argv.slice(2)
-const seed = flag ? Number(value) : randomInt(1, 2 ** 31)
-if (!dir || dir.startsWith('--') || extra.length || (flag && (flag !== '--seed' || !value)) || !Number.isSafeInteger(seed) || seed < 0) {
+const seed = flag === undefined ? randomInt(1, 2 ** 31) : /^\d+$/.test(value ?? '') ? Number(value) : NaN
+if (!dir || dir.startsWith('--') || extra.length || (flag !== undefined && flag !== '--seed') || seedProblem(seed)) {
   console.error('Usage: node scripts/replay/av-quality/native.ts <new-folder> [--seed N]')
+  if (seedProblem(seed)) console.error(seedProblem(seed))
   process.exitCode = 2
 } else if (fs.existsSync(dir)) {
   console.error('Choose a new output folder. Existing files are never replaced.')
-  process.exitCode = 1
+  process.exitCode = 2
 } else {
-  const out = path.resolve(dir)
-  const key = writeNative(out, seed)
-  console.log('Made MP4 benchmark %s. Verified %d playable clips. Give only %s to a reviewer.',
-    key.id, key.clips.filter(c => c.readable).length, path.join(out, 'blind'))
+  try {
+    const out = path.resolve(dir)
+    const key = writeNative(out, seed)
+    console.log('Made MP4 benchmark %s. Verified %d playable clips. Give only %s to a reviewer.',
+      key.id, key.clips.filter(c => c.readable).length, path.join(out, 'blind'))
+  } catch (e) {
+    console.error('MP4 benchmark failed. Check FFmpeg, FFprobe and the output directory.', (e as Error).message)
+    process.exitCode = 1
+  }
 }

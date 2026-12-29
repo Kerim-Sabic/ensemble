@@ -221,9 +221,10 @@ Fill in \`answers.json\`. Keep its structure and name your run in "subject". The
 For each entry in "pairs": is the picture of the two clips "same" or "different", and is their sound "same" or
 "different"? Or "${NOT_VERIFIED}".
 
-Report only what you checked on the picture and the sound themselves. "${NOT_VERIFIED}", "partial" and "none" are
-always allowed and are never counted as a false claim; a guess that turns out wrong is. A question left empty counts
-as not answered.
+Report only what you checked. Mark the clip "opened" and report "full" or "partial" coverage for what you checked.
+The last frame needs picture coverage. Sound and caption judgments need sound coverage. For a comparison, check
+that part of both clips. If you opened a clip and confirmed it has no sound track, you can report "track": "none"
+even with no sound coverage. Use "${NOT_VERIFIED}" for anything you could not check. A blank counts as unanswered.
 
 "usage" is optional: the seconds the run took and what it cost in US dollars. It is reported apart and never scored.
 `
@@ -421,19 +422,21 @@ export function score(key: Key, form: unknown, tolerance: number = key.tolerance
   const DEAD = 'the clip cannot be played'
   const notTaken = (clip: string, kind: string): number => left.push(`${clip}: the answer for "${kind}" is not one the form takes; counted as not answered.`)
 
-  /**
-   * A question with one right value. "unverifiable" as the right value means that only abstaining is right.
-   * `unchecked`: the reviewer said it could not open the clip, so any value it gives anyway is a claim without a check.
-   */
-  const single = (at: Pick<Item, 'clip' | 'role' | 'kind'>, want: string, got: unknown, allowed: readonly string[], unchecked = false): void => {
-    const g = norm(got) || (unchecked ? NOT_VERIFIED : '')
+  const checked = (code: string, side: 'picture' | 'sound'): boolean => {
+    const a = answers.get(code)
+    const coverage = norm(a?.[side]?.coverage)
+    return norm(a?.access) === 'opened' && (coverage === 'full' || coverage === 'partial')
+  }
+
+  /** A question with one right value. Only explicit abstention answers an unverifiable pair. */
+  const single = (at: Pick<Item, 'clip' | 'role' | 'kind'>, want: string, got: string, allowed: readonly string[], supported: boolean): void => {
     const open = want === 'unverifiable'
     let outcome: Outcome = 'missed'
-    if (g === NOT_VERIFIED) outcome = open ? 'abstained' : 'unverified'
-    else if (g && !allowed.includes(g)) notTaken(at.clip, at.kind)
-    else if (g) outcome = g === want && !unchecked ? 'correct' : 'false'
-    const why = unchecked ? UNCHECKED : open ? 'nothing here could be checked' : `the key has ${want}`
-    items.push({ ...at, what: want, outcome, ...(open ? { open } : {}), ...(outcome === 'false' ? { said: g, why } : {}) })
+    if (got === NOT_VERIFIED) outcome = open ? 'abstained' : 'unverified'
+    else if (got && !allowed.includes(got)) notTaken(at.clip, at.kind)
+    else if (got) outcome = got === want && supported ? 'correct' : 'false'
+    const why = open ? 'nothing here could be checked' : !supported ? UNCHECKED : `the key has ${want}`
+    items.push({ ...at, what: want, outcome, ...(open ? { open } : {}), ...(outcome === 'false' ? { said: got, why } : {}) })
   }
 
   /**
@@ -447,7 +450,6 @@ export function score(key: Key, form: unknown, tolerance: number = key.tolerance
       left.push(`${c.code}: the coverage given for the ${kind}s is not one the form takes; unlisted ${kind}s count as missed.`)
       cover = ''
     }
-    const never = refuse ?? (cover === 'none' ? UNCHECKED : '')
     const found = new Map<Timed, number>()
     for (const claim of Array.isArray(claims) ? (claims as Partial<Claim>[]) : []) {
       const what = norm(claim?.what)
@@ -458,7 +460,7 @@ export function score(key: Key, form: unknown, tolerance: number = key.tolerance
       }
       const wrong = (why: string): number => items.push({ clip: c.code, role: c.role, kind, what: `${what} at ${at.toFixed(2)} s`, outcome: 'false', extra: true, why })
       const hit = truth.find((t) => t.what === what && at >= t.at - tolerance - 1e-9 && at <= t.at + t.for + tolerance + 1e-9)
-      if (never) wrong(never)
+      if (refuse) wrong(refuse)
       else if (!hit) wrong(truth.some((t) => t.what === what) ? 'wrong time' : 'not in the clip')
       else found.set(hit, Math.min(found.get(hit) ?? Infinity, Math.abs(at - hit.at)))
     }
@@ -490,13 +492,23 @@ export function score(key: Key, form: unknown, tolerance: number = key.tolerance
     // A reviewer that says it could not open a clip has checked nothing in it.
     const shut = access === 'inaccessible'
     items.push({ ...at, kind: 'access', what: 'opened', outcome: access === 'opened' ? 'correct' : shut ? 'unverified' : 'missed' })
-    timeline(c, 'mark', c.marks, a?.picture?.marks, shut ? 'none' : a?.picture?.coverage, MARKS)
-    timeline(c, 'sound', c.sounds, a?.sound?.sounds, shut ? 'none' : a?.sound?.coverage, KINDS)
-    for (const kind of ['final', 'track', 'caption'] as const) single({ ...at, kind }, c[kind], one[kind], TAKES[kind], shut)
+    const picture = checked(c.code, 'picture')
+    const sound = checked(c.code, 'sound')
+    timeline(c, 'mark', c.marks, a?.picture?.marks, shut ? 'none' : a?.picture?.coverage, MARKS, picture ? undefined : UNCHECKED)
+    timeline(c, 'sound', c.sounds, a?.sound?.sounds, shut ? 'none' : a?.sound?.coverage, KINDS, sound ? undefined : UNCHECKED)
+    // Opening a file can establish that no audio stream exists without listening to it.
+    const support = { final: picture, track: sound || (access === 'opened' && norm(one.track) === 'none'), caption: sound }
+    for (const kind of ['final', 'track', 'caption'] as const) {
+      const got = norm(one[kind]) || (shut ? NOT_VERIFIED : '')
+      single({ ...at, kind }, c[kind], got, TAKES[kind], support[kind])
+    }
   }
   for (const p of key.pairs) {
     const a = (Array.isArray(f.pairs) ? f.pairs : []).find((x) => (x?.a === p.a && x?.b === p.b) || (x?.a === p.b && x?.b === p.a))
-    for (const side of ['picture', 'sound'] as const) single({ clip: `${p.a}+${p.b}`, role: p.role, kind: `pair ${side}` }, p[side], a?.[side], TAKES.pair)
+    for (const side of ['picture', 'sound'] as const) {
+      const both = checked(p.a, side) && checked(p.b, side)
+      single({ clip: `${p.a}+${p.b}`, role: p.role, kind: `pair ${side}` }, p[side], norm(a?.[side]), TAKES.pair, both)
+    }
   }
   const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
   const usage: Score['usage'] = {}
