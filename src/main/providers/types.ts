@@ -5,6 +5,8 @@ import type { Account, AccountUsage, PermissionDecision, PermissionLevel, Questi
 /** One thing to hand an agent: a typed message, a task brief, or a teammate's note. */
 export interface TurnInput {
   text: string
+  /** Local task identity only. Never derive it from a quoted brief in the message. */
+  taskId?: string
   /** Original message without Ensemble's upload instructions, in case approval ends during startup. */
   localText?: string
   /** Only a human request can opt in. Never recover this from conversation text. */

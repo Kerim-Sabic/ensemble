@@ -9,6 +9,7 @@ import type {
 import type { PermissionLevel } from '@shared/types'
 import { acpSdk } from '../lazy'
 import { clip, mimeOf, uid } from '../util'
+import { TaskReport } from './task-report'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 
 export type AcpEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
@@ -95,6 +96,7 @@ export abstract class AcpRuntime implements AgentRuntime {
   private message?: { id: string; text: string; source?: string | null }
   private thought?: { id: string; text: string }
   private last = ''
+  private taskReport?: TaskReport
   private tools = new Map<string, OpenTool>()
 
   constructor(protected o: RuntimeOptions, private connect: AcpConnect) {
@@ -203,6 +205,7 @@ export abstract class AcpRuntime implements AgentRuntime {
     this.finishThought()
     if (!this.message) return
     this.last = this.message.text
+    this.taskReport?.message(this.last)
     this.emit({ type: 'text-end', id: this.message.id, text: this.last })
     this.message = undefined
   }
@@ -241,6 +244,7 @@ export abstract class AcpRuntime implements AgentRuntime {
       case 'tool_call':
       case 'tool_call_update': {
         this.finishMessage()
+        this.taskReport?.tool()
         const key = u.toolCallId
         let open = this.tools.get(key)
         if (!open) {
@@ -296,6 +300,7 @@ export abstract class AcpRuntime implements AgentRuntime {
     let end: Pick<AcpEnd, 'status' | 'reason' | 'error'> = { status: 'done' }
     const stop = new AbortController()
     this.last = ''
+    this.taskReport = TaskReport.for(input)
     this.steps = 0
     let setupTimer: NodeJS.Timeout | undefined
     let lostAfterSend = false
@@ -375,7 +380,9 @@ export abstract class AcpRuntime implements AgentRuntime {
       active?.connection.close()
       this.finishMessage()
       this.tools.clear()
-      this.emit({ type: 'turn-end', ...end, ...this.report(answer, broke), missed: left.missed, noReplay, steps: this.steps, durationMs: Date.now() - start, resultText: this.last })
+      const resultText = this.taskReport?.result(this.last, end.status === 'done') ?? this.last
+      this.taskReport = undefined
+      this.emit({ type: 'turn-end', ...end, ...this.report(answer, broke), missed: left.missed, noReplay, steps: this.steps, durationMs: Date.now() - start, resultText })
     }
   }
 

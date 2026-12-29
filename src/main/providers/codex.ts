@@ -13,6 +13,7 @@ import { nativeSocial } from '../connectors'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 import type { TurnUsage } from '@shared/usage'
 import { NativeTimeline } from './video-timeline'
+import { TaskReport } from './task-report'
 import { mediaRecord, shortenedReceipt, type MediaRecord } from './codex-media'
 
 /**
@@ -333,6 +334,7 @@ export class CodexRuntime implements AgentRuntime {
       return id
     }
     const open = new Set<string>()
+    const taskReport = TaskReport.for(first)
     let last = ''
     /** `last` is an answer, not a word along the way. */
     let complete = false
@@ -362,6 +364,7 @@ export class CodexRuntime implements AgentRuntime {
           complete = false
           if (open.has(id)) this.emit({ type: 'tool-input', id, input: inp })
           else {
+            taskReport?.tool()
             open.add(id)
             steps++
             this.emit({ type: 'tool-start', id, name, input: inp })
@@ -377,6 +380,7 @@ export class CodexRuntime implements AgentRuntime {
           case 'agent_message':
             if (phase !== 'completed') return this.emit({ type: 'progress', kind: 'writing' })
             last = item.text
+            taskReport?.message(item.text)
             complete = item.phase === 'final_answer'
             this.emit({ type: 'text-start', id })
             this.emit({ type: 'text-end', id, text: item.text })
@@ -561,6 +565,7 @@ export class CodexRuntime implements AgentRuntime {
       if ((!more.length && !cutNow) || this.interrupted || (error && !this.steering)) break
       for (const id of open) this.emit({ type: 'tool-end', id, output: more.length ? 'Stopped here to read your new message.' : 'Stopped here: native video review was paused.', isError: false })
       open.clear()
+      taskReport?.reset()
       error = undefined
       ended = false
       this.steering = false
@@ -600,11 +605,12 @@ export class CodexRuntime implements AgentRuntime {
 
     const limit = !!error && (/usage limit|rate limit|quota|too many requests/i.test(error) || isLimitText(error))
     const auth = !!error && /not logged in|login|unauthorized|401/i.test(error)
+    const answer = [...said, last].filter(Boolean).join('\n\n')
     this.emit({
       type: 'turn-end',
       requestedEffort: this.o.effort || undefined,
       status: this.interrupted ? 'interrupted' : error || !ended ? 'error' : 'done',
-      resultText: [...said, last].filter(Boolean).join('\n\n'),
+      resultText: taskReport?.result(answer, ended && !error && !this.interrupted) ?? answer,
       durationMs: Date.now() - started,
       steps,
       tokens,

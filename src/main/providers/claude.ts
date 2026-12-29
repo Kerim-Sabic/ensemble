@@ -13,6 +13,7 @@ import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { PartialInput } from '@shared/partial-input'
 import { CommandOutput } from './claude-output'
+import { TaskReport } from './task-report'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
@@ -288,6 +289,7 @@ export class ClaudeRuntime implements AgentRuntime {
   /** The program said this account is past its plan's allowance and on extra usage. */
   private extra = false
   private pendingText: string[] = []
+  private taskReport?: TaskReport
   private pendingThinking: string[] = []
   private blocks = new Map<number, { id: string; kind: 'text' | 'thinking' }>()
   private seenTools = new Set<string>()
@@ -491,6 +493,7 @@ export class ClaudeRuntime implements AgentRuntime {
             this.pendingThinking.push(id)
             this.emit({ type: 'thinking-start', id })
           } else if (b.id && b.name && /tool_use$/.test(b.type)) {
+            this.taskReport?.tool()
             this.seenTools.add(b.id)
             if (EDITING.has(b.name)) this.edited = true
             this.emit({ type: 'tool-start', id: b.id, name: b.name })
@@ -524,6 +527,7 @@ export class ClaudeRuntime implements AgentRuntime {
         const sub = m.parent_tool_use_id
         for (const b of m.message.content as unknown as Record<string, unknown>[]) {
           if (b.type === 'tool_use' || b.type === 'server_tool_use' || b.type === 'mcp_tool_use') {
+            if (!sub) this.taskReport?.tool()
             const id = b.id as string
             if (EDITING.has(b.name as string)) this.edited = true
             if (!this.seenTools.has(id)) {
@@ -538,6 +542,7 @@ export class ClaudeRuntime implements AgentRuntime {
             continue
           } else if (b.type === 'text') {
             const text = (b.text as string) || ''
+            this.taskReport?.message(text)
             let id = this.pendingText.shift()
             if (!id) {
               if (!text.trim()) continue
@@ -593,6 +598,7 @@ export class ClaudeRuntime implements AgentRuntime {
             steps: (this.sofar?.steps || 0) + (m.num_turns || 0),
             tokens: (this.sofar?.tokens || 0) + (m.usage?.output_tokens || 0),
           }
+          this.taskReport?.reset()
           this.awaitSteered()
           return
         }
@@ -605,7 +611,10 @@ export class ClaudeRuntime implements AgentRuntime {
         // names the messages a reply has read has not named ours yet.
         const other = !!this.ended && !!this.turnId && this.stamps && !this.turnSeen && !this.interrupted && !m.is_error
         this.ended = undefined
-        if (other) this.moved = false
+        if (other) {
+          this.taskReport?.reset()
+          this.moved = false
+        }
         if (other || (!this.moved && !this.typed && !this.interrupted && !m.is_error && m.subtype === 'success' && !(m.num_turns || 0) && !(m.result || '').trim())) {
           if (!this.strayWait) {
             this.strayWait = setTimeout(() => {
@@ -629,12 +638,15 @@ export class ClaudeRuntime implements AgentRuntime {
         const limit = this.lastError === 'rate_limit' || (failed && isLimitText(text))
         const before = this.sofar
         this.sofar = null
+        const answer = [before?.text, text].filter(Boolean).join('\n\n')
+        const resultText = this.taskReport?.result(answer, !failed && !this.interrupted) ?? answer
+        this.taskReport = undefined
         const auth =
           this.lastError === 'authentication_failed' || (failed && /not logged in|please run \/login|authentication|invalid api key/i.test(text))
         this.emit({
           type: 'turn-end',
           status: this.interrupted ? 'interrupted' : failed ? 'error' : 'done',
-          resultText: [before?.text, text].filter(Boolean).join('\n\n'),
+          resultText,
           durationMs: before ? Date.now() - this.turnStart : m.duration_ms || Date.now() - this.turnStart,
           steps: (before?.steps || 0) + m.num_turns,
           tokens: (before?.tokens || 0) + (m.usage?.output_tokens || 0) || undefined,
@@ -748,6 +760,7 @@ export class ClaudeRuntime implements AgentRuntime {
     this.inTurn = true
     this.moved = true
     this.interrupted = this.edited = this.typed = false
+    this.taskReport = undefined
     this.sofar = null
     this.turnId = null
     this.turnStart = Date.now()
@@ -799,6 +812,7 @@ export class ClaudeRuntime implements AgentRuntime {
     }
     content.push({ type: 'text', text: input.text })
     this.inTurn = true
+    this.taskReport = TaskReport.for(input)
     this.sofar = null
     this.turnSeen = false
     this.interrupted = false

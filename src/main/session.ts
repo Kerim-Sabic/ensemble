@@ -1053,7 +1053,7 @@ export class AgentSession implements RuntimeHost {
         ? next.mediaReport.note : reviewFailure('The media report was withheld because access changed.').note
       const message = media + next.text + (context ? '\n\n' + context : '')
       this.runtime.send({ text: opening + instructions + message, localText: instructions ? opening + message : undefined,
-        images: next.images, origin: next.origin, effort: next.liveEffort,
+        images: next.images, origin: next.origin, effort: next.liveEffort, taskId: next.taskId,
         holdOnLoss: next.handoffAttempt ? true : undefined,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,

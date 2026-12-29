@@ -11,6 +11,7 @@ import {
   allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions,
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
+import { TaskReport } from './task-report'
 import { CodexWire, WireError, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
 
@@ -54,6 +55,7 @@ interface Work {
   todo: string | null
   /** The last thing the agent said, and whether it is an answer rather than a word along the way. */
   last: string
+  taskReport?: TaskReport
   complete: boolean
   /** Answers that were complete when only the app's own words came in after them. What follows is added to them. */
   said: string[]
@@ -323,6 +325,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.interrupted = false
     this.rows.clear()
     const work: Work = {
+      taskReport: TaskReport.for(first),
       startedAt: Date.now(), steers: [], turnId: null, settle: null, stop: new AbortController(), asking: new AbortController(), open: new Map(), texts: new Map(), printed: new Map(),
       ranCommands: false, shown: new Set(), todo: null, last: '', complete: false, said: [], carried: [], missed: [], steps: 0, stopTimer: undefined,
     }
@@ -357,6 +360,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       if (late) input = late
       else if (work.steers.length) input = this.carry(work)
       else break
+      work.taskReport?.reset()
     }
     this.finish(work, over)
   }
@@ -455,11 +459,12 @@ export class CodexLiveRuntime implements AgentRuntime {
     })
     // The next message can come in while this is being said.
     this.work = null
+    const answer = [...work.said, work.last].filter(Boolean).join('\n\n')
     this.emit({
       type: 'turn-end',
       requestedEffort: this.o.effort || undefined,
       status: stopped ? 'interrupted' : error ? 'error' : 'done',
-      resultText: [...work.said, work.last].filter(Boolean).join('\n\n'),
+      resultText: work.taskReport?.result(answer, !stopped && !error) ?? answer,
       durationMs: Date.now() - work.startedAt,
       steps: work.steps,
       tokens: t?.outputTokens || undefined,
@@ -637,6 +642,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   private begin(work: Work, id: string, name: string, input: unknown): void {
     if (work.open.has(id)) this.emit({ type: 'tool-input', id, input })
     else {
+      work.taskReport?.tool()
       work.steps++
       this.emit({ type: 'tool-start', id, name, input })
     }
@@ -684,6 +690,7 @@ export class CodexLiveRuntime implements AgentRuntime {
         if (!done) return this.emit({ type: 'progress', kind: 'writing' })
         if (item.text) {
           work.last = item.text
+          work.taskReport?.message(item.text)
           work.complete = !item.phase || item.phase === 'final_answer'
         }
         return this.saidAll(work, 'text', item.id, item.text || '')
