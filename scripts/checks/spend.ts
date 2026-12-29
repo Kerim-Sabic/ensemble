@@ -360,14 +360,28 @@ export default async function checks(c: Ctx): Promise<void> {
       { id: 'op', provider: 'operator' },
     ])
     check('demo: invented history is the same every time, ends before yesterday, and has a model with no list price', JSON.stringify(demo) === JSON.stringify(demoSpendHistory([{ id: 'a', provider: 'claude' }, { id: 'b', provider: 'chatgpt' }, { id: 'op', provider: 'operator' }])) && demo.length > 60 && demo.every((r) => r.src === 'history' && r.ts < Date.now() - 86_400_000 && r.accountId !== 'op') && demo.some((r) => !priceFor(r.model)))
-    const r = c.hub.spend.report()
-    check('demo: the scripted team’s spend report has recorded turns and earlier history, in dollars at list prices', r.history.state === 'done' && r.allTime.turns > 0 && r.allTime.historyUsd > 0 && r.allTime.usd > r.allTime.historyUsd && r.allTime.unpricedTokens > 0, JSON.stringify([r.history.state, r.allTime.turns, r.allTime.historyUsd, r.allTime.usd]))
-    check('demo: every account of the team is there, agents folded into the account they ran on', r.accounts.length >= c.hub.accounts.accounts.filter((a) => a.provider === 'claude' || a.provider === 'chatgpt').length && r.accounts.every((a) => !c.hub.accounts.get(a.id)?.spawned))
-    check('demo: the ChatGPT teammate’s turns have a price now', r.accounts.some((a) => a.provider === 'chatgpt' && a.usd > 0))
-    const last = c.hub.usageLedger(7).filter((x) => x.accountId === c.leadId).pop()
-    check('demo: a recorded turn says which provider it ran on and how many steps it took', !!last && last.provider === 'claude' && last.steps === 4, JSON.stringify(last && [last.provider, last.steps]))
-    check('demo: the demo team never reads anyone’s session files', !fs.existsSync(path.join(c.dataDir, 'usage-history.json')) && c.hub.spend.history('read').state === 'done')
-    check('demo: seven days and everything are different ranges of the same report', c.hub.spend.report({ days: 7 }).perDay.length === 7 && r.perDay.length > 30 && r.perMonth.length >= 2)
+    // Each parallel worker starts with an empty ledger. Record a real demo turn in our own
+    // hub so that these assertions are independent of which sections ran before this one.
+    const { hub, dataDir } = await c.freshHub('spend-turn')
+    try {
+      const lead = hub.lead()!
+      // Use a model in the price table. Other demo models may only have a token count.
+      lead.model = 'fable'
+      const leadId = lead.id
+      const chat = hub.createChat({ cwd: c.work })
+      hub.send({ chatId: chat.id, to: leadId, text: 'Describe this project.', mode: 'quick' })
+      await until('a scripted turn in the spend ledger', () => hub.usageLedger(7).some((x) => x.accountId === leadId))
+      const r = hub.spend.report()
+      check('demo: the scripted team’s spend report has recorded turns and earlier history, in dollars at list prices', r.history.state === 'done' && r.allTime.turns > 0 && r.allTime.historyUsd > 0 && r.allTime.usd > r.allTime.historyUsd && r.allTime.unpricedTokens > 0, JSON.stringify([r.history.state, r.allTime.turns, r.allTime.historyUsd, r.allTime.usd, hub.usageLedger(7).map((x) => x.model)]))
+      check('demo: every account of the team is there, agents folded into the account they ran on', r.accounts.length >= hub.accounts.accounts.filter((a) => a.provider === 'claude' || a.provider === 'chatgpt').length && r.accounts.every((a) => !hub.accounts.get(a.id)?.spawned))
+      check('demo: the ChatGPT teammate’s turns have a price now', r.accounts.some((a) => a.provider === 'chatgpt' && a.usd > 0))
+      const last = hub.usageLedger(7).filter((x) => x.accountId === leadId).pop()
+      check('demo: a recorded turn says which provider it ran on and how many steps it took', !!last && last.provider === 'claude' && last.steps === 4, JSON.stringify(last && [last.provider, last.steps]))
+      check('demo: the demo team never reads anyone’s session files', !fs.existsSync(path.join(dataDir, 'usage-history.json')) && hub.spend.history('read').state === 'done')
+      check('demo: seven days and everything are different ranges of the same report', hub.spend.report({ days: 7 }).perDay.length === 7 && r.perDay.length > 30 && r.perMonth.length >= 2)
+    } finally {
+      await hub.dispose()
+    }
   }
   fs.rmSync(home, { recursive: true, force: true })
 }
