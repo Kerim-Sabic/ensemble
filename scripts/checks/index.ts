@@ -32,6 +32,7 @@ import memoryScope from './memory-scope'
 import goalProducts from './goal-products'
 import agentQualityIntegration from './agent-quality-integration'
 import contract95 from './contract95'
+import contract95Hub from './contract95-hub'
 import reviewVerdicts from './review-verdict'
 import taskNeeds from './task-needs'
 import reportAfterTool from './report-after-tool'
@@ -204,6 +205,7 @@ export const CHECKS: [string, Checks][] = [
   ['Goal evidence and local file checks', goalProducts],
   ['Review scheduling and prerequisite access', agentQualityIntegration],
   ['Review contracts, report limits and caveats', contract95],
+  ['Review contracts in the scheduler and recorded handoffs', contract95Hub],
   ['Explicit review verdicts and evidence', reviewVerdicts],
   ['Task needs and capability-aware assignment', taskNeeds],
   ['Task reports after the last tool call', reportAfterTool],

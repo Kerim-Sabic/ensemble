@@ -7779,6 +7779,10 @@ ${task.brief}`.slice(0, 3000)
     const ahead = !busy ? '' : ' They are busy, so it starts when their current work ends.' +
       (free && !this.session(chat, free).busy ? ` ${free.name} is free now: unless this needs ${to.name}, call it off with cancel_task and hand it to ${free.name}.` : '')
     this.begin(task)
+    // begin can reject a missing review file or a capability that changed since assignment.
+    if ((review || route) && (task.status === 'failed' || task.status === 'cancelled')) {
+      return `Task ${task.id} was recorded and not started. ${task.result || ''}`.trim()
+    }
     return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, ${this.settings.holdReports ? 'together with the others once everything you handed out is in' : 'handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn'}. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.${ack}`
   }
 
@@ -8993,7 +8997,13 @@ ${task.brief}`.slice(0, 3000)
         const head = `${t.id} · ${t.status}${t.waitingOn?.length ? ` (waiting for ${t.waitingOn.join(', ')})` : ''} · ${name(t.to)} · ${t.title}` +
           (t.held ? ` · held by ${t.held.by} (${t.held.why})` : '') +
           (t.needs?.length ? ` · ${needsLine(t.needs)}` : '')
-        return id && t.result ? `${head}\n\n${t.result}` : head
+        if (!id || !t.result) return head
+        const report = `${head}\n\n${t.result}`
+        if (!t.resultChars) return report
+        const caveats = t.resultCut?.length
+          ? ` The omitted section mentioned ${t.resultCut.map((c) => JSON.stringify(c)).join(' · ')}`
+          : ''
+        return `${report}\n\nThe app kept the beginning and end of this ${t.resultChars.toLocaleString('en-US')}-character report.${caveats}`
       })
       .join('\n')
   }
