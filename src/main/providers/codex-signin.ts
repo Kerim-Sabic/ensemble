@@ -144,6 +144,15 @@ export async function codexSignIn(exe: string, configDir: string | null, stop: A
   const wire = open(exe, configDir, (method, p) => {
     if (method === 'account/login/completed') over(p.success === true ? null : /timed out/i.test(String(p.error)) ? 'Nobody finished it in the browser within ten minutes.' : 'The sign-in in the browser did not finish.')
   }, () => over('The ChatGPT program stopped before the sign-in was done.'))
+  // Codex calls it done once the browser has loaded its last page. In a tab that was closed early it never does, though the new
+  // one is saved by then. A renewal of our own meanwhile is not that.
+  const home = path.resolve(codexHome(configDir))
+  let [was, ours, seen] = [codexSignedAt(configDir), running.has(home), 0]
+  const saved = setInterval(() => {
+    const at = codexSignedAt(configDir)
+    if (ours || running.has(home)) [was, ours] = [at, running.has(home)]
+    else if (at !== null && at !== was && ++seen > 5) over(null)
+  }, 1000)
   try {
     await hello(wire)
     if (stop.aborted) return 'Cancelled.'
@@ -156,6 +165,7 @@ export async function codexSignIn(exe: string, configDir: string | null, stop: A
     }
     return await done
   } finally {
+    clearInterval(saved)
     await wire.close()
   }
 }

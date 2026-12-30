@@ -327,12 +327,16 @@ async function real(c: Ctx): Promise<void> {
         let kept = ''
         const cancelled = await codexSignIn(exe, t.home, off.signal, () => { kept = t.key(); off.abort() })
         same('while the browser is open, and after it was called off, the sign-in there is stays', [kept, cancelled, t.key()], ['key-1', 'Cancelled.', 'key-1'])
-        let page = 0
-        const done = await codexSignIn(exe, t.home, new AbortController().signal, (url) => {
-          const u = new URL(url)
-          void fetch(`${u.searchParams.get('redirect_uri')}?code=abc&state=${u.searchParams.get('state')}`, { redirect: 'manual' }).then((r) => { page = r.status })
-        })
-        same('finished in the browser: the new one takes its place', [done, t.key(), page > 0], [null, 'key-2', true])
+        const finish = async (redirect: 'follow' | 'manual'): Promise<Any> => {
+          const from = Date.now()
+          const done = await codexSignIn(exe, t.home, new AbortController().signal, (url) => {
+            const u = new URL(url)
+            void fetch(`${u.searchParams.get('redirect_uri')}?code=abc&state=${u.searchParams.get('state')}`, { redirect }).catch(() => undefined)
+          })
+          return [done, t.key(), Date.now() - from < 60_000]
+        }
+        same('finished in the browser: the new one takes its place', await finish('follow'), [null, 'key-2', true])
+        same('finished, and the tab closed before its last page: that counts too', await finish('manual'), [null, 'key-3', true])
       }) : undefined,
     ])
     await soon(c, () => CodexWire.running.size === 0, 20_000)
