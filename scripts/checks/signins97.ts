@@ -2,6 +2,7 @@
 // (src/main/hands/site-signins.ts). Every start here is a real, hidden Electron running the app's own browser code
 // (signins97-app.ts) against pages served from this check. Invented cookies, a data folder of its own each time.
 import { execFile, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
@@ -81,7 +82,9 @@ export default async function checks(c: Ctx): Promise<void> {
     }
     const kept = (dir: string): string => path.join(root, dir, 'browser-signins')
     const look = [['open', `${here}/who`], ['open', `${there}/who`], ['dump', 'jar']]
-    const flat = (jar: Cookie[] = []): string[] => jar.map((k) => JSON.stringify(Object.fromEntries(Object.entries(k).sort(([a], [b]) => a.localeCompare(b))))).sort()
+    // One line a cookie, fields in a fixed order; a very long value by its digest, so that a difference can still be read.
+    const short = (v: unknown): unknown => (typeof v === 'string' && v.length > 100 ? createHash('sha256').update(v).digest('hex') : v)
+    const flat = (jar: Cookie[] = []): string[] => jar.map((k) => JSON.stringify(Object.entries(k).sort(([a], [b]) => a.localeCompare(b)).map(([field, v]) => [field, short(v)]))).sort()
     const called = (told: Record<string, any>, name: string): Cookie | undefined => (told.jar as Cookie[] | undefined)?.find((k) => k.name === name)
     const names = (told: Record<string, any>): string => ((told.jar || []) as Cookie[]).map((k) => k.name).sort().join()
 
