@@ -339,6 +339,11 @@ Agents can include charts, tables, comparisons and controls in their replies. Us
 - **Change an answer.** A form says what is wrong when you leave a field, and what is still needed. What you type in a form is kept until you send it, also through a restart. If one answer is too long to keep, the form says which. After sending, **Change answers** sends only what you changed.
 - **Take it along.** The **...** menu copies a chart or a comparison as a picture, and any chart, comparison or table as rows for a spreadsheet. Charts and tables can also be saved as files.
 
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-choose-dark.png" /><img width="49%" src="screenshots/live-answers-choose.png" alt="A table of three places with cost and longest journey marked as what matters: Ljubljana comes first, with the reason and what would change it below" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-questions-dark.png" /><img width="49%" src="screenshots/live-answers-questions.png" alt="Four questions from an agent, each with a field under it, filled in and added to the message" /></picture>
+</p>
+
 Tables, lists, calculators and comparisons keep to one passage in the message box, after anything you have already written. Once you edit that passage, Ensemble leaves it alone. Only a **Send** button sends anything. A table that holds no options, such as a schedule, stays an ordinary table.
 
 Missing figures and scales that do not start at zero are said under the chart. A figure that can be read two ways, such as "1.200", is shown as the agent wrote it and is not drawn, ranked or sorted.
@@ -352,7 +357,7 @@ For anything else (a small game, a simulation, a one-off tool) an agent writes a
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-chart-dark.png" /><img width="49%" src="screenshots/live-answers-chart.png" alt="A reply with a bar chart of sign-ups by plan" /></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-calc-dark.png" /><img width="49%" src="screenshots/live-answers-calc.png" alt="A reply with a mortgage calculator: loan, interest and term inputs, the monthly payment and a chart of payment by rate" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-calc-dark.png" /><img width="49%" src="screenshots/live-answers-calc.png" alt="A loan calculator with a target of €400 a month: what the price, the money paid up front, the interest or the years would have to be, and a chart of the payment by interest" /></picture>
 </p>
 
 **Try a live answer.** The chart summarizes the data. The calculator changes as you adjust its inputs.

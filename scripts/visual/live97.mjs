@@ -1,7 +1,10 @@
 // Live answers in the demo, used the way a person would: real clicks and keys, then what stands on the page and in
 // the message box is held against what should. No account and no model: the replies are invented (live97-replies.mjs).
 //   node scripts/visual/live97.mjs [part,part] [--app=folder of a build] [--theme=dark] [--shots=folder] [--lanes=3]
+//   --guide=docs/screenshots also takes the pictures of the guide: the answer alone, without the window around it.
 // Without a part it runs them all, a few windows at a time, in about a minute. Exits with 1 when anything is off.
+import fs from 'node:fs'
+import path from 'node:path'
 import { openDemo, wait } from './demo-page.mjs'
 import { ASKED, REPLIES, table } from './live97-replies.mjs'
 
@@ -71,6 +74,18 @@ async function open(errors) {
       await resize(1280)
       await wait(150)
     },
+    async guide(name) {
+      if (!arg('guide')) return
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 })
+      await js(`document.activeElement?.blur()`)
+      await resize(1130, 1400)
+      await wait(400)
+      const clip = await js(`const all = seen('.md'); const r = all[all.length - 1].getBoundingClientRect(); return { x: r.x - 16, y: r.y - 3, width: r.width + 32, height: r.height + 15, scale: 1 }`)
+      const { data } = await cdp('Page.captureScreenshot', { format: 'png', clip })
+      fs.writeFileSync(path.join(arg('guide'), `live-answers-${name}${theme === 'dark' ? '-dark' : ''}.png`), Buffer.from(data, 'base64'))
+      await resize(1280)
+      await wait(150)
+    },
     async end() { errors.push(...new Set(await js('return errs.splice(0)'))) },
   }
   return t
@@ -133,6 +148,7 @@ const PARTS = {
     is('the decision joins what was already being written', put, /^Hi both,\n\nLet’s go with Ljubljana\./)
     is('the keyboard is in the message box', await t.focus(), 'the message box')
     await t.pic('choose')
+    await t.guide('choose')
     await t.press('^In your message')
     is('pressed again it goes, and the own words stay', await t.draft(), 'Hi both,')
     await t.press('^Go with Ljubljana')
@@ -188,6 +204,11 @@ const PARTS = {
       is(said + 'the answer counts', await foot(), /^Birch X1 comes first for you/)
       await t.press('^Go with Birch X1')
       is(said + 'the message says what counted', await t.draft(), /^Let’s go with Birch X1\. .*weight.*battery.*screen/i)
+      const wash = () => t.js(`await sl(350); return [...new Set(seen('.iui-choose tbody [data-lead]').map((e) => getComputedStyle(e).backgroundColor))].join()`)
+      await t.over('.composer textarea')
+      const washed = await wash()
+      await t.over('.iui-choose tbody [data-lead]:nth-child(3)')
+      is(said + 'whoever is in front stays marked under the pointer', await wash(), washed)
       if (id === 'laptops') await t.pic('rows')
     }
   },
@@ -213,6 +234,7 @@ const PARTS = {
     await wait(350)
     is('a later answer joins it where it belongs', await t.draft(), /\n3\. Budget: You decide\n4\. /)
     await t.pic('questions')
+    await t.guide('questions')
     await t.press('', '.composer textarea')
     await t.keys('End')
     await t.js(`const b = box(); b.setSelectionRange(0, 0)`)
@@ -274,6 +296,7 @@ const PARTS = {
     await t.press('^Paid up front.*instead')
     is('trying one of them gets there', await result(), /^Each month \| €400/)
     await t.pic('target')
+    await t.guide('target')
     await t.press('^Keep to compare')
     is('versions side by side', await t.text('[aria-label="Versions side by side"]'), /Now.*As it came/)
     await t.keys('Escape')

@@ -94,7 +94,8 @@
 .md .iui tbody tr:last-child td {
   border-bottom: 0;
 }
-.md .iui tbody tr:hover td {
+/* Not while choosing: the wash alone says who is in front there. */
+.md .iui tbody:not(.iui-choose *) tr:hover td {
   background: var(--hover);
 }
 .md .iui p,

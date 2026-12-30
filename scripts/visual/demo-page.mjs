@@ -58,7 +58,20 @@ export async function openDemo({ app = '.', theme = 'light', shots = '', seconds
     if (!S().env.demo) throw Error('Demo only')
     await window.ensemble.updateSettings({ onboarded: true, theme: ${JSON.stringify(theme)} }); await sl(300)
     const chat = await window.ensemble.createChat({ cwd: S().env.home, title: 'Northwind launch' }); await S().openChat(chat.id); S().setView('chat'); await sl(900)`)
-  const close = async () => { clearTimeout(limit); ws.close(); child.kill(); await wait(700); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
+  const close = async () => {
+    clearTimeout(limit)
+    ws.close()
+    const gone = child.exitCode != null || child.signalCode != null ? null : new Promise((r) => child.once('exit', r))
+    child.kill()
+    // Its helpers let go of their files a little later. On a busy computer that can take long: what is left then is a
+    // folder in temp, not a failed check, and nobody waits for it.
+    const tidy = async () => {
+      await gone
+      for (let i = 0; i < 20; i++) { await wait(300); try { await fs.promises.rm(dir, { recursive: true, force: true }); return true } catch { /* still in use */ } }
+    }
+    if (await Promise.race([tidy(), wait(9000)])) return
+    console.error('Left behind: ' + dir)
+  }
   return { cdp, next, js, shot, click, key, dir, close }
 }
 
