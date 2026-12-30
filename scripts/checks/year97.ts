@@ -380,6 +380,40 @@ async function hubWork(c: Ctx): Promise<void> {
       same('Stop while it changes: nobody carries it on', [t.s(t.lead).busy, t.heard('Northwind report')], [false, 1])
     }),
 
+    work(c, 'year: a question on the side', true, async (t) => {
+      const programs: Any[] = []
+      const real = t.h.sideRuntime.bind(t.hub)
+      t.h.sideRuntime = (...a: Any[]) => {
+        const { host } = real(...a).o
+        const p: Any = { at: Date.now(), gone: false, prepare() {}, send() {}, interrupt: async () => {}, setPermission: async () => {}, dispose() { p.gone = true }, end: (ev: Any) => { if (!p.gone) host.emit({ type: 'turn-end', resultText: '', durationMs: 1, ...ev }) } }
+        programs.push(p)
+        return p
+      }
+      const froms: number[] = []
+      let said: Any = 'changed'
+      t.h.accounts.lookAgain = async (_id: string, _words: string, from: number) => { froms.push(from); return said }
+      const turn = (): Any => t.hub.side.thread(t.chat.id).at(-1)
+      const refused = { status: 'error', reason: 'auth', error: TIME_LIMIT }
+      t.hub.side.ask(t.chat.id, 'How far is it?')
+      programs.at(-1).end(refused)
+      await soon(c, () => programs.length === 2)
+      same('a question on the side is asked once more by itself', [turn().status, programs.map((p) => p.gone)], ['answering', [true, false]])
+      check('and the look knows when the refused program had started', froms.length > 0 && froms.every((f) => typeof f === 'number' && f <= programs[1].at), JSON.stringify(froms))
+      programs.at(-1).end({ status: 'done', resultText: 'Half way.' })
+      same('its answer is the answer', [turn().status, turn().answer], ['done', 'Half way.'])
+      t.hub.side.ask(t.chat.id, 'And now?')
+      programs.at(-1).end(refused)
+      await soon(c, () => programs.length === 4)
+      programs.at(-1).end(refused)
+      await c.pause(40)
+      same('refused twice: it ends there and says why', [turn().status, /sign in again/.test(turn().error), programs.length], ['failed', true, 4])
+      said = false
+      t.hub.side.ask(t.chat.id, 'Still?')
+      programs.at(-1).end(refused)
+      await soon(c, () => turn().status === 'failed')
+      same('without another sign-in it says so at once', [turn().status, /sign in again/.test(turn().error), programs.length], ['failed', true, 5])
+    }),
+
     work(c, 'year: short questions', true, async (t) => {
       const o = { configDir: null, cwd: c.work, system: '', prompt: 'x' }
       const asked = async (words: string, said: Any, times = 1): Promise<Any> => {

@@ -593,7 +593,7 @@ The usual sign-in stays in use for as long as it lasts. When Claude ends it, the
 
 Two things are missing while an account works on its sign-in for a year: connectors you set up on claude.ai, and the allowance between replies. Sign in again whenever you like to have both back.
 
-Anyone who has that line can use your Claude plan, so do not send it to anybody. **Remove** and **Sign out** delete it from this computer. ChatGPT, Gemini and Grok have no such sign-in. Theirs are kept by their own programs, and those services decide when one ends.
+Anyone who has that line can use your Claude plan, so do not send it to anybody. **Remove** and **Sign out** delete it from this computer. Ensemble offers this for Claude accounts only. The sign-ins of ChatGPT, Gemini and Grok are kept by their own programs, and those services decide when one ends.
 
 ## When a sign-in ends
 
