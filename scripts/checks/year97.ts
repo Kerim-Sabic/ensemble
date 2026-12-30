@@ -340,7 +340,7 @@ async function accounts(c: Ctx): Promise<void> {
         let2()
         same('a new one takes its place while the old one is asked about: the answer about the old one does not touch it', [await look2, p2.s()?.state, p2.s()?.year?.wrong, p2.token(), p2.states.includes('signed-out')], ['changed', 'ready', undefined, TWO, false])
         const u = await withYear('unclear')
-        same('a tool’s own sign-in ran out: that says nothing about this one', [await u.m.lookAgain('ada', 'MCP server tracker: OAuth token expired'), await u.m.lookAgain('ada', 'linear: OAuth token has expired'), u.s()?.year?.inUse], [false, false, false])
+        same('a tool’s own sign-in ran out: that says nothing about this one', [await u.m.lookAgain('ada', 'The tracker MCP server failed to authenticate: OAuth token expired'), await u.m.lookAgain('ada', 'linear: OAuth token has expired'), u.s()?.year?.inUse], [false, false, false])
         same('words that do not say so change nothing', [await u.m.lookAgain('ada', 'Failed to authenticate'), u.s()?.year?.inUse], [false, false])
       }),
 
