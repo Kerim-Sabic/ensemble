@@ -169,7 +169,7 @@ export async function codexSignIn(exe: string, configDir: string | null, stop: A
     return await done
   } finally {
     clearInterval(look)
-    // Not waited for, and not ended early: it may still be busy with the new one.
-    void wire.close(PATIENCE.answer)
+    // Gone before the next one signs in: a browser would otherwise go on talking to this one, on the same port.
+    await wire.close()
   }
 }
