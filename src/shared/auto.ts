@@ -252,7 +252,7 @@ export function goalLine(g: Goal): string {
       return where && wait ? `${where} · ${wait.charAt(0).toLowerCase()}${wait.slice(1)}` : wait || where || 'Working on it'
     }
     case 'paused':
-      return g.waiting === 'allowance' ? 'Waiting for the allowance to come back' : 'Paused'
+      return g.waiting === 'allowance' ? 'Waiting for the allowance to come back' : g.waiting === 'sign-in' ? 'Waiting for a sign-in' : 'Paused'
     case 'met':
       return g.round ? `Done after ${g.round + 1} rounds` : 'Done'
     case 'blocked':

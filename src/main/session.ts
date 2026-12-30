@@ -173,6 +173,10 @@ export interface SessionHost {
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): false | void
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
+  /** A reply was refused for its sign-in: looks at that sign-in once, and says whether the account really is signed out. */
+  lookAtSignIn?(session: AgentSession, ev: TurnEnd): Promise<boolean> | undefined
+  /** The agent's account is signed out, so what is lined up for it stays in the line. The host pumps again when that changes. */
+  holdsLine?(session: AgentSession): boolean
   /** Everything the agent's program reports, before it is shown. Between turns that is only what its helpers still do. */
   onStep?(session: AgentSession, ev: RuntimeEvent): void
   /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
@@ -317,6 +321,8 @@ export class AgentSession implements RuntimeHost {
   /** Aborted when the turn under way is stopped: what its tools are waiting on lets go at once. */
   private turnAbort = new AbortController()
   private preparing: Pending | null = null
+  /** Its sign-in was refused, and the account is being looked at before the reply ends. */
+  private refused: Pending | null = null
   /** Files this conversation was already given as likely places. */
   private toldPlaces = new Set<string>()
   /** The line about command times this conversation was last given. */
@@ -845,8 +851,19 @@ export class AgentSession implements RuntimeHost {
 
   private readonly resumeAfterRestore = (): void => this.pump()
 
+  /** What stood in the line while nothing could run goes on. */
+  goOn(): void {
+    this.pump()
+  }
+
+  /** Words ahead of whatever starts next. */
+  foreword(text: string): void {
+    if (this.queue[0]) this.queue[0].text = `${text}\n\n${this.queue[0].text}`
+  }
+
   private pump(): void {
     if (this.ended || this.current || this.restoring || !this.queue.length) return
+    if (this.host.holdsLine?.(this)) return
     if (this.host.deferForRestore?.(this.chat.cwd, this.resumeAfterRestore)) return
     this.restoreGuard.clear()
     const next = this.queue.shift() as Pending
@@ -1927,6 +1944,23 @@ export class AgentSession implements RuntimeHost {
 
       case 'turn-end': {
         if (!this.current) return
+        // Its sign-in was refused. Whether the account is really out decides where the work goes, so the reply ends once that is known.
+        if (this.refused && ev.status !== 'interrupted') return
+        this.refused = null
+        const look = ev.reason === 'auth' && ev.status === 'error' && ev.signedOut === undefined && this.stopping !== this.current ? this.host.lookAtSignIn?.(this, ev) : undefined
+        if (look) {
+          const cur = this.preparing = this.refused = this.current
+          this.setState({ activity: 'Checking the sign-in' })
+          void look.catch(() => false).then((signedOut) => {
+            // Stopped, or the app closed, in the meantime.
+            if (this.refused !== cur) return
+            this.refused = null
+            if (this.ended || this.current !== cur || this.preparing !== cur) return
+            this.preparing = null
+            this.emit({ ...ev, signedOut })
+          })
+          return
+        }
         if (this.followUps.size && ev.status !== 'done') ev.noReplay = true
         for (const [ref, confirmed] of this.followUps) {
           if (!confirmed || ev.missed?.includes(ref)) {
@@ -2048,7 +2082,7 @@ export class AgentSession implements RuntimeHost {
         this.runtime?.dispose()
         this.runtime = null
         // The program ended with a turn still open: the turn ends too, or the agent would look busy for good.
-        if (!this.current) return
+        if (!this.current || this.refused) return
         const stopped = this.stopping === this.current
         this.emit(stopped ? { type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 }
           : { type: 'turn-end', status: 'error', resultText: '', durationMs: Date.now() - (this.state.turnStartedAt || Date.now()), reason: 'other', error: 'The agent process stopped unexpectedly.' })
@@ -2109,6 +2143,8 @@ export class AgentSession implements RuntimeHost {
       return why + ' Check what was done before resending. Ensemble did not retry.'
     }
     if (ev.reason === 'limit') return `${this.account.name} has used up its allowance for now. It will be available again when the limit resets.`
+    if (ev.signedOut) return `${this.account.name} is signed out. What waits for it goes on by itself after you sign in again under Accounts.`
+    if (ev.signedOut === false) return `${this.account.name}’s sign-in was refused, but Ensemble could not confirm that it has ended, so nothing was changed. Try again, or sign in again under Accounts.`
     if (ev.reason === 'auth') return `${this.account.name} is signed out. Sign in again under Accounts, then resend.`
     return ev.error || 'Something went wrong and the reply stopped.'
   }

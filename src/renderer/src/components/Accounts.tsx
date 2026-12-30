@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider, type SetupStatus } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
+import { endWords } from '@shared/signin'
 import { leadOf, useStore } from '@/store'
 import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, effortLabel, tildify, until } from '@/lib/util'
 import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputClass } from './ui'
@@ -9,6 +10,7 @@ import { Orb, UsageBar } from './Orb'
 import { AccountResets } from './Resets'
 import { ModelRefresh } from './ModelRefresh'
 import { useEffortForAll } from './EffortStrip'
+import { useSignInNews } from './SignInNotice'
 import { GeminiAllowance } from './GeminiAllowance'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
@@ -152,13 +154,15 @@ export function Picker<T extends string>({
 }
 
 /** The waiting room while the provider's own sign-in runs in the browser. */
-export function SignInPanel({ account, onDone }: { account: Account; onDone?(): void }) {
+export function SignInPanel({ account, onDone, next }: { account: Account; onDone?(): void; /** Another sign-in that needs the same. */ next?: { name: string; go(): void } }) {
   const progress = useStore((s) => s.logins[account.id])
   const demo = useStore(s => s.env.demo)
   const [code, setCode] = useState('')
   const state = progress?.state || 'starting'
   const gemini = account.provider === 'gemini'
   const grok = account.provider === 'grok'
+
+  const ready = useStore((s) => s.statuses[account.id]?.state === 'ready')
 
   if (state === 'success') {
     return (
@@ -167,11 +171,17 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
           <Check className="size-5" strokeWidth={2.5} />
         </span>
         <div className="mt-3.5 text-[15px] font-semibold">{gemini && demo ? 'Gemini demo connected' : account.name + ' is signed in'}</div>
-        <p className="mt-1 text-[13px] text-ink-2">It is on the team and ready to work.</p>
-        {onDone && (
-          <Button variant="primary" className="mt-5" onClick={onDone}>
-            Done
-          </Button>
+        {progress?.other ? (
+          <p className="selectable mt-1 max-w-[360px] text-[13px] leading-relaxed text-ink-2" data-other-account>
+            Your browser signed in as <span className="font-medium break-all text-ink">{progress.other.now}</span>. Until now {account.name} was <span className="font-medium break-all text-ink">{progress.other.was}</span>. Its work now uses the new account. If that is not what you want, sign in again with the other one.
+          </p>
+        ) : <p className="mt-1 text-[13px] text-ink-2">It is on the team and ready to work.</p>}
+        {(onDone || progress?.other) && (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            {progress?.other && <Button variant="secondary" onClick={() => void api.login(account.id)}>Sign in again</Button>}
+            {onDone && <Button variant={next ? 'secondary' : 'primary'} onClick={onDone}>Done</Button>}
+            {next && <Button variant="primary" onClick={next.go}>Next: {next.name}</Button>}
+          </div>
         )}
       </div>
     )
@@ -184,11 +194,16 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
           <CircleAlert className="size-5" />
         </span>
         <div className="mt-3.5 text-[15px] font-semibold">{state === 'cancelled' ? 'Sign-in cancelled' : 'Sign-in did not finish'}</div>
+        {state === 'cancelled' && ready && <p className="mt-1 max-w-[340px] text-[13px] text-ink-2">{account.name} is still signed in, as before.</p>}
         {progress?.message && <p className="selectable mt-1 max-w-[340px] text-[13px] text-ink-2">{progress.message}</p>}
         {gemini && state === 'failed' && !progress?.message && <p className="mt-1 max-w-[340px] text-[13px] text-ink-2">Google’s sign-in did not finish. Nothing was changed.</p>}
-        <Button variant="primary" className="mt-5" onClick={() => void api.login(account.id)}>
-          Try again
-        </Button>
+        <div className="mt-5 flex items-center gap-2">
+          {/* A renewal that was called off: the account works as before, so there is a way back to it. */}
+          {ready && onDone && <Button variant="secondary" onClick={onDone}>Back</Button>}
+          <Button variant="primary" onClick={() => void api.login(account.id)}>
+            Try again
+          </Button>
+        </div>
         {gemini && (
           <button onClick={() => void api.openExternal(GEMINI_DOCS)} className="mt-3 flex items-center gap-1.5 rounded-[7px] text-[12.5px] font-medium text-link hover:underline focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
             <ExternalLink className="size-3.5" /> Install Google’s helper yourself
@@ -538,6 +553,7 @@ export function AccountSheet() {
   const usage = useStore((s) => (id ? s.usage[id] : undefined))
   const login = useStore((s) => (id ? s.logins[id] : undefined))
   const isLead = useStore((s) => leadOf(s)?.id === id)
+  const accounts = useStore((s) => s.accounts)
   const home = useStore((s) => s.env.home)
   const smart = useStore((s) => s.settings.smartModels)
   const autoUpdateClaude = useStore(s => s.settings.autoUpdateClaude === true)
@@ -559,7 +575,14 @@ export function AccountSheet() {
   const budget = useMemo(() => budgetOf(usage), [usage])
   const advice = smart && account?.provider === 'claude' && !account.model ? adviseModel(budget, isLead ? 'lead' : 'worker') : null
 
-  useEffect(() => setSigningIn(false), [id])
+  const signIn = useStore((s) => s.modal?.kind === 'account' && !!s.modal.signIn)
+  const news = useSignInNews()
+  // The notice's button begins the sign-in at once; a sheet opened any other way begins nothing.
+  useEffect(() => {
+    setSigningIn(signIn && !!id)
+    if (signIn && id) void run(api.login(id))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, signIn])
   // The Operator has no sign-in or allowance of its own: everything about it lives in Settings › Operator.
   const operator = account?.provider === 'operator'
   useEffect(() => {
@@ -588,7 +611,11 @@ export function AccountSheet() {
     ...effortsOf.plain.map((e) => ({ value: e, label: effortLabel(e), hint: EFFORT_HINT[e] })),
     ...(effortsOf.missing ? [{ value: effortsOf.missing, label: `${effortLabel(effortsOf.missing)} (not offered)`, hint: 'This model does not offer it, so it runs at its default effort. Kept as you set it' }] : []),
   ]
-  const inFlight = signingIn && login && login.state !== 'cancelled'
+  const inFlight = signingIn && login && (login.state !== 'cancelled' || signIn)
+  // After one renewal, the next account that needs it.
+  const after = news.find((n) => n.id !== account.id)
+  const next = after ? { name: accounts.find((a) => a.id === after.id)?.name || 'the next account', go: () => setModal({ kind: 'account', id: after.id, signIn: true }) } : undefined
+  const endsAt = status?.state === 'ready' ? status.endsAt : undefined
 
   return (
     <Modal open onClose={close} title={account.name} bare width={480}>
@@ -617,7 +644,7 @@ export function AccountSheet() {
 
         {inFlight ? (
           <div className="border-t border-line">
-            <SignInPanel account={account} onDone={() => setSigningIn(false)} />
+            <SignInPanel account={account} next={next} onDone={() => (signIn ? setModal({ kind: 'account', id: account.id }) : setSigningIn(false))} />
           </div>
         ) : (
           <div className="space-y-6 pr-3.5 pb-6 pl-6">
@@ -625,7 +652,7 @@ export function AccountSheet() {
               <div className="flex items-center gap-3 rounded-[12px] bg-warn-soft px-3.5 py-3 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_30%,transparent)]">
                 <div className="min-w-0 flex-1 text-[13px]">
                   <div className="font-medium">This account is signed out</div>
-                  <div className="text-[12px] text-ink-2">{account.provider === 'grok' && fetchesGrok ? GROK_DOWNLOAD : 'Sign in to put it back on the team.'}</div>
+                  <div className="text-[12px] text-ink-2">{account.provider === 'grok' && fetchesGrok ? GROK_DOWNLOAD : status?.endedAt ? 'Its sign-in ended. What waits for it goes on after you sign in again.' : 'Sign in to put it back on the team.'}</div>
                 </div>
                 <Button
                   variant="primary"
@@ -700,6 +727,19 @@ export function AccountSheet() {
             {status?.state === 'ready' && account.provider === 'gemini' && (
               <Section title="Allowance">
                 <GeminiAllowance key={account.id} account={account} usage={usage} />
+              </Section>
+            )}
+
+            {endsAt !== undefined && (
+              <Section title="Sign-in">
+                <div className="flex items-center gap-3 rounded-[12px] px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--line)]" data-sign-in-ends>
+                  <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-2">
+                    {endsAt ? endWords(endsAt, Date.now()) : 'Claude gives no end date for this sign-in.'} Using it does not extend it. Renewing starts a new one.
+                  </p>
+                  <Button size="sm" variant={endsAt && news.some((n) => n.id === account.id) ? 'primary' : 'secondary'} onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
+                    <LogIn className="size-3.5" /> Renew
+                  </Button>
+                </div>
               </Section>
             )}
 

@@ -360,7 +360,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
 const STATUS: Record<Task['status'], string> = { queued: 'Queued', running: 'Working', done: 'Done', failed: 'Failed', cancelled: 'Stopped', interrupted: 'Cut short' }
 
 /** "Waits for t1 and t2" while a task is lined up behind others. */
-export const waitingLabel = (t: { waitingOn?: string[]; waitingFor?: string; holding?: boolean; status?: string; parkedUntil?: number; stopped?: Task['stopped']; nearLimit?: Task['nearLimit'] } | undefined): string =>
+export const waitingLabel = (t: { waitingOn?: string[]; waitingFor?: string; holding?: boolean; status?: string; parkedUntil?: number; signIn?: string; stopped?: Task['stopped']; nearLimit?: Task['nearLimit'] } | undefined): string =>
   t?.status === 'failed' && t.stopped
     ? t.stopped === 'limit' ? 'Stopped at its limit' : 'Stopped, going in circles'
     : t?.waitingOn?.length
@@ -368,6 +368,8 @@ export const waitingLabel = (t: { waitingOn?: string[]; waitingFor?: string; hol
       `Waits for ${t.waitingFor || (t.waitingOn.length === 1 ? 'another task' : `${t.waitingOn.length} other tasks`)}`
     : t?.parkedUntil && t.status === 'queued'
       ? `Waits for allowance · ${new Date(t.parkedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : t?.signIn && t.status === 'queued'
+      ? 'Waits for a sign-in'
       : t?.holding && t.status === 'running'
         ? 'Waiting on its agents'
         : t?.nearLimit && t.status === 'running'

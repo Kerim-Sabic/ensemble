@@ -29,7 +29,7 @@ export interface AutoHost {
   lead(chat: Chat): Account | null
   account(id: string): Account | undefined
   /** Why this agent cannot take a turn right now (and when it can again, if known), or null when it can. */
-  unavailable(account: Account): { why: string; until?: number } | null
+  unavailable(account: Account): { why: string; until?: number; /** Its sign-in ended by itself: it is back once somebody signs in. */ signIn?: boolean } | null
   session(chat: Chat, account: Account): AgentSession
   /** How many tasks this agent handed out are still under way. */
   out(chat: Chat, account: Account): number
@@ -74,6 +74,8 @@ type Due = { ev: TurnEnd; leadId: string }
 const MIN = 60_000
 /** A self-paced loop that was not told when to run next. */
 const OWN_PACE = 10 * MIN
+/** How often a loop looks whether its agent is signed in again. */
+const SIGN_IN_LOOK = 5 * MIN
 const MAX_LOOPS = 8
 const MAX_LOG = 60
 const JUDGE_WAIT = 90_000
@@ -158,7 +160,7 @@ export class Autopilot {
   /** Goals resumed while the lead was busy: the lead is sent back to them once free. */
   private wake = new Set<string>()
   /** Why each goal in `wake` is being sent to its lead, when it is not the user's resume. */
-  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill' | 'moved'>()
+  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill' | 'moved' | 'sign-in'>()
   /** Chats in which a reply is being cut short because its message goes to another chat: that is not the person stopping the goal. */
   readonly sparing = new Set<string>()
   /** Since when a goal's check has waited only for teammates mid-reply without a task, by goal id. */
@@ -452,7 +454,7 @@ Carry on from where things stand: do the work, check it, and end with what is no
       return true
     }
     if (ev.status === 'error') {
-      if (ev.reason === 'limit') {
+      if (ev.reason === 'limit' || ev.signedOut) {
         // With automatic handover on, the app is about to give the chat a lead that has allowance:
         // the goal goes on with them. If nobody takes over, the timer pauses it (see tick).
         if (this.host.settings().handover) {
@@ -507,19 +509,21 @@ Carry on from where things stand: do the work, check it, and end with what is no
 
   /** The lead is out of allowance and nobody takes over: the goal waits, and carries on by itself when it is back. */
   private pauseForRefill(chat: Chat, goal: Goal, lead: Account): void {
-    const until = this.host.unavailable(lead)?.until
+    const un = this.host.unavailable(lead)
+    const until = un?.until
     const when = until ? ` (about ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : ''
-    const note = `${lead.name} ran out of allowance. The goal carries on by itself when it is back${when}, or let another teammate lead.`
+    const note = un?.signIn ? `${lead.name} is signed out. The goal carries on by itself after you sign in again, or let another teammate lead.`
+      : `${lead.name} ran out of allowance. The goal carries on by itself when it is back${when}, or let another teammate lead.`
     this.pauseGoal(chat, goal, lead, note)
     this.refill.add(goal.id)
     this.limited.set(goal.id, Date.now())
-    goal.waiting = 'allowance'
+    goal.waiting = un?.signIn ? 'sign-in' : 'allowance'
     this.host.changed(chat)
     this.host.tell('Goal paused', note, chat, lead.id)
   }
 
   /** Puts a goal that was waiting (for allowance, or for a lead) back in play, and has its lead sent to it once free. */
-  private revive(chat: Chat, goal: Goal, lead: Account, title: string, why: 'lead' | 'retry' | 'refill'): void {
+  private revive(chat: Chat, goal: Goal, lead: Account, title: string, why: 'lead' | 'retry' | 'refill' | 'sign-in'): void {
     this.refill.delete(goal.id)
     this.limited.delete(goal.id)
     goal.status = 'active'
@@ -942,6 +946,8 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}${requi
           ? `Your last reply stopped with a problem before it finished${retry ? ` (${retry})` : ''}. Nothing is lost. The goal is not met yet.`
           : why === 'moved'
             ? 'The message you were on has been moved to another chat, so leave that. This chat’s goal is still in play and not met yet.'
+          : why === 'sign-in'
+            ? 'Your account was signed out and is signed in again, so the goal is going again. It is not met yet.'
           : why === 'refill'
             ? 'The usage allowance is back, so the goal is going again. It is not met yet.'
             : 'The user set the goal going again. It is not met yet.'
@@ -1035,8 +1041,9 @@ ${lines.join(' ')}
     }
     const un = this.host.unavailable(to)
     if (un) {
-      if (un.until) {
-        loop.nextAt = un.until + MIN
+      if (un.until || un.signIn) {
+        // A sign-in that ended is looked for again every few minutes, and the run it holds up is then made.
+        loop.nextAt = un.until ? un.until + MIN : Date.now() + SIGN_IN_LOOK
         loop.last = un.why
         this.host.changed(chat)
       } else this.pauseLoop(chat, loop, un.why, true)
@@ -1084,6 +1091,9 @@ ${lines.join(' ')}
       if (ev.reason === 'limit' && un?.until) {
         loop.last = un.why
         next(un.until + MIN)
+      } else if (ev.signedOut && un?.signIn) {
+        loop.last = un.why
+        next(now + SIGN_IN_LOOK)
       } else if (ev.reason === 'limit' || ev.reason === 'auth' || fails >= 2) {
         this.pauseLoop(chat, loop, ev.reason === 'limit' ? `${to?.name || 'The agent'} ran out of allowance.` : ev.reason === 'auth' ? `${to?.name || 'The agent'} is signed out.` : `Two runs in a row failed: ${oneLine(ev.error || 'the reply stopped', 160)}`, true)
         return
@@ -1267,7 +1277,7 @@ ${lines.join(' ')}
       if (goal?.status === 'paused' && this.refill.has(goal.id)) {
         const lead = this.host.lead(chat)
         const since = this.limited.get(goal.id) || now
-        if (lead && !this.host.unavailable(lead) && this.free(chat, lead) && now - since > this.wait(2 * MIN)) this.revive(chat, goal, lead, 'Goal going again: the allowance is back', 'refill')
+        if (lead && !this.host.unavailable(lead) && this.free(chat, lead) && now - since > this.wait(2 * MIN)) goal.waiting === 'sign-in' ? this.revive(chat, goal, lead, `Goal going again: ${lead.name} is signed in`, 'sign-in') : this.revive(chat, goal, lead, 'Goal going again: the allowance is back', 'refill')
       }
       if (goal?.status === 'active' && !goal.checking) {
         const lead = this.host.lead(chat)

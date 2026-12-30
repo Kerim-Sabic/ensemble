@@ -14,6 +14,7 @@ import {
   ACCENTS,
   PROVIDER_NAMES,
   type Account,
+  type AccountStatus,
   type AgentState,
   type Attachment,
   type Bootstrap,
@@ -23,6 +24,7 @@ import {
   type ChangedFile,
   type Chat,
   type ChatSnapshot,
+  type Cover,
   type Folder,
   type GoalAction,
   type GoalInput,
@@ -701,6 +703,7 @@ export class Hub implements SessionHost {
         this.emit(ev)
         // Every change in an account's usage is a chance to move work on before it fails.
         if (ev.type === 'account-usage') this.failover?.observe(ev.usage.accountId)
+        else if (ev.type === 'account-status') this.signInMoved(ev.status)
       },
       claudePath: () => this.settings.claudePath,
       leadId: () => this.settings?.leadId ?? null,
@@ -962,7 +965,8 @@ export class Hub implements SessionHost {
       settings: () => this.settings,
       chats: () => this.chats.values(),
       lead: (chat) => this.lead(chat),
-      supply: (id) => this.accounts.supply(id),
+      // A sign-in that ended by itself stops the account as surely as an empty allowance does. One the person ended moves nothing by itself.
+      supply: (id) => (this.accounts.signedOut(id) && this.accounts.statuses.get(id)?.endedAt ? { state: 'out', until: null } : this.accounts.supply(id)),
       recheck: (id) => this.accounts.recheck(id),
       busy: (chat, a) => !!this.sessions.get(`${chat.id}:${a.id}`)?.busy,
       underWay: (chat, a) => {
@@ -1100,6 +1104,8 @@ export class Hub implements SessionHost {
         if (!u || Date.now() - u.updatedAt > 4 * 60 * 1000) void this.accounts.refresh(a.id)
         else if (!this.host.demo && a.enabled) void this.accounts.refreshModels(a.id)
       }
+      // What waits for a sign-in goes to anyone who has become free meanwhile.
+      this.goOnSignedIn()
       // Windows refill with nothing reported: look at every account again.
       this.failover.sweep(this.accounts.accounts.map((a) => a.id))
     }, 5 * 60 * 1000)
@@ -2607,6 +2613,8 @@ export class Hub implements SessionHost {
 
   /** Counted like any reply: in the chat, and in the usage page's records. */
   private sideUsed(chat: Chat, lead: Account, ev: TurnEnd, model: string | undefined, copy: boolean): void {
+    // A refused question on the side says as much about the sign-in as a refused reply.
+    if (ev.status === 'error' && ev.reason === 'auth') void this.accounts.lookAgain(lead.id, ev.error)
     const base = this.accounts.baseId(lead.id)
     if (ev.usage) {
       // A copy's running cost starts at what the original had cost, which is not known here: its tokens are priced instead.
@@ -3445,7 +3453,7 @@ export class Hub implements SessionHost {
     void pending
     // The lead ran dry, whatever it was doing: offer the teammate best placed to take over. Once per dry spell.
     // With handover on, there is nothing to offer: it happens by itself.
-    if (ev.reason !== 'limit' || this.settings.handover || this.lead(session.chat)?.id !== session.account.id) return undefined
+    if ((ev.reason !== 'limit' && !ev.signedOut) || this.settings.handover || this.lead(session.chat)?.id !== session.account.id) return undefined
     if (this.dryOffer.get(session.chat.id) === session.account.id) return undefined
     const next = this.successor(session.chat, session.account)
     if (next) this.dryOffer.set(session.chat.id, session.account.id)
@@ -3488,7 +3496,8 @@ export class Hub implements SessionHost {
    * old lead and anything queued behind its last reply goes to the new one, which is caught up on
    * the chat first. The chat shows one line for it.
    */
-  private handOverDry(chat: Chat, from: Account, to: Account, why: 'out' | 'low', until: number | null): void {
+  private handOverDry(chat: Chat, from: Account, to: Account, dry: 'out' | 'low', until: number | null): void {
+    const why = this.accounts.signedOut(from.id) ? 'signed-out' : dry
     const old = this.sessions.get(`${chat.id}:${from.id}`)
     // Messages lined up behind the old lead's last reply would run on an account with nothing left.
     const queued = old?.drain() || []
@@ -3523,6 +3532,10 @@ export class Hub implements SessionHost {
 
   /** Everyone is out of usage: one line in the chat, saying when the work goes on by itself. */
   private allOut(chat: Chat, lead: Account): void {
+    if (this.accounts.signedOut(lead.id)) {
+      this.session(chat, lead).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: `${lead.name} is signed out, and nobody else can take over right now. The work waits and goes on by itself after you sign ${lead.name} in again under Accounts.` })
+      return
+    }
     let first: { at: number; who: Account } | null = null
     for (const a of this.accounts.accounts) {
       if (!a.enabled || !this.accounts.isReady(a.id)) continue
@@ -3829,7 +3842,14 @@ export class Hub implements SessionHost {
    * says so in a sentence, and the failure is not shown as one.
    */
   retryNote(session: AgentSession, pending: Pending, ev: TurnEnd): string | null {
-    if (ev.reason !== 'limit' || !this.chats.has(session.chat.id) || this.quiet.has(session.chat.id)) return null
+    if ((ev.reason !== 'limit' && !ev.signedOut) || !this.chats.has(session.chat.id) || this.quiet.has(session.chat.id)) return null
+    if (ev.signedOut) {
+      // The work moves on or waits: the chat says which. Only a lead without handover has something to choose.
+      const a = session.account
+      if (this.lead(session.chat)?.id === a.id) return this.settings.handover ? '' : null
+      if (pending.taskId) return `${a.name} is signed out, so this stopped here.`
+      return pending.kind === 'user' || pending.kind === 'team' ? `${a.name} is signed out. This waits and goes on by itself after you sign in again under Accounts.` : null
+    }
     const next = this.stepDown(session, pending)
     if (!next) {
       // The work moves on by itself (a new lead, a task moved, an agent moved): that is what the
@@ -4757,9 +4777,9 @@ ${task.brief}`.slice(0, 3000)
   // ----- goals and loops -----
 
   /** Why an agent cannot take a turn right now, and when it can again if that is known. */
-  private unavailable(a: Account): { why: string; until?: number } | null {
+  private unavailable(a: Account): { why: string; until?: number; signIn?: boolean } | null {
     if (!a.spawned && !a.enabled) return { why: `${a.name} is switched off.` }
-    if (this.accounts.statuses.get(a.id)?.state === 'signed-out') return { why: `${a.name} is signed out.` }
+    if (this.accounts.statuses.get(a.id)?.state === 'signed-out') return { why: `${a.name} is signed out.`, ...(this.accounts.signedOut(a.id) && this.accounts.statuses.get(a.id)?.endedAt ? { signIn: true } : {}) }
     const until = this.accounts.limitedUntil(a.id)
     return until ? { why: `Waiting for ${a.name}'s allowance to refill`, until } : null
   }
@@ -6129,6 +6149,13 @@ ${task.brief}`.slice(0, 3000)
       this.holdHandoff(task,'The approved worker or checkout is unavailable. No substitute was started.')
       return
     }
+    // Nothing can run on an account that is signed out: someone else takes it, or it waits for the sign-in.
+    if (!task.parallel && this.accounts.signedOut(to.id)) {
+      if (!this.moveTask(task, to)) this.awaitSignIn(task, to)
+      return
+    }
+    this.signInTasks.delete(`${chat.id}:${task.id}`)
+    task.signIn = undefined
     // A coding task in a repository first gets a worktree of its own, then starts (src/main/worktrees.ts).
     if (this.wantsWorktree(chat, task)) {
       void this.prepareWorktree(chat, task, note)
@@ -6974,8 +7001,8 @@ ${task.brief}`.slice(0, 3000)
     const mayRetry = !ev.noReplay
     const died = mayRetry && ev.status === 'error' && ev.reason === 'other' && DIED.test(ev.error || '') && this.chats.has(chat.id) && !this.quiet.has(chat.id)
     if (assignment?.handoff && (assignment.status === 'running' || assignment.status === 'queued') &&
-      (died || ev.reason === 'limit' || !!pending.stepTo || (!mayRetry && ev.status === 'error'))) {
-      this.holdHandoff(assignment, !mayRetry ? 'The reply ended without confirmation. Check what was done before retrying.' : died ? 'The worker process stopped before confirming the result.' : 'The worker reached its allowance limit before confirming the result.')
+      (died || ev.reason === 'limit' || ev.signedOut || !!pending.stepTo || (!mayRetry && ev.status === 'error'))) {
+      this.holdHandoff(assignment, !mayRetry ? 'The reply ended without confirmation. Check what was done before retrying.' : died ? 'The worker process stopped before confirming the result.' : ev.signedOut ? 'The worker’s account was signed out before confirming the result.' : 'The worker reached its allowance limit before confirming the result.')
       pending.onDone?.(ev)
       return
     }
@@ -7040,8 +7067,11 @@ ${task.brief}`.slice(0, 3000)
     }
     // The lead's reply ended on the limit with nothing to hold (it was answering a question): it still hands over.
     else if (mayRetry && ev.status === 'error' && ev.reason === 'limit' && this.settings.handover && this.lead(chat)?.id === session.account.id) this.failover.considerLead(chat, { hit: true })
-    const handed = ev.reason === 'limit' && this.lead(chat)?.id !== session.account.id && chat.cover?.from === session.account.id
-    pending.onDone?.(ev)
+    // Signed out: the line behind this reply stops too. Tasks in it go to somebody else, and what it was reading stands at its
+    // front again, whole, for whoever takes over or for this account once it is signed in.
+    const again = ev.signedOut === true && this.leaveSignedOut(session, pending, mayRetry && !this.quiet.has(chat.id))
+    const handed = (ev.reason === 'limit' || ev.signedOut) && this.lead(chat)?.id !== session.account.id && chat.cover?.from === session.account.id
+    if (!again) pending.onDone?.(ev)
     if (!this.chats.has(chat.id)) return
     // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
     const goesOn = this.own.turnEnded(session, pending, ev)
@@ -7095,18 +7125,21 @@ ${task.brief}`.slice(0, 3000)
           this.setTask(task, 'cancelled', by ? `Stopped by ${by} before it finished.` : 'Stopped by the user before it finished.')
           // Whoever stopped it knows already.
           if (!by && !this.quiet.has(chat.id)) this.reportBack(task)
-        } else if (mayRetry && ev.reason === 'limit' && this.moveTask(task, session.account, pending)) {
+        } else if (mayRetry && (ev.reason === 'limit' || ev.signedOut) && this.moveTask(task, session.account, pending)) {
           // Someone with allowance left has picked it up; the assigner need not be woken.
         } else if (mayRetry && !task.handoff && ev.reason === 'other' && (task.modelWhy || task.model) && !task.escalated && this.escalate(task, session)) {
           // The cheaper model the app or the lead picked could not finish it: one more go, a step up.
         } else if (mayRetry && ev.reason === 'limit' && this.park(task, session.account)) {
           // It waits for the allowance to refill and starts by itself.
+        } else if (mayRetry && ev.signedOut && !task.handoff) {
+          // Nobody else can take it: it waits for the sign-in and goes on by itself.
+          this.awaitSignIn(task, session.account)
         } else {
           const why = !mayRetry ? 'Delivery uncertain. Check what was done before retrying.' :
             ev.reason === 'limit'
               ? `${session.account.name} ran out of usage allowance before finishing, and nobody else was free to take it. Give this to another teammate later or do it yourself.${task.needs?.length ? ` ${stayedWords(task.needs)}` : ''}`
               : ev.reason === 'auth'
-                ? `${session.account.name} is signed out and could not run this.`
+                ? ev.signedOut === false ? `${session.account.name}’s sign-in was refused, though the account could not be confirmed as signed out. Try again, or give this to another teammate.` : `${session.account.name} is signed out and could not run this.`
                 : ev.error || 'The task ended with an error.'
           this.setTask(task, 'failed', ev.resultText.trim() ? `${why}\n\nPartial output:\n${ev.resultText.trim()}` : why)
           this.reportBack(task)
@@ -7134,7 +7167,7 @@ ${task.brief}`.slice(0, 3000)
     this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
     if (pending.kind !== 'ask') this.pace.turnEnd(chat, session.account.id, ev.status, goesOn)
     const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
-    if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
+    if (worthTelling && !ev.signedOut && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(
         ev.status === 'done' ? `${session.account.name} finished` : `${session.account.name} stopped with a problem`,
         truncate((ev.resultText || ev.error || chat.title).replace(/\s+/g, ' '), 160),
@@ -7238,6 +7271,109 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
+  // ----- a sign-in that ended (accounts.ts, lookAgain) -----
+
+  /** Accounts that are signed out, as last seen: going out and coming back are each acted on once. */
+  private outNow = new Set<string>()
+  /** Tasks that wait for a sign-in, and agents whose line stands still for one. */
+  private signInTasks = new Set<string>()
+  private signInLines = new Set<string>()
+
+  lookAtSignIn(session: AgentSession, ev: TurnEnd): Promise<boolean> | undefined {
+    const p = session.account.provider
+    return p === 'claude' || p === 'chatgpt' ? this.accounts.lookAgain(session.account.id, ev.error) : undefined
+  }
+
+  private signInMoved(s: AccountStatus): void {
+    const id = s.accountId
+    if (s.state === 'signed-out' && this.accounts.signedOut(id)) {
+      if (this.outNow.has(id)) return
+      this.outNow.add(id)
+      this.failover?.observe(id)
+      // With the window in front, the sidebar says it. Otherwise only work that this holds up is worth a call.
+      const held = s.endedAt && this.settings.notifications && !this.host.isFocused() ? [...this.sessions.values()].find((x) => this.accounts.baseId(x.account.id) === id && (x.busy || x.state.queued > 0)) : undefined
+      if (held) this.host.notify(`${this.accounts.get(id)?.name || 'An account'} is signed out`, 'Its sign-in ended. Sign in again under Accounts.', { chatId: held.chat.id, accountId: held.account.id })
+    } else if (s.state === 'ready' && this.outNow.delete(id)) {
+      // Programs still open were started with the sign-in that ended.
+      for (const x of this.sessions.values()) if (this.accounts.baseId(x.account.id) === id) x.recycle()
+      this.failover?.observe(id)
+      this.goOnSignedIn()
+    }
+  }
+
+  /** Looks again at everything that waits for a sign-in: what can go on now does, the rest stays as it is and says nothing new. */
+  private goOnSignedIn(): void {
+    for (const key of [...this.signInTasks]) {
+      const [chatId, taskId] = [key.slice(0, key.lastIndexOf(':')), key.slice(key.lastIndexOf(':') + 1)]
+      const t = this.chats.has(chatId) ? this.findTask(chatId, taskId) : undefined
+      if (t?.status === 'queued' && t.signIn) this.begin(t, t.startedAt ? 'the account this was on was signed out while it was under way. Some of it may already be done: check what exists before redoing anything.' : undefined)
+      else this.signInTasks.delete(key)
+    }
+    for (const key of [...this.signInLines]) {
+      this.signInLines.delete(key)
+      this.sessions.get(key)?.goOn()
+    }
+  }
+
+  /** Whether an agent's line stands still because its account is signed out. An agent started in a chat moves to another account first, if it can. */
+  holdsLine(session: AgentSession): boolean {
+    const a = session.account
+    if (!this.accounts.signedOut(a.id)) return false
+    const moved = a.spawned && this.settings.handover ? this.rehome(session.chat, a) : null
+    if (moved) {
+      session.foreword(`<recovery>\n${this.movedNote(moved)}\n</recovery>`)
+      return false
+    }
+    this.signInLines.add(session.key)
+    // For a lead there is somebody who can take over, or the chat is told once that nobody can. Not in the middle of what brought this about.
+    if (this.lead(session.chat)?.id === a.id) queueMicrotask(() => {
+      if (this.chats.has(session.chat.id) && this.accounts.signedOut(a.id) && this.lead(session.chat)?.id === a.id) this.failover.considerLead(session.chat, { hit: true, need: true })
+    })
+    return true
+  }
+
+  /**
+   * The reply ended because the account is signed out. Tasks lined up behind it move on. `keep`: what it was reading (a message,
+   * reports) goes back to the front of the line with everything that came with it. True when it did.
+   */
+  private leaveSignedOut(session: AgentSession, pending: Pending, keep: boolean): boolean {
+    const chat = session.chat
+    if (!this.chats.has(chat.id)) return false
+    const line = session.drain()
+    const tasks = line.filter((p) => p.kind === 'task' && p.taskId)
+    const back = keep && !pending.taskId && (pending.kind === 'user' || pending.kind === 'team')
+    if (back) {
+      for (const id of pending.itemIds) session.patch(id, { queued: true })
+      session.enqueue({ ...pending })
+    }
+    for (const p of line) if (!tasks.includes(p)) session.enqueue(p)
+    for (const p of tasks) for (const id of p.itemIds) session.patch(id, { queued: false })
+    // After the task this reply was on, so that they do not overtake it at whoever takes them all.
+    queueMicrotask(() => {
+      for (const p of tasks) {
+        const t = this.chats.has(chat.id) ? this.findTask(chat.id, p.taskId!) : undefined
+        if (t?.status === 'queued') this.begin(t)
+      }
+    })
+    if (this.settings.handover && this.lead(chat)?.id === session.account.id) this.failover.considerLead(chat, { hit: true })
+    return back
+  }
+
+  /** Nobody else can take this task: it waits until its owner's account is signed in again. Whoever handed it out is told once. */
+  private awaitSignIn(task: Task, to: Account): void {
+    const chat = this.chats.get(task.chatId)
+    if (!chat) return
+    const id = this.accounts.baseId(to.id)
+    const told = task.signIn === id
+    this.signInTasks.add(`${chat.id}:${task.id}`)
+    if (told && task.status === 'queued') return
+    task.signIn = id
+    task.holding = false
+    this.setTask(task, 'queued')
+    const assigner = this.accounts.get(task.from)
+    if (assigner) this.session(chat, assigner).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${this.accounts.get(id)?.name || to.name} is signed out, so "${task.title}" waits. It goes on by itself after you sign in again under Accounts.` })
+  }
+
   /**
    * Hands a task whose owner ran out of allowance to the next best teammate. With handover on, a
    * task may move up to MAX_MOVES times and to the other provider when its own has nobody, and an
@@ -7258,6 +7394,8 @@ ${task.brief}`.slice(0, 3000)
     const next = this.pick(chat, { exclude: others, provider: from.provider, fits }) || (auto && !pictures ? this.pick(chat, { exclude: others, fits }) : null)
     if (!next) return false
     const memory = this.memoryOf(chat, from, 2500)
+    const gone = this.accounts.signedOut(from.id)
+    const started = !!task.startedAt
     rememberOwner(task, from.id)
     task.moves = (task.moves || 0) + 1
     task.to = next.id
@@ -7271,9 +7409,9 @@ ${task.brief}`.slice(0, 3000)
     const owner = this.session(chat, assigner)
     const card = owner.items.find((i) => i.kind === 'delegate' && i.taskId === task.id)
     if (card) owner.patch(card.id, { to: next.id })
-    owner.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${from.name} ran out of allowance, so ${next.name} picked up "${task.title}".` })
-    if (task.review || task.afterApproval?.length || task.needs?.length || task.after?.length) {
-      const note = `${from.name} ran out of allowance. Check saved work before repeating anything.${untagged(memory)}`
+    owner.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${from.name} ${gone ? 'is signed out' : 'ran out of allowance'}, so ${next.name} picked up "${task.title}".` })
+    if (gone || task.review || task.afterApproval?.length || task.needs?.length || task.after?.length) {
+      const note = gone && !started ? undefined : `${from.name} ${gone ? 'was signed out while on this' : 'ran out of allowance'}. Check saved work before repeating anything.${untagged(memory)}`
       if (task.afterApproval?.length) this.release(task, note)
       else this.begin(task, note)
       return true
@@ -7319,7 +7457,7 @@ ${task.brief}`.slice(0, 3000)
     this.saveChats()
     this.emit({ type: 'chat', chat })
     const by = this.accounts.get(sp.by)
-    if (by && !opts.quiet) this.session(chat, by).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${agent.name} moved from ${from.name}'s account to ${to.name}'s: ${from.name} ran out of usage. It carries on with a summary of its work so far.` })
+    if (by && !opts.quiet) this.session(chat, by).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${agent.name} moved from ${from.name}'s account to ${to.name}'s: ${from.name} ${this.accounts.signedOut(from.id) ? 'is signed out' : 'ran out of usage'}. It carries on with a summary of its work so far.` })
     return { from, to, memory }
   }
 
@@ -7415,7 +7553,7 @@ ${task.brief}`.slice(0, 3000)
 
   /** What an agent that moved accounts is told before anything else on its new account. */
   private movedNote(m: { from: Account; to: Account; memory: string }, why: 'out' | 'even' = 'out'): string {
-    return `You were moved from ${m.from.name}'s account to ${m.to.name}'s ${why === 'even' ? "so that the team's accounts share the work evenly" : `because ${m.from.name} ran out of usage`}. Your earlier conversation stayed behind, so this is a fresh one. Files you wrote are still on disk: look at what exists before redoing anything.${untagged(m.memory) || '\n\n(No record of earlier work in this chat.)'}`
+    return `You were moved from ${m.from.name}'s account to ${m.to.name}'s ${why === 'even' ? "so that the team's accounts share the work evenly" : `because ${m.from.name} ${this.accounts.signedOut(m.from.id) ? 'is signed out' : 'ran out of usage'}`}. Your earlier conversation stayed behind, so this is a fresh one. Files you wrote are still on disk: look at what exists before redoing anything.${untagged(m.memory) || '\n\n(No record of earlier work in this chat.)'}`
   }
 
   /** A started agent's task, after its account ran out partway: the agent moves to an account with room and starts the task again there. */
@@ -8573,7 +8711,7 @@ ${task.brief}`.slice(0, 3000)
    * A goal under way then carries on with the new lead, loops move with it, and the chat gets one
    * handover line instead of the usual notes.
    */
-  async setChatLead(id: string, accountId: string, retry = false, auto?: { why: 'out' | 'low'; until: number | null }): Promise<Chat> {
+  async setChatLead(id: string, accountId: string, retry = false, auto?: { why: Cover['why']; until: number | null }): Promise<Chat> {
     const chat = this.need(id)
     const next = this.accounts.get(accountId)
     if (!next || !next.enabled) throw new Error('That teammate is not on the team.')

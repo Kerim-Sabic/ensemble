@@ -78,7 +78,8 @@ export type Modal =
   | { kind: 'settings' }
   | { kind: 'browser-setup' }
   | { kind: 'add-account' }
-  | { kind: 'account'; id: string }
+  /** signIn: begin its sign-in at once (the button of the notice about it). */
+  | { kind: 'account'; id: string; signIn?: boolean }
   | { kind: 'palette' }
   | { kind: 'history'; chatId: string }
   | { kind: 'undo'; chatId: string; reqId: string }

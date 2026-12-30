@@ -474,6 +474,7 @@ const TaskLine = memo(function TaskLine({ task, fresh }: { task: Task; fresh?: b
         ) : dependency && (
           <span className="block text-[11.5px] text-ink-3">After {dependency}</span>
         )}
+        {task.status === 'queued' && task.signIn && <span className="block text-[11.5px] text-ink-3">After a sign-in</span>}
       </span>
       {awaitsReview(task) && <span className="shrink-0 rounded-[6px] bg-hover px-1.5 py-px text-[10.5px] font-medium text-ink-2">Review</span>}
       {fresh && (

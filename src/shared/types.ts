@@ -107,6 +107,13 @@ export interface AccountStatus {
   error?: string
   models?: ModelOption[]
   commands?: CommandInfo[]
+  /**
+   * The latest moment this sign-in ends (epoch ms; src/shared/signin.ts). null: it can be renewed, but Claude Code names no
+   * date. Absent: this program, or this kind of sign-in, says nothing about it.
+   */
+  endsAt?: number | null
+  /** Signed out without the person asking for it: when the app found out. Kept until it is signed in again. */
+  endedAt?: number
   checkedAt: number
 }
 
@@ -187,7 +194,8 @@ export interface Cover {
   from: string
   to: string
   at: number
-  why: 'out' | 'low'
+  /** 'signed-out': its sign-in ended. */
+  why: 'out' | 'low' | 'signed-out'
   /** When the old lead's allowance refills, when known. */
   until: number | null
   /** The old lead has allowance again: the handover row offers to hand back. */
@@ -225,6 +233,8 @@ export interface Settings {
   launchSound?: boolean
   /** The Team list in the sidebar is folded to one row of lights. */
   teamCollapsed?: boolean
+  /** The end of a sign-in the person already put off, by account (src/shared/signin.ts). */
+  signInLater?: Record<string, number>
   /** Offer a likely next message after each reply. */
   suggestions: boolean
   /** The activity panel beside the chat. */
@@ -511,7 +521,7 @@ export interface Goal {
    * still has under way), 'retry' (a reply failed and is tried again shortly). On a paused goal,
    * 'allowance': it carries on by itself when the lead's usage allowance is back.
    */
-  waiting?: 'team' | 'retry' | 'allowance' | null
+  waiting?: 'team' | 'retry' | 'allowance' | 'sign-in' | null
   /**
    * The way of working the goal was set in, when it was Ultra or Go crazy: every round runs that
    * way (its note, its cap and depth) until the goal ends.
@@ -793,7 +803,7 @@ export type Item =
       /** A one-click way out of the problem the notice describes. */
       action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[]; left?: boolean }
       /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
-      handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
+      handover?: { from: string; to: string; why: Cover['why']; until: number | null }
       /**
        * A native video review's checkpoint: per clip, what came back of pictures and sound, as bounded numbers
        * (src/shared/review-progress.ts). `text` keeps the 7.0.8 wording for older readers. Read only through
@@ -1012,6 +1022,8 @@ export interface Task {
   escalated?: boolean
   /** Nobody had allowance left: it starts by itself at this time. */
   parkedUntil?: number
+  /** Its owner is signed out and nobody else could take it: it goes on by itself once that account (its id) is signed in again. */
+  signIn?: string
   /** What whoever handed it out thought of the model for this job. */
   rated?: 'enough' | 'too_weak' | 'more_than_needed'
   /**
@@ -1161,6 +1173,8 @@ export interface LoginProgress {
   /** A code to confirm on the page that opened (Grok). */
   code?: string
   message?: string
+  /** It worked, but with another email than this account had. */
+  other?: { was: string; now: string }
 }
 
 export interface ChatSnapshot {
