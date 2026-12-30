@@ -34,6 +34,7 @@ import { within } from './providers/grok-files'
 import { realPath } from './guard'
 import { findClaude, findCodex } from './locate'
 import { claudePays } from '@shared/billing'
+import { ENDS_EARLY_MS, endOf, saysEnded } from '@shared/signin'
 import { NEW_USER } from './setup'
 
 interface ClaudeAuthStatus {
@@ -43,7 +44,27 @@ interface ClaudeAuthStatus {
   subscriptionType?: string | null
   apiProvider?: string | null
   apiKeySource?: string | null
+  authMethod?: string | null
+  /** From Claude Code 2.1.318: the latest the stored sign-in ends (ISO date), or null when it is not known. */
+  loginExpiresAt?: string | null
 }
+
+/** What is kept about a sign-in between starts, so that one that ends while the app is closed is still noticed. No secrets. */
+interface KeptSignIn {
+  email?: string
+  endsAt?: number | null
+  /** Signed out without the person asking for it: when that was found out. */
+  endedAt?: number
+  /** It was refused although Claude Code still called it signed in. It counts as out until this end date changes. */
+  refused?: number
+}
+
+/**
+ * The end date as the app keeps it. Only a claude.ai sign-in has one, and only programs that name the field replace a
+ * sign-in once the new one is there (older ones removed the old one first): without it, nothing is said and none is renewed early.
+ */
+const endsAt = (auth: ClaudeAuthStatus): number | null | undefined =>
+  auth.loginExpiresAt === undefined || (auth.authMethod && auth.authMethod !== 'claude.ai') || auth.apiKeySource ? undefined : endOf(auth.loginExpiresAt)
 
 const PLAN_LABEL: Record<string, string> = {
   team: 'Team',
@@ -188,6 +209,14 @@ export class AccountManager {
   statuses = new ByAccount<AccountStatus>(this.baseId)
   usage = new ByAccount<AccountUsage>(this.baseId)
   private logins = new Map<string, ChildProcess>()
+  private demoLogins = new Map<string, NodeJS.Timeout>()
+  private kept: Record<string, KeptSignIn>
+  /** Looks at a refused sign-in under way, so that several replies refused together ask once. */
+  private looks = new Map<string, Promise<boolean>>()
+  /** How often each account was found signed out: a check that began before that says nothing about after it. */
+  private outs = new Map<string, number>()
+  /** Accounts the person is signing out right now. */
+  private leaving = new Set<string>()
   private file: string
   private usageFile: string
   /** Grok accounts are kept in a file of their own: a copy of the app from before Grok would take them for ChatGPT. */
@@ -206,9 +235,11 @@ export class AccountManager {
   private googleSaid?: { id: string; at: number; answer: Promise<GeminiAllowance> }
 
   constructor(private host: AccountHost, private google: GoogleTools = { find: findGemini, probe: probeGemini, account: googleAccount, download: downloadGemini, usage: askGeminiUsage },
-    private grok: GrokTools = { find: findGrok, probe: probeGrok, login: grokLogin, logout: grokLogout, download: downloadGrok }) {
+    private grok: GrokTools = { find: findGrok, probe: probeGrok, login: grokLogin, logout: grokLogout, download: downloadGrok },
+    private readClaude: typeof probeClaude = probeClaude) {
     this.file = path.join(host.dataDir, 'accounts.json')
     this.usageFile = path.join(host.dataDir, 'usage.json')
+    this.kept = readJson<Record<string, KeptSignIn>>(path.join(host.dataDir, 'sign-ins.json'), {})
     this.grokFile = path.join(host.dataDir, 'grok-accounts.json')
     this.accounts = readJson<Account[]>(this.file, [])
     for (const a of readJson<Account[]>(this.grokFile, [])) {
@@ -297,6 +328,12 @@ export class AccountManager {
   isReady(id: string): boolean {
     const a = this.get(id)
     return !!a && a.enabled && !a.spawned?.gone && this.statuses.get(id)?.state === 'ready'
+  }
+
+  /** A Claude or ChatGPT account that is known to be signed out: nothing it is given can run. */
+  signedOut(id: string): boolean {
+    const p = this.get(id)?.provider
+    return (p === 'claude' || p === 'chatgpt') && this.statuses.get(id)?.state === 'signed-out'
   }
 
   /** True while an account has run out of its current window. */
@@ -487,8 +524,63 @@ export class AccountManager {
     this.accounts = this.accounts.filter((a) => a.id !== id)
     this.statuses.delete(id)
     this.usage.delete(id)
+    this.keep(id, null)
     this.balanceRoles(false)
     this.save()
+  }
+
+  private keep(id: string, next: KeptSignIn | null): void {
+    if (this.host.demo || JSON.stringify(this.kept[id] || null) === JSON.stringify(next)) return
+    if (next) this.kept[id] = next
+    else delete this.kept[id]
+    writeJson(path.join(this.host.dataDir, 'sign-ins.json'), this.kept)
+  }
+
+  /** Found signed out. One that was signed in, and that the person did not sign out here, ended by itself: they are told. */
+  private setOut(accountId: string, refused?: number): void {
+    const was = this.kept[accountId]
+    const prev = this.statuses.get(accountId)
+    const endedAt = was?.endedAt || prev?.endedAt || (!this.leaving.has(accountId) && (was || prev?.state === 'ready') ? Date.now() : undefined)
+    if (was || endedAt) this.keep(accountId, { ...was, email: was?.email || prev?.email, endedAt, refused: refused ?? was?.refused })
+    this.outs.set(accountId, (this.outs.get(accountId) || 0) + 1)
+    this.setStatus({ accountId, state: 'signed-out', endedAt, checkedAt: Date.now() })
+  }
+
+  /**
+   * A reply was refused for its sign-in: looks at that sign-in once. True only when the account really is out, by its own
+   * program's answer. An answer that cannot be read changes nothing, and the refusal's words alone never do.
+   */
+  lookAgain(id: string, words?: string): Promise<boolean> {
+    const accountId = this.baseId(id)
+    const a = this.accounts.find((x) => x.id === accountId)
+    if (!a || (a.provider !== 'claude' && a.provider !== 'chatgpt')) return Promise.resolve(false)
+    if (this.host.demo || this.signedOut(accountId)) return Promise.resolve(this.signedOut(accountId))
+    const running = this.looks.get(accountId)
+    if (running) return running
+    const look = this.look(a, words).catch(() => false).finally(() => this.looks.delete(accountId))
+    this.looks.set(accountId, look)
+    return look
+  }
+
+  private async look(a: Account, words?: string): Promise<boolean> {
+    let refused: number | undefined
+    if (a.provider === 'claude') {
+      const auth = findClaude(this.host.claudePath()) ? await this.claudeAuth(a.configDir) : null
+      if (!auth) return false
+      if (auth.loggedIn) {
+        // Still called signed in. Past its end date the refusal is right all the same, and in the days before it when the refusal says so.
+        const end = endsAt(auth)
+        if (!end || Date.now() < (saysEnded(words) ? end - ENDS_EARLY_MS : end)) return false
+        refused = end
+      }
+    } else {
+      const exe = findCodex()
+      const said = exe ? await codexLoginStatus(exe, a.configDir) : null
+      if (!said || said.signedIn || said.unread) return false
+    }
+    if (this.disposed || this.get(a.id) !== a) return false
+    this.setOut(a.id, refused)
+    return true
   }
 
   /**
@@ -555,7 +647,7 @@ export class AccountManager {
       execFile(exe, ['auth', 'status', '--json'], { env: claudeEnv(configDir), windowsHide: true, timeout: 20000 }, (_err, stdout) => {
         try {
           const auth = JSON.parse(stdout) as ClaudeAuthStatus
-          resolve(auth && typeof auth === 'object' ? auth : null)
+          resolve(auth && typeof auth.loggedIn === 'boolean' ? auth : null)
         } catch {
           resolve(null)
         }
@@ -619,7 +711,7 @@ export class AccountManager {
     if (a.provider === 'claude') {
       const exe = findClaude(this.host.claudePath())
       if (!exe) return null
-      const probe = await probeClaude(a.configDir, this.host.dataDir, exe, true)
+      const probe = await this.readClaude(a.configDir, this.host.dataDir, exe, true)
       if (prev.email && probe.email && prev.email !== probe.email) return null
       return probe.models
     }
@@ -684,6 +776,9 @@ export class AccountManager {
       return
     }
     if (!prev) this.setStatus({ accountId: a.id, state: 'checking', checkedAt: Date.now() })
+    const outs = this.outs.get(a.id)
+    // Removed, or found signed out by a refused reply, while this check was still asking.
+    const stale = (): boolean => this.disposed || this.get(a.id) !== a || this.outs.get(a.id) !== outs
     try {
       if (a.provider === 'claude') {
         const exe = findClaude(this.host.claudePath())
@@ -698,10 +793,13 @@ export class AccountManager {
           else this.setStatus({ accountId: a.id, state: 'error', error: 'Claude Code did not answer the sign-in check in time. It is tried again shortly.', checkedAt: Date.now() })
           return
         }
-        if (!auth.loggedIn) {
-          this.setStatus({ accountId: a.id, state: 'signed-out', checkedAt: Date.now() })
-          return
-        }
+        if (stale()) return
+        const ends = endsAt(auth)
+        const kept = this.kept[a.id]
+        if (!auth.loggedIn || (kept?.refused && kept.refused === ends)) return this.setOut(a.id)
+        // Another person's sign-in: what the one before had left says nothing about it.
+        if (auth.email && kept?.email && !sameEmail(auth.email, kept.email)) this.dropUsage(a.id)
+        this.keep(a.id, { email: auth.email || kept?.email, endsAt: ends })
         // Signed in: show that right away, then fill in models and usage.
         this.setStatus({
           accountId: a.id,
@@ -712,9 +810,11 @@ export class AccountManager {
           organization: auth.orgName || prev?.organization,
           models: prev?.models,
           commands: prev?.commands,
+          endsAt: ends,
           checkedAt: Date.now(),
         })
-        const probe = await probeClaude(a.configDir, this.host.dataDir, exe)
+        const probe = await this.readClaude(a.configDir, this.host.dataDir, exe)
+        if (stale()) return
         this.setStatus({
           accountId: a.id,
           state: 'ready',
@@ -724,6 +824,7 @@ export class AccountManager {
           organization: probe.organization || auth.orgName || undefined,
           models: probe.models.length ? probe.models : prev?.email === (probe.email || auth.email) ? prev?.models : undefined,
           commands: probe.commands,
+          endsAt: ends,
           checkedAt: Date.now(),
         })
         if (probe.usage) this.setUsage(a.id, probe.usage)
@@ -740,10 +841,12 @@ export class AccountManager {
           return
         }
         const s = await codexLoginStatus(exe, a.configDir)
-        if (!s.signedIn) {
-          this.setStatus({ accountId: a.id, state: 'signed-out', checkedAt: Date.now() })
-          return
-        }
+        if (stale()) return
+        // As above: no answer leaves a working account as it was.
+        if (s.unread && prev?.state === 'ready') return this.setStatus({ ...prev, checkedAt: Date.now() })
+        if (s.unread) return this.setStatus({ accountId: a.id, state: 'signed-out', endedAt: this.kept[a.id]?.endedAt, checkedAt: Date.now() })
+        if (!s.signedIn) return this.setOut(a.id)
+        this.keep(a.id, { email: this.kept[a.id]?.email })
         // Signed in: show that right away, then fill in the plan, models and allowance.
         this.setStatus({
           accountId: a.id,
@@ -756,6 +859,11 @@ export class AccountManager {
         })
         try {
           const probe = await probeCodex(exe, a.configDir)
+          if (stale()) return
+          if (probe.email) {
+            if (this.kept[a.id]?.email && !sameEmail(probe.email, this.kept[a.id].email)) this.dropUsage(a.id)
+            this.keep(a.id, { email: probe.email })
+          }
           const choices = codexChoices(probe.models, a.configDir)
           this.setStatus({
             accountId: a.id,
@@ -773,6 +881,7 @@ export class AccountManager {
       }
     } catch (e) {
       // A failed refresh should not knock a working account offline.
+      if (stale()) return
       if (prev?.state === 'ready') this.setStatus({ ...prev, checkedAt: Date.now() })
       else this.setStatus({ accountId: a.id, state: 'error', error: (e as Error).message, checkedAt: Date.now() })
     }
@@ -1059,10 +1168,13 @@ export class AccountManager {
     this.cancelLogin(id)
     if (this.host.demo) {
       this.progress({ accountId: id, state: 'waiting', url: 'https://example.com/sign-in' })
-      setTimeout(() => {
-        this.setStatus({ accountId: id, state: 'ready', email: 'new@example.com', plan: demoPlan(a.provider), models: demoModels(a.provider), checkedAt: Date.now() })
+      const was = this.statuses.get(id)
+      const email = was?.email || DEMO_FOUND.find((c) => c.provider === a.provider && c.configDir === a.configDir)?.email || 'new@example.com'
+      this.demoLogins.set(id, setTimeout(() => {
+        this.demoLogins.delete(id)
+        this.setStatus({ accountId: id, state: 'ready', email, plan: was?.plan || demoPlan(a.provider), models: demoModels(a.provider), endsAt: a.provider === 'claude' ? Date.now() + 90 * 86400e3 : undefined, checkedAt: Date.now() })
         this.progress({ accountId: id, state: 'success' })
-      }, 6000)
+      }, 6000))
       return
     }
     if (a.provider === 'grok') {
@@ -1078,6 +1190,8 @@ export class AccountManager {
     }
     if (a.configDir) fs.mkdirSync(a.configDir, { recursive: true })
     this.progress({ accountId: id, state: 'starting' })
+    const before = this.kept[id]?.email || this.statuses.get(id)?.email
+    const had = this.statuses.get(id)
     const child = spawn(exe, isClaude ? ['auth', 'login'] : ['login'], {
       env: isClaude ? claudeEnv(a.configDir) : codexEnv(a.configDir),
       windowsHide: true,
@@ -1101,12 +1215,16 @@ export class AccountManager {
     child.on('exit', (code) => {
       if (this.logins.get(id) !== child) return
       this.logins.delete(id)
-      void this.refresh(id).then(() => {
-        const ok = this.statuses.get(id)?.state === 'ready'
+      // A finished sign-in is a new one, whatever was refused before it. A check that began earlier saw the old one.
+      if (code === 0 && this.kept[id]?.refused) this.keep(id, { ...this.kept[id], refused: undefined })
+      void Promise.resolve(this.probing.get(id)).then(() => this.refresh(id)).then(() => {
+        const now = this.statuses.get(id)
+        // An account that was signed in before is still signed in when its renewal fails: that is no success.
+        const ok = now?.state === 'ready' && (code === 0 || had?.state !== 'ready' || had.endsAt !== now.endsAt)
         this.progress(
           ok
-            ? { accountId: id, state: 'success' }
-            : { accountId: id, state: 'failed', message: code === 0 ? 'Sign-in did not complete.' : lastLine(tail) || 'Sign-in was not completed.' },
+            ? { accountId: id, state: 'success', ...(before && now.email && !sameEmail(before, now.email) ? { other: { was: before, now: now.email } } : {}) }
+            : { accountId: id, state: 'failed', message: now?.state === 'ready' ? 'The sign-in was not renewed. The one you have still works.' : code === 0 ? 'Sign-in did not complete.' : lastLine(tail) || 'Sign-in was not completed.' },
         )
       })
     })
@@ -1142,6 +1260,12 @@ export class AccountManager {
       grok.abort.abort()
       // Cancelling a second sign-in signs nobody out.
       this.setStatus(grok.prev?.state === 'ready' ? { ...grok.prev, checkedAt: Date.now() } : { accountId: id, state: 'signed-out', checkedAt: Date.now() })
+      this.progress({ accountId: id, state: 'cancelled' })
+      return
+    }
+    if (this.demoLogins.has(id)) {
+      clearTimeout(this.demoLogins.get(id))
+      this.demoLogins.delete(id)
       this.progress({ accountId: id, state: 'cancelled' })
       return
     }
@@ -1182,11 +1306,14 @@ export class AccountManager {
     const isClaude = a.provider === 'claude'
     const exe = isClaude ? findClaude(this.host.claudePath()) : findCodex()
     if (!exe) return
+    // The person ends it themselves: nothing ran out, so nothing is said about it.
+    this.keep(id, null)
+    this.leaving.add(id)
     await new Promise<void>((resolve) => {
       execFile(exe, isClaude ? ['auth', 'logout'] : ['logout'], { env: isClaude ? claudeEnv(a.configDir) : codexEnv(a.configDir), windowsHide: true, timeout: 20000 }, () => resolve())
     })
     this.usage.delete(id)
-    await this.refresh(id)
+    await this.refresh(id).finally(() => this.leaving.delete(id))
   }
 
   dispose(): void {
@@ -1198,6 +1325,8 @@ export class AccountManager {
     for (const job of this.grokJobs.values()) job.abort.abort()
     this.grokJobs.clear()
     for (const c of this.logins.values()) c.kill()
+    for (const t of this.demoLogins.values()) clearTimeout(t)
+    this.demoLogins.clear()
     this.logins.clear()
   }
 }
@@ -1207,6 +1336,8 @@ function prettyName(suffix: string): string {
   if (m) return `Claude ${m[1]}`
   return suffix.replace(/[-_.]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
+
+const sameEmail = (a: string | undefined, b: string | undefined): boolean => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase()
 
 function lastLine(s: string): string {
   const lines = s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)

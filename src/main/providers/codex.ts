@@ -796,12 +796,12 @@ export function askCodexOnce(o: {
   })
 }
 
-export function codexLoginStatus(executable: string, configDir: string | null): Promise<{ signedIn: boolean; method?: string }> {
+export function codexLoginStatus(executable: string, configDir: string | null): Promise<{ signedIn: boolean; method?: string; /** It gave no answer that can be read (it timed out, or printed something else): not the same as signed out. */ unread?: boolean }> {
   return new Promise((resolve) => {
     execFile(executable, ['login', 'status'], { env: codexEnv(configDir), windowsHide: true, timeout: 15000 }, (_err, stdout, stderr) => {
       const out = `${stdout}\n${stderr}`
       const m = /Logged in using (.+)/i.exec(out)
-      resolve(m ? { signedIn: true, method: m[1].trim() } : { signedIn: false })
+      resolve(m ? { signedIn: true, method: m[1].trim() } : /not logged in/i.test(out) ? { signedIn: false } : { signedIn: false, unread: true })
     })
   })
 }

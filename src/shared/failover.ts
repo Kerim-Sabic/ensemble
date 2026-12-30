@@ -5,7 +5,7 @@
 // 95% of its week, and only stops being low once it is clearly below that again (or the window
 // refills), so an account hovering around the line does not flip back and forth.
 
-import type { AccountUsage, Supply, UsageWindow } from './types'
+import type { AccountUsage, Cover, Supply, UsageWindow } from './types'
 
 /** How full a window is when the account counts as running low. */
 export const LOW_AT = { session: 0.9, weekly: 0.95 } as const
@@ -68,7 +68,7 @@ export function supplyWords(s: Supply, clock: (ts: number) => string, coveredBy?
 }
 
 /** The one line the chat shows when a teammate took over as lead by itself. */
-export function handoverLine(next: string, prev: string, why: 'out' | 'low', until: number | null, clock: (ts: number) => string): string {
-  const what = why === 'out' ? `${prev} ran out of usage` : `${prev} is about to run out of usage`
+export function handoverLine(next: string, prev: string, why: Cover['why'], until: number | null, clock: (ts: number) => string): string {
+  const what = why === 'signed-out' ? `${prev} is signed out` : why === 'out' ? `${prev} ran out of usage` : `${prev} is about to run out of usage`
   return `${next} took over as lead: ${what}.${until ? ` ${prev} is back at ${clock(until)}.` : ''}`
 }

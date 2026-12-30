@@ -21,6 +21,7 @@ import { useOperatorView } from './operator/state'
 import mark from '../ensemble.svg'
 import { openReleases, useUpdate } from './updateControls'
 import { BrowserInvite } from './BrowserSetup'
+import { SignInNotice } from './SignInNotice'
 import { CopiesNotice } from './settings/CopiesNotice'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
 import { UpdatedNotice } from './WhatsNew'
@@ -874,6 +875,7 @@ export function Sidebar() {
           <NowButton />
           <UpdateCard />
           <UpdatedNotice />
+          <SignInNotice />
           <CopiesNotice />
           <BrowserInvite />
         </div>

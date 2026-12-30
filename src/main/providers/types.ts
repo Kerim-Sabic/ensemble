@@ -122,6 +122,8 @@ export type RuntimeEvent =
       checkpoint?: string
       /** Why it failed, when we can tell. */
       reason?: 'limit' | 'auth' | 'other'
+      /** The sign-in was refused and then looked at once: true when that account really is signed out (accounts.ts, lookAgain). */
+      signedOut?: boolean
       error?: string
       /** Steered words this turn is not known to have read. The server may have seen a follow-up before the connection broke. */
       missed?: string[]

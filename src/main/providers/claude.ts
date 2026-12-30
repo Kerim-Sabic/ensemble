@@ -3,6 +3,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { inside } from '@shared/guard'
 import { isLimitNotice, isLimitText } from '@shared/limits'
+import { isSignInText } from '@shared/signin'
 import type { McpServerConfig, ModelInfo, Options, PermissionMode, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeSdk } from '../lazy'
 import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionSpec, RewindPreview, UsageWindow } from '@shared/types'
@@ -642,7 +643,7 @@ export class ClaudeRuntime implements AgentRuntime {
         const resultText = this.taskReport?.result(answer, !failed && !this.interrupted) ?? answer
         this.taskReport = undefined
         const auth =
-          this.lastError === 'authentication_failed' || (failed && /not logged in|please run \/login|authentication|invalid api key/i.test(text))
+          this.lastError === 'authentication_failed' || (failed && isSignInText(text))
         this.emit({
           type: 'turn-end',
           status: this.interrupted ? 'interrupted' : failed ? 'error' : 'done',
