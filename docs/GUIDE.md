@@ -581,6 +581,12 @@ Where a provider reports session and weekly limits, the team panel shows each ac
 
 Turn it off in Settings (*Hand over when an account runs out*) and you are offered the switch instead.
 
+## When a sign-in ends
+
+Claude ends every sign-in on a set date, and using the account does not move it. Ensemble reads that date from Claude Code (2.1.318 or later). Open an account to see it, and select **Renew** at any time. From ten days before, a card in the sidebar says which sign-ins end soon and takes you through them one after another. The account goes on working while you renew. If you cancel, the sign-in you have stays. If your browser signs in with another address than before, Ensemble tells you both.
+
+If a reply is refused because of the sign-in, Ensemble checks the account once. When it really is signed out, its tasks go to a teammate who is signed in. The lead hands over too, unless you have turned that off. What nobody else can take waits, and goes on by itself after you sign in again. ChatGPT gives no end date, so there is no warning ahead for those accounts.
+
 ## Watches and the Inbox
 
 Ensemble can keep an eye on things for you while you do something else: a schedule ("every weekday at 8"), failed CI runs, new issues or pull requests, a web page, a folder. Make one by asking in plain words, from **Watches** or the **Inbox** in Mission control, or with `/watch`.

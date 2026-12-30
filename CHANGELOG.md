@@ -16,6 +16,10 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 **Your message stays yours.** These answers add to what you have already written and keep to one passage in it. Once you edit that passage, Ensemble leaves it alone. You send it when you are ready.
 
+**Know before a Claude sign-in ends.** Claude ends every sign-in on a set date, however much you use it. Ensemble now shows that date on the account, tells you from ten days before, and renews it with one button. The account goes on working while you renew, and if you cancel, the sign-in you have stays.
+
+**Work goes on when a sign-in ends.** If a Claude or ChatGPT account turns out to be signed out, its tasks go to a teammate who is signed in. What nobody else can take waits, says so, and goes on by itself after you sign in again.
+
 **Websites stay signed in.** Sites you sign in to in the built-in browser now stay signed in after you close Ensemble, also those a site would end with the browser. Ensemble keeps those encrypted with your Windows account (on a Mac, with the Keychain). **Forget** in Settings still signs the team out of a site, and a site can still end a sign-in itself.
 
 **Fixed.** The chart and the order of a table now follow figures that change while a reply is still arriving. After a choice from the **+** menu, the keyboard is back in the message box.
