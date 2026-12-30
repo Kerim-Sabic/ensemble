@@ -106,11 +106,12 @@ function amountOf(cell: string): Amount | null {
     const d = DIGITS.exec(rest)?.[0]
     if (!d) return null
     rest = rest.slice(d.length)
-    const size = /^\s?(?:k|K|M|bn|Bn)(?![A-Za-z])/.exec(rest)?.[0] || ''
+    // "€5m" is five million; "€5/m" is by the metre.
+    const size = (/^\s?(?:k|K|M|bn|Bn)(?![A-Za-z])/.exec(rest) || (front && /^m(?![A-Za-z²\d])/.exec(rest)) || [''])[0]
     rest = rest.slice(size.length)
     const back = front ? '' : signAt(rest.replace(/^\s+/, ''))
     s = back ? rest.replace(/^\s+/, '').slice(back.length) : rest
-    return `${front}${d.replace(/ /g, '')}${size.trim()}${back}`
+    return `${front}${d.replace(/ /g, '')}${size.trim().replace('m', 'M')}${back}`
   }
   const a = one()
   if (a == null) return null
@@ -354,12 +355,12 @@ function readMarks(cells: string[]): Read | null {
 
 const has = (words: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, 'iu')
 /** Said first: these settle a name that has other telling words in it. */
-const LOW_FIRST = has('(?:memory|ram|cpu|power|fuel|energy|disk|battery|data|water) (?:use|usage|consumption|footprint|draw|drain)|(?:price|cost|fee|rent|fare)s?|(?:response|load|loading|start-?up|boot|build|compile|travel|journey|commute|flight|flying|driving|walking|waiting|wait|delivery|lead|set-?up|cook|cooking|prep|preparation|processing|charge|charging) times?|time to \\S+|0 ?[–-] ?(?:60|62|100)|learning curve|(?:bundle|download|app|file|install) size|error rate|failure rate|open issues|known issues|vendor lock-?in|screen time')
-const HIGH_FIRST = has('(?:cost|price|energy|tax|time) savings?|savings?|discount|cashback|battery(?: life)?|warranty|guarantee|play(?:back|time)|run ?time|uptime|shelf life|life ?span|free trial|trial|grant|salary|income|wages?|earnings|revenue|profit|margin|yield|prizes?|awards?|rebates?|refunds?|dividends?|rewards?|(?:annual|expected|average) returns?|return on \\S+|return (?:window|period)|funding|water resistance|payload|towing|load capacity|fuel economy|energy efficiency|noise cancell?(?:ation|ing)|time off|holiday|vacation|(?:paid|annual) leave|support hours|resale value|value for money|context window')
+const LOW_FIRST = has('(?:memory|ram|cpu|power|fuel|energy|disk|battery|data|water) (?:use|usage|consumption|footprint|draw|drain)|(?:price|cost|fee|rent|fare)s?|(?:response|load|loading|start-?up|boot|build|compile|travel|journey|commute|flight|flying|driving|walking|waiting|wait|delivery|lead|set-?up|cook|cooking|prep|preparation|processing|charge|charging|refund|payout|approval|claims?|verification|repair|shipping|transfer) times?|time to \\S+|0 ?[–-] ?(?:60|62|100)|learning curve|(?:bundle|download|app|file|install) size|error rate|failure rate|open issues|known issues|vendor lock-?in|screen time')
+const HIGH_FIRST = has('(?:cost|price|energy|tax|time) savings?|savings?|discount|cashback|battery(?: life)?|warranty|guarantee|play(?:back|time)|run ?time|uptime|shelf life|life ?span|free trial|trial|grant|salary|income|wages?|earnings|revenue|profit|margin|yield|prizes?|awards?|rebates?|refunds?|dividends?|rewards?|(?:annual|expected|average) returns?|return on \\S+|return (?:window|period)|funding|water resistance|payload|towing|load capacity|fuel economy|energy efficiency|noise cancell?(?:ation|ing)|time off|holiday|vacation|(?:paid|annual|parental|maternity|paternity|sick) leave|distance (?:per|on (?:a|one)) (?:\\p{L}+ )?(?:charge|tank|fill-?up|battery|lit(?:er|re)|gallon)|support hours|resale value|value for money|context window')
 const LOW = has('costs?|price|prices|pricing|fees?|rent|fare|fares|expenses?|spend|spending|deposit|apr|premium|tax|taxes|debt|mortgage|durations?|latency|ping|p50|p90|p95|p99|ttfb|delays?|commute|travel|journeys?|distance|weight|weighs?|noise|risks?|efforts?|complexity|maintenance|overhead|set-?up|downtime|errors?|bugs?|crashes|defects?|emissions?|co2|co₂|footprint|consumption|rain|rainy|crime|pollution|turnaround|delivery|difficulty|stairs|stops|transfers|stopovers?|layovers?|changes|penalt(?:y|ies)|drawbacks?|lock-?in|mileage|preis|preise|kosten|dauer|gewicht|entfernung|fahrzeit|miete|prix|co[uû]ts?|dur[ée]e|poids|loyer|precios?|costes?|costos?|duraci[oó]n|peso|distancia|alquiler|prezz[oi]|durata|affitto|cijen[ae]|cen[ae]|trajanje|te[zž]ina|te[zž]a|najam|stro[sš]ki|tro[sš]kovi|lieferzeit|lieferung|reisezeit|geb[üu]e?hr(?:en)?|risiko|aufwand|dostav[ae]|rok dostave|razdalja|oddaljenost|udaljenost|provizija|tveganje|rizik|livraison|d[ée]lai|frais|entrega|consegna|riesgo|rischio')
 const HIGH = has('ratings?|scores?|reviews?|stars?|speed|speeds|throughput|bandwidth|rps|fps|requests per second|tokens per second|storage|ram|capacity|performance|quality|coverage|accuracy|precision|recall|f1|support|flexibility|customi[sz]ation|range|resolution|brightness|benefits?|seats|seating|bedrooms?|bathrooms?|sun|sunny|sunshine|satisfaction|popularity|reliability|availability|security|privacy|safety|durability|features?|scalability|ease|comfort|convenience|walkability|integrations?|ecosystem|community|documentation|docs|maturity|stability|downloads|contributors|portability|efficiency|transparency|space|leg ?room|camera|updates|luggage|baggage|bags?|bewertung|speicher|akku(?:laufzeit)?|autonomie|valoraci[oó]n|bater[ií]a|valutazione|ocjena|ocena|baterija|leistung|qualit[äa]t|reichweite|garantie|rabatt|sicherheit|kakovost|kvaliteta?|zmogljivost|kapacitet[ae]?|doseg|domet|garancija|jamstvo|popust|varnost|sigurnost|udobnost|remise|garant[ií]a|garanzia|descuento|ahorro|sconto|calidad|qualit[àé]')
 /** Names that can go either way, and words that turn a name round: "speed limit", "RAM needed", "deposit refundable". */
-const EITHER_WAY = has('loss|losses|temperatures?|temp|(?:suspension|fork|wheel|key|shock|rear|front|lift|pedal) travel|pay|payout|bonus|allowance|budget|limits?|cap|balance|value|amount|volume|turnover|sales|worth|credit|equity|impact|interest|needed|required|requirements?|minimum|maximum|used|lost|refundable|optional|waived|retained|retention|after discount|before discount')
+const EITHER_WAY = has('braking|theft|unsafe|dead pixels|standby|negative|poor|bad|worst|missing|lacking|broken|shared|(?:1|2|one|two)-star|(?:contract|visa|stay|licen[cs]e|support|access|cover(?:age)?|rental|loan|course|program(?:me)?|subscription|membership|session|protection|storage) durations?|loss|losses|temperatures?|temp|(?:suspension|fork|wheel|key|shock|rear|front|lift|pedal) travel|pay|payout|bonus|allowance|budget|limits?|cap|balance|value|amount|volume|turnover|sales|worth|credit|equity|impact|interest|needed|required|requirements?|minimum|maximum|used|lost|refundable|optional|waived|retained|retention|after discount|before discount')
 const GETTING_THERE = has('flights?|drives?|walk|ride|train|bus|car|coach|ferry|door to door|there and back')
 
 /** A yes everybody wants, and one nobody does. Any other yes or no is for the reader to say. */
@@ -369,10 +370,15 @@ const WITHOUT = /(?<!\p{L})(?:no|without|zero|never|not)(?!\p{L})|(?:-| )free(?!
 
 /** What an insurance or a fund pays is not what it costs. */
 const PAID_OUT = has('cover(?:age)?(?! (?:charge|fee|price|letter)s?)|insured|compensation|stipend|scholarship|pension')
+/** Money that may come in, or what an insurance takes and not what it pays: for the reader to say. */
+const MONEY_IN = has('trade-?in|returns?(?! (?:flight|ticket|fare|trip|journey|train|shipping|postage))|match(?:ing)?|contributions?|receive[ds]?|raised|assets?|donations?|tips?')
+const BY_THE_MONTH = /(?<!\p{L})(?:per|a|each) (?:day|week|month|year)|(?:dai|week|month|year)ly|annual|excess|deductible/iu
 /** What the unit alone settles: "18 kWh/100 km" is used up on the way, "45 mpg" is how far it goes. */
 const USED_UP = /(?<!\p{L})(?:k?wh|l|lit(?:er|re)s?|gal(?:lons?)?|k?g)\s?(?:(?:\/|per )\s?100\s?(?:km|mi)|\/\s?(?:km|mi))(?!\p{L})/iu
 const GOES_FAR = /(?<!\p{L})(?:mpg|(?:km|mi|miles?)\s?(?:\/|per )\s?(?:kwh|l|lit(?:er|re)|gal(?:lon)?))(?!\p{L})/iu
 const EXACT = has('accuracy|precision|tolerance|errors?|deviation|drift|repeatability|genauigkeit')
+/** Given in millimetres, grams or degrees, how exact something is means how far off, or how small a step. */
+const STEPS = /^(?:length|weight|=m|=[µμn]m|=°.*|=deg.*|=arc.*)$/
 const EFFICIENT = has('efficiency|economy|effizienz')
 /** Words for something good that, counted in hours or days, are about how long it takes, or how long it goes on. */
 const ANSWERS = has('responses?|repl(?:y|ies)|time to answer|resolution')
@@ -386,15 +392,22 @@ const NEWER = has('generations?|gen|editions?|releases?')
 /** What may stand behind the word that tells, without making the name one of something else. */
 const STILL = /^(?:[\s\d.,]+|(?:included|incl|total|net|gross|overall|average|avg|mean|median|typical|peak|real|world|wltp|epa|rated|measured|estimated|est|scores?|ratings?|levels?|rate|index|points|count|number|space|size|hours|days|nights|year|month|week|day|hour|up|down|upload|download|read|write|city|highway|combined|one-way|return|yearly|monthly|daily|annual|only|available|nearby|time|times)(?!\p{L}))+/iu
 
+/** "(1 is best)", "lower is better": the heading says it itself. */
+const SAID = /(?<![\p{L}\d.,])(lower|lowest|less|least|fewer|smaller|shorter|higher|highest|more|most|larger|longer|\d+)\s*(?:is|are|=|:)\s*(?:the )?(?:best|better)(?!\p{L})/iu
+
 /** "Support tickets" are tickets, "camera bump" a bump: the word that tells has to be what is counted, or nobody can say from here. */
 function isAbout(name: string, re: RegExp): boolean {
-  let end = 0
-  for (const m of name.matchAll(new RegExp(re.source, 'giu'))) end = m.index + m[0].length
-  const rest = name.slice(end).replace(STILL, '')
-  return !rest || /^[^\p{L}]/u.test(rest) || /^(?:of|for|in|at|per|with|on|to|and|or|from|by|under|after|before|when|while|during|between|until|via|within|over|around|an?|the|je|pro|par|por|al|na|za|po|für|von|del?|di|du|en|im|bei|od|do)(?!\p{L})/iu.test(rest)
+  return [...name.matchAll(new RegExp(re.source, 'giu'))].some((m) => {
+    // "People per bathroom" are people.
+    if (/(?<!\p{L})(?:per|without|until|before|after)\s(?:\p{L}+\s){0,2}$/iu.test(name.slice(0, m.index))) return false
+    const rest = name.slice(m.index + m[0].length).replace(STILL, '')
+    return !rest || /^[^\p{L}]/u.test(rest) || /^(?:of|for|in|at|per|with|on|to|and|or|from|by|under|after|before|when|while|during|between|until|via|within|over|around|an?|the|je|pro|par|por|al|na|za|po|für|von|del?|di|du|en|im|bei|od|do)(?!\p{L})/iu.test(rest)
+  })
 }
 
 function better(name: string, r: Read): boolean | null {
+  const said = r.family === 'yes' || r.family === 'tick' ? null : SAID.exec(name)?.[1]
+  if (said) return /^(?:l(?:ow|ess|east)|few|small|short|[01]$)/i.test(said)
   if (r.family === 'good') return false
   if (r.family === 'clock') return null
   if (r.family === 'place') return true
@@ -413,13 +426,16 @@ function better(name: string, r: Read): boolean | null {
   if (r.off) return EXACT.test(name) ? true : null
   if (r.kind === 'amount' && !r.money) {
     const unit = `${name} ${r.dim || ''}`
+    if (STEPS.test(r.dim || '') && (EXACT.test(name) || has('resolution').test(name))) return EITHER_WAY.test(name) ? null : true
     if (USED_UP.test(unit)) return true
     if (GOES_FAR.test(unit)) return false
     if (EFFICIENT.test(name) && /^(?:=k?wh|volume|time)/.test(r.dim || '')) return null
   }
   if (time && ANSWERS.test(name)) return EITHER_WAY.test(name) ? null : true
   const lowFirst = LOW_FIRST.test(name)
-  const highFirst = HIGH_FIRST.test(name) || (!!r.money && PAID_OUT.test(name))
+  const paid = !!r.money && PAID_OUT.test(name)
+  if (r.money && (MONEY_IN.test(name) || (paid && (BY_THE_MONTH.test(name) || /often|^per/.test(r.dim || ''))))) return null
+  const highFirst = HIGH_FIRST.test(name) || paid
   if (lowFirst !== highFirst) return EITHER_WAY.test(name) && !/value for money|resale value/i.test(name) ? null : lowFirst
   // "Cost savings" is about the savings.
   if (highFirst) return /(?:cost|price|energy|tax|time) savings?/i.test(name) ? false : null
