@@ -1262,7 +1262,7 @@ export class Hub implements SessionHost {
   }
 
   /**
-   * A new usual lead takes over every chat that follows it, the same way a lead changed inside one
+   * A new usual lead takes over every chat that follows it (or that of an account switched off while signed out), the same way a lead changed inside one
    * chat does: work already handed out reports to the new lead, and it is told what happened so far. Returns what is to be
    * passed on to it once everyone has their new role.
    */
@@ -1285,7 +1285,7 @@ export class Hub implements SessionHost {
       if (line.length) then.push(() => this.passOn(chat, old, next, line))
       const talked = (old?.items.length || 0) > 0 || fs.existsSync(path.join(this.dataDir, 'chats', chatId, `${prev.id}.json`))
       if (talked) {
-        chat.handoff = { from: prev.id, reason: 'manual', own: own.length ? own : undefined }
+        chat.handoff = { from: prev.id, reason: this.accounts.signedOut(prev.id) ? 'signed-out' : 'manual', own: own.length ? own : undefined }
         this.emit({ type: 'chat', chat })
       }
     }
@@ -1515,7 +1515,10 @@ export class Hub implements SessionHost {
       const model = selectedModel(this.choices(before), patch.model === undefined ? before.model : patch.model)
       if (!supportsPersistent(model)) throw new Error('Choose a model that offers Persistent on this account.')
     }
+    // Switched off while it is signed out: whoever leads its chats now gets what waited there for the sign-in.
+    const ledBy = patch.enabled === false && this.accounts.signedOut(id) ? new Map([...this.chats.values()].filter((c) => this.lead(c)?.id === id).map((c) => [c.id, this.lead(c)])) : null
     const a = this.accounts.update(id, patch)
+    const passOn = ledBy ? this.handOver(ledBy) : []
     if (a.provider === 'gemini' && !a.spawned) {
       if (patch.enabled === false) this.disconnectGoogle(id)
       if (a.enabled && (patch.model !== undefined || patch.enabled)) void this.accounts.refresh(id)
@@ -1528,6 +1531,7 @@ export class Hub implements SessionHost {
     if (patch.name !== undefined || patch.role !== undefined || patch.enabled !== undefined) {
       for (const s of this.sessions.values()) s.recycle()
     }
+    for (const go of passOn) go()
     return a
   }
 
@@ -8742,7 +8746,7 @@ ${task.brief}`.slice(0, 3000)
     const tasks = open.length
       ? `\n\nTasks still out (their reports now come to you):\n${open.map((t) => `- ${t.id} · ${t.status} · ${name(t.to)} · ${t.title}`).join('\n')}`
       : ''
-    const why = h.reason === 'limit' ? `${from.name} led it until now and has run out of usage allowance` : `${from.name} led it until now`
+    const why = h.reason === 'signed-out' ? `${from.name} led it until now and is signed out` : h.reason === 'limit' ? `${from.name} led it until now and has run out of usage allowance` : `${from.name} led it until now`
     // What the new lead was doing as a teammate is now part of leading: nobody else will report on it.
     const one = h.own?.length === 1
     const mine = h.own?.length ? `\n\nYou were on ${one ? 'this task' : 'these tasks'} when you took over. ${one ? 'It is' : 'They are'} now part of leading: finish ${one ? 'it' : 'them'} yourself, and hand out again anything that was lined up behind ${one ? 'it' : 'them'}:\n${h.own.map((t) => `- ${t}`).join('\n')}` : ''
@@ -8790,7 +8794,7 @@ ${task.brief}`.slice(0, 3000)
       }
       const own = this.foldOwn(chat, next)
       const talked = (old?.items.length || 0) > 0
-      chat.handoff = talked ? { from: prev.id, reason: retry || auto ? 'limit' : 'manual', own: own.length ? own : undefined } : null
+      chat.handoff = talked ? { from: prev.id, reason: this.accounts.signedOut(prev.id) ? 'signed-out' : retry || auto ? 'limit' : 'manual', own: own.length ? own : undefined } : null
     }
     chat.leadId = next.id === this.lead()?.id ? null : next.id
     this.dryOffer.delete(id)

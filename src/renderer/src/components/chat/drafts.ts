@@ -377,11 +377,22 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
 }
 
 /**
+ * Where a passage a live answer put into a message still stands as it was put: word for word, up to the end of its
+ * line. Words of the person's may stand before it ("Thanks! "); once they write on behind it, it is their sentence. -1
+ * when it is not there.
+ */
+export function passageAt(text: string, was: string): number {
+  for (let at = was ? text.indexOf(was) : -1; at >= 0; at = text.indexOf(was, at + 1))
+    if ((!at || /\s/.test(text[at - 1])) && /^[ \t]*(?:\n|$)/.test(text.slice(at + was.length))) return at
+  return -1
+}
+
+/**
  * A message with one passage in it changed: `was`, exactly as a live answer put it there, becomes `now`, or goes when
- * that is empty. Every other word stays, and so does the whole message when the passage is not in it word for word.
+ * that is empty. Every other word stays, and so does the whole message when the passage does not stand in it as it was put.
  */
 export function withPassage(text: string, was: string, now: string): string {
-  const at = was ? text.indexOf(was) : -1
+  const at = passageAt(text, was)
   if (at < 0) return text
   if (now) return text.slice(0, at) + now + text.slice(at + was.length)
   return [text.slice(0, at).trimEnd(), text.slice(at + was.length).trimStart()].filter(Boolean).join('\n\n')

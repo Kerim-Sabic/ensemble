@@ -6,7 +6,7 @@ import { outline } from '@shared/iui-live'
 import type { Item } from '@shared/types'
 import { agentKey, focusOf, useStore } from '@/store'
 import { cn } from '@/lib/util'
-import { drafts } from '../chat/drafts'
+import { drafts, passageAt } from '../chat/drafts'
 import { Button, Menu, MenuItem } from '../ui'
 import { blockKey, canAnswer, createKeep, messageOf } from './keep'
 
@@ -198,7 +198,7 @@ export function usePassage(source: string, at?: string): Passage {
   const [said, setSaid] = useKept<string>(useKeepKey('said', source, at), '')
   const inBox = useSyncExternalStore(drafts.follow, () => {
     const box = said && chat ? drafts.get(chat)?.text : ''
-    return !box ? '' : box.includes(said) ? 'there' : said.split(/\n|(?<=[.?!])\s/).some((p) => p.trim().length > 11 && box.includes(p.trim())) ? 'edited' : ''
+    return !box ? '' : passageAt(box, said) >= 0 ? 'there' : said.split(/\n|(?<=[.?!])\s/).some((p) => p.trim().length > 11 && box.includes(p.trim())) ? 'edited' : ''
   })
   const sent = useStore((s) => {
     if (!said || inBox || !s.chatId) return false

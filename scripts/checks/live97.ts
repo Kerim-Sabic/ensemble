@@ -9,7 +9,7 @@ import { askedForm, FORMS, named, suits, withForm } from '../../src/shared/iui-f
 import { calcText, tableKey } from '../../src/shared/iui-live'
 import { goText, leadOf, standingOf, turnWords, whatTurns } from '../../src/shared/iui-weigh'
 import { moved, numbersOf, numbersText, outside, startOf, versionName, waysTo } from '../../src/shared/iui-whatif'
-import { withPassage } from '../../src/renderer/src/components/chat/drafts'
+import { passageAt, withPassage } from '../../src/renderer/src/components/chat/drafts'
 import { canAnswer } from '../../src/renderer/src/components/iui/keep'
 import type { Checks } from './ctx'
 import { AMOUNTS, HEADINGS, KINDS, LISTS, TABLES } from './live97-cases'
@@ -174,9 +174,13 @@ const checks: Checks = async (c) => {
   // ── the message box ──
   const draft = 'My own words.\n\nLet’s go with Valencia.\n\nMore of mine.'
   c.same('a passage changes where it stands, and goes without a trace', [withPassage(draft, 'Let’s go with Valencia.', 'Let’s go with Lisbon.'), withPassage(draft, 'Let’s go with Valencia.', '')], ['My own words.\n\nLet’s go with Lisbon.\n\nMore of mine.', 'My own words.\n\nMore of mine.'])
+  const asked = '1. What is your budget? 5'
+  const theirs = [`${asked}000 euros`, `${asked} thousand`, `1${asked}`, `${asked}000\n\n${asked}0`]
+  c.same('words written straight on behind it make it the person’s', theirs.map((x) => withPassage(x, asked, 'x')), theirs)
+  c.same('otherwise it is still the answer’s, also behind one that is not', [withPassage(`Hi! ${asked} \nThanks`, asked, 'x'), withPassage(`${asked}000\n\n${asked}`, asked, 'x'), passageAt('', asked), passageAt('a', '')], ['Hi! x \nThanks', `${asked}000\n\nx`, -1, -1])
   c.check('once a word of it is the person’s, nothing touches it', withPassage(draft.replace('go with', 'maybe go with'), 'Let’s go with Valencia.', 'x') === draft.replace('go with', 'maybe go with'))
   const composer = fs.readFileSync('src/renderer/src/components/chat/Composer.tsx', 'utf8')
-  c.check('the box replaces only a passage that is there word for word; anything else is added after the draft', /const own = data\.instead && textRef\.current\.includes\(data\.instead\) \? data\.instead : ''/.test(composer) && /if \(own\) setText\(prev => withPassage\(prev, own, data\.text\)\)/.test(composer))
+  c.check('the box replaces only a passage that is there word for word; anything else is added after the draft', /const own = data\.instead && passageAt\(textRef\.current, data\.instead\) >= 0 \? data\.instead : ''/.test(composer) && /if \(own\) setText\(prev => withPassage\(prev, own, data\.text\)\)/.test(composer))
   c.check('nothing new can send: only a form’s own button, choices and a mini app the reader allowed do', ['Choose.tsx', 'Questions.tsx', 'ShowAs.tsx', 'Calc.tsx', 'Compare.tsx', 'MdTable.tsx', 'Table.tsx', 'Chart.tsx', 'asked.ts'].every((f) => !/useAnswer|\.send\(|\bsend\b\s*[:(]/.test(ui(f))))
 
   // ── a form of answer, asked for in plain words ──

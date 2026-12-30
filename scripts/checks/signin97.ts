@@ -468,6 +468,35 @@ async function hubWork(c: Ctx): Promise<void> {
       same('usual lead changed: the waiting message is done once, by the new one', [t.h.lead(t.chat)?.id, t.heard('Send the Northwind letters', next), t.heard('Send the Northwind letters', t.lead)], [next.id, 1, 1])
     }),
 
+    work(c, 'the lead is switched off while signed out', false, async (t) => {
+      const next = t.claude[0]
+      t.only(t.lead, next)
+      t.say('Send the Northwind letters')
+      await soon(c, () => !!t.now(t.lead))
+      t.out.add(t.lead.id)
+      t.now(t.lead)?.refuse()
+      await soon(c, () => t.hub.accounts.signedOut(t.lead.id) && !t.s(t.lead).busy)
+      t.hub.updateAccount(t.lead.id, { enabled: false })
+      await soon(c, () => !!t.now(next))
+      same('switched off: whoever leads now gets the waiting message', [t.h.lead(t.chat)?.id, t.heard('Send the Northwind letters', next)], [next.id, 1])
+      same('and is told that the old lead is signed out, not out of allowance', [t.heard('led it until now and is signed out', next), t.heard('run out of usage allowance', next)], [1, 0])
+      t.signIn(t.lead)
+      await c.pause(120)
+      same('signed in again: the one that is off does nothing', t.heard('Send the Northwind letters', t.lead), 1)
+    }),
+
+    work(c, 'a goal that waited, after a restart', true, async (t) => {
+      const goal = (waiting: string): Any => ({ id: `g-${waiting}`, text: 'Finish the report', status: 'paused', waiting, note: 'The goal carries on by itself after that.', round: 1, maxRounds: 5, createdAt: 1 })
+      const said = ['sign-in', 'allowance'].map((waiting) => {
+        t.chat.goal = goal(waiting)
+        t.h.auto.dispose()
+        t.h.auto.start()
+        return [t.chat.goal?.status, t.chat.goal?.waiting, /by itself/.test(t.chat.goal?.note || ''), /Resume to carry on/.test(t.chat.goal?.note || '')]
+      })
+      same('a goal that waited when the app closed says that it wants Resume', said, [['paused', null, false, true], ['paused', null, false, true]])
+      t.chat.goal = undefined
+    }),
+
     work(c, 'a new sign-in while signed in', true, async (t) => {
       const [one, two] = t.claude
       const login = (a: Account, more: Any = {}): void => { for (const state of ['starting', 'success']) t.h.accounts.host.emit({ type: 'login', progress: { accountId: a.id, state, ...(state === 'success' ? more : {}) } }) }

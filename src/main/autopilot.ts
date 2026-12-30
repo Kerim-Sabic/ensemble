@@ -201,6 +201,11 @@ export class Autopilot {
         g.status = 'paused'
         g.note = 'Paused when Ensemble closed. Resume to carry on.'
         touched = true
+      } else if (g?.status === 'paused' && (g.waiting === 'sign-in' || g.waiting === 'allowance')) {
+        // It said that it carries on by itself, which held only while the app was open.
+        g.note = g.waiting === 'sign-in' ? 'It was waiting for a sign-in when Ensemble closed. Resume to carry on once you are signed in.' : 'It was waiting for allowance when Ensemble closed. Resume to carry on.'
+        g.waiting = null
+        touched = true
       }
       for (const l of chat.loops || []) {
         if (l.running) {

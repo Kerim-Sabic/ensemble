@@ -392,7 +392,7 @@ export interface Chat {
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
   /** Set when the lead changed mid-chat. The new lead is caught up with its next message. */
-  handoff?: { from: string; reason: 'limit' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[] } | null
+  handoff?: { from: string; reason: 'limit' | 'signed-out' | 'manual'; /** Tasks the new lead itself was on, now part of leading. */ own?: string[] } | null
   /** Set when a teammate took over as lead by itself because the lead ran out of usage. */
   cover?: Cover | null
   /**

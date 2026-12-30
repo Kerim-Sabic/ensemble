@@ -51,7 +51,7 @@ import { plainFile } from '@shared/tools'
 import { viewFrom } from '../Viewer'
 import { NATIVE_VIDEO_BYTES, distinctNames, readiness, readinessLines, sizeLabel } from '@shared/clip-readiness'
 import { olderWords, resumeWords } from '@shared/review-progress'
-import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, withPassage, type Draft } from './drafts'
+import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, passageAt, restoreMode, withPassage, type Draft } from './drafts'
 import { ArrivedLine } from './MoveMessage'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
@@ -520,7 +520,7 @@ export function Composer() {
       if (data.chatId !== chatId || e.defaultPrevented) return
       // A passage a live answer put here itself, still word for word as it put it, changes where it stands. Anything
       // the person wrote or edited is not that passage any more, and is never replaced.
-      const own = data.instead && textRef.current.includes(data.instead) ? data.instead : ''
+      const own = data.instead && passageAt(textRef.current, data.instead) >= 0 ? data.instead : ''
       if (data.quiet && !own) return
       e.preventDefault()
       if (own) setText(prev => withPassage(prev, own, data.text))
