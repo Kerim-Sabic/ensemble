@@ -22,7 +22,7 @@ const REVOKED = 'Your access token could not be refreshed because your refresh t
 
 function words(c: Ctx): void {
   c.same('words: every way of saying that the sign-in is over is known', [
-    REVOKED, 'Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.', 'Encountered invalidated oauth token for user, failing request', 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header', 'Your session has ended. Please log in again.', 'Not logged in',
+    REVOKED, 'Your access token could not be refreshed.', 'Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.', 'Encountered invalidated oauth token for user, failing request', 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header', 'Your session has ended. Please log in again.', 'Not logged in',
   ].filter((t) => !isChatgptSignInText(t)), [])
   c.same('words: other failures are not taken for it', ['You’ve hit your usage limit. Try again at 4:01 PM.', 'stream disconnected before completion', 'Selected model is at capacity. Please try a different model.', '', undefined].filter((t) => isChatgptSignInText(t)), [])
 }
@@ -233,8 +233,8 @@ async function real(c: Ctx): Promise<void> {
       }),
       part(c, 'several start together', async () => {
         const [t, young] = [await make('together', 12), await make('young', 6)]
-        await Promise.all([1, 2, 3].map(() => codexFresh(exe, t.home)))
-        same('after a long time off, three that start together use the key once', [t.asked, t.key(), codexFresh(exe, t.home)], [['refresh_token'], 'key-2', undefined])
+        const waits = [1, 2, 3].map(() => codexFresh(exe, t.home))
+        same('after a long time off, three that start together all wait, and use the key once', [await Promise.all(waits), t.asked, t.key(), codexFresh(exe, t.home)], [['renewed', 'renewed', 'renewed'], ['refresh_token'], 'key-2', undefined])
         same('and nobody waits when there is time left, or no sign-in in a file', [codexFresh(exe, young.home), codexFresh(exe, path.join(root, 'nobody'))], [undefined, undefined])
       }),
       // Codex's sign-in page needs a fixed port, and would call off one the person has open. So only where nobody sits.
