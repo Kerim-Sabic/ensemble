@@ -141,20 +141,23 @@ export function codexFresh(exe: string | null | undefined, configDir: string | n
 export async function codexSignIn(exe: string, configDir: string | null, stop: AbortSignal, show: (url: string) => void): Promise<string | null> {
   let over: (why: string | null) => void = () => {}
   const done = new Promise<string | null>((r) => { over = r })
-  const wire = open(exe, configDir, (method, p) => {
-    if (method === 'account/login/completed') over(p.success === true ? null : /timed out/i.test(String(p.error)) ? 'Nobody finished it in the browser within ten minutes.' : 'The sign-in in the browser did not finish.')
-  }, () => over('The ChatGPT program stopped before the sign-in was done.'))
-  // Codex calls it done once the browser has loaded its last page. In a tab that was closed early it never does, though the new
-  // one is saved by then. A renewal of our own meanwhile is not that.
+  // Codex calls it done once the browser has loaded its last page and OpenAI has said more about the account. In a tab that was
+  // closed early, or when OpenAI does not answer just then, it never does, though the new one is saved by then and works.
+  // A renewal of our own meanwhile is not that.
   const home = path.resolve(codexHome(configDir))
   let [was, ours, seen] = [codexSignedAt(configDir), running.has(home), 0]
-  const saved = setInterval(() => {
-    const at = codexSignedAt(configDir)
-    if (ours || running.has(home)) [was, ours] = [at, running.has(home)]
-    else if (at !== null && at !== was && ++seen > 5) over(null)
+  const saved = (): boolean => { const at = codexSignedAt(configDir); return !ours && !running.has(home) && at !== null && at !== was }
+  const wire = open(exe, configDir, (method, p) => {
+    if (method === 'account/login/completed') over(p.success === true || saved() ? null : /timed out/i.test(String(p.error)) ? 'Nobody finished it in the browser within ten minutes.' : 'The sign-in in the browser did not finish.')
+  }, () => over('The ChatGPT program stopped before the sign-in was done.'))
+  const look = setInterval(() => {
+    if (ours || running.has(home)) [was, ours] = [codexSignedAt(configDir), running.has(home)]
+    else if (saved() && ++seen > 5) over(null)
   }, 1000)
   try {
     await hello(wire)
+    // The one there was may have been renewed by that.
+    ;[was, seen] = [codexSignedAt(configDir), 0]
     if (stop.aborted) return 'Cancelled.'
     const { loginId, authUrl } = await wire.call<{ loginId?: string; authUrl?: string }>('account/login/start', { type: 'chatgpt' }, 30_000)
     const off = (): void => { void wire.call('account/login/cancel', { loginId }, 3000).catch(() => undefined).then(() => over('Cancelled.')) }
@@ -165,7 +168,8 @@ export async function codexSignIn(exe: string, configDir: string | null, stop: A
     }
     return await done
   } finally {
-    clearInterval(saved)
-    await wire.close()
+    clearInterval(look)
+    // Not waited for, and not ended early: it may still be busy with the new one.
+    void wire.close(PATIENCE.answer)
   }
 }

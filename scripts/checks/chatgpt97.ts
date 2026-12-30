@@ -232,7 +232,7 @@ async function real(c: Ctx): Promise<void> {
     const then = seconds() - days * 86400
     fs.utimesSync(file, then, then)
     ports.set(home, port)
-    return { home, file, asked, says, cut: (): void => srv.closeAllConnections(), key: (): string => JSON.parse(fs.readFileSync(file, 'utf8')).tokens.refresh_token }
+    return { home, file, asked, says, cut: (): void => srv.closeAllConnections(), last: (): string => `key-${turn}`, key: (): string => JSON.parse(fs.readFileSync(file, 'utf8')).tokens.refresh_token }
   }
   const launch = CodexWire.launch
   const { other } = PATIENCE
@@ -327,16 +327,22 @@ async function real(c: Ctx): Promise<void> {
         let kept = ''
         const cancelled = await codexSignIn(exe, t.home, off.signal, () => { kept = t.key(); off.abort() })
         same('while the browser is open, and after it was called off, the sign-in there is stays', [kept, cancelled, t.key()], ['key-1', 'Cancelled.', 'key-1'])
+        const late = await make('sign-in-late', 12)
+        const leave = new AbortController()
+        const left = await codexSignIn(exe, late.home, leave.signal, () => setTimeout(() => leave.abort(), 9000))
+        same('the old one had run out and was renewed as Codex started: that is not taken for the new one', [left, late.key(), late.asked], ['Cancelled.', 'key-2', ['refresh_token']])
         const finish = async (redirect: 'follow' | 'manual'): Promise<Any> => {
           const from = Date.now()
           const done = await codexSignIn(exe, t.home, new AbortController().signal, (url) => {
             const u = new URL(url)
             void fetch(`${u.searchParams.get('redirect_uri')}?code=abc&state=${u.searchParams.get('state')}`, { redirect }).catch(() => undefined)
           })
-          return [done, t.key(), Date.now() - from < 60_000]
+          const took = Date.now() - from
+          await soon(c, () => t.key() === t.last())
+          return [done, t.key() === t.last(), t.asked.filter((x) => x === 'authorization_code').length, took < 60_000]
         }
-        same('finished in the browser: the new one takes its place', await finish('follow'), [null, 'key-2', true])
-        same('finished, and the tab closed before its last page: that counts too', await finish('manual'), [null, 'key-3', true])
+        same('finished in the browser: the new one takes its place, also when OpenAI says nothing more about the account just then', await finish('follow'), [null, true, 1, true])
+        same('finished, and the tab closed before its last page: that counts too', await finish('manual'), [null, true, 2, true])
       }) : undefined,
     ])
     await soon(c, () => CodexWire.running.size === 0, 20_000)
