@@ -9,7 +9,7 @@ import { AccountManager, type ChatgptTools } from '../../src/main/accounts'
 import { findCodex } from '../../src/main/locate'
 import { probeCodex } from '../../src/main/providers/codex-probe'
 import { askCodexOnce } from '../../src/main/providers/codex'
-import { codexFresh, codexLeave, codexSignedAt, codexSignIn, PATIENCE, RENEW, renewCodex, type Renewed } from '../../src/main/providers/codex-signin'
+import { codexFresh, codexLeave, codexSignedAt, codexSignIn, PATIENCE, renewCodex, type Renewed } from '../../src/main/providers/codex-signin'
 import { CodexWire } from '../../src/main/providers/codex-wire'
 import { isChatgptSignInText, signInNews } from '../../src/shared/signin'
 import type { Account, HubEvent, LoginProgress } from '../../src/shared/types'
@@ -236,7 +236,6 @@ async function real(c: Ctx): Promise<void> {
   }
   const launch = CodexWire.launch
   const { other } = PATIENCE
-  const { soon: next } = RENEW
   /** A program of somebody else's, or an agent's: started like ours, and left to the check. */
   const program = (home: string): CodexWire => {
     const w = new CodexWire(exe, home, { note: () => {}, gone: () => {}, ask: async () => null })
@@ -291,17 +290,17 @@ async function real(c: Ctx): Promise<void> {
       part(c, 'not reachable at first', async () => {
         const t = await make('first', 12, [503, {}])
         const first = await codexFresh(exe, t.home)
-        const straight = codexFresh(exe, t.home)
         t.says.refuse = undefined
-        RENEW.soon = 0
         const waits = [1, 2, 3].map(() => codexFresh(exe, t.home))
         t.asked.length = 0
-        same('one try fails: not tried again at once, and those that start later wait for one renewal once more', [first, straight, await Promise.all(waits), t.asked, t.key()], ['unsure', undefined, ['renewed', 'renewed', 'renewed'], ['refresh_token'], 'key-2'])
+        same('one try fails: those that start after it wait for one renewal once more', [first, await Promise.all(waits), t.asked, t.key()], ['unsure', ['renewed', 'renewed', 'renewed'], ['refresh_token'], 'key-2'])
         const key = await make('api', 12)
         fs.writeFileSync(key.file, JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-invented' }))
         const then = seconds() - 12 * 86400
         fs.utimesSync(key.file, then, then)
         same('an API key has nothing to renew, and that is asked once', [await codexFresh(exe, key.home), codexFresh(exe, key.home), key.asked], ['unsure', undefined, []])
+        const no = await make('no', 9.5, [401, { error: { code: 'refresh_token_invalidated' } }])
+        same('turned down for good while it still works: the next program does not wait for that again', [await renewCodex(exe, no.home), codexFresh(exe, no.home)], ['over', undefined])
         const away = await make('away-long', 12)
         away.says.hang = true
         const stop = new AbortController()
@@ -341,7 +340,6 @@ async function real(c: Ctx): Promise<void> {
   } finally {
     CodexWire.launch = launch
     PATIENCE.other = other
-    RENEW.soon = next
     for (const s of servers) s.close()
   }
 }

@@ -24,8 +24,6 @@ export const RENEW = {
   over: 10 * DAY,
   /** After a try that settled nothing. */
   again: 3_600_000,
-  /** The same for programs that start: long enough that those starting together do not each try. */
-  soon: 30_000,
 }
 /** How long is waited (ms). Checks shorten it. */
 export const PATIENCE = {
@@ -83,8 +81,7 @@ async function canSave(file: string): Promise<boolean> {
 /** `over`: OpenAI does not take it any more, so only signing in again helps. `unsure`: nothing was settled, and nothing has changed. */
 export type Renewed = 'renewed' | 'over' | 'unsure'
 const running = new Map<string, Promise<Renewed>>()
-/** When a home was last tried, and the age of a sign-in that has nothing to renew there (an API key, or one kept elsewhere). */
-const tried = new Map<string, number>()
+/** The age of a sign-in no program has to wait for: nothing to renew there (an API key, or one kept elsewhere), or turned down for good. */
 const never = new Map<string, number>()
 
 async function renew(exe: string, configDir: string | null, home: string): Promise<Renewed> {
@@ -106,7 +103,9 @@ async function renew(exe: string, configDir: string | null, home: string): Promi
   if (said?.account !== null) return 'unsure'
   // Turned down, perhaps only because another program was quicker and still waits for the new one.
   for (const end = Date.now() + PATIENCE.other; Date.now() < end && codexSignedAt(configDir) !== null; await pause(250)) if (moved()) return 'renewed'
-  return moved() ? 'renewed' : 'over'
+  if (moved()) return 'renewed'
+  never.set(home, before)
+  return 'over'
 }
 
 /** Has the sign-in renewed. Asked for twice at once, it is done once. */
@@ -114,8 +113,7 @@ export function renewCodex(exe: string, configDir: string | null): Promise<Renew
   const home = path.resolve(codexHome(configDir))
   const now = running.get(home)
   if (now) return now
-  tried.set(home, Date.now())
-  const p = renew(exe, configDir, home).catch((): Renewed => 'unsure').finally(() => { running.delete(home); tried.set(home, Date.now()) })
+  const p = renew(exe, configDir, home).catch((): Renewed => 'unsure').finally(() => running.delete(home))
   running.set(home, p)
   return p
 }
@@ -123,13 +121,13 @@ export function renewCodex(exe: string, configDir: string | null): Promise<Renew
 /**
  * Before an agent's program starts: when the sign-in may have run out (the computer was off for long), it is renewed first.
  * Several that start together would otherwise each try with the same key. Undefined, and nothing to wait for, in every other case.
- * Nobody waits longer than OpenAI gets for its answer.
+ * After a try that failed, the next one waits as well. Nobody waits longer than OpenAI gets for its answer.
  */
 export function codexFresh(exe: string | null | undefined, configDir: string | null): Promise<unknown> | undefined {
   const at = codexSignedAt(configDir)
   if (!exe || at === null || Date.now() - at < RENEW.stale) return undefined
   const home = path.resolve(codexHome(configDir))
-  if (!running.has(home) && (never.get(home) === at || Date.now() - (tried.get(home) || 0) < RENEW.soon)) return undefined
+  if (never.get(home) === at) return undefined
   return new Promise((r) => {
     const enough = setTimeout(r, PATIENCE.answer)
     void renewCodex(exe, configDir).then((said) => { clearTimeout(enough); r(said) })
