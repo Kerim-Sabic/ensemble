@@ -411,6 +411,58 @@ async function hubWork(c: Ctx): Promise<void> {
       same('then what was written after it, each once', [t.heard('Northwind report'), t.heard('second quarter')], [2, 1])
     }),
 
+    work(c, 'a new sign-in while signed in', true, async (t) => {
+      const [one, two] = t.claude
+      const login = (a: Account, more: Any = {}): void => { for (const state of ['starting', 'success']) t.h.accounts.host.emit({ type: 'login', progress: { accountId: a.id, state, ...(state === 'success' ? more : {}) } }) }
+      const programs = (a: Account): Work[] => Work.all.filter((w) => w.s === t.s(a))
+      const round = async (title: string): Promise<void> => {
+        const task = t.give(one, title)
+        await soon(c, () => !!t.now(one))
+        t.now(one)?.finish()
+        await soon(c, () => task.status === 'done' && !t.s(one).busy)
+      }
+      await round('Add up the invoices')
+      const other = t.give(two, 'Sort the receipts')
+      await soon(c, () => !!t.now(two))
+      login(one)
+      same('renewed: its resting program is closed, nobody else is touched', [programs(one).map((w) => w.gone), programs(two).map((w) => w.gone)], [[true], [false]])
+
+      const task = t.give(one, 'Write the summary')
+      await soon(c, () => !!t.now(one))
+      login(one)
+      same('renewed in the middle of a reply: the reply goes on', [programs(one).map((w) => w.gone), task.status], [[true, false], 'running'])
+      t.now(one)?.finish()
+      await soon(c, () => task.status === 'done' && !t.s(one).busy)
+      same('and is given once, by the program that began it', [task.status, t.heard('Write the summary, all of it')], ['done', 1])
+      await round('Check the summary')
+      same('what comes next starts with the new sign-in', programs(one).map((w) => w.gone), [true, true, false])
+
+      const waits = t.hub.waits
+      t.hub.waits = (s: AgentSession): boolean => s === t.s(one) || waits.call(t.hub, s)
+      login(one)
+      same('renewed while something it started still runs: that is not cut off', programs(one).at(-1)?.gone, false)
+      login(one, { other: { was: 'a@example.com', now: 'b@example.com' } })
+      same('signed in as somebody else: closed all the same', programs(one).at(-1)?.gone, true)
+      t.hub.waits = waits
+
+      // Coming back from signed out starts the waiting work by itself. The end of that same sign-in must not count against it.
+      t.now(two)?.finish()
+      await soon(c, () => other.status === 'done')
+      t.only(t.lead, one)
+      const held = t.give(one, 'Send the summary')
+      await soon(c, () => !!t.now(one))
+      t.out.add(one.id)
+      t.now(one)?.refuse()
+      await soon(c, () => held.status === 'queued')
+      t.h.accounts.host.emit({ type: 'login', progress: { accountId: one.id, state: 'starting' } })
+      t.signIn(one)
+      await soon(c, () => held.status === 'running' && !!t.now(one))
+      t.h.accounts.host.emit({ type: 'login', progress: { accountId: one.id, state: 'success' } })
+      t.now(one)?.finish()
+      await soon(c, () => held.status === 'done' && !t.s(one).busy)
+      same('signed out, then in again: the program that went on stays open', [held.status, programs(one).at(-1)?.gone], ['done', false])
+    }),
+
     work(c, 'Stop during the look', true, async (t) => {
       t.say('Go on with the Northwind report')
       await soon(c, () => !!t.now(t.lead))

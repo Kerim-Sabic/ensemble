@@ -15,6 +15,7 @@ import {
   PROVIDER_NAMES,
   type Account,
   type AccountStatus,
+  type LoginProgress,
   type AgentState,
   type Attachment,
   type Bootstrap,
@@ -704,6 +705,7 @@ export class Hub implements SessionHost {
         // Every change in an account's usage is a chance to move work on before it fails.
         if (ev.type === 'account-usage') this.failover?.observe(ev.usage.accountId)
         else if (ev.type === 'account-status') this.signInMoved(ev.status)
+        else if (ev.type === 'login') this.signInMade(ev.progress)
       },
       claudePath: () => this.settings.claudePath,
       leadId: () => this.settings?.leadId ?? null,
@@ -7299,6 +7301,22 @@ ${task.brief}`.slice(0, 3000)
       this.failover?.observe(id)
       this.goOnSignedIn()
     }
+  }
+
+  /** Accounts that were signed out when their sign-in began. For those, signInMoved does all of it. */
+  private wasOut = new Set<string>()
+
+  /** A new sign-in for an account that still had one: its programs were started with the old one. */
+  private signInMade(p: LoginProgress): void {
+    const id = p.accountId
+    if (p.state === 'starting') {
+      if (this.outNow.has(id)) this.wasOut.add(id)
+      else this.wasOut.delete(id)
+    }
+    if (p.state !== 'success' || this.wasOut.delete(id)) return
+    this.spare.drop()
+    // The old one works until its own end, so a renewal does not cut off what an agent started itself. Another account does.
+    for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id && (p.other || !this.waits(s))) s.recycle()
   }
 
   /** Looks again at everything that waits for a sign-in: what can go on now does, the rest stays as it is and says nothing new. */
