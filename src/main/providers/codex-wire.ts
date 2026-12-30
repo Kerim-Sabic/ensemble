@@ -176,9 +176,9 @@ export class CodexWire {
 
   /**
    * Lets the program go. Closing its input makes it stop its commands, finish writing the conversation and leave by
-   * itself, also when the app is gone a moment later; one that does not is ended.
+   * itself, also when the app is gone a moment later; one that does not is ended. `ms`: when that is (codex-signin.ts, codexLeave).
    */
-  close(): Promise<void> {
+  close(ms = CLOSE_MS): Promise<void> {
     if (this.closing || this.dead) return this.ended
     this.closing = true
     for (const w of this.waiting.values()) w.no(new WireGone('The ChatGPT program was let go.'))
@@ -188,7 +188,7 @@ export class CodexWire {
     } catch {
       /* already closed */
     }
-    const timer = setTimeout(() => this.kill(), CLOSE_MS)
+    const timer = setTimeout(() => this.kill(), ms)
     void this.ended.then(() => clearTimeout(timer))
     return this.ended
   }

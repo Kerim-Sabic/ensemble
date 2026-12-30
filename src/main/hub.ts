@@ -7110,7 +7110,7 @@ ${task.brief}`.slice(0, 3000)
       session.recycle()
       // Refused at once, it has done nothing yet, and hears the same words as the first time.
       const begun = !!(ev.tools || ev.resultText.trim())
-      session.enqueue({ ...pending, itemIds: begun ? [] : pending.itemIds, text: begun ? `<recovery>\nYour sign-in ended partway through this, and you were started again with another one. Your conversation is intact. Look at what is already done before redoing anything, then carry on.\n</recovery>\n\n${pending.text}` : pending.text }, true)
+      session.enqueue({ ...pending, signedAgain: true, itemIds: begun ? [] : pending.itemIds, text: begun ? `<recovery>\nYour sign-in ended partway through this, and you were started again with another one. Your conversation is intact. Look at what is already done before redoing anything, then carry on.\n</recovery>\n\n${pending.text}` : pending.text }, true)
       return
     }
     // Out of allowance while reading reports or the user's message: what it was given waits for

@@ -8,7 +8,8 @@ import path from 'node:path'
 import { AccountManager, type ChatgptTools } from '../../src/main/accounts'
 import { findCodex } from '../../src/main/locate'
 import { probeCodex } from '../../src/main/providers/codex-probe'
-import { codexFresh, codexSignedAt, codexSignIn, renewCodex, type Renewed } from '../../src/main/providers/codex-signin'
+import { askCodexOnce } from '../../src/main/providers/codex'
+import { codexFresh, codexLeave, codexSignedAt, codexSignIn, PATIENCE, RENEW, renewCodex, type Renewed } from '../../src/main/providers/codex-signin'
 import { CodexWire } from '../../src/main/providers/codex-wire'
 import { isChatgptSignInText, signInNews } from '../../src/shared/signin'
 import type { Account, HubEvent, LoginProgress } from '../../src/shared/types'
@@ -23,8 +24,10 @@ const REVOKED = 'Your access token could not be refreshed because your refresh t
 function words(c: Ctx): void {
   c.same('words: every way of saying that the sign-in is over is known', [
     REVOKED, 'Your access token could not be refreshed.', 'Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.', 'Encountered invalidated oauth token for user, failing request', 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header', 'Your session has ended. Please log in again.', 'Not logged in',
+    'Not logged in. Run `codex login` or set CODEX_API_KEY.', 'exceeded retry limit, last status: 401 Unauthorized', 'Your authentication session could not be refreshed automatically. Please log out and sign in again.', 'Your authentication token has been invalidated. Please try signing in again.',
   ].filter((t) => !isChatgptSignInText(t)), [])
-  c.same('words: other failures are not taken for it', ['You’ve hit your usage limit. Try again at 4:01 PM.', 'stream disconnected before completion', 'Selected model is at capacity. Please try a different model.', '', undefined].filter((t) => isChatgptSignInText(t)), [])
+  c.same('words: other failures are not taken for it', ['You’ve hit your usage limit. Try again at 4:01 PM.', 'stream disconnected before completion', 'Selected model is at capacity. Please try a different model.', '', undefined,
+    'MCP server "tracker" failed: 401', 'The tracker MCP server is not logged in. Run `codex mcp login tracker`.', 'error loading src/pages/login.tsx: file is locked', 'tool call failed: HTTP 401 from https://api.example.com', 'context window exceeded while reading LoginForm'].filter((t) => isChatgptSignInText(t)), [])
 }
 
 async function accounts(c: Ctx): Promise<void> {
@@ -37,7 +40,7 @@ async function accounts(c: Ctx): Promise<void> {
     fs.mkdirSync(data, { recursive: true })
     fs.writeFileSync(path.join(data, 'accounts.json'), JSON.stringify([{ id: 'gpt', provider: 'chatgpt', name: 'Grace', role: '', accent: 'green', configDir: path.join(data, 'home'), enabled: true, createdAt: 1 }]))
     /** `at`: when the sign-in was made. `says`: what a renewal comes to. */
-    const now = { at: Date.now() - days * DAY as number | null, says: 'renewed' as Renewed, email: 'grace@example.com', atWork: false, sign: async (_stop: AbortSignal): Promise<string | null> => null }
+    const now = { at: Date.now() - days * DAY as number | null, says: 'renewed' as Renewed, email: 'grace@example.com', atWork: false, sign: async (_stop: AbortSignal): Promise<string | null> => null, hold: undefined as Promise<void> | undefined }
     const states: string[] = [], changes: string[] = [], opened: string[] = [], progress: LoginProgress[] = []
     let renewals = 0
     const tools: ChatgptTools = {
@@ -45,7 +48,7 @@ async function accounts(c: Ctx): Promise<void> {
       status: async () => (now.at === null ? { signedIn: false } : { signedIn: true, method }),
       probe: async () => ({ models: [], usage: null, email: now.email, plan: 'Pro', pays: method === 'ChatGPT' ? 'plan' : 'api' }) as Any,
       signedAt: () => now.at,
-      renew: async () => { renewals++; if (now.says === 'renewed') now.at = Date.now(); return now.says },
+      renew: async () => { renewals++; await now.hold; if (now.says === 'renewed') now.at = Date.now(); return now.says },
       signIn: async (_exe, _dir, stop, show) => { show('https://auth.example.com/sign-in'); return now.sign(stop) },
     }
     const m = new (AccountManager as Any)({ dataDir: data, claudePath: () => process.execPath, atWork: () => now.atWork, openLink: (u: string) => opened.push(u), signInChanged: (id: string) => changes.push(id), emit: (e: HubEvent) => { if (e.type === 'account-status') states.push(e.status.state); if (e.type === 'login') progress.push(e.progress) } }, undefined, undefined, undefined, undefined, tools) as AccountManager
@@ -71,6 +74,29 @@ async function accounts(c: Ctx): Promise<void> {
         dead.now.says = 'over'
         for (let i = 0; i < 3; i++) await dead.m.refresh('gpt')
         same('turned down ahead of time: what it has still works, so nobody is signed out for it, and it is not asked again and again', [dead.s()?.state, dead.renewals(), dead.states.includes('signed-out')], ['ready', 1, false])
+        same('it is said days before it has run out, with the day', [dead.s()?.endsAt, dead.s()?.renewedAt, dead.news(), signInNews(dead.m.accounts, Object.fromEntries(dead.m.statuses), undefined, Date.now())[0]?.again], [dead.now.at! + 10 * DAY, dead.now.at, ['ends'], true])
+        const again = await make('dead-again', 6)
+        fs.copyFileSync(path.join(root, 'dead', 'sign-ins.json'), path.join(root, 'dead-again', 'sign-ins.json'))
+        same('and it is forgotten once there is a new one', [again.s()?.endsAt, again.news()], [undefined, []])
+        const past = await make('past', 1)
+        past.now.at = Date.now() - 10.1 * DAY
+        past.now.says = 'over'
+        await past.m.refresh('gpt')
+        same('turned down after it had run out: signed out, before anybody works on it', [past.s()?.state, past.news()], ['signed-out', ['ended']])
+        past.now.says = 'renewed'
+        ;(past.m as Any).renewNext.clear()
+        await past.m.refresh('gpt')
+        same('taken after all: back', [past.s()?.state, past.s()?.endsAt, past.news()], ['ready', undefined, []])
+        const slow = await make('slow', 1)
+        slow.now.at = Date.now() - 6 * DAY
+        slow.states.length = 0
+        let go = (): void => {}
+        slow.now.hold = new Promise((r) => { go = r })
+        const check1 = slow.m.refresh('gpt')
+        await soon(c, () => slow.states.length > 0)
+        same('while it is renewed the account can be worked on', slow.states, ['ready'])
+        go()
+        await check1
         const key = await make('key', 40, 'an API key - sk-***')
         same('an API key has no date, and says none', key.s()?.renewedAt, undefined)
       }),
@@ -175,8 +201,9 @@ async function real(c: Ctx): Promise<void> {
   const servers: http.Server[] = []
   const ports = new Map<string, number>()
   /** Gives each key once, as OpenAI does. */
-  const make = async (name: string, days: number, refuse?: [number, Any]) => {
+  const make = async (name: string, days: number, refuse?: [number, Any], delay = 0) => {
     let turn = 1
+    const says = { refuse, hang: false }
     const asked: string[] = []
     const srv = http.createServer((q, r) => {
       let text = ''
@@ -186,10 +213,12 @@ async function real(c: Ctx): Promise<void> {
         if (!q.url?.split('?')[0].endsWith('/oauth/token')) return say(404, {})
         const v = text.startsWith('{') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text))
         asked.push(v.grant_type)
-        if (refuse) return say(...refuse)
+        if (says.hang) return
+        if (says.refuse) return say(...says.refuse)
         if (v.grant_type === 'refresh_token' && v.refresh_token !== `key-${turn}`) return say(400, { error: { code: 'refresh_token_reused' } })
         turn++
-        say(200, { id_token: invented(turn, 1), access_token: invented(turn, 10), refresh_token: `key-${turn}` })
+        const n = turn
+        setTimeout(() => say(200, { id_token: invented(n, 1), access_token: invented(n, 10), refresh_token: `key-${n}` }), delay)
       })
     })
     servers.push(srv)
@@ -199,14 +228,23 @@ async function real(c: Ctx): Promise<void> {
     const file = path.join(home, 'auth.json')
     fs.mkdirSync(home, { recursive: true })
     fs.writeFileSync(path.join(home, 'config.toml'), `chatgpt_base_url = "http://127.0.0.1:${port}/backend-api/"\ncli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n`)
-    fs.writeFileSync(file, JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { id_token: invented(1, 1), access_token: invented(1, 2), refresh_token: 'key-1', account_id: 'acc-1' }, last_refresh: new Date().toISOString() }))
+    fs.writeFileSync(file, JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { id_token: invented(1, 1), access_token: invented(1, 10 - days), refresh_token: 'key-1', account_id: 'acc-1' }, last_refresh: new Date().toISOString() }))
     const then = seconds() - days * 86400
     fs.utimesSync(file, then, then)
     ports.set(home, port)
-    return { home, file, asked, key: (): string => JSON.parse(fs.readFileSync(file, 'utf8')).tokens.refresh_token }
+    return { home, file, asked, says, cut: (): void => srv.closeAllConnections(), key: (): string => JSON.parse(fs.readFileSync(file, 'utf8')).tokens.refresh_token }
   }
   const launch = CodexWire.launch
+  const { other } = PATIENCE
+  const { soon: next } = RENEW
+  /** A program of somebody else's, or an agent's: started like ours, and left to the check. */
+  const program = (home: string): CodexWire => {
+    const w = new CodexWire(exe, home, { note: () => {}, gone: () => {}, ask: async () => null })
+    void w.call('initialize', { clientInfo: { name: 'check', title: 'check', version: '1' }, capabilities: null }, 60_000).then(() => { w.notify('initialized'); return w.call('account/read', { refreshToken: true }, 60_000) }).catch(() => undefined)
+    return w
+  }
   try {
+    PATIENCE.other = 8000
     CodexWire.launch = (program, env) => {
       const at = `http://127.0.0.1:${ports.get(env.CODEX_HOME)}`
       return spawn(program, ['app-server'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, CODEX_REFRESH_TOKEN_URL_OVERRIDE: `${at}/oauth/token`, CODEX_REVOKE_TOKEN_URL_OVERRIDE: `${at}/oauth/revoke`, CODEX_APP_SERVER_LOGIN_ISSUER: at, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost' } })
@@ -231,6 +269,52 @@ async function real(c: Ctx): Promise<void> {
         if (holder) { holder.kill(); await new Promise((r) => holder.once('exit', r)) } else fs.chmodSync(t.file, 0o600)
         same('and the next time it is renewed', [await renewCodex(exe, t.home), t.key()], ['renewed', 'key-2'])
       }),
+      part(c, 'a slow answer', async () => {
+        const t = await make('slow', 12, undefined, 3000)
+        same('run out, and OpenAI takes its time: the program renews it as it starts, and it is not asked once more', [await codexFresh(exe, t.home), t.asked, t.key()], ['renewed', ['refresh_token'], 'key-2'])
+      }),
+      part(c, 'a program that is closed', async () => {
+        const [old, young] = [await make('closed', 12, undefined, 2500), await make('closed-young', 6)]
+        same('only a sign-in that may have run out gives a program longer to leave', [codexLeave(old.home), codexLeave(young.home), codexLeave(path.join(root, 'nobody'))], [PATIENCE.answer, undefined, undefined])
+        const w = program(old.home)
+        await soon(c, () => old.asked.length > 0)
+        await w.close(codexLeave(old.home))
+        same('an agent’s program closed while it renews saves the new one first', [old.key(), await renewCodex(exe, old.home)], ['key-2', 'renewed'])
+      }),
+      part(c, 'another program was quicker', async () => {
+        const t = await make('quicker', 6, undefined, 4000)
+        const w = program(t.home)
+        await soon(c, () => t.asked.length > 0)
+        same('its new one is waited for, and nobody counts as signed out', [await renewCodex(exe, t.home), t.key()], ['renewed', 'key-2'])
+        await w.close()
+      }),
+      part(c, 'not reachable at first', async () => {
+        const t = await make('first', 12, [503, {}])
+        const first = await codexFresh(exe, t.home)
+        const straight = codexFresh(exe, t.home)
+        t.says.refuse = undefined
+        RENEW.soon = 0
+        const waits = [1, 2, 3].map(() => codexFresh(exe, t.home))
+        t.asked.length = 0
+        same('one try fails: not tried again at once, and those that start later wait for one renewal once more', [first, straight, await Promise.all(waits), t.asked, t.key()], ['unsure', undefined, ['renewed', 'renewed', 'renewed'], ['refresh_token'], 'key-2'])
+        const key = await make('api', 12)
+        fs.writeFileSync(key.file, JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-invented' }))
+        const then = seconds() - 12 * 86400
+        fs.utimesSync(key.file, then, then)
+        same('an API key has nothing to renew, and that is asked once', [await codexFresh(exe, key.home), codexFresh(exe, key.home), key.asked], ['unsure', undefined, []])
+        const away = await make('away-long', 12)
+        away.says.hang = true
+        const stop = new AbortController()
+        const ask = (more: Any): Promise<string> => askCodexOnce({ configDir: away.home, cwd: root, executable: exe, system: '', prompt: 'x', ...more }).then(() => 'answered', (e: Error) => e.message)
+        const asked = [ask({ signal: stop.signal }), ask({ timeoutMs: 400 })]
+        await soon(c, () => away.asked.length > 0)
+        stop.abort()
+        const at = Date.now()
+        same('a short question does not outlast its own end while it waits for that', [await Promise.all(asked), Date.now() - at < 3000], [['Cancelled.', 'Timed out.'], true])
+        away.says.hang = false
+        away.says.refuse = [503, {}]
+        away.cut()
+      }),
       part(c, 'several start together', async () => {
         const [t, young] = [await make('together', 12), await make('young', 6)]
         const waits = [1, 2, 3].map(() => codexFresh(exe, t.home))
@@ -252,9 +336,12 @@ async function real(c: Ctx): Promise<void> {
         same('finished in the browser: the new one takes its place', [done, t.key(), page > 0], [null, 'key-2', true])
       }) : undefined,
     ])
+    await soon(c, () => CodexWire.running.size === 0, 20_000)
     same('no program is left', CodexWire.running.size, 0)
   } finally {
     CodexWire.launch = launch
+    PATIENCE.other = other
+    RENEW.soon = next
     for (const s of servers) s.close()
   }
 }

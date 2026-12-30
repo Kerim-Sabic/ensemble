@@ -30,6 +30,8 @@ export interface SignInNews {
   endsAt?: number
   /** What ends is its sign-in for a year: the ordinary one is over by then, or ends before it. */
   year?: boolean
+  /** A ChatGPT sign-in that OpenAI did not renew: only signing in again helps, and `endsAt` is when it has run out. */
+  again?: boolean
 }
 
 /**
@@ -46,7 +48,7 @@ export function signInNews(accounts: Pick<Account, 'id' | 'enabled'>[], statuses
       // With one for a year at hand, the end of the ordinary one stops nothing: the later of the two counts.
       const year = !!s.year && !s.year.wrong && s.year.endsAt >= (s.endsAt || 0)
       const ends = year ? s.year!.endsAt : s.endsAt
-      if (ends && now >= ends - ENDS_EARLY_MS - NOTICE_MS) out.push({ id: a.id, kind: 'ends', key: ends, endsAt: ends, ...(year ? { year } : {}) })
+      if (ends && now >= ends - ENDS_EARLY_MS - NOTICE_MS) out.push({ id: a.id, kind: 'ends', key: ends, endsAt: ends, ...(year ? { year } : {}), ...(s.renewedAt !== undefined ? { again: true } : {}) })
     }
   }
   return out
@@ -54,8 +56,8 @@ export function signInNews(accounts: Pick<Account, 'id' | 'enabled'>[], statuses
     .sort((x, y) => Number(y.kind === 'ended') - Number(x.kind === 'ended') || x.key - y.key)
 }
 
-/** The day of an end that is known roughly: Claude names none for a sign-in for a year. */
-export const aboutDay = (at: number, now: number): string => day(at, now)
+/** The day of an end that is known roughly: Claude names none for a sign-in for a year, and OpenAI none at all. */
+export const aboutDay = (at: number, now: number, long = true): string => day(at, now, long)
 
 /** With its year only where the day alone could be mistaken, and never broken over two lines. */
 const day = (at: number, now: number, long = true): string =>
@@ -72,15 +74,19 @@ export function endWords(endsAt: number, now: number): string {
   return `Claude ends this sign-in between ${day(endsAt - ENDS_EARLY_MS, now)} and ${day(endsAt, now)}.`
 }
 
+/** A tool or a connector has a sign-in of its own, and says so in much the same words. */
+const ofTool = (text: string | undefined): boolean => /\bmcp\b|\bconnector\b/i.test(text || '')
+
 /**
  * Whether a refused reply's words say that the sign-in itself is over. Only a hint: the account is looked at before
  * anything is done about it (accounts.ts, lookAgain).
  */
-export const saysEnded = (text: string | undefined): boolean => /\blog-?in (?:has )?(?:reached its time limit|expired)|\boauth (?:session|token) (?:has )?(?:expired|revoked)/i.test(text || '')
+export const saysEnded = (text: string | undefined): boolean =>
+  !ofTool(text) && /\blog-?in (?:has )?(?:reached its time limit|expired)|(?:^|api error.*|authenticat.*)\boauth (?:session|token) (?:has )?(?:expired|revoked)/is.test(text || '')
 
 /** The same for ChatGPT, in the wordings of Codex and of OpenAI's own answers. */
 export const isChatgptSignInText = (text: string | undefined): boolean =>
-  /not logged in|login|unauthorized|\b401\b|log ?out and sign in|sign in again|log in again|could not be refreshed|token_(?:revoked|invalidated|expired)|invalidated oauth token|session has ended/i.test(text || '')
+  !ofTool(text) && /\bnot logged in\b|\bcodex login\b|\bstatus:? 401\b|\bsign(?:ing)? in again\b|\blog in again\b|token could not be refreshed|token_(?:revoked|invalidated|expired)|invalidated oauth token|session has ended/i.test(text || '')
 
 /** Whether a failed reply's text is about the sign-in, in every wording Claude Code is known to use. */
 export const isSignInText = (text: string | undefined): boolean =>

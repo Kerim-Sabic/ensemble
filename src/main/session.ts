@@ -102,6 +102,8 @@ export interface Pending {
    * and the user's own messages. A message the user takes back is removed on its own.
    */
   parts?: TurnPart[]
+  /** Sent again once already, with another sign-in or a renewed one. */
+  signedAgain?: boolean
   /** Run again once already on a lesser model, after the strongest one hit its limit. */
   stepped?: boolean
   /** The model the hub is about to give this another go on. */
@@ -1980,7 +1982,8 @@ export class AgentSession implements RuntimeHost {
             this.refused = null
             if (this.ended || this.current !== cur || this.preparing !== cur) return
             this.preparing = null
-            this.emit({ ...ev, ...(said === 'changed' ? { signInChanged: true } : { signedOut: said }) })
+            // Refused once more on the next one: whatever it is, sending it a third time would not help.
+            this.emit({ ...ev, ...(said !== 'changed' ? { signedOut: said } : cur.signedAgain ? { signedOut: false } : { signInChanged: true }) })
           })
           return
         }

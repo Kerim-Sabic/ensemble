@@ -434,6 +434,16 @@ const PARTS = {
     await t.pic('chatgpt-sign-in')
     await t.press('^Cancel$')
     is('called off: back to the account, signed in as before', await t.text('[data-renewed-by-itself]'), /Renewed by itself/)
+    const over = (days) => t.js(`window.__ensemble.setState((s) => ({ statuses: { ...s.statuses, [GPT.id]: { ...s.statuses[GPT.id], state: 'ready', endsAt: Date.now() + ${days} * 86400e3 } } })); await sl(300); seen('[data-renewed-by-itself]')[0]?.scrollIntoView({ block: 'center' }); await sl(150)`)
+    await over(4)
+    is('OpenAI did not renew it: said on the account, with the day and what helps', await t.text('[data-renewed-by-itself]'), /^OpenAI did not renew this sign-in\. It works until about \d.*\. Sign in again before that, and nothing stops\. \| Sign in again$/s)
+    await t.pic('chatgpt-over')
+    await t.js(`S().setModal(null); await sl(400)`)
+    is('and in the sidebar', await t.text('[data-sign-in-notice=ends]'), /ChatGPT’s sign-in ends soon.*OpenAI did not renew it\. It works until about \d.*Sign in again.*Later$/s)
+    await t.pic('chatgpt-notice')
+    await t.press('^Sign in again', '[data-sign-in-notice] button')
+    is('its button starts the sign-in', await t.text('[data-stays]'), /stays signed in as before until you finish there\.$/)
+    await t.press('^Cancel$')
   },
 
   /** A Claude account kept for a year, from the notice to taking it away again. In the demo nothing is opened or pasted. */

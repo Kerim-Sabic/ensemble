@@ -69,6 +69,10 @@ interface KeptSignIn {
    * NO_DATE. It counts as over only while there is one for a year to work on.
    */
   doubt?: number
+  /** ChatGPT: OpenAI did not renew the one made or renewed then. It works until it runs out. */
+  unrenewed?: number
+  /** The person took away what the account worked on: that it is out is no news. */
+  left?: true
 }
 const NO_DATE = -1
 /** A ChatGPT sign-in this young was not refused for its age. */
@@ -588,7 +592,7 @@ export class AccountManager {
   private setOut(accountId: string, refused?: number): void {
     const was = this.kept[accountId]
     const prev = this.statuses.get(accountId)
-    const endedAt = was?.endedAt || prev?.endedAt || (!this.leaving.has(accountId) && (was || prev?.state === 'ready') ? Date.now() : undefined)
+    const endedAt = was?.endedAt || prev?.endedAt || (!this.leaving.has(accountId) && !was?.left && (was || prev?.state === 'ready') ? Date.now() : undefined)
     if (was || endedAt) this.keep(accountId, { ...was, email: was?.email || prev?.email, endedAt, refused: refused ?? was?.refused })
     this.outs.set(accountId, (this.outs.get(accountId) || 0) + 1)
     this.setStatus({ accountId, state: 'signed-out', endedAt, year: this.yearOf(accountId), checkedAt: Date.now() })
@@ -669,8 +673,23 @@ export class AccountManager {
     const age = at ? Date.now() - at : 0
     if (!at || age < RENEW.quiet || (age < RENEW.anyway && this.host.atWork?.(a.id)) || Date.now() < (this.renewNext.get(a.id) || 0)) return
     this.renewNext.set(a.id, Date.now() + RENEW.again)
-    // Turned down: what it has now still works until it runs out, and a reply refused then says so (look).
-    if ((await this.chatgpt.renew(exe, a.configDir)) === 'over') this.renewNext.set(a.id, Date.now() + 24 * RENEW.again)
+    if ((await this.chatgpt.renew(exe, a.configDir)) !== 'over' || this.disposed || this.get(a.id) !== a || this.chatgpt.signedAt(a.configDir) !== at) return
+    // Turned down: what it has now still works until it runs out, and the person hears of it before that.
+    this.renewNext.set(a.id, Date.now() + 24 * RENEW.again)
+    this.keep(a.id, { ...this.kept[a.id], unrenewed: at })
+  }
+
+  /** What is known about a ChatGPT sign-in's age, and its end once OpenAI has turned a renewal down. */
+  private chatgptDates(a: Account): Pick<AccountStatus, 'renewedAt' | 'endsAt'> {
+    const at = this.chatgpt.signedAt(a.configDir)
+    if (!at) return {}
+    return { renewedAt: at, ...(this.kept[a.id]?.unrenewed === at ? { endsAt: at + RENEW.over } : {}) }
+  }
+
+  /** Who a ChatGPT account is. That its sign-in was not renewed is remembered as long as it is the same one. */
+  private keepWho(a: Account, email: string | undefined): void {
+    const { unrenewed } = this.kept[a.id] || {}
+    this.keep(a.id, { email, ...(unrenewed && unrenewed === this.chatgpt.signedAt(a.configDir) ? { unrenewed } : {}) })
   }
 
   /** The app's own browser sign-in for ChatGPT. The sign-in there is stays until the new one is saved. */
@@ -780,6 +799,8 @@ export class AccountManager {
     const exe = findClaude(this.host.claudePath())
     if (y && (!exe || (await this.year.try(a.configDir, y.token, this.host.dataDir, exe)).said !== 'refused')) return false
     if (this.disposed || this.get(a.id) !== a || !this.onYear.has(a.id)) return false
+    // Another one took its place while Claude was asked: what was refused is not in use any more.
+    if (y && this.years.get(a.id)?.token !== y.token) return this.usableYear(a.id) ? 'changed' : false
     this.years.refuse(a.id, Date.now())
     const auth = await this.claudeAuth(a.configDir)
     if (this.disposed || this.get(a.id) !== a || !this.onYear.has(a.id)) return false
@@ -820,6 +841,13 @@ export class AccountManager {
     await this.year.open(exe, a.configDir, claudeEnv(a.configDir, true))
   }
 
+  /** How often an account's sign-ins were changed by hand. What was being tried before that is not kept after it. */
+  private turns = new Map<string, number>()
+  private turn(id: string): number {
+    this.turns.set(id, (this.turns.get(id) || 0) + 1)
+    return this.turns.get(id)!
+  }
+
   /** Keeps a sign-in for a year, once Claude has taken it. Its text is never part of what this says. */
   async yearKeep(id: string, text: string, sure = false): Promise<YearSaid> {
     const a = this.yearAccount(id)
@@ -836,8 +864,12 @@ export class AccountManager {
     if (other && other !== a) return { ok: false, message: `${other.name} already has this one. Sign in to claude.ai in your browser with ${a.name}’s own account, then open Claude’s window again.` }
     const exe = findClaude(this.host.claudePath())
     if (!exe) throw new Error('Claude Code is not installed on this computer.')
+    const turn = this.turn(id)
+    const who = this.kept[id]?.email
     const tried = await this.year.try(a.configDir, token, this.host.dataDir, exe)
     if (this.disposed || this.get(id) !== a) return { ok: false, message: 'This account is not there any more.' }
+    // It is what the person did last that counts, and one made for the address before is not this one's.
+    if (this.turns.get(id) !== turn || !this.fits(id, who)) return { ok: false, message: `${a.name}’s sign-in was changed while this one was tried, so it was not kept. Press Paste again if you still want it.` }
     if (tried.said === 'refused') return { ok: false, message: 'Claude did not accept this one, so it was not kept. Check that you copied the whole line, or open Claude’s window again for a new one.' }
     if (tried.said === 'unsure') return { ok: false, message: 'Claude could not be reached to try it, so it was not kept yet. Leave Claude’s window open and press Paste again in a moment.' }
     // Two accounts' weeks never refill at the same moment. A sign-in of the wrong one would quietly use up that one's allowance.
@@ -871,9 +903,12 @@ export class AccountManager {
       return
     }
     const used = this.onYear.has(id)
+    this.turn(id)
     this.dropYear(id)
-    // The person took it away themselves: nothing ran out.
-    if (used) this.keep(id, null)
+    // The person took it away themselves: nothing ran out. The usual one is as over as it was, whatever its program says.
+    const { email, refused, doubt } = this.kept[id] || {}
+    const over = refused ?? (doubt === NO_DATE ? undefined : doubt)
+    if (used) this.keep(id, over ? { email, refused: over, left: true } : null)
     if (used) this.leaving.add(id)
     // A check that is still running saw it: its word is not the last one.
     await Promise.resolve(this.probing.get(id)).then(() => this.refresh(a.id)).finally(() => this.leaving.delete(id))
@@ -1173,10 +1208,7 @@ export class AccountManager {
           if (stale()) return
         }
         const plan = /chatgpt/i.test(s.method || '')
-        if (plan) await this.keepChatgpt(a, exe)
-        if (stale()) return
-        const renewedAt = plan ? this.chatgpt.signedAt(a.configDir) || undefined : undefined
-        this.keep(a.id, { email: this.kept[a.id]?.email })
+        this.keepWho(a, this.kept[a.id]?.email)
         // Signed in: show that right away, then fill in the plan, models and allowance.
         this.setStatus({
           accountId: a.id,
@@ -1185,15 +1217,23 @@ export class AccountManager {
           plan: prev?.plan || 'ChatGPT',
           pays: prev?.pays,
           models: prev?.models?.length ? prev.models : CHATGPT_MODELS,
-          renewedAt,
+          ...(plan ? this.chatgptDates(a) : {}),
           checkedAt: Date.now(),
         })
+        if (plan) {
+          const had = this.chatgpt.signedAt(a.configDir)
+          await this.keepChatgpt(a, exe)
+          // Signed out meanwhile: the check that follows says so.
+          if (stale() || (had && !this.chatgpt.signedAt(a.configDir))) return
+          const { renewedAt, endsAt } = this.chatgptDates(a)
+          if (endsAt && Date.now() >= endsAt) return this.setOut(a.id, renewedAt)
+        }
         try {
           const probe = await this.chatgpt.probe(exe, a.configDir)
           if (stale()) return
           if (probe.email) {
             if (this.kept[a.id]?.email && !sameEmail(probe.email, this.kept[a.id].email)) this.dropUsage(a.id)
-            this.keep(a.id, { email: probe.email })
+            this.keepWho(a, probe.email)
           }
           const choices = codexChoices(probe.models, a.configDir)
           this.setStatus({
@@ -1203,7 +1243,7 @@ export class AccountManager {
             plan: probe.plan ? `ChatGPT ${probe.plan}` : probe.pays === 'api' ? 'API key' : prev?.plan || 'ChatGPT',
             pays: probe.pays || prev?.pays,
             models: choices.length ? choices : prev?.models?.length && (!probe.email || prev.email === probe.email) ? prev.models : CHATGPT_MODELS,
-            renewedAt,
+            ...(plan ? this.chatgptDates(a) : {}),
             checkedAt: Date.now(),
           })
           if (probe.usage) this.setUsage(a.id, probe.usage)
@@ -1498,6 +1538,7 @@ export class AccountManager {
       return
     }
     this.cancelLogin(id)
+    this.turn(id)
     if (this.host.demo) {
       this.progress({ accountId: id, state: 'waiting', url: 'https://example.com/sign-in' })
       const was = this.statuses.get(id)
@@ -1646,6 +1687,7 @@ export class AccountManager {
     const isClaude = a.provider === 'claude'
     // First, because this alone can fail: then nothing has changed.
     this.leaving.add(id)
+    this.turn(id)
     try {
       this.dropYear(id)
     } catch (e) {

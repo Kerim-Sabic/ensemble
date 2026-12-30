@@ -745,9 +745,11 @@ export function AccountSheet() {
               <Section title="Sign-in">
                 <div className="flex items-center gap-3 rounded-[12px] px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--line)]" data-renewed-by-itself>
                   <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-2">
-                    <span className="font-medium text-ink">Renewed by itself.</span> Ensemble renews this sign-in every few days, before it runs out. The last time was on {aboutDay(status.renewedAt, Date.now())}.
+                    {endsAt
+                      ? <><span className="font-medium text-ink">OpenAI did not renew this sign-in.</span> It works until about {aboutDay(endsAt, Date.now())}. Sign in again before that, and nothing stops.</>
+                      : <><span className="font-medium text-ink">Renewed by itself.</span> Ensemble renews this sign-in every few days, before it runs out. The last time was on {aboutDay(status.renewedAt, Date.now())}.</>}
                   </p>
-                  <Button size="sm" onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
+                  <Button size="sm" variant={endsAt ? 'primary' : undefined} onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
                     <LogIn className="size-3.5" /> Sign in again
                   </Button>
                 </div>

@@ -597,10 +597,11 @@ Anyone who has that line can use your Claude plan, so do not send it to anybody.
 
 ## Stay signed in to ChatGPT
 
-There is nothing to set up. A ChatGPT sign-in has to be renewed about every ten days, and the key for that works only once. When several agents renewed at the same moment, or a program was closed or its file was in use just then, the new sign-in was lost and you were signed out. Ensemble now renews it days ahead, with one program, while nobody works on the account. That also keeps accounts signed in that you rarely use, as long as Ensemble runs now and then.
+There is nothing to set up. A ChatGPT sign-in has to be renewed about every ten days, and the key for that works only once. When several agents renewed at the same moment, or a program was closed or its file was in use just then, the new sign-in was lost and you were signed out. Ensemble now renews it days ahead, with one program: from the fifth day while nobody works on the account, and from the seventh in any case. That also keeps accounts signed in that you rarely use, as long as Ensemble runs now and then.
 
 - **Signing in again is safe.** The sign-in you have stays until you have finished the new one in the browser. Before 9.7 it was ended as soon as the page opened, so whoever closed that page was signed out.
 - **If a reply is refused because of the sign-in,** Ensemble renews it once and sends the same again. If OpenAI does not accept it any more, the account counts as signed out right away and its work goes on elsewhere.
+- **If OpenAI does not renew it,** the sign-in you have works on until it runs out. A card in the sidebar tells you days before that, so you can sign in again in time.
 - **The account shows when it was last renewed,** under **Sign-in**.
 
 OpenAI can still end a sign-in itself, for example when you change your password or sign out of all devices. A ChatGPT account that was already on this computer shares its sign-in with the ChatGPT app and Codex: signing out there, or running `codex login` in a terminal, ends it here too. An account you add in Ensemble has a sign-in of its own.

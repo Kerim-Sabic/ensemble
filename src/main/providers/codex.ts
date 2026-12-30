@@ -15,7 +15,7 @@ import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './ty
 import type { TurnUsage } from '@shared/usage'
 import { NativeTimeline, videoSourcesCurrent } from './video-timeline'
 import { TaskReport } from './task-report'
-import { codexFresh } from './codex-signin'
+import { codexFresh, codexLeave } from './codex-signin'
 import { mediaRecord, shortenedReceipt, type MediaRecord } from './codex-media'
 
 /**
@@ -735,9 +735,15 @@ export async function askCodexOnce(o: {
   timeoutMs?: number
   signal?: AbortSignal
 }): Promise<string> {
-  await codexFresh(o.executable, o.configDir)
+  const from = Date.now()
+  const fresh = codexFresh(o.executable, o.configDir)
+  if (fresh) {
+    const stop = AbortSignal.any([...(o.signal ? [o.signal] : []), ...(o.timeoutMs ? [AbortSignal.timeout(o.timeoutMs)] : [])])
+    await Promise.race([fresh, new Promise((r) => (stop.aborted ? r(null) : stop.addEventListener('abort', r, { once: true })))])
+  }
   return new Promise((resolve, reject) => {
     if (o.signal?.aborted) return reject(new Error('Cancelled.'))
+    if (o.timeoutMs && Date.now() - from >= o.timeoutMs) return reject(new Error('Timed out.'))
     if (!o.executable) return reject(new Error('The ChatGPT runtime was not found.'))
     const args = ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '--json', '-s', 'read-only', '-c', `model_reasoning_effort=${o.effort || 'low'}`, '-c', 'features.sleep_tool=false']
     if (o.model) args.push('-m', o.model)
@@ -754,12 +760,17 @@ export async function askCodexOnce(o: {
       settled = true
       if (timer) clearTimeout(timer)
       o.signal?.removeEventListener('abort', onAbort)
-      // The process can linger after its turn; this ends it.
-      try {
-        child.kill()
-      } catch {
-        /* already gone */
+      // The process can linger after its turn; this ends it, but not while it may be renewing the sign-in.
+      const end = (): void => {
+        try {
+          child.kill()
+        } catch {
+          /* already gone */
+        }
       }
+      const ms = codexLeave(o.configDir)
+      if (ms) child.once('exit', clearTimeout.bind(null, setTimeout(end, ms)))
+      else end()
       if (fail) reject(fail)
       // An error is thrown, never passed off as the answer.
       else if (!out.trim()) reject(new Error(error || stderr.trim().split('\n').pop() || 'No answer came back.'))
@@ -767,7 +778,7 @@ export async function askCodexOnce(o: {
     }
     const onAbort = (): void => finish(new Error('Cancelled.'))
     o.signal?.addEventListener('abort', onAbort)
-    const timer = o.timeoutMs ? setTimeout(() => finish(new Error('Timed out.')), o.timeoutMs) : null
+    const timer = o.timeoutMs ? setTimeout(() => finish(new Error('Timed out.')), Math.max(0, o.timeoutMs - (Date.now() - from))) : null
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       buffer += chunk

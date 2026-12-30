@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { codexHome } from './codex'
-import { CodexWire, WireError } from './codex-wire'
+import { CodexWire } from './codex-wire'
 
 // Keeps a ChatGPT account signed in. Codex renews its sign-in itself, once, when the access it has runs out after about ten
 // days, and the key for that works a single time. The new one is lost, and the person signed out, when several programs renew
@@ -20,11 +20,20 @@ export const RENEW = {
   anyway: 7 * DAY,
   /** From this age on it may have run out: a program that starts waits until it is renewed. */
   stale: 9 * DAY,
+  /** At this age it has run out. */
+  over: 10 * DAY,
   /** After a try that settled nothing. */
   again: 3_600_000,
+  /** The same for programs that start: long enough that those starting together do not each try. */
+  soon: 30_000,
 }
-/** Codex itself gives OpenAI 45 seconds. Nobody ends it before that. */
-const ANSWER_MS = 60_000
+/** How long is waited (ms). Checks shorten it. */
+export const PATIENCE = {
+  /** Codex itself gives OpenAI 45 seconds. Nobody ends it before that. */
+  answer: 60_000,
+  /** So long can another program take to save the sign-in that was turned down here, because that program was quicker. */
+  other: 45_000,
+}
 
 /** When the sign-in was made or last renewed. Null without one in a file. */
 export function codexSignedAt(configDir: string | null): number | null {
@@ -35,16 +44,25 @@ export function codexSignedAt(configDir: string | null): number | null {
   }
 }
 
-async function open(exe: string, configDir: string | null, note: (method: string, params: Record<string, unknown>) => void = () => {}, gone: (why: string) => void = () => {}): Promise<CodexWire> {
-  const wire = new CodexWire(exe, configDir, { note, gone, ask: async () => { throw new Error('Nobody is here to answer.') } })
-  try {
-    await wire.call('initialize', { clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.7.0' }, capabilities: null }, 20_000)
-    wire.notify('initialized')
-    return wire
-  } catch (e) {
-    void wire.close()
-    throw e
-  }
+/**
+ * How long a program that is let go may take to leave. With a sign-in that may have run out it may be renewing it just then,
+ * and ended before it has saved that, it would lose it. Undefined: the usual moment is enough.
+ */
+export function codexLeave(configDir: string | null): number | undefined {
+  const at = codexSignedAt(configDir)
+  return at !== null && Date.now() - at >= RENEW.stale ? PATIENCE.answer : undefined
+}
+
+const open = (exe: string, configDir: string | null, note: (method: string, params: Record<string, unknown>) => void = () => {}, gone: (why: string) => void = () => {}): CodexWire =>
+  new CodexWire(exe, configDir, { note, gone, ask: async () => { throw new Error('Nobody is here to answer.') } })
+
+/**
+ * A sign-in that has run out is renewed during this already, so it gets the time for that. Codex gives up on it after 20
+ * seconds then, and its key is lost when OpenAI answers later: one more reason to renew days before.
+ */
+async function hello(wire: CodexWire): Promise<void> {
+  await wire.call('initialize', { clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.7.0' }, capabilities: null }, PATIENCE.answer)
+  wire.notify('initialized')
 }
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -65,27 +83,30 @@ async function canSave(file: string): Promise<boolean> {
 /** `over`: OpenAI does not take it any more, so only signing in again helps. `unsure`: nothing was settled, and nothing has changed. */
 export type Renewed = 'renewed' | 'over' | 'unsure'
 const running = new Map<string, Promise<Renewed>>()
-/** When a home was last tried, and the age of a sign-in that has nothing to renew (an API key). */
+/** When a home was last tried, and the age of a sign-in that has nothing to renew there (an API key, or one kept elsewhere). */
 const tried = new Map<string, number>()
 const never = new Map<string, number>()
 
 async function renew(exe: string, configDir: string | null, home: string): Promise<Renewed> {
   const before = codexSignedAt(configDir)
   if (before === null || !(await canSave(path.join(home, 'auth.json')))) return 'unsure'
-  const wire = await open(exe, configDir)
   // Another program that renewed it meanwhile did the same work.
   const moved = (): boolean => { const at = codexSignedAt(configDir); return at !== null && at !== before }
+  const wire = open(exe, configDir)
+  let said: { account?: unknown } | undefined
   try {
-    const said = await wire.call<{ account?: { type?: string } | null }>('account/read', { refreshToken: true }, ANSWER_MS).catch((e) => { if (e instanceof WireError) return undefined; throw e })
-    if (moved()) return 'renewed'
-    if (said?.account && said.account.type !== 'chatgpt') never.set(home, before)
-    if (said?.account !== null) return 'unsure'
-    // Refused, perhaps only because another program was quicker and is still saving.
-    await pause(1500)
-    return moved() ? 'renewed' : 'over'
-  } finally {
-    await wire.close()
+    await hello(wire)
+    if (!moved()) said = await wire.call<{ account?: unknown }>('account/read', { refreshToken: true }, PATIENCE.answer)
+  } catch {
+    /* No answer, or a failure that says nothing about the sign-in: the file tells. */
   }
+  await wire.close(PATIENCE.answer)
+  if (moved()) return 'renewed'
+  if (said?.account) never.set(home, before)
+  if (said?.account !== null) return 'unsure'
+  // Turned down, perhaps only because another program was quicker and still waits for the new one.
+  for (const end = Date.now() + PATIENCE.other; Date.now() < end && codexSignedAt(configDir) !== null; await pause(250)) if (moved()) return 'renewed'
+  return moved() ? 'renewed' : 'over'
 }
 
 /** Has the sign-in renewed. Asked for twice at once, it is done once. */
@@ -94,7 +115,7 @@ export function renewCodex(exe: string, configDir: string | null): Promise<Renew
   const now = running.get(home)
   if (now) return now
   tried.set(home, Date.now())
-  const p = renew(exe, configDir, home).catch((): Renewed => 'unsure').finally(() => running.delete(home))
+  const p = renew(exe, configDir, home).catch((): Renewed => 'unsure').finally(() => { running.delete(home); tried.set(home, Date.now()) })
   running.set(home, p)
   return p
 }
@@ -102,14 +123,17 @@ export function renewCodex(exe: string, configDir: string | null): Promise<Renew
 /**
  * Before an agent's program starts: when the sign-in may have run out (the computer was off for long), it is renewed first.
  * Several that start together would otherwise each try with the same key. Undefined, and nothing to wait for, in every other case.
+ * Nobody waits longer than OpenAI gets for its answer.
  */
 export function codexFresh(exe: string | null | undefined, configDir: string | null): Promise<unknown> | undefined {
   const at = codexSignedAt(configDir)
   if (!exe || at === null || Date.now() - at < RENEW.stale) return undefined
   const home = path.resolve(codexHome(configDir))
-  if (running.has(home)) return running.get(home)
-  if (never.get(home) === at || Date.now() - (tried.get(home) || 0) < RENEW.again) return undefined
-  return renewCodex(exe, configDir)
+  if (!running.has(home) && (never.get(home) === at || Date.now() - (tried.get(home) || 0) < RENEW.soon)) return undefined
+  return new Promise((r) => {
+    const enough = setTimeout(r, PATIENCE.answer)
+    void renewCodex(exe, configDir).then((said) => { clearTimeout(enough); r(said) })
+  })
 }
 
 /**
@@ -119,10 +143,11 @@ export function codexFresh(exe: string | null | undefined, configDir: string | n
 export async function codexSignIn(exe: string, configDir: string | null, stop: AbortSignal, show: (url: string) => void): Promise<string | null> {
   let over: (why: string | null) => void = () => {}
   const done = new Promise<string | null>((r) => { over = r })
-  const wire = await open(exe, configDir, (method, p) => {
+  const wire = open(exe, configDir, (method, p) => {
     if (method === 'account/login/completed') over(p.success === true ? null : /timed out/i.test(String(p.error)) ? 'Nobody finished it in the browser within ten minutes.' : 'The sign-in in the browser did not finish.')
   }, () => over('The ChatGPT program stopped before the sign-in was done.'))
   try {
+    await hello(wire)
     if (stop.aborted) return 'Cancelled.'
     const { loginId, authUrl } = await wire.call<{ loginId?: string; authUrl?: string }>('account/login/start', { type: 'chatgpt' }, 30_000)
     const off = (): void => { void wire.call('account/login/cancel', { loginId }, 3000).catch(() => undefined).then(() => over('Cancelled.')) }

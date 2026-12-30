@@ -13,7 +13,7 @@ import {
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
 import { TaskReport } from './task-report'
-import { codexFresh } from './codex-signin'
+import { codexFresh, codexLeave } from './codex-signin'
 import { CodexWire, WireError, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
 
@@ -195,7 +195,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const id = this.openId
     this.openId = null
     this.pending = null
-    const gone = wire.close()
+    const gone = wire.close(codexLeave(this.o.configDir))
     if (!id) return
     const all = CodexLiveRuntime.leaving
     const wait = gone.then(() => {
@@ -210,7 +210,9 @@ export class CodexLiveRuntime implements AgentRuntime {
       this.wire = null
       this.leave(wire)
     }
-    wire.kill()
+    const ms = codexLeave(this.o.configDir)
+    if (ms) void wire.close(ms)
+    else wire.kill()
   }
 
   private starting: { shape: string; done: Promise<void> } | null = null
@@ -251,7 +253,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     } catch (e) {
       if (this.wire === wire) throw e
       // Overtaken by a newer start, or no longer wanted: nothing else knows this program, so it ends here.
-      void wire.close()
+      void wire.close(codexLeave(this.o.configDir))
       if (this.starting && this.starting !== me) return this.starting.done
       throw e
     }
@@ -480,7 +482,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   private endCommands(wire: CodexWire): void {
     void wire.call('thread/backgroundTerminals/clean', { threadId: this.openId }, CodexLiveRuntime.stopMs).catch(() => {
       if (this.wire === wire) void this.letGo()
-      else void wire.close()
+      else void wire.close(codexLeave(this.o.configDir))
     })
   }
 

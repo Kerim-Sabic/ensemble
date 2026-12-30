@@ -181,11 +181,11 @@ async function accounts(c: Ctx): Promise<void> {
     const changes: string[] = []
     const opened: Any[] = []
     const tries: string[] = []
-    const answer: { now: YearTry; read?: Promise<void> } = { now: { said: 'works' } }
+    const answer: { now: YearTry; read?: Promise<void>; held?: Promise<void> } = { now: { said: 'works' } }
     const m = new (AccountManager as Any)(
       { dataDir: data, claudePath: () => process.execPath, ...(more.able === false ? {} : { yearBox: box }), signInChanged: (id: string) => changes.push(id), emit: (e: HubEvent) => { all.push(e); if (e.type === 'account-status') states.push(e.status.state) } },
       undefined, undefined, async (): Promise<Any> => { await answer.read; return { models: [], commands: [], usage: null } },
-      { open: async (...a: Any[]) => { opened.push(a) }, try: async (_dir: string | null, token: string) => { tries.push(token); return answer.now } },
+      { open: async (...a: Any[]) => { opened.push(a) }, try: async (_dir: string | null, token: string) => { tries.push(token); const { now, held } = answer; await held; return now } },
     ) as AccountManager
     open.push(m)
     return { m, data, states, changes, opened, tries, answer, id: 'ada', s: (id = 'ada') => m.statuses.get(id), token: (folder = name) => claudeEnv(path.join(dir, folder)).CLAUDE_CODE_OAUTH_TOKEN, news: () => signInNews(m.accounts, Object.fromEntries(m.statuses), undefined, Date.now()).map((n) => n.kind) }
@@ -326,7 +326,21 @@ async function accounts(c: Ctx): Promise<void> {
         ;(y.m as Any).years.all.get('ada').endsAt = Date.now() - 1
         await y.m.refresh('ada')
         same('its year is over as well: signed out, and nothing of it is left', [before, y.s()?.state, y.token(), fs.readdirSync(path.join(y.data, 'year-logins'))], [ONE, 'signed-out', undefined, []])
+        const p2 = await withYear('replaced')
+        ends('replaced')
+        await p2.m.refresh('ada')
+        p2.answer.now = { said: 'refused' }
+        let let2 = (): void => {}
+        p2.answer.held = new Promise((r) => { let2 = r })
+        const look2 = p2.m.lookAgain('ada', 'Failed to authenticate', Date.now() + 1)
+        await soon(c, () => p2.tries.length === 2)
+        p2.answer.now = { said: 'works' }
+        p2.answer.held = undefined
+        await p2.m.yearKeep('ada', TWO)
+        let2()
+        same('a new one takes its place while the old one is asked about: the answer about the old one does not touch it', [await look2, p2.s()?.state, p2.s()?.year?.wrong, p2.token(), p2.states.includes('signed-out')], ['changed', 'ready', undefined, TWO, false])
         const u = await withYear('unclear')
+        same('a tool’s own sign-in ran out: that says nothing about this one', [await u.m.lookAgain('ada', 'MCP server tracker: OAuth token expired'), await u.m.lookAgain('ada', 'linear: OAuth token has expired'), u.s()?.year?.inUse], [false, false, false])
         same('words that do not say so change nothing', [await u.m.lookAgain('ada', 'Failed to authenticate'), u.s()?.year?.inUse], [false, false])
       }),
 
@@ -363,6 +377,51 @@ async function accounts(c: Ctx): Promise<void> {
           await Promise.all([check1, away])
           same(`${how} while a check is running: signed out, not left as working`, [d.s()?.state, d.s()?.year, d.token()], ['signed-out', undefined, undefined])
         }
+
+        const gate = (t: Any): (() => void) => { let go = (): void => {}; t.answer.held = new Promise<void>((r) => { go = r }); return () => { t.answer.held = undefined; go() } }
+        const files = (t: Any): string[] => { try { return fs.readdirSync(path.join(t.data, 'year-logins')) } catch { return [] } }
+        const l = make('try-logout', status(40))
+        await l.m.refresh('ada')
+        const letL = gate(l)
+        const keptL = l.m.yearKeep('ada', ONE) as Promise<Any>
+        await l.m.logout('ada')
+        letL()
+        same('signed out while a new one is tried: it is not kept after that', [(await keptL).ok, l.s()?.state, l.s()?.year, l.token(), files(l)], [false, 'signed-out', undefined, undefined, []])
+        const n = await withYear('try-forget')
+        const letN = gate(n)
+        const keptN = n.m.yearKeep('ada', TWO) as Promise<Any>
+        await n.m.yearForget('ada')
+        letN()
+        same('removed while a new one is tried: gone, and it stays gone', [(await keptN).ok, n.s()?.state, n.s()?.year, files(n)], [false, 'ready', undefined, []])
+        const v = make('try-person', status(40))
+        await v.m.refresh('ada')
+        const letV = gate(v)
+        const keptV = v.m.yearKeep('ada', ONE) as Promise<Any>
+        set('try-person', { status: status(40, { email: 'grace@example.com' }) })
+        await v.m.refresh('ada')
+        letV()
+        const saidV = await keptV
+        check('somebody else signed in while it was tried: not kept as theirs, and said', saidV.ok === false && /was changed while this one was tried/.test(saidV.message) && !files(v).length, JSON.stringify([saidV, files(v)]))
+        const h = await withYear('two-pastes')
+        const letH = gate(h)
+        const older = h.m.yearKeep('ada', ONE) as Promise<Any>
+        h.answer.held = undefined
+        const newer = await h.m.yearKeep('ada', TWO) as Any
+        letH()
+        ends('two-pastes')
+        same('two pasted one after the other: the later one counts, whichever is answered first', [newer.ok, (await older).ok, await h.m.refresh('ada'), h.token()], [true, false, undefined, TWO])
+
+        const z = await withYear('still-in', 1)
+        await z.m.lookAgain('ada', TIME_LIMIT)
+        const using = z.s()?.year?.inUse
+        await z.m.yearForget('ada')
+        const after = [z.s()?.state, z.news()]
+        await z.m.refresh('ada')
+        same('removed while in use, and the usual one was refused although its program calls it good: signed out, as the question said, and no news', [using, after, z.s()?.state, z.news()], [true, ['signed-out', []], 'signed-out', []])
+        set('still-in', { status: status(1), next: status(60) })
+        z.m.login('ada')
+        await soon(c, () => z.s()?.state === 'ready')
+        same('signed in again: it works', [z.s()?.state, z.news()], ['ready', []])
 
         const k = await withYear('stuck')
         ends('stuck')
@@ -421,6 +480,19 @@ async function hubWork(c: Ctx): Promise<void> {
       await soon(c, () => !t.s(t.lead).busy)
       const items = t.s(t.lead).items as Any[]
       same('the chat has each message once, one quiet line about it, and no error', [items.filter((i) => i.kind === 'user').length, items.filter((i) => i.kind === 'notice').map((i) => [i.level, /carries on with it/.test(i.text)])], [2, [['info', true]]])
+    }),
+
+    work(c, 'year: refused twice', true, async (t) => {
+      const looks = changes(t)
+      t.say('Go on with the Northwind report')
+      await soon(c, () => !!t.now(t.lead))
+      const first = t.now(t.lead)
+      first?.refuse()
+      await soon(c, () => !!t.now(t.lead) && t.now(t.lead) !== first)
+      t.now(t.lead)?.refuse()
+      await soon(c, () => !t.s(t.lead).busy)
+      await c.pause(60)
+      same('refused on the next one too: it is not sent a third time, and the failure is shown', [t.heard('Northwind report'), looks.length, t.s(t.lead).busy], [2, 2, false])
     }),
 
     work(c, 'year: tasks', true, async (t) => {

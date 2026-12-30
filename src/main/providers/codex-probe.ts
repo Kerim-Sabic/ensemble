@@ -3,6 +3,7 @@ import type { AccountUsage, ModelOption, SpeedOption, UsageWindow } from '@share
 import { resetsFromCodex } from '@shared/resets'
 import { codexCredits, codexPays, type Pays } from '@shared/billing'
 import { codexEnv } from './codex'
+import { PATIENCE } from './codex-signin'
 
 export interface CodexProbe {
   video?: boolean
@@ -113,7 +114,7 @@ export function probeCodex(executable: string, configDir: string | null, what: '
       settled = true
       clearTimeout(timer)
       // Closing its input lets it finish: ended at once while it renews the sign-in, it would lose it.
-      const late = setTimeout(() => child.kill(), 5000)
+      const late = setTimeout(() => child.kill(), PATIENCE.answer)
       child.once('exit', () => clearTimeout(late))
       child.stdin?.on('error', () => undefined)
       child.stdin?.end()

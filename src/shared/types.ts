@@ -109,7 +109,8 @@ export interface AccountStatus {
   commands?: CommandInfo[]
   /**
    * The latest moment this sign-in ends (epoch ms; src/shared/signin.ts). null: it can be renewed, but Claude Code names no
-   * date. Absent: this program, or this kind of sign-in, says nothing about it.
+   * date. Absent: this program, or this kind of sign-in, says nothing about it. For ChatGPT only once OpenAI has turned a
+   * renewal down: when what the account has now runs out.
    */
   endsAt?: number | null
   /** Signed out without the person asking for it: when the app found out. Kept until it is signed in again. */
