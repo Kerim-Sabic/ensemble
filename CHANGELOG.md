@@ -16,7 +16,9 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 **Your message stays yours.** These answers add to what you have already written and keep to one passage in it. Once you edit that passage, Ensemble leaves it alone. You send it when you are ready.
 
-**Know before a Claude sign-in ends.** Claude ends every sign-in on a set date, however much you use it. Ensemble now shows that date on the account, tells you from ten days before, and renews it with one button. The account goes on working while you renew, and if you cancel, the sign-in you have stays.
+**Stay signed in to Claude for a year.** Claude ends its usual sign-in on a set date, however much you use it. It also gives out one that lasts a year. Set it up once for each account, and Ensemble changes to it by itself when the usual one ends. The reply that was interrupted goes on, and nobody has to sign in. Ensemble keeps it encrypted on your computer. You find it on the account, under **Sign-in**.
+
+**Know before a Claude sign-in ends.** Ensemble now shows the date on the account, tells you from ten days before, and renews a sign-in with one button. The account goes on working while you renew, and if you cancel, the sign-in you have stays.
 
 **Work goes on when a sign-in ends.** If a Claude or ChatGPT account turns out to be signed out, its tasks go to a teammate who is signed in. What nobody else can take waits, says so, and goes on by itself after you sign in again.
 

@@ -581,11 +581,25 @@ Where a provider reports session and weekly limits, the team panel shows each ac
 
 Turn it off in Settings (*Hand over when an account runs out*) and you are offered the switch instead.
 
+## Stay signed in to Claude for a year
+
+Claude ends its usual sign-in on a set date. No app can move that date. For work that should not stop, [Claude also gives out a sign-in that lasts a year](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token). It needs a Claude plan. Set it up once for each account:
+
+1. Open the account and select **Set up** under **Sign-in**, then **Open Claude's window**. Your browser opens too. Approve it there with the account that is named, not with another one you may be signed in to.
+2. Claude's window then shows a long line that starts with `sk-ant-oat01`. Select the whole line and copy it. Claude shows it only once.
+3. Press **Paste** in Ensemble. Ensemble tries it with one very short question, keeps it encrypted with your Windows account (on a Mac, with the Keychain), and empties the clipboard. If you use the clipboard history of Windows, delete the line there too.
+
+The usual sign-in stays in use for as long as it lasts. When Claude ends it, the account changes to the other one by itself, and the reply that was interrupted goes on. If something in that reply may already have taken effect, Ensemble asks you to check before you send it again. Ten days before the year is over, a card in the sidebar reminds you.
+
+Two things are missing while an account works on its sign-in for a year: connectors you set up on claude.ai, and the allowance between replies. Sign in again whenever you like to have both back.
+
+Anyone who has that line can use your Claude plan, so do not send it to anybody. **Remove** and **Sign out** delete it from this computer. ChatGPT, Gemini and Grok have no such sign-in. Theirs are kept by their own programs, and those services decide when one ends.
+
 ## When a sign-in ends
 
-Claude ends every sign-in on a set date, and using the account does not move it. Ensemble reads that date from Claude Code (2.1.318 or later). Open an account to see it, and select **Renew** at any time. From ten days before, a card in the sidebar says which sign-ins end soon and takes you through them one after another. The account goes on working while you renew. If you cancel, the sign-in you have stays. If your browser signs in with another address than before, Ensemble tells you both.
+Claude ends every usual sign-in on a set date, and using the account does not move it. Ensemble reads that date from Claude Code (2.1.318 or later). Open an account to see it, and select **Renew** at any time. From ten days before, a card in the sidebar says which sign-ins end soon and helps you keep them for a year, one after another. An account that already has one is not on it. The account goes on working while you renew. If you cancel, the sign-in you have stays. If your browser signs in with another address than before, Ensemble tells you both.
 
-If a reply is refused because of the sign-in, Ensemble checks the account once. When it really is signed out, its tasks go to a teammate who is signed in. The lead hands over too, unless you have turned that off. What nobody else can take waits, and goes on by itself after you sign in again. ChatGPT gives no end date, so there is no warning ahead for those accounts.
+If a reply is refused because of the sign-in, Ensemble checks the account once. When it really is signed out and has no sign-in for a year, its tasks go to a teammate who is signed in. The lead hands over too, unless you have turned that off. What nobody else can take waits, and goes on by itself after you sign in again. ChatGPT gives no end date, so there is no warning ahead for those accounts.
 
 ## Watches and the Inbox
 

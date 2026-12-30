@@ -34,7 +34,10 @@ export interface SideHost {
   closed(chat: Chat): void
   facts(chat: Chat, lead: Account): SideFacts
   record(chat: Chat, question: string): string
-  used(chat: Chat, lead: Account, end: TurnEnd, model: string | undefined, copy: boolean): void
+  /** `from`: when the program that answered had started. */
+  used(chat: Chat, lead: Account, end: TurnEnd, model: string | undefined, copy: boolean, from: number): void
+  /** The answer was refused for its sign-in. Whether the account has another one by now. */
+  changedSignIn?(lead: Account, end: TurnEnd, from: number): Promise<boolean>
   allowance(lead: Account, usage: Extract<RuntimeEvent, { type: 'usage' }>['usage']): void
   emit(ev: SideEvent): void
 }
@@ -77,6 +80,8 @@ export class Side {
 
   private threads = new Map<string, SideTurn[]>()
   private runs = new Map<string, Run>()
+  /** Questions asked once more because the account changed its sign-in. */
+  private retried = new WeakSet<SideTurn>()
   private warm = new Map<string, Program>()
   private closed = false
   /** Chats being deleted: they are still there for a moment. */
@@ -279,7 +284,7 @@ export class Side {
         return
       }
       case 'turn-end': {
-        this.host.used(chat, run.lead, ev, run.model, program.copy)
+        this.host.used(chat, run.lead, ev, run.model, program.copy, program.at)
         this.pour(run)
         if (ev.status === 'done') {
           const answer = (turn.answer.trim() || ev.resultText.trim() || run.before.trim())
@@ -289,6 +294,15 @@ export class Side {
         const other = !ev.reason || ev.reason === 'other'
         // The copy could not be made or carried on: the app's own record of the chat does instead.
         if (program.copy && other && !turn.answer) return this.again(run)
+        if (ev.reason === 'auth' && !turn.answer && !this.retried.has(turn) && this.host.changedSignIn) {
+          this.retried.add(turn)
+          void this.host.changedSignIn(run.lead, ev, program.at).catch(() => false).then((changed) => {
+            if (this.runs.get(chat.id) !== run) return
+            if (changed) this.again(run, program.copy)
+            else this.finish(run, { status: 'failed', error: `${run.lead.name} needs to sign in again.` })
+          })
+          return
+        }
         return this.finish(run, { status: 'failed', error: ev.reason === 'limit' ? `${run.lead.name} has used up its allowance, so it cannot answer now.` : ev.reason === 'auth' ? `${run.lead.name} needs to sign in again.` : ev.error || 'Something went wrong. Ask again.' })
       }
       case 'exit':
@@ -341,9 +355,9 @@ export class Side {
     this.end(run.chat, run.program)
   }
 
-  private again(run: Run): void {
+  private again(run: Run, copy = false): void {
     this.close(run)
-    if (!this.closed && this.chatOf(run.chat.id)) this.begin(run.chat, run.turn, false)
+    if (!this.closed && this.chatOf(run.chat.id)) this.begin(run.chat, run.turn, copy)
   }
 
   private finish(run: Run, patch: Partial<SideTurn>): void {

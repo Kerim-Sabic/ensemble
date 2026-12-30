@@ -18,12 +18,13 @@ import {
   type Provider,
   type Supply,
   type UsageWindow,
+  type YearSaid,
 } from '@shared/types'
 import { monthOf, supplyNow, supplyOf } from '@shared/failover'
 import { readGeminiUsage, type GeminiWindows } from '@shared/gemini-usage'
 import { claudeResets } from '@shared/resets'
 import { exists, readJson, slugify, writeJson } from './util'
-import { claudeEnv, claudeModelOption, probeClaude } from './providers/claude'
+import { claudeEnv, claudeModelOption, probeClaude, tryYearLogin, useYearLogin } from './providers/claude'
 import { codexEnv, codexLoginStatus, codexOwnModel } from './providers/codex'
 import { probeCodex } from './providers/codex-probe'
 import { askGeminiUsage, probeGemini, type GeminiAnswer } from './providers/gemini-acp'
@@ -33,6 +34,8 @@ import { downloadGrok, findGrok, GROK_SIGN_OUT_FAILED, grokCheckDir, grokLogin, 
 import { within } from './providers/grok-files'
 import { realPath } from './guard'
 import { findClaude, findCodex } from './locate'
+import type { Sealer } from './connectors'
+import { openYearWindow, readToken, YearLogins } from './year-login'
 import { claudePays } from '@shared/billing'
 import { ENDS_EARLY_MS, endOf, saysEnded } from '@shared/signin'
 import { NEW_USER } from './setup'
@@ -120,7 +123,14 @@ export interface AccountHost {
   /** A different Google sign-in must not inherit a previous provider conversation. */
   googleDisconnected?(id: string): void
   modelsChanged?(id: string): void
+  /** Seals a sign-in for a year for this person alone. Absent where the computer cannot: then none is kept. */
+  yearBox?: Sealer
+  /** An account changed to its sign-in for a year, or back: programs still open have the one before. */
+  signInChanged?(id: string): void
 }
+
+/** Two of the week's refills this far apart are not one account's. */
+const SAME_WEEK_MS = 3 * 3_600_000
 
 /**
  * Roles the app gives ChatGPT accounts by itself. A role still equal to one of these was not
@@ -212,7 +222,7 @@ export class AccountManager {
   private demoLogins = new Map<string, NodeJS.Timeout>()
   private kept: Record<string, KeptSignIn>
   /** Looks at a refused sign-in under way, so that several replies refused together ask once. */
-  private looks = new Map<string, Promise<boolean>>()
+  private looks = new Map<string, Promise<boolean | 'changed'>>()
   /** How often each account was found signed out: a check that began before that says nothing about after it. */
   private outs = new Map<string, number>()
   /** Accounts the person is signing out right now. */
@@ -224,6 +234,9 @@ export class AccountManager {
   /** A Grok sign-in under way, by account. */
   private grokJobs = new Map<string, { abort: AbortController; prev?: AccountStatus }>()
   private probing = new Map<string, Promise<void>>()
+  private years: YearLogins
+  /** Accounts that work on their sign-in for a year now, and since when. */
+  private onYear = new Map<string, number>()
   private modelChecks = new Map<string, Promise<boolean>>()
   private unwatchClaude?: () => void
   private disposed = false
@@ -236,10 +249,12 @@ export class AccountManager {
 
   constructor(private host: AccountHost, private google: GoogleTools = { find: findGemini, probe: probeGemini, account: googleAccount, download: downloadGemini, usage: askGeminiUsage },
     private grok: GrokTools = { find: findGrok, probe: probeGrok, login: grokLogin, logout: grokLogout, download: downloadGrok },
-    private readClaude: typeof probeClaude = probeClaude) {
+    private readClaude: typeof probeClaude = probeClaude,
+    private year: { open: typeof openYearWindow; try: typeof tryYearLogin } = { open: openYearWindow, try: tryYearLogin }) {
     this.file = path.join(host.dataDir, 'accounts.json')
     this.usageFile = path.join(host.dataDir, 'usage.json')
     this.kept = readJson<Record<string, KeptSignIn>>(path.join(host.dataDir, 'sign-ins.json'), {})
+    this.years = new YearLogins(path.join(host.dataDir, 'year-logins.json'), host.yearBox)
     this.grokFile = path.join(host.dataDir, 'grok-accounts.json')
     this.accounts = readJson<Account[]>(this.file, [])
     for (const a of readJson<Account[]>(this.grokFile, [])) {
@@ -521,6 +536,7 @@ export class AccountManager {
       this.googleJob = undefined
       this.host.googleDisconnected?.(id)
     }
+    this.dropYear(id)
     this.accounts = this.accounts.filter((a) => a.id !== id)
     this.statuses.delete(id)
     this.usage.delete(id)
@@ -548,13 +564,16 @@ export class AccountManager {
 
   /**
    * A reply was refused for its sign-in: looks at that sign-in once. True only when the account really is out, by its own
-   * program's answer. An answer that cannot be read changes nothing, and the refusal's words alone never do.
+   * program's answer. An answer that cannot be read changes nothing, and the refusal's words alone never do. 'changed': it has
+   * another sign-in that works, so the same can be sent again. `from`: when the program that was refused had started.
    */
-  lookAgain(id: string, words?: string): Promise<boolean> {
+  lookAgain(id: string, words?: string, from?: number): Promise<boolean | 'changed'> {
     const accountId = this.baseId(id)
     const a = this.accounts.find((x) => x.id === accountId)
     if (!a || (a.provider !== 'claude' && a.provider !== 'chatgpt')) return Promise.resolve(false)
     if (this.host.demo || this.signedOut(accountId)) return Promise.resolve(this.signedOut(accountId))
+    // Refused with the sign-in the account had before.
+    if (from !== undefined && from < (this.changedAt.get(accountId) || 0)) return Promise.resolve('changed')
     const running = this.looks.get(accountId)
     if (running) return running
     const look = this.look(a, words).catch(() => false).finally(() => this.looks.delete(accountId))
@@ -562,15 +581,17 @@ export class AccountManager {
     return look
   }
 
-  private async look(a: Account, words?: string): Promise<boolean> {
+  private async look(a: Account, words?: string): Promise<boolean | 'changed'> {
     let refused: number | undefined
     if (a.provider === 'claude') {
+      if (this.onYear.has(a.id)) return this.lookAtYear(a)
       const auth = findClaude(this.host.claudePath()) ? await this.claudeAuth(a.configDir) : null
       if (!auth) return false
       if (auth.loggedIn) {
         // Still called signed in. Past its end date the refusal is right all the same, and in the days before it when the refusal says so.
         const end = endsAt(auth)
-        if (!end || Date.now() < (saysEnded(words) ? end - ENDS_EARLY_MS : end)) return false
+        // Claude Code may see it last. With another sign-in at hand, being told in words that this one is over is enough.
+        if (!end || Date.now() < (saysEnded(words) ? end - ENDS_EARLY_MS : end)) return saysEnded(words) && this.get(a.id) === a && this.goYear(a) ? 'changed' : false
         refused = end
       }
     } else {
@@ -579,8 +600,151 @@ export class AccountManager {
       if (!said || said.signedIn || said.unread) return false
     }
     if (this.disposed || this.get(a.id) !== a) return false
+    if (this.goYear(a, refused)) return 'changed'
     this.setOut(a.id, refused)
     return true
+  }
+
+  // ----- a Claude sign-in for a year (year-login.ts) -----
+  // The ordinary sign-in comes first as long as it lasts: only that one tells what is left of the allowance, and only it brings
+  // the connectors of claude.ai. When it is over, the account works on with the one for a year, and nobody is signed out.
+
+  /** When an account last changed from one of its sign-ins to the other. */
+  private changedAt = new Map<string, number>()
+
+  private yearOf(id: string): AccountStatus['year'] {
+    const y = this.years.get(id)
+    return y && !y.refused ? { endsAt: y.endsAt, inUse: this.onYear.has(id) } : undefined
+  }
+
+  private changed(a: Account): void {
+    this.changedAt.set(a.id, Date.now())
+    this.host.signInChanged?.(a.id)
+  }
+
+  /** The ordinary sign-in is over: goes on with the one for a year. False when there is none that works. */
+  private goYear(a: Account, refused?: number): boolean {
+    const y = this.years.get(a.id)
+    if (a.provider !== 'claude' || !y || y.refused || this.leaving.has(a.id)) return false
+    const prev = this.statuses.get(a.id)
+    const first = !this.onYear.has(a.id)
+    if (refused && this.kept[a.id]) this.keep(a.id, { ...this.kept[a.id], refused })
+    // A check that began before this saw the other sign-in.
+    if (first) this.outs.set(a.id, (this.outs.get(a.id) || 0) + 1)
+    this.onYear.set(a.id, this.onYear.get(a.id) || Date.now())
+    useYearLogin(a.configDir, y.token)
+    this.setStatus({
+      accountId: a.id,
+      state: 'ready',
+      email: y.email || prev?.email,
+      plan: y.plan || prev?.plan,
+      pays: 'plan',
+      organization: y.organization || prev?.organization,
+      models: prev?.models,
+      commands: prev?.commands,
+      year: { endsAt: y.endsAt, inUse: true },
+      checkedAt: Date.now(),
+    })
+    if (first) this.changed(a)
+    return true
+  }
+
+  /** Back to the ordinary sign-in, or to none. */
+  private leaveYear(a: Account): void {
+    if (!this.onYear.delete(a.id)) return
+    useYearLogin(a.configDir, null)
+    this.changed(a)
+  }
+
+  /** A reply was refused on the sign-in for a year. Only when Claude turns it down once more is it over. */
+  private async lookAtYear(a: Account): Promise<boolean | 'changed'> {
+    const y = this.years.get(a.id)
+    const exe = findClaude(this.host.claudePath())
+    if (y && (!exe || (await this.year.try(a.configDir, y.token, this.host.dataDir, exe)).said !== 'refused')) return false
+    if (this.disposed || this.get(a.id) !== a || !this.onYear.has(a.id)) return false
+    this.years.refuse(a.id, Date.now())
+    const auth = await this.claudeAuth(a.configDir)
+    if (this.disposed || this.get(a.id) !== a || !this.onYear.has(a.id)) return false
+    const ends = auth?.loggedIn ? endsAt(auth) : undefined
+    const over = !auth?.loggedIn || (!!ends && (Date.now() >= ends || this.kept[a.id]?.refused === ends))
+    this.leaveYear(a)
+    if (!over) {
+      void this.refresh(a.id)
+      return 'changed'
+    }
+    this.setOut(a.id)
+    return true
+  }
+
+  private dropYear(id: string): void {
+    this.years.drop(id)
+    const a = this.accounts.find((x) => x.id === id)
+    if (a) this.leaveYear(a)
+  }
+
+  private yearAccount(id: string): Account {
+    const a = this.accounts.find((x) => x.id === id)
+    if (!a || a.provider !== 'claude') throw new Error('Only a Claude account has a sign-in for a year.')
+    if (!this.host.demo && !this.years.able) throw new Error('This computer has no way to keep a sign-in encrypted, so Ensemble does not keep one for a year here.')
+    return a
+  }
+
+  async yearOpen(id: string): Promise<void> {
+    const a = this.yearAccount(id)
+    if (this.host.demo) return
+    const exe = findClaude(this.host.claudePath())
+    if (!exe) throw new Error('Claude Code is not installed on this computer.')
+    await this.year.open(exe, a.configDir, claudeEnv(a.configDir, true))
+  }
+
+  /** Keeps a sign-in for a year, once Claude has taken it. Its text is never part of what this says. */
+  async yearKeep(id: string, text: string, sure = false): Promise<YearSaid> {
+    const a = this.yearAccount(id)
+    const prev = this.statuses.get(id)
+    if (this.host.demo) {
+      await new Promise((r) => setTimeout(r, 900))
+      const endsAt = Date.now() + 365 * 86400e3
+      this.setStatus({ ...(prev || { accountId: id, checkedAt: Date.now() }), state: 'ready', endedAt: undefined, year: { endsAt, inUse: prev?.state !== 'ready' } })
+      return { ok: true, endsAt }
+    }
+    const token = readToken(text)
+    if (!token) return { ok: false, message: 'What you copied last is not the sign-in. In Claude’s window, select the whole line that starts with sk-ant-oat01, copy it, and press Paste again.' }
+    const other = this.accounts.find((x) => x.id === this.years.whose(token))
+    if (other && other !== a) return { ok: false, message: `${other.name} already has this one. Sign in to claude.ai in your browser with ${a.name}’s own account, then open Claude’s window again.` }
+    const exe = findClaude(this.host.claudePath())
+    if (!exe) throw new Error('Claude Code is not installed on this computer.')
+    const tried = await this.year.try(a.configDir, token, this.host.dataDir, exe)
+    if (this.disposed || this.get(id) !== a) return { ok: false, message: 'This account is not there any more.' }
+    if (tried.said === 'refused') return { ok: false, message: 'Claude did not accept this one, so it was not kept. Check that you copied the whole line, or open Claude’s window again for a new one.' }
+    if (tried.said === 'unsure') return { ok: false, message: 'Claude could not be reached to try it, so it was not kept yet. Leave Claude’s window open and press Paste again in a moment.' }
+    // Two accounts' weeks never refill at the same moment. A sign-in of the wrong one would quietly use up that one's allowance.
+    const week = this.usage.get(id)?.weekly?.resetsAt
+    if (!sure && tried.weekAt && week && week > Date.now() && Math.abs(week - tried.weekAt) > SAME_WEEK_MS)
+      return { ok: false, another: true, message: `This works, but it looks like another account’s: its week refills at a different time than ${a.name}’s. Check which account your browser used at claude.ai.` }
+    const kept = this.kept[id]
+    if (!this.years.set(id, token, { email: kept?.email || prev?.email, plan: prev?.plan, organization: prev?.organization })) return { ok: false, message: 'It could not be saved on this computer, so it was not kept. Is the disk full?' }
+    // One that takes the place of the one in use is used from now on.
+    if (this.onYear.has(id)) {
+      useYearLogin(a.configDir, token)
+      this.changed(a)
+    }
+    await Promise.resolve(this.probing.get(id)).then(() => this.refresh(id))
+    return { ok: true, endsAt: this.years.get(id)?.endsAt || 0 }
+  }
+
+  async yearForget(id: string): Promise<void> {
+    const a = this.yearAccount(id)
+    if (this.host.demo) {
+      const s = this.statuses.get(id)
+      if (s) this.setStatus({ ...s, state: s.year?.inUse ? 'signed-out' : s.state, year: undefined })
+      return
+    }
+    const used = this.onYear.has(id)
+    this.dropYear(id)
+    // The person took it away themselves: nothing ran out.
+    if (used) this.keep(id, null)
+    if (used) this.leaving.add(id)
+    await this.refresh(a.id).finally(() => this.leaving.delete(id))
   }
 
   /**
@@ -644,7 +808,7 @@ export class AccountManager {
     const exe = findClaude(this.host.claudePath())
     if (!exe) return Promise.resolve({})
     return new Promise((resolve) => {
-      execFile(exe, ['auth', 'status', '--json'], { env: claudeEnv(configDir), windowsHide: true, timeout: 20000 }, (_err, stdout) => {
+      execFile(exe, ['auth', 'status', '--json'], { env: claudeEnv(configDir, true), windowsHide: true, timeout: 20000 }, (_err, stdout) => {
         try {
           const auth = JSON.parse(stdout) as ClaudeAuthStatus
           resolve(auth && typeof auth.loggedIn === 'boolean' ? auth : null)
@@ -796,7 +960,22 @@ export class AccountManager {
         if (stale()) return
         const ends = endsAt(auth)
         const kept = this.kept[a.id]
-        if (!auth.loggedIn || (kept?.refused && kept.refused === ends)) return this.setOut(a.id)
+        const out = !auth.loggedIn || (!!kept?.refused && kept.refused === ends)
+        // Past its last day it is refused at any moment. With another one at hand there is no need to wait for that.
+        if (out || (!!ends && Date.now() >= ends && !!this.yearOf(a.id))) {
+          const y = this.years.get(a.id)
+          // Turned down before. A mistake at their end must not cost a year: it is asked once more.
+          if (out && y?.refused && (await this.year.try(a.configDir, y.token, this.host.dataDir, exe)).said === 'works') this.years.refuse(a.id, undefined)
+          if (stale()) return
+          if (!this.goYear(a)) return this.setOut(a.id)
+          const probe = await this.readClaude(a.configDir, this.host.dataDir, exe).catch(() => null)
+          const now = this.statuses.get(a.id)
+          if (!probe || this.disposed || this.get(a.id) !== a || !this.onYear.has(a.id) || now?.state !== 'ready') return
+          this.setStatus({ ...now, models: probe.models.length ? probe.models : now.models, commands: probe.commands.length ? probe.commands : now.commands, checkedAt: Date.now() })
+          if (probe.usage) this.setUsage(a.id, probe.usage)
+          return
+        }
+        this.leaveYear(a)
         // Another person's sign-in: what the one before had left says nothing about it.
         if (auth.email && kept?.email && !sameEmail(auth.email, kept.email)) this.dropUsage(a.id)
         this.keep(a.id, { email: auth.email || kept?.email, endsAt: ends })
@@ -811,6 +990,7 @@ export class AccountManager {
           models: prev?.models,
           commands: prev?.commands,
           endsAt: ends,
+          year: this.yearOf(a.id),
           checkedAt: Date.now(),
         })
         const probe = await this.readClaude(a.configDir, this.host.dataDir, exe)
@@ -825,6 +1005,7 @@ export class AccountManager {
           models: probe.models.length ? probe.models : prev?.email === (probe.email || auth.email) ? prev?.models : undefined,
           commands: probe.commands,
           endsAt: ends,
+          year: this.yearOf(a.id),
           checkedAt: Date.now(),
         })
         if (probe.usage) this.setUsage(a.id, probe.usage)
@@ -1193,7 +1374,7 @@ export class AccountManager {
     const before = this.kept[id]?.email || this.statuses.get(id)?.email
     const had = this.statuses.get(id)
     const child = spawn(exe, isClaude ? ['auth', 'login'] : ['login'], {
-      env: isClaude ? claudeEnv(a.configDir) : codexEnv(a.configDir),
+      env: isClaude ? claudeEnv(a.configDir, true) : codexEnv(a.configDir),
       windowsHide: true,
     })
     this.logins.set(id, child)
@@ -1309,8 +1490,9 @@ export class AccountManager {
     // The person ends it themselves: nothing ran out, so nothing is said about it.
     this.keep(id, null)
     this.leaving.add(id)
+    this.dropYear(id)
     await new Promise<void>((resolve) => {
-      execFile(exe, isClaude ? ['auth', 'logout'] : ['logout'], { env: isClaude ? claudeEnv(a.configDir) : codexEnv(a.configDir), windowsHide: true, timeout: 20000 }, () => resolve())
+      execFile(exe, isClaude ? ['auth', 'logout'] : ['logout'], { env: isClaude ? claudeEnv(a.configDir, true) : codexEnv(a.configDir), windowsHide: true, timeout: 20000 }, () => resolve())
     })
     this.usage.delete(id)
     await this.refresh(id).finally(() => this.leaving.delete(id))

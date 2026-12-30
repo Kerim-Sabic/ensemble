@@ -28,6 +28,8 @@ export interface SignInNews {
   /** What a "Later" is remembered by: the date it is about. A new date is news again. */
   key: number
   endsAt?: number
+  /** What ends is its sign-in for a year: the ordinary one is over by then, or ends before it. */
+  year?: boolean
 }
 
 /**
@@ -40,12 +42,20 @@ export function signInNews(accounts: Pick<Account, 'id' | 'enabled'>[], statuses
     const s = statuses[a.id]
     if (!a.enabled || !s) continue
     if (s.state === 'signed-out' && s.endedAt) out.push({ id: a.id, kind: 'ended', key: s.endedAt })
-    else if (s.state === 'ready' && s.endsAt && now >= s.endsAt - ENDS_EARLY_MS - NOTICE_MS) out.push({ id: a.id, kind: 'ends', key: s.endsAt, endsAt: s.endsAt })
+    else if (s.state === 'ready') {
+      // With one for a year at hand, the end of the ordinary one stops nothing: the later of the two counts.
+      const year = !!s.year && s.year.endsAt >= (s.endsAt || 0)
+      const ends = year ? s.year!.endsAt : s.endsAt
+      if (ends && now >= ends - ENDS_EARLY_MS - NOTICE_MS) out.push({ id: a.id, kind: 'ends', key: ends, endsAt: ends, ...(year ? { year } : {}) })
+    }
   }
   return out
     .filter((n) => seen?.[n.id] !== n.key)
     .sort((x, y) => Number(y.kind === 'ended') - Number(x.kind === 'ended') || x.key - y.key)
 }
+
+/** The day of an end that is known roughly: Claude names none for a sign-in for a year. */
+export const aboutDay = (at: number, now: number): string => day(at, now)
 
 /** With its year only where the day alone could be mistaken, and never broken over two lines. */
 const day = (at: number, now: number, long = true): string =>

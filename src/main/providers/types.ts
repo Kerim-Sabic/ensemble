@@ -124,6 +124,8 @@ export type RuntimeEvent =
       reason?: 'limit' | 'auth' | 'other'
       /** The sign-in was refused and then looked at once: true when that account really is signed out (accounts.ts, lookAgain). */
       signedOut?: boolean
+      /** It was refused, and the account has another sign-in that works by now: the same can be sent again. */
+      signInChanged?: boolean
       error?: string
       /** Steered words this turn is not known to have read. The server may have seen a follow-up before the connection broke. */
       missed?: string[]

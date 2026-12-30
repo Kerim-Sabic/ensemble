@@ -3,6 +3,7 @@
 // of them and puts them back before the first page of the next run loads. Nothing about a cookie is ever logged.
 import { BrowserWindow, safeStorage, type Session } from 'electron'
 import fs from 'node:fs'
+import { canSeal } from '../seal'
 
 /** What tells our file apart, and which form of it this is. */
 const HEAD = Buffer.from('ensemble-signins-1\n')
@@ -65,15 +66,6 @@ function bounded(cookies: Cookie[]): Cookie[] {
     bytes += size
   }
   return kept
-}
-
-/** True when this computer can seal it for this person alone. A Linux without a keyring would only pretend to. */
-function canSeal(): boolean {
-  try {
-    return safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text')
-  } catch {
-    return false
-  }
 }
 
 /** What was kept. Anything that is not wholly ours and wholly readable counts as nothing. */

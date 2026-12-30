@@ -19,13 +19,13 @@ const DAY = 86_400_000
 export const TIME_LIMIT = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs'
 
 /** Waits for something, and says whether it came. */
-async function soon(c: Ctx, test: () => boolean, ms = 4000): Promise<boolean> {
+export async function soon(c: Ctx, test: () => boolean, ms = 4000): Promise<boolean> {
   for (const end = Date.now() + ms; Date.now() < end; await c.pause(15)) if (test()) return true
   return test()
 }
 
 /** One part that breaks does not hide what the others say. */
-async function part(c: Ctx, name: string, run: () => Promise<void> | void): Promise<void> {
+export async function part(c: Ctx, name: string, run: () => Promise<void> | void): Promise<void> {
   try {
     await run()
   } catch (e) {
@@ -249,7 +249,7 @@ function refusals(c: Ctx): void {
 // ───── the work of an account that is out ─────
 
 /** An agent's own program: it does what the check says, when it says so. */
-class Work implements AgentRuntime {
+export class Work implements AgentRuntime {
   static all: Work[] = []
   readonly host: RuntimeHost
   read: string[] = []
@@ -269,7 +269,7 @@ class Work implements AgentRuntime {
   dispose(): void { this.gone = true; this.open = false }
 }
 
-async function work(c: Ctx, name: string, handover: boolean, run: (t: Awaited<ReturnType<typeof bench>>) => Promise<void>): Promise<void> {
+export async function work(c: Ctx, name: string, handover: boolean, run: (t: Awaited<ReturnType<typeof bench>>) => Promise<void>): Promise<void> {
   const t = await bench(c, name, handover)
   try {
     await part(c, name, () => run(t))

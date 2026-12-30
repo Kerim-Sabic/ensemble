@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { BOT_LINK_MAX, botLink } from '@shared/grok-bot'
 import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
+import { canSeal } from './seal'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
@@ -666,6 +667,7 @@ const cutInspections = new CutInspections()
 const MAIN_WINDOW_CALLS = new Set<string>([
   'estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'inspectCut', 'cancelCutInspection',
   'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy',
+  'yearOpen', 'yearPaste', 'yearForget',
 ] satisfies EnsembleMethod[])
 const estimates = new ReviewEstimator()
 // The person's own browser, through the Ensemble extension. Made once the app is ready: the real bridge, a pretend
@@ -752,6 +754,15 @@ function registerIpc(): void {
     login: (id: string) => hub.accounts.login(id),
     submitLoginCode: (id: string, code: string) => hub.accounts.submitLoginCode(id, code),
     cancelLogin: (id: string) => hub.accounts.cancelLogin(id),
+    yearOpen: (id: string) => hub.accounts.yearOpen(String(id)),
+    yearPaste: async (id: string, sure?: boolean) => {
+      const text = DEMO ? '' : await clipboard.readText()
+      const said = await hub.accounts.yearKeep(String(id), text, sure === true)
+      // It is kept sealed from here on: no copy is left lying about, unless something else was copied since.
+      if (said.ok && !DEMO && (await clipboard.readText()) === text) await clipboard.clear()
+      return said
+    },
+    yearForget: (id: string) => hub.accounts.yearForget(String(id)),
     logout: (id: string) => hub.accounts.logout(id),
 
     createChat: (input: { cwd?: string | null; title?: string; folderId?: string | null }) => hub.createChat(input || {}, { adopt: true }),
@@ -1314,6 +1325,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
             openExternal: (url: string) => void shell.openExternal(url),
           },
       sealer,
+      signInSealer: canSeal() ? sealer : undefined,
       isFocused: () => !!win && !win.isDestroyed() && win.isFocused(),
       hands: {
         browser: electronBrowsers,

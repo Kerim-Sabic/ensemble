@@ -114,6 +114,8 @@ export interface AccountStatus {
   endsAt?: number | null
   /** Signed out without the person asking for it: when the app found out. Kept until it is signed in again. */
   endedAt?: number
+  /** The sign-in for a year this Claude account also has (src/main/year-login.ts). `inUse`: the ordinary one is over, and it works on this one. */
+  year?: { endsAt: number; inUse: boolean }
   checkedAt: number
 }
 
@@ -1177,6 +1179,9 @@ export interface LoginProgress {
   other?: { was: string; now: string }
 }
 
+/** What came of keeping a sign-in for a year. `another`: it works, but looks like the one of another account. */
+export type YearSaid = { ok: true; endsAt: number } | { ok: false; message: string; another?: boolean }
+
 export interface ChatSnapshot {
   chat: Chat
   items: Record<string, Item[]>
@@ -1658,6 +1663,11 @@ export interface EnsembleApi extends OperatorBridge {
   login(id: string): Promise<void>
   submitLoginCode(id: string, code: string): Promise<void>
   cancelLogin(id: string): Promise<void>
+  /** Opens Claude's own window, which makes a sign-in for a year and shows it there. */
+  yearOpen(id: string): Promise<void>
+  /** Keeps the one the person copied there. It goes from the clipboard to the app, never through this window. `sure`: also when it looks like another account's. */
+  yearPaste(id: string, sure?: boolean): Promise<YearSaid>
+  yearForget(id: string): Promise<void>
   logout(id: string): Promise<void>
 
   createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Promise<Chat>

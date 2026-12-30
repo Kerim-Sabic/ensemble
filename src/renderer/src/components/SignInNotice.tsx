@@ -43,8 +43,8 @@ export function SignInNotice() {
     : many ? `${about.length} sign-ins end soon` : `${name(first)}’s sign-in ends soon`
   const text = out
     ? `The sign-in ended. What waits for ${many ? 'them' : name(first)} goes on by itself after you sign in again.`
-    : many ? 'Claude ends them on a set date, from these days on. Renew them before that and nothing stops.'
-      : `Claude can end it ${byDay(first.endsAt!, now) === 'any day now' ? 'any day now' : `from ${byDay(first.endsAt!, now)}`}. Renew it before that and nothing stops.`
+    : many ? 'Claude ends them on a set date, from these days on. Keep them for a year before that, and nothing stops.'
+      : `Claude can end it ${byDay(first.endsAt!, now) === 'any day now' ? 'any day now' : `from ${byDay(first.endsAt!, now)}`}. ${first.year ? 'Renew it' : 'Keep it for a year'} before that, and nothing stops.`
   return (
     <section aria-label="Account sign-ins" data-sign-in-notice={first.kind} className="mt-1.5 rounded-[12px] bg-surface px-3 py-2.5 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
       <div className="flex items-start gap-2">
@@ -64,8 +64,8 @@ export function SignInNotice() {
       )}
       <p className="mt-1.5 leading-snug text-ink-3">{text}</p>
       <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-1">
-        <Button size="sm" variant="secondary" className="min-w-0 justify-center" onClick={() => setModal({ kind: 'account', id: first.id, signIn: true })}>
-          <span className="truncate">{out ? 'Sign in again' : 'Renew sign-in'}{many ? `: ${name(first)}` : ''}</span>
+        <Button size="sm" variant="secondary" className="min-w-0 justify-center" onClick={() => setModal({ kind: 'account', id: first.id, ...(out ? { signIn: true } : { year: true }) })}>
+          <span className="truncate">{out ? 'Sign in again' : first.year ? 'Renew for a year' : 'Keep for a year'}{many ? `: ${name(first)}` : ''}</span>
         </Button>
         <Button size="sm" variant="ghost" className="justify-center" onClick={() => void run(api.updateSettings({ signInLater: { ...later, ...Object.fromEntries(about.map((n) => [n.id, n.key])) } }))}>Later</Button>
       </div>

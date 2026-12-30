@@ -173,8 +173,8 @@ export interface SessionHost {
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): false | void
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
-  /** A reply was refused for its sign-in: looks at that sign-in once, and says whether the account really is signed out. */
-  lookAtSignIn?(session: AgentSession, ev: TurnEnd): Promise<boolean> | undefined
+  /** A reply was refused for its sign-in: looks at that sign-in once, and says whether the account really is signed out, or has another one by now. */
+  lookAtSignIn?(session: AgentSession, ev: TurnEnd): Promise<boolean | 'changed'> | undefined
   /** The agent's account is signed out, so what is lined up for it stays in the line. The host pumps again when that changes. */
   holdsLine?(session: AgentSession): boolean
   /** Everything the agent's program reports, before it is shown. Between turns that is only what its helpers still do. */
@@ -1635,6 +1635,11 @@ export class AgentSession implements RuntimeHost {
     return this.jobs.length > 0 || !!this.host.waits?.(this)
   }
 
+  /** Its program was started with the sign-in its account had before. */
+  get beforeSignIn(): boolean {
+    return this.renewed && !!this.runtime
+  }
+
   /** The old sign-in works until its own end, so the program changes to the new one only once that cuts nothing off. */
   renew(): void {
     if (!this.runtime) return
@@ -1965,17 +1970,17 @@ export class AgentSession implements RuntimeHost {
         // Its sign-in was refused. Whether the account is really out decides where the work goes, so the reply ends once that is known.
         if (this.refused && ev.status !== 'interrupted') return
         this.refused = null
-        const look = ev.reason === 'auth' && ev.status === 'error' && ev.signedOut === undefined && this.stopping !== this.current ? this.host.lookAtSignIn?.(this, ev) : undefined
+        const look = ev.reason === 'auth' && ev.status === 'error' && ev.signedOut === undefined && !ev.signInChanged && this.stopping !== this.current ? this.host.lookAtSignIn?.(this, ev) : undefined
         if (look) {
           const cur = this.preparing = this.refused = this.current
           this.setState({ activity: 'Checking the sign-in' })
-          void look.catch(() => false).then((signedOut) => {
+          void look.catch(() => false).then((said) => {
             // Stopped, or the app closed, in the meantime.
             if (this.refused !== cur) return
             this.refused = null
             if (this.ended || this.current !== cur || this.preparing !== cur) return
             this.preparing = null
-            this.emit({ ...ev, signedOut })
+            this.emit({ ...ev, ...(said === 'changed' ? { signInChanged: true } : { signedOut: said }) })
           })
           return
         }
@@ -2157,6 +2162,7 @@ export class AgentSession implements RuntimeHost {
   private explain(ev: TurnEnd): string {
     if (ev.noReplay) {
       const why = ev.reason === 'limit' ? 'The account reached its limit.' :
+        ev.signInChanged ? 'The sign-in ended during this reply. The account has another one, which it uses from now on.' :
         ev.reason === 'auth' ? 'The account needs to sign in again.' : 'The reply ended without full confirmation.'
       return why + ' Check what was done before resending. Ensemble did not retry.'
     }

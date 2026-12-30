@@ -130,6 +130,7 @@ import { Undo, undoWorkerFile, type Work } from './undo'
 import type { UndoResult } from '@shared/undo'
 import { previewFile } from './deliverable-preview'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
+import { isSignInText } from '@shared/signin'
 import { askCodexOnce } from './providers/codex'
 import { CodexLiveRuntime } from './providers/codex-live'
 import { DemoRuntime, demoChanges, demoDiff, demoWatchAnswer, demoWatchPage, demoWorktreeWork } from './providers/demo'
@@ -218,6 +219,8 @@ export interface HubHost {
   frame?(f: ScreenFrame): void
   /** Encrypts and decrypts connector secrets. Absent in terminal tests. */
   sealer?: Sealer
+  /** The same, only where it is sealed for this person alone (a Linux without a keyring would only pretend to). For a sign-in. */
+  signInSealer?: Sealer
   /** The Operator's real engine (src/main/operator). Absent in the demo and in terminal tests, which get the scripted stand-in. */
   operator?: { engine: OperatorEngine; computer?: OperatorSandbox; roots?: string[]; openExternal?(url: string): void }
 }
@@ -699,6 +702,11 @@ export class Hub implements SessionHost {
       modelsChanged: (id) => {
         this.spare.drop()
         for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) s.recycle()
+      },
+      yearBox: host.signInSealer,
+      signInChanged: (id) => {
+        this.spare.drop()
+        for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) s.renew()
       },
       emit: (ev) => {
         this.emit(ev)
@@ -2528,7 +2536,8 @@ export class Hub implements SessionHost {
     closed: (chat) => this.toolServer.unregister(`side:${chat.id}`),
     facts: (chat, lead) => this.sideFacts(chat, lead),
     record: (chat, question) => recordOf(this.sideRows(chat), question, (id) => this.accounts.get(id)?.name || 'a teammate'),
-    used: (chat, lead, ev, model, copy) => this.sideUsed(chat, lead, ev, model, copy),
+    used: (chat, lead, ev, model, copy, from) => this.sideUsed(chat, lead, ev, model, copy, from),
+    changedSignIn: async (lead, ev, from) => (await this.accounts.lookAgain(lead.id, ev.error, from)) === 'changed',
     allowance: (lead, usage) => this.onUsage(lead.id, usage),
     emit: (ev) => this.emit(ev),
   })
@@ -2627,9 +2636,9 @@ export class Hub implements SessionHost {
   }
 
   /** Counted like any reply: in the chat, and in the usage page's records. */
-  private sideUsed(chat: Chat, lead: Account, ev: TurnEnd, model: string | undefined, copy: boolean): void {
+  private sideUsed(chat: Chat, lead: Account, ev: TurnEnd, model: string | undefined, copy: boolean, from?: number): void {
     // A refused question on the side says as much about the sign-in as a refused reply.
-    if (ev.status === 'error' && ev.reason === 'auth') void this.accounts.lookAgain(lead.id, ev.error)
+    if (ev.status === 'error' && ev.reason === 'auth') void this.accounts.lookAgain(lead.id, ev.error, from)
     const base = this.accounts.baseId(lead.id)
     if (ev.usage) {
       // A copy's running cost starts at what the original had cost, which is not known here: its tokens are priced instead.
@@ -3874,6 +3883,8 @@ export class Hub implements SessionHost {
    * says so in a sentence, and the failure is not shown as one.
    */
   retryNote(session: AgentSession, pending: Pending, ev: TurnEnd): string | null {
+    if (ev.signInChanged && this.chats.has(session.chat.id) && !this.quiet.has(session.chat.id))
+      return this.accounts.statuses.get(this.accounts.baseId(session.account.id))?.year?.inUse ? `${session.account.name}’s sign-in ended. It carries on with its sign-in for a year.` : `${session.account.name} has a new sign-in and carries on with it.`
     if ((ev.reason !== 'limit' && !ev.signedOut) || !this.chats.has(session.chat.id) || this.quiet.has(session.chat.id)) return null
     if (ev.signedOut) {
       // The work moves on or waits: the chat says which. Only a lead without handover has something to choose.
@@ -4847,7 +4858,7 @@ ${task.brief}`.slice(0, 3000)
     const cwd = o.cwd && exists(o.cwd) ? o.cwd : this.dataDir
     if (pick.provider === 'claude') {
       o.picked?.(pick, o.model)
-      return askClaudeOnce({ configDir: pick.configDir, cwd, executable: findClaude(this.settings.claudePath), system, prompt, model: o.model, timeoutMs: o.timeoutMs, signal: o.signal })
+      return this.askSignedIn(pick, { configDir: pick.configDir, cwd, executable: findClaude(this.settings.claudePath), system, prompt, model: o.model, timeoutMs: o.timeoutMs, signal: o.signal })
     }
     // Judgment goes to the everyday model (Sol); everything else to the fastest (Luna).
     const model = this.modelAt(pick, o.model === 'sonnet' ? 'strong' : 'light')?.value
@@ -4855,6 +4866,18 @@ ${task.brief}`.slice(0, 3000)
     if (!model && o.model !== 'sonnet') throw new Error('This account has no light model to ask.')
     o.picked?.(pick, model)
     return askCodexOnce({ configDir: pick.configDir, cwd, executable: findCodex(), system, prompt, model, timeoutMs: o.timeoutMs, signal: o.signal })
+  }
+
+  /** One short question to Claude. When its sign-in ended and the account has another one, the question is asked once more. */
+  private async askSignedIn(a: Account, o: Parameters<typeof askClaudeOnce>[0], ask = askClaudeOnce): Promise<string> {
+    const from = Date.now()
+    try {
+      return await ask(o)
+    } catch (e) {
+      const text = (e as Error).message
+      if (o.signal?.aborted || !isSignInText(text) || (await this.accounts.lookAgain(a.id, text, from)) !== 'changed') throw e
+      return ask(o)
+    }
   }
 
   /**
@@ -4871,7 +4894,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const a = this.accounts.get(accountId)
     if (!a) throw new Error('That account is not there any more.')
-    if (a.provider === 'claude') return { text: await askClaudeOnce({ configDir: a.configDir, cwd: this.dataDir, executable: findClaude(this.settings.claudePath), system, prompt, model: 'haiku', timeoutMs: WATCH_RUN_MS, signal }), model: 'haiku' }
+    if (a.provider === 'claude') return { text: await this.askSignedIn(a, { configDir: a.configDir, cwd: this.dataDir, executable: findClaude(this.settings.claudePath), system, prompt, model: 'haiku', timeoutMs: WATCH_RUN_MS, signal }), model: 'haiku' }
     const m = this.modelAt(a, 'light')
     if (!m) throw new Error(`${a.name} has no light model for unattended looks.`)
     return { text: await askCodexOnce({ configDir: a.configDir, cwd: this.dataDir, executable: findCodex(), system, prompt, model: m.value, timeoutMs: WATCH_RUN_MS, signal }), model: m.value }
@@ -7033,8 +7056,8 @@ ${task.brief}`.slice(0, 3000)
     const mayRetry = !ev.noReplay
     const died = mayRetry && ev.status === 'error' && ev.reason === 'other' && DIED.test(ev.error || '') && this.chats.has(chat.id) && !this.quiet.has(chat.id)
     if (assignment?.handoff && (assignment.status === 'running' || assignment.status === 'queued') &&
-      (died || ev.reason === 'limit' || ev.signedOut || !!pending.stepTo || (!mayRetry && ev.status === 'error'))) {
-      this.holdHandoff(assignment, !mayRetry ? 'The reply ended without confirmation. Check what was done before retrying.' : died ? 'The worker process stopped before confirming the result.' : ev.signedOut ? 'The worker’s account was signed out before confirming the result.' : 'The worker reached its allowance limit before confirming the result.')
+      (died || ev.reason === 'limit' || ev.signedOut || ev.signInChanged || !!pending.stepTo || (!mayRetry && ev.status === 'error'))) {
+      this.holdHandoff(assignment, !mayRetry ? 'The reply ended without confirmation. Check what was done before retrying.' : died ? 'The worker process stopped before confirming the result.' : ev.signedOut ? 'The worker’s account was signed out before confirming the result.' : ev.signInChanged ? 'The worker’s sign-in changed before it confirmed the result.' : 'The worker reached its allowance limit before confirming the result.')
       pending.onDone?.(ev)
       return
     }
@@ -7074,6 +7097,16 @@ ${task.brief}`.slice(0, 3000)
         },
         true,
       )
+      return
+    }
+    // Its sign-in was refused, and the account has another one by now: the same work goes on with that one.
+    if (mayRetry && ev.signInChanged && this.chats.has(chat.id) && !this.quiet.has(chat.id)) {
+      const task = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
+      if (task && (task.status === 'running' || task.status === 'queued')) this.setTask(task, 'queued')
+      session.recycle()
+      // Refused at once, it has done nothing yet, and hears the same words as the first time.
+      const begun = !!(ev.tools || ev.resultText.trim())
+      session.enqueue({ ...pending, itemIds: begun ? [] : pending.itemIds, text: begun ? `<recovery>\nYour sign-in ended partway through this, and you were started again with another one. Your conversation is intact. Look at what is already done before redoing anything, then carry on.\n</recovery>\n\n${pending.text}` : pending.text }, true)
       return
     }
     // Out of allowance while reading reports or the user's message: what it was given waits for
@@ -7311,8 +7344,9 @@ ${task.brief}`.slice(0, 3000)
   private signInTasks = new Set<string>()
   private signInLines = new Set<string>()
 
-  lookAtSignIn(session: AgentSession, ev: TurnEnd): Promise<boolean> | undefined {
+  lookAtSignIn(session: AgentSession, ev: TurnEnd): Promise<boolean | 'changed'> | undefined {
     const p = session.account.provider
+    if (session.beforeSignIn && this.accounts.isReady(session.account.id)) return Promise.resolve('changed')
     return p === 'claude' || p === 'chatgpt' ? this.accounts.lookAgain(session.account.id, ev.error) : undefined
   }
 

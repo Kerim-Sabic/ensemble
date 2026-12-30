@@ -416,6 +416,47 @@ const PARTS = {
     await t.leave()
     is('the open tab and the chart as a table are kept', await t.js(`return seen('.iui-sheet [role=tab][aria-selected=true]')[0].innerText + ', ' + seen('.iui-sheet table').length`), 'Winter, 1')
   },
+
+  /** A Claude account kept for a year, from the notice to taking it away again. In the demo nothing is opened or pasted. */
+  async year(t, is) {
+    const soon = `Date.now() + 5 * 86400e3`
+    await t.js(`
+      [window.ONE, window.TWO] = S().accounts.filter((a) => a.provider === 'claude')
+      const out = () => [ONE, TWO].filter((a) => S().statuses[a.id]?.state !== 'ready')
+      for (const a of out()) void window.ensemble.login(a.id)
+      for (let i = 0; i < 100 && out().length; i++) await sl(100)
+      window.__ensemble.setState((s) => ({ statuses: { ...s.statuses, [ONE.id]: { ...s.statuses[ONE.id], endsAt: ${soon} }, [TWO.id]: { ...s.statuses[TWO.id], endsAt: ${soon} + 86400e3 } } })); await sl(300)`)
+    const one = await t.js('return ONE.name')
+    is('two that end soon: one card, and it says what helps', await t.text('[data-sign-in-notice=ends]'), /2 sign-ins end soon.*Keep them for a year before that, and nothing stops\..*Keep for a year: /s)
+    await t.pic('year-notice')
+    await t.press('^Keep for a year')
+    is('its button leads to the three steps, and starts nothing by itself', await t.text('[data-year-panel=steps]'), /Stay signed in for a year.*Open Claude’s window.*approve it there as.*sk-ant-oat01.*Press Paste here/s)
+    is('what comes first stands out', await t.js(`return find('^Open Claude’s window').className !== find('^Paste$').className`), true)
+    await t.pic('year-steps')
+    await t.press('^Open Claude’s window$')
+    is('opened: that can be done again, and the next step is there', await t.js(`return !!find('^Open it again$') && !!find('^Paste$')`), true)
+    await t.press('^Paste$')
+    is('while it is tried, that is said and nothing can be pressed twice', await t.js(`return [flat(seen('[data-year-panel]')[0]).includes('Trying it…'), !!find('^Open it again$')].join()`), 'true,false')
+    await t.js(`for (let i = 0; i < 40 && !seen('[data-year-panel=done]').length; i++) await sl(100)`)
+    is('done: until when, and who is next', await t.text('[data-year-panel=done]'), /stays signed in.*Until about \d.*20\d\d.*Next: /s)
+    await t.pic('year-done')
+    await t.press('^Done$')
+    is('the sheet says what happens at the end of the usual one', await t.text('[data-year-sign-in=kept]'), /Kept for a year\. When Claude ends the usual sign-in, .* carries on by itself, until about /)
+    is('the notice is about the other one only', await t.text('[data-sign-in-notice]'), (x) => !!x && !x.includes(one) && /sign-in ends soon/.test(x))
+    await t.js(`seen('[data-year-sign-in]')[0].scrollIntoView({ block: 'center' }); await sl(200)`)
+    await t.pic('year-kept')
+    await t.js(`window.__ensemble.setState((s) => ({ statuses: { ...s.statuses, [ONE.id]: { ...s.statuses[ONE.id], endsAt: undefined, year: { ...s.statuses[ONE.id].year, inUse: true } } } })); await sl(300)`)
+    is('in use: the work goes on, and what is missing meanwhile is said', await t.text('[data-sign-in-ends]'), /the work goes on without it\. Sign in again to see the allowance.*connectors from claude\.ai/s)
+    await t.pic('year-in-use')
+    await t.resize(700, 620)
+    await t.press('^Renew$', '[data-year-sign-in] button:last-of-type')
+    is('a small window: the steps fit across, and the buttons can be reached', await t.js(`const p = seen('[data-year-panel]')[0]; const b = find('^Paste$'); b.scrollIntoView({ block: 'nearest' }); await sl(100); const r = b.getBoundingClientRect(); return p.scrollWidth <= p.clientWidth && r.bottom <= innerHeight && r.right <= innerWidth`), true)
+    await t.pic('year-small')
+    await t.resize(1280)
+    await t.press('^Not now$')
+    await t.press('^Remove$', '[data-year-sign-in] button')
+    is('taking it away asks first, and says what follows', await t.text('[role=dialog]'), /Remove the sign-in for a year\?.*is signed out then, because the usual sign-in is over/s)
+  },
 }
 
 const wanted = process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2].split(',') : Object.keys(PARTS)

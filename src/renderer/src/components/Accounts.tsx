@@ -12,6 +12,7 @@ import { ModelRefresh } from './ModelRefresh'
 import { useEffortForAll } from './EffortStrip'
 import { useSignInNews } from './SignInNotice'
 import { GeminiAllowance } from './GeminiAllowance'
+import { YearPanel, YearRow } from './YearSignIn'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
   // Not added here: the Operator is turned on in Settings › Operator.
@@ -154,7 +155,7 @@ export function Picker<T extends string>({
 }
 
 /** The waiting room while the provider's own sign-in runs in the browser. */
-export function SignInPanel({ account, onDone, next }: { account: Account; onDone?(): void; /** Another sign-in that needs the same. */ next?: { name: string; go(): void } }) {
+export function SignInPanel({ account, onDone, onYear, next }: { account: Account; onDone?(): void; /** Offers to keep it for a year next. */ onYear?(): void; /** Another sign-in that needs the same. */ next?: { name: string; go(): void } }) {
   const progress = useStore((s) => s.logins[account.id])
   const demo = useStore(s => s.env.demo)
   const [code, setCode] = useState('')
@@ -175,12 +176,13 @@ export function SignInPanel({ account, onDone, next }: { account: Account; onDon
           <p className="selectable mt-1 max-w-[360px] text-[13px] leading-relaxed text-ink-2" data-other-account>
             Your browser signed in as <span className="font-medium break-all text-ink">{progress.other.now}</span>. Until now {account.name} was <span className="font-medium break-all text-ink">{progress.other.was}</span>. Its work now uses the new account. If that is not what you want, sign in again with the other one.
           </p>
-        ) : <p className="mt-1 text-[13px] text-ink-2">It is on the team and ready to work.</p>}
+        ) : <p className="mt-1 max-w-[340px] text-[13px] leading-relaxed text-ink-2">It is on the team and ready to work.{onYear ? ' Claude ends this sign-in on a set date. One more step keeps it for a year.' : ''}</p>}
         {(onDone || progress?.other) && (
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
             {progress?.other && <Button variant="secondary" onClick={() => void api.login(account.id)}>Sign in again</Button>}
-            {onDone && <Button variant={next ? 'secondary' : 'primary'} onClick={onDone}>Done</Button>}
-            {next && <Button variant="primary" onClick={next.go}>Next: {next.name}</Button>}
+            {onDone && <Button variant={next || onYear ? 'secondary' : 'primary'} onClick={onDone}>Done</Button>}
+            {next && <Button variant={onYear ? 'secondary' : 'primary'} onClick={next.go}>Next: {next.name}</Button>}
+            {onYear && <Button variant="primary" onClick={onYear}>Keep it for a year</Button>}
           </div>
         )}
       </div>
@@ -576,6 +578,7 @@ export function AccountSheet() {
   const advice = smart && account?.provider === 'claude' && !account.model ? adviseModel(budget, isLead ? 'lead' : 'worker') : null
 
   const signIn = useStore((s) => s.modal?.kind === 'account' && !!s.modal.signIn)
+  const year = useStore((s) => s.modal?.kind === 'account' && !!s.modal.year)
   const news = useSignInNews()
   // The notice's button begins the sign-in at once; a sheet opened any other way begins nothing.
   useEffect(() => {
@@ -614,6 +617,9 @@ export function AccountSheet() {
   const inFlight = signingIn && login && (login.state !== 'cancelled' || signIn)
   // After one renewal, the next account that needs it.
   const after = news.find((n) => n.id !== account.id)
+  // Only a plan's sign-in ends on a date, and only a plan has one for a year.
+  const canYear = account.provider === 'claude' && status?.state === 'ready' && (status.endsAt !== undefined || !!status.year || status.pays === 'plan')
+  const toYear = (): void => setModal({ kind: 'account', id: account.id, year: true })
   const next = after ? { name: accounts.find((a) => a.id === after.id)?.name || 'the next account', go: () => setModal({ kind: 'account', id: after.id, signIn: true }) } : undefined
   const endsAt = status?.state === 'ready' ? status.endsAt : undefined
 
@@ -642,9 +648,13 @@ export function AccountSheet() {
           {status?.email && <div className="selectable relative mt-0.5 text-[12px] text-ink-3">{status.email}</div>}
         </div>
 
-        {inFlight ? (
+        {year ? (
           <div className="border-t border-line">
-            <SignInPanel account={account} next={next} onDone={() => (signIn ? setModal({ kind: 'account', id: account.id }) : setSigningIn(false))} />
+            <YearPanel key={account.id} account={account} onDone={() => setModal({ kind: 'account', id: account.id })} />
+          </div>
+        ) : inFlight ? (
+          <div className="border-t border-line">
+            <SignInPanel account={account} next={next} onYear={canYear && !status?.year ? toYear : undefined} onDone={() => (signIn ? setModal({ kind: 'account', id: account.id }) : setSigningIn(false))} />
           </div>
         ) : (
           <div className="space-y-6 pr-3.5 pb-6 pl-6">
@@ -730,15 +740,22 @@ export function AccountSheet() {
               </Section>
             )}
 
-            {endsAt !== undefined && (
+            {canYear && (
               <Section title="Sign-in">
-                <div className="flex items-center gap-3 rounded-[12px] px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--line)]" data-sign-in-ends>
-                  <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-2">
-                    {endsAt ? endWords(endsAt, Date.now()) : 'Claude gives no end date for this sign-in.'} Using it does not extend it. Renewing starts a new one.
-                  </p>
-                  <Button size="sm" variant={endsAt && news.some((n) => n.id === account.id) ? 'primary' : 'secondary'} onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
-                    <LogIn className="size-3.5" /> Renew
-                  </Button>
+                <div className="divide-y divide-line rounded-[12px] px-3.5 shadow-[inset_0_0_0_1px_var(--line)]">
+                  {(endsAt !== undefined || status?.year?.inUse) && (
+                    <div className="flex items-center gap-3 py-3" data-sign-in-ends>
+                      <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-2">
+                        {status?.year?.inUse
+                          ? 'Claude ended the usual sign-in, and the work goes on without it. Sign in again to see the allowance between replies and to use connectors from claude.ai.'
+                          : <>{endsAt ? endWords(endsAt, Date.now()) : 'Claude gives no end date for this sign-in.'} Using it does not extend it.</>}
+                      </p>
+                      <Button size="sm" onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
+                        <LogIn className="size-3.5" /> {status?.year?.inUse ? 'Sign in again' : 'Renew'}
+                      </Button>
+                    </div>
+                  )}
+                  <YearRow account={account} year={status?.year} onOpen={toYear} />
                 </div>
               </Section>
             )}

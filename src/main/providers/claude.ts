@@ -3,7 +3,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { inside } from '@shared/guard'
 import { isLimitNotice, isLimitText } from '@shared/limits'
-import { isSignInText } from '@shared/signin'
+import { isSignInText, saysEnded } from '@shared/signin'
 import type { McpServerConfig, ModelInfo, Options, PermissionMode, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeSdk } from '../lazy'
 import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionSpec, RewindPreview, UsageWindow } from '@shared/types'
@@ -24,9 +24,18 @@ const MODE: Record<PermissionLevel, PermissionMode> = {
   full: 'bypassPermissions',
 }
 
-export function claudeEnv(configDir: string | null): Record<string, string> {
+/** The year-long sign-ins in use now, by the account's folder (accounts.ts). Only Claude's own programs are given them. */
+const yearly = new Map<string, string>()
+export function useYearLogin(configDir: string | null, token: string | null): void {
+  if (token) yearly.set(configDir || '', token)
+  else yearly.delete(configDir || '')
+}
+
+/** `own`: with the account's ordinary sign-in whatever else it has, to ask about that one, make a new one or end it. */
+export function claudeEnv(configDir: string | null, own = false): Record<string, string> {
   return cleanEnv({
     CLAUDE_CONFIG_DIR: configDir ?? undefined,
+    CLAUDE_CODE_OAUTH_TOKEN: own ? undefined : yearly.get(configDir || ''),
     CLAUDE_AGENT_SDK_CLIENT_APP: 'ensemble/3.4.3',
     CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1',
   })
@@ -1105,6 +1114,67 @@ export async function probeClaude(configDir: string | null, cwd: string, executa
     input.close()
     q.close()
     await Promise.race([drain, new Promise((r) => setTimeout(r, 1500))])
+  }
+}
+
+/** What came of trying a year-long sign-in. `unsure`: no answer that settles it (no connection, a busy server). */
+export interface YearTry {
+  said: 'works' | 'refused' | 'unsure'
+  /** When the week of the account behind it refills, when Claude says so: no two accounts share that moment. */
+  weekAt?: number
+}
+
+/** Tries a year-long sign-in with the smallest question there is. Nothing about the sign-in is ever part of the answer. */
+export async function tryYearLogin(configDir: string | null, token: string, cwd: string, executable?: string | null, timeoutMs = 60_000): Promise<YearTry> {
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), timeoutMs)
+  const out: YearTry = { said: 'unsure' }
+  try {
+    const q = claudeSdk().query({
+      prompt: 'Reply with OK.',
+      options: {
+        cwd,
+        env: { ...claudeEnv(configDir, true), CLAUDE_CODE_OAUTH_TOKEN: token },
+        model: 'haiku',
+        systemPrompt: 'Reply with OK and nothing else.',
+        tools: [],
+        mcpServers: {},
+        strictMcpConfig: true,
+        settingSources: [],
+        persistSession: false,
+        maxTurns: 1,
+        effort: 'low',
+        stderr: () => {},
+        abortController: abort,
+        ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
+      },
+    })
+    const read = (async () => {
+      for await (const m of q) yearAnswer(out, m as unknown as Record<string, unknown>)
+    })()
+    read.catch(() => {})
+    await Promise.race([read, new Promise<void>((r) => abort.signal.addEventListener('abort', () => r(), { once: true }))])
+  } catch {
+    /* no answer: unsure, unless something before said more */
+  } finally {
+    clearTimeout(timer)
+  }
+  return { ...out }
+}
+
+/** One message of the program, read for what it says about the sign-in. An allowance that is used up proves it as well as an answer. */
+export function yearAnswer(out: YearTry, m: Record<string, unknown>): void {
+  if (m.type === 'rate_limit_event') {
+    const at = usageFromEvent((m.rate_limit_info || {}) as Record<string, unknown>)?.weekly?.resetsAt
+    if (at) out.weekAt = at
+  } else if (m.type === 'assistant' && m.error) {
+    if (m.error === 'authentication_failed') out.said = 'refused'
+    else if (m.error === 'rate_limit') out.said = 'works'
+  } else if (m.type === 'result' && out.said === 'unsure') {
+    const text = String(m.result || (m.errors as string[] | undefined)?.join('\n') || '')
+    if (m.subtype === 'success' && !m.is_error) out.said = 'works'
+    else if (isLimitText(text)) out.said = 'works'
+    else if (saysEnded(text) || /\b401\b/.test(text)) out.said = 'refused'
   }
 }
 
