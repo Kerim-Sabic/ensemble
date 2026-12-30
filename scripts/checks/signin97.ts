@@ -485,6 +485,19 @@ async function hubWork(c: Ctx): Promise<void> {
       same('signed in again: the one that is off does nothing', t.heard('Send the Northwind letters', t.lead), 1)
     }),
 
+    work(c, 'the lead is removed while signed out', false, async (t) => {
+      const next = t.claude[0]
+      t.only(t.lead, next)
+      t.say('Send the Northwind letters')
+      await soon(c, () => !!t.now(t.lead))
+      t.out.add(t.lead.id)
+      t.now(t.lead)?.refuse()
+      await soon(c, () => t.hub.accounts.signedOut(t.lead.id) && !t.s(t.lead).busy)
+      await t.hub.removeAccount(t.lead.id)
+      await soon(c, () => !!t.now(next))
+      same('removed: whoever leads now gets the waiting message, and it is in the chat', [t.h.lead(t.chat)?.id, t.heard('Send the Northwind letters', next), t.s(next).items.some((i) => i.kind === 'user' && i.text === 'Send the Northwind letters')], [next.id, 1, true])
+    }),
+
     work(c, 'a goal that waited, after a restart', true, async (t) => {
       const goal = (waiting: string): Any => ({ id: `g-${waiting}`, text: 'Finish the report', status: 'paused', waiting, note: 'The goal carries on by itself after that.', round: 1, maxRounds: 5, createdAt: 1 })
       const said = ['sign-in', 'allowance'].map((waiting) => {

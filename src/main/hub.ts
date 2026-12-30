@@ -1566,6 +1566,8 @@ export class Hub implements SessionHost {
   }
 
   async removeAccount(id: string): Promise<void> {
+    // Switched off first, so that what waited for its sign-in goes to whoever leads after it.
+    if (this.accounts.signedOut(id)) this.updateAccount(id, { enabled: false })
     // Agents that were working on this account's sign-in go with it.
     for (const chat of this.chats.values()) {
       for (const a of chat.agents || []) if (a.spawned && a.spawned.base === id && !a.spawned.gone) await this.removeAgent(chat.id, a.id)

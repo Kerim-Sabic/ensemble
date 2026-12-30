@@ -118,6 +118,8 @@ const MYSELF = /\bI(?:['’](?:m|ve|ll|d))?\b/
 /** Nobody should be led to type these into a message. */
 const SECRET = /\bpass(?:words?|codes?|phrases?|keys?)\b|\b(?:one-?time|verification|security|log-?in|sign-?in|access|recovery|backup|2fa|mfa|sms) (?:codes?|pins?|pass\w*|phrases?|keys?)\b|\b(?:otp|cvv|cvc|ssn)\b|\bseed phrases?\b|\b(?:private|secret|api|licen[cs]e|encryption|ssh)[- ]?keys?\b|\b(?:access|auth\w*|bearer|api|refresh|session) tokens?\b|\b(?:client|api|app) secrets?\b|\bcredentials?\b|\bcard (?:numbers?|details)\b|\bsocial security\b|\bpassport number\b|(?<!\p{L})(?:passwort|kennwort|mot de passe|contrase[nñ]a|senha|wachtwoord|lozink\p{L}*|šifr\p{L}*|gesl[oa]|hasł\p{L}*|hesl[oa])(?!\p{L})/iu
 const PIN = /\bPIN\b/
+/** "What is the code they texted you?" */
+const SENT_CODE = /\bcodes?\b[^.?!]{0,40}\b(?:texted|text message|sms|authenticator|(?:sent|e-?mailed) (?:to )?you|you (?:just )?(?:got|get|received|receive)|(?:on|to) your phone)\b|\b(?:texted|text message|sms|authenticator|(?:4|6|8|four|six|eight)-?\s?digit)\b[^.?!]{0,40}\bcodes?\b/i
 
 /** The questions are the thing itself: for somebody else, for practice, or already answered. */
 const FOR_OTHERS =
@@ -147,7 +149,7 @@ export function readQuestions(items: readonly ListItem[], around: { before: stri
   const near = `${/^#{1,6} .*$/gm.test(before.slice(-400)) ? before.slice(-400).match(/^#{1,6} .*$/gm)!.pop() : ''} ${before.split(/\n\s*\n/).pop()!.slice(-260)}`
   if (FOR_OTHERS.test(near) || (ASKED_FOR.test(asked) && !INVITED.test(asked))) return null
   if (A_TEXT.test(near.trim().split(/[.!?]\s+/).pop()!) || LETTER.test(before.slice(-700)) || SIGNED.test(around.after.slice(0, 400)) || (WRITING.test(asked) && HELLO.test(before.slice(-700)))) return null
-  if (items.some((i) => SECRET.test(i.text) || PIN.test(i.text))) return null
+  if (items.some((i) => SECRET.test(i.text) || PIN.test(i.text) || SENT_CODE.test(i.text))) return null
   const around500 = `${near} ${before.slice(-500)} ${around.after.trimStart().slice(0, 320)}`
   const wanted = WANTS.test(around500) || INVITED.test(asked) || found.some((x) => ABOUT_ME.test(x.q!.ask) || (SHOULD_I.test(x.q!.ask) && MYSELF.test(around500)))
   if (!wanted) return null
