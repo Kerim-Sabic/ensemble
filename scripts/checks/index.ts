@@ -174,6 +174,7 @@ import tour90 from './tour90'
 import undo90 from './undo90'
 import iui85 from './iui85'
 import live97 from './live97'
+import signins97 from './signins97'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
@@ -346,6 +347,7 @@ export const CHECKS: [string, Checks][] = [
   ['disk901: all transcripts together write little and nothing is less safe', disk901],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Live answers 9.7: choosing from any table, answering questions in a list, a calculator that works back, a comparison that says why', live97],
+  ['signins97: websites stay signed in after a restart, forgetting and signing out still hold', signins97],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],
   ['Cleaning up old work copies, nothing lost: each way the first version lost something, once', losses],
