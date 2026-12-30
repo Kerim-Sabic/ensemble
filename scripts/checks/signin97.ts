@@ -494,6 +494,22 @@ async function hubWork(c: Ctx): Promise<void> {
       await round('Check the summary')
       same('what comes next starts with the new sign-in', programs(one).map((w) => w.gone), [true, true, false])
 
+      // The reply leaves a command running, started before the renewal.
+      const left = t.give(one, 'Serve the summary')
+      await soon(c, () => !!t.now(one))
+      const jobs = (list: Any[]): void => programs(one).at(-1)!.host.emit({ type: 'background', helpers: [], jobs: list } as Any)
+      jobs([{ id: 'j1', kind: 'command' }])
+      login(one)
+      t.now(one)?.finish()
+      await soon(c, () => !t.s(one).busy)
+      same('renewed while a reply is written: a command it leaves running is not cut off', [programs(one).at(-1)?.gone, t.s(one).busy], [false, false])
+      const before = programs(one).length
+      jobs([])
+      await soon(c, () => left.status === 'done' || !!t.now(one), 300)
+      await round('Check it once more')
+      await round('And again')
+      same('once that has ended, the next reply is the last with the old sign-in', programs(one).length, before + 1)
+
       const waits = t.hub.waits
       t.hub.waits = (s: AgentSession): boolean => s === t.s(one) || waits.call(t.hub, s)
       login(one)

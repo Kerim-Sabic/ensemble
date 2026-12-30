@@ -57,7 +57,7 @@ const NOTHING = /^(|[-–—]+|n\.?\/?a\.?|null|nil|unknown|unclear|tbd|tba|\?+|
 const tidy = (s: string): string => s.replace(/[\u00a0\u2007\u2009\u202f]/g, ' ').replace(/(?<![\d\s.](?:[kcdm]?m|ft|in|mi))(?:\s*\[\d+\]|[*†‡¹²³⁴⁵⁶⁷⁸⁹]+)+$/g, '').replace(/\s+/g, ' ').trim()
 export const isNothing = (cell: string): boolean => NOTHING.test(tidy(cell))
 
-const LEAD = /^(?:about|around|approx(?:imately|\.)?|roughly|circa|ca\.|from|starts? (?:at|from)|starting (?:at|from)|up to|under|over|less than|more than|at least|at most|only|just|[~≈<>≤≥±])\s*/i
+const LEAD = /^(?:about|around|approx(?:imately|\.)?|roughly|circa|ca\.|from|starts? (?:at|from)|starting (?:at|from)|up to|under|over|less than|more than|at least|at most|only|just|\+\/-|[~≈<>≤≥±])\s*/i
 const AND_UP = /^(?:from|starts?|starting|over|more than|at least|[>≥])/i
 const AT_MOST = /^(?:up to|under|less than|at most|[<≤])/i
 
@@ -235,7 +235,7 @@ function dayOf(s: string): { y: number | null; m: number; d: number } | null {
   return m && Number(m) <= 12 && Number(d) >= 1 && Number(d) <= 31 ? { y: y ? Number(y) : null, m: Number(m), d: Number(d) } : null
 }
 
-type Read = Pick<Criterion, 'kind' | 'n' | 'odd' | 'span'> & { dim?: string; money?: boolean; percent?: boolean; family?: string }
+type Read = Pick<Criterion, 'kind' | 'n' | 'odd' | 'span'> & { dim?: string; money?: boolean; percent?: boolean; family?: string; /** "±0.5": how far off it may be. */ off?: boolean }
 
 /** Cells that are figures on one scale: the same currency, and units that are the same or can be turned into each other. */
 function readAmounts(cells: string[]): Read | null {
@@ -243,9 +243,10 @@ function readAmounts(cells: string[]): Read | null {
   if (cells.some((c) => /\d ?[ap]\.?m\b|\d:\d{2}(?!\d)/i.test(c)) || cells.filter((c) => dayOf(tidy(c))).length > 1) return null
   const said = cells.map((c) => !isNothing(c))
   const blank = cells.map(() => null) as (number | null)[]
+  const off = said.some(Boolean) && cells.every((c, i) => !said[i] || /^(?:±|\+\/-)/.test(tidy(c))) || undefined
   const time = cells.map((c, i) => (said[i] ? minutesOf(c) : null))
   const open = (v: number, side: 'up' | 'down' | undefined): [number, number] | null => (side === 'up' ? [v, Infinity] : side === 'down' ? [-Infinity, v] : null)
-  if (said.filter(Boolean).length >= 2 && time.every((t, i) => !said[i] || t != null)) return { kind: 'amount', n: time, dim: 'time', span: time.map((t, i) => (t == null ? null : open(t, bare(cells[i]).side))) }
+  if (said.filter(Boolean).length >= 2 && time.every((t, i) => !said[i] || t != null)) return { kind: 'amount', n: time, dim: 'time', off, span: time.map((t, i) => (t == null ? null : open(t, bare(cells[i]).side))) }
   const parts = cells.map((c, i) => (said[i] ? amountOf(c) : null))
   const without = (re: RegExp): boolean[] => cells.map((c, i) => said[i] && !parts[i] && re.test(tidy(c).split(/\s*[,;(]/)[0]))
   const direct = without(NO_STOP)
@@ -288,7 +289,7 @@ function readAmounts(cells: string[]): Read | null {
   // "None" beside prices is no charge; "included" beside anything else is not a number of it.
   if (!money && cells.some((c, i) => none[i] && !direct[i] && !/^(?:none|zero|nothing)$/i.test(tidy(c)))) return null
   const dim = [...dims].find(Boolean) || ''
-  return { kind: 'amount', n, dim, money, percent: !!read.percent, span }
+  return { kind: 'amount', n, dim, money, percent: !!read.percent, off, span }
 }
 
 const YES = /^(?:✓|✔️?|✅|☑️?|👍|🟢)|^(?:yes|yep|true|included|supported|available|full|built-?in)(?=$|\s*[,;:(–—-])/iu
@@ -358,7 +359,7 @@ const HIGH_FIRST = has('(?:cost|price|energy|tax|time) savings?|savings?|discoun
 const LOW = has('costs?|price|prices|pricing|fees?|rent|fare|fares|expenses?|spend|spending|deposit|apr|premium|tax|taxes|debt|mortgage|durations?|latency|ping|p50|p90|p95|p99|ttfb|delays?|commute|travel|journeys?|distance|weight|weighs?|noise|risks?|efforts?|complexity|maintenance|overhead|set-?up|downtime|errors?|bugs?|crashes|defects?|emissions?|co2|co₂|footprint|consumption|rain|rainy|crime|pollution|turnaround|delivery|difficulty|stairs|stops|transfers|stopovers?|layovers?|changes|penalt(?:y|ies)|drawbacks?|lock-?in|mileage|preis|preise|kosten|dauer|gewicht|entfernung|fahrzeit|miete|prix|co[uû]ts?|dur[ée]e|poids|loyer|precios?|costes?|costos?|duraci[oó]n|peso|distancia|alquiler|prezz[oi]|durata|affitto|cijen[ae]|cen[ae]|trajanje|te[zž]ina|te[zž]a|najam|stro[sš]ki|tro[sš]kovi|lieferzeit|lieferung|reisezeit|geb[üu]e?hr(?:en)?|risiko|aufwand|dostav[ae]|rok dostave|razdalja|oddaljenost|udaljenost|provizija|tveganje|rizik|livraison|d[ée]lai|frais|entrega|consegna|riesgo|rischio')
 const HIGH = has('ratings?|scores?|reviews?|stars?|speed|speeds|throughput|bandwidth|rps|fps|requests per second|tokens per second|storage|ram|capacity|performance|quality|coverage|accuracy|precision|recall|f1|support|flexibility|customi[sz]ation|range|resolution|brightness|benefits?|seats|seating|bedrooms?|bathrooms?|sun|sunny|sunshine|satisfaction|popularity|reliability|availability|security|privacy|safety|durability|features?|scalability|ease|comfort|convenience|walkability|integrations?|ecosystem|community|documentation|docs|maturity|stability|downloads|contributors|portability|efficiency|transparency|space|leg ?room|camera|updates|luggage|baggage|bags?|bewertung|speicher|akku(?:laufzeit)?|autonomie|valoraci[oó]n|bater[ií]a|valutazione|ocjena|ocena|baterija|leistung|qualit[äa]t|reichweite|garantie|rabatt|sicherheit|kakovost|kvaliteta?|zmogljivost|kapacitet[ae]?|doseg|domet|garancija|jamstvo|popust|varnost|sigurnost|udobnost|remise|garant[ií]a|garanzia|descuento|ahorro|sconto|calidad|qualit[àé]')
 /** Names that can go either way, and words that turn a name round: "speed limit", "RAM needed", "deposit refundable". */
-const EITHER_WAY = has('pay|payout|bonus|allowance|budget|limits?|cap|balance|value|amount|volume|turnover|sales|worth|credit|equity|impact|interest|needed|required|requirements?|minimum|maximum|used|lost|refundable|optional|waived|retained|retention|after discount|before discount')
+const EITHER_WAY = has('loss|losses|temperatures?|temp|(?:suspension|fork|wheel|key|shock|rear|front|lift|pedal) travel|pay|payout|bonus|allowance|budget|limits?|cap|balance|value|amount|volume|turnover|sales|worth|credit|equity|impact|interest|needed|required|requirements?|minimum|maximum|used|lost|refundable|optional|waived|retained|retention|after discount|before discount')
 const GETTING_THERE = has('flights?|drives?|walk|ride|train|bus|car|coach|ferry|door to door|there and back')
 
 /** A yes everybody wants, and one nobody does. Any other yes or no is for the reader to say. */
@@ -366,10 +367,39 @@ const WANTED = has('refundable|money back|cancel any ?time|free cancell?ation|fr
 const UNWANTED = has('ads?|adverts?|advertising|hidden|surcharges?|watermarks?|lock-?in|noise|noisy|known issues|downtime|tolls?|(?:set-?up|cancell?ation|booking|extra|hidden|service|exit|late) (?:fees?|costs?|charges?)|penalt(?:y|ies)|drawbacks?|delays?|risks?|requires|credit card')
 const WITHOUT = /(?<!\p{L})(?:no|without|zero|never|not)(?!\p{L})|(?:-| )free(?!\p{L})/iu
 
+/** What an insurance or a fund pays is not what it costs. */
+const PAID_OUT = has('cover(?:age)?(?! (?:charge|fee|price|letter)s?)|insured|compensation|stipend|scholarship|pension')
+/** What the unit alone settles: "18 kWh/100 km" is used up on the way, "45 mpg" is how far it goes. */
+const USED_UP = /(?<!\p{L})(?:k?wh|l|lit(?:er|re)s?|gal(?:lons?)?|k?g)\s?(?:(?:\/|per )\s?100\s?(?:km|mi)|\/\s?(?:km|mi))(?!\p{L})/iu
+const GOES_FAR = /(?<!\p{L})(?:mpg|(?:km|mi|miles?)\s?(?:\/|per )\s?(?:kwh|l|lit(?:er|re)|gal(?:lon)?))(?!\p{L})/iu
+const EXACT = has('accuracy|precision|tolerance|errors?|deviation|drift|repeatability|genauigkeit')
+const EFFICIENT = has('efficiency|economy|effizienz')
+/** Words for something good that, counted in hours or days, are about how long it takes, or how long it goes on. */
+const ANSWERS = has('responses?|repl(?:y|ies)|time to answer|resolution')
+const QUICK = has('speeds?|performance')
+const LASTING = has('sun|sunny|sunshine|akku(?:laufzeit)?|autonomie|bater[ií]a|baterija|garantie|garancija|jamstvo|garant[ií]a|garanzia|durability')
+const KEPT_UP = has('support|updates|security|coverage')
+/** What a thing carries, not what it weighs. */
+const CARRIES = has('(?:max(?:imum)?\\.?|user|rider|passenger|driver|person|child|patient|carry(?:ing)?|cargo|load) (?:\\p{L}+ )?(?:weight|mass)|weight (?:capacity|rating|range|class)')
+const RANKED = has('rank(?:ed|ing|ings)?|places?|placed|positions?|standings?|finish(?:ed)?|league|chart|seed(?:ed)?')
+const NEWER = has('generations?|gen|editions?|releases?')
+/** What may stand behind the word that tells, without making the name one of something else. */
+const STILL = /^(?:[\s\d.,]+|(?:included|incl|total|net|gross|overall|average|avg|mean|median|typical|peak|real|world|wltp|epa|rated|measured|estimated|est|scores?|ratings?|levels?|rate|index|points|count|number|space|size|hours|days|nights|year|month|week|day|hour|up|down|upload|download|read|write|city|highway|combined|one-way|return|yearly|monthly|daily|annual|only|available|nearby|time|times)(?!\p{L}))+/iu
+
+/** "Support tickets" are tickets, "camera bump" a bump: the word that tells has to be what is counted, or nobody can say from here. */
+function isAbout(name: string, re: RegExp): boolean {
+  let end = 0
+  for (const m of name.matchAll(new RegExp(re.source, 'giu'))) end = m.index + m[0].length
+  const rest = name.slice(end).replace(STILL, '')
+  return !rest || /^[^\p{L}]/u.test(rest) || /^(?:of|for|in|at|per|with|on|to|and|or|from|by|under|after|before|when|while|during|between|until|via|within|over|around|an?|the|je|pro|par|por|al|na|za|po|für|von|del?|di|du|en|im|bei|od|do)(?!\p{L})/iu.test(rest)
+}
+
 function better(name: string, r: Read): boolean | null {
   if (r.family === 'good') return false
   if (r.family === 'clock') return null
   if (r.family === 'place') return true
+  // The 13th generation, and the 3rd floor.
+  if (r.family === 'nth') return RANKED.test(name) ? true : NEWER.test(name) ? false : null
   if (r.family === 'yes' || r.family === 'tick') {
     const bad = UNWANTED.test(name)
     // "No cancellation fee": a yes is good again.
@@ -379,17 +409,30 @@ function better(name: string, r: Read): boolean | null {
     // A tick says that something is there, which is what a table of features is about.
     return r.family === 'tick' && !EITHER_WAY.test(name) ? false : null
   }
+  const time = r.dim === 'time'
+  if (r.off) return EXACT.test(name) ? true : null
+  if (r.kind === 'amount' && !r.money) {
+    const unit = `${name} ${r.dim || ''}`
+    if (USED_UP.test(unit)) return true
+    if (GOES_FAR.test(unit)) return false
+    if (EFFICIENT.test(name) && /^(?:=k?wh|volume|time)/.test(r.dim || '')) return null
+  }
+  if (time && ANSWERS.test(name)) return EITHER_WAY.test(name) ? null : true
   const lowFirst = LOW_FIRST.test(name)
-  const highFirst = HIGH_FIRST.test(name)
+  const highFirst = HIGH_FIRST.test(name) || (!!r.money && PAID_OUT.test(name))
   if (lowFirst !== highFirst) return EITHER_WAY.test(name) && !/value for money|resale value/i.test(name) ? null : lowFirst
   // "Cost savings" is about the savings.
   if (highFirst) return /(?:cost|price|energy|tax|time) savings?/i.test(name) ? false : null
   if (EITHER_WAY.test(name)) return null
   const low = LOW.test(name)
   const high = HIGH.test(name)
-  if (low !== high) return low
   // Words of both kinds: nobody can say from here.
   if (low && high) return null
+  if (low) return CARRIES.test(name) || !isAbout(name, LOW) ? null : true
+  if (high) {
+    if (time) return QUICK.test(name) ? true : LASTING.test(name) || (KEPT_UP.test(name) && r.n.every((v) => v == null || v >= 90 * 1440)) ? false : null
+    return /^=(?:°|deg)/.test(r.dim || '') || !isAbout(name, HIGH) ? null : false
+  }
   if (r.money) return true
   // Not grams as such: of protein, or of luggage, more may well be better.
   if ((r.dim === 'time' || r.dim === 'length') && GETTING_THERE.test(name)) return true
@@ -403,7 +446,7 @@ function endsOf(name: string, r: Read): [string, string] {
   if (r.family === 'yes' || r.family === 'tick') return ['no', 'yes']
   if (r.family === 'good') return ['weakest', 'best']
   if (r.family === 'clock') return ['earliest', 'latest']
-  if (r.family === 'place') return ['top', 'bottom']
+  if (r.family === 'place' || (r.family === 'nth' && RANKED.test(name))) return ['top', 'bottom']
   if (r.dim === 'time' || (r.dim === 'length' && FAR.test(name))) return ['shortest', 'longest']
   if (HEAVY.test(name)) return ['lightest', 'heaviest']
   if (r.dim === 'length' || r.dim === 'data' || r.dim === 'area' || r.dim === 'volume' || (!r.money && !r.percent && r.kind === 'amount' && ROOMY.test(name))) return ['smallest', 'largest']
@@ -419,7 +462,8 @@ function readClock(name: string, cells: string[]): Read | null {
   if (said.filter(Boolean).length < 2) return null
   const got = said.map((c) => (c == null ? null : CLOCK.exec(c)))
   // "7" alone is no time of day, and "7.30" is one only beside others that are.
-  if (got.some((m, i) => said[i] != null && (!m || (m[2] == null && !m[4]))) || !got.some((m) => m && (m[4] || m[0].includes(':')))) return null
+  // Nor is "10 m" one, which is how far.
+  if (got.some((m, i) => said[i] != null && (!m || (m[2] == null && !m[4]) || (m[4] && !m[3]))) || !got.some((m) => m && (m[4] || m[0].includes(':')))) return null
   const day = got.some((m) => m?.[4])
   const lasts = !day && LASTS.test(name)
   const n = got.map((m, i) => (m ? ((day && m[4] ? (Number(m[1]) % 12) + (/p/i.test(m[3] || '') ? 12 : 0) : Number(m[1])) * 60 + Number(m[2] || 0) + (/\+|next/i.test(said[i]!) ? 1440 : 0)) : null))
@@ -451,7 +495,7 @@ const GRADED = has('epc|energy(?: \\p{L}+)?|grades?|ratings?|efficiency(?: class
 function readPlaces(cells: string[]): Read | null {
   const said = cells.map(tidy).map((c) => (isNothing(c) ? null : c))
   const got = said.map((c) => (c == null ? null : /^(?:#\s?(\d{1,5})|(\d{1,5})(?:st|nd|rd|th))(?=$|\s)/i.exec(c)))
-  return said.filter(Boolean).length < 2 || got.some((m, i) => said[i] != null && !m) ? null : { kind: 'amount', n: got.map((m) => (m ? Number(m[1] ?? m[2]) : null)), family: 'place' }
+  return said.filter(Boolean).length < 2 || got.some((m, i) => said[i] != null && !m) ? null : { kind: 'amount', n: got.map((m) => (m ? Number(m[1] ?? m[2]) : null)), family: got.some((m) => m?.[2]) ? 'nth' : 'place' }
 }
 
 /** What the heading says the figures are in: "Commute (min)", "Monthly (€)". */
@@ -506,7 +550,7 @@ export function readChoice(labels: readonly string[], rows: readonly (readonly s
     const options = heads.slice(1).map((name, j) => ({ name, at: j + 1 }))
     if (options.length > 7 || !distinct(options.map((o) => o.name)) || options.some((o) => NOT_OPTIONS.test(o.name)) || most(options.map((o) => o.name), WHEN)) return null
     const criteria = readable(body.map((r, i) => criterionOf(r[0], i, r.slice(1))))
-    if (criteria.length < 2 || most(criteria.map((c) => c.name), WHEN) || most(criteria.map((c) => c.name), FILE) || most(criteria.map((c) => c.name), STEP)) return null
+    if (criteria.length < 2 || most(criteria.map((c) => c.name), WHEN) || most(criteria.map((c) => c.name.replace(/\s*\([^()]+\)$/, '')), FILE) || most(criteria.map((c) => c.name), STEP)) return null
     return { by: 'column', options, criteria, plain: corner && criteria.some((c) => c.kind !== 'words'), names: 0 }
   }
   const inRows = (): Choice | null => {

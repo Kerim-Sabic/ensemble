@@ -391,6 +391,8 @@ export class AgentSession implements RuntimeHost {
   }
   /** The process no longer matches the team (new role, model or lead): replace it before the next turn. */
   private stale = false
+  /** The account has a new sign-in since this program started. */
+  private renewed = false
   private isolated = false
   private contextEpoch = 0
   /** The model and effort the running process was started with. */
@@ -1049,6 +1051,7 @@ export class AgentSession implements RuntimeHost {
         this.setState({ phase: 'starting', activity: 'Waking up', model: undefined, requestedModel: undefined, requestedEffort: undefined })
         this.isolated = false
         this.runtime = this.host.buildRuntime(this, next.run)
+        this.renewed = false
         this.spec = spec
         this.builtAt = this.chat.permission
         this.beforeLight = null
@@ -1171,6 +1174,7 @@ export class AgentSession implements RuntimeHost {
       this.stale = false
       this.isolated = false
       this.runtime = this.host.buildRuntime(this, shape.run)
+      this.renewed = false
       this.spec = spec
       this.builtAt = this.chat.permission
       this.beforeLight = null
@@ -1626,6 +1630,18 @@ export class AgentSession implements RuntimeHost {
     this.recycle()
   }
 
+  /** Something it started itself still runs in its program. */
+  private get holdsWork(): boolean {
+    return this.jobs.length > 0 || !!this.host.waits?.(this)
+  }
+
+  /** The old sign-in works until its own end, so the program changes to the new one only once that cuts nothing off. */
+  renew(): void {
+    if (!this.runtime) return
+    if (this.current || this.restoring || this.holdsWork) this.renewed = true
+    else this.recycle()
+  }
+
   /** Drop the process so the next turn starts fresh (new model, new role), or because what it still ran was stopped. */
   recycle(stopped?: boolean): void {
     if (this.current || this.restoring) {
@@ -1633,6 +1649,7 @@ export class AgentSession implements RuntimeHost {
       return
     }
     this.stale = false
+    this.renewed = false
     this.warm = null
     this.jobs = []
     if (this.runtime) this.host.onStep?.(this, { type: 'background', helpers: [], gone: true, stopped })
@@ -1659,6 +1676,7 @@ export class AgentSession implements RuntimeHost {
     if (!this.runtime) {
       this.isolated = false
       this.runtime = this.host.buildRuntime(this)
+      this.renewed = false
       this.spec = specKey()
       this.builtAt = this.chat.permission
     }
@@ -2071,7 +2089,7 @@ export class AgentSession implements RuntimeHost {
           if (ev.status === 'error') pending.text = 'The previous sound approval expired. Keep the file local.\n\n' + pending.text
         }
         if (pending) this.host.onTurnEnd(this, pending, ev)
-        if (this.stale) this.recycle()
+        if (this.stale || (this.renewed && !this.holdsWork)) this.recycle()
         if (this.idleTimer) clearTimeout(this.idleTimer)
         if (!this.ended) this.idleTimer = setTimeout(this.rest, IDLE.closeMs)
         this.pump()

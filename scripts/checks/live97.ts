@@ -58,6 +58,7 @@ const checks: Checks = async (c) => {
   })
   all('amounts are read as they are written', AMOUNTS.map((a) => [`${a[0]}: ${a[1]}`, a]), ([heading, cells, want]) => {
     const got = line(heading, cells.split(' | '))
+    if (!got) return 'no options'
     const said = reading(got, got.criteria.findIndex((q) => q.name === heading))
     return said === want ? null : said
   })

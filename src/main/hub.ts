@@ -7339,8 +7339,8 @@ ${task.brief}`.slice(0, 3000)
     }
     if (p.state !== 'success' || this.wasOut.delete(id)) return
     this.spare.drop()
-    // The old one works until its own end, so a renewal does not cut off what an agent started itself. Another account does.
-    for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id && (p.other || !this.waits(s))) s.recycle()
+    // Another account takes effect at once, a renewal without cutting anything off.
+    for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) p.other ? s.recycle() : s.renew()
   }
 
   /** Looks again at everything that waits for a sign-in: what can go on now does, the rest stays as it is and says nothing new. */
