@@ -32,6 +32,16 @@ function realOf(dir: string): string {
   }
 }
 
+/** Where a path really lies. What is not there yet lies in the nearest folder above it that is. */
+function placeOf(p: string): string {
+  try {
+    return fs.realpathSync(p)
+  } catch {
+    const up = path.dirname(p)
+    return up === p ? p : path.join(placeOf(up), path.basename(p))
+  }
+}
+
 /** Not there, as opposed to there and unreadable right now. */
 const gone = (e: unknown): boolean => {
   const code = (e as NodeJS.ErrnoException)?.code
@@ -55,12 +65,7 @@ export function placeFiles(names: readonly string[], roots: readonly string[]): 
     const full = path.isAbsolute(name)
       ? path.resolve(name)
       : folders.map((r) => path.resolve(r, name)).find((p) => fs.existsSync(p)) || path.resolve(folders[folders.length - 1], name)
-    let actual = full
-    try {
-      actual = fs.realpathSync(full)
-    } catch {
-      /* not there yet: judged by where it is written */
-    }
+    const actual = placeOf(full)
     if (![...folders, ...real].some((r) => within(r, full)) || !real.some((r) => within(r, actual))) {
       return { error: `"${name}" is not inside this chat's folder or the worktree of a task under review, so the app cannot take it as part of a reviewed version.` }
     }

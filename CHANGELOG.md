@@ -22,7 +22,7 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 **Websites stay signed in.** Sites you sign in to in the built-in browser now stay signed in after you close Ensemble, also those a site would end with the browser. Ensemble keeps those encrypted with your Windows account (on a Mac, with the Keychain). **Forget** in Settings still signs the team out of a site, and a site can still end a sign-in itself.
 
-**Fixed.** The chart and the order of a table now follow figures that change while a reply is still arriving. After a choice from the **+** menu, the keyboard is back in the message box.
+**Fixed.** The chart and the order of a table now follow figures that change while a reply is still arriving. After a choice from the **+** menu, the keyboard is back in the message box. A review can name a file that does not exist yet in a folder reached through a link, as many are on a Mac.
 
 ## 9.6.0 (2026-12-29)
 

@@ -121,6 +121,15 @@ function versions(c: Ctx): void {
     const placed = placeFiles(['cut.txt', file, 'later.txt'], [root])
     same('files are placed in the folder they are named in, each once', 'paths' in placed ? placed.paths : placed.error, [file, path.join(root, 'later.txt')])
     check('a file outside every folder is refused, by name or by path', [placeFiles([path.join(outside, 'secret.txt')], [root]), placeFiles(['../x.txt'], [root]), placeFiles([''], [root]), placeFiles(['a'], []), placeFiles(Array.from({ length: 41 }, (_, i) => `f${i}`), [root])].every((r) => 'error' in r))
+    // The same folder reached through a link, as every temporary folder is on a Mac; and a link in it that leads out.
+    const linked = path.join(outside, 'linked')
+    fs.symlinkSync(root, linked, 'junction')
+    const byLink = placeFiles(['cut.txt', 'later.txt', 'new/deeper.txt'], [linked])
+    same('a file that is not there yet has its place in a folder reached through a link too', 'paths' in byLink ? byLink.paths : byLink.error, ['cut.txt', 'later.txt', path.join('new', 'deeper.txt')].map((f) => path.join(linked, f)))
+    const out = path.join(root, 'out')
+    fs.symlinkSync(outside, out, 'junction')
+    check('through a link that leads out of the folder nothing has a place, there or not', ['out/secret.txt', 'out/later.txt'].every((f) => 'error' in placeFiles([f], [root])))
+    for (const l of [linked, out]) fs.unlinkSync(l)
     const read = (paths: string[]): Digests => {
       let out: Digests | undefined
       digestFiles(paths, [root], (d) => { out = d })
