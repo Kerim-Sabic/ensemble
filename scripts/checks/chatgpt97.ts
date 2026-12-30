@@ -212,6 +212,8 @@ async function real(c: Ctx): Promise<void> {
         const say = (code: number, j: Any): void => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(j)) }
         if (!q.url?.split('?')[0].endsWith('/oauth/token')) return say(404, {})
         const v = text.startsWith('{') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text))
+        // Codex asks for a key for OpenAI's API too when somebody signs in. A plan alone has none.
+        if (!['refresh_token', 'authorization_code'].includes(v.grant_type)) return say(400, {})
         asked.push(v.grant_type)
         if (says.hang) return
         if (says.refuse) return say(...says.refuse)

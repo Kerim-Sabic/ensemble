@@ -148,7 +148,7 @@ export async function codexSignIn(exe: string, configDir: string | null, stop: A
   let [was, ours, seen] = [codexSignedAt(configDir), running.has(home), 0]
   const saved = (): boolean => { const at = codexSignedAt(configDir); return !ours && !running.has(home) && at !== null && at !== was }
   const wire = open(exe, configDir, (method, p) => {
-    if (method === 'account/login/completed') over(p.success === true || saved() ? null : /timed out/i.test(String(p.error)) ? 'Nobody finished it in the browser within ten minutes.' : 'The sign-in in the browser did not finish.')
+    if (method === 'account/login/completed') over(p.success === true || saved() ? null : stop.aborted ? 'Cancelled.' : /timed out/i.test(String(p.error)) ? 'Nobody finished it in the browser within ten minutes.' : 'The sign-in in the browser did not finish.')
   }, () => over('The ChatGPT program stopped before the sign-in was done.'))
   const look = setInterval(() => {
     if (ours || running.has(home)) [was, ours] = [codexSignedAt(configDir), running.has(home)]
