@@ -16,6 +16,7 @@
   <a href="https://github.com/Kerim-Sabic/ensemble/releases/latest"><strong>Windows app</strong></a> ·
   <a href="docs/GUIDE.md#on-a-mac-new-lightly-tested">macOS</a> ·
   <a href="docs/GUIDE.md">Guide</a> · <a href="CHANGELOG.md">What’s new in 9</a><br/>
+  <a href="CONTRIBUTING.md"><strong>Contributing to Ensemble</strong></a> · <a href="AGENTS.md">Rules for coding agents</a><br/>
   <a href="docs/media/the-switch.md">Launch · 30s</a> ·
   <a href="https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/the-switch.mp4">With sound</a> ·
   <a href="docs/media/ensemble-vertical.md">14s cut</a>
