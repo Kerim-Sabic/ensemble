@@ -411,6 +411,63 @@ async function hubWork(c: Ctx): Promise<void> {
       same('then what was written after it, each once', [t.heard('Northwind report'), t.heard('second quarter')], [2, 1])
     }),
 
+    work(c, 'the person switches the lead, as offered', false, async (t) => {
+      const next = t.claude[0]
+      t.say('Send the Northwind letters')
+      await soon(c, () => !!t.now(t.lead))
+      t.say('And file the receipts')
+      t.out.add(t.lead.id)
+      t.now(t.lead)?.refuse()
+      await soon(c, () => t.hub.accounts.signedOut(t.lead.id) && !t.s(t.lead).busy)
+      await t.hub.setChatLead(t.chat.id, next.id, true)
+      await soon(c, () => !!t.now(next))
+      same('switched: the new lead has the first message, once', [t.heard('Send the Northwind letters', next), t.heard('And file the receipts', next)], [1, 0])
+      t.now(next)?.finish('The letters are sent.')
+      await soon(c, () => t.heard('And file the receipts', next) === 1)
+      t.now(next)?.finish('Filed.')
+      same('switched: both are in its part of the chat, and nothing waits at the old one', [t.s(next).items.flatMap((i) => (i.kind === 'user' ? [i.text] : [])), t.s(t.lead).state.queued], [['Send the Northwind letters', 'And file the receipts'], 0])
+      t.signIn(t.lead)
+      await c.pause(120)
+      same('the old one signed in again: neither is done a second time', [t.heard('Send the Northwind letters', t.lead), t.heard('And file the receipts', t.lead), t.s(t.lead).busy], [1, 0, false])
+    }),
+
+    work(c, 'nobody could take over, then the person picks a lead', true, async (t) => {
+      const next = t.claude[0]
+      t.only(t.lead)
+      t.say('Send the Northwind letters')
+      await soon(c, () => !!t.now(t.lead))
+      t.out.add(t.lead.id)
+      t.now(t.lead)?.refuse()
+      await soon(c, () => t.notices(/nobody else can take over/).length > 0)
+      t.hub.updateAccount(next.id, { enabled: true })
+      // A question to the old lead and a loop's run are its own: they do not move with the lead.
+      const ends: string[] = []
+      const own = (kind: 'ask' | 'auto', text: string, more: Any = {}): void => t.s(t.lead).enqueue({ kind, text, origin: { kind: 'human' }, itemIds: [], onDone: (ev: Any) => ends.push(ev.status), ...more })
+      own('ask', 'Which folder was it?')
+      own('auto', 'Look at the mail', { auto: { of: 'loop', ref: 'none' } })
+      await t.hub.setChatLead(t.chat.id, next.id, false)
+      await soon(c, () => !!t.now(next))
+      same('picked by hand: the waiting message goes with the lead', [t.heard('Send the Northwind letters', next), t.notices(/Passed on what was waiting for .*: 1 message or report\./).length], [1, 1])
+      same('what was meant for the old one stays with it', [t.heard('Which folder was it?', next), t.heard('Look at the mail', next), t.s(t.lead).state.queued, ends], [0, 0, 2, []])
+      t.signIn(t.lead)
+      await soon(c, () => !!t.now(t.lead))
+      same('and goes on there after the sign-in, without the message', [t.heard('Which folder was it?', t.lead), t.heard('Send the Northwind letters', t.lead)], [1, 1])
+    }),
+
+    work(c, 'another usual lead in Settings', false, async (t) => {
+      const next = t.claude[0]
+      t.say('Send the Northwind letters')
+      await soon(c, () => !!t.now(t.lead))
+      t.out.add(t.lead.id)
+      t.now(t.lead)?.refuse()
+      await soon(c, () => t.hub.accounts.signedOut(t.lead.id) && !t.s(t.lead).busy)
+      t.h.updateSettings({ leadId: next.id })
+      await soon(c, () => !!t.now(next))
+      t.signIn(t.lead)
+      await c.pause(120)
+      same('usual lead changed: the waiting message is done once, by the new one', [t.h.lead(t.chat)?.id, t.heard('Send the Northwind letters', next), t.heard('Send the Northwind letters', t.lead)], [next.id, 1, 1])
+    }),
+
     work(c, 'a new sign-in while signed in', true, async (t) => {
       const [one, two] = t.claude
       const login = (a: Account, more: Any = {}): void => { for (const state of ['starting', 'success']) t.h.accounts.host.emit({ type: 'login', progress: { accountId: a.id, state, ...(state === 'success' ? more : {}) } }) }

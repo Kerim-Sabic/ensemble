@@ -1498,9 +1498,9 @@ export class AgentSession implements RuntimeHost {
    * that were waiting are not thrown away: they stay unread and come with the agent's next turn.
    */
   /** Takes everything lined up behind the current turn out of the queue, unstarted, for someone else to run. */
-  drain(): Pending[] {
-    const out = this.queue
-    this.queue = []
+  drain(mine: (p: Pending) => boolean = () => true): Pending[] {
+    const out = this.queue.filter(mine)
+    this.queue = this.queue.filter((p) => !out.includes(p))
     if (out.length) this.setState({})
     return out
   }
