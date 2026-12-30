@@ -2,6 +2,22 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 9.7.0 (2026-12-30)
+
+**Decide in the reply itself.** Under a table of options, press **Help me choose**, then press what matters to you, most important first. Ensemble marks the option that comes first and says why, and what would change it. Where either end could be better, it asks you. Where a figure is missing, it says so. **Go with** puts your decision and its reasons in the message box. This works on ordinary tables from any of your agents.
+
+**Answer questions where they stand.** When an agent asks you several things in a list, press **Answer here** and fill in each one. **Add to your message** puts your answers in the message box as one numbered passage.
+
+**Calculators work back from a result.** Choose **Set a target**, type what it should come to, and see what each number would have to be. You can keep versions side by side, and your numbers are still there when you come back from another chat. A number past the end of a slider counts, and Ensemble says so.
+
+**Clearer comparisons and forms.** A scored comparison says why one option leads and what would put another first. You can also rule options out. A form says what is wrong when you leave a field, and takes you to what is still needed.
+
+**Ask for another view.** Point at a reply and choose **Show this as** to ask for a chart, a comparison or a calculator, among others. Before you write, **Answer as** under **+** does the same for the next answer.
+
+**Your message stays yours.** These answers add to what you have already written and keep to one passage in it. Once you edit that passage, Ensemble leaves it alone. You send it when you are ready.
+
+**Fixed.** The chart and the order of a table now follow figures that change while a reply is still arriving. After a choice from the **+** menu, the keyboard is back in the message box.
+
 ## 9.6.0 (2026-12-29)
 
 **A quieter workspace.** The Work sidebar reserves **Needs you** for decisions you can act on. Older failures stay available under **Did not finish**. New Ensemble agent conversations stay out of the usual ChatGPT desktop Recents list. Existing conversations are left alone.
