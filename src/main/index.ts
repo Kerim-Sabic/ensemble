@@ -31,7 +31,7 @@ import { Vault } from './vault'
 import { OpenParts } from './open-parts'
 import { debounce, exists, programsFromPathOnly, readJson, Saver, writeJson } from './util'
 import { openLocal } from './links'
-import { electronBrowsers } from './hands/browser'
+import { browserSites, electronBrowsers, forgetSite, keepSignInsIn, signInsBeforeQuit } from './hands/browser'
 import { electronVideo } from './hands/video'
 import { findHands, WindowsDesktop } from './hands/desktop'
 import { DemoDesktop } from './hands/demo-desktop'
@@ -658,7 +658,7 @@ function switchDemo(on: boolean): void {
   // (a tray that keeps running, a close that hides, an update waiting to install) delays the restart.
   const done = (): void => app.exit(0)
   setTimeout(done, 4000)
-  void (hub ? hub.dispose() : Promise.resolve()).catch(() => undefined).finally(done)
+  void Promise.allSettled([hub?.dispose(), signInsBeforeQuit()]).finally(done)
 }
 
 const filmJobs = new FilmJobs(scanFilm)
@@ -768,25 +768,8 @@ function registerIpc(): void {
     connectorSignIn: (id: string) => hub.connectorSignIn(String(id)),
     connectorCancelSignIn: () => hub.connectors.cancelSignIn(),
     connectorSignOut: (id: string) => hub.connectorSignOut(String(id)),
-    browserSites: async () => {
-      const ses = session.fromPartition('persist:ensemble-browser')
-      const count = new Map<string, number>()
-      for (const c of await ses.cookies.get({})) {
-        const site = (c.domain || '').replace(/^\./, '').replace(/^www\./, '')
-        if (site) count.set(site, (count.get(site) || 0) + 1)
-      }
-      return [...count].map(([site, cookies]) => ({ site, cookies })).sort((a, b) => a.site.localeCompare(b.site))
-    },
-    browserForget: async (site: string) => {
-      const ses = session.fromPartition('persist:ensemble-browser')
-      const s = String(site || '').toLowerCase()
-      for (const c of await ses.cookies.get({})) {
-        const d = (c.domain || '').replace(/^\./, '').replace(/^www\./, '').toLowerCase()
-        if (d !== s) continue
-        const url = `http${c.secure ? 's' : ''}://${(c.domain || '').replace(/^\./, '')}${c.path || '/'}`
-        await ses.cookies.remove(url, c.name).catch(() => undefined)
-      }
-    },
+    browserSites: () => browserSites(),
+    browserForget: (site: string) => forgetSite(String(site || '')),
     learning: () => hub.learning.list(),
     resetLearning: () => hub.resetLearning(),
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
@@ -1227,14 +1210,17 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     // The extension is told the app has gone, and the local port is given back.
     void brave?.stop().catch(() => undefined)
     // The Operator's database is stopped cleanly before the app goes: no PostgreSQL is left behind.
-    if (operatorRunning()) {
+    // And the sign-ins that would end with the app are written down.
+    const last = [operatorRunning() ? stopOperator() : null, signInsBeforeQuit()].filter((x) => x !== null)
+    if (last.length) {
       event.preventDefault()
-      void stopOperator().then(() => app.quit(), () => app.quit())
+      void Promise.allSettled(last).then(() => app.quit())
     }
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())
   const desktop = new WindowsDesktop(findHands([path.join(__dirname, '../../resources/hands.exe')]))
 
+  keepSignInsIn(path.join(dataDir, 'browser-signins'))
   void app.whenReady().then(async () => {
     opening.begun = true
     // A packed or installed copy checks its Cortex and Operator parts and quits (src/main/selftest.ts).
