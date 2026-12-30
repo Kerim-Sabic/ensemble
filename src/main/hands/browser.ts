@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { ScreenInput } from '@shared/types'
 import type { BrowserFactory, BrowserHooks, BrowserSurface, PagePoint, PageSnapshot, Picture } from './types'
 import { withScheme } from './address'
+import type { SignIns } from './site-signins'
 import { ACCEPT_JS, DIALOGS_JS, FOCUSED_JS, SNAPSHOT_JS, TEXT_JS, findJs, focusJs, locateJs, scriptClickJs, selectJs } from './page-script'
 
 const WIDTH = 1280
@@ -39,6 +40,53 @@ function profile(): Session {
   })
   prepared = ses
   return ses
+}
+
+let keepIn = ''
+let keeping: Promise<SignIns | null> | null = null
+let keptForQuit = false
+
+/** Where the app keeps the sign-ins that would end with it (site-signins.ts). Said once, at the start; nothing is read yet. */
+export function keepSignInsIn(file: string): void {
+  keepIn = file
+}
+
+/** The sign-ins of the run before, back in the profile. Whoever loads a page or reads the profile waits for this. Never fails. */
+export function signIns(): Promise<SignIns | null> {
+  keeping ||= keepIn ? import('./site-signins').then((m) => m.keepSignIns(profile(), keepIn)).catch(() => null) : Promise.resolve(null)
+  return keeping
+}
+
+const siteOf = (domain: string | undefined): string => (domain || '').replace(/^\./, '').replace(/^www\./, '')
+
+/** The sites the agents' browser holds cookies of, for Settings. */
+export async function browserSites(): Promise<{ site: string; cookies: number }[]> {
+  await signIns()
+  const count = new Map<string, number>()
+  for (const c of await profile().cookies.get({})) {
+    const site = siteOf(c.domain)
+    if (site) count.set(site, (count.get(site) || 0) + 1)
+  }
+  return [...count].map(([site, cookies]) => ({ site, cookies })).sort((a, b) => a.site.localeCompare(b.site))
+}
+
+export async function forgetSite(site: string): Promise<void> {
+  const kept = await signIns()
+  const ses = profile()
+  const s = site.toLowerCase()
+  for (const c of await ses.cookies.get({})) {
+    if (siteOf(c.domain).toLowerCase() !== s) continue
+    const url = `http${c.secure ? 's' : ''}://${(c.domain || '').replace(/^\./, '')}${c.path || '/'}`
+    await ses.cookies.remove(url, c.name).catch(() => undefined)
+  }
+  // Forgotten now, also in the copy for the next run, even if the app ends the next moment.
+  await kept?.save()
+}
+
+/** What the app waits for before it ends: null when the browser was never used, or this was done. */
+export function signInsBeforeQuit(): Promise<void> | null {
+  if (!keeping || keptForQuit) return null
+  return Promise.race([keeping.then((k) => k?.save()), sleep(3000)]).finally(() => void (keptForQuit = true))
 }
 
 const NAMED_KEYS: Record<string, string> = {
@@ -192,6 +240,7 @@ export class ElectronBrowser implements BrowserSurface {
       /* pages can still be used; a pop-up box would just have to be dismissed by hand */
     }
     this.wc.focus()
+    void signIns()
   }
 
   note(text: string): void {
@@ -332,6 +381,9 @@ export class ElectronBrowser implements BrowserSurface {
     if (/^[a-zA-Z]:[\\/]/.test(url)) url = `file:///${url.replace(/\\/g, '/')}`
     url = withScheme(url)
     if (!/^(https?|file):/i.test(url) && url !== 'about:blank') throw new Error('Only web addresses and local files can be opened.')
+    // The first page must find the sign-ins of the run before. A profile that does not answer holds nobody up for long.
+    await Promise.race([signIns(), sleep(5000)])
+    this.alive()
     const loading = this.wc.loadURL(url).then(
       () => null,
       (e: Error & { code?: string; errno?: number }) => (e.errno === -3 || e.code === 'ERR_ABORTED' ? null : e),
