@@ -16,6 +16,8 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 **Your message stays yours.** These answers add to what you have already written and keep to one passage in it. Once you edit that passage, Ensemble leaves it alone. You send it when you are ready.
 
+**Websites stay signed in.** Sites you sign in to in the built-in browser now stay signed in after you close Ensemble, also those a site would end with the browser. Ensemble keeps those encrypted with your Windows account (on a Mac, with the Keychain). **Forget** in Settings still signs the team out of a site, and a site can still end a sign-in itself.
+
 **Fixed.** The chart and the order of a table now follow figures that change while a reply is still arriving. After a choice from the **+** menu, the keyboard is back in the message box.
 
 ## 9.6.0 (2026-12-29)

@@ -815,7 +815,7 @@ Tell us about the workflow you want in [Issues](https://github.com/Kerim-Sabic/e
 - **Memory.** Your Obsidian vault is searched before every request and every task, and each substantial chat leaves a note behind, so the next one starts from it. No Obsidian? Ensemble makes a vault for you.
 - **Folder instructions.** File chats in folders and give a folder instructions, like a project's.
 - **Bring your history.** Import your Claude Code conversations, with their sidebar sections as folders.
-- **A browser for every agent**, shown live with every step recorded. When a site needs your sign-in, the agent asks and waits.
+- **A browser for every agent**, shown live with every step recorded. When a site needs your sign-in, the agent asks and waits. Sites stay signed in after you close Ensemble, until you select **Forget** in Settings or the site ends it.
 - **Computer control, with your OK**, for things that only exist in an app's window. Esc stops it.
 - **Small things:** [take back what a request changed](#take-back-what-a-request-changed) · "Have it checked" by a fresh agent · approvals as cards with the exact command · tray and [quick ask](#ask-without-stopping-anyone) (Alt+Shift+Space) · notifications · light and dark · updates itself.
 
