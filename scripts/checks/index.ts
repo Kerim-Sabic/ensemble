@@ -177,6 +177,7 @@ import live97 from './live97'
 import signins97 from './signins97'
 import signin97 from './signin97'
 import year97 from './year97'
+import chatgpt97 from './chatgpt97'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
@@ -378,4 +379,5 @@ export const CHECKS: [string, Checks][] = [
   ['clock901: the time limit of a task counts the work and not the waiting', clock901],
   ['signin97: accounts stay signed in: the end date, renewing in time, and where the work goes when a sign-in ends', signin97],
   ['year97: a Claude account keeps working on its sign-in for a year: kept sealed, given to nobody else, and nothing is lost when it takes over', year97],
+  ['chatgpt97: a ChatGPT account stays signed in: renewed in time by one program, kept while signing in again, and put right when a reply is refused', chatgpt97],
 ]

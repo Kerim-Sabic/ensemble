@@ -34,24 +34,38 @@ function kept(c: Ctx): void {
   const dir = path.join(c.work, 'year97-kept')
   fs.rmSync(dir, { recursive: true, force: true })
   fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, 'year-logins.json')
-  const a = new YearLogins(file, box)
+  const [file, both] = [path.join(dir, 'year-logins'), ['one', 'two']]
+  const a = new YearLogins(file, box, both)
   a.set('one', ONE, { email: 'ada@example.com', plan: 'Max' })
   a.set('two', TWO, {})
   a.set('one', ONE, { email: 'ada@example.com', plan: 'Max' })
   const disk = everything(dir)
   c.same('kept: no file holds it in plain text, nor a piece of it', [ONE, TWO, ONE.slice(13, 40), 'sk-ant'].filter((s) => disk.includes(s)), [])
-  const again = new YearLogins(file, box)
+  const again = new YearLogins(file, box, both)
   const y = again.get('one')
   c.same('kept: there at the next start, for about a year', [y?.token, y?.email, Math.round(((y?.endsAt || 0) - Date.now()) / DAY), again.whose(TWO)], [ONE, 'ada@example.com', 365, 'two'])
-  c.same('kept: sealed for somebody else, it is none, and nothing breaks', new YearLogins(file, { ...box, open: () => { throw new Error('no') } }).get('one'), null)
-  c.same('kept: without a way to seal, none is read or kept', [new YearLogins(file).able, new YearLogins(file).get('one')], [false, null])
-  const all = JSON.parse(fs.readFileSync(file, 'utf8'))
-  all.one.endsAt = Date.now() - 1
-  fs.writeFileSync(path.join(dir, 'over.json'), JSON.stringify(all))
-  c.same('kept: after its year it is none', new YearLogins(path.join(dir, 'over.json'), box).get('one'), null)
+  c.same('kept: sealed for somebody else, it is none, and nothing breaks', new YearLogins(file, { ...box, open: () => { throw new Error('no') } }, both).get('one'), null)
+  c.same('kept: without a way to seal, none is read or kept', [new YearLogins(file, undefined, both).able, new YearLogins(file, undefined, both).get('one')], [false, null])
+  c.same('kept: one file for each account and no second copy, however often it is saved', fs.readdirSync(dir, { recursive: true }).map(String).sort(), ['year-logins', path.join('year-logins', 'one.json'), path.join('year-logins', 'two.json')])
+  a.refuse('two', 5)
+  a.refuse('two', undefined)
+  const sealed = [box.seal(ONE), box.seal(TWO)]
   again.drop('one')
-  c.same('kept: taken away, it is gone from the file', [Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))), again.get('one')], [['two'], null])
+  c.same('kept: taken away, no file has it any more, sealed or not', [sealed.map((s) => everything(dir).includes(s)), fs.readdirSync(file), again.get('one'), again.get('two')?.token], [[false, true], ['two.json'], null, TWO])
+  const old = JSON.parse(fs.readFileSync(path.join(file, 'two.json'), 'utf8'))
+  fs.writeFileSync(path.join(file, 'two.json'), JSON.stringify({ ...old, endsAt: Date.now() - 1 }))
+  c.same('kept: after its year it is none, and its file goes', [new YearLogins(file, box, both).get('two'), fs.readdirSync(file)], [null, []])
+  for (const name of ['one.json', 'gone.json', 'one.json.tmp']) fs.writeFileSync(path.join(file, name), JSON.stringify({ ...old, sealed: sealed[0] }))
+  new YearLogins(file, box, [])
+  c.same('kept: a list of accounts that could not be read costs nobody theirs', fs.readdirSync(file).sort(), ['gone.json', 'one.json'])
+  fs.writeFileSync(path.join(file, 'one.json.tmp'), 'half')
+  c.same('kept: what a save cut short, or an account that is gone, left behind is cleared at the start', [new YearLogins(file, box, both).get('one')?.token, fs.readdirSync(file)], [ONE, ['one.json']])
+  fs.rmSync(path.join(file, 'one.json'))
+  fs.mkdirSync(path.join(file, 'one.json'))
+  const stuck = new YearLogins(file, box, both)
+  let threw = 0
+  for (const run of [() => stuck.set('one', TWO, {}), () => stuck.drop('one')]) try { run() } catch { threw++ }
+  c.same('kept: a file that cannot be written or deleted is an error, and leaves nothing beside it', [threw, stuck.get('one'), fs.readdirSync(file)], [2, null, ['one.json']])
 }
 
 function given(c: Ctx): void {
@@ -130,13 +144,15 @@ function news(c: Ctx): void {
   const last = at(0) + ENDS_EARLY_MS + NOTICE_MS
   c.same('notice: ten days before the year is over', [say({ year: { endsAt: last, inUse: true } }), say({ year: { endsAt: last + 1, inUse: true } }), say({ endsAt: at(2), year: { endsAt: last, inUse: false } })], [[['ends', last, true]], [], [['ends', last, true]]])
   c.same('notice: an ordinary one that lasts longer than what is left of the year counts', [say({ endsAt: at(60), year: { endsAt: at(5), inUse: false } }), say({ endsAt: at(9), year: { endsAt: at(5), inUse: false } })], [[], [['ends', at(9), undefined]]])
+  c.same('notice: one that cannot be used does not count', [say({ endsAt: at(2), year: { endsAt: at(300), inUse: false, wrong: 'refused' } }), say({ endsAt: at(2), year: { endsAt: at(300), inUse: false, wrong: 'other' } })], [[['ends', at(2), undefined]], [['ends', at(2), undefined]]])
 }
 
 const STAND_IN = `const fs = require('fs'), path = require('path')
 const who = path.basename(process.env.CLAUDE_CONFIG_DIR || 'none'), file = path.join(__dirname, who + '.json')
 const s = JSON.parse(fs.readFileSync(file, 'utf8')), said = process.argv.slice(2).join(' ')
 fs.appendFileSync(path.join(__dirname, 'calls.txt'), who + ' ' + said + (process.env.CLAUDE_CODE_OAUTH_TOKEN ? ' WITH' : '') + '\\n')
-if (said.startsWith('status')) { console.log(JSON.stringify(s.status)); process.exit(s.status.loggedIn ? 0 : 1) }
+if (said.startsWith('status') && s.unread) { console.log('busy'); process.exit(0) }
+else if (said.startsWith('status')) { console.log(JSON.stringify(s.status)); process.exit(s.status.loggedIn ? 0 : 1) }
 else if (said === 'logout') { s.status = { loggedIn: false, authMethod: 'none' }; fs.writeFileSync(file, JSON.stringify(s)) }
 else if (said === 'login') { s.status = s.next; fs.writeFileSync(file, JSON.stringify(s)) }
 `
@@ -165,10 +181,10 @@ async function accounts(c: Ctx): Promise<void> {
     const changes: string[] = []
     const opened: Any[] = []
     const tries: string[] = []
-    const answer: { now: YearTry } = { now: { said: 'works' } }
+    const answer: { now: YearTry; read?: Promise<void> } = { now: { said: 'works' } }
     const m = new (AccountManager as Any)(
       { dataDir: data, claudePath: () => process.execPath, ...(more.able === false ? {} : { yearBox: box }), signInChanged: (id: string) => changes.push(id), emit: (e: HubEvent) => { all.push(e); if (e.type === 'account-status') states.push(e.status.state) } },
-      undefined, undefined, async (): Promise<Any> => ({ models: [], commands: [], usage: null }),
+      undefined, undefined, async (): Promise<Any> => { await answer.read; return { models: [], commands: [], usage: null } },
       { open: async (...a: Any[]) => { opened.push(a) }, try: async (_dir: string | null, token: string) => { tries.push(token); return answer.now } },
     ) as AccountManager
     open.push(m)
@@ -195,9 +211,17 @@ async function accounts(c: Ctx): Promise<void> {
         const no = async (text: string, now?: YearTry): Promise<Any> => { t.answer.now = now || { said: 'works' }; const r = await t.m.yearKeep('ada', text) as Any; return [r.ok, r.message, t.s()?.year] }
         const said = [await no('something else'), await no(ONE, { said: 'refused' }), await no(ONE, { said: 'unsure' })]
         check('not kept: something else, turned down, or not reachable, each said', said.every(([ok, , year]) => ok === false && year === undefined) && /not the sign-in/.test(said[0][1]) && /did not accept/.test(said[1][1]) && /could not be reached/.test(said[2][1]), JSON.stringify(said))
-        same('not kept: nothing on the disk either', fs.existsSync(path.join(t.data, 'year-logins.json')), false)
+        same('not kept: nothing on the disk either', fs.existsSync(path.join(t.data, 'year-logins')), false)
         same('something that is no sign-in is not even tried', t.tries.length, 2)
         const week = Date.now() + 3 * DAY
+        t.answer.now = { said: 'works' }
+        const blind = await t.m.yearKeep('ada', TWO) as Any
+        same('nothing tells whose it is: kept, and that is said', [blind.ok, blind.unsure, t.s()?.year?.inUse], [true, true, false])
+        await t.m.yearForget('ada')
+        ;(t.m as Any).setUsage('grace', { weekly: { utilization: 0.1, resetsAt: week + DAY } })
+        t.answer.now = { said: 'works', weekAt: week + DAY + 5000 }
+        const theirs = await t.m.yearKeep('ada', TWO) as Any
+        same('this account’s own week is not known, but it is the week of another: held back, with its name', [theirs.ok, theirs.another, /looks like Grace’s/.test(theirs.message), t.s()?.year], [false, true, true, undefined])
         ;(t.m as Any).setUsage('ada', { weekly: { utilization: 0.4, resetsAt: week } })
         t.answer.now = { said: 'works', weekAt: week + 2 * DAY }
         const wrong = await t.m.yearKeep('ada', ONE) as Any
@@ -205,7 +229,8 @@ async function accounts(c: Ctx): Promise<void> {
         const right = await t.m.yearKeep('ada', ONE, true) as Any
         same('and kept when the person says so', [right.ok, t.s()?.year?.inUse, Math.round((right.endsAt - Date.now()) / DAY)], [true, false, 365])
         t.answer.now = { said: 'works', weekAt: week + 60_000 }
-        same('the same week is the same account', ((await t.m.yearKeep('ada', ONE)) as Any).ok, true)
+        const same2 = await t.m.yearKeep('ada', ONE) as Any
+        same('the same week is the same account, and nothing is asked', [same2.ok, same2.unsure], [true, undefined])
         const twice = await t.m.yearKeep('grace', ONE) as Any
         check('the same one for two accounts: no, and it says whose it is', twice.ok === false && /^Ada already has/.test(twice.message), twice.message)
         same('while the ordinary one lasts, the work stays on that one', [t.token(), t.s()?.state, typeof t.s()?.endsAt, t.changes], [undefined, 'ready', 'number', []])
@@ -234,7 +259,7 @@ async function accounts(c: Ctx): Promise<void> {
         t.answer.now = { said: 'unsure' }
         same('nor when Claude cannot be reached', [await look('Failed to authenticate', Date.now() + 1), t.s()?.year?.inUse], [false, true])
         t.answer.now = { said: 'refused' }
-        same('turned down once more: now it is signed out, and that is told', [await look('OAuth token revoked', Date.now() + 1), t.s()?.state, t.s()?.year, t.news(), t.token()], [true, 'signed-out', undefined, ['ended'], undefined])
+        same('turned down once more: now it is signed out, and that is told', [await look('OAuth token revoked', Date.now() + 1), t.s()?.state, t.s()?.year?.wrong, t.s()?.year?.inUse, t.news(), t.token()], [true, 'signed-out', 'refused', false, ['ended'], undefined])
         await t.m.refresh('ada')
         same('it stays so while Claude says no', t.s()?.state, 'signed-out')
         t.answer.now = { said: 'works' }
@@ -261,24 +286,93 @@ async function accounts(c: Ctx): Promise<void> {
         same('past its last day: it changes before anything is refused', [p.s()?.state, p.s()?.year?.inUse, p.token()], ['ready', true, ONE])
         const w = await withYear('words', null)
         same('Claude Code names no end and still says signed in: the words of the refusal are enough', [await w.m.lookAgain('ada', TIME_LIMIT), w.s()?.year?.inUse], ['changed', true])
+        for (let i = 0; i < 3; i++) await w.m.refresh('ada')
+        same('and that is remembered: the next checks do not go back to it', [w.s()?.year?.inUse, w.token(), w.changes], [true, ONE, ['ada']])
+        set('words', { status: status(null), next: status(null) })
+        w.m.login('ada')
+        await soon(c, () => w.s()?.year?.inUse === false)
+        await w.m.refresh('ada')
+        same('signed in again, still without an end: the new one counts', [w.s()?.year?.inUse, w.token()], [false, undefined])
+        const f = await withYear('far', 40)
+        for (let i = 0; i < 3; i++) { await f.m.lookAgain('ada', TIME_LIMIT, Date.now() + 1); await f.m.refresh('ada') }
+        same('the same when it names an end that is far away', [f.s()?.year?.inUse, f.changes], [true, ['ada']])
+        f.answer.now = { said: 'refused' }
+        same('turned down then: back to the ordinary one, which its program still calls good', [await f.m.lookAgain('ada', TIME_LIMIT, Date.now() + 1), await f.m.refresh('ada'), f.s()?.state, f.s()?.year?.wrong, f.token()], ['changed', undefined, 'ready', 'refused', undefined])
+        same('and refused there too: that is the end of it', [await f.m.lookAgain('ada', TIME_LIMIT, Date.now() + 1), await f.m.refresh('ada'), f.changes.length], [false, undefined, 2])
+        f.answer.now = { said: 'works' }
+        same('but Claude is asked once more, so a mistake at its end costs nothing', [await f.m.lookAgain('ada', TIME_LIMIT, Date.now() + 1), f.s()?.year?.inUse], ['changed', true])
+        set('far', { status: status(40), next: status(60) })
+        f.m.login('ada')
+        await soon(c, () => f.s()?.endsAt !== undefined)
+        await f.m.refresh('ada')
+        same('signed in again: back on the ordinary one, and it stays there', [f.s()?.year?.inUse, f.token()], [false, undefined])
+        const b = await withYear('busy')
+        const { status: same40 } = JSON.parse(fs.readFileSync(path.join(dir, 'busy.json'), 'utf8'))
+        set('busy', { status: same40, unread: true })
+        same('Claude Code cannot be asked just then: the words are enough', [await b.m.lookAgain('ada', 'Failed to authenticate'), b.s()?.year?.inUse, await b.m.lookAgain('ada', TIME_LIMIT), b.s()?.year?.inUse], [false, false, 'changed', true])
+        set('busy', { status: same40 })
+        await b.m.refresh('ada')
+        same('and it stays so when it answers again', [b.s()?.year?.inUse, b.changes], [true, ['ada']])
+        const g = await withYear('person')
+        set('person', { status: status(2, { email: 'grace@example.com' }) })
+        await g.m.refresh('ada')
+        same('signed in as somebody else since: the one for a year is not theirs, and that is shown', [g.s()?.email, g.s()?.year?.wrong, g.s()?.year?.whose, g.news()], ['grace@example.com', 'other', 'ada@example.com', ['ends']])
+        ends('person')
+        same('so their work never goes on with it', [await g.m.lookAgain('ada', TIME_LIMIT), g.s()?.state, g.token(), g.s()?.year?.wrong], [true, 'signed-out', undefined, 'other'])
+        const y = await withYear('yearover')
+        ends('yearover')
+        await y.m.refresh('ada')
+        const before = y.token()
+        ;(y.m as Any).years.all.get('ada').endsAt = Date.now() - 1
+        await y.m.refresh('ada')
+        same('its year is over as well: signed out, and nothing of it is left', [before, y.s()?.state, y.token(), fs.readdirSync(path.join(y.data, 'year-logins'))], [ONE, 'signed-out', undefined, []])
         const u = await withYear('unclear')
         same('words that do not say so change nothing', [await u.m.lookAgain('ada', 'Failed to authenticate'), u.s()?.year?.inUse], [false, false])
       }),
 
       part(c, 'taking it away', async () => {
+        const none = (data: string): boolean => !everything(data).includes(box.seal(ONE))
         const t = await withYear('forget')
+        same('there before', none(t.data), false)
         ends('forget')
         await t.m.lookAgain('ada', TIME_LIMIT)
         await t.m.yearForget('ada')
-        same('removed while in use: signed out, and nothing is said to have run out', [t.s()?.state, t.news(), t.token(), Object.keys(JSON.parse(fs.readFileSync(path.join(t.data, 'year-logins.json'), 'utf8')))], ['signed-out', [], undefined, []])
+        same('removed while in use: signed out, and nothing is said to have run out', [t.s()?.state, t.s()?.year, t.news(), t.token(), none(t.data)], ['signed-out', undefined, [], undefined, true])
         const o = await withYear('logout')
         await o.m.logout('ada')
-        same('signed out by hand: both are gone', [o.s()?.state, o.s()?.year, o.token(), Object.keys(JSON.parse(fs.readFileSync(path.join(o.data, 'year-logins.json'), 'utf8')))], ['signed-out', undefined, undefined, []])
+        same('signed out by hand: both are gone', [o.s()?.state, o.s()?.year, o.token(), none(o.data)], ['signed-out', undefined, undefined, true])
         const r = await withYear('remove')
         ends('remove')
         await r.m.lookAgain('ada', TIME_LIMIT)
         r.m.remove('ada')
-        same('account removed: its sign-in for a year goes too', [r.token(), Object.keys(JSON.parse(fs.readFileSync(path.join(r.data, 'year-logins.json'), 'utf8')))], [undefined, []])
+        same('account removed: its sign-in for a year goes too', [r.token(), none(r.data)], [undefined, true])
+
+        for (const how of ['yearForget', 'logout'] as const) {
+          const d = await withYear(`during-${how}`)
+          ends(`during-${how}`)
+          await d.m.refresh('ada')
+          let go = (): void => {}
+          d.answer.read = new Promise((r) => { go = r })
+          const check1 = d.m.refresh('ada')
+          await c.pause(300)
+          const away = d.m[how]('ada')
+          // Signing out takes a moment of its own; the check is still running when that is done.
+          if (how === 'logout') await soon(c, () => fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').includes('during-logout logout'))
+          await c.pause(how === 'logout' ? 1200 : 200)
+          go()
+          await Promise.all([check1, away])
+          same(`${how} while a check is running: signed out, not left as working`, [d.s()?.state, d.s()?.year, d.token()], ['signed-out', undefined, undefined])
+        }
+
+        const k = await withYear('stuck')
+        ends('stuck')
+        await k.m.refresh('ada')
+        const its = path.join(k.data, 'year-logins', 'ada.json')
+        fs.rmSync(its)
+        fs.mkdirSync(its)
+        const no = async (run: () => unknown): Promise<string> => { try { await run(); return '' } catch (e) { return (e as Error).message } }
+        const said = [await no(() => k.m.yearForget('ada')), await no(() => k.m.logout('ada')), await no(() => k.m.remove('ada'))]
+        same('its file cannot be deleted: each of the three says so and changes nothing', [said.map((s) => /could not be deleted from this computer, so nothing was changed/.test(s)), k.m.accounts.length, k.s()?.year?.inUse, k.token(), fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').includes('stuck logout')], [[true, true, true], 1, true, ONE, false])
       }),
     ])
     const calls = fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').split('\n')
@@ -364,6 +458,17 @@ async function hubWork(c: Ctx): Promise<void> {
       first?.refuse()
       await soon(c, () => !!t.now(one) && t.now(one) !== first)
       same('refused after that: it goes on with the new one, and the account is not even looked at', [task.status, looks.length, Work.all.filter((w) => w.s === t.s(one)).length], ['running', 0, 2])
+    }),
+
+    work(c, 'year: removing the account', true, async (t) => {
+      const one = t.claude[0]
+      const task = t.give(one, 'Add up the invoices')
+      await soon(c, () => !!t.now(one))
+      const real = t.h.accounts.dropYear.bind(t.h.accounts)
+      t.h.accounts.dropYear = () => { throw new Error('stuck') }
+      const said = await t.hub.removeAccount(one.id).then(() => '', (e: Error) => e.message)
+      same('its sign-in for a year cannot be deleted: the account and its work stay as they are', [said, !!t.h.accounts.get(one.id), task.status, t.now(one)?.gone], ['stuck', true, 'running', false])
+      t.h.accounts.dropYear = real
     }),
 
     work(c, 'year: Stop', true, async (t) => {

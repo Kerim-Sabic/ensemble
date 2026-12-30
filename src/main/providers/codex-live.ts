@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { PermissionLevel, QuestionSpec } from '@shared/types'
 import { videoFailure, videoReceipt, videoToolInput, videoToolKind } from '@shared/astra'
 import { isLimitText } from '@shared/limits'
+import { isChatgptSignInText } from '@shared/signin'
 import { LIVE_CHARS, lineCount, liveTail } from '@shared/live'
 import { IMAGE_EXT } from '@shared/tools'
 import { clip, uid } from '../util'
@@ -12,6 +13,7 @@ import {
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
 import { TaskReport } from './task-report'
+import { codexFresh } from './codex-signin'
 import { CodexWire, WireError, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
 
@@ -228,6 +230,8 @@ export class CodexLiveRuntime implements AgentRuntime {
 
   private async start(me: NonNullable<CodexLiveRuntime['starting']>): Promise<void> {
     await this.letGo()
+    const fresh = codexFresh(this.o.executable, this.o.configDir)
+    if (fresh) await fresh
     if (this.disposed) throw new Error('Closed.')
     // Something changed while the last program was on its way out: a start with newer settings counts, and none does once
     // this reply went the older way.
@@ -494,7 +498,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const error = stopped ? undefined : over.error
     const info = typeof over.info === 'string' ? over.info : ''
     const limit = !!error && (LIMITS.has(info) || /usage limit|rate limit|quota|too many requests/i.test(error) || isLimitText(error))
-    const auth = !!error && (info === 'unauthorized' || /not logged in|login|unauthorized|401/i.test(error))
+    const auth = !!error && (info === 'unauthorized' || isChatgptSignInText(error))
     const t = work.total && (work.base ? less(work.total, work.base) : work.total)
     const usage = t && codexUsage({
       input_tokens: t.inputTokens, cached_input_tokens: t.cachedInputTokens, cache_write_input_tokens: t.cacheWriteInputTokens,

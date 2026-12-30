@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider, type SetupStatus } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
-import { endWords } from '@shared/signin'
+import { aboutDay, endWords } from '@shared/signin'
 import { leadOf, useStore } from '@/store'
 import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, effortLabel, tildify, until } from '@/lib/util'
 import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputClass } from './ui'
@@ -260,6 +260,7 @@ export function SignInPanel({ account, onDone, onYear, next }: { account: Accoun
           </>
         )}
       </p>
+      {ready && !gemini && !grok && <p className="mt-1.5 max-w-[340px] text-[12.5px] leading-relaxed text-ink-3" data-stays>{account.name} stays signed in as before until you finish there.</p>}
       {progress?.code && (
         <div className="mt-4 rounded-[12px] bg-surface-2 px-5 py-3">
           <div className="text-[12px] text-ink-2">Check that the page shows this code</div>
@@ -618,7 +619,7 @@ export function AccountSheet() {
   // After one renewal, the next account that needs it.
   const after = news.find((n) => n.id !== account.id)
   // Only a plan's sign-in ends on a date, and only a plan has one for a year.
-  const canYear = account.provider === 'claude' && status?.state === 'ready' && (status.endsAt !== undefined || !!status.year || status.pays === 'plan')
+  const canYear = account.provider === 'claude' && (!!status?.year || (status?.state === 'ready' && (status.endsAt !== undefined || status.pays === 'plan')))
   const toYear = (): void => setModal({ kind: 'account', id: account.id, year: true })
   const next = after ? { name: accounts.find((a) => a.id === after.id)?.name || 'the next account', go: () => setModal({ kind: 'account', id: after.id, signIn: true }) } : undefined
   const endsAt = status?.state === 'ready' ? status.endsAt : undefined
@@ -654,7 +655,7 @@ export function AccountSheet() {
           </div>
         ) : inFlight ? (
           <div className="border-t border-line">
-            <SignInPanel account={account} next={next} onYear={canYear && !status?.year ? toYear : undefined} onDone={() => (signIn ? setModal({ kind: 'account', id: account.id }) : setSigningIn(false))} />
+            <SignInPanel account={account} next={next} onYear={canYear && (!status?.year || status.year.wrong) ? toYear : undefined} onDone={() => (signIn ? setModal({ kind: 'account', id: account.id }) : setSigningIn(false))} />
           </div>
         ) : (
           <div className="space-y-6 pr-3.5 pb-6 pl-6">
@@ -737,6 +738,19 @@ export function AccountSheet() {
             {status?.state === 'ready' && account.provider === 'gemini' && (
               <Section title="Allowance">
                 <GeminiAllowance key={account.id} account={account} usage={usage} />
+              </Section>
+            )}
+
+            {account.provider === 'chatgpt' && status?.state === 'ready' && status.renewedAt !== undefined && (
+              <Section title="Sign-in">
+                <div className="flex items-center gap-3 rounded-[12px] px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--line)]" data-renewed-by-itself>
+                  <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-2">
+                    <span className="font-medium text-ink">Renewed by itself.</span> Ensemble renews this sign-in every few days, before it runs out. The last time was on {aboutDay(status.renewedAt, Date.now())}.
+                  </p>
+                  <Button size="sm" onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
+                    <LogIn className="size-3.5" /> Sign in again
+                  </Button>
+                </div>
               </Section>
             )}
 

@@ -417,6 +417,25 @@ const PARTS = {
     is('the open tab and the chart as a table are kept', await t.js(`return seen('.iui-sheet [role=tab][aria-selected=true]')[0].innerText + ', ' + seen('.iui-sheet table').length`), 'Winter, 1')
   },
 
+  /** A ChatGPT account: that it is renewed by itself, and that signing in again costs nothing. */
+  async chatgpt(t, is) {
+    await t.js(`
+      const gpt = () => S().accounts.find((a) => a.provider === 'chatgpt')
+      if (!gpt()) { await window.ensemble.addAccount({ provider: 'chatgpt', name: 'ChatGPT' }); for (let i = 0; i < 40 && !gpt(); i++) await sl(50) }
+      window.GPT = gpt()
+      S().setModal({ kind: 'account', id: GPT.id }); await sl(400)
+      if (S().statuses[GPT.id]?.state !== 'ready') { void window.ensemble.login(GPT.id); for (let i = 0; i < 100 && S().statuses[GPT.id]?.state !== 'ready'; i++) await sl(100) }
+      void window.ensemble.refreshAccounts(GPT.id); await sl(400)
+      seen('[data-renewed-by-itself]')[0]?.scrollIntoView({ block: 'center' }); await sl(200)`)
+    is('the account says that it is renewed by itself, and when it last was', await t.text('[data-renewed-by-itself]'), /Renewed by itself\. Ensemble renews this sign-in every few days, before it runs out\. The last time was on \d.*\. \| Sign in again$/s)
+    await t.pic('chatgpt-kept')
+    await t.press('^Sign in again$', '[data-renewed-by-itself] button')
+    is('signing in again: it says that the one there is stays until then', await t.text('[data-stays]'), /stays signed in as before until you finish there\.$/)
+    await t.pic('chatgpt-sign-in')
+    await t.press('^Cancel$')
+    is('called off: back to the account, signed in as before', await t.text('[data-renewed-by-itself]'), /Renewed by itself/)
+  },
+
   /** A Claude account kept for a year, from the notice to taking it away again. In the demo nothing is opened or pasted. */
   async year(t, is) {
     const soon = `Date.now() + 5 * 86400e3`
@@ -448,6 +467,14 @@ const PARTS = {
     await t.js(`window.__ensemble.setState((s) => ({ statuses: { ...s.statuses, [ONE.id]: { ...s.statuses[ONE.id], endsAt: undefined, year: { ...s.statuses[ONE.id].year, inUse: true } } } })); await sl(300)`)
     is('in use: the work goes on, and what is missing meanwhile is said', await t.text('[data-sign-in-ends]'), /the work goes on without it\. Sign in again to see the allowance.*connectors from claude\.ai/s)
     await t.pic('year-in-use')
+    const wrong = (state, year) => t.js(`window.__ensemble.setState((s) => ({ statuses: { ...s.statuses, [ONE.id]: { ...s.statuses[ONE.id], state: '${state}', endsAt: undefined, year: { ...s.statuses[ONE.id].year, inUse: false, wrong: undefined, whose: undefined, ...${JSON.stringify(year)} } } } })); await sl(300); seen('[data-year-sign-in]')[0].scrollIntoView({ block: 'center' }); await sl(150)`)
+    await wrong('ready', { wrong: 'other', whose: 'grace.hopper@example.com' })
+    is('one of another address: not used, and it says whose it is', await t.text('[data-year-sign-in=other]'), /is not used\. It belongs to grace\.hopper@example\.com, and .* uses a different one\. Set it up again.*Remove.*Set up$/s)
+    await t.pic('year-other')
+    await wrong('signed-out', { wrong: 'refused' })
+    is('one that Claude turned down: said on the signed-out account too, where it can be removed', await t.text('[data-year-sign-in=refused]'), /is not used\. Claude does not accept it any more\. Set it up again.*Remove.*Set up$/s)
+    await t.pic('year-refused')
+    await wrong('ready', { inUse: true })
     await t.resize(700, 620)
     await t.press('^Renew$', '[data-year-sign-in] button:last-of-type')
     is('a small window: the steps fit across, and the buttons can be reached', await t.js(`const p = seen('[data-year-panel]')[0]; const b = find('^Paste$'); b.scrollIntoView({ block: 'nearest' }); await sl(100); const r = b.getBoundingClientRect(); return p.scrollWidth <= p.clientWidth && r.bottom <= innerHeight && r.right <= innerWidth`), true)
@@ -456,6 +483,14 @@ const PARTS = {
     await t.press('^Not now$')
     await t.press('^Remove$', '[data-year-sign-in] button')
     is('taking it away asks first, and says what follows', await t.text('[role=dialog]'), /Remove the sign-in for a year\?.*is signed out then, because the usual sign-in is over/s)
+    await t.press('^Cancel$', '[role=dialog] button')
+    await t.js(`await window.ensemble.logout(TWO.id); await sl(200); S().setModal({ kind: 'account', id: TWO.id, year: true }); await sl(400)`)
+    await t.press('^Paste$')
+    await t.js(`for (let i = 0; i < 40 && !seen('[data-year-panel=done]').length; i++) await sl(100)`)
+    is('nothing told whose it is: that is asked, and it can be done again', await t.text('[data-year-unsure]'), /did not say whose sign-in this is\. Did you approve it as .*\? .*Do it again$/s)
+    await t.pic('year-unsure')
+    await t.press('^Do it again$')
+    is('again: back at the first step', await t.text('[data-year-panel=steps]'), /Open Claude’s window/)
   },
 }
 

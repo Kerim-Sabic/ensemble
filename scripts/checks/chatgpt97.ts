@@ -1,0 +1,267 @@
+// A ChatGPT account stays signed in (9.7): its sign-in is renewed long before it runs out, by one program that is left to
+// finish; signing in again keeps the old one until the new one is there; and a refused reply has it renewed and goes on.
+// Invented sign-ins only. The bundled Codex itself is asked too, against a stand-in server on this computer: it reaches nothing else.
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { AccountManager, type ChatgptTools } from '../../src/main/accounts'
+import { findCodex } from '../../src/main/locate'
+import { probeCodex } from '../../src/main/providers/codex-probe'
+import { codexFresh, codexSignedAt, codexSignIn, renewCodex, type Renewed } from '../../src/main/providers/codex-signin'
+import { CodexWire } from '../../src/main/providers/codex-wire'
+import { isChatgptSignInText, signInNews } from '../../src/shared/signin'
+import type { Account, HubEvent, LoginProgress } from '../../src/shared/types'
+import type { Ctx } from './ctx'
+import { part, soon } from './signin97'
+
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+const DAY = 86_400_000
+/** What Codex and OpenAI say when a ChatGPT sign-in is over, word for word. */
+const REVOKED = 'Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.'
+
+function words(c: Ctx): void {
+  c.same('words: every way of saying that the sign-in is over is known', [
+    REVOKED, 'Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.', 'Encountered invalidated oauth token for user, failing request', 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header', 'Your session has ended. Please log in again.', 'Not logged in',
+  ].filter((t) => !isChatgptSignInText(t)), [])
+  c.same('words: other failures are not taken for it', ['You’ve hit your usage limit. Try again at 4:01 PM.', 'stream disconnected before completion', 'Selected model is at capacity. Please try a different model.', '', undefined].filter((t) => isChatgptSignInText(t)), [])
+}
+
+async function accounts(c: Ctx): Promise<void> {
+  const { same, check } = c
+  const root = path.join(c.work, 'chatgpt97-accounts')
+  fs.rmSync(root, { recursive: true, force: true })
+  const open: AccountManager[] = []
+  const make = async (name: string, days: number, method = 'ChatGPT') => {
+    const data = path.join(root, name)
+    fs.mkdirSync(data, { recursive: true })
+    fs.writeFileSync(path.join(data, 'accounts.json'), JSON.stringify([{ id: 'gpt', provider: 'chatgpt', name: 'Grace', role: '', accent: 'green', configDir: path.join(data, 'home'), enabled: true, createdAt: 1 }]))
+    /** `at`: when the sign-in was made. `says`: what a renewal comes to. */
+    const now = { at: Date.now() - days * DAY as number | null, says: 'renewed' as Renewed, email: 'grace@example.com', atWork: false, sign: async (_stop: AbortSignal): Promise<string | null> => null }
+    const states: string[] = [], changes: string[] = [], opened: string[] = [], progress: LoginProgress[] = []
+    let renewals = 0
+    const tools: ChatgptTools = {
+      find: () => process.execPath,
+      status: async () => (now.at === null ? { signedIn: false } : { signedIn: true, method }),
+      probe: async () => ({ models: [], usage: null, email: now.email, plan: 'Pro', pays: method === 'ChatGPT' ? 'plan' : 'api' }) as Any,
+      signedAt: () => now.at,
+      renew: async () => { renewals++; if (now.says === 'renewed') now.at = Date.now(); return now.says },
+      signIn: async (_exe, _dir, stop, show) => { show('https://auth.example.com/sign-in'); return now.sign(stop) },
+    }
+    const m = new (AccountManager as Any)({ dataDir: data, claudePath: () => process.execPath, atWork: () => now.atWork, openLink: (u: string) => opened.push(u), signInChanged: (id: string) => changes.push(id), emit: (e: HubEvent) => { if (e.type === 'account-status') states.push(e.status.state); if (e.type === 'login') progress.push(e.progress) } }, undefined, undefined, undefined, undefined, tools) as AccountManager
+    open.push(m)
+    await m.refresh('gpt')
+    return { m, now, states, changes, opened, progress, renewals: () => renewals, s: () => m.statuses.get('gpt'), news: () => signInNews(m.accounts, Object.fromEntries(m.statuses), undefined, Date.now()).map((n) => n.kind) }
+  }
+  try {
+    await Promise.all([
+      part(c, 'renewing in time', async () => {
+        const [young, due] = [await make('young', 4), await make('due', 6)]
+        same('renewed days before it runs out, and not before that', [young.renewals(), due.renewals(), due.s()?.state, Math.abs(Date.now() - (due.s()?.renewedAt || 0)) < 5000], [0, 1, 'ready', true])
+        const busy = await make('busy', 1)
+        busy.now.atWork = true
+        busy.now.at = Date.now() - 6 * DAY
+        await busy.m.refresh('gpt')
+        const waited = busy.renewals()
+        busy.now.at = Date.now() - 8 * DAY
+        await busy.m.refresh('gpt')
+        same('while somebody works on the account it waits, but not for ever', [waited, busy.renewals()], [0, 1])
+        const dead = await make('dead', 1)
+        dead.now.at = Date.now() - 6 * DAY
+        dead.now.says = 'over'
+        for (let i = 0; i < 3; i++) await dead.m.refresh('gpt')
+        same('turned down ahead of time: what it has still works, so nobody is signed out for it, and it is not asked again and again', [dead.s()?.state, dead.renewals(), dead.states.includes('signed-out')], ['ready', 1, false])
+        const key = await make('key', 40, 'an API key - sk-***')
+        same('an API key has no date, and says none', key.s()?.renewedAt, undefined)
+      }),
+
+      part(c, 'a refused reply', async () => {
+        const t = await make('refused', 1)
+        const look = (): Promise<Any> => t.m.lookAgain('gpt', REVOKED)
+        same('two refused together: renewed once, and both can be sent again', [await Promise.all([look(), look()]), t.renewals(), t.changes], [['changed', 'changed'], 1, ['gpt']])
+        same('the account never counted as signed out', [t.s()?.state, t.states.includes('signed-out'), t.news()], ['ready', false, []])
+        same('refused right after that: it is not the sign-in, so it is not tried for ever', [await look(), t.s()?.state, t.changes.length], [false, 'ready', 1])
+        t.now.at = Date.now() - DAY
+        t.now.says = 'unsure'
+        same('nothing is settled: nothing changes', [await look(), t.s()?.state], [false, 'ready'])
+        t.now.says = 'over'
+        same('OpenAI does not take it any more: signed out at once, and that is told', [await look(), t.s()?.state, t.news()], [true, 'signed-out', ['ended']])
+        await t.m.refresh('gpt')
+        await t.m.refresh('gpt')
+        const asked = t.renewals()
+        await t.m.refresh('gpt')
+        same('it stays out although its program still finds one there, and OpenAI is not asked at every check', [t.s()?.state, t.renewals() - asked], ['signed-out', 0])
+        t.now.says = 'renewed'
+        ;(t.m as Any).renewNext.clear()
+        await t.m.refresh('gpt')
+        same('a mistake at its end passes by itself', [t.s()?.state, t.news()], ['ready', []])
+        t.now.at = Date.now() - DAY
+        t.now.says = 'over'
+        await look()
+        t.now.at = Date.now()
+        await t.m.refresh('gpt')
+        same('signed in again somewhere else: that counts', t.s()?.state, 'ready')
+        t.now.at = null
+        same('gone from the computer: signed out', [await look(), t.s()?.state], [true, 'signed-out'])
+        const key = await make('refused-key', 30, 'an API key - sk-***')
+        same('an API key is not renewed', [await key.m.lookAgain('gpt', '401 Unauthorized'), key.renewals()], [false, 0])
+      }),
+
+      part(c, 'signing in', async () => {
+        const t = await make('sign', 1)
+        const at = t.now.at
+        let stop: AbortSignal | undefined
+        t.now.sign = (s) => new Promise((r) => { stop = s; s.addEventListener('abort', () => r('Cancelled.')) })
+        t.m.login('gpt')
+        await soon(c, () => t.opened.length > 0)
+        same('the page opens in the browser, and the account works on meanwhile', [t.opened, t.progress.at(-1)?.state, t.progress.at(-1)?.url, t.s()?.state], [['https://auth.example.com/sign-in'], 'waiting', 'https://auth.example.com/sign-in', 'ready'])
+        t.m.cancelLogin('gpt')
+        await c.pause(30)
+        same('called off: still signed in, as before', [stop?.aborted, t.progress.at(-1)?.state, t.s()?.state, t.now.at === at, t.states.includes('signed-out')], [true, 'cancelled', 'ready', true, false])
+        t.now.sign = async () => 'Nobody finished it in the browser within ten minutes.'
+        t.m.login('gpt')
+        await soon(c, () => t.progress.at(-1)?.state === 'failed')
+        check('not finished: said, with what still works', /ten minutes\. The sign-in you have still works\./.test(t.progress.at(-1)?.message || ''), t.progress.at(-1)?.message || '')
+        t.now.sign = async () => { t.now.at = Date.now(); t.now.email = 'ada@example.com'; return null }
+        t.m.login('gpt')
+        await soon(c, () => t.progress.at(-1)?.state === 'success')
+        same('finished, with another address: both are named', t.progress.at(-1)?.other, { was: 'grace@example.com', now: 'ada@example.com' })
+        t.now.says = 'over'
+        t.now.at = Date.now() - DAY
+        await t.m.lookAgain('gpt', REVOKED)
+        t.now.sign = async () => { t.now.at = Date.now(); return null }
+        t.m.login('gpt')
+        await soon(c, () => t.s()?.state === 'ready')
+        same('after it had ended: back, and the notice is gone', [t.s()?.state, t.news()], ['ready', []])
+      }),
+    ])
+  } finally {
+    for (const m of open) m.dispose()
+  }
+}
+
+/** The details of an account are asked in passing, by a program that may be renewing the sign-in at that moment. */
+async function gently(c: Ctx): Promise<void> {
+  const dir = path.join(c.work, 'chatgpt97-gently')
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"commonjs"}')
+  fs.writeFileSync(path.join(dir, 'app-server.js'), `let buf = ''
+process.stdin.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\\n')) >= 0; buf = buf.slice(i + 1)) { const m = JSON.parse(buf.slice(0, i)); if (m.id) console.log(JSON.stringify({ id: m.id, result: { data: [] } })) } })
+process.stdin.on('end', () => setTimeout(() => { require('fs').writeFileSync(require('path').join(__dirname, 'saved.txt'), 'yes'); process.exit(0) }, 300))`)
+  const [here, asNode] = [process.cwd(), process.env.ELECTRON_RUN_AS_NODE]
+  try {
+    process.env.ELECTRON_RUN_AS_NODE = '1'
+    process.chdir(dir)
+    await probeCodex(process.execPath, dir, 'models')
+    await soon(c, () => fs.existsSync(path.join(dir, 'saved.txt')))
+    c.same('a program that was only asked something may finish what it is saving', fs.existsSync(path.join(dir, 'saved.txt')), true)
+  } finally {
+    process.chdir(here)
+    if (asNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE
+    else process.env.ELECTRON_RUN_AS_NODE = asNode
+  }
+}
+
+async function real(c: Ctx): Promise<void> {
+  const { same, check } = c
+  const exe = findCodex()
+  if (!exe) return check('the bundled Codex is there', false)
+  const root = path.join(c.work, 'chatgpt97-real')
+  fs.rmSync(root, { recursive: true, force: true })
+  const seconds = (): number => Math.floor(Date.now() / 1000)
+  const b64 = (o: Any): string => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const invented = (n: number, days: number): string => `${b64({ alg: 'none' })}.${b64({ n, iat: seconds(), exp: seconds() + days * 86400, email: 'ada@example.com', 'https://api.openai.com/auth': { chatgpt_plan_type: 'pro', chatgpt_user_id: 'user-1', chatgpt_account_id: 'acc-1' } })}.c2ln`
+  const servers: http.Server[] = []
+  const ports = new Map<string, number>()
+  /** Gives each key once, as OpenAI does. */
+  const make = async (name: string, days: number, refuse?: [number, Any]) => {
+    let turn = 1
+    const asked: string[] = []
+    const srv = http.createServer((q, r) => {
+      let text = ''
+      q.on('data', (d) => (text += d))
+      q.on('end', () => {
+        const say = (code: number, j: Any): void => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(j)) }
+        if (!q.url?.split('?')[0].endsWith('/oauth/token')) return say(404, {})
+        const v = text.startsWith('{') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text))
+        asked.push(v.grant_type)
+        if (refuse) return say(...refuse)
+        if (v.grant_type === 'refresh_token' && v.refresh_token !== `key-${turn}`) return say(400, { error: { code: 'refresh_token_reused' } })
+        turn++
+        say(200, { id_token: invented(turn, 1), access_token: invented(turn, 10), refresh_token: `key-${turn}` })
+      })
+    })
+    servers.push(srv)
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+    const port = (srv.address() as { port: number }).port
+    const home = path.join(root, name)
+    const file = path.join(home, 'auth.json')
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(path.join(home, 'config.toml'), `chatgpt_base_url = "http://127.0.0.1:${port}/backend-api/"\ncli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n`)
+    fs.writeFileSync(file, JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { id_token: invented(1, 1), access_token: invented(1, 2), refresh_token: 'key-1', account_id: 'acc-1' }, last_refresh: new Date().toISOString() }))
+    const then = seconds() - days * 86400
+    fs.utimesSync(file, then, then)
+    ports.set(home, port)
+    return { home, file, asked, key: (): string => JSON.parse(fs.readFileSync(file, 'utf8')).tokens.refresh_token }
+  }
+  const launch = CodexWire.launch
+  try {
+    CodexWire.launch = (program, env) => {
+      const at = `http://127.0.0.1:${ports.get(env.CODEX_HOME)}`
+      return spawn(program, ['app-server'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, CODEX_REFRESH_TOKEN_URL_OVERRIDE: `${at}/oauth/token`, CODEX_REVOKE_TOKEN_URL_OVERRIDE: `${at}/oauth/revoke`, CODEX_APP_SERVER_LOGIN_ISSUER: at, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost' } })
+    }
+    await Promise.all([
+      part(c, 'Codex renews', async () => {
+        const t = await make('renew', 6)
+        same('Codex renews it, saves it, and is left to finish', [await renewCodex(exe, t.home), t.key(), Date.now() - (codexSignedAt(t.home) || 0) < 20_000, t.asked], ['renewed', 'key-2', true, ['refresh_token']])
+      }),
+      part(c, 'Codex is turned down', async () => {
+        const [over, busy] = [await make('over', 6, [401, { error: { code: 'refresh_token_invalidated' } }]), await make('away', 6, [503, {}])]
+        same('turned down for good, and only not reachable, are told apart, and neither costs what is there', [...await Promise.all([over, busy].map((t) => renewCodex(exe, t.home))), over.key(), busy.key()], ['over', 'unsure', 'key-1', 'key-1'])
+      }),
+      part(c, 'Codex could not save', async () => {
+        const t = await make('held', 6)
+        const win = process.platform === 'win32'
+        const holder = win ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'Read'); 'open'; Start-Sleep 30"], { windowsHide: true, env: { ...process.env, HELD: t.file }, stdio: ['ignore', 'pipe', 'ignore'] }) : null
+        if (holder) await new Promise((r) => holder.stdout!.once('data', r))
+        else fs.chmodSync(t.file, 0o400)
+        const said = await renewCodex(exe, t.home)
+        same('another program holds the file: the key is not used up for one that would be lost', [said, t.asked, t.key()], ['unsure', [], 'key-1'])
+        if (holder) { holder.kill(); await new Promise((r) => holder.once('exit', r)) } else fs.chmodSync(t.file, 0o600)
+        same('and the next time it is renewed', [await renewCodex(exe, t.home), t.key()], ['renewed', 'key-2'])
+      }),
+      part(c, 'several start together', async () => {
+        const [t, young] = [await make('together', 12), await make('young', 6)]
+        await Promise.all([1, 2, 3].map(() => codexFresh(exe, t.home)))
+        same('after a long time off, three that start together use the key once', [t.asked, t.key(), codexFresh(exe, t.home)], [['refresh_token'], 'key-2', undefined])
+        same('and nobody waits when there is time left, or no sign-in in a file', [codexFresh(exe, young.home), codexFresh(exe, path.join(root, 'nobody'))], [undefined, undefined])
+      }),
+      // Codex's sign-in page needs a fixed port, and would call off one the person has open. So only where nobody sits.
+      process.env.GITHUB_ACTIONS ? part(c, 'Codex signs in', async () => {
+        const t = await make('sign-in', 1)
+        const off = new AbortController()
+        let kept = ''
+        const cancelled = await codexSignIn(exe, t.home, off.signal, () => { kept = t.key(); off.abort() })
+        same('while the browser is open, and after it was called off, the sign-in there is stays', [kept, cancelled, t.key()], ['key-1', 'Cancelled.', 'key-1'])
+        let page = 0
+        const done = await codexSignIn(exe, t.home, new AbortController().signal, (url) => {
+          const u = new URL(url)
+          void fetch(`${u.searchParams.get('redirect_uri')}?code=abc&state=${u.searchParams.get('state')}`, { redirect: 'manual' }).then((r) => { page = r.status })
+        })
+        same('finished in the browser: the new one takes its place', [done, t.key(), page > 0], [null, 'key-2', true])
+      }) : undefined,
+    ])
+    same('no program is left', CodexWire.running.size, 0)
+  } finally {
+    CodexWire.launch = launch
+    for (const s of servers) s.close()
+  }
+}
+
+export default async function chatgpt97(c: Ctx): Promise<void> {
+  await part(c, 'words', () => words(c))
+  await accounts(c)
+  await part(c, 'gently', () => gently(c))
+  await part(c, 'the real Codex', () => real(c))
+}

@@ -294,7 +294,7 @@ export function removeJson(file: string): void {
 }
 
 const RETRY = new Set(['EPERM', 'EBUSY', 'EACCES'])
-const nap = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+export const nap = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
 /** Writes a file and makes sure it has reached the disk before returning. */
 function writeSynced(p: string, text: string): void {

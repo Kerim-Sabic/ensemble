@@ -704,6 +704,8 @@ export class Hub implements SessionHost {
         for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) s.recycle()
       },
       yearBox: host.signInSealer,
+      atWork: (id) => [...this.sessions.values()].some((s) => s.busy && this.accounts.baseId(s.account.id) === id),
+      openLink: (url) => host.operator?.openExternal?.(url),
       signInChanged: (id) => {
         this.spare.drop()
         for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) s.renew()
@@ -1574,6 +1576,8 @@ export class Hub implements SessionHost {
   }
 
   async removeAccount(id: string): Promise<void> {
+    // First, because this alone can fail: then the account and its work stay as they are.
+    this.accounts.dropYear(id)
     // Switched off first, so that what waited for its sign-in goes to whoever leads after it.
     if (this.accounts.signedOut(id)) this.updateAccount(id, { enabled: false })
     // Agents that were working on this account's sign-in go with it.

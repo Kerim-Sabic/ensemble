@@ -7,6 +7,7 @@ import { Codex, type CodexOptions, type Input, type Thread, type ThreadItem, typ
 import type { PermissionLevel } from '@shared/types'
 import { rateLimited, VIDEO_BOUNDS, videoBudget, videoFailure, videoReceipt, videoToolInput, videoToolKind, type VideoToolKind } from '@shared/astra'
 import { isLimitText } from '@shared/limits'
+import { isChatgptSignInText } from '@shared/signin'
 import { IMAGE_EXT } from '@shared/tools'
 import { cleanEnv, clip, uid } from '../util'
 import { nativeSocial } from '../connectors'
@@ -14,6 +15,7 @@ import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './ty
 import type { TurnUsage } from '@shared/usage'
 import { NativeTimeline, videoSourcesCurrent } from './video-timeline'
 import { TaskReport } from './task-report'
+import { codexFresh } from './codex-signin'
 import { mediaRecord, shortenedReceipt, type MediaRecord } from './codex-media'
 
 /**
@@ -505,6 +507,8 @@ export class CodexRuntime implements AgentRuntime {
           this.thread = this.makeThread(allowed)
           this.nativeVideo = allowed
         }
+        const fresh = codexFresh(this.o.executable, this.o.configDir)
+        if (fresh) await Promise.race([fresh, gone])
         const run = await Promise.race([this.thread.runStreamed(payload, { signal: this.abort.signal }), gone])
         const events = run ? stepsOf(run.events) : null
         if (!events) abandoned = true
@@ -633,7 +637,7 @@ export class CodexRuntime implements AgentRuntime {
     if (receipt) this.emit({ type: 'notice', ...receipt })
 
     const limit = !!error && (/usage limit|rate limit|quota|too many requests/i.test(error) || isLimitText(error))
-    const auth = !!error && /not logged in|login|unauthorized|401/i.test(error)
+    const auth = isChatgptSignInText(error)
     const answer = [...said, last].filter(Boolean).join('\n\n')
     this.emit({
       type: 'turn-end',
@@ -720,7 +724,7 @@ export class CodexRuntime implements AgentRuntime {
  * the account's history. This is what lets a team with no Claude account have a fresh checker,
  * titles and the improver.
  */
-export function askCodexOnce(o: {
+export async function askCodexOnce(o: {
   configDir: string | null
   cwd: string
   executable?: string | null
@@ -731,6 +735,7 @@ export function askCodexOnce(o: {
   timeoutMs?: number
   signal?: AbortSignal
 }): Promise<string> {
+  await codexFresh(o.executable, o.configDir)
   return new Promise((resolve, reject) => {
     if (o.signal?.aborted) return reject(new Error('Cancelled.'))
     if (!o.executable) return reject(new Error('The ChatGPT runtime was not found.'))

@@ -44,7 +44,7 @@ export function signInNews(accounts: Pick<Account, 'id' | 'enabled'>[], statuses
     if (s.state === 'signed-out' && s.endedAt) out.push({ id: a.id, kind: 'ended', key: s.endedAt })
     else if (s.state === 'ready') {
       // With one for a year at hand, the end of the ordinary one stops nothing: the later of the two counts.
-      const year = !!s.year && s.year.endsAt >= (s.endsAt || 0)
+      const year = !!s.year && !s.year.wrong && s.year.endsAt >= (s.endsAt || 0)
       const ends = year ? s.year!.endsAt : s.endsAt
       if (ends && now >= ends - ENDS_EARLY_MS - NOTICE_MS) out.push({ id: a.id, kind: 'ends', key: ends, endsAt: ends, ...(year ? { year } : {}) })
     }
@@ -77,6 +77,10 @@ export function endWords(endsAt: number, now: number): string {
  * anything is done about it (accounts.ts, lookAgain).
  */
 export const saysEnded = (text: string | undefined): boolean => /\blog-?in (?:has )?(?:reached its time limit|expired)|\boauth (?:session|token) (?:has )?(?:expired|revoked)/i.test(text || '')
+
+/** The same for ChatGPT, in the wordings of Codex and of OpenAI's own answers. */
+export const isChatgptSignInText = (text: string | undefined): boolean =>
+  /not logged in|login|unauthorized|\b401\b|log ?out and sign in|sign in again|log in again|could not be refreshed|token_(?:revoked|invalidated|expired)|invalidated oauth token|session has ended/i.test(text || '')
 
 /** Whether a failed reply's text is about the sign-in, in every wording Claude Code is known to use. */
 export const isSignInText = (text: string | undefined): boolean =>

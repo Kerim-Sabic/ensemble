@@ -112,11 +112,11 @@ export function probeCodex(executable: string, configDir: string | null, what: '
       if (settled) return
       settled = true
       clearTimeout(timer)
-      try {
-        child.kill()
-      } catch {
-        /* already gone */
-      }
+      // Closing its input lets it finish: ended at once while it renews the sign-in, it would lose it.
+      const late = setTimeout(() => child.kill(), 5000)
+      child.once('exit', () => clearTimeout(late))
+      child.stdin?.on('error', () => undefined)
+      child.stdin?.end()
       fn()
     }
     const timer = setTimeout(() => finish(() => reject(new Error('Timed out asking ChatGPT for the account details'))), what === 'video' ? 45000 : 25000)

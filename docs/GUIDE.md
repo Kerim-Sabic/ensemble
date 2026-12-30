@@ -593,13 +593,25 @@ The usual sign-in stays in use for as long as it lasts. When Claude ends it, the
 
 Two things are missing while an account works on its sign-in for a year: connectors you set up on claude.ai, and the allowance between replies. Sign in again whenever you like to have both back.
 
-Anyone who has that line can use your Claude plan, so do not send it to anybody. **Remove** and **Sign out** delete it from this computer. Ensemble offers this for Claude accounts only. The sign-ins of ChatGPT, Gemini and Grok are kept by their own programs, and those services decide when one ends.
+Anyone who has that line can use your Claude plan, so do not send it to anybody. **Remove** and **Sign out** delete it from this computer, and so does removing the account from the team. If the account is signed in with another address later, the sign-in for a year is not used, and the account says so. Ensemble offers this for Claude accounts only, because the others give out nothing like it for a personal plan.
+
+## Stay signed in to ChatGPT
+
+There is nothing to set up. A ChatGPT sign-in has to be renewed about every ten days, and the key for that works only once. When several agents renewed at the same moment, or a program was closed or its file was in use just then, the new sign-in was lost and you were signed out. Ensemble now renews it days ahead, with one program, while nobody works on the account. That also keeps accounts signed in that you rarely use, as long as Ensemble runs now and then.
+
+- **Signing in again is safe.** The sign-in you have stays until you have finished the new one in the browser. Before 9.7 it was ended as soon as the page opened, so whoever closed that page was signed out.
+- **If a reply is refused because of the sign-in,** Ensemble renews it once and sends the same again. If OpenAI does not accept it any more, the account counts as signed out right away and its work goes on elsewhere.
+- **The account shows when it was last renewed,** under **Sign-in**.
+
+OpenAI can still end a sign-in itself, for example when you change your password or sign out of all devices. A ChatGPT account that was already on this computer shares its sign-in with the ChatGPT app and Codex: signing out there, or running `codex login` in a terminal, ends it here too. An account you add in Ensemble has a sign-in of its own.
+
+Gemini and Grok renew their sign-ins with their own programs, and those services decide when one ends.
 
 ## When a sign-in ends
 
 Claude ends every usual sign-in on a set date, and using the account does not move it. Ensemble reads that date from Claude Code (2.1.318 or later). Open an account to see it, and select **Renew** at any time. From ten days before, a card in the sidebar says which sign-ins end soon and helps you keep them for a year, one after another. An account that already has one is not on it. The account goes on working while you renew. If you cancel, the sign-in you have stays. If your browser signs in with another address than before, Ensemble tells you both.
 
-If a reply is refused because of the sign-in, Ensemble checks the account once. When it really is signed out and has no sign-in for a year, its tasks go to a teammate who is signed in. The lead hands over too, unless you have turned that off. What nobody else can take waits, and goes on by itself after you sign in again. ChatGPT gives no end date, so there is no warning ahead for those accounts.
+If a reply is refused because of the sign-in, Ensemble checks the account once. When it really is signed out and has no sign-in for a year, its tasks go to a teammate who is signed in. The lead hands over too, unless you have turned that off. What nobody else can take waits, and goes on by itself after you sign in again. ChatGPT gives no end date, so there is no warning ahead for those accounts; Ensemble renews them instead.
 
 ## Watches and the Inbox
 

@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Sealer } from './connectors'
-import { exists, readJson, writeJson } from './util'
+import { exists, nap } from './util'
 
 const YEAR = 365 * 86_400_000
 
@@ -26,14 +26,53 @@ export interface YearLogin extends Omit<Kept, 'sealed'> {
   token: string
 }
 
+/** Tried a few times: a virus scanner can hold a file for a moment. */
+function firmly(run: () => void): void {
+  for (let tries = 1; ; tries++) {
+    try {
+      return run()
+    } catch (e) {
+      if (tries === 6 || !['EBUSY', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code || '')) throw e
+      nap(40)
+    }
+  }
+}
+
+/**
+ * One small file for each account, and no second copy of it anywhere: the app's usual way of saving keeps the file before
+ * (util.ts, writeJson), and that one would outlive a sign-in the person took away.
+ */
 export class YearLogins {
-  private all: Record<string, Kept>
+  private all = new Map<string, Kept>()
   private open = new Map<string, string>()
 
-  constructor(private file: string, private box?: Sealer) {
-    const all = box ? readJson<Record<string, Kept>>(file, {}) : {}
-    this.all = all && typeof all === 'object' && !Array.isArray(all) ? all : {}
+  /** `ids`: the accounts there are. What is left of any other goes, and what a save that was cut short left. */
+  constructor(private dir: string, private box: Sealer | undefined, ids: string[]) {
+    let names: string[] = []
+    try {
+      names = fs.readdirSync(dir)
+    } catch {
+      return
+    }
+    const mine = new Map(ids.map((id) => [this.name(id), id]))
+    for (const name of names) {
+      const id = mine.get(name)
+      if (!id) {
+        // No accounts at all: their list could not be read, and that must not cost anybody a year.
+        if (!ids.length && !name.endsWith('.tmp')) continue
+        try { fs.rmSync(path.join(dir, name), { force: true }) } catch { /* the next start tries again */ }
+        continue
+      }
+      try {
+        const k = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as Kept
+        if (k && typeof k.sealed === 'string' && typeof k.endsAt === 'number') this.all.set(id, k)
+      } catch {
+        // Damaged: none.
+      }
+    }
   }
+
+  private name = (id: string): string => `${encodeURIComponent(id)}.json`
 
   /** False where this computer cannot seal it for this person alone: then none is kept. */
   get able(): boolean {
@@ -41,12 +80,17 @@ export class YearLogins {
   }
 
   get(id: string): YearLogin | null {
-    const k = this.all[id]
-    if (!k || typeof k.sealed !== 'string' || !(k.endsAt > Date.now())) return null
+    const k = this.all.get(id)
+    if (!k || !this.box) return null
+    if (!(k.endsAt > Date.now())) {
+      // Its year is over: there is nothing left to keep.
+      try { this.drop(id) } catch { /* the next look tries again */ }
+      return null
+    }
     let token = this.open.get(id)
     if (!token) {
       try {
-        token = readToken(this.box!.open(k.sealed)) || undefined
+        token = readToken(this.box.open(k.sealed)) || undefined
       } catch {
         // Sealed for somebody else, or on another computer.
       }
@@ -59,33 +103,51 @@ export class YearLogins {
 
   /** The account that has this very one. */
   whose(token: string): string | undefined {
-    return Object.keys(this.all).find((id) => this.get(id)?.token === token)
+    return [...this.all.keys()].find((id) => this.get(id)?.token === token)
   }
 
-  /** False when it could not be written down: then it is not kept at all. */
-  set(id: string, token: string, about: Pick<Kept, 'email' | 'plan' | 'organization'>): boolean {
-    const was = this.all[id]
-    this.all[id] = { sealed: this.box!.seal(token), since: Date.now(), endsAt: Date.now() + YEAR, ...about }
-    if (!writeJson(this.file, this.all)) {
-      if (was) this.all[id] = was
-      else delete this.all[id]
-      return false
+  private write(id: string, k: Kept): void {
+    fs.mkdirSync(this.dir, { recursive: true })
+    const file = path.join(this.dir, this.name(id))
+    const next = `${file}.tmp`
+    try {
+      const fd = fs.openSync(next, 'w', 0o600)
+      try {
+        fs.writeFileSync(fd, JSON.stringify(k))
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+      firmly(() => fs.renameSync(next, file))
+    } catch (e) {
+      try { fs.rmSync(next, { force: true }) } catch { /* the next start clears it */ }
+      throw e
     }
+    this.all.set(id, k)
+  }
+
+  /** Throws when it cannot be written down: then it is not kept, and the one before stays. */
+  set(id: string, token: string, about: Pick<Kept, 'email' | 'plan' | 'organization'>): void {
+    this.write(id, { sealed: this.box!.seal(token), since: Date.now(), endsAt: Date.now() + YEAR, ...about })
     this.open.set(id, token)
-    return true
   }
 
   refuse(id: string, at: number | undefined): void {
-    if (!this.all[id] || this.all[id].refused === at) return
-    this.all[id] = { ...this.all[id], refused: at }
-    writeJson(this.file, this.all)
+    const k = this.all.get(id)
+    if (!k || k.refused === at) return
+    const next = { ...k, refused: at }
+    this.all.set(id, next)
+    // Known until the app closes in any case.
+    try { this.write(id, next) } catch { /* the disk is full: it is found out again */ }
   }
 
+  /** Throws when it cannot be taken off the disk. Nothing has changed then. */
   drop(id: string): void {
+    const file = path.join(this.dir, this.name(id))
+    firmly(() => fs.rmSync(file, { force: true }))
+    firmly(() => fs.rmSync(`${file}.tmp`, { force: true }))
     this.open.delete(id)
-    if (!this.all[id]) return
-    delete this.all[id]
-    writeJson(this.file, this.all)
+    this.all.delete(id)
   }
 }
 

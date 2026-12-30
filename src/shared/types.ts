@@ -114,8 +114,16 @@ export interface AccountStatus {
   endsAt?: number | null
   /** Signed out without the person asking for it: when the app found out. Kept until it is signed in again. */
   endedAt?: number
+  /** ChatGPT: when its sign-in was made or last renewed. The app has it renewed by itself (src/main/providers/codex-signin.ts). */
+  renewedAt?: number
   /** The sign-in for a year this Claude account also has (src/main/year-login.ts). `inUse`: the ordinary one is over, and it works on this one. */
-  year?: { endsAt: number; inUse: boolean }
+  year?: {
+    endsAt: number
+    inUse: boolean
+    /** It is there and not used: Claude turned it down, or it belongs to another address (`whose`) than the account is signed in with. */
+    wrong?: 'refused' | 'other'
+    whose?: string
+  }
   checkedAt: number
 }
 
@@ -1179,8 +1187,11 @@ export interface LoginProgress {
   other?: { was: string; now: string }
 }
 
-/** What came of keeping a sign-in for a year. `another`: it works, but looks like the one of another account. */
-export type YearSaid = { ok: true; endsAt: number } | { ok: false; message: string; another?: boolean }
+/**
+ * What came of keeping a sign-in for a year. `another`: it works, but looks like the one of another account. `unsure`: nothing
+ * told whose it is, so the person has to know that themselves.
+ */
+export type YearSaid = { ok: true; endsAt: number; unsure?: boolean } | { ok: false; message: string; another?: boolean }
 
 export interface ChatSnapshot {
   chat: Chat

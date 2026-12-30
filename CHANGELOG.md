@@ -18,6 +18,8 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 **Stay signed in to Claude for a year.** Claude ends its usual sign-in on a set date, however much you use it. It also gives out one that lasts a year. Set it up once for each account, and Ensemble changes to it by itself when the usual one ends. The reply that was interrupted goes on, and nobody has to sign in. Ensemble keeps it encrypted on your computer. You find it on the account, under **Sign-in**.
 
+**Stay signed in to ChatGPT.** ChatGPT sign-ins no longer get lost by themselves. Ensemble renews each one days before it runs out, with one program at a quiet moment, so agents no longer get in each other's way. Signing in again keeps the sign-in you have until the new one is finished; before, it was ended as soon as the page opened. If a reply is refused because of the sign-in, Ensemble renews it and sends the same again. There is nothing to set up. OpenAI can still end a sign-in itself, for example after a new password.
+
 **Know before a Claude sign-in ends.** Ensemble now shows the date on the account, tells you from ten days before, and renews a sign-in with one button. The account goes on working while you renew, and if you cancel, the sign-in you have stays.
 
 **Work goes on when a sign-in ends.** If a Claude or ChatGPT account turns out to be signed out, its tasks go to a teammate who is signed in. What nobody else can take waits, says so, and goes on by itself after you sign in again.
