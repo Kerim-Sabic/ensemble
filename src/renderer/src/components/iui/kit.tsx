@@ -1,11 +1,13 @@
 // The pieces every Live answers block shares: its card, remembered state, the way it answers
 // the agent, lazy drawing and the guard that keeps one bad block from taking the chat down.
-import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
 import { Check, Copy, Download, Ellipsis } from 'lucide-react'
 import { outline } from '@shared/iui-live'
-import { focusOf, useStore } from '@/store'
+import type { Item } from '@shared/types'
+import { agentKey, focusOf, useStore } from '@/store'
 import { cn } from '@/lib/util'
-import { Menu, MenuItem } from '../ui'
+import { drafts } from '../chat/drafts'
+import { Button, Menu, MenuItem } from '../ui'
 import { blockKey, canAnswer, createKeep, messageOf } from './keep'
 
 export { hash } from './keep'
@@ -14,6 +16,8 @@ export { hash } from './keep'
 export const IuiContext = createContext<{ replyTo?: string; msg?: string }>({})
 /** Which of the message's live answers a block is (keep.ts, placeOf). */
 export const PlaceContext = createContext('')
+/** The whole text being drawn, and where in it the stretch at hand begins: a live answer is known by its place in it. `streaming`: more of it is still coming. */
+export const WholeText = createContext<{ text: string; from: number; streaming?: boolean }>({ text: '', from: 0 })
 
 /** The window is dark: blocks that paint colours themselves need to know. */
 export function useDark(): boolean {
@@ -39,11 +43,33 @@ if (typeof window !== 'undefined') {
 }
 
 /** Where this block's answers are kept: under the chat on screen, the message and the block's place in it. */
-export function useKeepKey(kind: string, source: string): string {
+export function useKeepKey(kind: string, source: string, at?: string): string {
   const { msg } = useContext(IuiContext)
   const place = useContext(PlaceContext)
   const chat = useStore((s) => s.chatId)
-  return blockKey({ chat, msg, place, kind, source })
+  return blockKey({ chat, msg, place: at == null ? place : `${place}/${at}`, kind, source })
+}
+
+/**
+ * How something is being looked at (sorted, turned into a chart, on its second tab): kept while the window is open,
+ * so it is still so when the reply is drawn again. Not among the answers, which it must not push out of the storage.
+ */
+const looks = new Map<string, unknown>()
+const LOOKS_MAX = 400
+export function useLook<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) => void] {
+  const [, redraw] = useState(0)
+  const now = looks.has(key) ? (looks.get(key) as T) : init
+  const set = useCallback(
+    (next: T | ((p: T) => T)) => {
+      const was = looks.has(key) ? (looks.get(key) as T) : init
+      looks.delete(key)
+      looks.set(key, typeof next === 'function' ? (next as (p: T) => T)(was) : next)
+      if (looks.size > LOOKS_MAX) looks.delete(looks.keys().next().value as string)
+      redraw((n) => n + 1)
+    },
+    [key], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  return [now, set]
 }
 
 /** The name a message's answers are kept under, the same wherever a teammate's report is shown (keep.ts, messageOf). `by`: who wrote it. */
@@ -129,12 +155,118 @@ export function SentTo({ to, name }: { to?: string; name?: string }): ReactNode 
  * Puts a question into the message box, after whatever is already being written there, for the person to finish
  * and send. Nothing is sent. Without a message box on screen the words go to the clipboard instead.
  */
-export async function offer(text: string): Promise<void> {
-  const { composerBus } = await import('../chat/Composer')
-  const e = new CustomEvent('studio-review', { cancelable: true, detail: { chatId: useStore.getState().chatId, text } })
-  composerBus.dispatchEvent(e)
-  if (e.defaultPrevented) return
+export async function offer(text: string, instead?: string): Promise<boolean> {
+  if (await handOver({ text, instead })) return true
   await copyText(text, 'Copied. Paste it into a message to ask.')
+  return false
+}
+
+/** Whether a message box on screen took it. `instead`: the passage it takes the place of. `quiet`: only if that is there, and without moving the person to the box. */
+async function handOver(detail: { text: string; instead?: string; quiet?: boolean }): Promise<boolean> {
+  const { composerBus } = await import('../chat/Composer')
+  const e = new CustomEvent('studio-review', { cancelable: true, detail: { chatId: useStore.getState().chatId, ...detail } })
+  composerBus.dispatchEvent(e)
+  return e.defaultPrevented
+}
+
+/** A message the person wrote, and not one they took back or that never went out. */
+export const wrote = (i: Item): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !i.withdrawn && !i.unsent
+
+export interface Passage {
+  /** The words this answer put into the message box last. */
+  said: string
+  /** They are still there, word for word. */
+  there: boolean
+  /** Part of them is still there: the person has made them their own. */
+  edited: boolean
+  /** They went out in a message. */
+  sent: boolean
+  put(text: string): void
+  take(): void
+  /** The same words changed, for something typed or set in the answer itself. Does nothing once they are edited or sent. */
+  follow(text: string): void
+}
+
+/**
+ * What one answer has in the message box: one passage, changed where it stands when the answer changes. Only ever the
+ * app's own words, and only while they are exactly as they were put. Once the person has edited or sent them they are
+ * the person's, and nothing here touches them again.
+ */
+export function usePassage(source: string, at?: string): Passage {
+  const chat = useStore((s) => s.chatId)
+  const { replyTo } = useContext(IuiContext)
+  const [said, setSaid] = useKept<string>(useKeepKey('said', source, at), '')
+  const inBox = useSyncExternalStore(drafts.follow, () => {
+    const box = said && chat ? drafts.get(chat)?.text : ''
+    return !box ? '' : box.includes(said) ? 'there' : said.split(/\n|(?<=[.?!])\s/).some((p) => p.trim().length > 11 && box.includes(p.trim())) ? 'edited' : ''
+  })
+  const sent = useStore((s) => {
+    if (!said || inBox || !s.chatId) return false
+    const at = replyTo && s.members[replyTo] ? replyTo : focusOf(s)
+    const mine = (at && s.items[agentKey(s.chatId, at)]) || []
+    for (let i = mine.length - 1, n = 0; i >= 0 && n < 60; i--) {
+      const it = mine[i]
+      if (!wrote(it)) continue
+      if (it.text.includes(said)) return true
+      n++
+    }
+    return false
+  })
+  return useMemo(() => {
+    const there = inBox === 'there'
+    return {
+      said,
+      there,
+      edited: inBox === 'edited',
+      sent,
+      put: (text) => void offer(text, there ? said : undefined).then((taken) => taken && setSaid(text)),
+      take: () => void handOver({ text: '', instead: said, quiet: true }).then((taken) => taken && setSaid('')),
+      follow: (text) => {
+        if (there && text !== said) void handOver({ text, instead: said, quiet: true }).then((taken) => taken && setSaid(text))
+      },
+    }
+  }, [said, inBox, sent, setSaid])
+}
+
+/** Keeps the passage in step with what is typed or set in the answer, a moment after the last change. With nothing left to say, it goes. */
+export function useFollow(p: Passage, text: string): void {
+  const { there, said, follow } = p
+  useEffect(() => {
+    if (!there || text === said) return
+    const t = setTimeout(() => follow(text), 160)
+    return () => clearTimeout(t)
+  }, [there, said, text, follow])
+}
+
+/**
+ * The one thing to do next: puts the words in the message box, for the person to read and send. Once they are there
+ * it says so, and pressed again it takes them back out. Once they are sent it says that. `children`: what it does, in
+ * a word or two. `soft`: there, but nothing was done yet that makes it the next step.
+ */
+export function PutIn({ passage: p, text, children, disabled, soft }: { passage: Passage; text: string; children: ReactNode; disabled?: boolean; soft?: boolean }) {
+  const same = p.said === text
+  if (p.sent && same)
+    return (
+      <span className="inline-flex h-7 items-center gap-1.5 text-[12.5px] font-medium text-ink-2" role="status">
+        <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.6} aria-hidden />
+        Sent
+      </span>
+    )
+  const done = p.there && same
+  return (
+    <span data-nopic>
+      <Button
+        size="sm"
+        variant={done || soft ? 'secondary' : 'primary'}
+        disabled={disabled && !done}
+        onClick={() => (done ? p.take() : p.put(text))}
+        title={done ? 'Press again to take it out' : p.edited ? 'You changed what was put there, so that stays as it is. This adds it below.' : 'Puts this in your message. You send it.'}
+      >
+        {done && <Check className="size-3.5 text-ok" strokeWidth={2.6} aria-hidden />}
+        {done ? 'In your message' : p.there ? 'Update your message' : children}
+      </Button>
+    </span>
+  )
 }
 
 export async function copyText(text: string, said: string): Promise<void> {
@@ -210,20 +342,20 @@ export function Sheet({ title, unit, aside, children, label, className }: { titl
   )
 }
 
-/** The line under a block: what it says on the left, the one thing to do next on the right. Its height never changes. */
-export function Foot({ children, action, className }: { children?: ReactNode; action?: ReactNode; className?: string }) {
+/** The line under a block: what it says on the left, the one thing to do next on the right. Its height never changes. `long`: it says a sentence or two, and keeps the room for them. */
+export function Foot({ children, action, className, long }: { children?: ReactNode; action?: ReactNode; className?: string; long?: boolean }) {
   return (
-    <div className={cn('mt-2.5 flex min-h-10 items-center gap-x-4 border-t border-line pt-1.5 text-[12.5px] leading-snug text-ink-3', className)}>
-      <div className="min-w-0 flex-1">{children}</div>
-      {action && <div className="shrink-0">{action}</div>}
+    <div className={cn('mt-2.5 flex min-h-10 items-center gap-x-4 border-t border-line pt-1.5 text-[12.5px] leading-snug text-ink-3', long && 'flex-wrap gap-y-1', className)}>
+      <div className={cn('min-w-0 flex-1', long && 'basis-[300px]')}>{children}</div>
+      {action && <div className={cn('shrink-0', long && 'ml-auto')}>{action}</div>}
     </div>
   )
 }
 
 /** A quiet word that does something. */
-export function Do({ children, onClick, disabled, title }: { children: ReactNode; onClick(): void; disabled?: boolean; title?: string }) {
+export function Do({ children, onClick, disabled, title, quiet }: { children: ReactNode; onClick(): void; disabled?: boolean; title?: string; quiet?: boolean }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} title={title} className="-mx-1.5 max-w-[min(260px,calc(100%+12px))] truncate rounded-[7px] px-1.5 py-1 text-[12.5px] font-medium text-link transition-colors hover:bg-hover disabled:opacity-40">
+    <button type="button" onClick={onClick} disabled={disabled} title={title} className={cn('-mx-1.5 max-w-[min(260px,calc(100%+12px))] truncate rounded-[7px] px-1.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-hover disabled:opacity-40', quiet ? 'text-ink-3 hover:text-ink' : 'text-link')}>
       {children}
     </button>
   )

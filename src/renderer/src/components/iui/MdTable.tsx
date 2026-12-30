@@ -1,13 +1,17 @@
 // Ordinary Markdown, upgraded where there is no doubt about what it is: any table becomes
-// sortable, with numbers set right, and one with a label column and number columns can be
-// flipped to a chart. A task list ([ ] and [x]) becomes tickable. It still looks like plain
-// Markdown until touched, so it works for any model, whether or not it writes Live answer blocks.
-import { Children, createContext, isValidElement, useContext, useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, BarChart3, Check, Table2 } from 'lucide-react'
+// sortable, with numbers set right, one with a label column and number columns can be
+// flipped to a chart, and one that holds options can be chosen from (Choose.tsx). A task list
+// ([ ] and [x]) becomes tickable. It still looks like plain Markdown until touched, so it works
+// for any model, whether or not it writes Live answer blocks.
+import { Children, createContext, isValidElement, useContext, useMemo, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, BarChart3, Check, Scale, Table2 } from 'lucide-react'
 import { mixedWords, openWords, readNumbers, type ChartBlock, type Format } from '@shared/iui'
+import { aboutChoosing, readChoice } from '@shared/iui-choose'
+import { tableKey } from '@shared/iui-live'
 import { cn } from '@/lib/util'
 import { ChartPlot } from './Chart'
-import { hash, useKeepKey, useKept } from './kit'
+import { ChooseStart, ChooseTable, useAboutChoosing, useChooseKeys, useChoosing } from './Choose'
+import { hash, IuiContext, useKeepKey, useKept, useLook, WholeText } from './kit'
 
 type El = ReactElement<{ children?: ReactNode; style?: CSSProperties; className?: string }>
 
@@ -44,7 +48,14 @@ function columnOf(label: string, cells: string[], first: boolean): Col {
   return { label, numeric, format, unit: read.money || read.unit, top: numeric ? Math.max(...nums.map((n) => Math.abs(n))) : 0, n: read.n, unsure }
 }
 
-export function MdTable({ children }: { children?: ReactNode }) {
+/** What stands in a cell, fit to stand in a button: a link inside one could not be followed, so its words are enough. */
+function inButton(node: ReactNode): ReactNode {
+  const linked = (n: ReactNode): boolean => (Array.isArray(n) ? n.some(linked) : isValidElement(n) && ('href' in (n.props as object) || linked((n as El).props.children)))
+  return linked(node) ? textOf(node) : node
+}
+
+/** `at` and `end`: where the table stands in the stretch of text being drawn. */
+export function MdTable({ children, at = 0, end = 0 }: { children?: ReactNode; at?: number; end?: number }) {
   const parts = elements(children)
   const head = parts.find((p) => p.type === 'thead')
   const body = parts.find((p) => p.type === 'tbody')
@@ -54,12 +65,25 @@ export function MdTable({ children }: { children?: ReactNode }) {
   const cells = rows.map((r) => elements(r.props.children))
   const texts = cells.map((r) => r.map((c) => textOf(c.props.children)))
   const labels = headCells.map((c) => textOf(c.props.children).trim())
-  const key = labels.join('|') + texts.length
+  const key = tableKey(labels, texts)
   const cols = useMemo(() => labels.map((l, j) => columnOf(l, texts.map((r) => r[j] ?? ''), j === 0)), [key]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null)
-  const [chart, setChart] = useState(false)
-  const [only, setOnly] = useState<number | null>(null)
+  // Which table of the message this is: its heading, and how many with the same one stand before it. What is
+  // written before or after it may change; how it is being looked at stays with it.
+  const whole = useContext(WholeText)
+  const { msg } = useContext(IuiContext)
+  const from = whole.from + at
+  const to = whole.from + end
+  const place = useMemo(() => {
+    const line = whole.text.slice(from).split('\n', 1)[0].trim()
+    return `t${line ? whole.text.slice(0, from).split(line).length - 1 : 0}`
+  }, [whole.text, from])
+  const lookKey = useKeepKey('table', labels.join('|'), place)
+  const [sorted, setSort] = useLook<{ col: number; dir: 1 | -1 } | null>(`${lookKey}:sort`, null)
+  const [chart, setChart] = useLook(`${lookKey}:chart`, false)
+  const [only, setOnly] = useLook(`${lookKey}:only`, '')
+  // A column that is gone, or has no order any more, sorts nothing.
+  const sort = sorted && cols[sorted.col] && !cols[sorted.col].unsure ? sorted : null
 
   // A chart needs a label column first and at least one column of figures, and a few rows.
   const figures = cols.map((c, j) => (j > 0 && c.numeric ? j : -1)).filter((j) => j > 0)
@@ -72,7 +96,9 @@ export function MdTable({ children }: { children?: ReactNode }) {
     if (g) g.push(j)
     else groups.push([j])
   }
-  const shown = groups[only ?? 0] || groups[0] || []
+  const nameOf = (g: number[]): string => g.map((j) => cols[j].label).join(' and ')
+  // Picked by what it shows, not by its place: figures that change may sort the columns into other groups.
+  const shown = groups.find((g) => nameOf(g) === only) || groups[0] || []
 
   const block = useMemo<ChartBlock | null>(() => {
     if (!chart || !chartable) return null
@@ -103,23 +129,44 @@ export function MdTable({ children }: { children?: ReactNode }) {
     })
   }, [sort, key]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Options to choose from: only in an agent's reply, and once the table itself has been written to its end.
+  const written = !whole.streaming || !!whole.text.slice(to).trim()
+  const choice = useMemo(() => (msg && written ? readChoice(labels, texts) : null), [key, msg, written]) // eslint-disable-line react-hooks/exhaustive-deps
+  const about = useAboutChoosing(aboutChoosing, from, to, !!choice && !choice.plain)
+  const ch = useChoosing(choice, place)
+  const keys = useChooseKeys(ch)
+
   // Not the shape of a table we understand: leave it exactly as it was.
   if (!headCells.length) return <table>{children}</table>
 
   const align = (j: number, style?: CSSProperties): CSSProperties | undefined => (style?.textAlign ? style : cols[j]?.numeric || cols[j]?.unsure ? { ...style, textAlign: 'right' } : style)
-  const cycle = (j: number): void => setSort((s) => (!s || s.col !== j ? { col: j, dir: 1 } : s.dir === 1 ? { col: j, dir: -1 } : null))
+  const cycle = (j: number): void => setSort(() => (!sort || sort.col !== j ? { col: j, dir: 1 } : sort.dir === 1 ? { col: j, dir: -1 } : null))
 
-  const toggle = chartable && (
-    <button
-      onClick={() => setChart((c) => !c)}
-      aria-pressed={chart}
-      title={chart ? 'Show as a table' : 'Show as a chart'}
-      aria-label={chart ? 'Show as a table' : 'Show as a chart'}
-      className={cn('absolute right-0 flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11.5px] font-medium text-ink-3 transition-[opacity,color,background] hover:bg-hover hover:text-ink focus-visible:opacity-100', chart ? 'top-0 opacity-100' : 'top-[5px] opacity-50 group-hover/t:opacity-100')}
-    >
-      {chart ? <Table2 className="size-3.5" /> : <BarChart3 className="size-3.5" />}
-      {chart ? 'Table' : <span className="sr-only">Chart</span>}
-    </button>
+  if (ch?.open) return <ChooseTable ch={ch} keys={keys} head={headCells.map((h) => h.props.children)} cells={cells.map((r) => r.map((d) => d.props.children))} order={order} plain={inButton} styleOf={(i, j) => (i < 0 ? headCells[j] : cells[i][j])?.props.style} />
+
+  const quiet = !!ch && !ch.c.plain && !about && !ch.p.on.length && ch.p.mine == null
+  const tool = 'flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11.5px] font-medium text-ink-3 transition-[opacity,color,background] hover:bg-hover hover:text-ink focus-visible:opacity-100'
+  const tools = (chartable || quiet) && (
+    <div className={cn('absolute right-0 flex', block ? 'top-0' : 'top-[5px]')}>
+      {quiet && !block && (
+        <button type="button" data-choose onClick={keys.open} title="Help me choose" aria-label="Help me choose" className={cn(tool, 'opacity-50 group-hover/t:opacity-100')}>
+          <Scale className="size-3.5" aria-hidden />
+        </button>
+      )}
+      {chartable && (
+        <button
+          type="button"
+          onClick={() => setChart((c) => !c)}
+          aria-pressed={chart}
+          title={chart ? 'Show as a table' : 'Show as a chart'}
+          aria-label={chart ? 'Show as a table' : 'Show as a chart'}
+          className={cn(tool, chart ? 'opacity-100' : 'opacity-50 group-hover/t:opacity-100')}
+        >
+          {chart ? <Table2 className="size-3.5" /> : <BarChart3 className="size-3.5" />}
+          {chart ? 'Table' : <span className="sr-only">Chart</span>}
+        </button>
+      )}
+    </div>
   )
 
   if (block) {
@@ -127,61 +174,64 @@ export function MdTable({ children }: { children?: ReactNode }) {
       <div className="iui group/t relative my-[0.9em] max-w-full">
         <div className="mb-1 flex min-h-6 flex-wrap items-center gap-1 pr-16">
           {groups.length > 1
-            ? groups.map((g, i) => (
+            ? groups.map((g) => (
                 <button
                   key={g.join()}
-                  onClick={() => setOnly(i)}
+                  onClick={() => setOnly(nameOf(g))}
                   aria-pressed={shown === g}
                   className={cn('h-6 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors', shown === g ? 'bg-hover text-ink' : 'text-ink-3 hover:text-ink')}
                 >
-                  {g.map((j) => cols[j].label).join(' and ')}
+                  {nameOf(g)}
                 </button>
               ))
             : shown.length === 1 && <span className="text-[11.5px] font-medium text-ink-3">{cols[shown[0]].label}</span>}
         </div>
-        {toggle}
+        {tools}
         <ChartPlot block={block} />
       </div>
     )
   }
 
   return (
-    <div className="group/t relative my-[0.9em] w-fit max-w-full">
-      <table style={{ margin: 0 }}>
-        <thead>
-          <tr>
-            {headCells.map((c, j) => {
-              const on = sort?.col === j
-              const Icon = on && sort!.dir === -1 ? ArrowDown : ArrowUp
-              const last = j === headCells.length - 1
-              return (
-                <th key={j} style={{ ...align(j, c.props.style), ...(last && chartable ? { paddingRight: 34 } : null) }} title={cols[j]?.unsure} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : rows.length > 1 && !cols[j]?.unsure ? 'none' : undefined}>
-                  {rows.length > 1 && !cols[j]?.unsure ? (
-                    <button onClick={() => cycle(j)} className={cn('group/s inline-flex items-center gap-1 font-[inherit] text-[length:inherit] hover:text-ink', on && 'text-ink', cols[j]?.numeric && 'flex-row-reverse')}>
-                      {c.props.children}
-                      <Icon className={cn('size-3 shrink-0', on ? 'opacity-80' : 'opacity-0 group-hover/s:opacity-40')} aria-hidden />
-                    </button>
-                  ) : (
-                    c.props.children
-                  )}
-                </th>
-              )
-            })}
-          </tr>
-        </thead>
-        <tbody>
-          {order.map((i) => (
-            <tr key={i}>
-              {cells[i].map((c, j) => (
-                <td key={j} style={align(j, c.props.style)} className={cols[j]?.numeric ? 'tabular' : undefined}>
-                  {c.props.children}
-                </td>
-              ))}
+    <div ref={keys.ref} className="my-[0.9em] w-fit max-w-full">
+      <div className="group/t relative">
+        <table style={{ margin: 0 }}>
+          <thead>
+            <tr>
+              {headCells.map((c, j) => {
+                const on = sort?.col === j
+                const Icon = on && sort!.dir === -1 ? ArrowDown : ArrowUp
+                const last = j === headCells.length - 1
+                return (
+                  <th key={j} style={{ ...align(j, c.props.style), ...(last && tools ? { paddingRight: chartable && quiet ? 60 : 34 } : null) }} title={cols[j]?.unsure} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : rows.length > 1 && !cols[j]?.unsure ? 'none' : undefined}>
+                    {rows.length > 1 && !cols[j]?.unsure ? (
+                      <button onClick={() => cycle(j)} className={cn('group/s inline-flex items-center gap-1 font-[inherit] text-[length:inherit] hover:text-ink', on && 'text-ink', cols[j]?.numeric && 'flex-row-reverse')}>
+                        {c.props.children}
+                        <Icon className={cn('size-3 shrink-0', on ? 'opacity-80' : 'opacity-0 group-hover/s:opacity-40')} aria-hidden />
+                      </button>
+                    ) : (
+                      c.props.children
+                    )}
+                  </th>
+                )
+              })}
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {toggle}
+          </thead>
+          <tbody>
+            {order.map((i) => (
+              <tr key={i}>
+                {cells[i].map((c, j) => (
+                  <td key={j} style={align(j, c.props.style)} className={cols[j]?.numeric ? 'tabular' : undefined}>
+                    {c.props.children}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {tools}
+      </div>
+      {ch && !quiet && <ChooseStart ch={ch} onOpen={keys.open} />}
     </div>
   )
 }

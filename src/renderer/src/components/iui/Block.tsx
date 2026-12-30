@@ -43,7 +43,7 @@ function draw(b: Block, source: string, notes: string[], arriving?: boolean): Re
     case 'form':
       return <Form block={b} source={source} arriving={arriving} />
     case 'calc':
-      return <Calc block={b} notes={notes} />
+      return <Calc block={b} source={source} notes={notes} />
   }
 }
 

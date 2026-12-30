@@ -130,12 +130,70 @@
   padding-left: 0.15em;
 }
 
+/* The wash behind whoever is in front, in a comparison and in a table being chosen from. */
+.iui-weigh,
+.md .iui-choose {
+  --lead: color-mix(in oklab, var(--link) 7%, var(--surface));
+}
+.dark .iui-weigh,
+.dark .md .iui-choose {
+  --lead: color-mix(in oklab, var(--link) 14%, var(--surface));
+}
+
+/* A comparison: it goes from the name down to what to do next. */
+.iui-weigh {
+  isolation: isolate;
+  margin-block: 4px 14px;
+}
+.iui-weigh [data-opt] {
+  position: relative;
+}
+.iui-weigh [data-opt]::before {
+  content: '';
+  position: absolute;
+  /* Over the hairline above it too, or the wash would have a nick at every row. */
+  inset: -1px -10px 0;
+  z-index: -1;
+  background: var(--lead);
+  opacity: 0;
+  transition: opacity 0.2s var(--ease-out);
+}
+.iui-weigh [data-front]::before {
+  opacity: 1;
+}
+.iui-weigh [data-end='top']::before {
+  top: -8px;
+  border-radius: 10px 10px 0 0;
+}
+.iui-weigh [data-end='foot']::before {
+  bottom: -8px;
+  border-radius: 0 0 10px 10px;
+}
+.iui-weigh [data-end='all']::before {
+  border-radius: 10px;
+}
+
+/* A calculator's versions: close enough together to fit a narrow window whole. */
+.md .iui-versions :is(th, td) {
+  padding-inline: 8px;
+}
+.md .iui-versions :is(th, td):first-child {
+  padding-left: 0;
+}
+.md .iui-versions :is(th, td):last-child {
+  padding-right: 0;
+}
+
 /* A chart's marks ease when the data or the hover changes; nothing loops. */
 .iui-mark {
   transition: opacity 0.15s var(--ease-out);
 }
 .iui-mark[data-on='false'] {
   opacity: 0.32;
+}
+/* A bar may step back; its figure is still there to be read. */
+text.iui-mark[data-on='false'] {
+  opacity: 0.72;
 }
 .iui svg text {
   font-family: var(--font-sans);
@@ -200,4 +258,82 @@ html[data-away='true'] .iui-wait {
   color: var(--ink-3);
   text-decoration: line-through;
   text-decoration-color: var(--ink-4);
+}
+
+/* A table being chosen from: the same table, in the same place. */
+.md .iui-choose {
+  container-type: inline-size;
+}
+.md .iui-choose table {
+  width: fit-content;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.md .iui-choose :is(th, td) {
+  padding: 7px 14px 7px 12px;
+  text-align: left;
+  vertical-align: top;
+  transition: background 0.18s var(--ease-out), color 0.18s var(--ease-out);
+}
+.md .iui-choose [data-lead] {
+  background: var(--lead);
+}
+.md .iui-choose [data-out] {
+  color: var(--ink-3);
+}
+/* What the rest of a row belongs to stays in view when the table goes on to the side. */
+.md .iui-choose :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding-left: 0;
+}
+.md .iui-choose :is(th, td):first-child:not([data-lead]) {
+  background: var(--surface);
+}
+.md .iui-choose[data-by='column'] th[data-lead] {
+  border-radius: 9px 9px 0 0;
+}
+.md .iui-choose[data-by='column'] tr:last-child td[data-lead] {
+  border-radius: 0 0 9px 9px;
+}
+/* Options in rows: the wash reaches a little past the names, and the names stay in line with the text above. */
+.md .iui-choose[data-by='row'] table {
+  max-width: calc(100% + 10px);
+  margin-left: -10px;
+}
+.md .iui-choose[data-by='row'] :is(th, td):first-child {
+  padding-left: 10px;
+}
+/* One wash, without a seam where two cells meet. */
+.md .iui-choose[data-by='row'] td[data-lead]:not(:last-child) {
+  box-shadow: 1px 0 0 var(--lead);
+}
+.md .iui-choose[data-by='row'] td[data-lead]:first-child {
+  border-radius: 9px 0 0 9px;
+}
+.md .iui-choose[data-by='row'] td[data-lead]:last-child {
+  border-radius: 0 9px 9px 0;
+}
+@container (max-width: 480px) {
+  .md .iui-choose :is(th, td) {
+    padding-inline: 8px;
+  }
+  .md .iui-choose[data-by='column'] :is(th, td):first-child {
+    min-width: 108px;
+  }
+  .iui-aside {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .iui-aside > :last-child {
+    height: 17px;
+  }
+}
+/* It fades only where it goes on: the first column stands still. */
+@supports (animation-timeline: scroll()) {
+  .md .iui-choose table {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--more-right)), transparent);
+  }
 }

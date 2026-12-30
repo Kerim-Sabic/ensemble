@@ -49,7 +49,7 @@ export async function openDemo({ app = '.', theme = 'light', shots = '', seconds
     fs.writeFileSync(path.join(shots, name + '.png'), Buffer.from(r.data, 'base64'))
   }
   const click = async (x, y) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) }) }
-  const key = async (k, code = k, modifiers = 0) => { const vk = { Escape: 27, Tab: 9, Enter: 13, ArrowRight: 39, ArrowLeft: 37, End: 35, Home: 36 }[k]; for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code, modifiers, windowsVirtualKeyCode: vk, ...(k.length === 1 && type === 'keyDown' ? { text: k } : {}) }) }
+  const key = async (k, code = k, modifiers = 0) => { const vk = { Escape: 27, Tab: 9, Enter: 13, ArrowRight: 39, ArrowLeft: 37, ArrowUp: 38, ArrowDown: 40, End: 35, Home: 36, Backspace: 8, ' ': 32 }[k]; for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code, modifiers, windowsVirtualKeyCode: vk, ...(k.length === 1 && type === 'keyDown' ? { text: k } : {}) }) }
   await cdp('Page.enable')
   // The window may still be on its way to the app's page.
   for (let i = 0; i < 40 && !(await js('return !!window.__ensemble').catch(() => false)); i++) await wait(150)

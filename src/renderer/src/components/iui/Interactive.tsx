@@ -145,6 +145,8 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
   const [ref, width] = useWidth<HTMLDivElement>()
   const [state, setState] = useKept<FormState>(key, {})
   const [tried, setTried] = useState(false)
+  // Fields that were filled in and left: what does not fit in them is said then, not only when the form is sent.
+  const [left, setLeft] = useState<readonly string[]>([])
   const [busy, setBusy] = useState(false)
   const start = formStart(block.fields)
   const sent = state.sent
@@ -156,6 +158,13 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
   const values: FormValues = { ...start, ...(state.typed || sent || {}) }
   const problems = Object.fromEntries(block.fields.map((f) => [f.name, formProblem(f, values[f.name])]))
   const open = block.fields.filter((f) => problems[f.name])
+  const blank = (f: FormField): boolean => (f.type === 'checkbox' ? !values[f.name] : !String(values[f.name] ?? '').trim())
+  const needed = open.filter(blank)
+  const goTo = (f: FormField): void => {
+    const el = document.getElementById(`${id}-${f.name}`)
+    el?.focus({ preventScroll: true })
+    el?.scrollIntoView({ block: 'nearest' })
+  }
   const changed = sent ? changesText(block.fields, sent, values) : ''
   const optional = block.fields.some((f) => f.required)
   const side = width >= 520
@@ -186,6 +195,16 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
   const set = (k: string, v: string | boolean): void => {
     cursor = { key, field: k, at: Date.now() }
     setState((p) => ({ ...p, typed: { ...start, ...(p.typed || p.sent || {}), [k]: v }, tooLong: p.tooLong?.filter((n) => n !== k) }))
+  }
+  // While an answer is still needed, Enter goes on to it. With all of them given it sends, as in any form.
+  const onEnter = (e: KeyboardEvent<HTMLFormElement>): void => {
+    const at = e.target as HTMLElement
+    if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || !(at instanceof HTMLInputElement) || !open.length || locked) return
+    const here = block.fields.findIndex((f) => at.id === `${id}-${f.name}`)
+    const next = open.find((f) => block.fields.indexOf(f) > here) || open[0]
+    e.preventDefault()
+    if (block.fields.indexOf(next) === here) return setLeft((l) => [...l, next.name])
+    goTo(next)
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -279,12 +298,14 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
 
   return (
     <Sheet title={block.title} label="Form">
-      <form ref={ref as never} onSubmit={(e) => void submit(e)} noValidate>
+      <form ref={ref as never} onSubmit={(e) => void submit(e)} onKeyDown={onEnter} noValidate>
         <fieldset disabled={busy || arriving} className="m-0 block min-w-0 border-0 p-0">
           {block.fields.map((f) => {
             const fid = `${id}-${f.name}`
-            const err = tried && !locked ? problems[f.name] : null
-            const describedBy = [f.hint && `${fid}-h`, err && `${fid}-e`].filter(Boolean).join(' ') || undefined
+            const err = !locked && (tried || (left.includes(f.name) && !blank(f))) ? problems[f.name] : null
+            // What fits is said beforehand, where the form itself does not explain the field, and once: not next to what is wrong.
+            const hint = f.hint || (!err && f.type === 'number' && f.min != null && f.max != null ? `${f.min} to ${f.max}` : undefined)
+            const describedBy = [hint && `${fid}-h`, err && `${fid}-e`].filter(Boolean).join(' ') || undefined
             const said = formShown(f, (sent || values)[f.name])
             const tick = f.type === 'checkbox' && !side && !locked
             return (
@@ -295,15 +316,15 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
                     {optional && !f.required && !locked && <span className="text-ink-3"> (optional)</span>}
                   </label>
                 )}
-                <div className="min-w-0">
+                <div className="min-w-0" onBlur={() => !locked && problems[f.name] && !blank(f) && setLeft((l) => (l.includes(f.name) ? l : [...l, f.name]))}>
                   {locked ? (
                     <div className={cn('text-[13.5px] leading-snug font-medium break-words whitespace-pre-wrap', said ? 'text-ink' : 'text-ink-3')}>{said ? (f.type === 'date' ? day(said) : f.type === 'checkbox' ? (said === 'yes' ? 'Yes' : 'No') : said) : lost.includes(f.name) ? 'Too long to keep here. All of it is in the message you sent.' : 'Not answered'}</div>
                   ) : (
                     control(f, fid, describedBy, err)
                   )}
-                  {f.hint && !locked && (
+                  {hint && !locked && (
                     <div id={`${fid}-h`} className="mt-1 text-[12px] leading-snug text-ink-3">
-                      {f.hint}
+                      {hint}
                     </div>
                   )}
                   {!locked && lost.includes(f.name) && (
@@ -338,7 +359,26 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
               </span>
             }
           >
-            {tried && open.length ? `${open.length === 1 ? 'One answer still needs' : `${open.length} answers still need`} you` : sent ? 'Only what you change is sent' : state.typed ? `Kept here until you send it${name ? ` to ${name}` : ''}${long.length ? `, except ${long.map((n) => `“${block.fields.find((f) => f.name === n)?.label || n}”`).join(' and ')}: too long to keep if you close the app` : ''}` : name ? `Goes to ${name}` : ''}
+            {needed.length && (tried || state.typed) ? (
+              needed.length > 3 ? (
+                <>
+                  {needed.length} answers are still needed. <Do onClick={() => goTo(needed[0])}>Go to the first</Do>
+                </>
+              ) : (
+                <span className="flex flex-wrap items-center gap-x-3">
+                  Still needed:
+                  {needed.map((f) => (
+                    <Do key={f.name} onClick={() => goTo(f)}>
+                      {f.label}
+                    </Do>
+                  ))}
+                </span>
+              )
+            ) : open.length && (tried || open.some((f) => left.includes(f.name))) ? (
+              <>
+                {open[0].label}: {problems[open[0].name]!.replace(/^./, (x) => x.toLowerCase())}. <Do onClick={() => goTo(open[0])}>Go there</Do>
+              </>
+            ) : sent ? 'Only what you change is sent' : state.typed ? `Kept here until you send it${name ? ` to ${name}` : ''}${long.length ? `, except ${long.map((n) => `“${block.fields.find((f) => f.name === n)?.label || n}”`).join(' and ')}: too long to keep if you close the app` : ''}` : name ? `Goes to ${name}` : ''}
           </Foot>
         )}
       </form>

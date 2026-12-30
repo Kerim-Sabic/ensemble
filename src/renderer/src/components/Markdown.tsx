@@ -1,17 +1,19 @@
-import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { Check, Copy } from 'lucide-react'
+import type { ListItem } from '@shared/iui-ask'
 import { IMAGE_EXT } from '@shared/tools'
 import { isLocalHref, linkAction, localTarget } from '@shared/links'
 import { api, baseName, cn, errorText } from '@/lib/util'
 import { useStore } from '@/store'
 import { viewFrom } from './Viewer'
 import { AppFence, IUI_LANGS, UiFence } from './iui/Block'
-import { IuiContext, PlaceContext } from './iui/kit'
+import { IuiContext, PlaceContext, WholeText } from './iui/kit'
 import { placeOf } from './iui/keep'
 import { MdTable, scopeOf, TaskBox, TaskScope } from './iui/MdTable'
+import { Questions } from './iui/Questions'
 import { linked, useCites, type Cites } from './sources/cites'
 import { SourceMark, SourcesLine } from './sources/SourceMark'
 
@@ -61,8 +63,6 @@ const hastText = (n: Hast): string => (n.type === 'text' ? n.value || '' : (n.ch
  * instead of being thrown away and drawn anew on every update.
  */
 const WritingEnd = createContext<number | null>(null)
-/** The whole text being drawn, and where in it the stretch at hand begins: a live answer is known by its place in it. */
-const WholeText = createContext<{ text: string; from: number }>({ text: '', from: 0 })
 
 /** A fence whose language is `ui` or `app` is a Live answers block; anything else is code. The block reaching the end of a text still arriving is itself still being written. */
 const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
@@ -85,10 +85,49 @@ const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
   return <CodeBlock>{children}</CodeBlock>
 }
 
+const startOf = (node: unknown): number => (node as Hast | undefined)?.position?.start?.offset ?? 0
+const endOf = (node: unknown): number => (node as Hast | undefined)?.position?.end?.offset ?? 0
+
+/** In a list or a quote already: a list there is part of something else, or somebody else's words. */
+const Within = createContext(false)
+
+/** The items of a list as read for the questions in them: their words, the bold ones they start with, and the list inside each. */
+function itemsOf(node: Hast): ListItem[] {
+  const isList = (n: Hast): boolean => n.tagName === 'ul' || n.tagName === 'ol'
+  const lis = (n: Hast): Hast[] => (n.children || []).filter((x) => x.tagName === 'li')
+  return lis(node).map((li) => {
+    const own = (li.children || []).filter((x) => !isList(x))
+    const words = own.flatMap((x) => (x.tagName === 'p' ? x.children || [] : [x])).filter((x) => x.type !== 'text' || x.value?.trim())
+    return {
+      text: own.map(hastText).join(' ').trim(),
+      lead: words[0]?.tagName === 'strong' ? hastText(words[0]) : undefined,
+      options: (li.children || []).filter(isList).flatMap(lis).map((x) => hastText(x).trim()),
+    }
+  })
+}
+
+/** Any list. One in which an agent asks the reader several things can be answered where it stands (iui/Questions.tsx). */
+const listOf = (Tag: 'ol' | 'ul') =>
+  function List({ node, children, ...rest }: HTMLAttributes<HTMLElement> & { node?: unknown; start?: number }) {
+    const within = useContext(Within)
+    const { text, from, streaming } = useContext(WholeText)
+    const { msg, replyTo } = useContext(IuiContext)
+    const asks = !within && !streaming && !!msg && !!replyTo && hastText(node as Hast).split(/[?？؟]/).length > 2
+    return (
+      <Within.Provider value>
+        {asks ? (
+          <Questions ordered={Tag === 'ol'} start={rest.start} className={rest.className} list={Children.toArray(children).filter((x) => isValidElement(x))} items={itemsOf(node as Hast)} before={text.slice(0, from + startOf(node))} after={text.slice(from + endOf(node))} />
+        ) : (
+          <Tag {...(rest as object)}>{children}</Tag>
+        )}
+      </Within.Provider>
+    )
+  }
+
 /** A task list item ([ ] or [x]): its box can be ticked. */
 const li: NonNullable<Components['li']> = ({ node, className, children, ...rest }) => {
   if (!String(className || '').includes('task-list-item')) return <li className={className} {...rest}>{children}</li>
-  const at = (node as { position?: { start?: { offset?: number } } } | undefined)?.position?.start?.offset ?? 0
+  const at = startOf(node)
   const kids = Children.toArray(children).map((c) => (isValidElement(c) && c.type === 'input' ? <TaskBox key="box" at={at} checked={!!(c.props as { checked?: boolean }).checked} /> : c))
   return (
     <li className={className} {...rest}>
@@ -152,9 +191,16 @@ function Link({ href, children, onNote }: { href?: string; children?: ReactNode;
 
 const components: Components = {
   pre: Pre,
-  // Every table is sortable, and one of labels and figures can be flipped to a chart.
-  table: ({ children }) => <MdTable>{children}</MdTable>,
+  // Every table is sortable, one of labels and figures can be flipped to a chart, and one of options chosen from.
+  table: ({ children, node }) => <MdTable at={startOf(node)} end={endOf(node)}>{children}</MdTable>,
+  ol: listOf('ol'),
+  ul: listOf('ul'),
   li,
+  blockquote: ({ children, node: _node, ...rest }) => (
+    <Within.Provider value>
+      <blockquote {...rest}>{children}</blockquote>
+    </Within.Provider>
+  ),
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   code: ({ className, children, ...rest }) => {
     const text = textOf(children)
@@ -330,11 +376,11 @@ export const Markdown = memo(function Markdown({
     out = (
       <div ref={box} className={cn('md streaming', compact && 'compact', className)}>
         {cut > 0 && (
-          <WholeText.Provider value={{ text, from: 0 }}>
+          <WholeText.Provider value={{ text, from: 0, streaming }}>
             <Part key="settled" text={text.slice(0, cut)} parts={parts} />
           </WholeText.Provider>
         )}
-        <WholeText.Provider value={{ text, from: cut }}>
+        <WholeText.Provider value={{ text, from: cut, streaming }}>
           <Part key="writing" text={text.slice(cut)} parts={parts} writing />
         </WholeText.Provider>
       </div>

@@ -172,12 +172,15 @@ export function Menu({
   align = 'start',
   side = 'bottom',
   width,
+  onCloseAutoFocus,
 }: {
   trigger: ReactNode
   children: ReactNode
   align?: 'start' | 'center' | 'end'
   side?: 'top' | 'bottom' | 'left' | 'right'
   width?: number
+  /** Called when the keyboard is about to go back to the trigger: prevented where what was picked has moved it elsewhere. */
+  onCloseAutoFocus?(e: Event): void
 }) {
   return (
     <DropdownMenu.Root>
@@ -188,6 +191,7 @@ export function Menu({
           side={side}
           sideOffset={6}
           collisionPadding={10}
+          onCloseAutoFocus={onCloseAutoFocus}
           style={{ minWidth: width || 200, maxHeight: 'min(70vh, var(--radix-dropdown-menu-content-available-height, 70vh))' }}
           className="no-drag z-[70] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop outline-none"
         >

@@ -111,6 +111,8 @@ export interface Drafts {
   /** Which slots hold something worth keeping and how many messages each has set aside, as text that changes only when that does. */
   signature(): string
   subscribe(fn: () => void): () => void
+  /** Told on every change to any draft's words. For what has to follow the box word by word (a passage a live answer put there). */
+  follow(fn: () => void): () => void
   save(now?: boolean): void
 }
 
@@ -173,6 +175,7 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
   const cancel = opts.cancel || ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>))
   const map = read(storage)
   const listeners = new Set<() => void>()
+  const followers = new Set<() => void>()
   let saving: unknown = null
   // Bumped on every change to what is set aside, so a swap (one out, one in) is seen even when the count is the same.
   let asideRev = 0
@@ -220,8 +223,10 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
   }
   /** Puts a slot's draft back at the end of the order (newest), or drops it when nothing in it is worth keeping. */
   const put = (slot: string, d: Draft): void => {
+    const was = map.get(slot)?.text
     map.delete(slot)
     if (worthKeeping(d)) map.set(slot, d)
+    if ((was || '') !== d.text) for (const fn of [...followers]) fn()
   }
   /** Moved messages of a slot nobody can open any more go on as drafts for a new chat, each in the folder it came from. */
   const goOn = (was: Draft, slotOf: (cwd: string) => string): string[] => {
@@ -362,9 +367,24 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
       listeners.add(fn)
       return () => void listeners.delete(fn)
     },
+    follow(fn) {
+      followers.add(fn)
+      return () => void followers.delete(fn)
+    },
     save,
   }
   return api
+}
+
+/**
+ * A message with one passage in it changed: `was`, exactly as a live answer put it there, becomes `now`, or goes when
+ * that is empty. Every other word stays, and so does the whole message when the passage is not in it word for word.
+ */
+export function withPassage(text: string, was: string, now: string): string {
+  const at = was ? text.indexOf(was) : -1
+  if (at < 0) return text
+  if (now) return text.slice(0, at) + now + text.slice(at + was.length)
+  return [text.slice(0, at).trimEnd(), text.slice(at + was.length).trimStart()].filter(Boolean).join('\n\n')
 }
 
 // The same words can mean a single request in one folder and a scheduled loop in another.

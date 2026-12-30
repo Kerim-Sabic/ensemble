@@ -1,7 +1,7 @@
 // What live answers can do beyond being drawn: be read while they are still being written, be put in
 // another order by what matters to the reader, be asked about, and be taken along as data. Pure
 // functions only, checked by scripts/checks/iui85.ts. Text from an agent stays text throughout.
-import { asTyped, BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, runCalc, text, twoWays, whyNoAnswer, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type CalcBlock, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
+import { asTyped, BLOCK_TYPES, decimalsOf, digitsFor, formatValue, isCurrency, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, runCalc, text, twoWays, whyNoAnswer, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type CalcBlock, type CalcInput, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
 
 // ───────────── a block that is still being written ─────────────
 
@@ -226,16 +226,24 @@ export function standing(b: CompareBlock, weights: readonly number[]): Standing 
   return { ...r, order, best: best.length === b.options.length ? [] : best }
 }
 
+/** What a drawn table is worked out from: its headings and every cell. A figure still being written, or corrected in place, makes it another one. */
+export const tableKey = (labels: readonly string[], rows: readonly (readonly string[])[]): string => JSON.stringify([labels, rows])
+
+/** One number of a calculator as the reader sees it: a choice by its name, a number with its unit. Money has its thousands parted, a year has not. */
+export function inputShown(i: CalcInput, v: number): string {
+  const option = i.options?.find((o) => o.value === v)?.label
+  if (option != null) return option
+  if (!Number.isFinite(v)) return 'not filled in'
+  return isCurrency(i.unit) ? formatValue(v, 'number', i.unit, Math.min(8, (String(v).split('.')[1] || '').length)) : asTyped(v, i.unit)
+}
+
 /**
  * A calculator as it stands, for the message box: what was put in, as typed, and what came out, as shown, each
  * with its unit. An answer that cannot be worked out says why instead of giving a number.
  */
 export function calcText(b: CalcBlock, values: Record<string, number>): string {
   const results = runCalc(b, values)
-  const inputs = b.inputs.map((i) => {
-    const v = values[i.name]
-    return `- ${i.label}: ${i.options?.find((o) => o.value === v)?.label ?? (Number.isFinite(v) ? asTyped(v, i.unit) : 'not filled in')}`
-  })
+  const inputs = b.inputs.map((i) => `- ${i.label}: ${inputShown(i, values[i.name])}`)
   const outputs = b.outputs.map((o, k) => {
     const why = whyNoAnswer(b, values, k)
     return `- ${o.label}: ${why ? `no answer (${why})` : formatValue(results[k], o.format, o.unit, o.digits)}`
@@ -243,20 +251,24 @@ export function calcText(b: CalcBlock, values: Record<string, number>): string {
   return [`My numbers${b.title ? ` for “${b.title}”` : ''}:`, ...inputs, '', 'What they come to:', ...outputs].join('\n')
 }
 
-/** The message offered after someone set their own priorities. */
-export function prioritiesText(b: CompareBlock, weights: readonly number[]): string {
-  const { order, totals } = standing(b, weights)
+/** How much each criterion matters, in words: "most: Cost; also: Travel time; not at all: Weather". */
+export function weighed(b: CompareBlock, weights: readonly number[]): string {
   const named = (w: number): string[] => (b.criteria || []).filter((_, j) => weights[j] === w).map((c) => c.name)
-  const parts = [
+  return [
     named(3).length ? `most: ${named(3).join(', ')}` : '',
     named(2).length ? `also: ${named(2).join(', ')}` : '',
     named(1).length ? `a little: ${named(1).join(', ')}` : '',
     named(0).length ? `not at all: ${named(0).join(', ')}` : '',
-  ].filter(Boolean)
+  ].filter(Boolean).join('; ')
+}
+
+/** The message offered after someone set their own priorities. `out`: the options they ruled out. */
+export function prioritiesText(b: CompareBlock, weights: readonly number[], out: readonly number[] = []): string {
+  const { order, totals } = standing(out.length ? { ...b, options: b.options.map((o, i) => (out.includes(i) ? { ...o, scores: undefined } : o)) } : b, weights)
   const first = order[0]
   const said = b.options.find((o) => o.pick)
   const lead = totals[first] == null ? '' : ` That puts ${b.options[first].name} first${said && said !== b.options[first] ? `, not ${said.name}` : ''}.`
-  return `What matters to me${b.title ? ` for "${b.title}"` : ''}: ${parts.join('; ')}.${lead} Do you agree?`
+  return `What matters to me${b.title ? ` for "${b.title}"` : ''}: ${weighed(b, weights)}.${out.length ? ` Ruled out: ${out.map((i) => b.options[i].name).join(', ')}.` : ''}${lead} Do you agree?`
 }
 
 // ───────────── a chart: what it says, honestly ─────────────

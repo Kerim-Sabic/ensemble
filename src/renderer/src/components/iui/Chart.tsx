@@ -10,7 +10,7 @@ import { decimalsOf, formatCompact, formatValue, niceTicks, tickLabels as scaleL
 import { askAboutPoint, asWritten, blockCsv, canDraw, chartDigits, chartReading, fileName, leftWords, missingWords, pointFacts, shownAt, sumName, toTsv } from '@shared/iui-live'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
-import { Card, copyText, Do, Foot, Notes, offer, saveFile, Sheet, Take, Writing } from './kit'
+import { Card, copyText, Do, Foot, Notes, offer, saveFile, Sheet, Take, useKeepKey, useLook, Writing } from './kit'
 import { pictureOf } from './picture'
 
 export const seriesColor = (i: number): string => `var(--s${(i % 8) + 1})`
@@ -230,6 +230,11 @@ interface PlotProps {
   onPick?(i: number | null): void
   /** Still being written: marks without colour, scale or figures. */
   arriving?: boolean
+  /** Where on a line things stand now, and what is aimed at (a calculator's). `i` may lie between two samples. */
+  here?: { i: number; y: number }
+  goal?: number
+  /** What picking a point does, when it is not to ask about it: "set Price". */
+  picks?: string
 }
 
 /** Whether the series can be named at their right ends instead of in a key: few, short enough, and all there at the end. */
@@ -257,7 +262,7 @@ function apart(want: number[], lo: number, hi: number, gap = 16): number[] | nul
   return out
 }
 
-function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }: PlotProps) {
+function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving, here, goal, picks }: PlotProps) {
   const n = b.x.length
   const kind = b.kind
   const stacked = !!b.stacked && b.series.length > 1
@@ -292,13 +297,18 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
         }
     }
     if (!Number.isFinite(lo)) return { lo: 0, hi: 1 }
+    // What is aimed at is on the scale too, unless it is so far off that the line would be flattened.
+    if (goal != null && goal > lo - (hi - lo) && goal < hi + (hi - lo)) {
+      lo = Math.min(lo, goal)
+      hi = Math.max(hi, goal)
+    }
     // Bars and areas stand on zero. A line may float, unless zero is close anyway.
     if (kind !== 'line' || lo > 0 === false || lo < hi * 0.35) {
       lo = Math.min(0, lo)
       hi = Math.max(0, hi)
     }
     return { lo, hi }
-  }, [b, n, stacked, kind])
+  }, [b, n, stacked, kind, goal])
 
   const ticks = useMemo(() => niceTicks(lo, hi, height < 240 ? 4 : 5), [lo, hi, height])
   const y0 = ticks[0]
@@ -494,7 +504,7 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
         if (run.length === 1) marks.push(<circle key={`p${j}-${run[0]}`} className="iui-mark" data-on={shown} cx={cx(run[0])} cy={sy(vals[run[0]] as number)} r={3.5} fill={paint(j)} stroke="var(--surface)" strokeWidth={2} />)
       }
       // Few points: each one is shown. Always: the last one.
-      const dots = arriving ? [] : n <= 14 && kind === 'line' ? vals.map((_, i) => i) : [vals.length - 1]
+      const dots = arriving || here ? [] : n <= 14 && kind === 'line' ? vals.map((_, i) => i) : [vals.length - 1]
       for (const i of dots) {
         const v = vals[i]
         if (v == null) continue
@@ -578,8 +588,15 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
             {text}
           </text>
         ))}
+        {goal != null && goal >= y0 && goal <= y1 && <line x1={left} x2={left + pw} y1={sy(goal)} y2={sy(goal)} stroke="var(--ink-3)" strokeWidth={1} strokeDasharray="3 4" shapeRendering="crispEdges" />}
         {marks}
         {labels}
+        {here && !arriving && (
+          <g pointerEvents="none">
+            <line x1={cx(here.i)} x2={cx(here.i)} y1={sy(here.y)} y2={top + ph} stroke="var(--axis)" strokeWidth={1} shapeRendering="crispEdges" />
+            <circle cx={cx(here.i)} cy={sy(here.y)} r={5} fill={seriesColor(0)} stroke="var(--surface)" strokeWidth={2} />
+          </g>
+        )}
         {!isBar && !arriving && (at ?? picked) != null && (
           <g pointerEvents="none">
             <line x1={cx((at ?? picked)!)} x2={cx((at ?? picked)!)} y1={top} y2={top + ph} stroke={picked === (at ?? picked) ? 'var(--ink-3)' : 'var(--axis)'} strokeWidth={1} shapeRendering="crispEdges" />
@@ -604,16 +621,16 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
           more={k === 1 || stacked ? pointFacts(b, at!).more : undefined}
         />
       )}
-      {!arriving && <ChartKeys onKey={onKey} live={live} label={label} ask={!!onPick} />}
+      {!arriving && <ChartKeys onKey={onKey} live={live} label={label} ask={!!onPick} picks={picks} />}
     </div>
   )
 }
 
 /** Keyboard focus for a chart: arrows walk the values, and each one is read out. */
-function ChartKeys({ onKey, live, label, ask }: { onKey(e: KeyboardEvent): void; live: string; label: string; ask?: boolean }) {
+function ChartKeys({ onKey, live, label, ask, picks }: { onKey(e: KeyboardEvent): void; live: string; label: string; ask?: boolean; picks?: string }) {
   return (
     <>
-      <div tabIndex={0} onKeyDown={onKey} role="group" aria-roledescription="chart" aria-label={`${label} Use the arrow keys to read each value.${ask ? ' Press Enter to pick one to ask about.' : ''}`} className="iui-chart absolute inset-0 outline-none" style={{ pointerEvents: 'none' }} />
+      <div tabIndex={0} onKeyDown={onKey} role="group" aria-roledescription="chart" aria-label={`${label} Use the arrow keys to read each value.${ask ? ` Press Enter to ${picks || 'pick one to ask about'}.` : ''}`} className="iui-chart absolute inset-0 outline-none" style={{ pointerEvents: 'none' }} />
       <div className="sr-only" aria-live="polite">
         {live}
       </div>
@@ -623,7 +640,7 @@ function ChartKeys({ onKey, live, label, ask }: { onKey(e: KeyboardEvent): void;
 
 // ───────────── horizontal bars ─────────────
 
-function Horizontal({ b, f, width, hoverSeries, label, picked, onPick, arriving }: PlotProps) {
+function Horizontal({ b, f, width, hoverSeries, label, picked, onPick, arriving, picks }: PlotProps) {
   const n = b.x.length
   const k = b.series.length
   const stacked = !!b.stacked && k > 1
@@ -758,7 +775,7 @@ function Horizontal({ b, f, width, hoverSeries, label, picked, onPick, arriving 
         {marks}
       </svg>
       {at != null && !arriving && (k > 1 || !valued) && <Tip x={pointer ? pointer.x : sx(hi)} y={(pointer ? pointer.y : top + at * rowH) - 10} width={width} title={b.x[at]} rows={rows} />}
-      <ChartKeys onKey={onKey} live={at == null ? '' : `${b.x[at]}: ${rows.map((r) => `${r.name} ${r.value}`).join(', ')}`} label={label} ask={!!onPick} />
+      <ChartKeys onKey={onKey} live={at == null ? '' : `${b.x[at]}: ${rows.map((r) => `${r.name} ${r.value}`).join(', ')}`} label={label} ask={!!onPick} picks={picks} />
     </div>
   )
 }
@@ -982,7 +999,7 @@ function Scatter({ b, f, width, hoverSeries, label, arriving }: PlotProps) {
 // ───────────── the block ─────────────
 
 /** The drawing alone, without its name and what can be done with it: the calculator uses it for its sweep. */
-export const ChartPlot = memo(function ChartPlot({ block, picked = null, onPick, arriving }: { block: ChartBlock; picked?: number | null; onPick?(i: number | null): void; arriving?: boolean }) {
+export const ChartPlot = memo(function ChartPlot({ block, picked = null, onPick, arriving, here, goal, picks }: { block: ChartBlock; picked?: number | null; onPick?(i: number | null): void } & Pick<PlotProps, 'arriving' | 'here' | 'goal' | 'picks'>) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [hoverSeries, setHoverSeries] = useState<number | null>(null)
   const f = useMemo(() => fmtOf(block), [block])
@@ -991,7 +1008,7 @@ export const ChartPlot = memo(function ChartPlot({ block, picked = null, onPick,
   const horizontal = block.kind === 'bar' && (block.horizontal || (block.x.length <= 20 && block.x.some((x) => x.length > 14) && width > 0 && Math.max(...block.x.map((x) => textWidth(x, 12))) > width / Math.max(1, block.x.length) - 8))
   const round = block.kind === 'pie' || block.kind === 'donut'
   const legend = block.series.length > 1 && !round && !arriving && (horizontal || !endNames(block, width))
-  const plot = { b: block, f, width, hoverSeries, label, picked, onPick, arriving }
+  const plot = { b: block, f, width, hoverSeries, label, picked, onPick, arriving, here, goal, picks }
   return (
     <div ref={ref} className="iui-plot min-w-0" data-arriving={arriving || undefined}>
       {width > 0 && (round ? <Pie {...plot} /> : block.kind === 'scatter' ? <Scatter {...plot} /> : horizontal ? <Horizontal {...plot} /> : <Cartesian {...plot} />)}
@@ -1041,8 +1058,9 @@ const PLOT_ROOM = 260
 
 /** A chart in a reply: named, readable without hovering, and a place to ask about any label in it. */
 export function ChartSheet({ block, notes, arriving, title }: { block?: ChartBlock; notes?: string[]; arriving?: boolean; title?: string }) {
-  const [table, setTable] = useState(false)
-  const [picked, setPicked] = useState<number | null>(null)
+  const look = useKeepKey('chart', JSON.stringify([block?.title, block?.x, block?.series.map((s) => s.name)]))
+  const [table, setTable] = useLook(`${look}:table`, false)
+  const [picked, setPicked] = useLook<number | null>(`${look}:picked`, null)
   const id = useId()
   const root = useRef<HTMLDivElement>(null)
   if (!block || arriving)

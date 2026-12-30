@@ -479,7 +479,8 @@ const checks: Checks = async (c) => {
     const none = live.calcText(b, { d: 125000, r: 0.3155, y: NaN, s: 1 })
     return full === 'My numbers for “Van hire”:\n- Distance: 1250 km\n- Rate: €0.3155\n- Year: 2026\n- Size: Large\n\nWhat they come to:\n- Cost: €788.75\n- Per km: €0.32' && /Distance: 125,000 km\n/.test(none) && /Year: not filled in/.test(none) && /Per km: no answer \(With these numbers it would divide by zero\)/.test(none) ? true : [full, none]
   })
-  c.check('they are offered, never sent, and added after a draft already there', /onClick=\{\(\) => void offer\(calcText\(block, values\)\)\}/.test(ui('Calc.tsx')) && !/useAnswer|\.send\(/.test(ui('Calc.tsx')) && /setText\(prev => prev \? prev \+ '\\n\\n' \+ data\.text : data\.text\)/.test(fs.readFileSync('src/renderer/src/components/chat/Composer.tsx', 'utf8')))
+  // Since 9.7 the words go through the passage in kit.tsx, which hands them to the message box and to nothing else.
+  c.check('they are offered, never sent, and added after a draft already there', /<PutIn passage=\{passage\} text=\{words\}/.test(ui('Calc.tsx')) && /const words = numbersText\(block, raw/.test(ui('Calc.tsx')) && /put: \(text\) => void offer\(text, there \? said : undefined\)/.test(ui('kit.tsx')) && !/useAnswer|\.send\(/.test(ui('Calc.tsx')) && /setText\(prev => prev \? prev \+ '\\n\\n' \+ data\.text : data\.text\)/.test(fs.readFileSync('src/renderer/src/components/chat/Composer.tsx', 'utf8')))
   c.check('a table’s sticky heading stays above its own rows only, not above the message box', /\.md \.iui table \{[^}]*isolation: isolate;/.test(fs.readFileSync('src/renderer/src/components/iui/iui.css', 'utf8')))
   const real = fs.mkdtempSync(path.join(os.tmpdir(), 'iui85-home-'))
   fs.mkdirSync(path.join(real, 'secret-client', '.git'), { recursive: true })

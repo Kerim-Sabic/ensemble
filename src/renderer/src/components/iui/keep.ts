@@ -69,8 +69,8 @@ export function messageOf(m: { id: string; taskId?: string; text: string; ts: nu
   }
   return best?.id ?? m.id
 }
-/** Whether a text can hold an answer at all: a live answer or a tickable list. */
-export const canAnswer = (text: string): boolean => /(?:`{3}|~{3})[ \t]*(?:ui|app)\b|\[[ xX]\]/i.test(text)
+/** Whether a text can hold an answer at all: a live answer, a tickable list, a table, or questions in a list. */
+export const canAnswer = (text: string): boolean => /(?:`{3}|~{3})[ \t]*(?:ui|app)\b|\[[ xX]\]|^ {0,3}\|?[ \t]*:?-{3,}:?[ \t]*\||^[ \t]*(?:[-*+]|\d+[.)])[ \t].*[?？؟]/im.test(text)
 
 type Fields = Record<string, unknown>
 const isFields = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v)

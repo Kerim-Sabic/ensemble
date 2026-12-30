@@ -40,6 +40,7 @@ import { wants } from '@/lib/travel'
 import { askSide, closeSide, openSide, setSideDraft, takeIntoChat, useSide } from '../side/thread'
 import { tellText } from '@shared/side'
 import './composer/ultra'
+import { askedForm, withForm } from '@shared/iui-forms'
 import { useBoxStops } from './composer/stop'
 import { startVoice, VoiceButton } from './composer/VoiceButton'
 import { VOICE_READY_KEY } from './composer/voice'
@@ -50,7 +51,7 @@ import { plainFile } from '@shared/tools'
 import { viewFrom } from '../Viewer'
 import { NATIVE_VIDEO_BYTES, distinctNames, readiness, readinessLines, sizeLabel } from '@shared/clip-readiness'
 import { olderWords, resumeWords } from '@shared/review-progress'
-import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, type Draft } from './drafts'
+import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, withPassage, type Draft } from './drafts'
 import { ArrivedLine } from './MoveMessage'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
@@ -515,17 +516,23 @@ export function Composer() {
     }
     // An explicit Studio handoff appends to the open draft. Never send it or inherit a clip approval.
     const onReview = (e: Event): void => {
-      const data = (e as CustomEvent<{ chatId: string | null; text: string; file?: Attachment }>).detail
+      const data = (e as CustomEvent<{ chatId: string | null; text: string; file?: Attachment; instead?: string; quiet?: boolean }>).detail
       if (data.chatId !== chatId || e.defaultPrevented) return
+      // A passage a live answer put here itself, still word for word as it put it, changes where it stands. Anything
+      // the person wrote or edited is not that passage any more, and is never replaced.
+      const own = data.instead && textRef.current.includes(data.instead) ? data.instead : ''
+      if (data.quiet && !own) return
       e.preventDefault()
-      setText(prev => prev ? prev + '\n\n' + data.text : data.text)
+      if (own) setText(prev => withPassage(prev, own, data.text))
+      else setText(prev => prev ? prev + '\n\n' + data.text : data.text)
       const file = data.file
       if (file) setAttachments(files => [...files.filter(f => f.path !== file.path), file])
       approve([])
       allowHearing([])
       clearGemini()
       setUndo(null)
-      focusEnd()
+      // Someone still busy in the reply keeps their place there.
+      if (!data.quiet) focusEnd()
     }
     composerBus.addEventListener('studio-review', onReview)
     const onWork = (e: Event): void => {
@@ -1566,6 +1573,14 @@ export function Composer() {
             onKind={(k) => {
               toggle(k)
               focusEnd()
+            }}
+            form={askedForm(text)}
+            onForm={(id) => {
+              const empty = !text.trim()
+              setText(withForm(text, id))
+              // With nothing asked yet, the question goes above it.
+              if (empty) requestAnimationFrame(() => (ref.current?.focus(), ref.current?.setSelectionRange(0, 0)))
+              else focusEnd()
             }}
             people={{ team, focusId, leadId, statuses, onPick: setFocus, fresh: !chatId, to: target?.name }}
             model={target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined}
